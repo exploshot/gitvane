@@ -366,13 +366,13 @@ impl RepositoryView {
                             view.load_stack_imports(generation, cx);
                         }
                         view.load_plan(cx);
-                        if view.stack.take_submission_preview_request() {
-                            view.run_stack(view.stack.submission_plan(), cx);
+                        if let Some(plan) = view.stack.take_preview_request() {
+                            view.run_stack(plan, cx);
                         }
                     }
                     Err(error) => {
                         view.stack.mark_restores_unloaded();
-                        view.stack.take_submission_preview_request();
+                        view.stack.take_preview_request();
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
@@ -462,8 +462,11 @@ impl RepositoryView {
             self.warn(copy::STACK_LAND_STOPPED, Some(detail), cx);
             return;
         }
-        let action = self.retry_action(copy::STACK_ACTION_PREVIEW, cx, |view, cx| {
-            view.run_stack(view.stack.preview_plan(), cx);
+        let landed = run.receipt.stack_id.as_str().to_owned();
+        let action = self.retry_action(copy::STACK_ACTION_PREVIEW, cx, move |view, cx| {
+            view.stack.preview_restack_of(landed.clone());
+            let wanted = view.stack.wanted_stack_id();
+            view.load_stacks(wanted, cx);
         });
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(
@@ -487,10 +490,10 @@ impl RepositoryView {
             StackPlan::Submit(_)
                 | StackPlan::RecoverSubmission(_)
                 | StackPlan::PreviewLand(_)
-                | StackPlan::Land(_)
-                | StackPlan::ContinueLanding(_)
+                | StackPlan::Land(..)
+                | StackPlan::ContinueLanding(..)
         );
-        let continues_landing = matches!(plan, StackPlan::ContinueLanding(_));
+        let landing = plan.landing_stop();
         let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
             copy::STACK_ADOPT_BIND_WARNING
         } else {
@@ -538,12 +541,9 @@ impl RepositoryView {
                 }
                 Ok(StackOutcome::Landed(run)) => {
                     view.report_landing(&run, cx);
-                    view.stack.set_landed(*run);
-                    view.reload(cx);
-                }
-                Ok(StackOutcome::Continued(run)) => {
-                    view.report_landing(&run, cx);
-                    view.stack.set_continued(*run);
+                    if let Some(stop) = &landing {
+                        view.stack.set_landed(stop, *run);
+                    }
                     view.reload(cx);
                 }
                 Ok(StackOutcome::Recovered) => {
@@ -590,8 +590,8 @@ impl RepositoryView {
                     view.reload(cx);
                 }
                 Err(error) => {
-                    if continues_landing {
-                        view.stack.stop_landing();
+                    if let Some(stop) = &landing {
+                        view.stack.fail_landing(stop);
                     }
                     let title = copy::stack_failure(failure, &error);
                     match merged_layer_behind(&error) {

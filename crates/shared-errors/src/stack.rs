@@ -150,6 +150,8 @@ pub enum StackRejection {
         "stopped before a write that was not on the confirmed list ({write} of pull request {number}); preview the land again"
     )]
     LandWriteNotListed { number: u64, write: String },
+    #[error("the landing was stopped before the {write} of pull request {number}")]
+    LandStopped { number: u64, write: String },
     #[error("'{branch_name}' is not a merged layer at the bottom of its stack")]
     LayerNotMergedAtBottom { branch_name: String },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]

@@ -788,6 +788,8 @@ pub fn stack_preview_leaving(branch: &str) -> String {
 }
 
 pub const STACK_ACTION_LAND: &str = "Land stack";
+pub const STACK_REFUSAL_LANDING_WAITING: &str = "A landing is still waiting. Open its stack and \
+    press Stop landing before you start another";
 pub const STACK_ACTION_STOP_LANDING: &str = "Stop landing";
 pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request already in the merge \
     queue stays there";

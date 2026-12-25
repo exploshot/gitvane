@@ -9,7 +9,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderPullRequestAction, ProviderRepository};
 use shared_types::{PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
@@ -1354,6 +1354,12 @@ impl RepositoryView {
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
         let is_checkout = matches!(&command, PullRequestCommand::Checkout(_));
+        if let PullRequestCommand::Action(request) = &command
+            && matches!(request.action, ProviderPullRequestAction::Dequeue)
+            && self.stack.stop_landing_of(request.number)
+        {
+            self.announce(copy::STACK_LANDING_STOPPED_HERE, cx);
+        }
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,

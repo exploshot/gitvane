@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use providers::contract::dto::{
@@ -85,6 +86,7 @@ pub struct StackLandReceipt {
     pub recoverable: bool,
     pub failure: Option<String>,
     pub restack_needed: bool,
+    pub trunk_missing: bool,
 }
 
 pub trait StackLandProvider: Send + Sync {
@@ -775,6 +777,7 @@ fn run_land(
     let mut recoverable = false;
     let mut failure = None;
     let mut restack_needed = false;
+    let mut trunk_missing = false;
     for plan in &preview.requests_bottom_to_top {
         let settled = match plan.state {
             ProviderRequestState::Merged => Some(StackLandState::Merged),
@@ -812,6 +815,10 @@ fn run_land(
                     error,
                     Error::Stack { reason: StackRejection::LandLayerCarriesLower { .. } }
                 );
+                trunk_missing = matches!(
+                    error,
+                    Error::Stack { reason: StackRejection::LandTrunkUnavailable { .. } }
+                );
                 recoverable = true;
                 failure = Some(error.to_string());
                 break;
@@ -827,6 +834,7 @@ fn run_land(
         recoverable,
         failure,
         restack_needed,
+        trunk_missing,
     })
 }
 
@@ -839,6 +847,7 @@ fn stopped_before_an_unknown_outcome(error: &Error) -> bool {
                 | StackRejection::LandLayerCarriesLower { .. }
                 | StackRejection::LandLayerNotOnTrunk { .. }
                 | StackRejection::LandWriteNotListed { .. }
+                | StackRejection::LandStopped { .. }
         }
     )
 }
@@ -868,7 +877,29 @@ pub struct StackLandApproval {
     pub writes: Vec<StackLandWrite>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
+pub struct StackLandStop(Arc<AtomicBool>);
+
+impl StackLandStop {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for StackLandStop {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for StackLandStop {}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StackLandRun {
     pub receipt: StackLandReceipt,
     pub approval: StackLandApproval,
@@ -998,11 +1029,16 @@ impl StackLandProvider for RehearsingProvider<'_> {
 struct ListedProvider<'a> {
     inner: &'a dyn StackLandProvider,
     remaining: Mutex<Vec<StackLandWrite>>,
+    stop: &'a StackLandStop,
 }
 
 impl ListedProvider<'_> {
     fn take(&self, binding: &StackProviderBinding, action: StackLandAction) -> Result<()> {
         let number = binding.change_request_number;
+        let write = || format!("{action:?}").to_lowercase();
+        if self.stop.is_stopped() {
+            return Err(rejection(StackRejection::LandStopped { number, write: write() }));
+        }
         let mut remaining = self
             .remaining
             .lock()
@@ -1011,10 +1047,7 @@ impl ListedProvider<'_> {
             .iter()
             .position(|write| write.change_request_number == number && write.action == action)
             .ok_or_else(|| {
-                rejection(StackRejection::LandWriteNotListed {
-                    number,
-                    write: format!("{action:?}").to_lowercase(),
-                })
+                rejection(StackRejection::LandWriteNotListed { number, write: write() })
             })?;
         remaining.remove(listed);
         Ok(())
@@ -1075,10 +1108,11 @@ impl StackLandProvider for ListedProvider<'_> {
 fn run_listed(
     approval: StackLandApproval,
     provider: &dyn StackLandProvider,
+    stop: &StackLandStop,
     run: impl FnOnce(&StackLandPreview, &dyn StackLandProvider) -> Result<StackLandReceipt>,
 ) -> Result<StackLandRun> {
     let StackLandApproval { preview, writes } = approval;
-    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes) };
+    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes), stop };
     let receipt = run(&preview, &held)?;
     let writes = held
         .remaining
@@ -1092,8 +1126,9 @@ pub fn confirm_listed_with_provider(
     store: &store::SqlStore,
     approval: StackLandApproval,
     provider: &dyn StackLandProvider,
+    stop: &StackLandStop,
 ) -> Result<StackLandRun> {
-    run_listed(approval, provider, |preview, held| {
+    run_listed(approval, provider, stop, |preview, held| {
         confirm_with_provider(repo_path, store, preview, held)
     })
 }
@@ -1103,8 +1138,9 @@ pub fn recover_listed_with_provider(
     store: &store::SqlStore,
     approval: StackLandApproval,
     provider: &dyn StackLandProvider,
+    stop: &StackLandStop,
 ) -> Result<StackLandRun> {
-    run_listed(approval, provider, |preview, held| {
+    run_listed(approval, provider, stop, |preview, held| {
         recover_with_store(repo_path, store, preview, held)
     })
 }
@@ -1231,13 +1267,14 @@ pub fn confirm_rehearsed_stack_land_impl(
     canonical: &Path,
     working_path: &Path,
     offer: StackLandOffer,
+    stop: &StackLandStop,
 ) -> Result<StackLandRun> {
     let now = rehearse_stack_land_impl(&store, provider, canonical, working_path, &offer.preview)?;
     if now != offer.rehearsal {
         return Err(preview_stale(&offer.preview));
     }
     let approval = StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes };
-    confirm_stack_land_impl(store, provider, canonical, working_path, approval)
+    confirm_stack_land_impl(store, provider, canonical, working_path, approval, stop)
 }
 
 pub fn land_with_provider(
@@ -1442,6 +1479,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
         recoverable: false,
         failure: None,
         restack_needed: false,
+        trunk_missing: false,
     }
 }
 
@@ -1512,6 +1550,7 @@ pub fn confirm_stack_land_impl(
     canonical: &Path,
     working_path: &Path,
     approval: StackLandApproval,
+    stop: &StackLandStop,
 ) -> Result<StackLandRun> {
     let preview = &approval.preview;
     let identity = path_string(canonical)?;
@@ -1535,7 +1574,7 @@ pub fn confirm_stack_land_impl(
     if current != *preview {
         return Err(preview_stale(preview));
     }
-    confirm_listed_with_provider(&repo_path, &store, approval, &connected)
+    confirm_listed_with_provider(&repo_path, &store, approval, &connected, stop)
 }
 
 pub fn recover_stack_land_impl(
@@ -1544,6 +1583,7 @@ pub fn recover_stack_land_impl(
     canonical: &Path,
     working_path: &Path,
     approval: StackLandApproval,
+    stop: &StackLandStop,
 ) -> Result<StackLandRun> {
     let preview = &approval.preview;
     let identity = path_string(canonical)?;
@@ -1569,10 +1609,11 @@ pub fn recover_stack_land_impl(
             &store,
             approval,
             &ConnectedStackLandProvider::new(BoundRepositories::default()),
+            stop,
         );
     }
     validate_recovery_preview(&stack, preview)?;
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
     let connected = ConnectedStackLandProvider::new(repositories);
-    recover_listed_with_provider(&repo_path, &store, approval, &connected)
+    recover_listed_with_provider(&repo_path, &store, approval, &connected, stop)
 }

@@ -9,7 +9,7 @@ use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_land::{
     StackLandAction, StackLandApproval, StackLandOffer, StackLandReceipt, StackLandRun,
-    StackLandState,
+    StackLandState, StackLandStop,
 };
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::{owned_branches, stack_order};
@@ -136,8 +136,8 @@ pub enum StackPlan {
     PreviewSubmission(StackId, Option<String>),
     Submit(Box<StackSubmissionPreview>),
     PreviewLand(StackId),
-    Land(Box<StackLandOffer>),
-    ContinueLanding(Box<StackLandApproval>),
+    Land(Box<StackLandOffer>, StackLandStop),
+    ContinueLanding(Box<StackLandApproval>, StackLandStop),
     MarkMerged { stack_id: String, branch_name: String },
     CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, std::ops::Range<usize>),
     Reparent(Box<ReparentStackPlan>),
@@ -160,6 +160,13 @@ pub enum StackPlan {
 }
 
 impl StackPlan {
+    pub fn landing_stop(&self) -> Option<StackLandStop> {
+        match self {
+            Self::Land(_, stop) | Self::ContinueLanding(_, stop) => Some(stop.clone()),
+            _ => None,
+        }
+    }
+
     pub fn closes_form(&self) -> bool {
         matches!(self, Self::Rename(..))
     }
@@ -180,7 +187,7 @@ impl StackPlan {
             Self::PreviewSubmission(..) => copy::JOB_PREVIEWING_SUBMISSION,
             Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
             Self::PreviewLand(_) => copy::JOB_PREVIEWING_LAND,
-            Self::Land(_) | Self::ContinueLanding(_) => copy::JOB_LANDING_STACK,
+            Self::Land(..) | Self::ContinueLanding(..) => copy::JOB_LANDING_STACK,
             Self::MarkMerged { .. } => copy::JOB_MARKING_MERGED,
             Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
             Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
@@ -208,7 +215,7 @@ impl StackPlan {
             Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
             Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
             Self::PreviewLand(_) => copy::STACK_LAND_PREVIEW_FAILED,
-            Self::Land(_) | Self::ContinueLanding(_) => copy::STACK_LAND_FAILED,
+            Self::Land(..) | Self::ContinueLanding(..) => copy::STACK_LAND_FAILED,
             Self::MarkMerged { .. } => copy::STACK_MARK_MERGED_FAILED,
             Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
             Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
@@ -238,7 +245,6 @@ pub enum StackOutcome {
     Submitted(Box<StackSubmissionReceipt>),
     LandPreviewed(Box<StackLandOffer>),
     Landed(Box<StackLandRun>),
-    Continued(Box<StackLandRun>),
     Recovered,
     CheckoutsRefreshed(usize),
     Imported(Box<StackImportOutcome>),
@@ -246,6 +252,12 @@ pub enum StackOutcome {
     ConflictAgentStarted(AgentRunId),
     ConflictAgentSettled,
     Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StackFollowUp {
+    Submission,
+    Restack,
 }
 
 super::enum_metadata! {
@@ -265,6 +277,7 @@ super::enum_metadata! {
         NoAdoptableTip => (copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,),
         NoImportable => (copy::STACK_REFUSAL_NO_IMPORTABLE,),
         NoAgentProposal => (copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,),
+        LandingWaiting => (copy::STACK_REFUSAL_LANDING_WAITING,),
         RestoreRefused(reason: StackRestorePointRefusal) => (restore_refusal_label(reason),),
     }
     line: &'static str = 0;
@@ -503,7 +516,7 @@ pub struct StackModel {
     land_offer: Option<(StackLandOffer, String)>,
     landed: Option<StackLandReceipt>,
     landing: Option<land::Landing>,
-    submission_preview_target: Option<String>,
+    preview_target: Option<(String, StackFollowUp)>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_review: bool,
     upstream_scan_rounds: usize,

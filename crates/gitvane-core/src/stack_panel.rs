@@ -22,7 +22,7 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_land::{self, StackLandApproval, StackLandOffer, StackLandRun};
+use crate::stack_land::{self, StackLandApproval, StackLandOffer, StackLandRun, StackLandStop};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -735,6 +735,7 @@ pub async fn land_stack(
     session: &DashboardSession,
     path: PathBuf,
     offer: StackLandOffer,
+    stop: StackLandStop,
     warnings: CredentialWarningSink,
 ) -> Result<StackLandRun> {
     let store = session.store();
@@ -752,6 +753,7 @@ pub async fn land_stack(
                     &identity,
                     &canonical,
                     offer,
+                    &stop,
                 )
             },
         )
@@ -762,6 +764,7 @@ pub async fn continue_land(
     session: &DashboardSession,
     path: PathBuf,
     approval: StackLandApproval,
+    stop: StackLandStop,
     warnings: CredentialWarningSink,
 ) -> Result<StackLandRun> {
     let store = session.store();
@@ -776,6 +779,7 @@ pub async fn continue_land(
                 &identity,
                 &canonical,
                 approval,
+                &stop,
             )
         })
         .await

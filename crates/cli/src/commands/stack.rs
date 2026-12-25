@@ -8,7 +8,7 @@ use clap::Subcommand;
 use gitvane_core::remote_stacks::{self, RemoteStack, RemoteStackReadout};
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_land::{
-    StackLandApproval, StackLandPreview, StackLandReceipt, StackLandWrite,
+    StackLandApproval, StackLandPreview, StackLandReceipt, StackLandStop, StackLandWrite,
 };
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::SubmissionProvider;
@@ -1626,7 +1626,8 @@ async fn land(
     let run = local
         .stack_mutation(interruption, move |canonical, context| {
             context.checkpoint()?;
-            land_operation(store, provider.as_ref(), &identity, &canonical, approval)
+            let stop = StackLandStop::default();
+            land_operation(store, provider.as_ref(), &identity, &canonical, approval, &stop)
         })
         .await?;
     let recovery_token = match run.receipt.recoverable {

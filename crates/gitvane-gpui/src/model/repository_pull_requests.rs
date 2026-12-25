@@ -519,7 +519,7 @@ pub enum OpenCount {
 pub enum OpenPullRequest {
     Unknown,
     Gone,
-    Open(String),
+    Open { head: String, updated_at: Option<i64> },
 }
 
 #[derive(Default)]
@@ -1211,8 +1211,9 @@ impl RepositoryPullRequestsModel {
         self.open_pull_requests
             .iter()
             .find(|pull_request| u64::try_from(pull_request.number) == Ok(number))
-            .map_or(OpenPullRequest::Gone, |pull_request| {
-                OpenPullRequest::Open(pull_request.head_oid.clone())
+            .map_or(OpenPullRequest::Gone, |pull_request| OpenPullRequest::Open {
+                head: pull_request.head_oid.clone(),
+                updated_at: pull_request.provider_updated_at,
             })
     }
 

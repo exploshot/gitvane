@@ -157,10 +157,8 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
-    let continues_landing = !sections.can_apply
-        && !sections.can_submit
-        && !restack
-        && (sections.can_continue_land || sections.can_stop_landing);
+    let continues_landing =
+        !sections.can_apply && !sections.can_submit && !restack && sections.can_continue_land;
     let primary: Option<(&'static str, SharedString, StackAction)> = if sections.can_apply {
         Some((STACK_APPLY_ID, copy::STACK_ACTION_APPLY.into(), StackAction::Apply))
     } else if sections.can_submit {
@@ -170,12 +168,6 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             STACK_RESTACK_ID,
             copy::stack_restack_layers(sections.out_of_sync).into(),
             StackAction::Preview,
-        ))
-    } else if sections.can_stop_landing {
-        Some((
-            STACK_STOP_LANDING_ID,
-            copy::STACK_ACTION_STOP_LANDING.into(),
-            StackAction::StopLanding,
         ))
     } else if sections.can_continue_land {
         Some((
@@ -202,6 +194,13 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 STACK_PREVIEW_SUBMISSION_ID,
                 copy::STACK_ACTION_SUBMIT_MORE,
                 action_press(on_action, StackAction::PreviewSubmission),
+            )
+        }))
+        .children(sections.can_stop_landing.then(|| {
+            stack_button(
+                STACK_STOP_LANDING_ID,
+                copy::STACK_ACTION_STOP_LANDING,
+                action_press(on_action, StackAction::StopLanding),
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {

@@ -178,6 +178,7 @@ struct FakeProvider {
     trunk_tip_after_writes: Option<(usize, String)>,
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
     queue: Mutex<BTreeMap<u64, MergeQueueStanding>>,
+    stop_on_retarget: Option<StackLandStop>,
 }
 
 impl FakeProvider {
@@ -195,6 +196,7 @@ impl FakeProvider {
             trunk_tip_after_writes: None,
             store_after_write: None,
             queue: Mutex::new(BTreeMap::new()),
+            stop_on_retarget: None,
         }
     }
 
@@ -284,6 +286,9 @@ impl StackLandProvider for FakeProvider {
         binding: &StackProviderBinding,
         target_branch: &str,
     ) -> shared_errors::Result<WriteOutcome<ChangeRequest>> {
+        if let Some(stop) = &self.stop_on_retarget {
+            stop.stop();
+        }
         self.writes.lock().unwrap().push(format!("retarget:{}", binding.change_request_number));
         let mut requests = self.requests.lock().unwrap();
         let request = requests.get_mut(&binding.change_request_number).unwrap();
@@ -651,6 +656,7 @@ async fn land_entries_refuse_a_foreign_working_repository_identity() {
             &identity,
             &foreign_path,
             StackLandApproval { preview: plan.clone(), writes: Vec::new() },
+            &Default::default(),
         );
         let recover = recover_stack_land_impl(
             store,
@@ -658,6 +664,7 @@ async fn land_entries_refuse_a_foreign_working_repository_identity() {
             &identity,
             &foreign_path,
             StackLandApproval { preview: plan, writes: Vec::new() },
+            &Default::default(),
         );
         [preview.err(), confirm.err(), recover.err()]
     })
@@ -1619,7 +1626,10 @@ async fn a_write_that_is_not_on_the_confirmed_list_is_not_made() {
     let (store, plan) = queued_store(&fixture, &provider).await;
     let path = plan.repository_identity.clone();
     let approval = StackLandApproval { preview: plan, writes: Vec::new() };
-    let receipt = confirm_listed_with_provider(&path, &store, approval, &provider).unwrap().receipt;
+    let receipt =
+        confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default())
+            .unwrap()
+            .receipt;
     assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Stopped);
     assert!(receipt.failure.is_some_and(|failure| failure.contains("not on the confirmed list")));
     assert!(provider.writes().is_empty());
@@ -1644,7 +1654,9 @@ async fn approved_queue_landing() -> (Fixture, FakeProvider, Arc<store::SqlStore
     let path = plan.repository_identity.clone();
     let writes = rehearse_with_provider(&path, &plan, &provider).unwrap().writes;
     let approval = StackLandApproval { preview: plan, writes };
-    let started = confirm_listed_with_provider(&path, &store, approval, &provider).unwrap();
+    let started =
+        confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default())
+            .unwrap();
     (fixture, provider, store, started.approval)
 }
 
@@ -1655,7 +1667,9 @@ async fn an_approved_landing_continues_with_the_listed_writes_only() {
     assert_eq!(approval.writes.len(), 4);
     assert!(approval.writes.iter().all(|write| write.later));
     merged_by_queue(&mut provider, FIRST_NUMBER);
-    let next = recover_listed_with_provider(&path, &store, approval, &provider).unwrap();
+    let next =
+        recover_listed_with_provider(&path, &store, approval, &provider, &Default::default())
+            .unwrap();
     assert_eq!(provider.writes(), ["enqueue:11", "retarget:12", "enqueue:12"]);
     assert_eq!(next.approval.writes.len(), 2);
     assert_eq!(next.receipt.failure, None);
@@ -1668,7 +1682,10 @@ async fn somebody_elses_push_stops_an_approved_landing_before_any_write() {
     merged_by_queue(&mut provider, FIRST_NUMBER);
     provider.requests.lock().unwrap().get_mut(&SECOND_NUMBER).unwrap().head_oid =
         provider.live_trunk_tip.clone();
-    assert!(recover_listed_with_provider(&path, &store, approval, &provider).is_err());
+    assert!(
+        recover_listed_with_provider(&path, &store, approval, &provider, &Default::default())
+            .is_err()
+    );
     assert_eq!(provider.writes(), ["enqueue:11"]);
 }
 
@@ -1682,4 +1699,16 @@ async fn after_a_restart_a_fresh_preview_lists_the_remaining_writes_and_makes_no
     assert!(!rehearsal.writes.is_empty());
     assert!(rehearsal.writes.iter().all(|write| write.change_request_number != FIRST_NUMBER));
     assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_between_retarget_and_enqueue_leaves_the_layer_out_of_the_queue() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let path = approval.preview.repository_identity.clone();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    let stop = StackLandStop::default();
+    provider.stop_on_retarget = Some(stop.clone());
+    let run = recover_listed_with_provider(&path, &store, approval, &provider, &stop).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11", "retarget:12"]);
+    assert!(run.receipt.failure.is_some_and(|failure| failure.contains("was stopped")));
 }

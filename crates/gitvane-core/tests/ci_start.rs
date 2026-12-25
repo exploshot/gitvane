@@ -58,7 +58,9 @@ async fn a_start_is_refused_when_the_branch_moved() {
         "default_branch":"main","permissions":{"pull":true,"push":true,"admin":false},
         "html_url":WEB_URL});
     let absent = || answered(StatusCode::NOT_FOUND, json!({}));
+    let account = json!({"id":1,"login":"starter"});
     let transport = Arc::new(Scripted(Mutex::new(VecDeque::from([
+        answered(StatusCode::OK, account),
         answered(StatusCode::OK, repository.clone()),
         answered(StatusCode::OK, repository),
         answered(StatusCode::OK, json!([{"sha":MOVED_COMMIT}])),

@@ -7,8 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    Delta, ErrorCode, Index, IndexEntry, IndexEntryExtendedFlag, ObjectType, Oid, Repository,
-    Signature, StatusOptions, Tree,
+    Delta, ErrorCode, Index, IndexEntry, IndexEntryExtendedFlag, Oid, Repository, Signature,
+    StatusOptions, Tree,
 };
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{StashEntry, StashSaveRequest};
@@ -539,7 +539,7 @@ fn restore(
     let environment = GitEnvironmentPolicy::ScrubInherited;
     let mut outcome = None;
     let session = with_filters(repository, environment, FilterUse::Checkout, &|| Ok(()), || {
-        let mut restore_one = |(entry, target): (&Selected, Option<Version>)| -> Result<(), Error> {
+        let restored = dropped.into_iter().chain(kept).try_for_each(|(entry, target)| {
             let file = entry.relative();
             let content =
                 target.map(|version| content(repository, file, version, links)).transpose()?;
@@ -562,8 +562,8 @@ fn restore(
             }
             done.push(entry);
             Ok(())
-        };
-        outcome = Some(dropped.into_iter().chain(kept).try_for_each(&mut restore_one));
+        });
+        outcome = Some(restored);
         Ok(())
     });
     let written = match (outcome, session) {

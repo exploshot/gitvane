@@ -62,7 +62,8 @@ impl StagedAside {
             .map_err(failed)?;
         let mut stashed = delta_paths(written);
         stashed.extend(delta_paths(&restaged));
-        let overlapping = overlapping(&staged(&real)?, &stashed, ignores_case(repository)?);
+        let staged = staged(&real)?;
+        let overlapping = overlapping(&staged, &stashed, ignores_case(repository)?);
         if !overlapping.is_empty() {
             let paths = overlapping.iter().map(|path| encode(path)).collect();
             let reason = StashMutationRefusal::LocalChangesWouldBeOverwritten { paths };

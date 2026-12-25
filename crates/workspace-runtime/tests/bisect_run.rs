@@ -22,12 +22,14 @@ struct RecordingProgress {
 }
 
 impl BisectRunProgress for RecordingProgress {
-    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) {
+    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) -> Result<(), Error> {
         self.started.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 
-    fn step_finished(&self, _outcome: &BisectRunOutcome) {
+    fn step_finished(&self, _outcome: &BisectRunOutcome) -> Result<(), Error> {
         self.finished.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 

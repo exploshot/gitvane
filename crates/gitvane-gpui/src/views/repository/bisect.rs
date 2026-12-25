@@ -1,6 +1,6 @@
 use shared_types::RevertRequest;
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
-use workspace_runtime::bisect_run::{BisectRunEnd, BisectRunStop};
+use workspace_runtime::bisect_run::BisectRunEnd;
 
 use crate::element_ids::BISECT_STOP_CONFIRMATION;
 use crate::model::{BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal};
@@ -575,6 +575,9 @@ impl RepositoryView {
     }
 
     pub(super) fn open_bisect_run(&mut self, worktree_path: String, cx: &mut Context<Self>) {
+        if self.bisect.run.is_active() {
+            return;
+        }
         let generation = self.bisect.run.open(worktree_path);
         self.bisect_run_modal.open();
         self.resolve_bisect_run_access(generation, cx);
@@ -635,7 +638,9 @@ impl RepositoryView {
             BisectRunAction::SetCommand(value) => self.bisect.run.set_command(value),
             BisectRunAction::SetTimeoutSecs(value) => self.bisect.run.set_timeout_secs_text(value),
             BisectRunAction::Start => {
-                self.start_bisect_run(cx);
+                if matches!(self.bisect.run.stage(), Some(BisectRunStage::Ready(_))) {
+                    self.start_bisect_run(cx);
+                }
                 return;
             }
             BisectRunAction::Stop => self.bisect.run.request_stop(),
@@ -645,10 +650,7 @@ impl RepositoryView {
                 return;
             }
             BisectRunAction::Dismiss => {
-                if matches!(
-                    self.bisect.run.stage(),
-                    Some(BisectRunStage::Running | BisectRunStage::Stopping)
-                ) {
+                if self.bisect.run.is_active() {
                     self.bisect.run.request_stop();
                 } else {
                     self.bisect.run.close();
@@ -659,18 +661,22 @@ impl RepositoryView {
     }
 
     fn save_bisect_run_access(&mut self, cx: &mut Context<Self>) {
-        let Some(choice) = self.bisect.run.picked_access() else {
+        let Some((choice, generation)) = self.bisect.run.begin_access_save() else {
             return;
         };
         let path = self.path.clone();
         let future = self.runtime.set_repository_agent_choice(path, choice);
+        cx.notify();
         self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, future, cx, |view, outcome, cx| {
             match outcome {
-                Ok(()) => {
-                    let generation = view.bisect.run.begin_resolve();
+                Ok(()) if view.bisect.run.awaits(generation) => {
                     view.resolve_bisect_run_access(generation, cx);
                 }
+                Ok(()) => {}
                 Err(error) => {
+                    if view.bisect.run.awaits(generation) {
+                        view.bisect.run.ask_access_again();
+                    }
                     view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
                 }
             }
@@ -740,19 +746,23 @@ impl RepositoryView {
     }
 
     fn confirm_bisect_run_pause(&mut self, cx: &mut Context<Self>) {
-        let Some(BisectRunStage::Paused { commit_oid }) = self.bisect.run.stage().cloned() else {
+        let Some((commit_oid, generation)) = self.bisect.run.begin_continue() else {
             return;
         };
         let path = self.path.clone();
         let future = self.runtime.confirm_fork_run(path, commit_oid);
+        cx.notify();
         self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
             match outcome {
-                Ok(()) => {
+                Ok(()) if view.bisect.run.awaits(generation) => {
                     view.start_bisect_run(cx);
                     return;
                 }
+                Ok(()) => {}
                 Err(error) => {
-                    view.bisect.run.close();
+                    if view.bisect.run.awaits(generation) {
+                        view.bisect.run.close();
+                    }
                     view.report_operation_error(copy::BISECT_RUN_START_FAILED, &error, cx);
                 }
             }
@@ -775,7 +785,7 @@ impl RepositoryView {
                 self.announce(copy::BISECT_RUN_CANCELLED, cx);
             }
             Ok(BisectRunEnd::Stopped { state, reason, output_excerpt }) => {
-                let line = copy::bisect_run_stopped_line(&bisect_run_stop_reason_text(&reason));
+                let line = copy::bisect_run_stopped_line(&reason.message());
                 self.bisect.run.stopped(state, line, output_excerpt);
             }
             Err(error) => {
@@ -785,17 +795,5 @@ impl RepositoryView {
         }
         self.reload(cx);
         cx.notify();
-    }
-}
-
-fn bisect_run_stop_reason_text(reason: &BisectRunStop) -> String {
-    match reason {
-        BisectRunStop::CommandNotRunnable { exit_code } => {
-            copy::bisect_run_stop_not_runnable(*exit_code)
-        }
-        BisectRunStop::ExitCode { exit_code } => copy::bisect_run_stop_exit_code(*exit_code),
-        BisectRunStop::Signal { signal } => copy::bisect_run_stop_signal(*signal),
-        BisectRunStop::TimedOut => copy::BISECT_RUN_STOP_TIMED_OUT.to_owned(),
-        BisectRunStop::StartFailed { reason } => copy::bisect_run_stop_start_failed(reason),
     }
 }

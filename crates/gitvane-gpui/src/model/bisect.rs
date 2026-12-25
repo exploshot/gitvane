@@ -500,6 +500,34 @@ impl BisectRunModel {
         self.access_loads.begin()
     }
 
+    pub fn begin_access_save(&mut self) -> Option<(RepositoryAgentChoice, u64)> {
+        if !matches!(self.stage, Some(BisectRunStage::AskAccess)) {
+            return None;
+        }
+        let choice = self.picked_access?;
+        Some((choice, self.begin_resolve()))
+    }
+
+    pub fn begin_continue(&mut self) -> Option<(String, u64)> {
+        let Some(BisectRunStage::Paused { commit_oid }) = self.stage.clone() else {
+            return None;
+        };
+        Some((commit_oid, self.begin_resolve()))
+    }
+
+    pub fn awaits(&self, generation: u64) -> bool {
+        matches!(self.stage, Some(BisectRunStage::Resolving))
+            && self.access_loads.admits(generation)
+    }
+
+    pub fn ask_access_again(&mut self) {
+        self.stage = Some(BisectRunStage::AskAccess);
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(self.stage, Some(BisectRunStage::Running | BisectRunStage::Stopping))
+    }
+
     pub fn close(&mut self) {
         let access_loads = std::mem::take(&mut self.access_loads);
         *self = Self { access_loads, ..Self::default() };
@@ -510,9 +538,7 @@ impl BisectRunModel {
         generation: u64,
         resolved: Result<Option<RepositoryAgentChoice>, &'static str>,
     ) -> bool {
-        if !matches!(self.stage, Some(BisectRunStage::Resolving))
-            || !self.access_loads.admits(generation)
-        {
+        if !self.awaits(generation) {
             return false;
         }
         self.stage = Some(match resolved {

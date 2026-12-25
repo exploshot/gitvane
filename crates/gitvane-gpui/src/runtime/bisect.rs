@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::bisect::BisectState;
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::bisect_run::{
@@ -25,17 +25,21 @@ struct ChannelProgress {
     events: mpsc::UnboundedSender<BisectRunEvent>,
 }
 
+impl ChannelProgress {
+    fn send(&self, event: BisectRunEvent) -> Result<()> {
+        self.events
+            .send(event)
+            .map_err(|_| Error::Ipc { detail: copy::BISECT_RUN_VIEW_CLOSED.to_owned() })
+    }
+}
+
 impl BisectRunProgress for ChannelProgress {
-    fn step_started(&self, commit_oid: &str, steps_left: Option<u32>) {
-        let _ = self
-            .events
-            .send(BisectRunEvent::StepStarted { commit_oid: commit_oid.to_owned(), steps_left });
+    fn step_started(&self, commit_oid: &str, steps_left: Option<u32>) -> Result<()> {
+        self.send(BisectRunEvent::StepStarted { commit_oid: commit_oid.to_owned(), steps_left })
     }
 
-    fn step_finished(&self, outcome: &BisectRunOutcome) {
-        let _ = self
-            .events
-            .send(BisectRunEvent::StepFinished { output_excerpt: outcome.output_excerpt.clone() });
+    fn step_finished(&self, outcome: &BisectRunOutcome) -> Result<()> {
+        self.send(BisectRunEvent::StepFinished { output_excerpt: outcome.output_excerpt.clone() })
     }
 }
 

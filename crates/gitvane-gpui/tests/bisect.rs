@@ -282,7 +282,10 @@ fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     assert_ne!(returned.current, initial.current);
     model.record_step_finished("first output");
     let refused = returned.current.clone().expect("later commit");
-    model.pause(returned.clone(), refused);
+    model.pause(returned.clone(), refused.clone());
+    let (confirmed, _generation) = model.begin_continue().expect("paused run");
+    assert_eq!(confirmed, refused);
+    assert!(model.begin_continue().is_none(), "a second confirm must not start a second run");
     let continued = model.state_for_run(&visible).expect("same worktree still exists").clone();
     assert_eq!(continued, returned);
     let (sender, _receiver) = tokio::sync::watch::channel(false);
@@ -300,4 +303,18 @@ fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     assert_eq!(model.progress.tested, 2);
     assert_ne!(next.current, returned.current);
     assert!(model.state_for_run(&visible[..1]).is_none(), "a missing bisect cannot continue");
+}
+
+#[test]
+fn a_form_closed_while_the_choice_is_saved_stays_closed() {
+    let mut model = BisectRunModel::default();
+    let generation = model.open("/repo/.bisect-worktree".to_owned());
+    model.resolve_access(generation, Ok(None));
+    model.pick_access(RepositoryAgentChoice::OnThisComputer);
+    let (_choice, saving) = model.begin_access_save().expect("picked choice");
+    assert!(model.begin_access_save().is_none());
+    model.close();
+    assert!(!model.awaits(saving));
+    model.open("/repo/.other-worktree".to_owned());
+    assert!(!model.awaits(saving), "a save of the closed form must not answer the new one");
 }

@@ -436,17 +436,7 @@ fn stopped_output(
     reason: BisectRunStop,
     output_excerpt: &str,
 ) -> Result<Output, Failure> {
-    let message = match &reason {
-        BisectRunStop::CommandNotRunnable { exit_code } => {
-            format!("the command cannot be run (exit {exit_code})")
-        }
-        BisectRunStop::ExitCode { exit_code } => format!("the command exited {exit_code}"),
-        BisectRunStop::Signal { signal } => format!("the command was killed by signal {signal}"),
-        BisectRunStop::TimedOut => "the command timed out".to_owned(),
-        BisectRunStop::StartFailed { reason } => {
-            format!("the command could not start: {}", sanitize(reason))
-        }
-    };
+    let message = reason.message();
     let mut text =
         format!("{}\nStopped: {message}; nothing was marked.\n", sanitize(&state.worktree_path));
     if !output_excerpt.is_empty() {

@@ -135,7 +135,9 @@ pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::agent_tooling_panel;
 pub use agents_header::agent_mode_header;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
-pub use bisect::{BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal};
+pub use bisect::{
+    BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
+};
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};

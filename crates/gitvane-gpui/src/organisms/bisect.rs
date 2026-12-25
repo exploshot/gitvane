@@ -576,7 +576,7 @@ fn bisect_run_form_body(
         )
         .child(
             layout::column(layout::COMPACT)
-                .child(section_title(copy::BISECT_RUN_TIMEOUT_LABEL))
+                .child(section_title(copy::bisect_run_timeout_label()))
                 .child(text_input(
                     BISECT_RUN_TIMEOUT_INPUT_ID,
                     &model.timeout_secs_text,
@@ -629,10 +629,9 @@ fn bisect_run_output(model: &BisectRunModel) -> Div {
         .child(scrollbar_frame(
             BISECT_RUN_OUTPUT_SCROLL_ID,
             &model.output_scroll,
-            div().id(BISECT_RUN_OUTPUT_SCROLL_ID).w_full().min_w_0().overflow_x_scroll().child(
+            div().id(BISECT_RUN_OUTPUT_SCROLL_ID).w_full().min_w_0().child(
                 muted_text(SharedString::from(model.progress.output_tail.clone()))
-                    .font_family(theme::MONO_FONT_FAMILY)
-                    .whitespace_nowrap(),
+                    .font_family(theme::MONO_FONT_FAMILY),
             ),
         ))
 }

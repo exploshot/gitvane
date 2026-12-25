@@ -52,6 +52,25 @@ pub enum BisectRunStop {
     StartFailed { reason: String },
 }
 
+impl BisectRunStop {
+    pub fn message(&self) -> String {
+        match self {
+            Self::CommandNotRunnable { exit_code } => {
+                format!("the command cannot be run (exit {exit_code})")
+            }
+            Self::ExitCode { exit_code } => format!("the command exited {exit_code}"),
+            Self::Signal { signal } => format!("the command was killed by signal {signal}"),
+            Self::TimedOut => "the command timed out".to_owned(),
+            Self::StartFailed { reason } => {
+                format!(
+                    "the command could not start: {}",
+                    shared_types::text_safety::sanitize(reason)
+                )
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 pub enum BisectRunClassification {
@@ -373,8 +392,13 @@ impl FlowProgress for BisectRunCancellation {
 }
 
 pub trait BisectRunProgress: Send + Sync {
-    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) {}
-    fn step_finished(&self, _outcome: &BisectRunOutcome) {}
+    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn step_finished(&self, _outcome: &BisectRunOutcome) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 pub struct NoopBisectRunProgress;
@@ -422,7 +446,7 @@ where
         let Some(current) = state.current.clone() else {
             return Err(Error::Bisect { reason: BisectRejection::CommitMoved }.into());
         };
-        progress.step_started(&current, state.steps_left);
+        progress.step_started(&current, state.steps_left)?;
         let outcome = step(
             setup.guest,
             setup.repository_path,
@@ -442,7 +466,7 @@ where
             }
             BisectRunStepResult::Cancelled => return Ok(BisectRunEnd::Cancelled(state)),
             BisectRunStepResult::Ran(step_outcome) => {
-                progress.step_finished(&step_outcome);
+                progress.step_finished(&step_outcome)?;
                 let BisectRunOutcome { classification, output_excerpt } = step_outcome;
                 match classification {
                     BisectRunClassification::Stop(reason) => {

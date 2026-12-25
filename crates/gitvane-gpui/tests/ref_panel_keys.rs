@@ -32,15 +32,13 @@ fn commit_manifest(repository: &Path, dependency: &str) {
     git(repository, &["commit", "--quiet", "-m", dependency]);
 }
 
-fn open_base_panel(mounted: &mut Mounted<'_>) -> String {
+fn open_base_panel(mounted: &mut Mounted<'_>) {
     let choice = choice_id(DEPENDENCIES_REF_BASE_SELECTOR, OTHER_BRANCH_CHOICE).to_string();
     let row = support::bounds(mounted.cx, DEPENDENCIES_REF_BASE_SELECTOR.to_owned())
         .expect("base ref row");
     let trigger = point(row.left() + px(TRIGGER_INSET), row.bottom() - px(TRIGGER_INSET));
     mounted.cx.simulate_click(trigger, Modifiers::none());
-    let listed = choice.clone();
-    mounted.wait_until(move |mounted| mounted.present(listed.clone()), "no ref panel");
-    choice
+    mounted.wait_until(move |mounted| mounted.present(choice.clone()), "no ref panel");
 }
 
 #[test]
@@ -76,7 +74,13 @@ fn the_ref_panel_picks_by_keyboard_and_closes_when_the_focus_leaves() {
         "the highlighted ref was not picked",
     );
 
-    let choice = open_base_panel(&mut mounted);
+    mounted.cx.simulate_keystrokes("down");
+    let choice = choice_id(DEPENDENCIES_REF_BASE_SELECTOR, OTHER_BRANCH_CHOICE).to_string();
+    let listed = choice.clone();
+    mounted.wait_until(
+        move |mounted| mounted.present(listed.clone()),
+        "the focus did not return to the trigger",
+    );
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::History, cx));
     mounted.redraw();
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));

@@ -6,8 +6,8 @@ use super::pull_request_preview_panel::{lines, pr_preview_panel};
 use crate::atoms::{action_click, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PR_PREVIEW_COMPARE_CLOSE_ID, PR_PREVIEW_COMPARE_ID, PR_PREVIEW_COMPARE_START_ID,
-    PR_PREVIEW_COMPARISON_SELECTOR,
+    PR_PREVIEW_COMPARE_CLOSE_ID, PR_PREVIEW_COMPARE_COPY_ID, PR_PREVIEW_COMPARE_ID,
+    PR_PREVIEW_COMPARE_START_ID, PR_PREVIEW_COMPARISON_SELECTOR,
 };
 use crate::model::{ComparisonAction, ComparisonView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
@@ -38,6 +38,13 @@ pub(super) fn comparison_controls(
                         PR_PREVIEW_COMPARE_START_ID,
                         copy::PREVIEW_COMPARE_START,
                         ComparisonAction::Start,
+                    )
+                }))
+                .children(view.can_copy.then(|| {
+                    control(
+                        PR_PREVIEW_COMPARE_COPY_ID,
+                        copy::PREVIEW_COPY_CONFIGURATION,
+                        ComparisonAction::CopyConfiguration,
                     )
                 }))
                 .children(view.can_close.then(|| {

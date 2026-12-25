@@ -2,13 +2,15 @@ use std::collections::HashMap;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PreviewComponents, PreviewFile, PreviewModel, PreviewSide, PreviewStep, PreviewTarget,
+    PreviewComponents, PreviewField, PreviewFile, PreviewModel, PreviewPlaces, PreviewSide,
+    PreviewStep, PreviewTarget,
 };
-use gpui::{WebViewHandle, is_loopback_url};
+use gpui::{WebViewHandle, is_loopback_url, is_remote_url, loopback_route};
 use shared_types::DiffFileStatus;
 use shared_types::preview::{
-    PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession, PreviewSessionOutcome,
-    PreviewUnavailable,
+    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewConnection,
+    PreviewIdentity, PreviewPhase, PreviewProposal, PreviewReadiness, PreviewRejection,
+    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::provider::ProviderChangedFile;
 use workspace_runtime::preview::{PreviewLaunch, PreviewReview, PreviewReviewState};
@@ -172,4 +174,122 @@ fn the_page_before_looks_for_the_old_path_and_names_new_files() {
     let deleted = changed(DiffFileStatus::Deleted, "src/Gone.vue", None);
     let after = components.view(&deleted, PreviewSide::Head).expect("the file has a view");
     assert_eq!(after.line, Some(copy::PREVIEW_FILE_REMOVED));
+}
+
+fn configured() -> PreviewSettings {
+    let command =
+        |args: &str| PreviewCommand { executable: "npm".to_owned(), args: vec![args.to_owned()] };
+    PreviewSettings {
+        identity: identity(),
+        proposal: PreviewProposal {
+            schema_version: PREVIEW_SCHEMA_VERSION,
+            project_root: ".".to_owned(),
+            image: "image".to_owned(),
+            toolchain: "node".to_owned(),
+            install: command("ci"),
+            start: command("start"),
+            readiness: PreviewReadiness { port: PORT, route: "/".to_owned() },
+            capabilities: PreviewCapabilities {
+                browser: true,
+                screenshots: false,
+                interaction: false,
+            },
+            egress_hosts: Vec::new(),
+            requirements: Vec::new(),
+        },
+        proposal_sha256: "digest".to_owned(),
+        local_authorization: None,
+    }
+}
+
+#[test]
+fn the_configuration_form_starts_from_the_proposal_and_keeps_a_refused_value() {
+    let mut model = opened(PreviewSessionOutcome::Absent);
+    let state = PreviewReviewState {
+        identity: identity(),
+        settings: Some(configured()),
+        session: PreviewSessionOutcome::Absent,
+        preconditions: Vec::new(),
+        preflight_error: None,
+    };
+    model.apply_open(model.sequence(), PreviewReview::Opened(Box::new(state)));
+    assert!(model.begin_configure());
+    model.apply_form(model.sequence(), false);
+    let form = model.form().expect("the form is open");
+    assert_eq!(form.text(PreviewField::Install), "npm ci");
+    assert_eq!(form.text(PreviewField::Port), PORT.to_string());
+
+    model.edit_form(PreviewField::Port, "no number".to_owned());
+    assert_eq!(model.begin_save(), Some(Err(PreviewRejection::InvalidPort)));
+    assert_eq!(model.form().map(|form| form.text(PreviewField::Port)), Some("no number"));
+
+    model.edit_form(PreviewField::Port, "4000".to_owned());
+    model.edit_form(PreviewField::Environment, "API_URL, SEED".to_owned());
+    let (saved, edit) = model.begin_save().expect("the form is open").expect("valid values");
+    assert_eq!(saved, identity());
+    assert_eq!(edit.port, Some(4000));
+    assert_eq!(edit.environment, Some(vec!["API_URL".to_owned(), "SEED".to_owned()]));
+    assert_eq!(model.begin_save(), None);
+}
+
+#[test]
+fn both_sides_share_the_place_of_their_pull_request_without_query_or_bootstrap() {
+    let page = "http://127.0.0.1:4173/cart?token=secret#part";
+    assert_eq!(loopback_route(PORT, page), Some("/cart"));
+    assert_eq!(loopback_route(PORT, "http://127.0.0.1:41730/cart"), None);
+
+    let mut places = PreviewPlaces::default();
+    places.remember(&identity(), "/cart");
+    places.remember(&identity(), "/__gitvane_preview_bootstrap/secret");
+    places.remember(&identity(), "/a?token=secret");
+    let before = PreviewIdentity { revision: "base".to_owned(), ..identity() };
+    assert_eq!(places.place(&before), Some("/cart"));
+    let other = PreviewIdentity { pull_request_id: "another".to_owned(), ..identity() };
+    assert_eq!(places.place(&other), None);
+}
+
+#[test]
+fn only_a_link_to_another_computer_leaves_the_preview() {
+    for remote in ["https://example.com/a", "http://example.com:8080/?q=a@b"] {
+        assert!(is_remote_url(remote), "{remote}");
+    }
+    for refused in [
+        "file:///etc/hosts",
+        "javascript:alert(1)",
+        "http://127.0.0.1:9000/",
+        "http://localhost./",
+        "http://example.com@127.0.0.1/",
+        "https://github.com@evil.example/",
+        "http://[::ffff:7f00:1]/",
+        "http://[::ffff:0:0]/",
+        "http://[::1]:80/",
+        "https://",
+    ] {
+        assert!(!is_remote_url(refused), "{refused}");
+    }
+}
+
+const WEB_VIEW_BACKEND: &str = include_str!("../../../vendor/gpui-pre-macos/src/web_view.rs");
+
+fn backend_block(start: &str, end: &str) -> &'static str {
+    let (_, rest) = WEB_VIEW_BACKEND.split_once(start).expect("the block starts");
+    rest.split_once(end).expect("the block ends").0
+}
+
+#[test]
+fn only_a_click_of_the_person_leaves_the_preview() {
+    let run = backend_block("fn run_script(", "fn place(");
+    let gated = "if runs_without_gesture()";
+    let silent = "_evaluateJavaScriptWithoutUserGesture: &*script";
+    assert!(run.find(gated).expect("gated") < run.find(silent).expect("silent"));
+    let followed = backend_block("fn followed_link(", "define_class!");
+    for required in [
+        "!runs_without_gesture()",
+        "respondsToSelector(sel!(_isUserInitiated))",
+        "WKNavigationType::LinkActivated",
+        "|| !initiated",
+        "is_remote_url(&url)",
+    ] {
+        assert!(followed.contains(required), "{required}");
+    }
 }

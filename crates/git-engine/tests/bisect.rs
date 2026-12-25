@@ -613,10 +613,12 @@ fn possible_bisect_commits_excludes_skipped_and_respects_paths() {
 
     let all = git_engine::possible_bisect_commits(
         repo_path,
-        &bad.to_string(),
-        &good_text,
-        &[],
-        false,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
         &[],
         ENV,
         &|| Ok(()),
@@ -627,11 +629,13 @@ fn possible_bisect_commits_excludes_skipped_and_respects_paths() {
     let skipped = vec![commits[2].to_string()];
     let minus_skipped = git_engine::possible_bisect_commits(
         repo_path,
-        &bad.to_string(),
-        &good_text,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
         &skipped,
-        false,
-        &[],
         ENV,
         &|| Ok(()),
     )
@@ -642,11 +646,13 @@ fn possible_bisect_commits_excludes_skipped_and_respects_paths() {
     let paths = vec![TRACKED_FILE.to_owned()];
     let path_limited = git_engine::possible_bisect_commits(
         repo_path,
-        &bad.to_string(),
-        &good_text,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &paths,
+        },
         &[],
-        false,
-        &paths,
         ENV,
         &|| Ok(()),
     )
@@ -678,10 +684,12 @@ fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
 
     let first_parent_only = git_engine::possible_bisect_commits(
         repo_path,
-        &bad.to_string(),
-        &good_text,
-        &[],
-        true,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: true,
+            paths: &[],
+        },
         &[],
         ENV,
         &|| Ok(()),
@@ -693,10 +701,12 @@ fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
 
     let full = git_engine::possible_bisect_commits(
         repo_path,
-        &bad.to_string(),
-        &good_text,
-        &[],
-        false,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
         &[],
         ENV,
         &|| Ok(()),
@@ -716,10 +726,12 @@ fn possible_bisect_commits_refuses_anything_but_full_commit_ids() {
     for (bad, good) in [(injected.as_str(), tip.as_str()), (tip.as_str(), injected.as_str())] {
         let refused = git_engine::possible_bisect_commits(
             scratch.path(),
-            bad,
-            &[good.to_owned()],
-            &[],
-            false,
+            &git_engine::BisectRangeQuery {
+                bad,
+                good: &[good.to_owned()],
+                first_parent: false,
+                paths: &[],
+            },
             &[],
             ENV,
             &|| Ok(()),

@@ -1894,11 +1894,13 @@ fn dispatch_read(
         ReadOperation::PossibleBisectCommits { bad, good, skipped, first_parent, paths } => {
             git_engine::possible_bisect_commits(
                 path,
-                &bad,
-                &good,
+                &git_engine::BisectRangeQuery {
+                    bad: &bad,
+                    good: &good,
+                    first_parent,
+                    paths: &paths,
+                },
                 &skipped,
-                first_parent,
-                &paths,
                 environment,
                 checkpoint,
             )

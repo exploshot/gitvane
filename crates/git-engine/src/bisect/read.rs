@@ -39,11 +39,11 @@ const POSSIBLE_COMMIT_INVALID: &str = "a bisect range takes full commit ids only
 const PATH_SEPARATOR_TOKEN: &str = "--";
 const SKIPPED_WALL_LINE: &str = "# only skipped commits left to test";
 
-pub(super) struct BisectRangeQuery<'a> {
-    pub(super) bad: &'a str,
-    pub(super) good: &'a [String],
-    pub(super) first_parent: bool,
-    pub(super) paths: &'a [String],
+pub struct BisectRangeQuery<'a> {
+    pub bad: &'a str,
+    pub good: &'a [String],
+    pub first_parent: bool,
+    pub paths: &'a [String],
 }
 
 impl BisectRangeQuery<'_> {

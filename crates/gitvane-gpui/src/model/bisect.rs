@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::{CommitPullRequest, CommitPullRequests};
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
@@ -128,7 +128,11 @@ impl BisectPossibleRange {
         }
     }
 
-    pub fn resolve(&mut self, generation: u64, outcome: Result<Vec<String>>) -> Option<Error> {
+    pub fn resolve(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<String>, Error>,
+    ) -> Option<Error> {
         if !self.loads.admits(generation) {
             return None;
         }

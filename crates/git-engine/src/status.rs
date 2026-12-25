@@ -30,6 +30,7 @@ mod worktree_changes;
 
 use head_changes::{HeadChange, head_changes};
 pub(crate) use ignore_rules::SparsePatterns;
+pub(crate) use index_file::shared_index_name;
 use index_file::{Entry, IndexFile};
 use renames::{Side, pair_renames};
 use untracked::untracked_paths;
@@ -37,7 +38,6 @@ pub(crate) use worktree_changes::repository_head;
 use worktree_changes::{WorktreeChange, worktree_changes};
 
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
-const INDEX_FILE: &str = "index";
 const FILE_TYPE_MASK: u32 = 0o170_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
@@ -615,7 +615,7 @@ fn compared_entries(
         .workdir()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() })?;
     let limit = rename_limit(repo)?;
-    let index = IndexFile::read(&repo.path().join(INDEX_FILE), repo.object_format())?;
+    let index = IndexFile::read(repo)?;
     let mut records = Records::new();
     let staged = head_changes(repo, &index, checkpoint)?;
     record_staged(repo, staged, limit, checkpoint, &mut records)?;
@@ -657,7 +657,7 @@ pub(crate) fn unstaged_paths(
         .workdir()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() })?;
     let conventions = Conventions::read(repo)?;
-    let index = IndexFile::read(&repo.path().join(INDEX_FILE), repo.object_format())?;
+    let index = IndexFile::read(repo)?;
     let no_untracked = UntrackedFilesMode::No;
     let changed = worktree_changes(repo, workdir, &index, conventions, &no_untracked, checkpoint)?;
     let mut tracked: Vec<_> = changed

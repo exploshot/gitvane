@@ -787,7 +787,6 @@ define_error_codes! {
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
     Error::CheckoutFilterUnavailable { .. } => "checkout_filter_unavailable", Refused,
-    Error::IndexExtensionUnsupported { .. } => "index_extension_unsupported", Refused,
     Error::CheckoutFilterFailed { .. } => "checkout_filter_failed", Refused,
     Error::CheckoutFilterPartial { .. } => "checkout_filter_partial", Internal,
     Error::Commit { cause: CommitCause::HookRejected, .. } => "commit_hook_rejected", Refused,

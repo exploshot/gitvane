@@ -105,6 +105,22 @@ fn drift_times(root: &Path) {
     }
 }
 
+fn holds(root: &Path, signature: &[u8]) -> bool {
+    let index = fs::read(root.join(".git/index")).unwrap();
+    index.windows(signature.len()).any(|bytes| bytes == signature)
+}
+
+fn split_index(root: &Path) {
+    git(root, &["config", "splitIndex.maxPercentChange", "100"]);
+    git(root, &["update-index", "--split-index"]);
+    write(root, "b.txt", "replaced\n");
+    write(root, "new.txt", "added\n");
+    fs::remove_file(root.join("dir/one.txt")).unwrap();
+    git(root, &["add", "-A"]);
+    write(root, "a.txt", &long_text(3));
+    assert!(holds(root, b"link\0"));
+}
+
 pub(crate) fn table() -> Vec<(&'static str, Setup)> {
     vec![
         ("clean", |_| {}),
@@ -293,6 +309,17 @@ pub(crate) fn table() -> Vec<(&'static str, Setup)> {
             git(root, &["checkout", "-q", "--orphan", "fresh"]);
         }),
         ("no index", |root| fs::remove_file(root.join(".git/index")).unwrap()),
+        ("split index", split_index),
+        ("sparse index", |root| {
+            write(root, "other/three.txt", "three\n");
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", "other"]);
+            git(root, &["sparse-checkout", "init", "--cone", "--sparse-index"]);
+            git(root, &["sparse-checkout", "set", "other"]);
+            write(root, "a.txt", &long_text(3));
+            write(root, "other/four.txt", "four\n");
+            assert!(holds(root, b"sdir"));
+        }),
         ("sparse checkout", |root| {
             git(root, &["config", "core.sparseCheckout", "true"]);
             write(root, ".git/info/sparse-checkout", "/*\n!/dir/\n");
@@ -482,18 +509,6 @@ fn compare_table() {
 fn every_kind_of_change_reads_as_stock_git_reports_it() {
     test_support::isolate_ambient_git_config();
     compare_table();
-}
-
-#[test]
-fn an_index_that_needs_another_file_is_refused_by_name() {
-    let directory = tempfile::tempdir().unwrap();
-    seed(directory.path());
-    git(directory.path(), &["update-index", "--split-index"]);
-    let refused = get_repository_status(directory.path().to_str().unwrap()).unwrap_err();
-    let shared_errors::Error::IndexExtensionUnsupported { extension } = refused else {
-        panic!("{refused:?}");
-    };
-    assert_eq!(extension, "link");
 }
 
 #[test]

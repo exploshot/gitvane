@@ -771,6 +771,17 @@ struct RepositorySelection {
 
 static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 
+pub(crate) fn index_path(repo: &Repository) -> PathBuf {
+    let selected = REPOSITORY_SELECTION
+        .get()
+        .filter(|selection| repo.workdir() == Some(selection.root.as_path()))
+        .and_then(|selection| selection.index_file.clone());
+    match selected {
+        Some(selected) => selected,
+        None => repo.path().join(INDEX_FILE_NAME),
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RepositoryBinding {
     workdir: PathBuf,

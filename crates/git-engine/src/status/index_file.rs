@@ -2,10 +2,13 @@ use std::ops::Range;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use git2::{ObjectFormat, Oid};
+use git2::{
+    Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, ObjectFormat, Oid, Repository,
+};
 use shared_errors::Error;
 
 use super::{STATUS_INDEX_OPERATION, file_error};
+use crate::repository::{git_err, index_path, open_repository_path};
 
 const SIGNATURE: &[u8] = b"DIRC";
 const WORD_BYTES: usize = 4;
@@ -23,11 +26,15 @@ const VARINT_CONTINUES: u8 = 0x80;
 const VARINT_VALUE: u8 = 0x7f;
 const VARINT_BITS: u32 = 7;
 const TREE_EXTENSION: &[u8] = b"TREE";
+const SPLIT_EXTENSION: &[u8] = b"link";
+const SPARSE_EXTENSION: &[u8] = b"sdir";
+const SHARED_INDEX_PREFIX: &str = "sharedindex.";
 const INVALID_CACHED_TREE: &str = "-1";
 const DAMAGED: &str = "the index file is damaged";
 const UNSORTED: &str = "the index file is damaged: its entries are not in order";
 const TOO_DEEP: &str = "directories are nested too deep";
 pub(super) const MAX_TREE_DEPTH: usize = 2048;
+const UNKNOWN_EXTENSION: &str = "the index file has an extension that is not supported";
 const UNSUPPORTED_VERSION: &str = "the index file has an unsupported version";
 const UNSUPPORTED_FORMAT: &str = "the repository has an unsupported object format";
 const SHA1_BYTES: usize = 20;
@@ -83,8 +90,24 @@ pub(super) struct IndexFile {
     pub(super) written: (u32, u32),
 }
 
+struct Content {
+    entries: Vec<Entry>,
+    cached_tree: Option<CachedTree>,
+    shared: Option<Oid>,
+    sparse: bool,
+}
+
+pub(crate) fn shared_index_name(
+    bytes: &[u8],
+    format: ObjectFormat,
+) -> Result<Option<String>, Error> {
+    let shared = Reader::of(bytes, format)?.content()?.shared;
+    Ok(shared.map(|id| format!("{SHARED_INDEX_PREFIX}{id}")))
+}
+
 impl IndexFile {
-    pub(super) fn read(path: &Path, format: ObjectFormat) -> Result<Self, Error> {
+    pub(super) fn read(repo: &Repository) -> Result<Self, Error> {
+        let path = &index_path(repo);
         let mut file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -96,18 +119,29 @@ impl IndexFile {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut bytes)
             .map_err(|error| file_error(path, error))?;
-        let id_bytes = match format {
-            ObjectFormat::Sha1 => SHA1_BYTES,
-            ObjectFormat::Sha256 => SHA256_BYTES,
-            _ => return Err(damaged(UNSUPPORTED_FORMAT)),
-        };
-        let body = bytes
-            .len()
-            .checked_sub(id_bytes)
-            .and_then(|end| bytes.get(..end))
-            .ok_or_else(|| damaged(DAMAGED))?;
-        let (entries, cached_tree) = Reader { bytes: body, at: 0, id_bytes }.index()?;
-        Ok(Self { entries, cached_tree, written })
+        let content = Reader::of(&bytes, repo.object_format())?.content()?;
+        let mut index =
+            Self { entries: content.entries, cached_tree: content.cached_tree, written };
+        if content.shared.is_some() || content.sparse {
+            index.entries = whole_entries(repo, path)?;
+            let now = std::fs::metadata(path).map_err(|error| file_error(path, error))?;
+            let read = file.metadata().map_err(|error| file_error(path, error))?;
+            if content.sparse || Stat::of(&now) != Stat::of(&read) {
+                index.cached_tree = None;
+            }
+        }
+        index.require_order()?;
+        Ok(index)
+    }
+
+    fn require_order(&self) -> Result<(), Error> {
+        let named = self.entries.first().is_none_or(|entry| !entry.path.is_empty());
+        let ascends =
+            |pair: &[Entry]| (&pair[0].path, pair[0].stage) < (&pair[1].path, pair[1].stage);
+        if named && self.entries.windows(2).all(ascends) {
+            return Ok(());
+        }
+        Err(damaged(UNSORTED))
     }
 
     pub(super) fn is_racy(&self, stat: &Stat) -> bool {
@@ -122,6 +156,41 @@ impl IndexFile {
     }
 }
 
+fn whole_entries(repo: &Repository, path: &Path) -> Result<Vec<Entry>, Error> {
+    let failed = |error| git_err(STATUS_INDEX_OPERATION, error);
+    let opened = open_repository_path(repo.path())?;
+    let mut index = Index::open_ext(path, repo.object_format()).map_err(failed)?;
+    opened.set_index(&mut index).map_err(failed)?;
+    let mut entries: Vec<_> = index.iter().map(Entry::from).collect();
+    entries
+        .sort_unstable_by(|left, right| (&left.path, left.stage).cmp(&(&right.path, right.stage)));
+    Ok(entries)
+}
+
+impl From<IndexEntry> for Entry {
+    fn from(entry: IndexEntry) -> Self {
+        let extended = IndexEntryExtendedFlag::from_bits_truncate(entry.flags_extended);
+        Self {
+            path: entry.path,
+            id: entry.id,
+            mode: entry.mode,
+            stat: Stat {
+                mtime: (entry.mtime.seconds() as u32, entry.mtime.nanoseconds()),
+                ctime: (entry.ctime.seconds() as u32, entry.ctime.nanoseconds()),
+                dev: entry.dev,
+                ino: entry.ino,
+                uid: entry.uid,
+                gid: entry.gid,
+                size: entry.file_size,
+            },
+            stage: (entry.flags & STAGE_MASK) >> STAGE_SHIFT,
+            assume_unchanged: entry.flags & IndexEntryFlag::VALID.bits() != 0,
+            skip_worktree: extended.contains(IndexEntryExtendedFlag::SKIP_WORKTREE),
+            intent_to_add: extended.contains(IndexEntryExtendedFlag::INTENT_TO_ADD),
+        }
+    }
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -129,7 +198,21 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn index(&mut self) -> Result<(Vec<Entry>, Option<CachedTree>), Error> {
+    fn of(bytes: &'a [u8], format: ObjectFormat) -> Result<Self, Error> {
+        let id_bytes = match format {
+            ObjectFormat::Sha1 => SHA1_BYTES,
+            ObjectFormat::Sha256 => SHA256_BYTES,
+            _ => return Err(damaged(UNSUPPORTED_FORMAT)),
+        };
+        let body = bytes
+            .len()
+            .checked_sub(id_bytes)
+            .and_then(|end| bytes.get(..end))
+            .ok_or_else(|| damaged(DAMAGED))?;
+        Ok(Self { bytes: body, at: 0, id_bytes })
+    }
+
+    fn content(&mut self) -> Result<Content, Error> {
         if self.take(SIGNATURE.len())? != SIGNATURE {
             return Err(damaged(DAMAGED));
         }
@@ -145,16 +228,9 @@ impl<'a> Reader<'a> {
                 None => &[],
             };
             let entry = self.entry(version, previous)?;
-            let ascends = match entries.last() {
-                Some(last) => (&last.path, last.stage) < (&entry.path, entry.stage),
-                None => !entry.path.is_empty(),
-            };
-            if !ascends {
-                return Err(damaged(UNSORTED));
-            }
             entries.push(entry);
         }
-        let mut cached_tree = None;
+        let (mut cached_tree, mut shared, mut sparse) = (None, None, false);
         while self.at < self.bytes.len() {
             let signature = self.take(WORD_BYTES)?;
             let length = self.word()? as usize;
@@ -164,13 +240,16 @@ impl<'a> Reader<'a> {
                     let mut reader = Reader { bytes: content, at: 0, id_bytes: self.id_bytes };
                     cached_tree = Some(reader.cached_tree()?);
                 }
+            } else if signature == SPLIT_EXTENSION {
+                let id = Reader { bytes: content, at: 0, id_bytes: self.id_bytes }.id()?;
+                shared = Some(id).filter(|id| !id.is_zero());
+            } else if signature == SPARSE_EXTENSION {
+                sparse = true;
             } else if !signature[0].is_ascii_uppercase() {
-                return Err(Error::IndexExtensionUnsupported {
-                    extension: String::from_utf8_lossy(signature).into_owned(),
-                });
+                return Err(damaged(UNKNOWN_EXTENSION));
             }
         }
-        Ok((entries, cached_tree))
+        Ok(Content { entries, cached_tree, shared, sparse })
     }
 
     fn entry(&mut self, version: u32, previous: &[u8]) -> Result<Entry, Error> {

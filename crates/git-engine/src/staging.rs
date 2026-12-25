@@ -21,7 +21,7 @@ use crate::{
     GitEnvironmentPolicy,
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
-    external_filter::commit_index,
+    external_filter::{FilterUse, commit_index, with_clean_filters, with_filters},
     index_add::{AddOptions, add_to_index, remove_from_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
@@ -667,6 +667,11 @@ fn apply_selection(
         before,
         confirm_without_backup,
     };
+    if matches!(location, ApplyLocation::WorkDir)
+        && let Some(sides) = worktree_form_sides(&context, &delta, &patch)?
+    {
+        return discard_in_worktree_form(&context, &sides, hunk_index, &selection.lines);
+    }
     match &selection.lines {
         HunkLineSelection::WholeHunk => apply_whole_hunk(&context, &delta, &patch, hunk_index),
         HunkLineSelection::Lines { line_indices } => {
@@ -763,6 +768,7 @@ fn unterminated_line() -> Error {
 struct HunkPatch {
     begin: usize,
     end: usize,
+    other_begin: usize,
     lines: Vec<(char, Vec<u8>)>,
 }
 
@@ -795,6 +801,96 @@ fn apply_line_selection(
     write_partial_index(repo, path, &content).map(|()| DiscardCaptureOutcome::default())
 }
 
+struct WorktreeFormSides {
+    working: Vec<u8>,
+    hunks: Vec<HunkPatch>,
+}
+
+fn worktree_form_sides(
+    context: &PartialContext<'_>,
+    delta: &DiffDelta<'_>,
+    patch: &Patch<'_>,
+) -> Result<Option<WorktreeFormSides>, Error> {
+    let PartialContext { repo, path, .. } = *context;
+    if crate::agent_worktrees::is_managed_filter_worktree(repo)? {
+        return Ok(None);
+    }
+    let raw = crate::path_identity::decode(path)?;
+    let relative = Path::new(OsStr::from_bytes(&raw));
+    let committed = repo
+        .find_blob(delta.old_file().id())
+        .map_err(|err| staging_err("partial_blob_read", err))?;
+    let working = std::fs::read(validated_repo_path(repo, path)?).map_err(snapshot_io)?;
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let restored = with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        repo.filter_to_worktree(relative, &committed)
+            .map_err(|err| staging_err("partial_smudge", err))
+    })?;
+    let shown =
+        repo.filter_to_odb(relative, &working).map_err(|err| staging_err("partial_clean", err))?;
+    if restored == committed.content() && shown == working {
+        return Ok(None);
+    }
+    let stored = with_clean_filters(repo, environment, || {
+        repo.filter_to_odb(relative, &restored).map_err(|err| staging_err("partial_clean", err))
+    })?;
+    if stored != committed.content()
+        || line_count(&restored) != line_count(committed.content())
+        || line_count(&shown) != line_count(&working)
+    {
+        return Err(unsupported_partial());
+    }
+    let working_lines = lines_of(&working);
+    let restored_lines = lines_of(&restored);
+    let mut hunks = read_hunks(patch, true)?;
+    for hunk in &mut hunks {
+        let (mut kept, mut returning) = (hunk.begin, hunk.other_begin);
+        for (origin, content) in &mut hunk.lines {
+            let line = if *origin == DELETION_ORIGIN {
+                returning += 1;
+                restored_lines.get(returning - 1)
+            } else {
+                returning += usize::from(*origin == CONTEXT_ORIGIN);
+                kept += 1;
+                working_lines.get(kept - 1)
+            };
+            *content = line.ok_or_else(selection_error)?.to_vec();
+        }
+    }
+    if recompose(&working, &hunks, &changed_masks(&hunks), true)? != restored {
+        return Err(unsupported_partial());
+    }
+    Ok(Some(WorktreeFormSides { working, hunks }))
+}
+
+fn lines_of(content: &[u8]) -> Vec<&[u8]> {
+    content.split_inclusive(|byte| *byte == NEWLINE).collect()
+}
+
+fn line_count(content: &[u8]) -> usize {
+    lines_of(content).len()
+}
+
+fn discard_in_worktree_form(
+    context: &PartialContext<'_>,
+    sides: &WorktreeFormSides,
+    hunk_index: usize,
+    selection: &HunkLineSelection,
+) -> Result<DiscardCaptureOutcome, Error> {
+    let PartialContext { repo, path, before, confirm_without_backup, .. } = *context;
+    let hunk = sides.hunks.get(hunk_index).ok_or_else(selection_error)?;
+    let mask = match selection {
+        HunkLineSelection::WholeHunk => {
+            hunk.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect()
+        }
+        HunkLineSelection::Lines { line_indices } => selected_mask(hunk, line_indices)?,
+    };
+    let mut masks = unchanged_masks(&sides.hunks);
+    *masks.get_mut(hunk_index).ok_or_else(selection_error)? = mask;
+    let content = recompose(&sides.working, &sides.hunks, &masks, true)?;
+    write_partial_workdir(repo, path, &content, &sides.working, &before, confirm_without_backup)
+}
+
 fn partial_sides(
     repo: &Repository,
     delta: &DiffDelta<'_>,
@@ -824,12 +920,12 @@ fn read_hunks(patch: &Patch<'_>, reverse: bool) -> Result<Vec<HunkPatch>, Error>
     let mut hunks = Vec::with_capacity(patch.num_hunks());
     for hunk_index in 0..patch.num_hunks() {
         let (hunk, _) = patch.hunk(hunk_index).map_err(|err| staging_err("selection_hunk", err))?;
-        let (start, count) = if reverse {
-            (hunk.new_start(), hunk.new_lines())
-        } else {
-            (hunk.old_start(), hunk.old_lines())
-        };
+        let old = (hunk.old_start(), hunk.old_lines());
+        let new = (hunk.new_start(), hunk.new_lines());
+        let ((start, count), (other_start, other_count)) =
+            if reverse { (new, old) } else { (old, new) };
         let (begin, end) = hunk_region(start, count)?;
+        let (other_begin, _) = hunk_region(other_start, other_count)?;
         let line_count = patch
             .num_lines_in_hunk(hunk_index)
             .map_err(|err| staging_err("selection_hunk_lines", err))?;
@@ -847,7 +943,7 @@ fn read_hunks(patch: &Patch<'_>, reverse: bool) -> Result<Vec<HunkPatch>, Error>
                 _ => return Err(unsupported_partial()),
             }
         }
-        hunks.push(HunkPatch { begin, end, lines });
+        hunks.push(HunkPatch { begin, end, other_begin, lines });
     }
     Ok(hunks)
 }

@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use git2::build::CheckoutBuilder;
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
     Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
@@ -451,19 +452,17 @@ where
                     require_no_source_rewrite(&child, &url)?;
                     download_missing_recorded_objects(&child, &submodule, &url, credentials)?;
                     checkpoint()?;
-                    let mut options = SubmoduleUpdateOptions::new();
-                    options.allow_fetch(false);
-                    return submodule
-                        .update(false, Some(&mut options))
-                        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
+                    return check_out_recorded(&submodule);
                 }
                 Err(error) if error.code() == ErrorCode::NotFound => {}
                 Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
             }
             checkpoint()?;
             if !is_ssh(&url)? {
-                match submodule.update(false, None) {
-                    Ok(()) => return Ok(()),
+                let mut options = SubmoduleUpdateOptions::new();
+                options.checkout(without_checkout());
+                match submodule.update(false, Some(&mut options)) {
+                    Ok(()) => return check_out_recorded(&submodule),
                     Err(error) => {
                         let classified = RemoteSession::classifier(
                             &url,
@@ -487,7 +486,7 @@ where
             let mut fetch = FetchOptions::new();
             fetch.remote_callbacks(callbacks).proxy_options(proxy);
             let mut options = SubmoduleUpdateOptions::new();
-            options.fetch(fetch);
+            options.fetch(fetch).checkout(without_checkout());
             submodule.update(false, Some(&mut options)).map_err(|error| {
                 let error = session.error(SUBMODULE_UPDATE_OPERATION, error);
                 match error {
@@ -497,9 +496,39 @@ where
                     error => error,
                 }
             })?;
-            session.release()
+            session.release()?;
+            check_out_recorded(&submodule)
         }
     }
+}
+
+fn without_checkout() -> CheckoutBuilder<'static> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.dry_run();
+    checkout
+}
+
+fn check_out_recorded(submodule: &Submodule<'_>) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    let child = submodule.open().map_err(failed)?;
+    let commit = child.find_commit(recorded).map_err(failed)?;
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let _change = crate::open_change::OpenChange::begin(SUBMODULE_UPDATE_OPERATION)?;
+    if child.index().map_err(failed)?.is_empty() {
+        let tree = commit.tree().map_err(failed)?;
+        crate::checkout_filters::materialize_from(&child, None, &tree, environment)?;
+    } else {
+        crate::checkout::safe_checkout(
+            &child,
+            commit.as_object(),
+            &recorded.to_string(),
+            environment,
+        )?;
+    }
+    child.set_head_detached(recorded).map_err(failed)
 }
 
 pub fn submodule_credential_identity(
@@ -603,6 +632,7 @@ fn update_submodule_from_bound_source(
         let cloned = {
             let mut builder = git2::build::RepoBuilder::new();
             builder.clone_local(git2::build::CloneLocal::None);
+            builder.with_checkout(without_checkout());
             let mut callbacks = RemoteCallbacks::new();
             let transfer_failure = Rc::clone(&failure);
             callbacks.transfer_progress(move |_| {
@@ -653,12 +683,8 @@ fn update_submodule_from_bound_source(
             Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
         }
     }
-    let mut options = SubmoduleUpdateOptions::new();
-    options.allow_fetch(false);
     checkpoint()?;
-    submodule
-        .update(false, Some(&mut options))
-        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+    check_out_recorded(submodule)
 }
 
 fn download_missing_recorded_objects(

@@ -483,7 +483,7 @@ fn reverting_a_renamed_file_restores_the_old_path_and_names_the_backup() {
 }
 
 #[test]
-fn reverting_a_file_with_an_unsupported_filter_driver_is_refused() {
+fn reverting_a_filtered_file_in_an_agent_worktree_is_refused() {
     let scratch = scratch(
         "revert-foreign-filter",
         &[(ALPHA, "old\0binary"), (".gitattributes", "*.txt filter=madeup\n")],
@@ -492,6 +492,7 @@ fn reverting_a_file_with_an_unsupported_filter_driver_is_refused() {
     let new = commit_step(&scratch, None, Some((ALPHA, "new\0binary")));
     let mut config = Repository::open(&scratch.path).unwrap().config().unwrap();
     config.set_str("filter.madeup.smudge", "cat").unwrap();
+    std::fs::write(scratch.path.join(".git/gitvane-agent-run"), "").unwrap();
 
     let outcome = git_engine::revert_file(repo_argument(&scratch), Some(&old), &new, ALPHA, ALPHA);
 

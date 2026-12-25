@@ -739,3 +739,291 @@ fn stash_save_and_apply_keep_lfs_content_tracked_and_untracked() {
     assert_eq!(fs::read(&tracked).unwrap(), b"changed image");
     assert_eq!(fs::read(&untracked).unwrap(), b"new image");
 }
+
+const UPPER_SMUDGE: &str = "tr '[:lower:]' '[:upper:]'";
+
+fn filtered_repository(files: &[(&str, &str)]) -> (tempfile::TempDir, Repository) {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "Checkout filter").unwrap();
+    config.set_str("user.email", "checkout@example.test").unwrap();
+    config.set_str("filter.upper.smudge", UPPER_SMUDGE).unwrap();
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+    config.set_str("filter.lfs.clean", "git-lfs clean -- %f").unwrap();
+    config.set_str("filter.lfs.smudge", "git-lfs smudge -- %f").unwrap();
+    config.set_bool("filter.lfs.required", true).unwrap();
+    let attributes = "*.txt filter=upper\n*.psd filter=lfs\n";
+    let root = directory.path().to_str().unwrap();
+    for (name, content) in [(".gitattributes", attributes)].iter().chain(files) {
+        fs::write(directory.path().join(name), content).unwrap();
+        git_engine::stage_file(root, name).unwrap();
+    }
+    test_support::commit_all(&repository, "base", None);
+    (directory, repository)
+}
+
+fn commit_change(repository: &Repository, name: &str, content: &str) -> Oid {
+    let root = repository.workdir().unwrap();
+    fs::write(root.join(name), content).unwrap();
+    git_engine::stage_file(root.to_str().unwrap(), name).unwrap();
+    let parent = repository.head().unwrap().target().unwrap();
+    repository.index().unwrap().read(true).unwrap();
+    test_support::commit_all(repository, "change", Some(parent))
+}
+
+fn worktree_hunk(root: &str, name: &str) -> shared_types::HunkSelection {
+    let files = git_engine::get_diff(root, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
+    let file = files.iter().find(|file| file.new_path.as_deref() == Some(name)).unwrap();
+    file.hunks.first().unwrap().selection.clone().unwrap()
+}
+
+#[test]
+fn discarding_a_hunk_of_a_filtered_file_writes_it_as_checkout_does() {
+    let (directory, _repository) = filtered_repository(&[("notes.txt", "ONE\nTWO\nTHREE\n")]);
+    let root = directory.path().to_str().unwrap();
+    let file = directory.path().join("notes.txt");
+    fs::write(&file, b"ONE\nchanged\nTHREE\n").unwrap();
+
+    let outcome = git_engine::discard_hunk(root, &worktree_hunk(root, "notes.txt"), false).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"ONE\nTWO\nTHREE\n");
+
+    git_engine::restore_discard(root, outcome.discard_id.as_deref().unwrap()).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"ONE\nchanged\nTHREE\n");
+}
+
+#[test]
+fn discarding_lines_of_a_filtered_file_writes_them_as_checkout_does() {
+    let (directory, _repository) = filtered_repository(&[("notes.txt", "ONE\nTWO\nTHREE\n")]);
+    let root = directory.path().to_str().unwrap();
+    let file = directory.path().join("notes.txt");
+    fs::write(&file, b"ONE\nchanged\nTHREE\n").unwrap();
+    let mut selection = worktree_hunk(root, "notes.txt");
+    selection.lines = shared_types::HunkLineSelection::Lines { line_indices: vec![1, 4] };
+
+    git_engine::discard_hunk(root, &selection, false).unwrap();
+
+    assert_eq!(fs::read(&file).unwrap(), b"ONE\nTWO\nTHREE\n");
+}
+
+#[test]
+fn discarding_a_hunk_of_an_lfs_file_is_refused_and_keeps_the_file() {
+    let (directory, _repository) = filtered_repository(&[("image.psd", "first image\n")]);
+    let root = directory.path().to_str().unwrap();
+    let file = directory.path().join("image.psd");
+    fs::write(&file, b"second image\n").unwrap();
+
+    git_engine::discard_hunk(root, &worktree_hunk(root, "image.psd"), false).unwrap_err();
+
+    assert_eq!(fs::read(&file).unwrap(), b"second image\n");
+}
+
+#[test]
+fn reverting_filtered_and_lfs_files_writes_them_as_checkout_does() {
+    let (directory, repository) =
+        filtered_repository(&[("notes.txt", "ONE\n"), ("image.psd", "first image\n")]);
+    let root = directory.path().to_str().unwrap();
+    let base = repository.head().unwrap().target().unwrap().to_string();
+    commit_change(&repository, "notes.txt", "TWO\n");
+    let changed = commit_change(&repository, "image.psd", "second image\n").to_string();
+
+    for (name, expected) in [("notes.txt", "ONE\n"), ("image.psd", "first image\n")] {
+        git_engine::revert_file(root, Some(&base), &changed, name, name).unwrap();
+        assert_eq!(fs::read(directory.path().join(name)).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn reverting_a_file_whose_required_filter_fails_keeps_it() {
+    let (directory, repository) = filtered_repository(&[("notes.txt", "ONE\n")]);
+    let root = directory.path().to_str().unwrap();
+    let base = repository.head().unwrap().target().unwrap().to_string();
+    let changed = commit_change(&repository, "notes.txt", "TWO\n").to_string();
+    repository.config().unwrap().set_str("filter.upper.smudge", "false").unwrap();
+
+    git_engine::revert_file(root, Some(&base), &changed, "notes.txt", "notes.txt").unwrap_err();
+
+    assert_eq!(fs::read(directory.path().join("notes.txt")).unwrap(), b"TWO\n");
+}
+
+#[test]
+fn a_failed_filter_while_applying_or_popping_a_stash_leaves_every_file_as_it_was() {
+    let (directory, repository) = filtered_repository(&[
+        ("a.txt", "A BASE\n"),
+        ("b.txt", "B BASE\n"),
+        ("image.psd", "first image\n"),
+    ]);
+    let root = directory.path().to_str().unwrap();
+    let files = ["a.txt", "b.txt", "image.psd", "new.txt"];
+    for name in files {
+        fs::write(directory.path().join(name), "STASHED\n").unwrap();
+    }
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: true,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    let smudge = format!("case %f in b.txt) exit 1;; *) {UPPER_SMUDGE};; esac");
+    repository.config().unwrap().set_str("filter.upper.smudge", &smudge).unwrap();
+    let unchanged = || {
+        assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"A BASE\n");
+        assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"B BASE\n");
+        assert_eq!(fs::read(directory.path().join("image.psd")).unwrap(), b"first image\n");
+        assert!(!directory.path().join("new.txt").exists());
+        assert_eq!(git_engine::list_stashes(root).unwrap().entries.len(), 1);
+    };
+
+    git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest {
+            index: 0,
+            oid: entry.oid.clone(),
+            reinstate_index: false,
+        },
+    )
+    .unwrap_err();
+    unchanged();
+
+    git_engine::pop_stash(
+        root,
+        &shared_types::StashPopRequest { index: 0, oid: entry.oid.clone(), reinstate_index: false },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    unchanged();
+
+    repository.config().unwrap().set_str("filter.upper.smudge", UPPER_SMUDGE).unwrap();
+    git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap();
+    for name in files {
+        assert_eq!(fs::read(directory.path().join(name)).unwrap(), b"STASHED\n");
+    }
+}
+
+fn submodule_source(root: &Path, content: &str) -> Repository {
+    let source = Repository::init(root).unwrap();
+    test_support::commit_blobs(
+        &source,
+        Some("HEAD"),
+        None,
+        &[
+            (".gitattributes", "*.txt filter=upper\n*.psd filter=lfs\n"),
+            ("image.psd", LFS_POINTER),
+            ("notes.txt", content),
+        ],
+        "source",
+    );
+    source
+}
+
+fn add_submodule(parent: &Repository, source: &str) {
+    let path = parent.workdir().unwrap().join("module");
+    let mut submodule = parent.submodule(source, Path::new("module"), true).unwrap();
+    fs::remove_dir_all(&path).unwrap();
+    Repository::clone(source, &path).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    test_support::commit_all(parent, "add module", None);
+}
+
+const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae\nsize 3\n";
+
+#[test]
+fn updating_a_missing_submodule_runs_its_filters() {
+    const CHILD: &str = "GITVANE_SUBMODULE_FILTER_DIRECTORY";
+    if let Some(root) = std::env::var_os(CHILD) {
+        test_support::isolate_ambient_git_config();
+        let root = PathBuf::from(root);
+        unsafe {
+            git2::opts::set_search_path(git2::ConfigLevel::Global, &root).unwrap();
+        }
+        submodule_source(&root.join("source"), "one\n");
+        let parent = Repository::init(root.join("parent")).unwrap();
+        let source = root.join("source");
+        add_submodule(&parent, source.to_str().unwrap());
+        let module = root.join("parent/module");
+        fs::remove_dir_all(&module).unwrap();
+
+        git_engine::update_submodule_to_recorded_commit(
+            root.join("parent").to_str().unwrap(),
+            "module",
+            None,
+            || Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"ONE\n");
+        assert_eq!(fs::read_to_string(module.join("image.psd")).unwrap(), LFS_POINTER);
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let global = root.join(".gitconfig");
+    fs::write(&global, "[user]\n name = Filter\n email = filter@example.test\n[filter \"upper\"]\n smudge = tr a-z A-Z\n clean = tr A-Z a-z\n required = true\n[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n clean = git-lfs clean -- %f\n required = false\n").unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "checkout_filters::updating_a_missing_submodule_runs_its_filters"])
+        .env(CHILD, &root)
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", &root)
+        .env("GIT_CONFIG_GLOBAL", global)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+}
+
+#[test]
+fn updating_a_checked_out_submodule_runs_its_filters() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source = submodule_source(&root.join("source"), "one\n");
+    let parent = Repository::init(root.join("parent")).unwrap();
+    add_submodule(&parent, root.join("source").to_str().unwrap());
+    let module = root.join("parent/module");
+    let child = Repository::open(&module).unwrap();
+    let mut config = child.config().unwrap();
+    config.set_str("filter.upper.smudge", UPPER_SMUDGE).unwrap();
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
+    let notes = source.blob(b"two\n").unwrap();
+    let head = source.head().unwrap().peel_to_commit().unwrap();
+    let mut tree = source.treebuilder(Some(&head.tree().unwrap())).unwrap();
+    tree.insert("notes.txt", notes, FileMode::Blob.into()).unwrap();
+    let tree = source.find_tree(tree.write().unwrap()).unwrap();
+    let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+    let recorded =
+        source.commit(Some("HEAD"), &signature, &signature, "two", &tree, &[&head]).unwrap();
+    let mut index = parent.index().unwrap();
+    let mut entry = index.get_path(Path::new("module"), 0).unwrap();
+    entry.id = recorded;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+
+    git_engine::update_submodule_to_recorded_commit(
+        root.join("parent").to_str().unwrap(),
+        "module",
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+
+    assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"TWO\n");
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+}

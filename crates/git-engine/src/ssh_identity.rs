@@ -147,7 +147,7 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
 }
 
 pub(crate) fn ssh_host_name(url: &str) -> Result<String, Error> {
-    match ssh_config(&mut Command::new(SSH), url) {
+    match ssh_config(&mut shared_types::child_environment::command(SSH), url) {
         Ok(config) => Ok(config.value(SSH_HOSTNAME_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => {
             Ok(RemoteIdentity::of_ssh_remote(url)?.host().to_owned())

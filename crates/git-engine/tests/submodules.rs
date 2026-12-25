@@ -1134,3 +1134,39 @@ fn a_relative_submodule_url_resolves_against_the_parent_remote() {
     let source = root.join("elsewhere/lib.git");
     assert_eq!(child.find_remote("origin").unwrap().url().unwrap(), source.to_str().unwrap());
 }
+
+#[test]
+fn update_recreates_a_removed_submodule_folder_from_its_stored_repository() {
+    for (recorded_worktree, owned) in [("../../../libs/alpha", true), ("../../../libs", false)] {
+        let fixture = Fixture::new();
+        fixture.init_alpha(UNREACHABLE_HTTPS_URL);
+        let folder = fixture.parent_path().join(ALPHA_PATH);
+        let child = Repository::open(&folder).unwrap();
+        child.remote("origin", UNREACHABLE_HTTPS_URL).unwrap();
+        child.config().unwrap().set_str(WORKTREE_KEY, recorded_worktree).unwrap();
+        drop(child);
+        let store = fixture.parent_path().join(MODULES_DIRECTORY).join(ALPHA_NAME);
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        std::fs::rename(folder.join(GIT_MARKER), &store).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        let result = git_engine::update_submodule_to_recorded_commit(
+            &fixture.parent_argument(),
+            ALPHA_PATH,
+            None,
+            || Ok(()),
+        );
+
+        assert!(store.join(CONFIG_FILE).is_file());
+        if owned {
+            result.unwrap();
+            assert_eq!(std::fs::read_to_string(folder.join(CHILD_FILE)).unwrap(), CHILD_BODY);
+            let link = std::fs::read_to_string(folder.join(GIT_MARKER)).unwrap();
+            let target = link.strip_prefix(GITDIR_PREFIX).unwrap().trim_end();
+            assert_eq!(Path::new(target), store.canonicalize().unwrap());
+        } else {
+            assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+            assert!(!folder.join(GIT_MARKER).exists());
+        }
+    }
+}

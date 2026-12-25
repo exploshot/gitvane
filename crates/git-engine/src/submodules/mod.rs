@@ -73,6 +73,14 @@ const SUBMODULE_WORKTREE_REMOVE_REASON: &str = "submodule worktree could not be 
 const SUBMODULE_MODULES_REMOVE_REASON: &str = "submodule modules directory could not be removed";
 const SUBMODULE_GITMODULES_FILE: &str = ".gitmodules";
 const SUBMODULE_MODULES_DIR: &str = "modules";
+const STORE_CONFIG_FILE: &str = "config";
+const STORE_INDEX_FILE: &str = "index";
+const BARE_CONFIG_KEY: &str = "core.bare";
+const WORKTREE_CONFIG_KEY: &str = "core.worktree";
+const SUBMODULE_STORE_FOREIGN: &str =
+    "the stored repository of this submodule belongs to another folder; move it away first";
+const SUBMODULE_STORE_STAGED: &str =
+    "the stored repository of this submodule holds staged changes; nothing was changed";
 const SUBMODULE_CONFIG_PREFIX: &str = "submodule.";
 const SUBMODULE_GITMODULES_SECTION_MARKER: u8 = b'[';
 const SUBMODULE_GITMODULES_HEADER_KEYWORD: &[u8] = b"submodule";
@@ -411,6 +419,11 @@ where
     let isolated = require_no_agent_git_directory(&repository, &workdir, &exact)?;
     let url = resolved_submodule_url(&repository, &submodule)?;
     let endpoint = classify_remote_url(&url, Some(remote_base(&repository)))?;
+    let source = match bound_source {
+        Some(source) => source,
+        None => &url,
+    };
+    let relinked = relink_module_store(&repository, &workdir, &name, &exact, source)?;
     match bound_source {
         Some(source) => {
             let status = repository
@@ -427,7 +440,7 @@ where
                 &mut submodule,
                 &exact,
                 source,
-                missing_checkout || status.is_wd_uninitialized(),
+                !relinked && (missing_checkout || status.is_wd_uninitialized()),
                 isolated,
                 &checkpoint,
             )
@@ -456,7 +469,7 @@ where
                     &mut submodule,
                     &exact,
                     source,
-                    missing_checkout || status.is_wd_uninitialized(),
+                    !relinked && (missing_checkout || status.is_wd_uninitialized()),
                     isolated,
                     &checkpoint,
                 );
@@ -590,6 +603,110 @@ fn move_git_directory(folder: &Path, git_directory: &Path) -> Result<(), Error> 
     }
     std::fs::rename(folder.join(GIT_DIRECTORY), git_directory).map_err(failed)?;
     link_git_directory(folder, git_directory)
+}
+
+fn stored_module(
+    repository: &Repository,
+    name: &str,
+    path: &str,
+) -> Result<Option<PathBuf>, Error> {
+    let modules = repository.path().join(SUBMODULE_MODULES_DIR);
+    for store in [modules.join(name), modules.join(path)] {
+        let config = store.join(STORE_CONFIG_FILE);
+        match config.symlink_metadata() {
+            Ok(_) => return Ok(Some(store)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(repository_directory_error(&config, error)),
+        }
+    }
+    Ok(None)
+}
+
+fn relink_module_store(
+    repository: &Repository,
+    workdir: &Path,
+    name: &str,
+    path: &str,
+    source: &str,
+) -> Result<bool, Error> {
+    let folder = workdir.join(path);
+    let link = folder.join(GIT_DIRECTORY);
+    match link.symlink_metadata() {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(repository_directory_error(&link, error)),
+    }
+    let Some(store) = stored_module(repository, name, path)? else {
+        return Ok(false);
+    };
+    require_empty_folder(&folder)?;
+    require_parent_source_url(repository, source)?;
+    link_git_directory(&folder, &store)?;
+    if let Err(error) = adopt_module_store(repository, workdir, path, &store) {
+        std::fs::remove_file(&link).map_err(|error| repository_directory_error(&link, error))?;
+        return Err(error);
+    }
+    Ok(true)
+}
+
+fn adopt_module_store(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+    store: &Path,
+) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    require_owned_child_gitdir(repository, workdir, path)?;
+    require_store_of_folder(store, &workdir.join(path))?;
+    let index = store.join(STORE_INDEX_FILE);
+    match index.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(repository_directory_error(&index, error)),
+    }
+    let child = open_repository_path(&workdir.join(path))?;
+    let head = match child.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(failed)?),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(failed(error)),
+    };
+    let staged = child.diff_tree_to_index(head.as_ref(), None, None).map_err(failed)?;
+    if staged.deltas().len() > 0 {
+        return Err(Error::Validation { reason: SUBMODULE_STORE_STAGED.to_owned() });
+    }
+    std::fs::remove_file(&index).map_err(|error| repository_directory_error(&index, error))
+}
+
+fn require_store_of_folder(store: &Path, folder: &Path) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let foreign = || Error::Validation { reason: SUBMODULE_STORE_FOREIGN.to_owned() };
+    let config = Config::open(&store.join(STORE_CONFIG_FILE)).map_err(failed)?;
+    match config.get_bool(BARE_CONFIG_KEY) {
+        Ok(true) => return Err(foreign()),
+        Ok(false) => {}
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(failed(error)),
+    }
+    let recorded = match config.get_path(WORKTREE_CONFIG_KEY) {
+        Ok(recorded) => store.join(recorded),
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    };
+    let recorded = match recorded.canonicalize() {
+        Ok(recorded) => recorded,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(foreign()),
+        Err(error) => return Err(repository_directory_error(&recorded, error)),
+    };
+    let folder =
+        folder.canonicalize().map_err(|error| repository_directory_error(folder, error))?;
+    if recorded != folder {
+        return Err(foreign());
+    }
+    Ok(())
 }
 
 fn require_no_agent_git_directory(
@@ -771,12 +888,7 @@ fn update_submodule_from_bound_source(
     checkpoint()?;
     let folder = workdir.join(path);
     let module = repository.path().join(SUBMODULE_MODULES_DIR).join(path);
-    let relinked = isolated && uninitialized && module.is_dir();
-    if relinked {
-        require_empty_folder(&folder)?;
-        link_git_directory(&folder, &module)?;
-    }
-    if uninitialized && !relinked {
+    if uninitialized {
         require_parent_source_url(repository, source)?;
         let rewritten = Cell::new(false);
         let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;

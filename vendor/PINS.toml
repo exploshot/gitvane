@@ -78,7 +78,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture; App::has_asset compiled outside test-support for the release build; web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend; the SVG renderer loads no file or address an image element names, only data URLs; one page script with a one-slot message channel and run_script; pending tooltips are cancelled on mouse down and scroll; ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture; App::has_asset compiled outside test-support for the release build; web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend; the SVG renderer loads no file or address an image element names, only data URLs; one page script with a one-slot message channel and run_script; pending tooltips are cancelled on mouse down and scroll; ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers; WebViewHandle reports the address and opens a route, and a link event carries an address of another computer for the system browser"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
@@ -87,7 +87,7 @@ local_patch = "render_to_image compiled outside test-support so a release window
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
 "src/elements/div.rs" = "065874e1669a9c91097be1e1da490442bc208299eb76fd683717cedc475b9042"
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
-"src/elements/web_view.rs" = "b86746cfb0f3982fef361d35b2b82da976fc6e6340f01e53441b1e6816048917"
+"src/elements/web_view.rs" = "9c01d74fa8dfd14a550c80053bf353efbb258d2f33e0780400d69d20f174e019"
 "src/platform.rs" = "3b8825067cb39f159e648e62e26a99de4fecb238f996d4c9633870bad5d1be73"
 "src/svg_renderer.rs" = "fd34f6ca8f8f15e5f2e59bcf5f56363b65a7af787dd54892e8c0326e27332a44"
 "src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
@@ -155,13 +155,13 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; WKWebView child view limited to one loopback origin with a non-persistent data store; user script and size-limited message handler for the main frame; the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; WKWebView child view limited to one loopback origin with a non-persistent data store; user script and size-limited message handler for the main frame; the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem; host scripts run without a user gesture, and only a link the person clicked is reported for the system browser"
 
 [crate.patched_files]
 "Cargo.toml" = "d1cbd26aaa6ff82f6ca8611bc3e8f4d9983dec4a008cb5e297fed0e399d2e3df"
 "src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
 "src/pasteboard.rs" = "e94d87ffe6571da5548a80ed67098c33598d99eb850e6c0e97ced91b492816a6"
-"src/web_view.rs" = "b8511bd5c386fedfafffcdb4387c9f3538bf274263f761ddec7eb0ef650c60fd"
+"src/web_view.rs" = "05c760f0330b85c87aafa94a854b9d128d35d8db3921c4d27a35f6c5029a6e8e"
 "src/window.rs" = "35094f79954b3d8681cf62ec962842dd487bb57054dedf7ab052027471d4fd2c"
 
 [[crate]]

@@ -216,9 +216,16 @@ impl WebViewGuard {
     }
 }
 
+// see NGG-4150: a host script must not count as the person's click
+fn runs_without_gesture() -> bool {
+    WKWebView::class().responds_to(sel!(
+        _evaluateJavaScriptWithoutUserGesture:completionHandler:
+    ))
+}
+
 // see NGG-4150: private property, a WebKit without it opens nothing
 fn followed_link(action: &WKNavigationAction) -> Option<String> {
-    if !action.respondsToSelector(sel!(_isUserInitiated)) {
+    if !runs_without_gesture() || !action.respondsToSelector(sel!(_isUserInitiated)) {
         return None;
     }
     // SAFETY: These are plain property reads of a live navigation action, and
@@ -376,11 +383,21 @@ impl PlatformWebView for MacWebView {
     }
 
     fn run_script(&self, source: &str) {
+        let script = NSString::from_str(source);
+        let view = &self.page.view;
         // SAFETY: The script runs in the web process, and a missing handler drops its result.
+        // The private selector takes the arguments of its public counterpart.
         unsafe {
-            self.page
-                .view
-                .evaluateJavaScript_completionHandler(&NSString::from_str(source), None);
+            if runs_without_gesture() {
+                let dropped: Option<&DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>> = None;
+                let _: () = msg_send![
+                    view,
+                    _evaluateJavaScriptWithoutUserGesture: &*script,
+                    completionHandler: dropped
+                ];
+            } else {
+                view.evaluateJavaScript_completionHandler(&script, None);
+            }
         }
     }
 

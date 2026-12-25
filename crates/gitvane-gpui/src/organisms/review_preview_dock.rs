@@ -8,8 +8,8 @@ use super::preview_comparison_panel::{comparison_controls, preview_comparison_pa
 use super::provider_review::pane;
 use super::pull_request_preview_panel::{pr_preview_panel, preview_controls};
 use crate::atoms::{
-    IconButtonKind, IconName, ScrollRegion, action_click, action_press, icon_button, muted_text,
-    secondary_button,
+    IconButtonKind, IconName, ScrollRegion, TooltipExt, action_click, action_press, icon_button,
+    muted_text, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -114,16 +114,19 @@ fn route_row(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let entry = |(index, found): (usize, &PreviewFileRoute)| {
+        let id = SharedString::from(format!("{REVIEW_PREVIEW_ROUTE_PREFIX}{index}"));
+        let full = SharedString::from(found.route.clone());
         if !found.openable {
             let route = found.route.as_str();
             let text = format!("{}{route}", copy::PREVIEW_DYNAMIC_ROUTE_PREFIX);
-            return muted_text(SharedString::from(text)).into_any_element();
+            let shown = muted_text(SharedString::from(text)).min_w_0().truncate();
+            return shown.id(id).hint(full).into_any_element();
         }
-        let id = SharedString::from(format!("{REVIEW_PREVIEW_ROUTE_PREFIX}{index}"));
         let open = PreviewAction::OpenRoute(found.route.clone());
         let action = RepositoryPullRequestsAction::Preview(side, open);
         let label = copy::preview_open_route(&found.route);
-        secondary_button(id, label, action_click(on_action, action)).into_any_element()
+        let button = secondary_button(id, label, action_click(on_action, action));
+        button.min_w_0().hint(full).into_any_element()
     };
     layout::inline(layout::NORMAL)
         .h(px(theme::PREVIEW_ROUTES_ROW_HEIGHT_PX))

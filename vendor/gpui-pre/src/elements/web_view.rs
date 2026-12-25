@@ -13,6 +13,7 @@ const REMOTE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const LOCAL_HOSTS: [&str; 4] = ["localhost", "0.0.0.0", "[::1]", "[::]"];
 const LOCAL_HOST_PREFIX: &str = "127.";
 const LOCAL_HOST_SUFFIX: &str = ".localhost";
+const LOCAL_MAPPED_PREFIXES: [&str; 3] = ["[::ffff:7f", "[::ffff:127.", "[::ffff:0"];
 
 /// Why a platform cannot show web content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,13 +199,12 @@ pub fn is_remote_url(url: &str) -> bool {
     else {
         return false;
     };
-    let server = rest
-        .split(URL_PORT_ENDS)
-        .next()
-        .and_then(|authority| authority.rsplit('@').next());
-    let Some(server) = server else {
+    let Some(server) = rest.split(URL_PORT_ENDS).next() else {
         return false;
     };
+    if server.contains('@') {
+        return false;
+    }
     let host = match server.split_once(']') {
         Some((address, _)) if server.starts_with('[') => Some(format!("{address}]")),
         _ => server.split(':').next().map(str::to_owned),
@@ -216,6 +216,9 @@ pub fn is_remote_url(url: &str) -> bool {
     !host.is_empty()
         && !LOCAL_HOSTS.contains(&host)
         && !host.starts_with(LOCAL_HOST_PREFIX)
+        && !LOCAL_MAPPED_PREFIXES
+            .iter()
+            .any(|prefix| host.starts_with(prefix))
         && !host.ends_with(LOCAL_HOST_SUFFIX)
 }
 

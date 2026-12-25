@@ -250,7 +250,7 @@ fn both_sides_share_the_place_of_their_pull_request_without_query_or_bootstrap()
 
 #[test]
 fn only_a_link_to_another_computer_leaves_the_preview() {
-    for remote in ["https://example.com/a", "http://user@example.com:8080/?q"] {
+    for remote in ["https://example.com/a", "http://example.com:8080/?q=a@b"] {
         assert!(is_remote_url(remote), "{remote}");
     }
     for refused in [
@@ -259,9 +259,37 @@ fn only_a_link_to_another_computer_leaves_the_preview() {
         "http://127.0.0.1:9000/",
         "http://localhost./",
         "http://example.com@127.0.0.1/",
+        "https://github.com@evil.example/",
+        "http://[::ffff:7f00:1]/",
+        "http://[::ffff:0:0]/",
         "http://[::1]:80/",
         "https://",
     ] {
         assert!(!is_remote_url(refused), "{refused}");
+    }
+}
+
+const WEB_VIEW_BACKEND: &str = include_str!("../../../vendor/gpui-pre-macos/src/web_view.rs");
+
+fn backend_block(start: &str, end: &str) -> &'static str {
+    let (_, rest) = WEB_VIEW_BACKEND.split_once(start).expect("the block starts");
+    rest.split_once(end).expect("the block ends").0
+}
+
+#[test]
+fn only_a_click_of_the_person_leaves_the_preview() {
+    let run = backend_block("fn run_script(", "fn place(");
+    let gated = "if runs_without_gesture()";
+    let silent = "_evaluateJavaScriptWithoutUserGesture: &*script";
+    assert!(run.find(gated).expect("gated") < run.find(silent).expect("silent"));
+    let followed = backend_block("fn followed_link(", "define_class!");
+    for required in [
+        "!runs_without_gesture()",
+        "respondsToSelector(sel!(_isUserInitiated))",
+        "WKNavigationType::LinkActivated",
+        "|| !initiated",
+        "is_remote_url(&url)",
+    ] {
+        assert!(followed.contains(required), "{required}");
     }
 }

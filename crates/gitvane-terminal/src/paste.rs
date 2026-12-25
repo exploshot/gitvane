@@ -72,21 +72,15 @@ pub struct PastePreview {
 
 fn render_preview_line(line: &str) -> PastePreviewLine {
     let mut text = String::new();
-    let mut shown = 0_usize;
-    let mut cut = false;
-    for character in line.chars() {
-        if shown >= crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS {
-            cut = true;
-            break;
-        }
+    let mut characters = line.chars();
+    for character in characters.by_ref().take(crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS) {
         if is_direction_or_invisible(character) {
-            text.push_str(&format!("U+{:04X}", character as u32));
+            text.push_str(&format!("U+{:04X}", u32::from(character)));
         } else {
             text.push(character);
         }
-        shown += 1;
     }
-    PastePreviewLine { text, cut }
+    PastePreviewLine { text, cut: characters.next().is_some() }
 }
 
 pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {

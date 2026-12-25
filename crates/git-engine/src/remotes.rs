@@ -92,6 +92,7 @@ const OP_FETCH: &str = "fetch";
 const OP_PUSH: &str = "push";
 const OP_FIND_LOCAL_BRANCH: &str = "find_local_branch";
 const OP_FIND_LOCAL_TAG: &str = "find_local_tag";
+const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
 const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
@@ -1730,11 +1731,8 @@ fn push_named_branch_with_checkpoint(
             local_oid: local_oid.to_string(),
         });
     }
-    let lease = match target.expected_oid {
-        None if !is_tag && peeled_commit(&repo, local_oid)? != Some(local_oid) => advertised_oid,
-        expected => expected,
-    };
-    let refspec_prefix = if lease.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let refspec_prefix =
+        if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let upload_source =
         if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
     let refspec =
@@ -1781,7 +1779,7 @@ fn push_named_branch_with_checkpoint(
                 .find(|update| update.dst_refname_bytes() == destination_ref.as_bytes())
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
-            let result = if lease.is_some() && observed != lease {
+            let result = if target.expected_oid.is_some() && observed != target.expected_oid {
                 Err(overwrite_refusal(observed))
             } else {
                 checkpoint(TransportCheckpointPhase::PushBeforeUpload)
@@ -1817,9 +1815,9 @@ fn push_named_branch_with_checkpoint(
         return Err(error);
     }
     let rejected = bounded_push_rejections(rejections.take());
-    if lease.is_some() && (push_result.is_err() || !rejected.is_empty()) {
+    if target.expected_oid.is_some() && (push_result.is_err() || !rejected.is_empty()) {
         match advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push) {
-            Ok(observed) if observed != lease && observed != Some(local_oid) => {
+            Ok(observed) if observed != target.expected_oid && observed != Some(local_oid) => {
                 return Err(overwrite_refusal(observed));
             }
             Err(error) => {
@@ -2471,12 +2469,13 @@ fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result
     if local_oid == remote_oid {
         return Ok(true);
     }
-    let (Some(local), Some(remote)) =
-        (peeled_commit(repo, local_oid)?, peeled_commit(repo, remote_oid)?)
-    else {
-        return Ok(false);
-    };
-    reaches_fetched_commit(repo, &[local], remote)
+    match repo.find_commit(local_oid).and_then(|_| repo.find_commit(remote_oid)) {
+        Ok(_) => repo
+            .graph_descendant_of(local_oid, remote_oid)
+            .map_err(|err| git_err(OP_GRAPH_DESCENDANT, err)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(OP_FIND_REMOTE_COMMIT, err)),
+    }
 }
 
 pub(crate) fn classify_remote_url(url: &str, base: Option<&Path>) -> Result<RemoteEndpoint, Error> {

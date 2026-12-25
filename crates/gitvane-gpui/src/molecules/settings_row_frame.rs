@@ -6,15 +6,19 @@ use gpui::{
     AnyElement, App, Div, ElementId, Hsla, ScrollHandle, SharedString, Window, div, px, rgb,
 };
 
-use super::menu_row::menu_row;
+use super::menu_row::{menu_highlight, menu_row};
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, press, press_if, scrolled_rows, section_title, tab_reachable, virtual_list,
+    muted_text, press, press_if, reveal_row, scrolled_rows, section_title, virtual_list,
 };
-use crate::element_ids::{choice_id, select_trigger_selector};
+use crate::element_ids::{KEY_ENTER, choice_id, select_trigger_selector};
+use crate::model::{HighlightStep, MenuHighlight};
 use crate::theme;
 use gpui_base::v_flex;
+
+const LIST_FOCUS_SUFFIX: &str = "list-focus";
+const LIST_CURSOR_SUFFIX: &str = "list-cursor";
 
 pub fn settings_row_frame(
     selector: String,
@@ -123,6 +127,24 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             .clone();
         let total = self.choices.len();
         let visible = scrolled_rows(&handle, total, theme::GRAPH_MENU_ROW_HEIGHT_PX);
+        let id = ElementId::from(self.selector);
+        let list = window
+            .use_keyed_state((id.clone(), LIST_FOCUS_SUFFIX), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let cursor =
+            window.use_keyed_state((id, LIST_CURSOR_SUFFIX), cx, |_, _| MenuHighlight::default());
+        let enabled = vec![true; total];
+        let index = cursor.update(cx, |cursor, _| {
+            cursor.seed(&enabled);
+            cursor.index()
+        });
+        let highlighted = index.filter(|_| list.is_focused(window));
+        let actions: Vec<A> = self.choices.iter().map(|(_, action)| action.clone()).collect();
+        let on_key = Rc::clone(&self.on_action);
+        let (scroll, focused) = (handle.clone(), list.clone());
         let rows = self
             .choices
             .into_iter()
@@ -130,18 +152,48 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             .skip(visible.start)
             .take(visible.len())
             .map(|(index, (text, action))| {
-                tab_reachable(menu_row(
+                let row = menu_row(
                     choice_id(self.selector, index),
                     text,
                     false,
                     press(action_click(&self.on_action, action)),
-                ))
-                .into_any_element()
+                );
+                menu_highlight(row.tab_stop(false), highlighted == Some(index)).into_any_element()
             })
             .collect();
-        virtual_list(self.selector, &handle, total, visible, theme::GRAPH_MENU_ROW_HEIGHT_PX, rows)
-            .h(px((total as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX)
-                .min(theme::GRAPH_MENU_MAX_HEIGHT_PX)))
+        let list_view = virtual_list(
+            self.selector,
+            &handle,
+            total,
+            visible,
+            theme::GRAPH_MENU_ROW_HEIGHT_PX,
+            rows,
+        )
+        .h(px(
+            (total as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX).min(theme::GRAPH_MENU_MAX_HEIGHT_PX)
+        ));
+        div()
+            .track_focus(&list)
+            .on_key_down(move |event, window, cx| {
+                let pressed = event.keystroke.key.as_str();
+                if let Some(step) = HighlightStep::from_key(pressed) {
+                    let landed = cursor.update(cx, |cursor, cx| {
+                        cursor.step(step, &enabled);
+                        cx.notify();
+                        cursor.index()
+                    });
+                    landed.iter().for_each(|index| {
+                        reveal_row(&scroll, *index, theme::GRAPH_MENU_ROW_HEIGHT_PX)
+                    });
+                    cx.stop_propagation();
+                } else if pressed == KEY_ENTER && focused.is_focused(window) {
+                    let index = cursor.read(cx).index();
+                    if let Some(action) = index.and_then(|index| actions.get(index)) {
+                        on_key(action.clone(), cx);
+                    }
+                }
+            })
+            .child(list_view)
     }
 }
 
@@ -195,7 +247,7 @@ pub fn select_control<A: Clone + 'static>(
     let trigger = if enabled {
         let opener = Rc::clone(on_action);
         let opened = set_open(true);
-        open_on_arrows(trigger, move |cx| opener(opened.clone(), cx))
+        open_on_arrows(trigger, open, move |cx| opener(opened.clone(), cx))
     } else {
         trigger
     };

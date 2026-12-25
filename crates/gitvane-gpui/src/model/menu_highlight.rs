@@ -1,9 +1,23 @@
+use crate::element_ids::{KEY_DOWN, KEY_END, KEY_HOME, KEY_UP};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HighlightStep {
     Next,
     Previous,
     First,
     Last,
+}
+
+impl HighlightStep {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            KEY_DOWN => Some(Self::Next),
+            KEY_UP => Some(Self::Previous),
+            KEY_HOME => Some(Self::First),
+            KEY_END => Some(Self::Last),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

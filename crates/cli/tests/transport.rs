@@ -861,7 +861,7 @@ async fn daemon_pull_keeps_staged_content_and_refuses_an_untracked_file_in_the_w
     let notes = repository.path.join(NOTES);
     let written_before = std::fs::metadata(&notes).unwrap().modified().unwrap();
     let stash_only = ["pull", "--policy", "fast-forward-only", "--stash"];
-    let reply = call(&fixture, false, &stash_only).await;
+    let reply = call(&fixture, true, &stash_only).await;
     assert_eq!(reply["code"], "switch_mutation_refused", "{reply}");
     assert_eq!(std::fs::metadata(&notes).unwrap().modified().unwrap(), written_before, "{reply}");
     assert_eq!(repository.repo.head().unwrap().target(), Some(first), "{reply}");

@@ -1243,3 +1243,21 @@ fn the_store_named_like_the_path_is_left_to_the_submodule_of_that_name() {
     assert!(!removed.folder.join(GIT_MARKER).exists());
     assert!(removed.store.join(INDEX_FILE).is_file());
 }
+
+#[test]
+fn a_failed_update_takes_back_only_the_link_it_wrote() {
+    let removed = Removed::new(ALPHA_NAME, |_| ());
+    let link = removed.folder.join(GIT_MARKER);
+    let recorded = Repository::open_bare(&removed.store).unwrap().head().unwrap().target().unwrap();
+
+    removed.fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(1));
+    assert!(removed.update().is_err());
+    assert!(!link.exists());
+    assert!(removed.store.join(CONFIG_FILE).is_file());
+
+    removed.fixture.stage_gitlink(ALPHA_PATH, recorded);
+    removed.assert_restored();
+    removed.fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(1));
+    assert!(removed.update().is_err());
+    assert!(link.is_file());
+}

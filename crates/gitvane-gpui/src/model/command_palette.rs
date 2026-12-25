@@ -171,6 +171,8 @@ impl CommandPalette {
     }
 
     pub fn merge_uses(&mut self, stored: BTreeMap<String, u32>) {
+        let mut stored: Vec<_> = stored.into_iter().collect();
+        stored.sort_by_key(|(_, count)| Reverse(*count));
         for (key, stored) in stored {
             match self.uses.get_mut(&key) {
                 Some(count) => *count = (*count).max(stored),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{AccountAction, IntegrationKind};
 
 impl AppShell {
     pub(super) fn open_repository_picker(&mut self, cx: &mut Context<Self>) {
@@ -103,7 +104,19 @@ impl AppShell {
             ForgeCloneEvent::Close => this.forge_clone = None,
             ForgeCloneEvent::ConnectAccount => {
                 this.forge_clone = None;
-                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx);
+                if let Some(settings) = this.settings.clone() {
+                    let connect = AccountAction::PickKind(IntegrationKind::GitHub);
+                    settings.update(cx, |settings, cx| settings.account_action(connect, cx));
+                }
+            }
+            ForgeCloneEvent::CloneByAddress => {
+                this.forge_clone = None;
+                this.open_source_dialog(SourceKind::Clone, cx)
+            }
+            ForgeCloneEvent::OpenFolder => {
+                this.forge_clone = None;
+                this.open_repository_picker(cx)
             }
             ForgeCloneEvent::Clone { requests, folder } => {
                 this.last_clone_folder = Some(folder.clone());
@@ -116,7 +129,6 @@ impl AppShell {
         })
         .detach();
         self.forge_clone = Some(view);
-        self.focus_source = true;
         cx.notify();
     }
 
@@ -157,8 +169,40 @@ impl AppShell {
         }
         self.first_run = FirstRun::Done;
         if dashboard.every_recent().is_empty() {
-            self.open_forge_clone(Some(WizardStep::Welcome), cx)
+            self.offer_setup(cx);
         }
+    }
+
+    fn offer_setup(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.stored_settings(cx) else {
+            return;
+        };
+        let Some(store) = self.store.clone().filter(|_| !settings.setup_offered) else {
+            return;
+        };
+        self.open_forge_clone(Some(WizardStep::Welcome), cx);
+        if self.forge_clone.is_none() {
+            return;
+        }
+        let write = cx.background_spawn(async move {
+            update_app_settings(&store, |settings| {
+                settings.setup_offered = true;
+                Ok(())
+            })
+        });
+        spawn_tracked_with(
+            self.dashboard.read(cx).jobs().clone(),
+            self.messages.clone(),
+            Some(copy::JOB_SAVING_SETTING),
+            JobTracking::routine(),
+            write,
+            cx,
+            |shell, outcome, cx| {
+                if let Err(error) = outcome {
+                    shell.report(copy::SETTINGS_WRITE_FAILED, error, cx);
+                }
+            },
+        );
     }
 
     fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {

@@ -11,20 +11,20 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, AvatarSource, ClickHandler, CountStyle, HoverHandler, IconName, IconSize,
-    MouseDownHandler, MoveHandler, TooltipExt, avatar, count_pill, edge_bar, edit_action,
-    icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
+    MouseDownHandler, MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, count_pill, edge_bar,
+    edit_action, icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_BRANCH_NAME_ID, commit_bisect_mark_id, commit_bisect_mark_selector, commit_issue_id,
-    commit_overflow_id, commit_overflow_selector, commit_ref_chip_id, commit_ref_chip_selector,
-    commit_row_id, commit_row_selector, commit_worktree_marker_id,
+    GRAPH_BRANCH_NAME_ID, commit_agent_mark_id, commit_bisect_mark_id, commit_bisect_mark_selector,
+    commit_issue_id, commit_overflow_id, commit_overflow_selector, commit_ref_chip_id,
+    commit_ref_chip_selector, commit_row_id, commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    BisectMarkKind, CommitDrag, CommitRowView, DisplayRail, DraftEdit, GraphColumn, GraphColumns,
-    GraphHover, GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind, ReorderReason,
-    drag_line,
+    AgentMarkView, BisectMarkKind, CommitDrag, CommitRowView, DisplayRail, DraftEdit, GraphColumn,
+    GraphColumns, GraphHover, GraphRefView, ManagementAction, PRIMARY_FIELD, RefRowKind,
+    ReorderReason, drag_line,
 };
 use crate::molecules::{
     BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source, faded,
@@ -43,6 +43,7 @@ pub struct CommitRowHandlers {
     pub branch_drop: BranchDropWiring,
     pub issue: IssueOpen,
     pub issue_hover: IssueHover,
+    pub open_run: RunOpen,
 }
 
 pub type BranchHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
@@ -152,6 +153,7 @@ pub struct CommitRowState<'a> {
     pub found: bool,
     pub heat: Option<u32>,
     pub bisect: Option<BisectMarkKind>,
+    pub agent: Option<Option<&'a AgentMarkView>>,
 }
 
 pub struct BranchNameDraft<'a> {
@@ -207,6 +209,15 @@ fn bisect_stripe(sha: &str, kind: BisectMarkKind) -> Stateful<Div> {
         .hint(kind.hint())
 }
 
+fn agent_slot(sha: &str, mark: Option<&AgentMarkView>, open: RunOpen) -> Div {
+    div().flex_none().w(px(theme::AGENT_MARK_SLOT_PX)).flex().justify_center().children(mark.map(
+        |mark| {
+            let run = mark.run;
+            agent_mark(commit_agent_mark_id(sha), mark.hint.clone(), move |cx| open(run, cx))
+        },
+    ))
+}
+
 pub fn commit_row(
     view: &CommitRowView,
     rail: DisplayRail,
@@ -217,7 +228,16 @@ pub fn commit_row(
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
     let CommitRowState {
-        hover, selected, member, cursor, now, issue_binding, reorder, found, ..
+        hover,
+        selected,
+        member,
+        cursor,
+        now,
+        issue_binding,
+        reorder,
+        found,
+        agent,
+        ..
     } = state;
     let selector = commit_row_selector(&view.sha);
     let editing = name_field.is_some();
@@ -268,17 +288,23 @@ pub fn commit_row(
             view.index,
             hover,
         )))
-        .child(subject_text(
-            faded(graph_cell(columns, GraphColumn::Message, true), dim),
-            issue_links(
-                commit_issue_id(&view.sha),
-                SharedString::from(view.summary.clone()),
-                issue_binding,
-                handlers.issue,
-                handlers.issue_hover,
-            ),
-            selected,
-        ))
+        .child(
+            faded(graph_cell(columns, GraphColumn::Message, true), dim)
+                .flex()
+                .items_center()
+                .child(subject_text(
+                    div().flex_1().min_w_0(),
+                    issue_links(
+                        commit_issue_id(&view.sha),
+                        SharedString::from(view.summary.clone()),
+                        issue_binding,
+                        handlers.issue,
+                        handlers.issue_hover,
+                    ),
+                    selected,
+                ))
+                .children(agent.map(|mark| agent_slot(&view.sha, mark, handlers.open_run))),
+        )
         .child(author_cell(
             faded(graph_cell(columns, GraphColumn::Author, true), dim),
             &view.initials,

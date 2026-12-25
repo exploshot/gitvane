@@ -672,6 +672,7 @@ impl RepositoryView {
             PageEffect::Abandoned | PageEffect::Stopped => self.finish_first_page(cx),
             PageEffect::Stale => {}
         }
+        self.seek_awaited_hit(cx);
         self.refresh_insights(cx);
         self.sync_history_job(cx);
         self.check_deferred_selection(cx);
@@ -824,6 +825,7 @@ impl RepositoryView {
     }
 
     pub(super) fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
+        self.agent_marks.recheck();
         if let Some(reason) = event.unavailable_reason {
             self.mark_unavailable(reason, cx);
             cx.notify();

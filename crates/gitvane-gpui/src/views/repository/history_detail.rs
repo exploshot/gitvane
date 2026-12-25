@@ -10,7 +10,7 @@ use gpui::{
 
 use super::{RepositoryState, RepositoryView};
 use crate::model::times::epoch_seconds;
-use crate::model::{DetailModel, SplitLayout};
+use crate::model::{AgentMarkView, DetailModel, SplitLayout};
 use crate::molecules::IssueClick;
 use crate::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail, inspector_panel};
 
@@ -30,6 +30,7 @@ pub(super) struct DetailProps {
     pub issue_prefixes: Rc<[String]>,
     pub issue_provider_path: Option<Rc<str>>,
     pub focus: FocusHandle,
+    pub agent_mark: Option<AgentMarkView>,
 }
 
 pub(super) struct HistoryDetail {
@@ -75,6 +76,7 @@ impl Render for HistoryDetail {
                     provider_path: props.issue_provider_path.as_deref(),
                 },
                 now: epoch_seconds(SystemTime::now()),
+                agent_mark: props.agent_mark.as_ref(),
             },
             &actions,
         )
@@ -102,6 +104,11 @@ impl RepositoryView {
             issue_prefixes,
             issue_provider_path,
             focus: self.files_focus.clone(),
+            agent_mark: self
+                .detail
+                .header()
+                .and_then(|header| self.agent_marks.mark(&header.sha))
+                .cloned(),
         };
         match self.history_scopes.detail.clone() {
             Some(detail) => detail.update(cx, |detail, cx| detail.show(props, cx)),

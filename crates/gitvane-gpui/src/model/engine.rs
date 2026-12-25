@@ -93,8 +93,19 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     rows
 }
 
-pub fn consent_rows(grants: Option<&RemoteDeploymentConsentList>) -> Vec<ManagedRow> {
-    match grants {
+pub fn consent_rows(
+    grants: Option<&RemoteDeploymentConsentList>,
+    known_hosts_failure: Option<&str>,
+) -> Vec<ManagedRow> {
+    let refused = known_hosts_failure.map(|failure| {
+        row(
+            format!("{CONSENT_ROW_PREFIX}known-hosts"),
+            copy::REMOTE_KNOWN_HOSTS_UNAVAILABLE,
+            failure,
+            Vec::new(),
+        )
+    });
+    let listed = match grants {
         Some(grants) if grants.grants.is_empty() => vec![row(
             format!("{CONSENT_ROW_PREFIX}empty"),
             copy::ENGINE_CONSENT_EMPTY,
@@ -108,7 +119,8 @@ pub fn consent_rows(grants: Option<&RemoteDeploymentConsentList>) -> Vec<Managed
             copy::ENGINE_REMOTE_UNAVAILABLE_HINT,
             Vec::new(),
         )],
-    }
+    };
+    refused.into_iter().chain(listed).collect()
 }
 
 pub fn repository_engine_rows(repository: Option<(&Path, &RepositoryData)>) -> Vec<ManagedRow> {

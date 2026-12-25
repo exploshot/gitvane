@@ -20,6 +20,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::ViewerTeams;
+use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use store::SavedPaneWidths;
@@ -842,6 +843,10 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn request_accounts_settings(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AccountsSettingsRequested);
+    }
+
     pub fn has_review_targets(&self) -> bool {
         self.pull_requests.as_ref().is_some_and(has_review_targets)
     }
@@ -860,11 +865,12 @@ impl PullRequestPanel {
         match &self.state {
             PullRequestCardState::Loading => Some(PullRequestSummaryState::Loading),
             PullRequestCardState::Ready(card) => Some(PullRequestSummaryState::Ready(card.counts)),
-            PullRequestCardState::Hidden | PullRequestCardState::Unavailable => None,
+            PullRequestCardState::Hidden => Some(PullRequestSummaryState::NotConnected),
+            PullRequestCardState::Unavailable => None,
         }
     }
 
-    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+    pub fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
         let card = match &self.state {
             PullRequestCardState::Ready(card) => Some(card),
             _ => None,
@@ -895,6 +901,45 @@ impl PullRequestPanel {
 
     pub fn rows(&self) -> Vec<PullRequestRowView> {
         self.row_refs().cloned().collect()
+    }
+
+    pub fn notification_runtime(&self) -> Arc<PullRequestRuntime> {
+        Arc::clone(&self.runtime)
+    }
+
+    pub fn shown_review(&self) -> Option<(String, u64)> {
+        if self.multiplan.selected || self.local_selected {
+            return None;
+        }
+        self.selected_row().map(|row| (row.repository_remote_id, row.number))
+    }
+
+    pub fn shown_programme(&self) -> Option<String> {
+        self.multiplan.current().filter(|_| self.multiplan.selected).map(str::to_owned)
+    }
+
+    pub fn shows_programmes(&self) -> bool {
+        self.multiplan.selected
+    }
+
+    pub fn open_notified_review(&mut self, identity: ProviderPrIdentity, cx: &mut Context<Self>) {
+        let resolving = self.runtime.multiplan_review_target(identity);
+        self.review_open_generation += 1;
+        let generation = self.review_open_generation;
+        self.spawn_tracked(
+            copy::JOB_OPENING_NOTIFIED_REVIEW,
+            resolving,
+            cx,
+            move |panel, outcome, cx| {
+                if panel.review_open_generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(target) => panel.request_review(target, cx),
+                    Err(error) => panel.report_error(copy::NOTIFICATION_OPEN_FAILED, &error, cx),
+                }
+            },
+        );
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
@@ -1673,7 +1718,7 @@ impl Render for PullRequestPanel {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
             PullRequestCardState::Hidden if !self.local_selected && !self.multiplan.selected => {
                 Some(pull_request_no_account(Box::new(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
+                    cx.listener(|panel, _: &ClickEvent, _, cx| panel.request_accounts_settings(cx)),
                 )))
             }
             _ => pull_request_centre(&self.state, self.syncing, handlers),

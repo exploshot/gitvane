@@ -25,4 +25,15 @@ on the configured self-hosted runner and can draft a release (tag ref, `publish`
   `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
 - The `.deb` carries neither `gv` nor the daemon bundles: Debian already has a
   package that owns `/usr/bin/gv`, and `gv` needs `gitvane-daemon` to host runs.
-- No AppImage, no DMG; the macOS artifact is `GitVane.app.zip`.
+- The macOS artifact is `GitVane.dmg` (volume `GitVane`: the app and a link to
+  `/Applications`, no background picture or icon positions, those need a
+  `.DS_Store`). `gpui_macos_dmg.py` writes an HFS+ hybrid with `xorrisofs`
+  (Debian package, GPL-3+, build tool only), keeps only the HFS+ volume, zeroes
+  Finder information and unused blocks, sets the file dates and packs it as a
+  zlib disk image. `dmg_read.py` reads it back, refuses Finder information
+  (`codesign --strict` rejects it) and compares names, modes, links and hashes
+  with the app folder. `SOURCE_DATE_EPOCH` is the commit time, the volume serial
+  comes from the source revision. The image itself is not signed; the app in it
+  is. From an existing app folder `make gpui-macos-dmg GPUI_APP=<path>/GitVane.app`
+  exports `dist/gpui-macos-dmg`.
+- No AppImage.

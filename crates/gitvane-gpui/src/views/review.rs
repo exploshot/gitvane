@@ -31,8 +31,8 @@ use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
-    ButtonKind, RangeAction, SearchInput, action_click, action_press_if, button, flow_width_px,
-    jump_to_row, keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
+    ButtonKind, RangeAction, action_click, action_press_if, button, flow_width_px, jump_to_row,
+    keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,10 +54,10 @@ use crate::messages::{
 };
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
-    BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckDetail, CheckLog, CiInsightsBody,
-    CommentRef, CommentTarget, CommitCard, ComposerSurface, ConstellationSession,
-    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
-    DraftRecoveryAction, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, MarkChange,
+    BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
+    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
+    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
+    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LogSubject, MarkChange,
     OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
@@ -93,6 +93,7 @@ use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
 use crate::theme;
+use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::diff_images::{load_diff_images, load_diff_uassets};
 use crate::views::pane_persistence::PanePersistence;
 use crate::views::{
@@ -103,8 +104,8 @@ use crate::views::{
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
-    ProviderCheck, ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewSubmit,
+    ProviderCheck, ProviderJobLog, ProviderPullRequestAction, ProviderPullRequestActionRequest,
+    ProviderRepository, ProviderReviewSubmit,
 };
 use shared_types::{
     AgentRunId, DiffLine, DiffSide, DiffTarget, LfsDownloadRequest, LfsPreviewUse,
@@ -133,12 +134,6 @@ enum SnapshotWake {
 enum Advance {
     File(usize),
     Card { unit: usize, from: Option<usize> },
-}
-
-#[derive(PartialEq)]
-enum CheckJump {
-    AtTop,
-    FirstError,
 }
 
 pub enum ReviewEvent {
@@ -227,15 +222,7 @@ pub struct ReviewView {
     ownership: OwnershipGapsModel,
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     saving_marks: bool,
-    check_detail: CheckDetail,
-    check_jump: CheckJump,
-    check_log_scroll: ScrollHandle,
-    check_log_generation: u64,
-    check_log_ticks: u32,
-    check_log_find: Option<SearchInput>,
-    check_log_find_focus_pending: bool,
-    check_log_focus: FocusHandle,
-    check_log_focus_pending: bool,
+    check_log: CheckLogPane<ReviewCheck>,
     ci: Option<CiInsightsBody>,
     ci_generation: u64,
     preview_runtime: PreviewRuntimeState,
@@ -371,15 +358,7 @@ impl ReviewView {
             ownership: OwnershipGapsModel::default(),
             ownership_subscription: None,
             saving_marks: false,
-            check_detail: CheckDetail::default(),
-            check_jump: CheckJump::AtTop,
-            check_log_scroll: ScrollHandle::new(),
-            check_log_generation: 0,
-            check_log_ticks: 0,
-            check_log_find: None,
-            check_log_find_focus_pending: false,
-            check_log_focus: cx.focus_handle(),
-            check_log_focus_pending: false,
+            check_log: CheckLogPane::new(cx.focus_handle()),
             ci: None,
             ci_generation: 0,
             preview_runtime: PreviewRuntimeState::default(),
@@ -939,7 +918,7 @@ impl ReviewView {
                 | ReviewAction::ConfirmRerunCheckJob
                 | ReviewAction::CancelRerunCheckJob
         );
-        let permitted = match &self.check_detail.0 {
+        let permitted = match &self.check_log.detail.0 {
             Some((_, log)) => log.is_some() && log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
@@ -1827,43 +1806,26 @@ impl ReviewView {
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::FirstError, cx)
             }
-            ReviewAction::CloseCheckLog => {
-                self.model.cancel_rerun_confirm();
-                self.check_log_generation += 1;
-                self.check_detail = CheckDetail::default();
-                self.check_jump = CheckJump::AtTop;
-            }
-            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
-            ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, None, cx)
+            action @ (ReviewAction::CloseCheckLog
+            | ReviewAction::CopyCheckLog
+            | ReviewAction::OpenCheckUrl(_)
+            | ReviewAction::OpenCheckLogFind
+            | ReviewAction::CloseCheckLogFind
+            | ReviewAction::NextCheckLogError
+            | ReviewAction::PreviousCheckLogError
+            | ReviewAction::ToggleCheckLogWrap
+            | ReviewAction::ToggleCheckLogTimestamps
+            | ReviewAction::CollapseCheckLogGroups(_)
+            | ReviewAction::ToggleCheckLogGroup(_)) => {
+                if action == ReviewAction::CloseCheckLog {
+                    self.model.cancel_rerun_confirm();
+                }
+                self.check_log_action(action, cx);
             }
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
-            }
-            ReviewAction::OpenCheckLogFind => {
-                if self.check_detail.log().is_some() {
-                    self.check_log_find_focus_pending = true;
-                }
-            }
-            ReviewAction::CloseCheckLogFind => {
-                if let Some(log) = self.check_detail.log_mut() {
-                    log.clear_find();
-                    self.check_log_focus_pending = true;
-                }
-            }
-            ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
-            ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
-            ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),
-            ReviewAction::ToggleCheckLogTimestamps => {
-                self.with_check_log(CheckLog::toggle_timestamps)
-            }
-            ReviewAction::CollapseCheckLogGroups(collapsed) => {
-                self.with_check_log(|log| log.set_all_collapsed(collapsed))
-            }
-            ReviewAction::ToggleCheckLogGroup(group) => {
-                self.with_check_log(|log| log.toggle_group(group))
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CommentNow => self.comment_now(cx),

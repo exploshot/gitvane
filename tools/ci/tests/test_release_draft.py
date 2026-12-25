@@ -17,6 +17,7 @@ class ReleaseDraftTests(unittest.TestCase):
             flags, notes = draft(tag, '0.1.0', 'notarized')
             self.assertEqual(flags, '--prerelease')
             self.assertNotIn('Open Anyway', notes)
+            self.assertIn('drag', notes)
         flags, notes = draft('v0.1.0', '0.1.0', 'notarized')
         self.assertEqual(flags, '')
         self.assertIn('SHA256SUMS', notes)

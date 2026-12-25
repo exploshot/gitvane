@@ -76,6 +76,7 @@ impl RepositoryView {
                 self.detail_mut().mark_copied(&sha);
                 cx.notify();
             }
+            DetailIntent::OpenAgentRun(run) => cx.emit(RepositoryEvent::OpenAgentRun(run)),
             DetailIntent::ToggleInspector => {
                 self.inspector.toggle();
                 cx.notify();

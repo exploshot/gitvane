@@ -3,13 +3,14 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AsyncApp, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
-    Render, WeakEntity, Window, deferred,
+    Render, WeakEntity, Window,
 };
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::messages::{MessageCentre, deliver_from_task};
+use crate::molecules::window_layer;
 use crate::organisms::{consent_dialog, modal_frame_sized};
 use crate::remote::RemoteRuntime;
 use crate::theme;
@@ -154,9 +155,8 @@ impl Render for ConsentDialog {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.approve(cx))),
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.decline(cx))),
         );
-        deferred(
+        window_layer(
             modal_frame_sized(dialog, theme::CONSENT_MODAL_WIDTH_PX)
-                .bg(theme::MODAL_SCRIM.rgba())
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == KEY_ESCAPE {
@@ -164,7 +164,7 @@ impl Render for ConsentDialog {
                     }
                     cx.stop_propagation();
                 })),
+            CONSENT_PRIORITY,
         )
-        .with_priority(CONSENT_PRIORITY)
     }
 }

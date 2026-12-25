@@ -1,3 +1,5 @@
+use crate::model::WizardStep;
+
 pub const FORGE_TITLE: &str = "Clone from forge";
 pub const FORGE_SEARCH_PLACEHOLDER: &str = "Search repositories";
 pub const FORGE_OWNER_ALL: &str = "All owners";
@@ -25,14 +27,25 @@ pub const FORGE_RUNTIME_UNAVAILABLE: &str = "The repository runtime is not ready
 pub const FORGE_CLONE_INVALID: &str = "Could not prepare the clone.";
 pub const JOB_LISTING_FORGE: &str = "Listing forge repositories";
 pub const WIZARD_WELCOME_TITLE: &str = "Welcome to GitVane";
-pub const WIZARD_WELCOME_BODY: &str =
-    "Bring your repositories over: connect an account, pick what to clone, and start working.";
-pub const WIZARD_CONNECT_TITLE: &str = "Connect an account";
-pub const WIZARD_CONNECT_BODY: &str =
-    "Connect a GitHub, GitLab or Forgejo account in Settings, then come back.";
+pub const WELCOME_CONNECT_TITLE: &str = "Connect an account";
+pub const WELCOME_CONNECT_LINE: &str = "Pull requests and private repositories.";
+pub const WELCOME_CLONE_TITLE: &str = "Clone a repository";
+pub const WELCOME_CLONE_LINE: &str = "From an account or by address.";
+pub const WELCOME_OPEN_TITLE: &str = "Open a folder";
+pub const WELCOME_OPEN_LINE: &str = "A repository already on this computer.";
+pub const WELCOME_OPEN: &str = "Open";
 pub const WIZARD_CHOOSE_TITLE: &str = "Choose repositories";
 pub const WIZARD_DESTINATION_TITLE: &str = "Choose a destination";
 pub const WIZARD_REOPEN: &str = "Set up repositories";
+pub const WIZARD_NOTHING_SELECTED: &str = "Choose at least one repository first.";
+
+pub fn wizard_title(step: WizardStep) -> &'static str {
+    match step {
+        WizardStep::Welcome => WIZARD_WELCOME_TITLE,
+        WizardStep::Choose => WIZARD_CHOOSE_TITLE,
+        WizardStep::Destination => WIZARD_DESTINATION_TITLE,
+    }
+}
 
 pub fn wizard_clone_selected(count: usize) -> String {
     format!("Clone {count} selected")

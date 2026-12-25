@@ -5,7 +5,7 @@ use shared_types::forge_repository::{ForgeRepository, ForgeVisibility};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, button, edit_action, meta_text, press,
-    scrolled_rows, soft_badge, text_action, text_input, toggle, virtual_list,
+    scrolled_rows, soft_badge, tab_reachable, text_action, text_input, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,6 @@ pub type ForgeHandler = ActionHandler<ForgeAction>;
 pub enum ForgeRowMode {
     CloneEach,
     SelectMany,
-    Connected,
 }
 
 fn visibility(row: &ForgeRepository) -> (&'static str, BadgeTone) {
@@ -42,19 +41,18 @@ fn row_action(
     on_action: &ForgeHandler,
 ) -> AnyElement {
     match mode {
-        ForgeRowMode::CloneEach => text_action(
+        ForgeRowMode::CloneEach => tab_reachable(text_action(
             forge_row_clone_id(index),
             copy::FORGE_CLONE,
             press(action_click(on_action, ForgeAction::CloneRow(index))),
-        )
+        ))
         .into_any_element(),
-        ForgeRowMode::SelectMany => toggle(
+        ForgeRowMode::SelectMany => tab_reachable(toggle(
             forge_row_clone_id(index),
             browser.is_selected(index),
             press(action_click(on_action, ForgeAction::Toggle(index))),
-        )
+        ))
         .into_any_element(),
-        ForgeRowMode::Connected => div().into_any_element(),
     }
 }
 
@@ -109,11 +107,11 @@ fn rows(
             Some(row) => repository_row(browser, index, row, mode, on_action),
             None => h_flex()
                 .h(px(theme::ROW_H_PX))
-                .child(text_action(
+                .child(tab_reachable(text_action(
                     FORGE_MORE_ID,
                     copy::FORGE_LOAD_MORE,
                     press(action_click(on_action, ForgeAction::LoadMore)),
-                ))
+                )))
                 .into_any_element(),
         })
         .collect();
@@ -135,11 +133,8 @@ fn prompt(
     action: ForgeAction,
     on_action: &ForgeHandler,
 ) -> Div {
-    v_flex().items_center().gap_2().child(empty_state(line, None, selector)).child(button(
-        ButtonKind::Primary,
-        id,
-        label,
-        press(action_click(on_action, action)),
+    v_flex().items_center().gap_2().child(empty_state(line, None, selector)).child(tab_reachable(
+        button(ButtonKind::Primary, id, label, press(action_click(on_action, action))),
     ))
 }
 
@@ -176,11 +171,6 @@ pub fn forge_repositories(
     if browser.accounts().is_empty() {
         return without_rows(browser, on_action);
     }
-    if mode == ForgeRowMode::Connected {
-        return v_flex().gap_1().children(browser.accounts().iter().map(|account| {
-            meta_text(copy::forge_account_label(account.kind.label(), &account.login))
-        }));
-    }
     let owners = browser.owners();
     let body = if browser.rows().is_empty() {
         without_rows(browser, on_action).h(px(theme::FORGE_LIST_HEIGHT_PX))
@@ -189,15 +179,20 @@ pub fn forge_repositories(
     };
     v_flex()
         .gap_2()
-        .child(h_flex().gap_1().children(filter_tabs(
-            browser.accounts().iter().enumerate(),
-            |(index, _)| index == browser.account(),
-            forge_account_id,
-            |(_, account)| copy::forge_account_label(account.kind.label(), &account.login),
-            on_action,
-            |(index, _)| ForgeAction::SelectAccount(index),
-            &[],
-        )))
+        .child(
+            h_flex().gap_1().children(
+                filter_tabs(
+                    browser.accounts().iter().enumerate(),
+                    |(index, _)| index == browser.account(),
+                    forge_account_id,
+                    |(_, account)| copy::forge_account_label(account.kind.label(), &account.login),
+                    on_action,
+                    |(index, _)| ForgeAction::SelectAccount(index),
+                    &[],
+                )
+                .map(tab_reachable),
+            ),
+        )
         .child(
             text_input(
                 FORGE_SEARCH_ID,
@@ -205,16 +200,22 @@ pub fn forge_repositories(
                 copy::FORGE_SEARCH_PLACEHOLDER,
                 edit_action(on_action, ForgeAction::Search),
             )
-            .autofocus(true),
+            .autofocus(true)
+            .tab_navigates(),
         )
-        .child(h_flex().flex_wrap().gap_1().children(filter_tabs(
-            std::iter::once(None).chain(owners.iter().map(|owner| Some(owner.as_str()))),
-            |owner| owner == browser.owner(),
-            forge_owner_id,
-            |owner| owner.map_or(copy::FORGE_OWNER_ALL.to_owned(), str::to_owned),
-            on_action,
-            |owner| ForgeAction::SelectOwner(owner.map(str::to_owned)),
-            &[],
-        )))
+        .child(
+            h_flex().flex_wrap().gap_1().children(
+                filter_tabs(
+                    std::iter::once(None).chain(owners.iter().map(|owner| Some(owner.as_str()))),
+                    |owner| owner == browser.owner(),
+                    forge_owner_id,
+                    |owner| owner.map_or(copy::FORGE_OWNER_ALL.to_owned(), str::to_owned),
+                    on_action,
+                    |owner| ForgeAction::SelectOwner(owner.map(str::to_owned)),
+                    &[],
+                )
+                .map(tab_reachable),
+            ),
+        )
         .child(body)
 }

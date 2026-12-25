@@ -1,5 +1,7 @@
 #[path = "../account_watch.rs"]
 mod account_watch;
+#[path = "../agent_marks.rs"]
+mod agent_marks;
 #[path = "../agent_run_history.rs"]
 mod agent_run_history;
 #[path = "../agent_start_question.rs"]
@@ -12,10 +14,14 @@ mod amend_note_fetch;
 mod bisect;
 #[path = "../blame_picture.rs"]
 mod blame_picture;
+#[path = "../ci_runs.rs"]
+mod ci_runs;
 #[path = "../ci_status_icon.rs"]
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../command_palette.rs"]
+mod command_palette;
 #[path = "../commit_composer_layout.rs"]
 mod commit_composer_layout;
 #[path = "../commit_detail.rs"]
@@ -201,6 +207,8 @@ mod stash_preview;
 mod support;
 #[path = "../switch_dialog.rs"]
 mod switch_dialog;
+#[path = "../system_notification_text.rs"]
+mod system_notification_text;
 #[path = "../tab_model.rs"]
 mod tab_model;
 #[path = "../triage_l3715.rs"]

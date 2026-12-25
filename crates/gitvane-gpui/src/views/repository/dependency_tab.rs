@@ -450,7 +450,7 @@ impl RepositoryView {
             resolving,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(oid) => view.open_revision_file_at_line(oid, path, line, cx),
+                Ok(oid) => view.open_revision_file_at_line(oid, path, Some(line), cx),
                 Err(error) => view.report_read_error(copy::DEPENDENCY_OPEN_FAILED, &error, cx),
             },
         );

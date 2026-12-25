@@ -92,14 +92,12 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     let style = author_style(&author_commits);
     let sample = message_insights::sample(&author_commits, staged_paths, true);
     let insights = message_insights::analyze_sample(&sample, None);
-    let branch_text = match status.head.as_deref() {
-        Some(branch) => branch,
-        None => "",
-    };
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let bindings = store::get_repository_tracker_bindings(&store, local.path())?;
-    let ticket = stored_ticket_from_branch(branch_text, &bindings)
-        .or_else(|| ticket_from_branch(branch_text, &insights.ticket_keys));
+    let ticket = status.head.as_deref().and_then(|branch| {
+        stored_ticket_from_branch(branch, &bindings)
+            .or_else(|| ticket_from_branch(branch, &insights.ticket_keys))
+    });
     let instruction = build_instruction(
         &insights,
         &style,

@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use git_engine::{GitCredential, LfsEndpointSource, LfsObject};
@@ -403,7 +403,7 @@ impl LfsEndpoint {
         for address in addresses {
             let ip = address.ip();
             if forbidden(ip) {
-                if private_network(ip) && !self.foreign {
+                if shared_errors::is_private_network(ip) && !self.foreign {
                     private = true;
                 } else {
                     return Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused));
@@ -414,16 +414,6 @@ impl LfsEndpoint {
             return Err(refusal(host, LfsDownloadRefusal::StorageNeedsConsent));
         }
         Ok(())
-    }
-}
-
-fn private_network(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(ip) => ip.is_private(),
-        IpAddr::V6(ip) => match ip.to_ipv4() {
-            Some(ip) => ip.is_private(),
-            None => ip.is_unique_local(),
-        },
     }
 }
 

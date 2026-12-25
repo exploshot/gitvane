@@ -16,6 +16,7 @@ use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::ai_help::AiHelpSettings;
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -42,6 +43,7 @@ pub enum ManagedPage {
     GitAccounts,
     TeamSpace,
     ModelProviders,
+    AiHelp,
     GuestImage,
     UserLayers,
     EngineRemotes,
@@ -50,10 +52,11 @@ pub enum ManagedPage {
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::GitAccounts,
         Self::TeamSpace,
         Self::ModelProviders,
+        Self::AiHelp,
         Self::GuestImage,
         Self::UserLayers,
         Self::EngineRemotes,
@@ -122,6 +125,8 @@ pub enum ManagedCommand {
     ShowCompanionDetails(Vec<ManagedRow>),
     Fetch(String),
     Push(String),
+    SetAiHelpSettings(AiHelpSettings),
+    RevokeAiHelpConsent { directory: String, service_identity: String },
 }
 
 impl ManagedCommand {
@@ -143,6 +148,8 @@ impl ManagedCommand {
             Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
             Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
             Self::PairCompanion => copy::JOB_PAIRING_COMPANION,
+            Self::SetAiHelpSettings(_) => copy::JOB_SAVING_AI_HELP_SETTINGS,
+            Self::RevokeAiHelpConsent { .. } => copy::JOB_REVOKING_AI_HELP_CONSENT,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -193,6 +200,8 @@ impl ManagedCommand {
                 copy::MODEL_KEY_TEST_FAILED
             }
             _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT,
+            Self::SetAiHelpSettings(_) => copy::AI_HELP_SAVE_FAILED,
+            Self::RevokeAiHelpConsent { .. } => copy::AI_HELP_REVOKE_FAILED,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }

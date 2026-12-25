@@ -1586,8 +1586,15 @@ impl AppShell {
         self.tabs.active().filter(|open| open.view().is_some()).and_then(OpenRepository::path)
     }
 
+    fn shown_page(&self) -> ShellPage {
+        match self.navigation.page() {
+            ShellPage::Workspace if self.tabs.is_empty() => ShellPage::Dashboard,
+            page => page,
+        }
+    }
+
     fn sync_dashboard_refresh(&self, cx: &Context<Self>) {
-        let suspended = self.navigation.page() != ShellPage::Dashboard;
+        let suspended = self.shown_page() != ShellPage::Dashboard;
         self.dashboard.read(cx).set_refresh_suspended(suspended);
     }
 
@@ -1839,7 +1846,7 @@ impl AppShell {
     }
 
     fn focus_page_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.navigation.page() {
+        match self.shown_page() {
             ShellPage::Dashboard => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.focus_search(window, cx))
             }

@@ -1,3 +1,5 @@
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
+
 pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
@@ -270,6 +272,38 @@ pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run"
 pub const AGENT_ACCESS_CHANGE_SETTING: &str = "Change setting";
 pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
     "Waiting for you to choose where agents may run in this repository";
+
+pub const AGENT_TOOLS_GROUP: &str = "GitVane tools for agents";
+pub const AGENT_TOOLS_DESCRIPTION: &str = "What agents in this repository may do through GitVane. This counts only once agents are \
+     allowed in this repository. A change counts for new runs; agents that run now lose these \
+     tools until they start again. Without a microVM the agent also has its own access to your \
+     files, and these settings do not limit it.";
+pub const AGENT_TOOLS_MIXED: &str = "Mixed";
+pub const AGENT_TOOLS_SAVE_FAILED: &str = "Could not save what agents may do";
+pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
+
+pub fn agent_tool_group(group: ToolGroup) -> (&'static str, &'static str) {
+    match group {
+        ToolGroup::Read => (
+            "Read the repository",
+            "See status, changes and files of the run's own copy, and search it.",
+        ),
+        ToolGroup::Worktree => {
+            ("Change the run's own copy", "Suggest how to resolve a conflict in it.")
+        }
+        ToolGroup::Reviews => ("Reviews", "Draft a suggestion for a review."),
+        ToolGroup::Tickets => ("Tickets", "Suggest links between tickets in a team document."),
+        ToolGroup::Delivery => ("Delivery", "Suggest the commit that is handed over to you."),
+    }
+}
+
+pub fn agent_tool_permission(permission: ToolPermission) -> &'static str {
+    match permission {
+        ToolPermission::Allowed => "Allowed",
+        ToolPermission::AskMe => "Ask me",
+        ToolPermission::NotAllowed => AGENT_ACCESS_NOT_ALLOWED_LABEL,
+    }
+}
 
 pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE: &str = "Stop active runs?";
 pub const AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING: &str =

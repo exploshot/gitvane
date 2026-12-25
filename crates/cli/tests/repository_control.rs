@@ -364,6 +364,26 @@ fn agents_runs_choice_defaults_to_not_set_and_round_trips_through_get_and_set() 
 }
 
 #[test]
+fn a_program_without_a_terminal_reads_but_cannot_change_tool_permissions() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let settings = |args: &[&str]| {
+        json(data.path(), &[&["--repo", path, "--json", "repo", "settings"][..], args].concat())
+    };
+    for (key, start) in [("agents.tools.read", "allowed"), ("agents.tools.delivery", "ask-me")] {
+        for value in ["allowed", "ask-me", "not-allowed"] {
+            let set = settings(&["set", key, value]);
+            assert_eq!(set["status"], "failure", "{set}");
+            assert_eq!(set["code"], "validation", "{set}");
+            assert!(set["message"].as_str().expect("message").contains("terminal"), "{set}");
+        }
+        assert_eq!(settings(&["get", key])["result"], start);
+    }
+    assert_eq!(settings(&["get", "agents.tools.unknown"])["status"], "failure");
+}
+
+#[test]
 fn confirm_fork_requires_a_full_commit_id_and_records_it_for_the_repository() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

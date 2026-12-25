@@ -91,6 +91,18 @@ fn file_clone_without_approval_refuses_destination() {
 }
 
 #[test]
+fn file_clone_into_a_missing_folder_names_the_folder() {
+    let fixture = common::repository();
+    let folder = fixture.temp.path().join("missing");
+    let output = clone(fixture.temp.path(), &fixture.path, &folder.join("cloned"), true);
+    assert_eq!(output.status.code(), Some(4));
+    let reply = replies(&output).pop().unwrap();
+    assert_eq!(reply["code"], "clone_folder_missing");
+    assert!(reply["message"].as_str().unwrap().contains(folder.to_str().unwrap()), "{reply}");
+    assert!(!folder.exists());
+}
+
+#[test]
 fn file_clone_refuses_nonempty_destination_without_removing_it() {
     let fixture = common::repository();
     let destination = fixture.temp.path().join("cloned");

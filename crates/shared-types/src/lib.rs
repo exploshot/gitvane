@@ -1,5 +1,13 @@
 pub mod account_registry;
+pub mod ai_help;
 pub mod automatic_fetch;
+pub use ai_help::{
+    AI_HELP_MAX_ANSWER_BYTES, AI_HELP_MAX_MATERIAL_BYTES, AI_HELP_MAX_PER_FILE_BYTES,
+    AI_HELP_MAX_QUESTION_BYTES, AI_HELP_REQUEST_TIMEOUT_SECONDS, AI_HELP_TEST_QUESTION,
+    AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
+    AiHelpProblem, AiHelpService, AiHelpServiceIdentity, AiHelpSettings, MaterialOmission,
+    MaterialShortenReason, OmittedMaterial, ShortenedMaterial, StoredAiHelpConsent,
+};
 mod merge_recovery;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 

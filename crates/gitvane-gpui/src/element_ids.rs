@@ -738,7 +738,7 @@ pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
 pub const OWNERSHIP_NOTICE_SELECTOR: &str = "ownership-gaps-notice";
-pub const WORKING_LIST_SELECTOR: &str = "working-list";
+pub const WORKING_LIST_SELECTOR: &str = WORKING_LIST_ID;
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
@@ -791,6 +791,7 @@ formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u3
 prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
+pub const COMPOSER_SCROLL_ID: &str = "commit-composer-scroll";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
 pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";
@@ -1220,6 +1221,8 @@ pub const AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER: &str =
     "agent-access-settings-on-this-computer";
 pub const AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM: &str = "agent-access-settings-in-microvm";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
+formatted_id!(agent_tool_group_id(group: &str) -> String, "agent-tools-{group}");
+formatted_id!(agent_tool_permission_id(group: &str, permission: &str) -> SharedString, "agent-tools-{group}-{permission}");
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");
 formatted_id!(repo_settings_action_id(index: usize, slug: &str) -> SharedString, "{REPO_SETTINGS_ROW_PREFIX}{index}-{slug}");
@@ -1380,6 +1383,23 @@ pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const MODEL_LANE_ID: &str = "model-add-lane";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
+pub const AI_HELP_SERVICE_MENU_ID: &str = "ai-help-service";
+pub const AI_HELP_ADDRESS_ID: &str = "ai-help-address";
+pub const AI_HELP_FIND_ID: &str = "ai-help-find";
+pub const AI_HELP_ACCOUNT_MENU_ID: &str = "ai-help-account";
+pub const AI_HELP_ASSIGNMENT_MENU_ID: &str = "ai-help-assignment";
+pub const AI_HELP_SHARED_MODEL_MENU_ID: &str = "ai-help-shared-model-menu";
+pub const AI_HELP_MESSAGE_MODEL_MENU_ID: &str = "ai-help-message-model-menu";
+pub const AI_HELP_EXPLAIN_MODEL_MENU_ID: &str = "ai-help-explain-model-menu";
+pub const AI_HELP_SPLIT_MODEL_MENU_ID: &str = "ai-help-split-model-menu";
+pub const AI_HELP_SHARED_MODEL_ID: &str = "ai-help-shared-model";
+pub const AI_HELP_MESSAGE_MODEL_ID: &str = "ai-help-message-model";
+pub const AI_HELP_EXPLAIN_MODEL_ID: &str = "ai-help-explain-model";
+pub const AI_HELP_SPLIT_MODEL_ID: &str = "ai-help-split-model";
+pub const AI_HELP_TEST_ID: &str = "ai-help-test";
+pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
+pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
+formatted_id!(ai_help_consent_revoke_id(directory: &str, service_identity: &str) -> SharedString, "ai-help-consent-{directory}-{service_identity}");
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 
@@ -1644,7 +1664,6 @@ pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
 pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";
 pub const STACK_UPDATED_SELECTOR: &str = "stack-updated";
 pub const STACK_TABLE_SELECTOR: &str = "stack-table";
-pub const STACK_TABLE_SCROLL_ID: &str = "stack-table-scroll";
 pub const STACK_INSPECTOR_SELECTOR: &str = "stack-inspector";
 pub const STACK_TIMELINE_SELECTOR: &str = "stack-timeline";
 pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";

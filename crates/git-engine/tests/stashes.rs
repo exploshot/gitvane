@@ -537,3 +537,54 @@ fn save_stash_refuses_a_marked_edit_and_accepts_an_absent_sparse_file() {
     std::fs::remove_file(root.join(README_FILE)).unwrap();
     save().unwrap();
 }
+
+#[test]
+fn a_submodule_conflict_refuses_a_stash_apply_as_a_conflict() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    let signature = git2::Signature::now("Stash", "stash@example.test").unwrap();
+    let commit = |parents: &[git2::Oid], text: &str, module: char| {
+        let mut builder = repository.treebuilder(None).unwrap();
+        let blob = repository.blob(text.as_bytes()).unwrap();
+        builder.insert("a.txt", blob, git2::FileMode::Blob.into()).unwrap();
+        let target = git2::Oid::from_str(&module.to_string().repeat(40)).unwrap();
+        builder.insert("module", target, git2::FileMode::Commit.into()).unwrap();
+        let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+        let parents: Vec<_> =
+            parents.iter().map(|id| repository.find_commit(*id).unwrap()).collect();
+        let parents: Vec<_> = parents.iter().collect();
+        repository.commit(None, &signature, &signature, "fixture", &tree, &parents).unwrap()
+    };
+    let base = commit(&[], "base\n", '1');
+    let index_side = commit(&[base], "base\n", '1');
+    let stashed = commit(&[base, index_side], "stashed\n", '2');
+    let head = commit(&[base], "base\n", '3');
+    repository.reference("refs/heads/main", head, true, "head").unwrap();
+    repository.set_head("refs/heads/main").unwrap();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    repository.checkout_head(Some(&mut checkout)).unwrap();
+    repository.reference_ensure_log("refs/stash").unwrap();
+    repository.reference("refs/stash", stashed, true, "On main: fixture").unwrap();
+
+    let error = git_engine::apply_stash(
+        directory.path().to_str().unwrap(),
+        &shared_types::StashApplyRequest {
+            index: 0,
+            oid: stashed.to_string(),
+            reinstate_index: false,
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            shared_errors::Error::StashMutationRefused {
+                reason: shared_errors::StashMutationRefusal::ConflictsOnApply { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}

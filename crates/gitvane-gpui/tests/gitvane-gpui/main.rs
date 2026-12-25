@@ -8,6 +8,10 @@ mod agent_run_history;
 mod agent_start_question;
 #[path = "../agent_threads.rs"]
 mod agent_threads;
+#[path = "../ai_help.rs"]
+mod ai_help;
+#[path = "../ai_help_form.rs"]
+mod ai_help_form;
 #[path = "../amend_note_fetch.rs"]
 mod amend_note_fetch;
 #[path = "../bisect.rs"]

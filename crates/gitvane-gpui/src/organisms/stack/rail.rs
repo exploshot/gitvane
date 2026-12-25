@@ -92,8 +92,8 @@ fn stack_row(
         RailRowView {
             selector: row_id.into(),
             label: SharedString::from(card.name.clone()),
-            meta: Some(SharedString::from(card.detail.clone())),
-            detail: None,
+            meta: None,
+            detail: Some(SharedString::from(card.detail.clone())),
             selected: card.selected,
         },
         icon_sized(IconName::Layers, IconSize::Row, BadgeTone::Neutral.color()),

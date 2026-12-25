@@ -218,6 +218,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission, ToolPermissions};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -945,7 +946,8 @@ impl DashboardRuntime {
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         let store = session.store();
         let credentials = clone_credentials(Box::new(move || Ok(Arc::clone(&store))));
-        let registry = LocalCloneRegistry::new(session.repository_scope(), credentials);
+        let registry = LocalCloneRegistry::new(session.repository_scope(), credentials)
+            .creating_missing_folders();
         let clones = LocalClones::new(registry, session.store());
         Self::new(
             handle,
@@ -1498,6 +1500,31 @@ impl RepositoryRuntime {
             local_path(&path)?;
             let path = repository_path_str(&path)?;
             resolve_run_services(&cell, &session)?.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn repository_tool_permissions(&self, path: PathBuf) -> RuntimeFuture<ToolPermissions> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.tool_permissions(&path).await
+        })
+    }
+
+    pub fn set_repository_tool_permission(
+        &self,
+        path: PathBuf,
+        group: ToolGroup,
+        permission: ToolPermission,
+    ) -> RuntimeFuture<ToolPermissions> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            let services = resolve_run_services(&cell, &session)?;
+            services.set_tool_permission(&path, group, permission)?;
+            services.tool_permissions(&path).await
         })
     }
 

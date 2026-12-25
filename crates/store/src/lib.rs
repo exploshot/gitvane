@@ -32,6 +32,11 @@ pub use commit_index::{
 mod account_registry;
 mod agent_records;
 mod agent_run_choice;
+mod ai_help_settings;
+pub use ai_help_settings::{
+    ai_help_paid_use_recorded, delete_ai_help_consent, get_ai_help_consent, get_ai_help_settings,
+    list_ai_help_consents, record_ai_help_paid_use, set_ai_help_consent, set_ai_help_settings,
+};
 mod agent_run_process_identity;
 mod authorized_repository;
 mod branch_health_cache;
@@ -166,6 +171,7 @@ pub use repository_activity::{
 };
 mod remote_consent;
 mod repository_configuration;
+pub use repository_configuration::update_repository_configuration;
 mod schema;
 mod secure_fs;
 mod store_busy;

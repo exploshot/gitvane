@@ -13,6 +13,8 @@ mod agent_run_choice_migration;
 mod agent_run_process_identity;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
+#[path = "../ai_help_settings.rs"]
+mod ai_help_settings;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
 #[path = "../support/bus_seed.rs"]

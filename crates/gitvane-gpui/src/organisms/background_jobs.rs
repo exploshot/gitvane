@@ -27,6 +27,7 @@ fn stage_icon(stage: JobStage) -> IconName {
     match stage {
         JobStage::Queued => IconName::Ellipsis,
         JobStage::Running => IconName::LoaderCircle,
+        JobStage::Waiting => IconName::Clock,
     }
 }
 
@@ -41,11 +42,11 @@ fn outcome_mark(outcome: JobOutcome) -> (IconName, u32, &'static str) {
     }
 }
 
-fn job_bar(job: &ActiveJob) -> Div {
-    match job.percent() {
+fn job_bar(job: &ActiveJob) -> Option<Div> {
+    (job.stage != JobStage::Waiting).then(|| match job.percent() {
         Some(percent) => progress_bar(percent),
         None => progress_bar_indeterminate(),
-    }
+    })
 }
 
 pub struct JobsTrigger {
@@ -67,7 +68,7 @@ pub fn jobs_trigger(
         Some(job) => layout::inline(layout::COMPACT)
             .child(icon(stage_icon(job.stage), theme::palette().text_muted))
             .child(div().truncate().child(job.label.clone()))
-            .child(job_bar(job))
+            .children(job_bar(job))
             .children((jobs.others() > 0).then(|| div().child(copy::more_jobs(jobs.others())))),
         None => layout::inline(layout::COMPACT)
             .child(icon(IconName::Check, theme::palette().success))
@@ -159,7 +160,7 @@ fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) 
         job.id,
         icon(stage_icon(job.stage), theme::palette().text_muted),
         job.label.clone(),
-        Some(job_bar(job)),
+        job_bar(job),
         status,
         (job.stage == JobStage::Running).then(|| job.elapsed(Instant::now())),
         cancel_control(job, jobs, on_cancel)
@@ -204,6 +205,7 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &Job
     let idle = !jobs.visible();
     let running = jobs.running().collect::<Vec<_>>();
     let queued = jobs.queued().collect::<Vec<_>>();
+    let waiting = jobs.waiting().collect::<Vec<_>>();
     gpui_base::v_flex()
         .debug_selector(|| JOBS_PANEL_SELECTOR.to_owned())
         .p_3()
@@ -218,6 +220,8 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &Job
         .children(running.into_iter().map(|job| active_row(job, jobs, on_cancel)))
         .children((!queued.is_empty()).then(|| section(copy::JOBS_QUEUED)))
         .children(queued.into_iter().map(|job| active_row(job, jobs, on_cancel)))
+        .children((!waiting.is_empty()).then(|| section(copy::JOBS_WAITING)))
+        .children(waiting.into_iter().map(|job| active_row(job, jobs, on_cancel)))
         .children((!jobs.finished().is_empty()).then(|| section(copy::JOBS_RECENT)))
         .children(jobs.finished().iter().rev().map(|job| finished_row(job, on_open)))
 }

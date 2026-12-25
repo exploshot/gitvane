@@ -50,6 +50,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod model_key;
 pub use model_key::ModelKeyRefusal;
+mod ai_help;
+pub use ai_help::AiHelpRefusal;
 mod lfs_download;
 mod notification;
 pub use lfs_download::LfsDownloadRefusal;
@@ -489,6 +491,14 @@ pub enum Error {
     ModelKeyMissing,
     #[error("{reason}")]
     ModelKeyRefused { reason: ModelKeyRefusal },
+    #[error("{reason}")]
+    AiHelp { reason: AiHelpRefusal },
+    #[error("model {model}: {source}")]
+    AiHelpModel {
+        model: String,
+        #[source]
+        source: Box<Error>,
+    },
     #[error(
         "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
     )]
@@ -1346,6 +1356,9 @@ pub enum Error {
 
     #[error("bundle fetch destination '{destination}' must stay under refs/remotes/bundle/")]
     BundleDestinationRefused { destination: String },
+
+    #[error("the folder '{folder}' does not exist; create it or choose another destination")]
+    CloneFolderMissing { folder: String },
 
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },

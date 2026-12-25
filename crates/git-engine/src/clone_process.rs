@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::os::fd::OwnedFd;
@@ -7,12 +8,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::GitEnvironmentPolicy;
+use crate::checkout_encoding::encode_checked_out_files;
 use crate::checkout_filters::{materialize_from, require_unfiltered_checkout};
+use crate::clone_source::CloneSource;
 use crate::credentials::{RemoteIntent, RepositoryCredentials};
-use crate::remotes::{RemoteSession, SshContext, fetch_url, filesystem_remote_path};
+use crate::git_environment::with_unattended_processes;
+use crate::remote_guard::FirstSeen;
+use crate::remotes::{RemoteSession, SshContext, fetch_url};
 use crate::repository::git_err;
 use git2::build::{CheckoutBuilder, CloneLocal, RepoBuilder};
-use git2::{ErrorCode, FetchOptions, Remote, RemoteRedirect, Repository};
+use git2::{
+    ErrorCode, FetchOptions, Oid, Remote, RemoteRedirect, Repository, RepositoryInitOptions,
+};
 use rustix::fs::{
     AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
 };
@@ -31,6 +38,10 @@ use shared_types::text_safety::is_bidi_control;
 const SHALLOW_TRANSFER_DEPTH: i32 = 1;
 const SHALLOW_FILE: &str = "shallow";
 const NO_COMMIT: [ErrorCode; 3] = [ErrorCode::Peel, ErrorCode::InvalidSpec, ErrorCode::NotFound];
+const CHECKOUT_PROGRAM_LIMIT: Duration = Duration::from_secs(30 * 60);
+const GIT_DIRECTORY: &str = ".git";
+const SOURCE_NOT_COPIED: &str = "the objects of the source were not copied";
+const CLONE_CANCELLED: &str = "the clone was cancelled";
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_REMOVAL_DEPTH: usize = 64;
 const STARTING_UNITS: u32 = 0;
@@ -173,14 +184,12 @@ impl CloneProcess {
         };
         drop(repository);
         let checkout_failure = match checked_out {
-            Ok(()) => None,
-            Err(_) if self.cancel.is_cancelled() => {
+            _ if self.cancel.is_cancelled() => {
                 return remove_staging_directory(&parent, &staging_name, &staging)
                     .map(|()| CloneCompletion::Cancelled);
             }
-            Err(error) => {
-                Some(CloneCheckoutFailure { detail: failure_detail(&failure_reason(error)) })
-            }
+            Ok(()) => None,
+            Err(error) => Some(checkout_failure_of(error)),
         };
         if let Err(error) = promote_staging(&parent, &staging_name, &segment) {
             remove_staging_directory(&parent, &staging_name, &staging)?;
@@ -188,6 +197,14 @@ impl CloneProcess {
                 Errno::EXIST => invalid_destination(),
                 error => spawn_refusal(error.to_string()),
             });
+        }
+        let checkout_failure = match (checkout_failure, &head_oid) {
+            (None, Some(head)) => self.run_post_checkout_hook(head).err().map(checkout_failure_of),
+            (failure, _) => failure,
+        };
+        if self.cancel.is_cancelled() {
+            return remove_staging_directory(&parent, &segment, &staging)
+                .map(|()| CloneCompletion::Cancelled);
         }
         Ok(CloneCompletion::Succeeded { head_oid, destination: self.destination, checkout_failure })
     }
@@ -202,16 +219,26 @@ impl CloneProcess {
         let failed = |error| git_err(CLONE_OPERATION, error);
         let name = staging_name.to_string_lossy();
         let path = Path::new(self.destination.parent()).join(&*name);
-        let remote = Remote::create_detached(self.url.as_str()).map_err(failed)?;
-        let local = filesystem_remote_path(fetch_url(&remote)?)?;
-        let shallow = self.depth_mode == CloneDepthMode::Shallow;
-        let repository = self.download(&remote, &path, shallow && local.is_none(), on_progress)?;
-        if let Some(source) = local {
-            if shallow {
+        let reporter =
+            RefCell::new(Reporter { gate: ProgressGate::default(), on_progress, clone: self });
+        let source = CloneSource::resolve(
+            self.url.as_str(),
+            Path::new(self.destination.parent()),
+            &mut |completed, total| reporter.borrow_mut().receiving(completed, total),
+        )?;
+        let url = match &source {
+            Some(source) => source.fetch_url(),
+            None => self.url.as_str().to_owned(),
+        };
+        let remote = Remote::create_detached(url.as_str()).map_err(failed)?;
+        let repository = self.download(&remote, &path, source.as_ref(), &reporter)?;
+        if let Some(source) = &source {
+            if self.depth_mode == CloneDepthMode::Shallow {
                 cut_history(&repository)?;
             } else {
-                keep_history_boundary(&source, &repository)?;
+                keep_history_boundary(source.repository(), &repository)?;
             }
+            source.name_remote(&repository)?;
         }
         let named =
             openat(parent, staging_name, DIRECTORY_FLAGS, Mode::empty()).map_err(cleanup_errno)?;
@@ -224,13 +251,14 @@ impl CloneProcess {
         Ok((repository, head_oid))
     }
 
-    fn download(
+    fn download<F: FnMut(CloneProgressUpdate)>(
         &self,
         remote: &Remote<'_>,
         path: &Path,
-        shallow: bool,
-        on_progress: &mut impl FnMut(CloneProgressUpdate),
+        local: Option<&CloneSource>,
+        reporter: &RefCell<Reporter<'_, F>>,
     ) -> Result<Repository> {
+        let shallow = self.depth_mode == CloneDepthMode::Shallow;
         let source = self.credentials.for_repository(path, Arc::clone(&self.cancel.0));
         let cancelled = || self.cancel.is_cancelled();
         let context = SshContext {
@@ -240,29 +268,37 @@ impl CloneProcess {
         let session =
             RemoteSession::open(fetch_url(remote)?, source.as_ref(), RemoteIntent::Fetch, context)?;
         let (mut callbacks, proxy) = session.connection_options(remote, RemoteIntent::Fetch)?;
-        let mut gate = ProgressGate::default();
-        callbacks.transfer_progress(move |progress| {
-            let update = transfer_update(&progress);
-            if gate.admits(&update) {
-                on_progress(update);
-            }
-            !self.cancel.is_cancelled()
-        });
+        callbacks
+            .transfer_progress(|progress| reporter.borrow_mut().report(transfer_update(&progress)));
         callbacks.sideband_progress(|_| !self.cancel.is_cancelled());
         let mut options = FetchOptions::new();
         options.remote_callbacks(callbacks).proxy_options(proxy);
         options.follow_redirects(RemoteRedirect::None);
-        if shallow {
+        if shallow && local.is_none() {
             options.depth(SHALLOW_TRANSFER_DEPTH);
         }
         let mut checkout = CheckoutBuilder::new();
         checkout.dry_run();
+        let copy_failure = FirstSeen::<Error>::default();
         let repository = RepoBuilder::new()
             .fetch_options(options)
             .clone_local(CloneLocal::None)
             .with_checkout(checkout)
-            .clone(self.url.as_str(), path)
-            .map_err(|error| session.error(CLONE_OPERATION, error))?;
+            .repository_create(|path| {
+                let clone = Repository::init_opts(path, &RepositoryInitOptions::new())?;
+                if let Some(local) = local {
+                    copy_source_objects(local, &clone, shallow, reporter).map_err(|error| {
+                        copy_failure.record(error);
+                        git2::Error::from_str(SOURCE_NOT_COPIED)
+                    })?;
+                }
+                Ok(clone)
+            })
+            .clone(fetch_url(remote)?, path)
+            .map_err(|error| match copy_failure.take() {
+                Some(failure) => failure,
+                None => session.error(CLONE_OPERATION, error),
+            })?;
         session.authenticated()?;
         Ok(repository)
     }
@@ -291,18 +327,84 @@ impl CloneProcess {
             }) => {
                 let head = repository.head().map_err(failed)?;
                 let tree = head.peel_to_tree().map_err(failed)?;
-                return materialize_from(
-                    repository,
-                    None,
-                    &tree,
-                    GitEnvironmentPolicy::ScrubInherited,
-                );
+                return with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
+                    materialize_from(repository, None, &tree, GitEnvironmentPolicy::ScrubInherited)
+                });
             }
             admitted => admitted?,
         }
         .checkout_head(Some(&mut checkout))
-        .map_err(failed)
+        .map_err(failed)?;
+        encode_checked_out_files(repository, &|| {
+            if self.cancel.is_cancelled() { Err(spawn_refusal(CLONE_CANCELLED)) } else { Ok(()) }
+        })
     }
+
+    fn run_post_checkout_hook(&self, head: &str) -> Result<()> {
+        let failed = |error| git_err(CLONE_OPERATION, error);
+        let path = Path::new(self.destination.as_str());
+        let git_directory = path.join(GIT_DIRECTORY);
+        let repository = Repository::open(&git_directory).map_err(failed)?;
+        let none = crate::validation::repository_zero_oid(&repository).map_err(failed)?;
+        let head = Oid::from_str(head).map_err(failed)?;
+        with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
+            crate::worktrees::run_post_checkout_hook(
+                path,
+                &git_directory,
+                none,
+                head,
+                GitEnvironmentPolicy::ScrubInherited,
+            )
+        })
+    }
+}
+
+struct Reporter<'a, F> {
+    gate: ProgressGate,
+    on_progress: &'a mut F,
+    clone: &'a CloneProcess,
+}
+
+impl<F: FnMut(CloneProgressUpdate)> Reporter<'_, F> {
+    fn report(&mut self, update: CloneProgressUpdate) -> bool {
+        if self.gate.admits(&update) {
+            (self.on_progress)(update);
+        }
+        !self.clone.cancel.is_cancelled()
+    }
+
+    fn receiving(&mut self, completed: usize, total: usize) -> bool {
+        self.report(progress_update(CloneStage::Receiving, completed, total))
+    }
+}
+
+fn copy_source_objects<F: FnMut(CloneProgressUpdate)>(
+    source: &CloneSource,
+    clone: &Repository,
+    only_tips: bool,
+    reporter: &RefCell<Reporter<'_, F>>,
+) -> Result<()> {
+    let mut copied = None;
+    source.copy_objects(clone, only_tips, &mut |completed, total| {
+        copied = Some(total);
+        reporter.borrow_mut().receiving(completed, total)
+    })?;
+    match copied {
+        Some(total)
+            if !reporter.borrow_mut().report(progress_update(
+                CloneStage::Resolving,
+                total,
+                total,
+            )) =>
+        {
+            Err(spawn_refusal(CLONE_CANCELLED))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn checkout_failure_of(error: Error) -> CloneCheckoutFailure {
+    CloneCheckoutFailure { detail: failure_detail(&failure_reason(error)) }
 }
 
 fn cut_history(repository: &Repository) -> Result<()> {
@@ -361,9 +463,10 @@ struct ProgressGate(Option<(CloneStage, Instant)>);
 impl ProgressGate {
     fn admits(&mut self, update: &CloneProgressUpdate) -> bool {
         let admitted = self.0.is_none_or(|(stage, emitted)| {
-            stage != update.stage
-                || update.total_units == Some(update.completed_units)
-                || emitted.elapsed() >= PROGRESS_EMIT_INTERVAL
+            stage.rank() < update.stage.rank()
+                || (stage == update.stage
+                    && (update.total_units == Some(update.completed_units)
+                        || emitted.elapsed() >= PROGRESS_EMIT_INTERVAL))
         });
         if admitted {
             self.0 = Some((update.stage, Instant::now()));
@@ -376,7 +479,8 @@ fn transfer_failure(error: &Error) -> CloneFailure {
     match error {
         Error::Authentication { .. }
         | Error::MissingCredential { .. }
-        | Error::CredentialHelper { .. } => CloneFailure::AuthenticationRejected,
+        | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. } => CloneFailure::AuthenticationRejected,
         Error::Transport {
             cause:
                 TransportCause::Dns
@@ -391,7 +495,7 @@ fn transfer_failure(error: &Error) -> CloneFailure {
 
 fn failure_reason(error: Error) -> String {
     match error {
-        Error::Git { detail, .. } => detail,
+        Error::Git { detail, .. } | Error::Worktree { detail, .. } => detail,
         error => error.to_string(),
     }
 }

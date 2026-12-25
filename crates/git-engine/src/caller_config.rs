@@ -147,14 +147,16 @@ fn system_disabled() -> Result<bool, Error> {
     Ok(disabled == Some(true))
 }
 
-pub(crate) fn add_bundled_defaults(config: &mut Config) -> Result<(), Error> {
-    if env::var_os(SYSTEM).is_some() || system_disabled()? {
-        return Ok(());
+pub(crate) fn bundled_defaults() -> Result<Config, Error> {
+    let mut config = Config::new().map_err(failure)?;
+    if env::var_os(SYSTEM).is_none()
+        && !system_disabled()?
+        && let Some(path) =
+            BUNDLED_CONFIGS.into_iter().map(PathBuf::from).find(|path| path.is_file())
+    {
+        add_file(&mut config, None, Ok(path), ConfigLevel::System)?;
     }
-    match BUNDLED_CONFIGS.into_iter().map(PathBuf::from).find(|path| path.is_file()) {
-        Some(path) => add_file(config, None, Ok(path), ConfigLevel::ProgramData),
-        None => Ok(()),
-    }
+    Ok(config)
 }
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {

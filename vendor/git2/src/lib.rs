@@ -487,6 +487,10 @@ bitflags! {
         const SSH_INTERACTIVE = raw::GIT_CREDENTIAL_SSH_INTERACTIVE as u32;
         #[allow(missing_docs)]
         const USERNAME = raw::GIT_CREDENTIAL_USERNAME as u32;
+        /// The server answered 403 to the credential it was given.
+        const ACCESS_DENIED = 1 << 30;
+        /// The server answered 404 to the credential it was given.
+        const ACCESS_NOT_FOUND = 1 << 29;
     }
 }
 

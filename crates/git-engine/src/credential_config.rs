@@ -45,12 +45,23 @@ pub fn credential_config(
     let remote = Url::parse(remote_url)
         .map_err(|_| Error::Validation { reason: INVALID_REMOTE_URL.to_owned() })?;
     let repository = open_for_configuration(repository)?;
-    let mut config = caller_config::load(repository.as_ref(), GitEnvironmentPolicy::HonourCaller)?;
-    caller_config::add_bundled_defaults(&mut config)?;
+    let config = caller_config::load(repository.as_ref(), GitEnvironmentPolicy::HonourCaller)?;
     let mut selected = CredentialConfig {
         ask_program: optional_config(config.get_string(ASK_PROGRAM), OPERATION)?,
         ..CredentialConfig::default()
     };
+    for config in [&caller_config::bundled_defaults()?, &config] {
+        add_entries(&mut selected, config, &remote, repository_helpers)?;
+    }
+    Ok(selected)
+}
+
+fn add_entries(
+    selected: &mut CredentialConfig,
+    config: &Config,
+    remote: &Url,
+    repository_helpers: RepositoryHelpers,
+) -> Result<(), Error> {
     let failed = |error| git_err(OPERATION, error);
     let mut entries = config.entries(Some(CREDENTIAL_ENTRIES)).map_err(failed)?;
     while let Some(entry) = entries.next() {
@@ -58,7 +69,7 @@ pub fn credential_config(
         let name = entry.name().map_err(failed)?;
         let Some(name) = name.strip_prefix(CREDENTIAL_PREFIX) else { continue };
         let key = match name.rsplit_once(KEY_SEPARATOR) {
-            Some((pattern, key)) if applies_to(pattern, &remote) => key,
+            Some((pattern, key)) if applies_to(pattern, remote) => key,
             Some(_) => continue,
             None => name,
         };
@@ -77,7 +88,7 @@ pub fn credential_config(
             _ => {}
         }
     }
-    Ok(selected)
+    Ok(())
 }
 
 fn applies_to(pattern: &str, remote: &Url) -> bool {

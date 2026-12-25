@@ -6,7 +6,6 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 
-use encoding_rs::{Encoding, UTF_8};
 use git2::{Config, Repository};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
@@ -16,6 +15,7 @@ use crate::capped_output::read_capped_output;
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::git_err;
 use crate::status::STATUS_RUN_DEADLINE;
+use crate::worktree_encoding::{decode, is_default};
 
 const OPERATION: &str = "clean_filter";
 const SHELL: &str = "sh";
@@ -26,7 +26,6 @@ const PROCESS: &str = "process";
 const REQUIRED: &str = "required";
 const MAX_CLEANED_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_DIAGNOSTIC_BYTES: usize = 4096;
-const MARKED_ENCODINGS: [&str; 2] = ["UTF-16", "UTF-16LE-BOM"];
 const MAX_PACKET_BYTES: usize = 65_516;
 const PACKET_HEADER_BYTES: usize = 4;
 const PACKET_RADIX: u32 = 16;
@@ -114,6 +113,7 @@ impl CleanFilters<'_> {
             Some(driver) => self.clean_with(driver, path, input)?,
             None => None,
         };
+        let encoding = encoding.filter(|label| !is_default(label));
         let decoded = |content: &[u8]| encoding.and_then(|encoding| decode(encoding, content));
         match filtered {
             Some(content) => Ok(decoded(&content).or(Some(content))),
@@ -368,18 +368,6 @@ fn kill_group(group: Pid) -> io::Result<()> {
         Ok(()) | Err(Errno::SRCH | Errno::PERM) => Ok(()),
         Err(error) => Err(error.into()),
     }
-}
-
-fn decode(label: &str, content: &[u8]) -> Option<Vec<u8>> {
-    let (encoding, mark) =
-        if MARKED_ENCODINGS.iter().any(|marked| label.eq_ignore_ascii_case(marked)) {
-            Encoding::for_bom(content).filter(|(encoding, _)| *encoding != UTF_8)?
-        } else {
-            (Encoding::for_label(label.as_bytes())?, 0)
-        };
-    encoding
-        .decode_without_bom_handling_and_without_replacement(&content[mark..])
-        .map(|text| text.into_owned().into_bytes())
 }
 
 fn optional<T>(value: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> {

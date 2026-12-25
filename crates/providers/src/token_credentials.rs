@@ -1,15 +1,14 @@
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::contract::auth::ApiToken;
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{AccessRefusal, Error, HelperAnswer, Result};
 use shared_types::provider::{ProviderKind, ProviderProfile, ProviderTokenKind};
 
 const TOKEN_USERNAME: &str = "oauth2";
@@ -22,6 +21,8 @@ const INSECURE_TOKEN_FILE: &str =
 const INVALID_TOKEN: &str = "token is empty, oversized or contains whitespace or non-ASCII bytes";
 const INVALID_ENV_NAME: &str = "token environment variable name is invalid";
 const MAX_ENV_NAME_BYTES: usize = 128;
+const MAX_ACCOUNTS_PER_REMOTE: usize = 4;
+const ATTEMPT_STATE_UNAVAILABLE: &str = "provider credential attempt state is unavailable";
 
 pub struct RedactedToken(Vec<u8>);
 
@@ -137,42 +138,134 @@ impl CredentialSource for EnvFileCredentialSource {
 
 pub type AccountToken = Box<dyn Fn() -> Result<ApiToken> + Send + Sync>;
 
+pub struct StoredAccount {
+    pub profile: ProviderProfile,
+    pub token: AccountToken,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum HelperUse {
+    #[default]
+    Unused,
+    Sent,
+    Rejected,
+}
+
+#[derive(Default)]
+struct Attempts {
+    next_account: usize,
+    sent_accounts: Vec<String>,
+    unreadable: Option<Error>,
+    helper: HelperUse,
+}
+
 pub struct StoredProviderCredentialSource {
     remote: RemoteIdentity,
-    profile: ProviderProfile,
-    token: AccountToken,
+    accounts: Vec<StoredAccount>,
     fallback: Arc<dyn CredentialSource>,
-    attempted: AtomicBool,
+    attempts: Mutex<Attempts>,
 }
 
 impl StoredProviderCredentialSource {
     pub fn new(
         remote: RemoteIdentity,
-        profile: ProviderProfile,
-        token: AccountToken,
+        mut accounts: Vec<StoredAccount>,
         fallback: Arc<dyn CredentialSource>,
     ) -> Self {
-        Self { remote, profile, token, fallback, attempted: AtomicBool::new(false) }
+        accounts.truncate(MAX_ACCOUNTS_PER_REMOTE);
+        Self { remote, accounts, fallback, attempts: Mutex::default() }
     }
 
-    fn account_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        let token = (self.token)()?;
-        Ok(GitCredential::UserPassPlaintext {
-            username: self.username(request).to_owned(),
-            secret: SecretBytes::from(token.expose_bytes().to_vec()),
-        })
+    fn attempts(&self) -> Result<MutexGuard<'_, Attempts>> {
+        self.attempts
+            .lock()
+            .map_err(|_| Error::Validation { reason: ATTEMPT_STATE_UNAVAILABLE.to_owned() })
     }
 
-    fn username<'a>(&'a self, request: &'a CredentialRequest) -> &'a str {
-        match request.username_from_url() {
-            Some(username) => username,
-            None => token_username(&self.profile),
+    fn next_account(
+        &self,
+        attempts: &mut Attempts,
+        request: &CredentialRequest,
+    ) -> Option<GitCredential> {
+        while let Some(account) = self.accounts.get(attempts.next_account) {
+            attempts.next_account += 1;
+            if !account_answers(&account.profile, request) {
+                continue;
+            }
+            match (account.token)() {
+                Ok(token) => {
+                    attempts.sent_accounts.push(account.profile.account.login.clone());
+                    return Some(GitCredential::UserPassPlaintext {
+                        username: username(&account.profile, request).to_owned(),
+                        secret: SecretBytes::from(token.expose_bytes().to_vec()),
+                    });
+                }
+                Err(error) => {
+                    attempts.unreadable.get_or_insert(error);
+                }
+            }
+        }
+        None
+    }
+
+    fn helper_credential(
+        &self,
+        attempts: &mut Attempts,
+        request: &CredentialRequest,
+    ) -> Result<GitCredential> {
+        let answered = self.fallback.credential(request);
+        attempts.note_helper(&answered);
+        answered
+    }
+
+    fn unresolved(
+        attempts: &mut Attempts,
+        request: &CredentialRequest,
+        refusal: AccessRefusal,
+        cause: Error,
+    ) -> Error {
+        let attempts = std::mem::take(attempts);
+        if attempts.sent_accounts.is_empty() {
+            return match attempts.unreadable {
+                Some(unreadable) => unreadable,
+                None => cause,
+            };
+        }
+        let helper = match cause {
+            _ if attempts.helper != HelperUse::Unused => HelperAnswer::Refused,
+            Error::CredentialHelper { helper, failure, .. } => {
+                HelperAnswer::Failed { helper, failure }
+            }
+            _ => HelperAnswer::Missing,
+        };
+        Error::AccountRefused {
+            host: request.remote().host().to_owned(),
+            accounts: attempts.sent_accounts,
+            refusal,
+            helper,
         }
     }
 }
 
-fn refused(request: &CredentialRequest) -> Error {
-    Error::Authentication {
+impl Attempts {
+    fn note_helper(&mut self, answered: &Result<GitCredential>) {
+        if answered.is_ok() {
+            self.helper = HelperUse::Sent;
+        } else if self.helper == HelperUse::Sent {
+            self.helper = HelperUse::Rejected;
+        }
+    }
+}
+
+fn username<'a>(profile: &'a ProviderProfile, request: &'a CredentialRequest) -> &'a str {
+    match request.username_from_url() {
+        Some(username) => username,
+        None => token_username(profile),
+    }
+}
+
+fn missing(request: &CredentialRequest) -> Error {
+    Error::MissingCredential {
         host: request.remote().host().to_owned(),
         username: request.username_from_url().map(str::to_owned),
     }
@@ -201,38 +294,68 @@ pub fn account_answers(profile: &ProviderProfile, request: &CredentialRequest) -
 
 impl CredentialSource for StoredProviderCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        if request.remote() != &self.remote || !account_answers(&self.profile, request) {
+        let answering =
+            self.accounts.iter().find(|account| account_answers(&account.profile, request));
+        let Some(account) = answering.filter(|_| request.remote() == &self.remote) else {
             return self.fallback.credential(request);
-        }
+        };
         if request.allowed().username && !request.allowed().user_pass_plaintext {
-            return Ok(GitCredential::Username { username: self.username(request).to_owned() });
+            let username = username(&account.profile, request).to_owned();
+            return Ok(GitCredential::Username { username });
         }
         if !request.allowed().user_pass_plaintext {
             return self.fallback.credential(request);
         }
-        if request.intent() == RemoteIntent::Push {
-            return match self.fallback.credential(request) {
+        let mut guard = self.attempts()?;
+        let attempts = &mut *guard;
+        if request.intent() == RemoteIntent::Push && attempts.next_account == 0 {
+            let answered = self.fallback.stored_credential(request);
+            attempts.note_helper(&answered);
+            match answered {
                 Err(
                     Error::MissingCredential { .. }
                     | Error::CredentialHelper { .. }
                     | Error::Authentication { .. }
                     | Error::Git { .. }
                     | Error::Repo { .. },
-                ) => {
-                    if self.attempted.swap(true, Ordering::AcqRel) {
-                        Err(refused(request))
-                    } else {
-                        self.account_credential(request)
-                    }
-                }
-                answered => answered,
+                ) => {}
+                answered => return answered,
+            }
+        }
+        if let Some(credential) = self.next_account(attempts, request) {
+            return Ok(credential);
+        }
+        let answered =
+            if request.intent() == RemoteIntent::Push && attempts.helper == HelperUse::Sent {
+                Err(missing(request))
+            } else {
+                self.helper_credential(attempts, request)
             };
+        answered.map_err(|cause| Self::unresolved(attempts, request, AccessRefusal::SignIn, cause))
+    }
+
+    fn credential_after_refusal(
+        &self,
+        request: &CredentialRequest,
+        refusal: AccessRefusal,
+    ) -> Result<Option<GitCredential>> {
+        if request.remote() != &self.remote {
+            return self.fallback.credential_after_refusal(request, refusal);
         }
-        if self.attempted.swap(true, Ordering::AcqRel) {
-            return self.fallback.credential(request).map_err(|_| refused(request));
+        let mut guard = self.attempts()?;
+        let attempts = &mut *guard;
+        if let Some(credential) = self.next_account(attempts, request) {
+            return Ok(Some(credential));
         }
-        self.account_credential(request)
-            .or_else(|cause| self.fallback.credential(request).map_err(|_| cause))
+        if attempts.sent_accounts.is_empty() {
+            return Ok(None);
+        }
+        let answered = if attempts.helper == HelperUse::Sent {
+            Err(missing(request))
+        } else {
+            self.helper_credential(attempts, request)
+        };
+        answered.map(Some).map_err(|cause| Self::unresolved(attempts, request, refusal, cause))
     }
 
     fn authenticated(&self) {

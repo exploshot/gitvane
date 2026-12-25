@@ -1598,7 +1598,8 @@ fn managed_fetch_error(error: Error) -> Error {
         Error::ReviewRepository { .. } => error,
         Error::Authentication { .. }
         | Error::MissingCredential { .. }
-        | Error::CredentialHelper { .. } => refused(Rejection::CredentialUnavailable),
+        | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. } => refused(Rejection::CredentialUnavailable),
         Error::Transport { .. } => refused(Rejection::Offline),
         _ => refused(Rejection::FetchRefused),
     }

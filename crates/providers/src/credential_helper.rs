@@ -1,11 +1,13 @@
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+
+use crate::hidden_terminal::HiddenTerminal;
 
 pub(crate) const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const SHELL: &str = "/bin/sh";
@@ -98,22 +100,13 @@ pub(crate) fn ask_terminal(
         std::fs::File::options().read(true).write(true).open(Path::new(CONTROLLING_TERMINAL))?;
     terminal.write_all(prompt.as_bytes())?;
     fcntl_setfl(&terminal, fcntl_getfl(&terminal)? | OFlags::NONBLOCK)?;
-    let shown = tcgetattr(&terminal)?;
-    if hidden {
-        let mut concealed = shown.clone();
-        concealed.local_modes.remove(LocalModes::ECHO);
-        concealed.local_modes.insert(LocalModes::ECHONL);
-        tcsetattr(&terminal, OptionalActions::Flush, &concealed)?;
-    }
-    let line = read_terminal_line(&mut terminal, cancelled);
-    if hidden {
-        tcsetattr(&terminal, OptionalActions::Now, &shown)?;
-    }
-    line
+    let reader = terminal.try_clone()?;
+    let _hidden = hidden.then(|| HiddenTerminal::conceal(terminal.as_fd())).transpose()?;
+    read_terminal_line(reader, cancelled)
 }
 
 fn read_terminal_line(
-    terminal: &mut std::fs::File,
+    mut terminal: std::fs::File,
     cancelled: &AtomicBool,
 ) -> std::io::Result<Vec<u8>> {
     let mut buffer = [0_u8; MAX_TERMINAL_LINE_BYTES];

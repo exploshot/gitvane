@@ -14,11 +14,13 @@ mod branches;
 mod change_token;
 mod changelog;
 mod checkout;
+mod checkout_encoding;
 mod checkout_filters;
 pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;
+mod clone_source;
 mod command_failure;
 mod commit;
 mod commit_churn;
@@ -138,6 +140,7 @@ mod validation;
 mod watch_paths;
 mod workdir_paths;
 mod working_file;
+mod worktree_encoding;
 mod worktrees;
 
 pub use agent_snapshot::{

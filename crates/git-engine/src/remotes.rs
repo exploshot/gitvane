@@ -23,7 +23,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
     remote_guard::{
-        CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
+        CredentialAttempts, FirstSeen, access_refusal, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
         sanitized_rejected_ref_name, scrub_userinfo, scrubbed_detail, url_without_userinfo,
         validated_fetch_refspec, validated_push_refspec,
@@ -63,7 +63,7 @@ const BRANCH_REMOTE_PATTERN: &str = "^branch\\..*\\.remote$";
 const HEAD_REF_BYTES: &[u8] = b"HEAD";
 const MIRROR_SUFFIX: &str = ".mirror";
 const SCHEME_SEPARATOR: &str = "://";
-const FILE_SCHEME_PREFIX: &str = "file://";
+pub(crate) const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const PLAIN_REFSPEC_PREFIX: &str = "";
 const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
@@ -738,12 +738,18 @@ impl<'a> RemoteSession<'a> {
                 self.attempts.record(identity.host(), username_from_url.map(str::to_owned))?;
                 let request =
                     credential_request(identity, url, username_from_url, allowed_types, intent)?;
-                into_cred(request.allowed(), self.source.credential(&request)?)
+                let credential = match access_refusal(allowed_types) {
+                    Some(refusal) => self.source.credential_after_refusal(&request, refusal)?,
+                    None => Some(self.source.credential(&request)?),
+                };
+                credential.map(|credential| into_cred(request.allowed(), credential)).transpose()
             })();
-            requested.map_err(|error| {
-                self.failure.record(error);
-                git2::Error::from_str(CREDENTIAL_CALLBACK_FAILED)
-            })
+            match requested {
+                Ok(Some(credential)) => return Ok(credential),
+                Ok(None) => {}
+                Err(error) => self.failure.record(error),
+            }
+            Err(git2::Error::from_str(CREDENTIAL_CALLBACK_FAILED))
         });
         callbacks
     }

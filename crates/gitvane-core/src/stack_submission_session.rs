@@ -7,7 +7,9 @@ use git_engine::RepositoryCredentials as _;
 use providers::contract::auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore};
 use providers::contract::identity::AccountScope;
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
-use providers::token_credentials::{StoredProviderCredentialSource, account_answers};
+use providers::token_credentials::{
+    StoredAccount, StoredProviderCredentialSource, account_answers,
+};
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -217,48 +219,57 @@ impl ProviderFirstSource {
         request: &git_engine::CredentialRequest,
     ) -> Result<Arc<dyn git_engine::CredentialSource>> {
         let store = (self.open_store)()?;
-        let Some(profile) = self.account(&store, request)? else {
+        let accounts = self.accounts(&store, request)?;
+        if accounts.is_empty() {
             return Ok(Arc::clone(&self.helper));
-        };
-        let signed_in = profile.clone();
+        }
+        let accounts = accounts
+            .into_iter()
+            .map(|profile| {
+                let store = Arc::clone(&store);
+                let signed_in = profile.clone();
+                StoredAccount {
+                    profile,
+                    token: Box::new(move || account_token(&store, &signed_in)),
+                }
+            })
+            .collect();
         Ok(Arc::new(StoredProviderCredentialSource::new(
             request.remote().clone(),
-            profile,
-            Box::new(move || account_token(&store, &signed_in)),
+            accounts,
             Arc::clone(&self.helper),
         )))
     }
 
-    fn account(
+    fn accounts(
         &self,
         store: &store::SqlStore,
         request: &git_engine::CredentialRequest,
-    ) -> Result<Option<ProviderProfile>> {
-        if let Some(directory) = &self.linked_directory
-            && let Some(profile) = wait_for(persisted_link_profile(store, directory))?
-            && account_answers(&profile, request)
-        {
-            return Ok(Some(profile));
-        }
+    ) -> Result<Vec<ProviderProfile>> {
+        let linked = match &self.linked_directory {
+            Some(directory) => wait_for(persisted_link_profile(store, directory))?
+                .filter(|profile| account_answers(profile, request)),
+            None => None,
+        };
+        let linked_scope =
+            linked.as_ref().map(crate::provider_commands::profile_scope).transpose()?;
         let mut accounts = Vec::new();
         for profile in store::list_provider_profiles(store)?.profiles {
-            if account_answers(&profile, request)
-                && match &self.bound_account {
-                    Some(bound) => *bound == crate::provider_commands::profile_scope(&profile)?,
-                    None => true,
-                }
+            if !account_answers(&profile, request) {
+                continue;
+            }
+            let scope = crate::provider_commands::profile_scope(&profile)?;
+            if self.bound_account.as_ref().is_none_or(|bound| *bound == scope)
+                && linked_scope.as_ref() != Some(&scope)
             {
                 accounts.push(profile);
             }
         }
         let owner = repository_owner(request.url());
-        let named = accounts.iter().position(|profile| {
-            owner.is_some_and(|owner| owner.eq_ignore_ascii_case(&profile.account.login))
+        accounts.sort_by_key(|profile| {
+            !owner.is_some_and(|owner| owner.eq_ignore_ascii_case(&profile.account.login))
         });
-        Ok(match named {
-            Some(index) => Some(accounts.swap_remove(index)),
-            None => accounts.into_iter().next(),
-        })
+        Ok(linked.into_iter().chain(accounts).collect())
     }
 }
 
@@ -306,6 +317,14 @@ impl git_engine::CredentialSource for ProviderFirstSource {
             return self.helper.credential(request);
         }
         self.resolve(request)?.credential(request)
+    }
+
+    fn credential_after_refusal(
+        &self,
+        request: &git_engine::CredentialRequest,
+        refusal: shared_errors::AccessRefusal,
+    ) -> Result<Option<git_engine::GitCredential>> {
+        self.resolve(request)?.credential_after_refusal(request, refusal)
     }
 
     fn ssh_transport(

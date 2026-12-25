@@ -27,7 +27,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use shared_types::remote_clone::{
-    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl,
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure, CloneUrl,
 };
 
 const CHILD: &str = "GITVANE_CLONE_ACCOUNT_CHILD";
@@ -37,6 +37,10 @@ const LOGIN: &str = "reviewer";
 const HELPER_USER: &str = "helper-user";
 const TRACKED_FILE: &str = "tracked.txt";
 const BASIC_REVIEWER_TOKEN: &str = "cmV2aWV3ZXI6Y2xvbmUtYWNjb3VudC10b2tlbg==";
+const BASIC_HELPER_USER: &str = "aGVscGVyLXVzZXI6aGVscGVyLXVzZXI=";
+const HIDDEN_CASE: &str = "a_clone_asks_the_helper_when_the_account_has_no_access";
+const HIDDEN_TEAM: &str = "/hidden/";
+const ANSWERING_HELPER: &str = "[credential]\n\thelper = \"!f() { echo username=helper-user; echo password=helper-user; }; f\"\n";
 const FAILING_HELPER: &str = "[credential]\n\thelper = \"!exit 1\"\n";
 
 const PASSWORD: AllowedCredentialKinds = AllowedCredentialKinds {
@@ -142,7 +146,7 @@ fn answer(stream: SslStream<TcpStream>, repository: &Path) {
     let mut reader = BufReader::new(stream);
     let mut request = String::new();
     let mut length = 0;
-    let mut signed_in = false;
+    let mut authorization = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap() == 0 {
@@ -158,15 +162,17 @@ fn answer(stream: SslStream<TcpStream>, repository: &Path) {
         match name.to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().unwrap(),
             "transfer-encoding" => panic!("the fixture reads sized bodies only"),
-            "authorization" => {
-                signed_in = value.trim() == format!("Basic {BASIC_REVIEWER_TOKEN}");
-            }
+            "authorization" => value.trim().clone_into(&mut authorization),
             _ => {}
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    let (status, header, reply) = if !signed_in {
+    let account = authorization == format!("Basic {BASIC_REVIEWER_TOKEN}");
+    let helper = authorization == format!("Basic {BASIC_HELPER_USER}");
+    let (status, header, reply) = if account && request.contains(HIDDEN_TEAM) {
+        ("404 Not Found", "Content-Type: text/plain", Vec::new())
+    } else if !account && !helper {
         ("401 Unauthorized", "WWW-Authenticate: Basic realm=\"fixture\"", Vec::new())
     } else if request.starts_with("GET ") {
         let mut advertisement = b"001e# service=git-upload-pack\n0000".to_vec();
@@ -202,9 +208,9 @@ fn serve(repository: PathBuf, certificate: &X509, key: &PKey<Private>) -> u16 {
     port
 }
 
-fn run_in_child(home: &Path) {
+fn run_in_child(case: &str, home: &Path) {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", CLONE_CASE, "--nocapture"])
+        .args(["--exact", case, "--nocapture"])
         .env(CHILD, home)
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -227,9 +233,52 @@ fn a_clone_signs_in_with_the_connected_account_when_the_helper_fails() {
     let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join(".gitconfig"), FAILING_HELPER).unwrap();
-        run_in_child(home.path());
+        run_in_child(CLONE_CASE, home.path());
         return;
     };
+    let (origin, database) = private_forge(&home);
+    let destination = home.join("cloned");
+
+    let completion = clone(&format!("{origin}/team/private.git"), &destination, database);
+
+    assert!(
+        matches!(&completion, CloneCompletion::Succeeded { checkout_failure: None, .. }),
+        "{completion:?}"
+    );
+    assert!(destination.join(TRACKED_FILE).is_file());
+    let config = std::fs::read_to_string(destination.join(".git/config")).unwrap();
+    assert!(config.contains(&origin));
+    assert!(!config.contains(TOKEN) && !config.contains(LOGIN));
+}
+
+#[test]
+fn a_clone_asks_the_helper_when_the_account_has_no_access() {
+    let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".gitconfig"), ANSWERING_HELPER).unwrap();
+        run_in_child(HIDDEN_CASE, home.path());
+        return;
+    };
+    let (origin, database) = private_forge(&home);
+    let url = format!("{origin}{HIDDEN_TEAM}private.git");
+
+    let completion = clone(&url, &home.join("cloned"), Arc::clone(&database));
+    assert!(
+        matches!(&completion, CloneCompletion::Succeeded { checkout_failure: None, .. }),
+        "{completion:?}"
+    );
+
+    std::fs::write(home.join(".gitconfig"), FAILING_HELPER).unwrap();
+    let completion = clone(&url, &home.join("refused"), database);
+    let CloneCompletion::Failed { failure, detail: Some(detail) } = &completion else {
+        panic!("{completion:?}");
+    };
+    assert_eq!(*failure, CloneFailure::AuthenticationRejected);
+    assert!(detail.as_str().contains(LOGIN), "{}", detail.as_str());
+    assert!(detail.as_str().contains("Git credential helper"), "{}", detail.as_str());
+}
+
+fn private_forge(home: &Path) -> (String, Arc<store::SqlStore>) {
     keyring::set_default_credential_builder(Box::new(TokenKeychain));
     let remote = git2::Repository::init_bare(home.join("remote.git")).unwrap();
     test_support::commit_blob_tree(
@@ -248,26 +297,19 @@ fn a_clone_signs_in_with_the_connected_account_when_the_helper_fails() {
     let port = serve(remote.path().to_path_buf(), &certificate, &key);
     let origin = format!("https://localhost:{port}");
     let database = database(&home.join("data"), &origin);
-    let destination = home.join("cloned");
+    (origin, database)
+}
 
-    let completion = CloneProcess::new(
-        CloneUrl::try_from(format!("{origin}/team/private.git")).unwrap(),
+fn clone(url: &str, destination: &Path, database: Arc<store::SqlStore>) -> CloneCompletion {
+    CloneProcess::new(
+        CloneUrl::try_from(url.to_owned()).unwrap(),
         CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
         clone_credentials(Box::new(move || Ok(Arc::clone(&database)))),
     )
     .run(|_| {})
-    .unwrap();
-
-    assert!(
-        matches!(&completion, CloneCompletion::Succeeded { checkout_failure: None, .. }),
-        "{completion:?}"
-    );
-    assert!(destination.join(TRACKED_FILE).is_file());
-    let config = std::fs::read_to_string(destination.join(".git/config")).unwrap();
-    assert!(config.contains(&origin));
-    assert!(!config.contains(TOKEN) && !config.contains(LOGIN));
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]

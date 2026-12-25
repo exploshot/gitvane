@@ -729,7 +729,12 @@ fn failure(
     host_paths: &HostPaths,
 ) -> Result<RpcFailure> {
     if method == RpcMethod::RepositoryTransport
-        && matches!(&error, Error::MissingCredential { .. } | Error::CredentialHelper { .. })
+        && matches!(
+            &error,
+            Error::MissingCredential { .. }
+                | Error::CredentialHelper { .. }
+                | Error::AccountRefused { .. }
+        )
     {
         return Ok(RpcFailure {
             code: RpcFailureCode::HostCredentialUnavailable,

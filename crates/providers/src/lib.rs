@@ -37,6 +37,7 @@ mod gitlab_signal;
 mod gitlab_sync;
 mod gitlab_timeline;
 pub mod gitvane_account;
+mod hidden_terminal;
 mod image_download;
 mod issue_retry_after;
 pub mod issue_sources;

@@ -652,6 +652,7 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         Error::Authentication { .. }
         | Error::MissingCredential { .. }
         | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. }
         | Error::CredentialStoreUnavailable { .. }
         | Error::CredentialFile { .. } => Refused::SignInNeeded,
         Error::PushRejected { .. } | Error::PushNonFastForward { .. } => Refused::PushRefused,

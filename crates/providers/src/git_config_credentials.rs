@@ -44,6 +44,7 @@ const HELPER_STATE: &str = "git credential helper state is unavailable";
 const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
+const DISABLED_VALUES: [&str; 5] = [TERMINAL_PROMPT_DISABLED, "false", "no", "off", ""];
 const ASK_PROGRAM_VARIABLE: &str = "GIT_ASKPASS";
 const FALLBACK_ASK_PROGRAM_VARIABLE: &str = "SSH_ASKPASS";
 const USERNAME_KEY: &str = "username";
@@ -416,7 +417,7 @@ impl GitConfigCredentialSource {
         }
     }
 
-    fn fill(&self, request: &CredentialRequest) -> Result<GitCredential> {
+    fn fill(&self, request: &CredentialRequest, ask: bool) -> Result<GitCredential> {
         let admitted =
             if self.unattended { RepositoryHelpers::Ignored } else { RepositoryHelpers::Admitted };
         let config = credential_config(&self.repository, request.url(), admitted)?;
@@ -442,7 +443,7 @@ impl GitConfigCredentialSource {
                 break;
             }
         }
-        if !login.is_complete() && !login.quit && !self.unattended {
+        if !login.is_complete() && !login.quit && ask {
             self.ask_person(&mut login, config.ask_program.as_deref())?;
         }
         let (Some(username), Some(password)) = (&login.username, &login.password) else {
@@ -509,12 +510,17 @@ impl GitConfigCredentialSource {
                 return Ok(Some(answer).filter(|answer| !answer.is_empty()));
             }
         }
-        if !self.interactive {
+        if !self.interactive || terminal_prompt_disabled() {
             return Ok(None);
         }
         let answer = ask_terminal(prompt, hidden, &self.cancelled).map_err(|_| helper_io())?;
         Ok(Some(answer).filter(|answer| !answer.is_empty()))
     }
+}
+
+fn terminal_prompt_disabled() -> bool {
+    std::env::var(GIT_TERMINAL_PROMPT_ENV)
+        .is_ok_and(|value| DISABLED_VALUES.iter().any(|name| value.eq_ignore_ascii_case(name)))
 }
 
 pub struct GitConfigCredentials;
@@ -563,6 +569,16 @@ impl CredentialSource for GitConfigCredentialSource {
     }
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        self.answer(request, !self.unattended)
+    }
+
+    fn stored_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        self.answer(request, false)
+    }
+}
+
+impl GitConfigCredentialSource {
+    fn answer(&self, request: &CredentialRequest, ask: bool) -> Result<GitCredential> {
         let _settlement = self.settlement.lock().map_err(|_| state_error())?;
         let mut pending = self.pending.lock().map_err(|_| state_error())?;
         if pending
@@ -613,7 +629,7 @@ impl CredentialSource for GitConfigCredentialSource {
             *pending = Some(request.url().to_owned());
             return Ok(credential.clone());
         }
-        let credential = self.fill(request)?;
+        let credential = self.fill(request, ask)?;
         cached.insert(request.url().to_owned(), credential.clone())?;
         *pending = Some(request.url().to_owned());
         Ok(credential)

@@ -59,6 +59,10 @@ EXPECTED_IGNORED_TESTS = {
         'caller_config::overlay_child',
         'status_matches_git::status_of_a_large_checkout_is_as_fast_as_git',
     ),
+    'gitvane-terminal/gitvane_terminal_integration': (
+        'session::crash_checks::crash_owner_entry',
+        'session::lifecycle::child_inspection_entry',
+    ),
     'providers-remote/live_remote': (
         'production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth',
     ),

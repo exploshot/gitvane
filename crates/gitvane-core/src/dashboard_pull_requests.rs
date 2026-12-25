@@ -31,7 +31,6 @@ pub const DASHBOARD_PULL_REQUEST_BUCKETS: [PrInboxBucket; 2] =
 pub const DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS: bool = true;
 pub const DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS: usize = 2;
 
-const PULL_REQUEST_NUMBER_INVALID: &str = "pull request number is not positive";
 const PAGE_BUCKET_MISMATCH: &str = "dashboard inbox page belongs to another bucket";
 const PULL_REQUEST_NUMBER_INVALID: &str = "dashboard pull request number is not positive";
 

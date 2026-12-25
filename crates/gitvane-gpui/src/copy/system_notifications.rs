@@ -12,6 +12,8 @@ pub const NOTIFICATION_NO_SERVICE: &str =
 pub const NOTIFICATION_REFUSED: &str =
     "The system does not allow notifications from GitVane. Change this in the system settings.";
 pub const NOTIFICATION_UNKNOWN_PLACE: &str = "This notification points to no known place.";
+pub const NOTIFICATION_LOCK_UNAVAILABLE: &str =
+    "Notifications could not check whether another GitVane window already shows them.";
 pub const NOTIFICATION_OPEN_FAILED: &str = "The notification could not be opened";
 pub const NOTIFICATION_SOURCE_FAILED: &str = "Notifications could not be prepared";
 pub const JOB_OPENING_NOTIFIED_REVIEW: &str = "Opening pull request";
@@ -27,6 +29,7 @@ pub const fn notification_rejection(reason: NotificationRejection) -> &'static s
         NotificationRejection::NoService => NOTIFICATION_NO_SERVICE,
         NotificationRejection::PermissionRefused => NOTIFICATION_REFUSED,
         NotificationRejection::TargetUnknown => NOTIFICATION_UNKNOWN_PLACE,
+        NotificationRejection::LockUnavailable => NOTIFICATION_LOCK_UNAVAILABLE,
     }
 }
 

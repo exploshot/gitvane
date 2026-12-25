@@ -271,3 +271,16 @@ fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
     let reference = fixture.repo.find_reference(&format!("refs/tags/{COLLIDING_TAG}")).unwrap();
     assert_eq!(reference.target().unwrap(), fixture.head_oid);
 }
+
+// see NGG-4248
+#[test]
+fn a_tag_message_keeps_lines_that_start_with_a_number_sign() {
+    const TEXT: &str = "#123 release\n\n# highlights\n";
+    let fixture = Fixture::new("tag-number-sign");
+    let mut request = annotated_request(&fixture, ANNOTATED_TAG);
+    request.annotation = Some(TagAnnotation { message: TEXT.to_owned() });
+    let outcome =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap();
+    let tag = fixture.repo.find_tag(Oid::from_str(&outcome.tag_oid).unwrap()).unwrap();
+    assert_eq!(tag.message().unwrap(), Some(TEXT));
+}

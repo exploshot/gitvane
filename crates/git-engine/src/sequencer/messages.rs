@@ -1,15 +1,11 @@
 use git2::Commit;
 use shared_errors::Error;
 
-use crate::repository::git_err;
-
-const OPERATION: &str = "sequencer_message";
-
 const REVERT_OPEN: &str = "Revert \"";
 const REAPPLY_OPEN: &str = "Reapply \"";
 const QUOTE_CLOSE: &str = "\"";
 const REVERTS_PREFIX: &str = "This reverts commit ";
-const REVERSING_PREFIX: &str = ",\nreversing\nchanges made to ";
+const REVERSING_PREFIX: &str = ", reversing\nchanges made to ";
 const SHORT_LEN: usize = 7;
 
 pub(crate) fn short_oid(oid: git2::Oid) -> String {
@@ -17,10 +13,8 @@ pub(crate) fn short_oid(oid: git2::Oid) -> String {
 }
 
 fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
-    Ok(match commit.summary().map_err(|error| git_err(OPERATION, error))? {
-        Some(summary) => summary.to_owned(),
-        None => String::new(),
-    })
+    Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(commit.message_bytes()))
+        .into_owned())
 }
 
 pub(super) fn commit_label(commit: &Commit<'_>) -> Result<String, Error> {
@@ -48,11 +42,14 @@ pub(crate) fn revert_message(
         Some(inner) => format!("{REAPPLY_OPEN}{inner}{QUOTE_CLOSE}"),
         None => format!("{REVERT_OPEN}{subject}{QUOTE_CLOSE}"),
     };
-    let mut body = format!("{new_subject}\n\n{REVERTS_PREFIX}{}.", commit.id());
-    if let Some(parent) = mainline_parent {
-        body.push_str(REVERSING_PREFIX);
-        body.push_str(&parent.id().to_string());
-        body.push('.');
+    let mut body = format!("{new_subject}\n\n{REVERTS_PREFIX}{}", commit.id());
+    match mainline_parent {
+        Some(parent) => {
+            body.push_str(REVERSING_PREFIX);
+            body.push_str(&parent.id().to_string());
+            body.push('.');
+        }
+        None => body.push('.'),
     }
     body.push('\n');
     Ok(body.into_bytes())

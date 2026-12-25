@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
+
 pub fn add_worktree(
     repo_path: &str,
     name: &str,
@@ -547,63 +549,28 @@ pub(crate) fn run_post_checkout_hook(
     new_oid: Oid,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
-    let config = crate::caller_config::load(Some(&repo), environment)?;
-    let hooks_directory = match crate::git_environment::optional_config(
-        config.get_path(crate::git_environment::HOOKS_PATH_CONFIG),
-        ADD_OPERATION,
-    )? {
-        Some(configured) if configured.is_absolute() => configured,
-        Some(configured) => path.join(configured),
-        None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),
+    let mut repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
+    repo.set_workdir(path, false).map_err(|error| git_err(ADD_OPERATION, error))?;
+    let call = HookCall {
+        name: HookName::PostCheckout,
+        arguments: vec![
+            old_oid.to_string().into(),
+            new_oid.to_string().into(),
+            BRANCH_CHECKOUT_FLAG.into(),
+        ],
+        input: None,
+        environment: Vec::new(),
     };
-    let hook = hooks_directory.join(POST_CHECKOUT_HOOK);
-    #[cfg(unix)]
-    match rustix::fs::access(&hook, Access::EXEC_OK) {
-        Ok(()) => {}
-        Err(Errno::NOENT | Errno::ACCESS | Errno::NOTDIR) => return Ok(()),
-        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
-    }
-    #[cfg(not(unix))]
-    match std::fs::metadata(&hook) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Err(worktree_err(ADD_OPERATION, "post-checkout hook is not a file")),
-        Err(err)
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(());
-        }
-        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
-    }
-    let old_oid = old_oid.to_string();
-    let new_oid = new_oid.to_string();
-    let mut command = Command::new(&hook);
-    command
-        .arg(&old_oid)
-        .arg(&new_oid)
-        .arg(BRANCH_CHECKOUT_FLAG)
-        .current_dir(path)
-        .stdin(Stdio::null());
-    select_repository_location_without_selection(&mut command, environment);
-    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    command.stdout(Stdio::null());
-    let output =
-        capture_drained_output(&mut command, ADD_OPERATION, None, MAX_GIT_DIAGNOSTIC_CHARS)?;
-    if output.status.success() {
+    let HookOutcome::Refused(output) = run_hook(&repo, environment, call, None)? else {
         return Ok(());
-    }
-    let detail: String = String::from_utf8_lossy(&output.stderr)
-        .trim()
-        .chars()
-        .take(MAX_GIT_DIAGNOSTIC_CHARS)
-        .collect();
-    if detail.is_empty() {
-        Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED))
-    } else {
-        Err(worktree_err(ADD_OPERATION, &detail))
+    };
+    let text = String::from_utf8_lossy(&output.stderr);
+    match text.trim() {
+        "" => Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED)),
+        detail => {
+            let detail: String = detail.chars().take(MAX_GIT_DIAGNOSTIC_CHARS).collect();
+            Err(worktree_err(ADD_OPERATION, &detail))
+        }
     }
 }
 

@@ -45,7 +45,9 @@ impl AutostashFile {
         };
         let bytes = fs::read(&path).map_err(|error| failure(&error.to_string()))?;
         let text = std::str::from_utf8(&bytes).map_err(|error| failure(&error.to_string()))?;
-        Oid::from_str(text.trim()).map(Some).map_err(|error| git_err(OPERATION, error))
+        crate::validation::parse_oid(text.trim())
+            .map(Some)
+            .map_err(|error| git_err(OPERATION, error))
     }
 
     fn remove(self, repo: &Repository) -> Result<(), Error> {
@@ -85,7 +87,8 @@ pub(crate) fn create_autostash(
     if index_tree == head.tree_id() && worktree == head.tree_id() {
         return Ok(None);
     }
-    let who = identity(repo, policy, false, None)?;
+    let author = identity(repo, policy, true, None)?;
+    let committer = identity(repo, policy, false, None)?;
     let branch = head_name(repo)?;
     let summary = match head.summary_bytes() {
         Some(summary) => summary,
@@ -97,8 +100,8 @@ pub(crate) fn create_autostash(
     let mut draft = CommitDraft {
         tree: index_tree,
         parents: vec![head.id()],
-        author: who.clone(),
-        committer: who,
+        author: author.clone(),
+        committer: committer.clone(),
         message: format!("index on {branch}: {description}\n").into_bytes(),
         encoding: None,
         extra_headers: Vec::new(),
@@ -126,6 +129,7 @@ pub(crate) fn apply_autostash(
     let Some(stash) = from.read(repo)? else { return Ok(AutostashEnd::None) };
     let saved = repo.find_commit(stash).map_err(|error| git_err(OPERATION, error))?;
     let base = saved.parent(0).map_err(|error| git_err(OPERATION, error))?;
+    let index_commit = saved.parent(1).map_err(|error| git_err(OPERATION, error))?;
     let head = repo
         .head()
         .and_then(|head| head.peel_to_commit())
@@ -139,8 +143,11 @@ pub(crate) fn apply_autostash(
     };
     let merged = merge_trees(repo, policy, &request, &|| Ok(()))?;
     if let Err(error) = apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep) {
+        tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
         keep_in_stash(repo, policy, stash)?;
-        return Err(error);
+        from.remove(repo)?;
+        change.complete();
+        return Ok(AutostashEnd::KeptInStash(stash));
     }
     if !merged.conflicts.is_empty() {
         keep_in_stash(repo, policy, stash)?;
@@ -149,9 +156,48 @@ pub(crate) fn apply_autostash(
         return Ok(AutostashEnd::KeptInStash(stash));
     }
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
+    restage_originally_staged_paths(repo, policy, &base, &index_commit)?;
     from.remove(repo)?;
     change.complete();
     Ok(AutostashEnd::Applied)
+}
+
+fn restage_originally_staged_paths(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    base: &git2::Commit<'_>,
+    index_commit: &git2::Commit<'_>,
+) -> Result<(), Error> {
+    let base_tree = base.tree().map_err(|error| git_err(OPERATION, error))?;
+    let index_tree = index_commit.tree().map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&index_tree), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let paths: Vec<(PathBuf, bool)> = diff
+        .deltas()
+        .map(|delta| {
+            let path = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path())
+                .ok_or_else(|| failure("staged autostash delta has no path"))?;
+            Ok((path.to_path_buf(), delta.status() == git2::Delta::Deleted))
+        })
+        .collect::<Result<_, Error>>()?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    with_clean_filters(repo, policy, || {
+        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        for (path, deleted) in &paths {
+            if *deleted {
+                let _ = index.remove_path(path);
+            } else {
+                index.add_path(path).map_err(|error| git_err(OPERATION, error))?;
+            }
+        }
+        index.write().map_err(|error| git_err(OPERATION, error))
+    })
 }
 
 fn prepare_autostash_checkout(
@@ -165,7 +211,12 @@ fn prepare_autostash_checkout(
         let tree = match commit.tree() {
             Ok(tree) => tree,
             Err(error) => {
-                return Err(crate::promisor::object_lookup_error(repo, commit.id(), OPERATION, error)?);
+                return Err(crate::promisor::object_lookup_error(
+                    repo,
+                    commit.id(),
+                    OPERATION,
+                    error,
+                )?);
             }
         };
         crate::promisor::prepare_checkout(repo, policy, &tree)?;

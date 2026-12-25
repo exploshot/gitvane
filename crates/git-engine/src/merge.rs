@@ -15,7 +15,6 @@ use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
-use crate::ref_transaction::transaction;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
@@ -62,10 +61,6 @@ struct StructuralMergePath {
     oid: String,
 }
 
-fn no_checkpoint() -> Result<(), Error> {
-    Ok(())
-}
-
 pub fn start_merge(
     repo_path: &str,
     revision: &str,
@@ -110,17 +105,20 @@ fn run_merge(
         let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
         head_ref.peel_to_commit().map_err(|error| git_err(MERGE, error))?.id()
     };
-    if before == target {
-        return Ok(up_to_date_outcome(before));
-    }
     // git writes ORIG_HEAD before any later refusal (ff-only, unrelated
-    // histories, local changes, hooks); see NGG-4248.
+    // histories, local changes, hooks) and even when already up to date;
+    // see NGG-4248.
     crate::operation_state::write_worktree_ref(
         &repo,
         environment,
         crate::operation_state::WorktreeRef::OrigHead,
         before,
     )?;
+    let up_to_date = before == target
+        || repo.graph_descendant_of(before, target).map_err(|error| git_err(MERGE, error))?;
+    if up_to_date {
+        return Ok(up_to_date_outcome(before));
+    }
     let fast_forwardable =
         repo.graph_descendant_of(target, before).map_err(|error| git_err(MERGE, error))?;
     if flag == Some(FF_ONLY) && !fast_forwardable {
@@ -224,11 +222,9 @@ fn fast_forward_to(
     if message.is_some() {
         reflog.push_str(" (no commit created; -m option ignored)");
     }
-    let signature = crate::operation_state::reflog_identity(repo, environment)?;
-    let mut update = transaction(repo, environment, MERGE)?;
-    update.lock_ref(ref_name)?;
-    update.set_target(ref_name, target, Some(&signature), &reflog)?;
-    update.finish()?;
+    // A plain lock+set_target never compared the old value, so a concurrent
+    // mover's commit could be silently overwritten; see NGG-4248.
+    crate::ref_transaction::update(repo, environment, ref_name, Some(target), before, reflog)?;
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
@@ -261,11 +257,16 @@ pub(crate) fn fast_forward_merge(
         target,
         IgnoredFiles::Keep,
     )?;
-    let signature = crate::operation_state::reflog_identity(&repo, environment)?;
-    let mut update = transaction(&repo, environment, MERGE)?;
-    update.lock_ref(branch_ref)?;
-    update.set_target(branch_ref, target, Some(&signature), "pull: Fast-forward")?;
-    update.finish()?;
+    // A plain lock+set_target never compared the old value, so a concurrent
+    // mover's commit could be silently overwritten; see NGG-4248.
+    crate::ref_transaction::update(
+        &repo,
+        environment,
+        branch_ref,
+        Some(target),
+        previous,
+        "pull: Fast-forward",
+    )?;
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     let moved = head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
         && head.target() == Some(target);
@@ -293,7 +294,10 @@ fn true_merge(
         theirs: MergeSide { tree: target_commit.tree_id(), label: revision.to_owned() },
         options: crate::merge_options::MergeOptions::default(),
     };
-    let mut merged = merge_trees(repo, environment, &request, &no_checkpoint)?;
+    // A no-op checkpoint ignored with_process_limit/with_unattended_processes
+    // entirely; see NGG-4248 (review B L3).
+    let mut merged =
+        merge_trees(repo, environment, &request, &crate::external_filter::cancellation)?;
     let had_conflicts = !merged.conflicts.is_empty();
     let mut structurally_resolved_paths = Vec::new();
     if had_conflicts && policy.is_enabled() {
@@ -304,23 +308,26 @@ fn true_merge(
             structurally_resolved_paths = resolved;
         }
     }
-    apply_merge(repo, environment, before, &merged, IgnoredFiles::Overwrite)?;
+    let still_conflicted = had_conflicts && !merged.conflicts.is_empty();
     let full_message = full_merge_message(repo, revision, message)?;
+    // git writes MERGE_HEAD/MERGE_MODE/MERGE_MSG before touching the
+    // worktree, so an abort can still recover from a failure in between;
+    // see NGG-4248.
     MergeState {
         heads: vec![target],
         mode: no_ff.then_some(NO_FF_MODE),
         message: full_message.clone(),
     }
     .write(repo)?;
+    if still_conflicted {
+        let paths: Vec<Vec<u8>> =
+            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+        let mut with_comment = full_message.clone();
+        with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
+        write_merge_msg(repo, &with_comment)?;
+    }
+    apply_merge(repo, environment, before, &merged, IgnoredFiles::Overwrite)?;
     if had_conflicts {
-        let still_conflicted = !merged.conflicts.is_empty();
-        if still_conflicted {
-            let paths: Vec<Vec<u8>> =
-                merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
-            let mut with_comment = full_message;
-            with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
-            write_merge_msg(repo, &with_comment)?;
-        }
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
         let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
         return Ok(MergeOutcome {
@@ -407,7 +414,8 @@ pub(crate) fn tree_merge_from_index(
     index: &git2::Index,
     messages: Vec<String>,
 ) -> Result<TreeMerge, Error> {
-    let mut clean = git2::Index::new().map_err(|error| git_err(MERGE, error))?;
+    let mut clean =
+        git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(MERGE, error))?;
     for entry in index.iter() {
         if entry.flags & INDEX_STAGE_MASK == 0 {
             clean.add(&entry).map_err(|error| git_err(MERGE, error))?;
@@ -750,6 +758,8 @@ fn glob_matches(pattern: &str, branch: &str) -> bool {
     };
     match glob::Pattern::new(pattern) {
         Ok(compiled) => compiled.matches_with(branch, options),
+        // An unparsable merge.suppressdest glob is treated as a literal
+        // branch name, matching git's config leniency; see NGG-4248.
         Err(_) => pattern == branch,
     }
 }

@@ -4,10 +4,11 @@ use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::commit_writer::{
-    CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource, RawIdentity,
-    commit_index_at,
+    CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource,
+    REBASE_MERGE_DIRECTORY, RawIdentity, commit_index_at,
 };
 use crate::git_environment::GitEnvironmentPolicy;
+use crate::log_text::decode_bytes;
 use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 
@@ -18,6 +19,12 @@ const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
 const SECONDS_PER_MINUTE: i64 = 60;
+const MERGE_HEAD: &str = "MERGE_HEAD";
+const CHERRY_PICK_HEAD: &str = "CHERRY_PICK_HEAD";
+const REVERT_HEAD: &str = "REVERT_HEAD";
+const MERGE_MESSAGE: &str = "MERGE_MSG";
+const COMMIT_STATE: &str = "read_commit_state";
+const REBASE_APPLY_DIRECTORY: &str = "rebase-apply";
 
 pub fn current_author_signature(name: String, email: String) -> Result<Signature, Error> {
     let elapsed = SystemTime::now()
@@ -105,6 +112,69 @@ pub(crate) fn staged_tree(
     repo.find_tree(tree_oid).map_err(map_git_error)
 }
 
+fn state_exists(repo: &Repository, name: &str) -> Result<bool, Error> {
+    let path = repo.path().join(name);
+    path.try_exists().map_err(|error| Error::Repo {
+        operation: COMMIT_STATE,
+        path: Some(path),
+        detail: error.to_string(),
+    })
+}
+
+fn picked_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
+    match repo.find_reference(CHERRY_PICK_HEAD) {
+        Ok(reference) => {
+            reference.peel_to_commit().map(Some).map_err(|error| git_err(COMMIT_STATE, error))
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(COMMIT_STATE, error)),
+    }
+}
+
+// see NGG-4248
+fn refuse_amend_during_operation(repo: &Repository) -> Result<(), Error> {
+    let rebasing = state_exists(repo, REBASE_MERGE_DIRECTORY)?;
+    let operation = if state_exists(repo, MERGE_HEAD)? {
+        "merge"
+    } else if state_exists(repo, REBASE_APPLY_DIRECTORY)?
+        || (rebasing && state_exists(repo, MERGE_MESSAGE)?)
+    {
+        "rebase"
+    } else if picked_commit(repo)?.is_some() {
+        "cherry-pick"
+    } else if state_exists(repo, REVERT_HEAD)? {
+        "revert"
+    } else {
+        return Ok(());
+    };
+    Err(commit_error(&format!("You are in the middle of a {operation} -- cannot amend.")))
+}
+
+fn picked_author(
+    repo: &Repository,
+    requested: &git2::Signature<'_>,
+    picked: &git2::Commit<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<RawIdentity, Error> {
+    match crate::caller_config::signature(repo, environment, true) {
+        Ok(configured)
+            if configured.name_bytes() == requested.name_bytes()
+                && configured.email_bytes() == requested.email_bytes() => {}
+        Err(error) if error.code() != ErrorCode::NotFound => {
+            return Err(git_err(COMMIT_STATE, error));
+        }
+        Ok(_) | Err(_) => return Ok(RawIdentity::from_signature(requested)),
+    }
+    let mut author = RawIdentity::from_signature(&picked.author());
+    let encoding = picked.message_encoding().map_err(|error| git_err(COMMIT_STATE, error))?;
+    if encoding.is_some() {
+        for value in [&mut author.name, &mut author.email] {
+            *value = decode_bytes(value, encoding).into_owned().into_bytes();
+        }
+    }
+    Ok(author)
+}
+
 fn write_commit(
     repo_path: &str,
     request: &CommitRequest,
@@ -127,6 +197,9 @@ fn write_commit(
     if amend && head.is_none() {
         return Err(commit_error(UNBORN_AMEND));
     }
+    if amend {
+        refuse_amend_during_operation(&repo)?;
+    }
     let mut parents = match &head {
         Some(head) if amend => head.parent_ids().collect(),
         Some(head) => vec![head.id()],
@@ -139,15 +212,19 @@ fn write_commit(
             }
         }
     }
+    let picked = if amend || parents.len() > 1 { None } else { picked_commit(&repo)? };
     let kind = if amend {
         CommitKind::Amend
     } else if parents.len() > 1 {
         CommitKind::Merge
+    } else if picked.is_some() {
+        CommitKind::PickContinue
     } else {
         CommitKind::New
     };
-    let mut author = match &head {
-        Some(head) if amend => RawIdentity::from_signature(&head.author()),
+    let mut author = match (&head, &picked) {
+        (Some(head), _) if amend => RawIdentity::from_signature(&head.author()),
+        (_, Some(picked)) => picked_author(&repo, &signature, picked, environment)?,
         _ => RawIdentity::from_signature(&signature),
     };
     if let Some(date) = request.author_date.as_deref() {
@@ -169,7 +246,7 @@ fn write_commit(
                 commit_msg: !request.no_verify,
                 post_commit: true,
             },
-            allow_empty: amend,
+            allow_empty: false,
             reflog: Vec::new(),
         },
         snapshot,

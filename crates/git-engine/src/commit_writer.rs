@@ -8,7 +8,7 @@ use crate::{
     commit_message::{clean_message, reflog_subject},
     open_change::OpenChange,
     programs::{
-        hooks::{HookCall, HookName, HookOutcome, hook_installed, run_hook},
+        hooks::{HookCall, HookName, HookOutcome, IgnoredHook, hook_installed, run_hook},
         signer::{SignedObject, Signer, signing_wanted},
     },
     repository::git_err,
@@ -19,6 +19,8 @@ const HOOK_TERMINATED_STATUS: i32 = -1;
 const EDIT_MESSAGE: &str = "COMMIT_EDITMSG";
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
+const EMPTY_AMEND: &str = "amending would make the most recent commit empty";
+pub(crate) const REBASE_MERGE_DIRECTORY: &str = "rebase-merge";
 const BAD_IDENTITY: &str = "configure valid user.name and user.email before committing";
 const MINUTES_PER_HOUR: i32 = 60;
 const MAX_OFFSET_MINUTES: i32 = 23 * MINUTES_PER_HOUR + 59;
@@ -531,7 +533,9 @@ pub(crate) fn commit_index_at(
         None => tree.is_empty(),
     };
     if unchanged && !request.allow_empty && request.parents.len() < 2 {
-        return Err(Error::Validation { reason: EMPTY_INDEX.to_owned() });
+        let reason =
+            if matches!(request.kind, CommitKind::Amend) { EMPTY_AMEND } else { EMPTY_INDEX };
+        return Err(Error::Validation { reason: reason.to_owned() });
     }
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     let configured_mode = cleanup_mode(&config, request.clean_up)?;
@@ -554,8 +558,8 @@ pub(crate) fn commit_index_at(
         clean_message(&initial_message, CleanUp::Whitespace, &comment)
     };
     let hook_needs_message_file = (request.hooks.prepare.is_some()
-        && hook_installed(repo, HookName::PrepareCommitMsg)?)
-        || (request.hooks.commit_msg && hook_installed(repo, HookName::CommitMsg)?);
+        && hook_installed(repo, policy, HookName::PrepareCommitMsg)?)
+        || (request.hooks.commit_msg && hook_installed(repo, policy, HookName::CommitMsg)?);
     let persist_edit_message = !is_fast_replay(request.kind) || hook_needs_message_file;
     let message = if persist_edit_message {
         crate::atomic_write::publish(&message_path, &initial_message, false)
@@ -615,6 +619,9 @@ pub(crate) fn commit_index_at(
         let action = match request.kind {
             CommitKind::Amend => "commit (amend)",
             CommitKind::Merge | CommitKind::MergeContinue => "commit (merge)",
+            CommitKind::PickContinue if repo.path().join(REBASE_MERGE_DIRECTORY).is_dir() => {
+                "commit (rebase)"
+            }
             CommitKind::Pick | CommitKind::PickContinue => "commit (cherry-pick)",
             _ if expected.is_none() => "commit (initial)",
             _ => "commit",
@@ -718,13 +725,19 @@ impl<'a> CommitHooks<'a> {
         };
         match outcome {
             HookOutcome::Absent => {}
-            HookOutcome::Ignored(path) => self.stderr.extend_from_slice(
-                format!(
-                    "hint: The '{}' hook was ignored because it's not set as executable.\n",
-                    path.display()
-                )
-                .as_bytes(),
-            ),
+            HookOutcome::Ignored(IgnoredHook { path, output }) => {
+                if let Some(output) = output {
+                    self.stderr.extend_from_slice(&output.stdout);
+                    self.stderr.extend_from_slice(&output.stderr);
+                }
+                self.stderr.extend_from_slice(
+                    format!(
+                        "hint: The '{}' hook was ignored because it's not set as executable.\n",
+                        path.display()
+                    )
+                    .as_bytes(),
+                );
+            }
             HookOutcome::Passed(output) | HookOutcome::Refused(output) => {
                 self.stderr.extend_from_slice(&output.stdout);
                 self.stderr.extend_from_slice(&output.stderr);

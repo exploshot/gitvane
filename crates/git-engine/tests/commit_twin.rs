@@ -996,3 +996,297 @@ fn hook_switching_to_another_branch_at_the_same_commit_is_refused() {
         Some("refs/heads/other")
     );
 }
+
+const TRACE: &str = "trace";
+const CONFIG_HOOKS_SINCE: (u32, u32) = (2, 54);
+const FILE_HOOK: &str = "#!/bin/sh\necho file >> .git/trace\n";
+
+fn git_runs_config_hooks(path: &Path) -> bool {
+    let output = git(path.to_str().unwrap(), &["version"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut numbers = text
+        .trim_start_matches("git version ")
+        .split('.')
+        .map(|part| part.split_whitespace().next().unwrap().parse::<u32>());
+    let version = (numbers.next().unwrap().unwrap(), numbers.next().unwrap().unwrap());
+    version >= CONFIG_HOOKS_SINCE
+}
+
+fn append_config(path: &Path, text: &str) {
+    let config = path.join(".git/config");
+    let mut bytes = fs::read(&config).unwrap();
+    bytes.extend_from_slice(text.as_bytes());
+    fs::write(config, bytes).unwrap();
+}
+
+struct ConfigHookCase {
+    name: &'static str,
+    config: &'static str,
+    file: bool,
+    commits: bool,
+    trace: &'static str,
+}
+
+const CONFIG_HOOK_CASES: [ConfigHookCase; 11] = [
+    ConfigHookCase {
+        name: "event-order-and-file-last",
+        config: "[hook \"b\"]\nevent = pre-commit\ncommand = \"echo b >> .git/trace; :\"\n\
+                 [hook \"a\"]\nevent = pre-commit\ncommand = \"echo a >> .git/trace; :\"\n",
+        file: true,
+        commits: true,
+        trace: "b\na\nfile\n",
+    },
+    ConfigHookCase {
+        name: "repeated-event-moves-last",
+        config: "[hook \"a\"]\nevent = pre-commit\ncommand = \"echo a >> .git/trace; :\"\n\
+                 [hook \"b\"]\nevent = pre-commit\ncommand = \"echo b >> .git/trace; :\"\n\
+                 [hook \"a\"]\nevent = pre-commit\n",
+        file: false,
+        commits: true,
+        trace: "b\na\n",
+    },
+    ConfigHookCase {
+        name: "empty-event-resets",
+        config: "[hook \"a\"]\nevent = pre-commit\nevent =\nevent = commit-msg\n\
+                 command = \"echo a >> .git/trace; :\"\n",
+        file: true,
+        commits: true,
+        trace: "file\na\n",
+    },
+    ConfigHookCase {
+        name: "disabled",
+        config: "[hook \"a\"]\nevent = pre-commit\ncommand = \"exit 1; :\"\nenabled = false\n",
+        file: true,
+        commits: true,
+        trace: "file\n",
+    },
+    ConfigHookCase {
+        name: "invalid-enabled-keeps-the-last-valid-value",
+        config: "[hook \"a\"]\nevent = pre-commit\ncommand = \"exit 1; :\"\nenabled = false\n\
+                 enabled = perhaps\n",
+        file: true,
+        commits: true,
+        trace: "file\n",
+    },
+    ConfigHookCase {
+        name: "last-command-wins",
+        config: "[hook \"a\"]\nevent = pre-commit\ncommand = \"exit 1; :\"\n\
+                 command = \"echo last >> .git/trace; :\"\n",
+        file: false,
+        commits: true,
+        trace: "last\n",
+    },
+    ConfigHookCase {
+        name: "name-is-not-an-event",
+        config: "[hook \"pre-commit\"]\ncommand = \"exit 1; :\"\n",
+        file: true,
+        commits: true,
+        trace: "file\n",
+    },
+    ConfigHookCase {
+        name: "every-hook-runs-after-a-refusal",
+        config: "[hook \"a\"]\nevent = pre-commit\ncommand = \"echo a >> .git/trace; exit 3\"\n\
+                 [hook \"b\"]\nevent = pre-commit\ncommand = \"echo b >> .git/trace; :\"\n",
+        file: true,
+        commits: false,
+        trace: "a\nb\nfile\n",
+    },
+    ConfigHookCase {
+        name: "event-without-a-command",
+        config: "[hook \"a\"]\nevent = my-own\n",
+        file: true,
+        commits: false,
+        trace: "",
+    },
+    ConfigHookCase {
+        name: "message-file-argument",
+        config: "[hook \"a\"]\nevent = commit-msg\n\
+                 command = \"sh -c 'cat \\\"$1\\\" >> .git/trace' message\"\n",
+        file: false,
+        commits: true,
+        trace: "record staged change\n",
+    },
+    ConfigHookCase {
+        name: "one-hook-for-two-events",
+        config: "[hook \"a.b\"]\nevent = pre-commit\nevent = post-commit\n\
+                 command = \"echo twice >> .git/trace; :\"\n",
+        file: false,
+        commits: true,
+        trace: "twice\ntwice\n",
+    },
+];
+
+// see NGG-4248
+#[test]
+fn hooks_from_the_configuration_run_like_git() {
+    if child() {
+        return;
+    }
+    let mut failures = Vec::new();
+    for case in &CONFIG_HOOK_CASES {
+        let twin = build_twin(&format!("commit-config-hook-{}", case.name), |path| {
+            fixture(path);
+            append_config(path, case.config);
+            if case.file {
+                hook(path, "pre-commit", FILE_HOOK);
+            }
+        });
+        let path = twin.gitvane_path.to_str().unwrap();
+        let committed = create_commit(path, &request(&twin.gitvane, MESSAGE), POLICY).is_ok();
+        let trace = |repo: &Repository| match fs::read_to_string(repo.path().join(TRACE)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("{error}"),
+        };
+        let ours = (committed, trace(&twin.gitvane));
+        if ours != (case.commits, case.trace.to_owned()) {
+            failures.push(format!("{}: GitVane {ours:?}", case.name));
+        }
+        if git_runs_config_hooks(&twin.git_path) {
+            let output =
+                git(twin.git_path.to_str().unwrap(), &["commit", "--quiet", "-m", MESSAGE]);
+            let theirs = (output.status.success(), trace(&twin.git));
+            if ours != theirs {
+                failures.push(format!("{}: GitVane {ours:?}, git {theirs:?}", case.name));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// see NGG-4248
+#[test]
+fn a_configured_reference_transaction_hook_can_refuse_a_commit() {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-config-reference-transaction", |path| {
+        fixture(path);
+        append_config(
+            path,
+            "[hook \"guard\"]\nevent = reference-transaction\n\
+             command = \"sh -c 'cat >> .git/trace; test \\\"$1\\\" != prepared' guard\"\n",
+        );
+    });
+    let before = twin.gitvane.refname_to_id("HEAD").unwrap();
+    let path = twin.gitvane_path.to_str().unwrap();
+    let error = create_commit(path, &request(&twin.gitvane, MESSAGE), POLICY).unwrap_err();
+    assert!(matches!(error, Error::ReferenceTransactionHookRejected { .. }), "{error:?}");
+    assert_eq!(twin.gitvane.refname_to_id("HEAD").unwrap(), before);
+    let trace = fs::read_to_string(twin.gitvane.path().join(TRACE)).unwrap();
+    assert!(trace.contains("refs/heads/main"), "{trace}");
+}
+
+const OTHER: &str = "other.txt";
+const PICKED_AUTHOR: &str = "Picked Person <picked@example.test>";
+const PICKED_DATE: &str = "2020-02-03T04:05:06+0230";
+
+fn run_git(path: &Path, arguments: &[&str], succeeds: bool) {
+    let output = git(path.to_str().unwrap(), arguments);
+    assert_eq!(output.status.success(), succeeds, "{arguments:?}: {output:?}");
+}
+
+fn resolved_operation(path: &Path, start: &[&str], conflicts: bool) {
+    fixture(path);
+    let commit = |contents: &str, arguments: &[&str]| {
+        fs::write(path.join(OTHER), contents).unwrap();
+        run_git(path, &["add", OTHER], true);
+        run_git(path, &[&["commit", "--quiet", "-m", contents][..], arguments].concat(), true);
+    };
+    commit("first\n", &[]);
+    run_git(path, &["switch", "--quiet", "-c", "side"], true);
+    commit("picked\n", &["--author", PICKED_AUTHOR, "--date", PICKED_DATE]);
+    run_git(path, &["switch", "--quiet", "main"], true);
+    if conflicts {
+        commit("second\n", &[]);
+        commit("third\n", &[]);
+    }
+    run_git(path, start, !conflicts);
+    if conflicts {
+        fs::write(path.join(OTHER), "resolved\n").unwrap();
+        run_git(path, &["add", OTHER], true);
+    }
+}
+
+// see NGG-4248
+#[test]
+fn an_amend_during_an_operation_keeps_the_operation() {
+    if child() {
+        return;
+    }
+    let cases: [(&str, &[&str], bool, &str, bool); 4] = [
+        (
+            "merge",
+            &["merge", "--quiet", "--no-ff", "--no-commit", "side"],
+            false,
+            "MERGE_HEAD",
+            true,
+        ),
+        ("cherry-pick", &["cherry-pick", "side"], true, "CHERRY_PICK_HEAD", true),
+        ("revert", &["revert", "--no-edit", "HEAD~1"], true, "REVERT_HEAD", false),
+        ("rebase", &["rebase", "--quiet", "side"], true, "rebase-merge", false),
+    ];
+    for (name, start, conflicts, state, git_refuses) in cases {
+        let twin = build_twin(&format!("commit-amend-during-{name}"), |path| {
+            resolved_operation(path, start, conflicts);
+        });
+        assert_identical(&twin);
+        let path = twin.gitvane_path.to_str().unwrap();
+        let error = amend_commit(path, &request(&twin.gitvane, MESSAGE), POLICY).unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("in the middle of a {name}")),
+            "{name}: {error}"
+        );
+        assert!(twin.gitvane.path().join(state).exists(), "{name}: {state} must stay");
+        if git_refuses {
+            run_git(&twin.git_path, &["commit", "--amend", "--quiet", "-m", MESSAGE], false);
+        }
+        assert_identical(&twin);
+    }
+}
+
+// see NGG-4248
+#[test]
+fn a_commit_during_a_pick_or_revert_has_the_author_git_gives_it() {
+    if child() {
+        return;
+    }
+    let cases: [(&str, &[&str], &str); 2] = [
+        ("cherry-pick", &["cherry-pick", "side"], "Picked Person"),
+        ("revert", &["revert", "--no-edit", "HEAD~1"], crate::common::git_twin::AUTHOR_NAME),
+    ];
+    for (name, start, author) in cases {
+        let twin = build_twin(&format!("commit-during-{name}"), |path| {
+            resolved_operation(path, start, true);
+        });
+        run_twin(
+            &twin,
+            |path| {
+                create_commit(path, &request(&twin.gitvane, MESSAGE), POLICY).unwrap();
+            },
+            &["commit", "--quiet", "-m", MESSAGE],
+        );
+        let commit = twin.gitvane.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(commit.author().name().unwrap(), author, "{name}");
+        assert_identical(&twin);
+    }
+}
+
+// see NGG-4248
+#[test]
+fn an_amend_that_would_empty_the_commit_is_refused() {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-amend-empty", |path| {
+        fixture(path);
+        run_git(path, &["commit", "--quiet", "-m", "changed"], true);
+        stage(&Repository::open(path).unwrap(), "base\n");
+    });
+    let before = twin.gitvane.refname_to_id("HEAD").unwrap();
+    let path = twin.gitvane_path.to_str().unwrap();
+    assert!(amend_commit(path, &request(&twin.gitvane, MESSAGE), POLICY).is_err());
+    run_git(&twin.git_path, &["commit", "--amend", "--quiet", "-m", MESSAGE], false);
+    assert_eq!(twin.gitvane.refname_to_id("HEAD").unwrap(), before);
+    assert_identical(&twin);
+}

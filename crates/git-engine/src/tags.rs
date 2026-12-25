@@ -146,9 +146,13 @@ pub fn create_tag(
         None => target_object.id(),
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
+            let clean_up = match environment {
+                GitEnvironmentPolicy::ScrubInherited => crate::commit_writer::CleanUp::Whitespace,
+                GitEnvironmentPolicy::HonourCaller => crate::commit_writer::CleanUp::Strip,
+            };
             let message = crate::commit_message::clean_message(
                 message.as_bytes(),
-                crate::commit_writer::CleanUp::Strip,
+                clean_up,
                 &crate::commit_writer::comment_string(
                     &repo.config().map_err(|error| git_err(CREATE_TAG, error))?,
                     message.as_bytes(),

@@ -90,7 +90,6 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -99,8 +98,6 @@ use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
     Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
-#[cfg(unix)]
-use rustix::{fs::Access, io::Errno};
 #[cfg(unix)]
 use shared_errors::MergeCleanupCheck;
 use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
@@ -119,9 +116,7 @@ use crate::{
     agent_worktrees::agent_checkout_path,
     checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    git_environment::{
-        GitEnvironmentPolicy, capture_drained_output, select_repository_location_without_selection,
-    },
+    git_environment::GitEnvironmentPolicy,
     open_change::OpenChange,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
@@ -231,9 +226,6 @@ const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty d
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 pub(crate) const POST_CHECKOUT_HOOK: &str = "post-checkout";
-const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
-const GIT_DIR_ENV: &str = "GIT_DIR";
-const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const BRANCH_CHECKOUT_FLAG: &str = "1";
 const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;

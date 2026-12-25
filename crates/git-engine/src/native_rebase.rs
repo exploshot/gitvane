@@ -225,13 +225,7 @@ fn run_native_rebase_with_autostash(
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
-    match run_with_policy(&mut repo, repo_path, &arguments, mode, environment, policy) {
-        Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
-            return Err(left);
-        }
-        Err(error) => return Err(error),
-        Ok(()) => {}
-    }
+    run_with_policy(&mut repo, &arguments, mode, environment, policy)?;
     if autostash && unmerged_index(&repo)? {
         return Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash });
     }
@@ -390,16 +384,19 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
         .map_err(|error| git_err(OPERATION, error))?;
     let mut options = DiffOptions::new();
     options.update_index(false);
+    let index = crate::tree_switch::index_of_present_files(repo)?;
     let unstaged = repo
-        .diff_index_to_workdir(None, Some(&mut options))
+        .diff_index_to_workdir(Some(&index), Some(&mut options))
         .map_err(|error| git_err(OPERATION, error))?;
     if staged.deltas().next().is_some() || unstaged.deltas().next().is_some() {
         return Ok(());
     }
-    let tree = repo
-        .find_object(target, None)
-        .and_then(|object| object.peel_to_tree())
-        .map_err(|error| git_err(OPERATION, error))?;
+    let tree = match repo.find_object(target, None).and_then(|object| object.peel_to_tree()) {
+        Ok(tree) => tree,
+        Err(error) => {
+            return Err(crate::promisor::object_lookup_error(repo, target, OPERATION, error)?);
+        }
+    };
     checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
@@ -445,8 +442,7 @@ fn restore_staged_entries(
         .map_err(|error| git_err(OPERATION, error))?
         .tree()
         .map_err(|error| git_err(OPERATION, error))?;
-    let staged_tree =
-        repo.find_tree(staged.tree).map_err(|error| git_err(OPERATION, error))?;
+    let staged_tree = repo.find_tree(staged.tree).map_err(|error| git_err(OPERATION, error))?;
     let change = OpenChange::begin(OPERATION)?;
     let merged = merge_trees(
         repo,
@@ -495,7 +491,6 @@ fn run_native_rebase_step(
     let origin = RebaseOrigin::recorded_in(&repo)?;
     run_with_policy(
         &mut repo,
-        repo_path,
         &[flag],
         RebaseMode { autostash: false, origin, alone: false },
         environment,
@@ -512,7 +507,7 @@ pub fn abort_native_rebase(
     crate::promisor::attach(&repo, environment)?;
     require_native_rebase(&repo)?;
     let mode = RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false };
-    run(&mut repo, repo_path, &[ABORT_FLAG], mode, environment)?;
+    run(&mut repo, &[ABORT_FLAG], mode, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -535,7 +530,6 @@ pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
 
 fn run(
     repo: &mut Repository,
-    _repo_path: &str,
     arguments: &[&str],
     mode: RebaseMode,
     environment: GitEnvironmentPolicy,
@@ -576,7 +570,6 @@ fn run(
 
 fn run_with_policy(
     repo: &mut Repository,
-    repo_path: &str,
     arguments: &[&str],
     mode: RebaseMode,
     environment: GitEnvironmentPolicy,
@@ -587,7 +580,7 @@ fn run_with_policy(
     loop {
         let requested = if continuing { &continuation[..] } else { arguments };
         let mode = RebaseMode { autostash: mode.autostash && !continuing, ..mode };
-        match run(repo, repo_path, requested, mode, environment) {
+        match run(repo, requested, mode, environment) {
             Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
                 if policy.is_enabled() =>
             {

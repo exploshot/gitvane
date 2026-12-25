@@ -1336,3 +1336,23 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
         format!("{}\t{MAIN_REF}", pushed.local_oid)
     });
 }
+
+// see NGG-4248
+#[test]
+fn a_remote_named_like_the_start_of_another_is_told_apart() {
+    let (directory, repository) = test_support::repository();
+    let path = directory.path().to_str().unwrap();
+    let policy = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let codes = [
+        git_engine::add_remote(path, "team.fork", "https://example.test/fork").unwrap(),
+        git_engine::remove_remote(path, "team", policy).unwrap(),
+        git_engine::add_remote(path, "team", "https://example.test/team").unwrap(),
+        git_engine::add_remote(path, "team", "https://example.test/again").unwrap(),
+        git_engine::remove_remote(path, "team", policy).unwrap(),
+    ]
+    .map(|outcome| outcome.exit_code);
+    assert_eq!(codes, [0, 2, 0, 3, 0]);
+    let config = repository.config().unwrap().snapshot().unwrap();
+    assert_eq!(config.get_str("remote.team.fork.url").unwrap(), "https://example.test/fork");
+    assert!(config.get_str("remote.team.url").is_err());
+}

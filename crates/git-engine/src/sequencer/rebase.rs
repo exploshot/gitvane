@@ -10,7 +10,7 @@ use crate::{
     autostash::{AutostashEnd, AutostashFile, apply_autostash, create_autostash},
     commit_writer::{
         CleanUp, CommitDraft, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource,
-        RawIdentity, comment_string, commit_index, identity, set_date, write_commit_object,
+        RawIdentity, commit_index, identity, set_date, write_commit_object,
     },
     merge_options::MergeOptions,
     open_change::OpenChange,
@@ -94,6 +94,10 @@ pub(crate) fn start(
     let mut updates = String::new();
     let zero = repository_zero_oid(repo).map_err(git_failure)?;
     let population: BTreeSet<Oid> = commits.iter().copied().collect();
+    let cousins = matches!(
+        repo.config().and_then(|config| config.get_string("rebase.rebaseMerges")),
+        Ok(value) if value == "rebase-cousins"
+    );
     if preserve_merges {
         lines.push_str("label onto\n");
     }
@@ -106,27 +110,23 @@ pub(crate) fn start(
                 Some(commit.parent_id(0).map_err(git_failure)?)
             };
             let parent_label = match parent {
-                Some(parent) if population.contains(&parent) => format!("commit-{parent}"),
-                _ => "onto".to_owned(),
+                Some(parent) => merge_parent_label(repo, parent, &population, &request, cousins)?,
+                None => "onto".to_owned(),
             };
             lines.push_str(&format!("reset {parent_label}\n"));
             if commit.parent_count() > 1 {
                 lines.push_str(&format!("merge -C {oid}"));
                 for parent in commit.parent_ids().skip(1) {
-                    let label = if population.contains(&parent) {
-                        format!("commit-{parent}")
-                    } else {
-                        "onto".to_owned()
-                    };
+                    let label = merge_parent_label(repo, parent, &population, &request, cousins)?;
                     lines.push_str(&format!(" {label}"));
                 }
                 lines.push('\n');
             } else {
-                lines.push_str(&format!("pick {oid}\n"));
+                lines.push_str(&crate::sequencer::pick_todo_line(&commit)?);
             }
             lines.push_str(&format!("label commit-{oid}\n"));
         } else if commit.parent_count() <= 1 {
-            lines.push_str(&format!("pick {oid}\n"));
+            lines.push_str(&crate::sequencer::pick_todo_line(&commit)?);
         }
         if update_refs {
             for reference in refs_at(repo, *oid, &name)? {
@@ -187,7 +187,7 @@ pub(crate) fn start(
         HookName::PostCheckout,
         vec![original.to_string().into(), request.onto.to_string().into(), "1".into()],
         None,
-        true,
+        false,
     )?;
     drop(session);
     change.complete();
@@ -312,9 +312,12 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
         commits.push(oid);
     }
     let current = *commits.first().ok_or_else(|| failure("empty apply range"))?;
+    let current_commit = repo.find_commit(current).map_err(git_failure)?;
+    let current_line = crate::sequencer::pick_todo_line(&current_commit)?;
     let mut todo = String::new();
     for oid in commits.iter().skip(1) {
-        todo.push_str(&format!("pick {oid}\n"));
+        let commit = repo.find_commit(*oid).map_err(git_failure)?;
+        todo.push_str(&crate::sequencer::pick_todo_line(&commit)?);
     }
     target.create()?;
     for (name, value) in [
@@ -323,12 +326,12 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
         ("onto", format!("{onto}\n")),
         ("msgnum", "1\n".to_owned()),
         ("end", format!("{}\n", commits.len())),
-        (DONE, format!("pick {current}\n")),
+        (DONE, current_line.clone()),
     ] {
         target.write(name, value.as_bytes())?;
     }
     target.write(TODO, todo.as_bytes())?;
-    target.write("git-rebase-todo.backup", format!("pick {current}\n{todo}").as_bytes())?;
+    target.write("git-rebase-todo.backup", format!("{current_line}{todo}").as_bytes())?;
     target.write("interactive", b"")?;
     target.write("stopped-sha", format!("{current}\n").as_bytes())?;
     let message = required(&source, "final-commit")?;
@@ -527,11 +530,7 @@ impl Session<'_> {
                 oid,
                 IgnoredFiles::Keep,
             )?;
-            let summary = String::from_utf8_lossy(&crate::commit_message::reflog_subject(
-                original.message_bytes(),
-            ))
-            .into_owned();
-            self.detach(oid, &format!("{} (pick): {summary}", self.action))?;
+            self.detach(oid, &format!("{}: fast-forward", self.action))?;
             self.rewritten(oid, oid)?;
             return self.clear_stop();
         }
@@ -555,7 +554,6 @@ impl Session<'_> {
             if !merged.conflicts.is_empty() {
                 let paths: Vec<Vec<u8>> =
                     merged.conflicts.into_iter().map(|entry| entry.path).collect();
-                self.append_conflict_trailer(&paths)?;
                 let bytes = required(&self.files, TODO)?;
                 let lines = todo::parse(&bytes)?;
                 let line = lines.first().ok_or_else(|| failure("missing root instruction"))?;
@@ -601,7 +599,10 @@ impl Session<'_> {
                 action: StepAction::Pick,
                 commit: false,
                 drop_empty: true,
+                allow_empty: false,
                 allow_fast_forward: true,
+                record_origin: false,
+                signoff: false,
                 reflog: &reflog,
                 merge_options: self.merge_options()?,
             },
@@ -645,7 +646,6 @@ impl Session<'_> {
                 }
             }
             StepResult::Conflict { oid, paths } => {
-                self.append_conflict_trailer(&paths)?;
                 let todo = required(&self.files, TODO)?;
                 let parsed = todo::parse(&todo)?;
                 let first = parsed.first().ok_or_else(|| failure("missing conflicted step"))?;
@@ -657,19 +657,11 @@ impl Session<'_> {
         self.clear_stop()
     }
 
-    fn append_conflict_trailer(&self, paths: &[Vec<u8>]) -> Result<(), Error> {
-        let config = self.repo.config().map_err(git_failure)?;
-        let mut message = required(&self.files, "message")?;
-        let comment = comment_string(&config, &message)?;
-        message.extend(crate::commit_message::conflict_comment(paths, &comment));
-        self.files.write("message", &message)
-    }
-
     fn prepare_stop(&self, oid: Oid) -> Result<(), Error> {
         self.files.write(HEAD_BEFORE, format!("{}\n", head(self.repo)?).as_bytes())?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
         self.files.write("stopped-sha", format!("{oid}\n").as_bytes())?;
-        self.files.write("message", commit.message_bytes())?;
+        self.files.write("message", &ensure_blank_line(commit.message_bytes()))?;
         let tree = commit.tree().map_err(git_failure)?;
         let parent = if commit.parent_count() == 0 {
             None
@@ -723,7 +715,7 @@ impl Session<'_> {
         let Some(bytes) = self.files.read("stopped-sha")? else { return require_clean(self.repo) };
         let original = parse_oid(&bytes)?;
         let current = head(self.repo)?;
-        let index = self.repo.index().map_err(git_failure)?;
+        let index = tree_switch::index_of_present_files(self.repo)?;
         if index.has_conflicts() {
             let paths = index
                 .conflicts()
@@ -739,6 +731,10 @@ impl Session<'_> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             return Err(conflict(self.repo, original, paths)?);
+        }
+        let unstaged = self.repo.diff_index_to_workdir(Some(&index), None).map_err(git_failure)?;
+        if unstaged.deltas().next().is_some() {
+            return Err(failure("rebase cannot continue: you have unstaged changes"));
         }
         let tree =
             self.repo.find_commit(current).and_then(|commit| commit.tree()).map_err(git_failure)?;
@@ -841,7 +837,7 @@ impl Session<'_> {
         }
         self.prepare_stop(oid)?;
         self.write_author(&RawIdentity::from_signature(&previous.author()))?;
-        self.files.write("message", &message)?;
+        self.files.write("message", &ensure_blank_line(&message))?;
         self.files.write("amend", format!("{current}\n").as_bytes())?;
         let reflog = format!("{} ({})", self.action, if squash { "squash" } else { "fixup" });
         let result = run_step(
@@ -852,14 +848,17 @@ impl Session<'_> {
                 action: StepAction::Pick,
                 commit: false,
                 drop_empty: false,
+                allow_empty: false,
                 allow_fast_forward: false,
+                record_origin: false,
+                signoff: false,
                 reflog: &reflog,
                 merge_options: self.merge_options()?,
             },
             &|| Ok(()),
         )?;
+        remove_worktree_ref(self.repo, self.policy, WorktreeRef::CherryPickHead)?;
         if let StepResult::Conflict { oid, paths } = result {
-            self.append_conflict_trailer(&paths)?;
             let bytes = required(&self.files, TODO)?;
             let lines = todo::parse(&bytes)?;
             let line = lines.first().ok_or_else(|| failure("missing fold step"))?;
@@ -1038,7 +1037,7 @@ impl Session<'_> {
             None => *others.first().ok_or_else(|| failure("merge has no heads"))?,
         };
         self.prepare_stop(stopped)?;
-        self.files.write("message", &message)?;
+        self.files.write("message", &ensure_blank_line(&message))?;
         MergeState { heads: others.clone(), mode: Some("no-ff"), message: message.clone() }
             .write(self.repo)?;
         let mut tree = self.repo.find_commit(current).map_err(git_failure)?.tree_id();
@@ -1208,24 +1207,7 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
-        if !self.trailing_fold_had_squash()? {
-            remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
-        }
         self.clear_stop()
-    }
-
-    fn trailing_fold_had_squash(&self) -> Result<bool, Error> {
-        let Some(bytes) = self.files.read(DONE)? else { return Ok(false) };
-        let mut had_squash = false;
-        for line in todo::parse(&bytes)?.iter().rev() {
-            match &line.command {
-                Some(Command::Squash(_)) => had_squash = true,
-                Some(Command::Fixup { .. }) => {}
-                Some(_) => break,
-                None => {}
-            }
-        }
-        Ok(had_squash)
     }
 
     fn detach(&self, oid: Oid, message: &str) -> Result<(), Error> {
@@ -1248,16 +1230,16 @@ impl Session<'_> {
             return Err(failure("invalid rebase head-name"));
         }
         let original = read_oid(&self.files, "orig-head")?;
-        let actual = self.repo.refname_to_id(name).map_err(git_failure)?;
-        if actual != original && actual != oid {
-            return Err(failure(
-                "original branch moved during rebase; branch and recovery state were retained",
-            ));
-        }
         if finish {
             let onto = read_oid(&self.files, "onto")?;
             let mut branch_update = transaction(self.repo, self.policy, OPERATION)?;
             branch_update.lock_ref(name)?;
+            let locked = branch_update.locked_target(name)?;
+            if locked != Some(original) && locked != Some(oid) {
+                return Err(failure(
+                    "original branch moved during rebase; branch and recovery state were retained",
+                ));
+            }
             branch_update.set_target(
                 name,
                 oid,
@@ -1265,8 +1247,16 @@ impl Session<'_> {
                 &format!("{} (finish): {name} onto {onto}", self.action),
             )?;
             branch_update.finish()?;
-        } else if actual != oid {
-            return Err(failure("original branch moved during rebase abort"));
+        } else {
+            let actual = self.repo.refname_to_id(name).map_err(git_failure)?;
+            if actual != original && actual != oid {
+                return Err(failure(
+                    "original branch moved during rebase; branch and recovery state were retained",
+                ));
+            }
+            if actual != oid {
+                return Err(failure("original branch moved during rebase abort"));
+            }
         }
         let mut head_update = transaction(self.repo, self.policy, OPERATION)?;
         head_update.lock_ref(HEAD)?;
@@ -1321,14 +1311,26 @@ fn upstream_patches(
     original: Oid,
     upstream: Oid,
 ) -> Result<BTreeSet<Oid>, Error> {
+    let started = Instant::now();
+    let budget = programs::PROCESS_LIMIT.with(|limit| limit.get());
+    let check_budget = || -> Result<(), Error> {
+        if let Some(budget) = budget
+            && started.elapsed() >= budget
+        {
+            return Err(Error::OperationTimedOut { operation: OPERATION, budget });
+        }
+        Ok(())
+    };
     let mut patches = BTreeSet::new();
     for oid in replay_list(repo, upstream, original)? {
+        check_budget()?;
         if let Some(patch) = patch_id(repo, oid)? {
             patches.insert(patch);
         }
     }
     let mut duplicates = BTreeSet::new();
     for oid in replay_list(repo, original, upstream)? {
+        check_budget()?;
         if let Some(patch) = patch_id(repo, oid)?
             && patches.contains(&patch)
         {
@@ -1351,6 +1353,25 @@ fn patch_id(repo: &Repository, oid: Oid) -> Result<Option<Oid>, Error> {
         return Ok(None);
     }
     diff.patchid(None).map(Some).map_err(git_failure)
+}
+
+fn merge_parent_label(
+    repo: &Repository,
+    parent: Oid,
+    population: &BTreeSet<Oid>,
+    request: &Start<'_>,
+    cousins: bool,
+) -> Result<String, Error> {
+    if population.contains(&parent) {
+        return Ok(format!("commit-{parent}"));
+    }
+    if request.onto == request.upstream || parent == request.upstream {
+        return Ok("onto".to_owned());
+    }
+    if cousins && repo.graph_descendant_of(request.upstream, parent).map_err(git_failure)? {
+        return Ok("onto".to_owned());
+    }
+    Ok(parent.to_string())
 }
 
 fn refs_at(repo: &Repository, oid: Oid, current: &str) -> Result<Vec<String>, Error> {
@@ -1401,6 +1422,16 @@ fn label_name(label: &str) -> Result<String, Error> {
     Ok(name)
 }
 
+fn ensure_blank_line(message: &[u8]) -> Vec<u8> {
+    let mut result = message.to_vec();
+    while result.last() == Some(&b'\n') {
+        result.pop();
+    }
+    result.push(b'\n');
+    result.push(b'\n');
+    result
+}
+
 fn required(files: &StateDirectory, name: &str) -> Result<Vec<u8>, Error> {
     files.read(name)?.ok_or_else(|| failure(&format!("missing rebase state: {name}")))
 }
@@ -1421,7 +1452,7 @@ fn read_text(files: &StateDirectory, name: &str) -> Result<String, Error> {
 
 fn parse_oid(bytes: &[u8]) -> Result<Oid, Error> {
     let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
-    Oid::from_str(text.trim()).map_err(git_failure)
+    crate::validation::parse_oid(text.trim()).map_err(git_failure)
 }
 
 fn read_oid(files: &StateDirectory, name: &str) -> Result<Oid, Error> {
@@ -1432,7 +1463,8 @@ fn require_clean(repo: &Repository) -> Result<(), Error> {
     let commit = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_failure)?;
     let tree = commit.tree().map_err(git_failure)?;
     tree_switch::require_index_matches(repo, tree.id())?;
-    let diff = repo.diff_index_to_workdir(None, None).map_err(git_failure)?;
+    let index = tree_switch::index_of_present_files(repo)?;
+    let diff = repo.diff_index_to_workdir(Some(&index), None).map_err(git_failure)?;
     if diff.deltas().next().is_some() {
         return Err(failure("rebase requires a clean working tree or autostash"));
     }

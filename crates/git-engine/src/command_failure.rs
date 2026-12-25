@@ -6,7 +6,6 @@ const OSC_INTRODUCER: char = ']';
 const BELL: char = '\u{7}';
 const STRING_TERMINATOR: char = '\\';
 const CSI_FINAL_BYTES: std::ops::RangeInclusive<char> = '@'..='~';
-pub(crate) const HOOK_OUTPUT_LIMIT_BYTES: usize = 2048;
 
 pub(crate) fn printable(text: &str) -> String {
     let mut characters = text.chars();
@@ -46,17 +45,6 @@ fn skip_escape_sequence(characters: &mut std::str::Chars<'_>) {
         }
         _ => {}
     }
-}
-
-pub(crate) fn full_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
-    let mut detail = String::from_utf8_lossy(stderr).into_owned();
-    if !stdout.is_empty() {
-        if !detail.is_empty() {
-            detail.push('\n');
-        }
-        detail.push_str(&String::from_utf8_lossy(stdout));
-    }
-    detail
 }
 
 fn bounded_text(text: &str, budget: usize) -> String {

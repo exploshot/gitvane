@@ -419,10 +419,10 @@ fn commit_local_merge(
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let MergeCommit { base_oid, head_oid, tree_oid, strategy, message, target_worktree } = merge;
-    let mut overrides = Vec::new();
-    if let Some(path) = target_worktree {
-        overrides.extend(target_worktree_commit_config(path, environment)?);
-    }
+    let overrides = match target_worktree {
+        Some(path) => target_worktree_commit_config(path, environment)?,
+        None => String::new(),
+    };
     let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
     let name = directory
         .path()
@@ -473,13 +473,16 @@ fn commit_in_worktree(
     tree_oid: Oid,
     strategy: LocalMergeStrategy,
     message: &str,
-    overrides: &[(&'static str, String)],
+    overrides: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let worktree =
         Repository::open(path).map_err(|error| git_err("open_local_merge_worktree", error))?;
-    apply_overrides(&worktree, overrides)?;
-    crate::tree_switch::reset_index_to(&worktree, environment, tree_oid)?;
+    let config = crate::caller_config::load_with(Some(&worktree), environment, overrides)?;
+    worktree
+        .set_config(&config)
+        .map_err(|error| git_err("open_local_merge_worktree_config", error))?;
+    crate::tree_switch::reset_worktree_to(&worktree, environment, tree_oid)?;
     match strategy {
         LocalMergeStrategy::Merge => {
             MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }
@@ -566,20 +569,6 @@ fn write_squash_msg(repo: &Repository, message: &[u8]) -> Result<(), Error> {
         path: Some(path),
         detail: error.to_string(),
     })
-}
-
-fn apply_overrides(repo: &Repository, overrides: &[(&'static str, String)]) -> Result<(), Error> {
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    let mut config =
-        repo.config().map_err(|error| git_err("open_local_merge_worktree_config", error))?;
-    for (key, value) in overrides {
-        config
-            .set_str(key, value)
-            .map_err(|error| git_err("set_local_merge_worktree_config", error))?;
-    }
-    Ok(())
 }
 
 fn git_process_error(detail: String) -> Error {
@@ -695,11 +684,11 @@ fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<Target
 fn target_worktree_commit_config(
     path: &Path,
     environment: GitEnvironmentPolicy,
-) -> Result<Vec<(&'static str, String)>, Error> {
+) -> Result<String, Error> {
     let repository = Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
     let overlay = crate::caller_config::load(Some(&repository), environment)?;
-    let mut config = Vec::new();
+    let mut config = String::new();
     for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
         let value = match if key == HOOKS_PATH_CONFIG {
             overlay.get_path(key).and_then(|path| {
@@ -725,7 +714,7 @@ fn target_worktree_commit_config(
         } else {
             value.to_owned()
         };
-        config.push((key, value));
+        crate::caller_config::append(&mut config, key, Some(&value))?;
     }
     Ok(config)
 }

@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use git2::{Config, ErrorCode, Repository};
 use shared_errors::{Error, ProgramRole};
@@ -27,6 +29,11 @@ const SSH_KEY_INLINE_PREFIX: &str = "key::";
 const SSH_KEY_TYPE_PREFIX: &str = "ssh-";
 const HOME_PREFIX: &str = "~/";
 const SSH_SIGN_NAMESPACE: &str = "git";
+const PRIVATE_DIRECTORY_PREFIX: &str = ".gitvane-signing-";
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const PAYLOAD_FILE: &str = "payload";
+const SIGNATURE_FILE: &str = "payload.sig";
+const KEY_FILE: &str = "key";
 const HOME_NOT_SET: &str = "HOME is not set";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +148,7 @@ impl Signer {
         &self,
         repo: &Repository,
         policy: GitEnvironmentPolicy,
-        directory: &std::path::Path,
+        directory: &Path,
         checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     ) -> Result<String, Error> {
         match &self.key {
@@ -186,7 +193,7 @@ impl Signer {
         &self,
         repo: &Repository,
         policy: GitEnvironmentPolicy,
-        directory: &std::path::Path,
+        directory: &Path,
         payload: &[u8],
         checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     ) -> Result<Vec<u8>, Error> {
@@ -198,10 +205,10 @@ impl Signer {
                 role: ProgramRole::Signer,
                 configured_by: self.program.clone(),
                 invocation: Invocation::Direct {
-                    program: std::ffi::OsStr::new(&self.program),
+                    program: OsStr::new(&self.program),
                     arguments: ["--status-fd=2", "-bsau", &key]
                         .into_iter()
-                        .map(std::ffi::OsString::from)
+                        .map(OsString::from)
                         .collect(),
                 },
                 directory,
@@ -230,115 +237,98 @@ impl Signer {
         &self,
         repo: &Repository,
         policy: GitEnvironmentPolicy,
-        directory: &std::path::Path,
+        directory: &Path,
         payload: &[u8],
         checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
     ) -> Result<Vec<u8>, Error> {
         let key = self.resolve_key(repo, policy, directory, checkpoint)?;
-        let (key_file, literal) = materialize_ssh_key(directory, &key)?;
-        let payload_file =
-            directory.join(format!(".gitvane-signer-payload-{}", std::process::id()));
-        let signature_file = payload_file.with_extension("sig");
-        let written = std::fs::write(&payload_file, payload);
-        let result = match written {
-            Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
-            Ok(()) => {
-                let mut arguments = vec![
-                    "-Y".to_owned(),
-                    "sign".to_owned(),
-                    "-n".to_owned(),
-                    SSH_SIGN_NAMESPACE.to_owned(),
-                    "-f".to_owned(),
-                    key_file.to_string_lossy().into_owned(),
-                ];
-                if literal {
-                    arguments.push("-U".to_owned());
-                }
-                arguments.push(payload_file.to_string_lossy().into_owned());
-                let outcome = run(
-                    repo,
-                    policy,
-                    Program {
-                        role: ProgramRole::Signer,
-                        configured_by: self.program.clone(),
-                        invocation: Invocation::Direct {
-                            program: std::ffi::OsStr::new(&self.program),
-                            arguments: arguments
-                                .into_iter()
-                                .map(std::ffi::OsString::from)
-                                .collect(),
-                        },
-                        directory,
-                        environment: Vec::new(),
-                        input: None,
-                        limits: ProgramLimits {
-                            stdout: OUTPUT_LIMIT_BYTES,
-                            stderr: OUTPUT_LIMIT_BYTES,
-                            time: None,
-                        },
-                    },
-                    checkpoint,
-                );
-                match outcome {
-                    Ok(output) if output.status.success() => std::fs::read(&signature_file)
-                        .map_err(|error| Error::SigningFailed {
-                            program: self.program.clone(),
-                            detail: error.to_string(),
-                        }),
-                    Ok(output) => Err(Error::SigningFailed {
-                        program: self.program.clone(),
-                        detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-                    }),
-                    Err(error) => Err(error),
-                }
-            }
-        };
-        let _ = std::fs::remove_file(&payload_file);
-        let _ = std::fs::remove_file(&signature_file);
-        if literal {
-            let _ = std::fs::remove_file(&key_file);
+        let private = tempfile::Builder::new()
+            .prefix(PRIVATE_DIRECTORY_PREFIX)
+            .permissions(std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+            .tempdir()
+            .map_err(io_failure)?;
+        let result = self.sign_in_directory(
+            repo,
+            policy,
+            (directory, private.path(), key.as_str()),
+            payload,
+            checkpoint,
+        );
+        let path = private.path().to_path_buf();
+        if let Err(error) = private.close() {
+            tracing::warn!(%error, path = %path.display(), "a signing directory was left");
         }
-        Ok(strip_cr_before_lf(&result?))
+        result
+    }
+
+    fn sign_in_directory(
+        &self,
+        repo: &Repository,
+        policy: GitEnvironmentPolicy,
+        (directory, private, key): (&Path, &Path, &str),
+        payload: &[u8],
+        checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+    ) -> Result<Vec<u8>, Error> {
+        let (key_file, literal) = materialize_ssh_key(private, key)?;
+        let payload_file = private.join(PAYLOAD_FILE);
+        std::fs::write(&payload_file, payload).map_err(io_failure)?;
+        let mut arguments: Vec<OsString> =
+            ["-Y", "sign", "-n", SSH_SIGN_NAMESPACE, "-f"].map(OsString::from).into();
+        arguments.push(key_file.into_os_string());
+        if literal {
+            arguments.push("-U".into());
+        }
+        arguments.push(payload_file.into_os_string());
+        let output = run(
+            repo,
+            policy,
+            Program {
+                role: ProgramRole::Signer,
+                configured_by: self.program.clone(),
+                invocation: Invocation::Direct { program: OsStr::new(&self.program), arguments },
+                directory,
+                environment: Vec::new(),
+                input: None,
+                limits: ProgramLimits {
+                    stdout: OUTPUT_LIMIT_BYTES,
+                    stderr: OUTPUT_LIMIT_BYTES,
+                    time: None,
+                },
+            },
+            checkpoint,
+        )?;
+        let failed =
+            |detail: String| Error::SigningFailed { program: self.program.clone(), detail };
+        if !output.status.success() {
+            return Err(failed(String::from_utf8_lossy(&output.stderr).into_owned()));
+        }
+        std::fs::read(private.join(SIGNATURE_FILE))
+            .map(|signature| strip_cr_before_lf(&signature))
+            .map_err(|error| failed(error.to_string()))
     }
 }
 
-fn materialize_ssh_key(directory: &std::path::Path, key: &str) -> Result<(PathBuf, bool), Error> {
-    if let Some(material) = key.strip_prefix(SSH_KEY_INLINE_PREFIX) {
-        Ok((write_temporary_key(directory, material)?, true))
-    } else if key.starts_with(SSH_KEY_TYPE_PREFIX) {
-        Ok((write_temporary_key(directory, key)?, true))
-    } else if let Some(rest) = key.strip_prefix(HOME_PREFIX) {
-        match std::env::var_os("HOME") {
+fn io_failure(error: std::io::Error) -> Error {
+    Error::Git { operation: OPERATION, detail: error.to_string() }
+}
+
+fn materialize_ssh_key(directory: &Path, key: &str) -> Result<(PathBuf, bool), Error> {
+    let literal = match key.strip_prefix(SSH_KEY_INLINE_PREFIX) {
+        Some(material) => Some(material),
+        None => key.starts_with(SSH_KEY_TYPE_PREFIX).then_some(key),
+    };
+    if let Some(material) = literal {
+        let path = directory.join(KEY_FILE);
+        std::fs::write(&path, material).map_err(io_failure)?;
+        return Ok((path, true));
+    }
+    match key.strip_prefix(HOME_PREFIX) {
+        Some(rest) => match std::env::var_os("HOME") {
             Some(home) => Ok((PathBuf::from(home).join(rest), false)),
             None => Err(Error::Signing { detail: HOME_NOT_SET.to_owned() }),
-        }
-    } else {
-        Ok((PathBuf::from(key), false))
+        },
+        None => Ok((PathBuf::from(key), false)),
     }
-}
-
-#[cfg(unix)]
-fn write_temporary_key(directory: &std::path::Path, material: &str) -> Result<PathBuf, Error> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = directory.join(format!(".gitvane-signer-key-{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    file.write_all(material.as_bytes())
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    Ok(path)
-}
-
-#[cfg(not(unix))]
-fn write_temporary_key(directory: &std::path::Path, material: &str) -> Result<PathBuf, Error> {
-    let path = directory.join(format!(".gitvane-signer-key-{}", std::process::id()));
-    std::fs::write(&path, material)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    Ok(path)
 }
 
 fn strip_cr_before_lf(bytes: &[u8]) -> Vec<u8> {

@@ -1,23 +1,14 @@
 use git2::{Config, ErrorCode, Repository};
-use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
 use std::cell::RefCell;
-use std::io::{ErrorKind, PipeReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
-const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
-const OUTPUT_READS_PER_POLL: usize = 128;
-const TERMINATION_GRACE: Duration = Duration::from_secs(3);
 const NO_PROMPTS: [(&str, &str); 3] =
     [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
-const PROGRAM_CANCELLED: &str = "the program was stopped because its operation was cancelled";
 const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
@@ -37,8 +28,9 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const GIT_INDEX_FILE_ENV: &str = "GIT_INDEX_FILE";
+const INDEX_FILE: &str = "index";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
-const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -90,16 +82,11 @@ pub(crate) fn select_repository_location_with_optional_worktree(
     if let Some(workdir) = repository.workdir() {
         command.env(GIT_WORK_TREE_ENV, workdir);
     }
-    crate::repository::apply_subprocess_repository_selection(command);
+    let index = crate::repository::index_path(repository);
+    if index != repository.path().join(INDEX_FILE) {
+        command.env(GIT_INDEX_FILE_ENV, index);
+    }
     Ok(())
-}
-
-pub(crate) fn select_repository_location_without_selection(
-    command: &mut Command,
-    environment: GitEnvironmentPolicy,
-) {
-    remove_repository_location(command);
-    apply_environment_policy(command, environment);
 }
 
 pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<String>, Error> {
@@ -214,176 +201,9 @@ pub(crate) fn process_cancelled() -> bool {
     })
 }
 
-pub(crate) fn capture_drained_output(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-) -> Result<Output, Error> {
-    capture_drained_output_with_input(command, operation, stdout_limit, stderr_limit, None)
-}
-
-pub(crate) fn capture_drained_output_with_input(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-    mut input: Option<&[u8]>,
-) -> Result<Output, Error> {
-    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
-    let keep_tail = input.is_some();
-    let mut stdout = stdout_limit
-        .map(|limit| {
-            let (output, writer) = DrainedOutput::new(limit, keep_tail)?;
-            command.stdout(writer);
-            Ok(output)
-        })
-        .transpose()
-        .map_err(failed)?;
-    let (mut stderr, stderr_writer) =
-        DrainedOutput::new(stderr_limit, keep_tail).map_err(failed)?;
-    command.stderr(stderr_writer);
-    let mut stdin = input
-        .map(|_| {
-            let (reader, writer) = std::io::pipe()?;
-            rustix::fs::fcntl_setfl(&writer, rustix::fs::OFlags::NONBLOCK)?;
-            command.stdin(reader);
-            Ok(writer)
-        })
-        .transpose()
-        .map_err(failed)?;
-    isolate_limited_process(command);
-    let mut child = command.spawn().map_err(failed)?;
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut drain = || {
-        while let (Some(writer), Some(bytes)) = (&mut stdin, &mut input) {
-            if bytes.is_empty() {
-                stdin = None;
-                break;
-            }
-            match writer.write(bytes) {
-                Ok(written) => *bytes = &bytes[written..],
-                Err(error) if error.kind() == ErrorKind::BrokenPipe => *bytes = &[],
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
-        }
-        stdout.as_mut().map_or(Ok(()), DrainedOutput::drain)?;
-        stderr.drain()
-    };
-    let deadline =
-        PROCESS_LIMIT.get().map(|limit| crate::scan_checkpoint::deadline_only(limit, operation));
-    let status = loop {
-        if let Err(error) = drain() {
-            child.kill().map_err(failed)?;
-            child.wait().map_err(failed)?;
-            return Err(failed(error));
-        }
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            drain().map_err(failed)?;
-            break status;
-        }
-        if process_cancelled() {
-            end_process_group(&mut child, operation)?;
-            return Err(Error::Git { operation, detail: PROGRAM_CANCELLED.to_owned() });
-        }
-        if let Some(deadline) = &deadline
-            && let Err(error) = deadline()
-        {
-            end_process_group(&mut child, operation)?;
-            return Err(error);
-        }
-        thread::sleep(CHILD_POLL_INTERVAL);
-    };
-    let stdout = match stdout {
-        Some(output) => output.finish(),
-        None => Vec::new(),
-    };
-    Ok(Output { status, stdout, stderr: stderr.finish() })
-}
-
-struct DrainedOutput {
-    reader: PipeReader,
-    bytes: Vec<u8>,
-    limit: usize,
-    exceeded: bool,
-    keep_tail: bool,
-}
-
-impl DrainedOutput {
-    fn new(limit: usize, keep_tail: bool) -> std::io::Result<(Self, Stdio)> {
-        let (reader, writer) = std::io::pipe()?;
-        rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::NONBLOCK)?;
-        Ok((
-            Self { reader, bytes: Vec::new(), limit, exceeded: false, keep_tail },
-            Stdio::from(writer),
-        ))
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.keep_tail && self.exceeded {
-            self.bytes.insert(self.limit / 2, b'\n');
-        }
-        self.bytes
-    }
-
-    fn drain(&mut self) -> std::io::Result<()> {
-        let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
-        for _ in 0..OUTPUT_READS_PER_POLL {
-            match self.reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let retained = if self.keep_tail {
-                        read
-                    } else {
-                        read.min(self.limit.saturating_sub(self.bytes.len()))
-                    };
-                    self.bytes.extend_from_slice(&buffer[..retained]);
-                    self.exceeded |= retained < read;
-                    if self.bytes.len() > self.limit {
-                        let half = self.limit / 2;
-                        self.bytes.drain(half..self.bytes.len() - (self.limit - half));
-                        self.exceeded = true;
-                    }
-                }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn isolate_limited_process(command: &mut Command) {
-    if PROCESS_LIMIT.get().is_some() {
-        command.process_group(0);
-    }
+pub(crate) fn silence_unattended_prompts(command: &mut Command) {
     if PROCESS_CANCEL.with_borrow(Option::is_some) {
         command.envs(NO_PROMPTS);
-    }
-}
-
-fn end_process_group(child: &mut Child, operation: &'static str) -> Result<(), Error> {
-    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
-    let group = Pid::from_child(child);
-    signal_group(group, Signal::TERM);
-    let grace = crate::scan_checkpoint::deadline_only(TERMINATION_GRACE, operation);
-    while grace().is_ok()
-        && (child.try_wait().map_err(failed)?.is_none() || test_kill_process_group(group).is_ok())
-    {
-        thread::sleep(CHILD_POLL_INTERVAL);
-    }
-    signal_group(group, Signal::KILL);
-    child.wait().map_err(failed)?;
-    Ok(())
-}
-
-fn signal_group(group: Pid, signal: Signal) {
-    match kill_process_group(group, signal) {
-        Ok(()) | Err(Errno::SRCH) => {}
-        Err(error) => tracing::warn!(%error, "a timed out process group was not signalled"),
     }
 }
 

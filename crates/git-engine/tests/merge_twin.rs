@@ -224,6 +224,40 @@ fn build_case(path: &Path, case: &str) {
             real_git(path, &["checkout", "-q", "main"]);
             commit_file(path, "other", "main file\n", "main adds other");
         }
+        "ancestor-up-to-date" => {
+            commit_file(path, "a.txt", "one\n", "base");
+            real_git(path, &["branch", "topic"]);
+            commit_file(path, "a.txt", "one\ntwo\n", "main advances past topic");
+        }
+        "mode-and-content-clean" => {
+            commit_file(path, "script.sh", "#!/bin/sh\necho base\n", "base");
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            make_executable(&path.join("script.sh"));
+            real_git(path, &["add", "script.sh"]);
+            real_git(path, &["commit", "-qm", "topic makes it executable"]);
+            real_git(path, &["checkout", "-q", "main"]);
+            commit_file(
+                path,
+                "script.sh",
+                "#!/bin/sh\necho base\necho more\n",
+                "main edits content",
+            );
+        }
+        "directory-rename-conflict" => {
+            fs::create_dir_all(path.join("olddir")).expect("make olddir");
+            fs::write(path.join("olddir/a.txt"), "a\n").expect("write olddir file");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "base"]);
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            fs::write(path.join("olddir/b.txt"), "b\n").expect("write added file");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "topic adds file in olddir"]);
+            real_git(path, &["checkout", "-q", "main"]);
+            real_git(path, &["mv", "olddir", "newdir"]);
+            real_git(path, &["commit", "-qm", "main renames olddir to newdir"]);
+        }
         "binary-conflict" => {
             fs::write(path.join("data.bin"), [0u8, 1, 2, 3, 255]).expect("write base binary");
             real_git(path, &["add", "."]);
@@ -262,6 +296,9 @@ const CASES: &[&str] = &[
     "mode-only",
     "symlink",
     "binary-conflict",
+    "ancestor-up-to-date",
+    "mode-and-content-clean",
+    "directory-rename-conflict",
 ];
 
 #[test]
@@ -303,8 +340,17 @@ fn merge_table_matches_stock_git() {
     if control_conflicted {
         assert_eq!(outcome.head_oid, before, "{case}: a conflicted merge must not move HEAD");
     } else {
-        assert_ne!(before, outcome.head_oid, "{case}: merge produced no new commit");
         let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+        if git_head == before {
+            // A merge of an ancestor is a no-op: "Already up to date." moves
+            // no ref on either side. See NGG-4248 (review B H1).
+            assert_eq!(
+                outcome.head_oid, before,
+                "{case}: real git made no new commit but gitvane moved HEAD"
+            );
+        } else {
+            assert_ne!(before, outcome.head_oid, "{case}: merge produced no new commit");
+        }
         assert_eq!(outcome.head_oid, git_head, "{case}: head diverged");
         assert_commits_match(
             &twin,

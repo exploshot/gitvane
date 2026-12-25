@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 
 use git2::{ErrorCode, ObjectType, Oid, Repository};
-use shared_errors::{BisectRejection, Error};
+use shared_errors::{BisectRejection, BranchIntegrationRejection, Error};
 use shared_types::bisect::{BisectRequest, BisectTerms, BisectVerdict};
 
 use super::choose;
@@ -288,10 +288,21 @@ fn switch_head(
         to,
         crate::tree_switch::IgnoredFiles::Overwrite,
     )
-    .map_err(|error| invalid(&error.to_string()))?;
+    .map_err(|error| match error {
+        Error::BranchIntegration {
+            reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+        } => Error::Bisect {
+            reason: BisectRejection::LocalChanges { total: paths.len() + omitted, paths },
+        },
+        other => invalid(&other.to_string()),
+    })?;
     let signature = crate::operation_state::reflog_identity(repo, environment)?;
     let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
     transaction.lock_ref("HEAD")?;
+    let locked = repo.refname_to_id("HEAD").map_err(|error| git_err(OPERATION, error))?;
+    if locked != previous {
+        return Err(Error::Bisect { reason: BisectRejection::CommitMoved });
+    }
     let message = format!("checkout: moving from {previous_name} to {expression}");
     match branch {
         Some(name) => transaction.set_symbolic_target("HEAD", name, Some(&signature), &message)?,

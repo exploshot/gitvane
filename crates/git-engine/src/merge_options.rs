@@ -121,10 +121,7 @@ pub(crate) fn parse_strategy_options(raw: &[u8]) -> Result<MergeOptions, Error> 
     let text = std::str::from_utf8(raw)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     let mut options = MergeOptions::default();
-    for raw_token in tokenize(text)? {
-        // Accept both the bare word git's own rebase-merge sequencer writes
-        // ("ours") and a CLI-style "--ours" spelling; see NGG-4248.
-        let token = raw_token.strip_prefix("--").unwrap_or(&raw_token).to_owned();
+    for token in tokenize(text)? {
         match token.as_str() {
             "" => continue,
             "ours" => options.file_favor = FileFavor::Ours,

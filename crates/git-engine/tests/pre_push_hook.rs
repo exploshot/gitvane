@@ -216,3 +216,33 @@ fn lease_mismatch_still_refuses_with_no_verify() {
     assert!(matches!(error, Error::PushOverwriteRefused { .. }));
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
 }
+
+// see NGG-4248
+#[test]
+fn configured_pre_push_hooks_all_read_the_refs_and_can_refuse() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    install_pre_push_hook(&fixture.local, RECORDING_HOOK);
+    let mut config = fixture.local.config().unwrap();
+    config.set_str("hook.first.event", "pre-push").unwrap();
+    config.set_str("hook.first.command", "cat > first-input; exit 1; :").unwrap();
+    refused(&fixture, TOPIC);
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+    let root = fixture.local.workdir().unwrap();
+    let expected = format!(
+        "{TOPIC_REF} {} {TOPIC_REF} {before}\n",
+        fixture.local.refname_to_id(TOPIC_REF).unwrap()
+    );
+    for file in ["first-input", HOOK_INPUT] {
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), expected, "{file}");
+    }
+    config.set_bool("hook.first.enabled", false).unwrap();
+    push_branch(
+        repo_path(&fixture),
+        &request(TOPIC),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_ne!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+}

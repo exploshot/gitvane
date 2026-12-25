@@ -235,7 +235,7 @@ fn escaped(value: &str) -> String {
         .replace('\u{8}', "\\b")
 }
 
-fn append(contents: &mut String, key: &str, value: Option<&str>) -> Result<(), Error> {
+pub(crate) fn append(contents: &mut String, key: &str, value: Option<&str>) -> Result<(), Error> {
     if key.contains('\n') {
         return Err(invalid());
     }

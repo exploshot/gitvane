@@ -1,14 +1,23 @@
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+
 use git2::Repository;
 use shared_errors::{Error, ProgramRole};
+use tempfile::NamedTempFile;
 
 use crate::GitEnvironmentPolicy;
+use crate::git_environment::optional_config;
 use crate::operation_state::quote_shell;
-use crate::programs::{Invocation, Program, ProgramLimits, run};
+use crate::programs::{Invocation, Program, ProgramLimits, SHELL_FLAG, SHELL_PROGRAM, run};
+use crate::repository::git_err;
 
 const OPERATION: &str = "run_merge_driver";
 const TEMP_FILE_PREFIX: &str = ".merge_file_";
 const DRIVER_OUTPUT_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_EXIT_CEILING: i32 = 128;
+const UNNAMED_DRIVER_FILE: &str = "a merge driver file has no name";
 const DRIVER_KILLED_DETAIL: &str = "the merge driver was terminated by a signal";
 
 pub(crate) struct DriverRequest<'a> {
@@ -29,62 +38,89 @@ pub(crate) enum DriverOutcome {
 }
 
 struct DriverFiles {
-    ancestor: std::path::PathBuf,
-    ours: std::path::PathBuf,
-    theirs: std::path::PathBuf,
+    ancestor: NamedTempFile,
+    ours: NamedTempFile,
+    theirs: NamedTempFile,
 }
 
-impl Drop for DriverFiles {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.ancestor);
-        let _ = std::fs::remove_file(&self.ours);
-        let _ = std::fs::remove_file(&self.theirs);
+impl DriverFiles {
+    fn write(directory: &Path, request: &DriverRequest<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            ancestor: temporary_file(directory, request.ancestor)?,
+            ours: temporary_file(directory, request.ours)?,
+            theirs: temporary_file(directory, request.theirs)?,
+        })
+    }
+
+    fn remove(self) {
+        for file in [self.ancestor, self.ours, self.theirs] {
+            let path = file.path().to_path_buf();
+            if let Err(error) = file.close()
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, path = %path.display(), "a merge driver file was left");
+            }
+        }
     }
 }
 
-fn write_temp_file(
-    directory: &std::path::Path,
-    label: &str,
-    content: &[u8],
-) -> Result<std::path::PathBuf, Error> {
-    let path = directory.join(format!("{TEMP_FILE_PREFIX}{}-{}", std::process::id(), label));
-    std::fs::write(&path, content)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    Ok(path)
+fn io_failure(error: std::io::Error) -> Error {
+    Error::Git { operation: OPERATION, detail: error.to_string() }
 }
 
-fn shell_quoted(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(&quote_shell(bytes)).into_owned()
+fn temporary_file(directory: &Path, content: &[u8]) -> Result<NamedTempFile, Error> {
+    let mut file = tempfile::Builder::new()
+        .prefix(TEMP_FILE_PREFIX)
+        .tempfile_in(directory)
+        .map_err(io_failure)?;
+    file.write_all(content).map_err(io_failure)?;
+    Ok(file)
 }
 
-fn substitute(command: &str, files: &DriverFiles, request: &DriverRequest<'_>) -> String {
-    let mut result = String::with_capacity(command.len());
-    let mut characters = command.chars();
-    while let Some(character) = characters.next() {
-        if character != '%' {
-            result.push(character);
+fn file_name(file: &NamedTempFile) -> Result<&[u8], Error> {
+    file.path()
+        .file_name()
+        .map(OsStr::as_bytes)
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: UNNAMED_DRIVER_FILE.to_owned() })
+}
+
+fn substitute(
+    command: &str,
+    files: &DriverFiles,
+    request: &DriverRequest<'_>,
+) -> Result<OsString, Error> {
+    let mut script = Vec::with_capacity(command.len());
+    let mut bytes = command.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            script.push(byte);
             continue;
         }
-        match characters.next() {
-            Some('O') => {
-                result.push_str(&shell_quoted(files.ancestor.to_string_lossy().as_bytes()))
-            }
-            Some('A') => result.push_str(&shell_quoted(files.ours.to_string_lossy().as_bytes())),
-            Some('B') => result.push_str(&shell_quoted(files.theirs.to_string_lossy().as_bytes())),
-            Some('L') => result.push_str(&request.marker_size.to_string()),
-            Some('P') => result.push_str(&shell_quoted(request.path)),
-            Some('S') => result.push_str(&shell_quoted(request.labels[0].as_bytes())),
-            Some('X') => result.push_str(&shell_quoted(request.labels[1].as_bytes())),
-            Some('Y') => result.push_str(&shell_quoted(request.labels[2].as_bytes())),
-            Some('%') => result.push('%'),
-            Some(other) => {
-                result.push('%');
-                result.push(other);
-            }
-            None => result.push('%'),
+        match bytes.next() {
+            Some(b'O') => script.extend_from_slice(file_name(&files.ancestor)?),
+            Some(b'A') => script.extend_from_slice(file_name(&files.ours)?),
+            Some(b'B') => script.extend_from_slice(file_name(&files.theirs)?),
+            Some(b'L') => script.extend_from_slice(request.marker_size.to_string().as_bytes()),
+            Some(b'P') => script.extend(quote_shell(request.path)),
+            Some(b'S') => script.extend(quote_shell(request.labels[0].as_bytes())),
+            Some(b'X') => script.extend(quote_shell(request.labels[1].as_bytes())),
+            Some(b'Y') => script.extend(quote_shell(request.labels[2].as_bytes())),
+            Some(b'%') => script.push(b'%'),
+            Some(other) => script.extend_from_slice(&[b'%', other]),
+            None => script.push(b'%'),
         }
     }
-    result
+    Ok(OsString::from_vec(script))
+}
+
+fn recursive_driver(repo: &Repository, name: &str) -> Result<Option<(String, String)>, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let value = |key: String| optional_config(config.get_string(&key), OPERATION);
+    let Some(replacement) = value(format!("merge.{name}.recursive"))? else {
+        return Ok(None);
+    };
+    let command = value(format!("merge.{replacement}.driver"))?;
+    Ok(command.map(|command| (replacement, command)))
 }
 
 pub(crate) fn run_driver(
@@ -97,52 +133,43 @@ pub(crate) fn run_driver(
         Some(directory) => directory,
         None => repo.path(),
     };
-    let files = DriverFiles {
-        ancestor: write_temp_file(directory, "O", request.ancestor)?,
-        ours: write_temp_file(directory, "A", request.ours)?,
-        theirs: write_temp_file(directory, "B", request.theirs)?,
+    let replacement = if request.recursive { recursive_driver(repo, request.name)? } else { None };
+    let (name, command) = match &replacement {
+        Some((name, command)) => (name.as_str(), command.as_str()),
+        None => (request.name, request.command),
     };
-    let script = substitute(request.command, &files, &request);
-    let outcome = run(
-        repo,
-        policy,
-        Program {
-            role: ProgramRole::MergeDriver,
-            configured_by: format!("merge.{}.driver", request.name),
-            invocation: Invocation::Shell { script: &script, arguments: Vec::new() },
-            directory,
-            environment: Vec::new(),
-            input: None,
-            limits: ProgramLimits {
-                stdout: DRIVER_OUTPUT_LIMIT_BYTES,
-                stderr: DRIVER_OUTPUT_LIMIT_BYTES,
-                time: None,
-            },
+    let files = DriverFiles::write(directory, &request)?;
+    let script = substitute(command, &files, &request)?;
+    let program = Program {
+        role: ProgramRole::MergeDriver,
+        configured_by: format!("merge.{name}.driver"),
+        invocation: Invocation::Direct {
+            program: OsStr::new(SHELL_PROGRAM),
+            arguments: vec![SHELL_FLAG.into(), script],
         },
-        checkpoint,
-    );
-    let result = match outcome {
-        Ok(output) => match output.status.code() {
-            Some(0) => std::fs::read(&files.ours)
-                .map(DriverOutcome::Clean)
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() }),
-            Some(code) if code > 0 && code <= CONFLICT_EXIT_CEILING => std::fs::read(&files.ours)
-                .map(DriverOutcome::Conflict)
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() }),
-            Some(code) => Err(Error::MergeDriverFailed {
-                driver: request.name.to_owned(),
-                path: String::from_utf8_lossy(request.path).into_owned(),
-                detail: format!("exit code {code}"),
-            }),
-            None => Err(Error::MergeDriverFailed {
-                driver: request.name.to_owned(),
-                path: String::from_utf8_lossy(request.path).into_owned(),
-                detail: DRIVER_KILLED_DETAIL.to_owned(),
-            }),
+        directory,
+        environment: Vec::new(),
+        input: None,
+        limits: ProgramLimits {
+            stdout: DRIVER_OUTPUT_LIMIT_BYTES,
+            stderr: DRIVER_OUTPUT_LIMIT_BYTES,
+            time: None,
         },
-        Err(error) => Err(error),
     };
-    drop(files);
-    let _ = request.recursive;
+    let failed = |detail: String| Error::MergeDriverFailed {
+        driver: name.to_owned(),
+        path: String::from_utf8_lossy(request.path).into_owned(),
+        detail,
+    };
+    let result = run(repo, policy, program, checkpoint).and_then(|output| {
+        let merged = || std::fs::read(files.ours.path()).map_err(io_failure);
+        match output.status.code() {
+            Some(0) => merged().map(DriverOutcome::Clean),
+            Some(1..=CONFLICT_EXIT_CEILING) => merged().map(DriverOutcome::Conflict),
+            Some(code) => Err(failed(format!("exit code {code}"))),
+            None => Err(failed(DRIVER_KILLED_DETAIL.to_owned())),
+        }
+    });
+    files.remove();
     result
 }

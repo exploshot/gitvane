@@ -247,3 +247,126 @@ fn global_signing_configuration_child() {
     assert!(settings.global.ssh_program.is_none());
     assert_eq!(settings.effective.expect("effective").key.value.as_deref(), Some("local-key"));
 }
+
+const PLANTED: &str = "the user's own text\n";
+
+fn plant(directory: &Path, names: &[String]) -> Vec<std::path::PathBuf> {
+    let target = directory.join("link-target");
+    std::fs::write(&target, PLANTED).expect("link target");
+    let mut planted = vec![target.clone()];
+    for (position, name) in names.iter().enumerate() {
+        let path = directory.join(name);
+        if position % 2 == 0 {
+            std::fs::write(&path, PLANTED).expect("planted file");
+        } else {
+            std::os::unix::fs::symlink(&target, &path).expect("planted link");
+        }
+        planted.push(path);
+    }
+    planted
+}
+
+fn assert_planted_files_survive(planted: &[std::path::PathBuf]) {
+    assert!(planted.len() > 1, "files must be planted");
+    let lost: Vec<_> = planted
+        .iter()
+        .filter(|path| !std::fs::read_to_string(path).is_ok_and(|text| text == PLANTED))
+        .collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+fn commit_everything(repo: &Repository, message: &str, parents: &[&git2::Commit<'_>]) -> git2::Oid {
+    let signature = git2::Signature::now("Signer", "signer@example.test").expect("identity");
+    let mut index = repo.index().expect("index");
+    index.add_all([FILE, ".gitattributes"], git2::IndexAddOption::DEFAULT, None).expect("stage");
+    index.write().expect("index write");
+    let tree = repo.find_tree(index.write_tree().expect("tree oid")).expect("tree");
+    repo.commit(None, &signature, &signature, message, &tree, parents).expect("commit")
+}
+
+// see NGG-4248
+#[test]
+fn an_ssh_signature_leaves_the_files_of_the_worktree_alone() {
+    const SIGNER: &str = "#!/bin/sh\nfor argument do payload=$argument; done\nprintf '%s\\n' \"$payload\" > signed-path\nprintf 'ssh fixture\\n' > \"$payload.sig\"\n";
+    let (directory, repo) = fixture();
+    let process = std::process::id();
+    let planted = plant(
+        directory.path(),
+        &[
+            format!(".gitvane-signer-payload-{process}"),
+            format!(".gitvane-signer-payload-{process}.sig"),
+            format!(".gitvane-signer-key-{process}"),
+        ],
+    );
+    let signer = directory.path().join("fake-ssh-keygen");
+    crate::common::script_fixture::write_executable(&signer, SIGNER);
+    test_support::configure_identity(&repo, "Signer", "signer@example.test");
+    let mut config = repo.config().expect("config");
+    config.set_str("gpg.format", "ssh").expect("format");
+    config.set_str("gpg.ssh.program", signer.to_str().expect("program path")).expect("program");
+    config.set_str("user.signingkey", "key::ssh-ed25519 fixture").expect("key");
+    let head = repo.head().expect("head").target().expect("oid");
+    let tag = create_tag(
+        directory.path().to_str().expect("path"),
+        &TagCreateRequest {
+            tag_name: "ssh-tag".to_owned(),
+            target_oid: head.to_string(),
+            annotation: Some(TagAnnotation { message: "release".to_owned() }),
+            sign: true,
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("signed tag");
+    let odb = repo.odb().expect("odb");
+    let raw = odb.read(git2::Oid::from_str(&tag.tag_oid).expect("tag oid")).expect("tag object");
+    assert!(String::from_utf8_lossy(raw.data()).ends_with("ssh fixture\n"));
+    assert_planted_files_survive(&planted);
+    let payload = std::fs::read_to_string(directory.path().join("signed-path")).expect("payload");
+    let payload = Path::new(payload.trim_end());
+    assert!(!payload.starts_with(directory.path()), "{}", payload.display());
+    assert!(!payload.exists(), "the private directory must be gone");
+}
+
+// see NGG-4248
+#[test]
+fn a_merge_driver_leaves_the_files_of_the_worktree_alone() {
+    let (directory, repo) = fixture();
+    let process = std::process::id();
+    let planted = plant(
+        directory.path(),
+        &["O", "A", "B"].map(|side| format!(".merge_file_{process}-{side}")),
+    );
+    test_support::configure_identity(&repo, "Signer", "signer@example.test");
+    let mut config = repo.config().expect("config");
+    config.set_str("merge.fixture.driver", "cat %O %B >> %A").expect("driver");
+    let base = repo.head().expect("head").peel_to_commit().expect("base");
+    std::fs::write(directory.path().join(".gitattributes"), "* merge=fixture\n")
+        .expect("attributes");
+    let ours = commit_everything(&repo, "attributes", &[&base]);
+    let ours = repo.find_commit(ours).expect("attributes commit");
+    std::fs::write(directory.path().join(FILE), "theirs\n").expect("their file");
+    let theirs = commit_everything(&repo, "theirs", &[&ours]);
+    repo.reference("refs/heads/topic", theirs, true, "topic").expect("topic");
+    std::fs::write(directory.path().join(FILE), "ours\n").expect("our file");
+    let tip = commit_everything(&repo, "ours", &[&ours]);
+    let branch = repo.head().expect("head").name().expect("branch").to_owned();
+    repo.reference(&branch, tip, true, "ours").expect("branch");
+    git_engine::start_merge(
+        directory.path().to_str().expect("path"),
+        "topic",
+        false,
+        None,
+        GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .expect("driver merge");
+    let merged = std::fs::read_to_string(directory.path().join(FILE)).expect("merged file");
+    assert_eq!(merged, "ours\nfirst\ntheirs\n");
+    assert_planted_files_survive(&planted);
+    let left: Vec<_> = std::fs::read_dir(directory.path())
+        .expect("worktree")
+        .map(|entry| entry.expect("entry").file_name().into_string().expect("name"))
+        .filter(|name| name.starts_with(".merge_file_"))
+        .collect();
+    assert_eq!(left.len(), planted.len() - 1, "{left:?}");
+}

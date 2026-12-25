@@ -208,12 +208,11 @@ pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutati
     let repo = open_repository(repo_path)?;
     let fault = |error| git_err(REMOTE_MUTATION_OPERATION, error);
     let config = repo.config().map_err(fault)?;
-    let prefix = format!("{REMOTE_CONFIG_PREFIX}{name}.");
     let mut entries = config.entries(None).map_err(fault)?;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(fault)?;
         if matches!(entry.level(), git2::ConfigLevel::Local | git2::ConfigLevel::Worktree)
-            && entry.name().map_err(fault)?.starts_with(&prefix)
+            && is_remote_key(entry.name().map_err(fault)?, name)
         {
             return Ok(RemoteMutationOutcome {
                 stdout: String::new(),
@@ -266,16 +265,14 @@ fn mutate_remote(
     };
     let config = repo.config().map_err(remote_mutation_fault)?;
     let entries = remote_config_entries(&config)?;
-    let old_prefix = format!("remote.{old}.");
-    if !entries.iter().any(|(key, _)| key.starts_with(&old_prefix)) {
+    if !entries.iter().any(|(key, _)| is_remote_key(key, old)) {
         return Ok(remote_mutation_outcome(
             REMOTE_MISSING_EXIT,
             format!("error: No such remote: '{old}'\n"),
         ));
     }
     if let Some(new) = new {
-        let prefix = format!("remote.{new}.");
-        if entries.iter().any(|(key, _)| key.starts_with(&prefix)) {
+        if entries.iter().any(|(key, _)| is_remote_key(key, new)) {
             return Ok(remote_mutation_outcome(
                 REMOTE_EXISTS_EXIT,
                 copy::duplicate(&scrub_userinfo(new)),
@@ -431,6 +428,12 @@ fn remote_mutation_fault(error: git2::Error) -> Error {
 
 fn remote_mutation_error(detail: &str) -> Error {
     Error::Git { operation: REMOTE_MUTATION_OPERATION, detail: detail.to_owned() }
+}
+
+fn is_remote_key(key: &str, remote: &str) -> bool {
+    key.strip_prefix(REMOTE_CONFIG_PREFIX)
+        .and_then(|key| key.rsplit_once('.'))
+        .is_some_and(|(name, _)| name == remote)
 }
 
 fn remote_config_entries(config: &git2::Config) -> Result<Vec<(String, Option<String>)>, Error> {
@@ -1660,19 +1663,19 @@ fn unattended_fetch_refusal(
     if RemoteIdentity::parse(url).is_err() {
         return Ok(Some(AutomaticFetchRefusal::UnsupportedAddress));
     }
-    let remote_prefix = format!("{REMOTE_CONFIG_PREFIX}{remote_name}.");
     let mut entries = config.entries(None).map_err(|error| git_err(OP_FETCH, error))?;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|error| git_err(OP_FETCH, error))?;
         if !matches!(entry.level(), git2::ConfigLevel::Local | git2::ConfigLevel::Worktree) {
             continue;
         }
-        let name = entry.name().map_err(|error| git_err(OP_FETCH, error))?.to_ascii_lowercase();
+        let key = entry.name().map_err(|error| git_err(OP_FETCH, error))?;
+        let name = key.to_ascii_lowercase();
         let risky = UNTRUSTED_CORE_KEYS.contains(&name.as_str())
             || (name.starts_with(CREDENTIAL_HELPER_PREFIX)
                 && name.ends_with(CREDENTIAL_HELPER_SUFFIX))
             || name.starts_with(PROTOCOL_EXT_PREFIX)
-            || (name.starts_with(&remote_prefix)
+            || (is_remote_key(key, remote_name)
                 && (name.ends_with(REMOTE_UPLOADPACK_SUFFIX)
                     || name.ends_with(REMOTE_PROXY_SUFFIX)));
         if risky {

@@ -264,6 +264,39 @@ fn normalise(bytes: Vec<u8>, root: &Path) -> Vec<u8> {
     result
 }
 
+fn drop_informative_content(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
+    if path == Path::new("rebase-merge/git-rebase-todo") {
+        return truncate_before_comment(&bytes);
+    }
+    if path == Path::new("rebase-merge/patch") {
+        return normalise_patch_abbreviations(&bytes);
+    }
+    bytes
+}
+
+fn truncate_before_comment(bytes: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(b"#") {
+            break;
+        }
+        result.extend_from_slice(line);
+    }
+    result
+}
+
+fn normalise_patch_abbreviations(bytes: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(b"index ") {
+            result.extend_from_slice(b"index <normalised>\n");
+        } else {
+            result.extend_from_slice(line);
+        }
+    }
+    result
+}
+
 fn snapshot(
     root: &Path,
     repository_root: &Path,
@@ -285,6 +318,9 @@ fn snapshot(
                         "worktrees",
                         "packed-refs",
                         "gitvane-checkout.lock",
+                        "AUTO_MERGE",
+                        "COMMIT_EDITMSG",
+                        "rebase-merge/git-rebase-todo.backup",
                     ]
                     .iter()
                     .any(|name| path == Path::new(name)))
@@ -306,6 +342,7 @@ fn snapshot(
             } else {
                 std::fs::read(entry.path()).expect("snapshot file")
             };
+            let bytes = if admin { drop_informative_content(&path, bytes) } else { bytes };
             found.insert(
                 path,
                 (describe_mode(&metadata), shown(&normalise(bytes, repository_root))),

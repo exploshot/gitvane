@@ -390,3 +390,40 @@ fn abort_after_each_of_three_conflicts_restores_the_original_tip() {
     assert_eq!(real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]), original);
     assert_complete_snapshot(&twin);
 }
+
+#[test]
+fn continue_refuses_when_an_unrelated_file_is_left_unstaged() {
+    let twin = TwinRepos::init("rebase-unstaged-edit");
+    let path = &twin.gitvane_path;
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    commit_file(path, "other", "base\n", "other-base");
+    real_git(path, &["branch", "upstream"]);
+    commit_file(path, "file", "topic\n", "topic");
+    real_git(path, &["checkout", "-q", "upstream"]);
+    commit_file(path, "file", "upstream\n", "upstream");
+    real_git(path, &["checkout", "-q", "main"]);
+    let path_str = path.to_str().unwrap();
+    let upstream = real_git(path, &["rev-parse", "upstream"]);
+    let original = real_git(path, &["rev-parse", "HEAD"]);
+    assert!(
+        run_native_rebase(
+            path_str,
+            &upstream,
+            &original,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled
+        )
+        .is_err()
+    );
+    fs::write(path.join("file"), "resolved\n").unwrap();
+    real_git(path, &["add", "file"]);
+    fs::write(path.join("other"), "unstaged edit\n").unwrap();
+    let result = continue_native_rebase(
+        path_str,
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(path.join("other")).unwrap(), "unstaged edit\n");
+}

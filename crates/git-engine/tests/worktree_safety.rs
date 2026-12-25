@@ -206,6 +206,95 @@ fn attributes_outside_the_sparse_patterns_apply_to_the_files_that_are_written() 
     }
 }
 
+#[test]
+fn a_changed_file_outside_the_sparse_patterns_refuses_the_switch() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "Safety fixture"]);
+    git(root, &["config", "user.email", "safety@example.test"]);
+    write(root, "outside.txt", "base\n");
+    write(root, "tracked.txt", "base\n");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    git(root, &["checkout", "-q", "-b", "topic"]);
+    write(root, "outside.txt", "topic outside\n");
+    write(root, "tracked.txt", "topic tracked\n");
+    git(root, &["commit", "-q", "-a", "-m", "topic"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.sparseCheckout", "true"]);
+    write(root, ".git/info/sparse-checkout", "/*\n!/outside.txt\n");
+    git(root, &["sparse-checkout", "reapply"]);
+    write(root, "outside.txt", "the user's own unsaved edit\n");
+    let repo = git2::Repository::open(root).unwrap();
+    let entry = repo.index().unwrap().get_path(Path::new("outside.txt"), 0).unwrap();
+    assert_ne!(entry.flags_extended & 0x4000, 0, "the fixture entry must carry skip-worktree");
+    let before_head = repo.head().unwrap().target();
+    let before_index = fs::read(root.join(".git/index")).unwrap();
+    assert!(checkout(root, "topic").is_err());
+    assert_eq!(
+        git2::Repository::open(root).unwrap().head().unwrap().target(),
+        before_head,
+        "a refused switch must not move HEAD"
+    );
+    assert_eq!(
+        fs::read(root.join(".git/index")).unwrap(),
+        before_index,
+        "a refused switch must not change the index"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("outside.txt")).unwrap(),
+        "the user's own unsaved edit\n",
+        "a refused switch must not touch the dirty file outside the sparse patterns"
+    );
+    assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
+}
+
+#[test]
+fn an_absent_file_outside_the_sparse_patterns_switches_cleanly() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "Safety fixture"]);
+    git(root, &["config", "user.email", "safety@example.test"]);
+    write(root, "outside.txt", "base\n");
+    write(root, "tracked.txt", "base\n");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    git(root, &["checkout", "-q", "-b", "topic"]);
+    write(root, "outside.txt", "topic outside\n");
+    write(root, "tracked.txt", "topic tracked\n");
+    git(root, &["commit", "-q", "-a", "-m", "topic"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.sparseCheckout", "true"]);
+    write(root, ".git/info/sparse-checkout", "/*\n!/outside.txt\n");
+    fs::remove_file(root.join("outside.txt")).unwrap();
+    checkout(root, "topic").unwrap();
+    assert!(!root.join("outside.txt").exists());
+    assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "topic tracked\n");
+    let repo = git2::Repository::open(root).unwrap();
+    let index = repo.index().unwrap();
+    let entry = index.get_path(Path::new("outside.txt"), 0).unwrap();
+    let topic_oid = repo
+        .find_branch("topic", git2::BranchType::Local)
+        .unwrap()
+        .get()
+        .peel_to_tree()
+        .unwrap()
+        .get_path(Path::new("outside.txt"))
+        .unwrap()
+        .id();
+    assert_eq!(entry.id, topic_oid, "the index entry must hold the target's blob");
+    assert_ne!(
+        entry.flags_extended & 0x4000,
+        0,
+        "the entry must carry skip-worktree for an excluded, never-dirty path"
+    );
+    let status = get_repository_status(root.to_str().unwrap()).unwrap();
+    let outside = status.entries.iter().find(|entry| entry.path == "outside.txt");
+    assert!(outside.is_none(), "an excluded, clean path must not show as changed");
+}
+
 fn index_with(entries: &[u8], count: u8, extension: &[u8]) -> Vec<u8> {
     [b"DIRC\0\0\0\x02\0\0\0".as_slice(), &[count], entries, extension, &INDEX_CHECKSUM].concat()
 }

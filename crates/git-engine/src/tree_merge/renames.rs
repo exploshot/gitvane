@@ -11,7 +11,9 @@ use super::{
 use crate::merge_options::RenameMode;
 use crate::repository::git_err;
 
-const DEFAULT_RENAME_LIMIT: usize = 1000;
+// git defaults merge.renameLimit to 7000 (not diff.renameLimit's 1000)
+// when neither it nor diff.renameLimit is configured; see git-config(1).
+const DEFAULT_RENAME_LIMIT: usize = 7000;
 const SIMILARITY_THRESHOLD: f32 = 0.5;
 
 #[derive(Clone, Copy)]
@@ -165,6 +167,17 @@ fn detect_side(
         return Ok(renamed);
     }
     let remaining_added: Vec<Vec<u8>> = remaining_added.into_iter().collect();
+    // Load each candidate's blob once instead of once per deleted path;
+    // see NGG-4248 (review B M8).
+    let mut new_candidates: Vec<(&Vec<u8>, Vec<u8>)> = Vec::new();
+    for new in &remaining_added {
+        let Some((new_oid, _)) = target.get(new) else { continue };
+        let new_bytes = blob_bytes(repo, *new_oid)?;
+        if is_binary(&new_bytes) {
+            continue;
+        }
+        new_candidates.push((new, new_bytes));
+    }
     let mut scored: Vec<(f32, Vec<u8>, Vec<u8>)> = Vec::new();
     for old in &deleted {
         let Some((old_oid, _)) = base.get(old) else { continue };
@@ -172,15 +185,10 @@ fn detect_side(
         if is_binary(&old_bytes) {
             continue;
         }
-        for new in &remaining_added {
-            let Some((new_oid, _)) = target.get(new) else { continue };
-            let new_bytes = blob_bytes(repo, *new_oid)?;
-            if is_binary(&new_bytes) {
-                continue;
-            }
-            let score = similarity_score(&old_bytes, &new_bytes);
+        for (new, new_bytes) in &new_candidates {
+            let score = similarity_score(&old_bytes, new_bytes);
             if score >= threshold {
-                scored.push((score, old.clone(), new.clone()));
+                scored.push((score, old.clone(), (*new).clone()));
             }
         }
     }
@@ -300,8 +308,8 @@ fn process_one_rename(
                 path: old.to_vec(),
                 entries: [stage_entry(Some(base_entry)), None, None],
             });
-            // the two new names stay in the result tree for checkout, but
-            // each is a single-sided conflict stage, not a clean entry.
+            // The two new names stay in the result tree for checkout, each
+            // a single-sided conflict stage, not a clean entry; NGG-4248.
             let (mover_entries, other_entries) = match side {
                 Side::Ours => (
                     [None, stage_entry(Some(moved_entry)), None],
@@ -428,7 +436,13 @@ fn merge_renamed(
         whitespace: ctx.options.whitespace,
     })?;
     let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
-    acc.result.insert(result_path.to_vec(), (blob_oid, ours_mode));
+    // A mode change on the side that kept the content unchanged by the
+    // rename must not be silently dropped; see NGG-4248 (review B M9).
+    let merged_mode = match base_entry {
+        Some((_, base_mode)) if ours_mode == base_mode && theirs_mode != base_mode => theirs_mode,
+        _ => ours_mode,
+    };
+    acc.result.insert(result_path.to_vec(), (blob_oid, merged_mode));
     if !ctx.recording() {
         return Ok(());
     }
@@ -487,6 +501,10 @@ fn apply_directory_rename_side(
         Side::Ours => ctx.our_label,
         Side::Theirs => ctx.their_label,
     };
+    let other_label = match side {
+        Side::Ours => ctx.their_label,
+        Side::Theirs => ctx.our_label,
+    };
     for path in other_flat.keys() {
         if inputs.base.contains_key(path) || renamed.handled.contains(path) {
             continue;
@@ -517,13 +535,20 @@ fn apply_directory_rename_side(
                 }
             }
             DirectoryRenamePolicy::Conflict => {
+                renamed.handled.insert(path.clone());
                 if ctx.recording() {
                     acc.messages.push(format!(
-                        "CONFLICT (directory rename suggested): {} added inside a directory renamed in {mover_label}; consider moving it to {}.",
+                        "CONFLICT (file location): {} added in {other_label} inside a directory that was renamed in {mover_label}, suggesting it should perhaps be moved to {}.",
                         path_text(path),
                         path_text(&new_path),
                     ));
+                    let entries = match side {
+                        Side::Ours => [None, None, stage_entry(Some(entry))],
+                        Side::Theirs => [None, stage_entry(Some(entry)), None],
+                    };
+                    acc.conflicts.push(ConflictStages { path: new_path.clone(), entries });
                 }
+                acc.result.insert(new_path.clone(), entry);
             }
             DirectoryRenamePolicy::Disabled => {}
         }

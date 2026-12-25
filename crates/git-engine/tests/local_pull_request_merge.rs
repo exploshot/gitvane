@@ -327,6 +327,50 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
     assert_unchanged(&fixture, target, &revision);
 }
 
+// see NGG-4248
+#[cfg(unix)]
+#[test]
+fn merge_hooks_see_the_merged_files_and_the_configuration_stays() {
+    const HOOK: &str = "#!/bin/sh\ngit add -u && cat fixture.txt >> \"$(dirname \"$0\")/seen\"\n";
+    for (strategy, name) in [
+        (LocalMergeStrategy::Merge, "pre-merge-commit"),
+        (LocalMergeStrategy::Squash, "pre-commit"),
+    ] {
+        let fixture = Fixture::linear();
+        let target = fixture.linked_target_worktree();
+        let hooks = target.join("hooks");
+        fs::create_dir(&hooks).expect("hooks directory");
+        fs::write(fixture.repository.path().join("info/exclude"), "hooks\n").expect("exclude");
+        common::script_fixture::write_executable(&hooks.join(name), HOOK);
+        fixture
+            .repository
+            .config()
+            .expect("config")
+            .set_str("core.hooksPath", "hooks")
+            .expect("hooks configuration");
+        let config = fixture.repository.path().join("config");
+        let before = fs::read(&config).expect("configuration");
+        let request = fixture.request(strategy);
+        let oid = merged_oid(
+            merge_local_pull_request_with_rendezvous(
+                fixture.path(),
+                &request,
+                &green_gate(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(0),
+                git_engine::StructuralPolicy::Disabled,
+            )
+            .expect("merge"),
+        );
+        assert_eq!(fs::read(&config).expect("configuration"), before, "{name}");
+        let seen = fs::read_to_string(hooks.join("seen")).expect("the hook ran");
+        let head = fixture.repository.find_commit(fixture.head).expect("head");
+        let merged = fixture.repository.find_commit(oid).expect("merge commit");
+        assert_eq!(seen, SECOND_CONTENT, "{name}");
+        assert_eq!(merged.tree_id(), head.tree_id(), "{name}");
+    }
+}
+
 fn green_gate() -> LocalMergeGate {
     LocalMergeGate { checks: LocalCheckVerdict::Green }
 }

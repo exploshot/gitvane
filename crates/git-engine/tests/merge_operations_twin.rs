@@ -229,7 +229,10 @@ fn merge_conflict_both_ways_match_stock_git() {
             fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
             real_git(path, &["add", "file"]);
         }
-        real_git(&twin.git_path, &["commit", "--no-edit"]);
+        // continue_merge models `git merge --continue`, which strips the
+        // "# Conflicts:" comment; `commit --no-edit` keeps it. The reference
+        // side must run the same command gitvane replaces. See NGG-4248.
+        real_git(&twin.git_path, &["merge", "--continue"]);
         if start_gitvane {
             continue_merge(
                 twin.gitvane_path.to_str().expect("utf8 path"),
@@ -239,7 +242,7 @@ fn merge_conflict_both_ways_match_stock_git() {
             )
             .expect("continue merge");
         } else {
-            real_git(&twin.gitvane_path, &["commit", "--no-edit"]);
+            real_git(&twin.gitvane_path, &["merge", "--continue"]);
         }
         let gitvane_head = real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]);
         let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
@@ -404,25 +407,82 @@ fn cherry_pick_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["cherry-pick", "--continue"]);
-        if start_gitvane {
-            continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("continue pick");
-        } else {
-            real_git(&twin.gitvane_path, &["cherry-pick", "--continue"]);
-        }
+        // Every direction finishes through GitVane: "-git-us" means git
+        // starts the sequence and GitVane continues/skips/aborts it, so the
+        // real exercise is GitVane reading git-authored state (NGG-4248 D18).
+        continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("continue pick");
     } else if case.contains("skip") {
         real_git(&twin.git_path, &["cherry-pick", "--skip"]);
-        if start_gitvane {
-            skip_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("skip pick");
-        } else {
-            real_git(&twin.gitvane_path, &["cherry-pick", "--skip"]);
-        }
+        skip_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("skip pick");
     } else {
         real_git(&twin.git_path, &["cherry-pick", "--abort"]);
-        if start_gitvane {
-            abort_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("abort pick");
-        } else {
-            real_git(&twin.gitvane_path, &["cherry-pick", "--abort"]);
+        abort_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("abort pick");
+    }
+    assert_complete(&twin);
+}
+
+const PICK_GIT_SEQUENCE_CHILD: &str = "GITVANE_PICK_GIT_SEQUENCE_TWIN_CASE";
+const PICK_GIT_SEQUENCE_TEST: &str =
+    "merge_operations_twin::cherry_pick_git_started_sequence_matches_stock_git";
+const PICK_GIT_SEQUENCE_CASES: &[&str] = &["continue", "abort"];
+
+fn pick_git_sequence_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "base", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "a", "a\n", "a");
+    commit_file(path, "file", "topic\n", "b touches file");
+    commit_file(path, "c", "c\n", "c");
+    real_git(path, &["checkout", "-q", "main"]);
+    commit_file(path, "file", "main\n", "main change");
+}
+
+// git starts and runs a three-pick sequence conflicting on the second step,
+// so sequencer/head, abort-safety and todo (abbreviated oids) are all git's
+// own; GitVane must read them like git does (NGG-4248 review D2, D3).
+#[test]
+fn cherry_pick_git_started_sequence_matches_stock_git() {
+    let Ok(case) = std::env::var(PICK_GIT_SEQUENCE_CHILD) else {
+        assert_all_cases_succeed(
+            PICK_GIT_SEQUENCE_CHILD,
+            PICK_GIT_SEQUENCE_CASES,
+            PICK_GIT_SEQUENCE_TEST,
+        );
+        return;
+    };
+    assert!(PICK_GIT_SEQUENCE_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("pick-git-sequence-{case}"));
+    pick_git_sequence_fixture(&twin.gitvane_path);
+    pick_git_sequence_fixture(&twin.git_path);
+    let before = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let topic_commits: Vec<String> =
+        real_git(&twin.git_path, &["rev-list", "--reverse", "main..topic"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(topic_commits.len(), 3, "fixture must give three topic commits");
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        let mut args = vec!["cherry-pick".to_owned()];
+        args.extend(topic_commits.iter().cloned());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(!real_git_output(path, &arg_refs).status.success());
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    if case == "continue" {
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
         }
+        real_git(&twin.git_path, &["cherry-pick", "--continue"]);
+        continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
+            .expect("continue a git-started multi-pick sequence");
+    } else {
+        real_git(&twin.git_path, &["cherry-pick", "--abort"]);
+        abort_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
+            .expect("abort a git-started multi-pick sequence");
+        assert_eq!(before, real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]));
     }
     assert_complete(&twin);
 }
@@ -528,18 +588,12 @@ fn revert_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["revert", "--continue"]);
-        if start_gitvane {
-            continue_revert(path, GitEnvironmentPolicy::HonourCaller).expect("continue revert");
-        } else {
-            real_git(&twin.gitvane_path, &["revert", "--continue"]);
-        }
+        // "-git-us" means git starts the revert and GitVane finishes it, so
+        // every direction must finish through GitVane (NGG-4248 D18).
+        continue_revert(path, GitEnvironmentPolicy::HonourCaller).expect("continue revert");
     } else {
         real_git(&twin.git_path, &["revert", "--abort"]);
-        if start_gitvane {
-            abort_revert(path, GitEnvironmentPolicy::HonourCaller).expect("abort revert");
-        } else {
-            real_git(&twin.gitvane_path, &["revert", "--abort"]);
-        }
+        abort_revert(path, GitEnvironmentPolicy::HonourCaller).expect("abort revert");
     }
     assert_complete(&twin);
 }
@@ -630,4 +684,119 @@ fn local_pull_request_merge_matches_stock_git() {
             "{name}: parents diverged"
         );
     }
+}
+
+const PICK_OPTIONS_CHILD: &str = "GITVANE_PICK_OPTIONS_TWIN_CASE";
+const PICK_OPTIONS_TEST: &str =
+    "merge_operations_twin::cherry_pick_sequence_options_match_stock_git";
+const PICK_OPTIONS_CASES: &[&str] =
+    &["record-origin", "signoff", "no-commit", "strategy-theirs", "allow-empty", "mainline"];
+
+fn pick_options_fixture(path: &Path, delete_conflict: bool) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "a", "a\n", "a");
+    if delete_conflict {
+        real_git(path, &["rm", "-q", "file"]);
+        real_git(path, &["commit", "-qm", "b deletes file"]);
+    } else {
+        commit_file(path, "file", "topic\n", "b touches file");
+    }
+    commit_file(path, "c", "c\n", "c");
+    real_git(path, &["checkout", "-q", "main"]);
+    commit_file(path, "file", "main\n", "main change");
+}
+
+fn revert_mainline_fixture(path: &Path) {
+    prepare_repository(path);
+    fs::write(path.join("file"), "l1\nl2\nl3\n").expect("write fixture file");
+    real_git(path, &["add", "file"]);
+    real_git(path, &["commit", "-qm", "base"]);
+    fs::write(path.join("file"), "l1\nTWO\nl3\n").expect("write fixture file");
+    real_git(path, &["commit", "-qam", "B_two"]);
+    real_git(path, &["branch", "side"]);
+    real_git(path, &["checkout", "-q", "side"]);
+    commit_file(path, "file2", "side\n", "side1");
+    real_git(path, &["checkout", "-q", "main"]);
+    real_git(path, &["merge", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+    fs::write(path.join("file"), "l1\nTHREE\nl3\n").expect("write fixture file");
+    real_git(path, &["commit", "-qam", "D_three"]);
+}
+
+// git reads sequencer/opts for -x, -s, -n, -X theirs and --allow-empty
+// (cherry-pick) and -m (revert); GitVane must honour the same keys on
+// continue of a sequence git started (NGG-4248 review D5).
+#[test]
+fn cherry_pick_sequence_options_match_stock_git() {
+    let Ok(case) = std::env::var(PICK_OPTIONS_CHILD) else {
+        assert_all_cases_succeed(PICK_OPTIONS_CHILD, PICK_OPTIONS_CASES, PICK_OPTIONS_TEST);
+        return;
+    };
+    assert!(PICK_OPTIONS_CASES.contains(&case.as_str()));
+    if case == "mainline" {
+        let twin = TwinRepos::init("pick-options-mainline");
+        revert_mainline_fixture(&twin.gitvane_path);
+        revert_mainline_fixture(&twin.git_path);
+        let b = real_git(&twin.git_path, &["log", "--format=%H", "--grep=B_two"]);
+        let merge = real_git(&twin.git_path, &["log", "--merges", "--format=%H", "-1"]);
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            assert!(
+                !real_git_output(path, &["revert", "-m", "1", "--no-edit", &b, &merge])
+                    .status
+                    .success()
+            );
+        }
+        assert_complete(&twin);
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
+        }
+        real_git(&twin.git_path, &["revert", "--continue"]);
+        let path = twin.gitvane_path.to_str().expect("utf8 path");
+        continue_revert(path, GitEnvironmentPolicy::HonourCaller)
+            .expect("continue a git-started revert honouring sequencer/opts mainline");
+        assert_complete(&twin);
+        return;
+    }
+    let twin = TwinRepos::init(&format!("pick-options-{case}"));
+    let delete_conflict = case == "strategy-theirs";
+    pick_options_fixture(&twin.gitvane_path, delete_conflict);
+    pick_options_fixture(&twin.git_path, delete_conflict);
+    let topic_commits: Vec<String> =
+        real_git(&twin.git_path, &["rev-list", "--reverse", "main..topic"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(topic_commits.len(), 3, "fixture must give three topic commits");
+    let mut pick_args = vec!["cherry-pick".to_owned()];
+    match case.as_str() {
+        "record-origin" => pick_args.push("-x".to_owned()),
+        "signoff" => pick_args.push("-s".to_owned()),
+        "no-commit" => pick_args.push("-n".to_owned()),
+        "strategy-theirs" => pick_args.extend([
+            "--strategy".to_owned(),
+            "ort".to_owned(),
+            "-X".to_owned(),
+            "theirs".to_owned(),
+        ]),
+        "allow-empty" => pick_args.push("--allow-empty".to_owned()),
+        _ => unreachable!("case already validated against PICK_OPTIONS_CASES"),
+    }
+    pick_args.extend(topic_commits.iter().cloned());
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        let arg_refs: Vec<&str> = pick_args.iter().map(String::as_str).collect();
+        assert!(!real_git_output(path, &arg_refs).status.success());
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    for conflict_path in [&twin.gitvane_path, &twin.git_path] {
+        fs::write(conflict_path.join("file"), "resolved\n").expect("resolve conflict");
+        real_git(conflict_path, &["add", "file"]);
+    }
+    real_git(&twin.git_path, &["cherry-pick", "--continue"]);
+    continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
+        .expect("continue a git-started pick honouring sequencer/opts");
+    assert_complete(&twin);
 }

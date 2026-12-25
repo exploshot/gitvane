@@ -8,6 +8,7 @@ use crate::{
     repository::git_err,
 };
 
+const VALUE_NOT_UTF8: &str = "configuration value is not UTF-8";
 const REMOTE: &str = "remote";
 const CONFIG: &str = "config";
 const URL_PREFIX: &str = "url.";
@@ -80,10 +81,13 @@ pub(crate) fn blob_config_url(
     if object.kind() != ObjectType::Blob {
         return Err(Error::Validation { reason: "configuration object is not a blob".to_owned() });
     }
-    let contents = std::str::from_utf8(object.data())
-        .map_err(|error| Error::Git { operation: CONFIG, detail: error.to_string() })?;
-    let config = Config::create_from_str(contents).map_err(|error| git_err(CONFIG, error))?;
+    let contents = String::from_utf8_lossy(object.data());
+    let replaced = matches!(contents, std::borrow::Cow::Owned(_));
+    let config = Config::create_from_str(&contents).map_err(|error| git_err(CONFIG, error))?;
     match config.get_string(key) {
+        Ok(value) if replaced && value.contains(char::REPLACEMENT_CHARACTER) => {
+            Err(Error::Git { operation: CONFIG, detail: VALUE_NOT_UTF8.to_owned() })
+        }
         Ok(value) => {
             validate_url(&value)?;
             Ok(Some(value))

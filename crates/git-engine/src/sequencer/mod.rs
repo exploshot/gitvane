@@ -4,7 +4,7 @@ pub(crate) mod rebase;
 pub(crate) mod todo;
 
 pub(crate) use messages::{pick_todo_line, revert_message, short_oid};
-pub(crate) use pick::run_step;
+pub(crate) use pick::{SequencerOptions, read_sequencer_options, run_step};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -28,7 +28,10 @@ pub(crate) struct StepOptions<'a> {
     pub(crate) action: StepAction,
     pub(crate) commit: bool,
     pub(crate) drop_empty: bool,
+    pub(crate) allow_empty: bool,
     pub(crate) allow_fast_forward: bool,
+    pub(crate) record_origin: bool,
+    pub(crate) signoff: bool,
     pub(crate) reflog: &'a str,
     pub(crate) merge_options: MergeOptions,
 }

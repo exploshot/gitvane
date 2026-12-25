@@ -85,7 +85,7 @@ fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
         true
     })
     .map_err(git_error)?;
-    let index = repo.index().map_err(git_error)?;
+    let index = crate::tree_switch::index_of_present_files(repo)?;
     let ours = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_error)?;
     let ours_tree = ours.tree().map_err(git_error)?;
     let mut merged = PathSet::new();

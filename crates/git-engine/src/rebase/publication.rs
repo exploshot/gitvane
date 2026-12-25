@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
+
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
 const OVERWRITE_DETAIL: &str = "untracked working tree files would be overwritten";
@@ -11,12 +13,8 @@ const INVALID_REFLOG_MESSAGE_DETAIL: &str = "rebase reflog message contains a NU
 const RECOVERY_REF_SUFFIXES: [&str; 2] = [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX];
 const CONFLICT_PATH_DETAIL: &str = "cherry-pick conflict did not identify a path";
 const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
-const DEFAULT_HOOKS_DIRECTORY: &str = "hooks";
-const PRE_REBASE_HOOK: &str = "pre-rebase";
-const POST_REWRITE_HOOK: &str = "post-rewrite";
 const POST_REWRITE_ACTION: &str = "rebase";
-const PRE_REBASE_REFUSED_DETAIL: &str = "configured pre-rebase hook refused or could not run";
-const POST_REWRITE_FAILED_DETAIL: &str = "configured post-rewrite hook could not run";
+const PRE_REBASE_REFUSED_DETAIL: &str = "configured pre-rebase hook refused";
 
 pub(super) fn path_to_str(path: &Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, NON_UTF8_PATH_DETAIL))
@@ -54,50 +52,15 @@ pub(super) fn source_branch(repository: &Repository) -> Result<String, Error> {
     head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
 }
 
-fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<PathBuf>, Error> {
-    let config =
-        repository.config().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
-    let directory = match crate::git_environment::optional_config(
-        config.get_path(crate::git_environment::HOOKS_PATH_CONFIG),
-        REBASE_EXECUTE_STEP,
-    )? {
-        Some(path) if path.is_absolute() => path,
-        Some(path) => repository
-            .workdir()
-            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?
-            .join(path),
-        None => repository.commondir().join(DEFAULT_HOOKS_DIRECTORY),
-    };
-    let hook = directory.join(name);
-    #[cfg(unix)]
-    match rustix::fs::access(&hook, Access::EXEC_OK) {
-        Ok(()) => Ok(Some(hook)),
-        Err(Errno::NOENT | Errno::ACCESS) => Ok(None),
-        Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
-    }
-    #[cfg(not(unix))]
-    match fs::metadata(&hook) {
-        Ok(metadata) if metadata.is_file() => Ok(Some(hook)),
-        Ok(_) => {
-            Err(rebase_error(REBASE_EXECUTE_STEP, format!("{} is not a file", hook.display())))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
-    }
-}
-
-fn rebase_hook_command(
+fn run_rebase_hook(
     repository: &Repository,
-    hook: PathBuf,
+    name: HookName,
+    argument: &str,
+    input: Option<&[u8]>,
     environment: GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    let workdir = repository
-        .workdir()
-        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?;
-    let mut command = Command::new(hook);
-    command.current_dir(workdir);
-    select_repository_location(&mut command, repository, environment)?;
-    Ok(command)
+) -> Result<HookOutcome, Error> {
+    let call = HookCall { name, arguments: vec![argument.into()], input, environment: Vec::new() };
+    run_hook(repository, environment, call, None)
 }
 
 pub(super) fn run_pre_rebase_hook(
@@ -105,18 +68,12 @@ pub(super) fn run_pre_rebase_hook(
     upstream: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK)? else {
-        return Ok(());
-    };
-    let status = rebase_hook_command(repository, hook, environment)?
-        .arg(upstream)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, PRE_REBASE_REFUSED_DETAIL))?;
-    if !status.success() {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, PRE_REBASE_REFUSED_DETAIL));
+    match run_rebase_hook(repository, HookName::PreRebase, upstream, None, environment)? {
+        HookOutcome::Refused(_) => {
+            Err(rebase_error(REBASE_EXECUTE_STEP, PRE_REBASE_REFUSED_DETAIL))
+        }
+        HookOutcome::Absent | HookOutcome::Ignored(_) | HookOutcome::Passed(_) => Ok(()),
     }
-    Ok(())
 }
 
 pub(super) fn run_post_rewrite_hook(
@@ -124,38 +81,15 @@ pub(super) fn run_post_rewrite_hook(
     rewritten: &[(String, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK)? else {
-        return Ok(());
-    };
-    let mut command = rebase_hook_command(repository, hook, environment)?;
-    let mut child = command
-        .arg(POST_REWRITE_ACTION)
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|_| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
-    let input = child
-        .stdin
-        .take()
-        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
-    let mut input = input;
-    let mut write_error = None;
-    for (old, new) in rewritten {
-        match writeln!(input, "{old} {new}") {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => break,
-            Err(error) => {
-                write_error = Some(error);
-                break;
-            }
-        }
-    }
-    drop(input);
-    let _status =
-        child.wait().map_err(|_| rebase_error(REBASE_EXECUTE_STEP, POST_REWRITE_FAILED_DETAIL))?;
-    if let Some(error) = write_error {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string()));
-    }
-    Ok(())
+    let input: String = rewritten.iter().map(|(old, new)| format!("{old} {new}\n")).collect();
+    run_rebase_hook(
+        repository,
+        HookName::PostRewrite,
+        POST_REWRITE_ACTION,
+        Some(input.as_bytes()),
+        environment,
+    )
+    .map(drop)
 }
 
 pub(super) fn validate_source_tip(

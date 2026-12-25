@@ -25,9 +25,7 @@ const SEQUENCER_TODO_FILE: &str = "todo";
 const SEQUENCER_ABORT_SAFETY_FILE: &str = "abort-safety";
 const SEQUENCER_OPTS_FILE: &str = "opts";
 const STASH_REF: &str = "refs/stash";
-const AUTOSTASH_MESSAGE_PREFIX: &str = "On ";
-const AUTOSTASH_MESSAGE_SUFFIX: &str = ": autostash";
-const DETACHED_HEAD_LABEL: &str = "detached HEAD";
+const AUTOSTASH_MESSAGE: &str = "autostash";
 const READ_LIMIT_BYTES: u64 = 1024 * 1024;
 const COMMENT_BYTE: u8 = b'#';
 const SINGLE_QUOTE: u8 = b'\'';
@@ -149,7 +147,10 @@ impl MergeState {
         })?;
         let mut heads = Vec::new();
         for line in heads_text.lines().filter(|line| !line.is_empty()) {
-            heads.push(Oid::from_str(line).map_err(|error| git_err(READ_OPERATION, error))?);
+            heads.push(
+                crate::validation::parse_repository_oid(repo, line)
+                    .map_err(|error| git_err(READ_OPERATION, error))?,
+            );
         }
         let mode = match read_optional(&state_path(repo, MERGE_MODE_FILE))? {
             Some(bytes) if bytes.trim_ascii() == NO_FF_MODE.as_bytes() => Some(NO_FF_MODE),
@@ -160,16 +161,6 @@ impl MergeState {
             state.message.extend(message);
         }
         Ok(Some(state))
-    }
-}
-
-fn current_branch_label(repo: &Repository) -> Result<String, Error> {
-    match repo.head() {
-        Ok(head) => {
-            head.shorthand().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error))
-        }
-        Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(DETACHED_HEAD_LABEL.to_owned()),
-        Err(error) => Err(git_err(OPERATION, error)),
     }
 }
 
@@ -184,13 +175,19 @@ fn restore_autostash(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<
         path: Some(path.clone()),
         detail: error.to_string(),
     })?;
-    let oid = Oid::from_str(text.trim()).map_err(|error| git_err(OPERATION, error))?;
-    let signature = repo.signature().map_err(|error| git_err(OPERATION, error))?;
-    let branch = current_branch_label(repo)?;
-    let message = format!("{AUTOSTASH_MESSAGE_PREFIX}{branch}{AUTOSTASH_MESSAGE_SUFFIX}");
+    let oid = crate::validation::parse_repository_oid(repo, text.trim())
+        .map_err(|error| git_err(OPERATION, error))?;
+    let signature = reflog_identity(repo, policy)?;
     let mut update = transaction(repo, policy, OPERATION)?;
     update.lock_ref(STASH_REF)?;
-    update.set_target(STASH_REF, oid, Some(&signature), &message)?;
+    // A ref created fresh (no prior stash) gets no reflog from set_target
+    // alone (libgit2 refdb_fs.c); build it explicitly so `git stash list`
+    // still finds the entry. See NGG-4248.
+    let mut log = repo.reflog(STASH_REF).map_err(|error| git_err(OPERATION, error))?;
+    log.append(oid, &signature, Some(AUTOSTASH_MESSAGE))
+        .map_err(|error| git_err(OPERATION, error))?;
+    update.set_target(STASH_REF, oid, Some(&signature), AUTOSTASH_MESSAGE)?;
+    update.set_reflog(STASH_REF, log)?;
     update.finish()?;
     remove_optional(&path)
 }
@@ -254,13 +251,14 @@ fn sequencer_directory(repo: &Repository) -> PathBuf {
     repo.path().join(SEQUENCER_DIRECTORY)
 }
 
-fn parse_oid_file(bytes: &[u8], path: &Path) -> Result<Oid, Error> {
+fn parse_oid_file(repo: &Repository, bytes: &[u8], path: &Path) -> Result<Oid, Error> {
     let text = std::str::from_utf8(bytes).map_err(|error| Error::Repo {
         operation: READ_OPERATION,
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
-    Oid::from_str(text.trim()).map_err(|error| git_err(READ_OPERATION, error))
+    crate::validation::parse_repository_oid(repo, text.trim())
+        .map_err(|error| git_err(READ_OPERATION, error))
 }
 
 impl SequencerFiles {
@@ -271,11 +269,11 @@ impl SequencerFiles {
             Some(bytes) => bytes,
             None => return Ok(None),
         };
-        let head = parse_oid_file(&head_bytes, &head_path)?;
+        let head = parse_oid_file(repo, &head_bytes, &head_path)?;
         let abort_safety_path = directory.join(SEQUENCER_ABORT_SAFETY_FILE);
         let abort_safety = match read_optional(&abort_safety_path)? {
             Some(bytes) if !bytes.trim_ascii().is_empty() => {
-                Some(parse_oid_file(&bytes, &abort_safety_path)?)
+                Some(parse_oid_file(repo, &bytes, &abort_safety_path)?)
             }
             _ => None,
         };

@@ -1,4 +1,4 @@
-use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Commit, Oid, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::{CommitCause, Error};
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -11,6 +11,7 @@ use crate::diff::tree_diff;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
 use crate::operation_state::WorktreeRef;
+use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 use crate::reset::{bounded_diff_paths, resolve_commit};
 use crate::sequence_state::{
@@ -30,9 +31,8 @@ const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this reposito
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 const REFLOG_TAG: &str = "revert";
-const COMMENT_CHAR: &str = "#";
 const MERGE_MSG_FILE: &str = "MERGE_MSG";
-const HEAD_RESTORED_NOTE: &str = "HEAD was restored to its state before the revert";
+const NOT_REWINDING_NOTE: &str = "Not rewinding, check your HEAD!";
 
 fn no_checkpoint() -> Result<(), Error> {
     Ok(())
@@ -67,7 +67,10 @@ pub fn revert_commit(
         action: StepAction::Revert { mainline },
         commit: true,
         drop_empty: false,
+        allow_empty: false,
         allow_fast_forward: false,
+        record_origin: false,
+        signoff: false,
         reflog: REFLOG_TAG,
         merge_options: crate::merge_options::MergeOptions::default(),
     };
@@ -146,7 +149,9 @@ pub fn revert_no_commit(
     if !merged.conflicts.is_empty() {
         let paths: Vec<Vec<u8>> =
             merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
-        message.extend(crate::commit_message::conflict_comment(&paths, COMMENT_CHAR));
+        let comment_config = repo.config().map_err(|error| git_err(REVERT, error))?;
+        let comment = crate::commit_writer::comment_string(&comment_config, &message)?;
+        message.extend(crate::commit_message::conflict_comment(&paths, &comment));
         write_state_file(&repo, MERGE_MSG_FILE, &message)?;
         change.complete();
         return Err(Error::RevertConflict {
@@ -228,22 +233,69 @@ pub fn continue_revert(
         // revert --continue has no -m escape hatch either; see cherry_pick.rs
         // continue_with_resolution_commit and NGG-4248.
         clean_up: CleanUp::Strip,
+        // --continue runs pre-commit and commit-msg, source "merge" (the
+        // MERGE_MSG file): verified against real git 2.54.0 in
+        // exp-join15/pick/continue-hooks (NGG-4248 review D6).
         hooks: HookPolicy {
-            pre: None,
-            prepare: Some(PrepareSource::Message),
-            commit_msg: false,
+            pre: Some(HookName::PreCommit),
+            prepare: Some(PrepareSource::Merge),
+            commit_msg: true,
             post_commit: true,
         },
         allow_empty: false,
         reflog: Vec::new(),
     };
+    let remaining = crate::cherry_pick::pending_remaining(&repo)?;
     let written = commit_index(&repo, environment, draft)?;
-    let mut outcome = head_outcome(&repo)?;
+    let mut outcome = continue_revert_sequence(&repo, environment, remaining)?;
     if !written.stderr.is_empty() {
         outcome.stderr = Some(String::from_utf8_lossy(&written.stderr).into_owned());
     }
     change.complete();
     Ok(outcome)
+}
+
+fn continue_revert_sequence(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    remaining: Vec<Oid>,
+) -> Result<CommitOutcome, Error> {
+    // sequencer/opts is read once per call: it is fixed for the whole
+    // sequence, whichever engine started it (NGG-4248 review D5).
+    let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
+    let mainline = sequencer_options.mainline.unwrap_or(NON_MERGE_MAINLINE);
+    for oid in remaining {
+        let options = StepOptions {
+            action: StepAction::Revert { mainline },
+            commit: !sequencer_options.no_commit,
+            drop_empty: sequencer_options.drop_redundant_commits,
+            allow_empty: sequencer_options.allow_empty,
+            allow_fast_forward: sequencer_options.allow_ff,
+            record_origin: false,
+            signoff: sequencer_options.signoff,
+            reflog: REFLOG_TAG,
+            merge_options: sequencer_options.merge_options.clone(),
+        };
+        match run_step(repo, environment, oid, options, &no_checkpoint)? {
+            StepResult::Committed(_) | StepResult::Skipped => {}
+            StepResult::Conflict { paths, .. } => {
+                return Err(Error::RevertConflict {
+                    commit_oid: oid.to_string(),
+                    paths: paths
+                        .into_iter()
+                        .map(|path| String::from_utf8_lossy(&path).into_owned())
+                        .collect(),
+                });
+            }
+            StepResult::Empty { .. } => {
+                return Err(Error::RevertRefused {
+                    commit_oid: oid.to_string(),
+                    detail: "the previous revert is now empty".to_owned(),
+                });
+            }
+        }
+    }
+    head_outcome(repo)
 }
 
 pub fn abort_revert(
@@ -254,25 +306,31 @@ pub fn abort_revert(
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
-    let moved = sequence_head_moved(&repo)?;
-    let head = repo
-        .head()
-        .and_then(|head| head.peel_to_commit())
-        .map(|commit| commit.id())
-        .map_err(|error| git_err(REVERT, error))?;
-    crate::tree_switch::reset_to(
-        &repo,
-        environment,
-        crate::tree_switch::ResetKind::Hard,
-        head,
-        &head.to_string(),
-        Some(head),
-    )?;
-    crate::operation_state::remove_branch_state(&repo, environment)?;
-    let outcome = CommitOutcome {
-        stderr: moved.then_some(HEAD_RESTORED_NOTE.to_owned()),
-        ..head_outcome(&repo)?
+    // Safe to rewind only when HEAD still matches the sequencer's recorded
+    // abort-safety; otherwise git prints "Not rewinding, check your HEAD!"
+    // and only cleans the state, never resetting (NGG-4248 review D2/D7).
+    if sequence_head_moved(&repo)? {
+        crate::operation_state::remove_branch_state(&repo, environment)?;
+        crate::operation_state::SequencerFiles::remove(&repo)?;
+        let outcome =
+            CommitOutcome { stderr: Some(NOT_REWINDING_NOTE.to_owned()), ..head_outcome(&repo)? };
+        change.complete();
+        return Ok(outcome);
+    }
+    let restore_to = match crate::sequencer::sequence_start(&repo)? {
+        Some(oid) => oid,
+        None => repo
+            .head()
+            .and_then(|head| head.peel_to_commit())
+            .map(|commit| commit.id())
+            .map_err(|error| git_err(REVERT, error))?,
     };
+    let restore_tree =
+        repo.find_commit(restore_to).map_err(|error| git_err(REVERT, error))?.tree_id();
+    crate::tree_switch::reset_merge(&repo, environment, restore_tree)?;
+    crate::operation_state::remove_branch_state(&repo, environment)?;
+    crate::operation_state::SequencerFiles::remove(&repo)?;
+    let outcome = CommitOutcome { stderr: None, ..head_outcome(&repo)? };
     change.complete();
     Ok(outcome)
 }
@@ -441,6 +499,7 @@ fn has_uncommitted_changes(repo: &Repository) -> Result<bool, Error> {
         .include_ignored(false)
         .exclude_submodules(true)
         .update_index(false);
+    crate::tree_switch::index_of_present_files(repo)?;
     let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(REVERT, err))?;
     Ok(statuses.iter().any(|entry| entry.status() != Status::CURRENT))
 }

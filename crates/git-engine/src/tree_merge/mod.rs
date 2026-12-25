@@ -179,7 +179,7 @@ fn merge_trees_at_depth(
         };
         classify_path(&ctx, path, entries, &mut acc)?;
     }
-    resolve_type_clashes(&ctx, &base_entries, &ours_entries, &theirs_entries, &mut acc);
+    resolve_type_clashes(&ctx, &ours_entries, &theirs_entries, &mut acc);
     let tree = build_tree(repo, &result)?;
     Ok(TreeMerge { tree, conflicts, messages })
 }
@@ -566,6 +566,20 @@ fn handle_conflict(
     let (Some((ours_oid, ours_mode)), Some((theirs_oid, theirs_mode))) = (ours, theirs) else {
         return Ok(());
     };
+    if ours_mode != theirs_mode
+        && let Some((base_oid, base_mode)) = entries.base
+    {
+        // One side changed only the mode, the other only the content: git
+        // merges both cleanly instead of flagging a conflict. See NGG-4248.
+        if ours_oid == base_oid && theirs_mode == base_mode {
+            record_clean(ctx, path, (theirs_oid, ours_mode), acc);
+            return Ok(());
+        }
+        if theirs_oid == base_oid && ours_mode == base_mode {
+            record_clean(ctx, path, (ours_oid, theirs_mode), acc);
+            return Ok(());
+        }
+    }
     if ours_mode != theirs_mode || !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
         return handle_mode_or_type_conflict(ctx, path, entries, acc);
     }
@@ -654,16 +668,20 @@ fn submodule_descendant(
     ours: Oid,
     theirs: Oid,
 ) -> Result<Option<Oid>, Error> {
+    // A non-UTF-8 gitlink path cannot be a submodule.* config key; there is
+    // no fast-path descendant check to make. See NGG-4248 (review B L2).
     let Ok(name) = std::str::from_utf8(path) else {
         return Ok(None);
     };
     let submodule = match repo.find_submodule(name) {
         Ok(submodule) => submodule,
-        Err(_) => return Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OPERATION, error)),
     };
     let sub_repo = match submodule.open() {
         Ok(sub_repo) => sub_repo,
-        Err(_) => return Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OPERATION, error)),
     };
     if commit_is_descendant(&sub_repo, theirs, ours)? {
         return Ok(Some(theirs));
@@ -823,7 +841,6 @@ fn path_text(path: &[u8]) -> String {
 
 fn resolve_type_clashes(
     ctx: &MergeContext<'_>,
-    base_entries: &FlatEntries,
     ours_entries: &FlatEntries,
     theirs_entries: &FlatEntries,
     acc: &mut MergeAccumulator<'_>,
@@ -840,26 +857,22 @@ fn resolve_type_clashes(
         let Some(entry) = acc.result.remove(&path) else {
             continue;
         };
-        let label = if ours_entries.get(&path).copied() == Some(entry) {
-            ctx.our_label
+        // The file is staged at the aside path, single-sided: `path` is a
+        // directory in the result and cannot also carry an index entry.
+        // See NGG-4248 (review B M12).
+        let (label, entries) = if ours_entries.get(&path).copied() == Some(entry) {
+            (ctx.our_label, [None, stage_entry(Some(entry)), None])
         } else {
-            ctx.their_label
+            (ctx.their_label, [None, None, stage_entry(Some(entry))])
         };
         let aside = aside_path(&path, label, acc.result);
         if ctx.recording() {
             acc.messages.push(format!(
-                "CONFLICT (file/directory): {} in the way of a directory; adding as {}",
+                "CONFLICT (file/directory): directory in the way of {} from {label}; moving it to {} instead.",
                 path_text(&path),
                 path_text(&aside),
             ));
-            acc.conflicts.push(ConflictStages {
-                path: path.clone(),
-                entries: [
-                    stage_entry(base_entries.get(&path).copied()),
-                    stage_entry(ours_entries.get(&path).copied()),
-                    stage_entry(theirs_entries.get(&path).copied()),
-                ],
-            });
+            acc.conflicts.push(ConflictStages { path: aside.clone(), entries });
         }
         acc.result.insert(aside, entry);
     }

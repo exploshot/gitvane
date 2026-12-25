@@ -19,18 +19,20 @@ use shared_errors::{Error, ProgramRole};
 
 use crate::GitEnvironmentPolicy;
 use crate::git_environment::{
-    isolate_limited_process, select_repository_location_with_optional_worktree,
+    process_cancelled, select_repository_location_with_optional_worktree,
+    silence_unattended_prompts,
 };
 
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const OUTPUT_READS_PER_POLL: usize = 128;
-pub(crate) const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const TERMINATION_GRACE: Duration = Duration::from_secs(3);
 const SHELL_PROGRAM: &str = "sh";
 const SHELL_FLAG: &str = "-c";
-const SHELL_POSITIONAL_ARGV0: &str = "$@";
+const SHELL_ALL_ARGUMENTS: &str = "$@";
 const SHELL_METACHARACTERS: &str = "|&;<>()$`\\\"'*?[]#~=%{}!^\n\t";
 const PROGRAM_RUN_OPERATION: &str = "run_program";
+const PROGRAM_CANCELLED: &str = "the program was stopped because its operation was cancelled";
 
 pub(crate) struct ProgramLimits {
     pub(crate) stdout: usize,
@@ -64,58 +66,36 @@ thread_local! {
 }
 
 fn needs_shell(script: &str) -> bool {
-    script.is_empty()
-        || script
-            .chars()
-            .any(|character| character.is_whitespace() || SHELL_METACHARACTERS.contains(character))
+    script
+        .chars()
+        .any(|character| character.is_whitespace() || SHELL_METACHARACTERS.contains(character))
 }
 
-fn direct_words(script: &str) -> (&str, Vec<&str>) {
-    let mut words = script.split_ascii_whitespace();
-    let program = match words.next() {
-        Some(word) => word,
-        None => script,
-    };
-    (program, words.collect())
-}
-
-fn program_label(invocation: &Invocation<'_>) -> String {
-    match invocation {
-        Invocation::Direct { program, .. } => program.to_string_lossy().into_owned(),
-        Invocation::Shell { script, .. } => (*script).to_owned(),
-    }
-}
-
-fn build_command(invocation: &Invocation<'_>) -> Command {
-    match invocation {
-        Invocation::Direct { program, arguments } => {
-            let mut command = Command::new(program);
-            command.args(arguments);
-            command
-        }
-        Invocation::Shell { script, arguments } if needs_shell(script) => {
-            let mut command = Command::new(SHELL_PROGRAM);
-            command.arg(SHELL_FLAG).arg(format!("{script} \"{SHELL_POSITIONAL_ARGV0}\""));
-            command.arg(script);
-            command.args(arguments);
-            command
-        }
-        Invocation::Shell { script, arguments } => {
-            let (program, leading) = direct_words(script);
-            let mut command = Command::new(program);
-            command.args(leading);
-            command.args(arguments);
-            command
+impl Invocation<'_> {
+    fn label(&self) -> String {
+        match self {
+            Self::Direct { program, .. } => program.to_string_lossy().into_owned(),
+            Self::Shell { script, .. } => (*script).to_owned(),
         }
     }
-}
 
-fn shell_retry_of(invocation: &Invocation<'_>) -> Option<Command> {
-    let Invocation::Direct { program, arguments } = invocation else { return None };
-    let mut command = Command::new(SHELL_PROGRAM);
-    command.arg(program);
-    command.args(arguments);
-    Some(command)
+    fn words(self) -> (OsString, Vec<OsString>) {
+        match self {
+            Self::Direct { program, arguments } => (program.to_owned(), arguments),
+            Self::Shell { script, arguments } if needs_shell(script) => {
+                let mut words: Vec<OsString> = vec![SHELL_FLAG.into()];
+                if arguments.is_empty() {
+                    words.push(script.into());
+                } else {
+                    words.push(format!("{script} \"{SHELL_ALL_ARGUMENTS}\"").into());
+                    words.push(script.into());
+                    words.extend(arguments);
+                }
+                (SHELL_PROGRAM.into(), words)
+            }
+            Self::Shell { script, arguments } => (script.into(), arguments),
+        }
+    }
 }
 
 fn spawn_failure(
@@ -185,9 +165,8 @@ fn prepare_command(
     command.stdin(if config.has_input { Stdio::piped() } else { Stdio::null() });
     if config.isolate {
         command.process_group(0);
-    } else {
-        isolate_limited_process(&mut command);
     }
+    silence_unattended_prompts(&mut command);
     Ok(PreparedSpawn { command, stdout, stderr })
 }
 
@@ -205,7 +184,11 @@ pub(crate) fn run(
         operation: PROGRAM_RUN_OPERATION,
         detail: error.to_string(),
     };
-    let label = program_label(&invocation);
+    let label = invocation.label();
+    if label.is_empty() {
+        return Err(spawn_failure(role, &configured_by, &label, &ErrorKind::NotFound.into()));
+    }
+    let (executable, words) = invocation.words();
     let config = SpawnConfig {
         directory,
         environment: &environment,
@@ -215,15 +198,16 @@ pub(crate) fn run(
         stderr_limit: limits.stderr,
         merge_stdout_into_stderr: matches!(role, ProgramRole::Hook),
     };
-    let prepared = prepare_command(repo, policy, &config, build_command(&invocation))?;
+    let mut command = Command::new(&executable);
+    command.args(&words);
+    let prepared = prepare_command(repo, policy, &config, command)?;
     let PreparedSpawn { mut command, mut stdout, mut stderr } = prepared;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if is_exec_format_error(&error) => {
-            let Some(retry_command) = shell_retry_of(&invocation) else {
-                return Err(spawn_failure(role, &configured_by, &label, &error));
-            };
-            let retried = prepare_command(repo, policy, &config, retry_command)?;
+            let mut command = Command::new(SHELL_PROGRAM);
+            command.arg(&executable).args(&words);
+            let retried = prepare_command(repo, policy, &config, command)?;
             let PreparedSpawn { mut command, stdout: retried_stdout, stderr: retried_stderr } =
                 retried;
             stdout = retried_stdout;
@@ -243,45 +227,36 @@ pub(crate) fn run(
     let mut input = input;
     let deadline = deadline_limit
         .map(|limit| crate::scan_checkpoint::deadline_only(limit, PROGRAM_RUN_OPERATION));
+    let mut advance = || -> Result<Option<ExitStatus>, Error> {
+        write_stdin(&mut stdin, &mut input).map_err(failed)?;
+        let exited = child.try_wait().map_err(failed)?;
+        stdout.drain().and_then(|()| stderr.drain()).map_err(failed)?;
+        if exited.is_some() {
+            return Ok(exited);
+        }
+        if process_cancelled() {
+            return Err(Error::Git {
+                operation: PROGRAM_RUN_OPERATION,
+                detail: PROGRAM_CANCELLED.to_owned(),
+            });
+        }
+        if let Some(checkpoint) = checkpoint {
+            checkpoint()?;
+        }
+        if let Some(deadline) = &deadline {
+            deadline()?;
+        }
+        Ok(None)
+    };
     let status = loop {
-        if let Err(error) = write_stdin(&mut stdin, &mut input).map_err(failed) {
-            end_process_group_if(&mut child, isolate);
-            let _ = child.wait();
-            return Err(error);
-        }
-        if let Err(error) = stdout.drain().and_then(|()| stderr.drain()).map_err(failed) {
-            end_process_group_if(&mut child, isolate);
-            let _ = child.wait();
-            return Err(error);
-        }
-        match child.try_wait().map_err(failed) {
-            Ok(Some(status)) => {
-                let _ = stdout.drain();
-                let _ = stderr.drain();
-                break status;
-            }
-            Ok(None) => {}
+        match advance() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(CHILD_POLL_INTERVAL),
             Err(error) => {
-                end_process_group_if(&mut child, isolate);
-                let _ = child.wait();
+                stop(&mut child, isolate);
                 return Err(error);
             }
         }
-        if let Some(checkpoint) = checkpoint
-            && let Err(error) = checkpoint()
-        {
-            end_process_group_if(&mut child, isolate);
-            let _ = child.wait();
-            return Err(error);
-        }
-        if let Some(deadline) = &deadline
-            && let Err(error) = deadline()
-        {
-            end_process_group_if(&mut child, isolate);
-            let _ = child.wait();
-            return Err(error);
-        }
-        thread::sleep(CHILD_POLL_INTERVAL);
     };
     let (stdout_bytes, stdout_exceeded) = stdout.finish();
     let (stderr_bytes, stderr_exceeded) = stderr.finish();
@@ -320,15 +295,18 @@ fn write_stdin(
     Ok(())
 }
 
-fn end_process_group_if(child: &mut Child, isolate: bool) {
-    if isolate {
-        let _ = end_process_group(child, PROGRAM_RUN_OPERATION);
+fn stop(child: &mut Child, isolated: bool) {
+    let stopped = if isolated {
+        end_process_group(child)
     } else {
-        let _ = child.kill();
+        child.kill().and_then(|()| child.wait()).map(drop)
+    };
+    if let Err(error) = stopped {
+        tracing::warn!(%error, "a stopped program did not end cleanly");
     }
 }
 
-pub(crate) struct DrainedOutput {
+struct DrainedOutput {
     reader: PipeReader,
     bytes: Vec<u8>,
     limit: usize,
@@ -363,14 +341,14 @@ impl DrainedOutput {
         if self.keep_tail { self.limit.saturating_sub(1) } else { self.limit }
     }
 
-    pub(crate) fn finish(mut self) -> (Vec<u8>, bool) {
+    fn finish(mut self) -> (Vec<u8>, bool) {
         if self.keep_tail && self.exceeded {
             self.bytes.insert(self.content_budget() / 2, b'\n');
         }
         (self.bytes, self.exceeded)
     }
 
-    pub(crate) fn drain(&mut self) -> std::io::Result<()> {
+    fn drain(&mut self) -> std::io::Result<()> {
         let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
         for _ in 0..OUTPUT_READS_PER_POLL {
             match self.reader.read(&mut buffer) {
@@ -399,22 +377,19 @@ impl DrainedOutput {
     }
 }
 
-pub(crate) fn end_process_group(child: &mut Child, operation: &'static str) -> Result<(), Error> {
-    let failed = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+fn end_process_group(child: &mut Child) -> std::io::Result<()> {
     let group = Pid::from_child(child);
     signal_group(group, Signal::TERM);
-    let grace = crate::scan_checkpoint::deadline_only(TERMINATION_GRACE, operation);
-    while grace().is_ok()
-        && (child.try_wait().map_err(failed)?.is_none() || test_kill_process_group(group).is_ok())
+    let grace = crate::scan_checkpoint::deadline_only(TERMINATION_GRACE, PROGRAM_RUN_OPERATION);
+    while grace().is_ok() && (child.try_wait()?.is_none() || test_kill_process_group(group).is_ok())
     {
         thread::sleep(CHILD_POLL_INTERVAL);
     }
     signal_group(group, Signal::KILL);
-    child.wait().map_err(failed)?;
-    Ok(())
+    child.wait().map(drop)
 }
 
-pub(crate) fn signal_group(group: Pid, signal: Signal) {
+fn signal_group(group: Pid, signal: Signal) {
     match kill_process_group(group, signal) {
         Ok(()) | Err(Errno::SRCH) => {}
         Err(error) => tracing::warn!(%error, "a timed out program group was not signalled"),

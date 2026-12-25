@@ -204,6 +204,7 @@ impl<'a> LogWalker<'a> {
         };
         if first_parent && !bottom.is_empty() {
             let mut hidden = repo.revwalk().map_err(|error| git_err(LOG_OPERATION, error))?;
+            hidden.simplify_first_parent().map_err(|error| git_err(LOG_OPERATION, error))?;
             for oid in &bottom {
                 hidden.push(*oid).map_err(|error| git_err(LOG_OPERATION, error))?;
             }

@@ -51,12 +51,9 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
 };
 
 use git2::{Commit, Oid, Repository, Sort};
-#[cfg(unix)]
-use rustix::{fs::Access, io::Errno};
 use shared_errors::{Error, RebaseCause};
 use shared_types::{
     RebaseAction, RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
@@ -67,7 +64,7 @@ use shared_types::{
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    git_environment::GitEnvironmentPolicy,
     native_rebase::native_rebase_state,
     repository::open_repository,
     sequence_state::repository_operation_in_progress,

@@ -110,10 +110,10 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
             }
         }
     }
+    let index = crate::tree_switch::index_of_present_files(repo)?;
     let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
         repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
     })?;
-    let index = repo.index().map_err(|error| git_err(SWITCH, error))?;
     let exactly_tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
     let mut blockers = Blockers::default();
     let mut mergeable = true;
@@ -121,7 +121,10 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
         let path = std::str::from_utf8(entry.path_bytes())
             .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
         let mut status = entry.status();
-        if status.contains(Status::WT_NEW) && exactly_tracked.contains(entry.path_bytes()) {
+        if status.contains(Status::WT_NEW)
+            && (exactly_tracked.contains(entry.path_bytes())
+                || from_tree.as_ref().is_some_and(|tree| tree.get_path(Path::new(path)).is_ok()))
+        {
             status.remove(Status::WT_NEW);
         }
         if status.is_empty() {

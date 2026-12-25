@@ -20,7 +20,8 @@ pub enum FilterDirection {
 }
 
 /// Filters the content of one path, given the values of its `filter` and
-/// `working-tree-encoding` attributes. `None` leaves the content unchanged.
+/// `working-tree-encoding` attributes. An encoding set without a
+/// name reads `true` or `false`. `None` leaves the content unchanged.
 pub type ExternalFilter<'a> = dyn FnMut(FilterDirection, Option<&str>, Option<&str>, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error>
     + 'a;
 
@@ -32,6 +33,14 @@ struct Attributes {
 unsafe fn attribute_text(value: *const c_char) -> Option<CString> {
     (raw::git_attr_value(value) == raw::GIT_ATTR_VALUE_STRING)
         .then(|| CStr::from_ptr(value).to_owned())
+}
+
+unsafe fn encoding_label(value: *const c_char) -> Option<CString> {
+    match raw::git_attr_value(value) {
+        raw::GIT_ATTR_VALUE_TRUE => Some(c"true".to_owned()),
+        raw::GIT_ATTR_VALUE_FALSE => Some(c"false".to_owned()),
+        _ => attribute_text(value),
+    }
 }
 
 fn utf8(value: &Option<CString>) -> Result<Option<&str>, Error> {
@@ -92,7 +101,7 @@ extern "C" fn check_external(
             return raw::GIT_PASSTHROUGH;
         }
         let driver = attribute_text(*values);
-        let encoding = attribute_text(*values.add(1));
+        let encoding = encoding_label(*values.add(1));
         if driver.is_none() && encoding.is_none() {
             return raw::GIT_PASSTHROUGH;
         }

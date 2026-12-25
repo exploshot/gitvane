@@ -273,7 +273,7 @@ local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::n
 [crate.patched_files]
 "src/build.rs" = "14b3f5be53133870fdfeac166e6276e4b5834212e2f53bba8551b11cc4174368"
 "src/config.rs" = "6d5bdd9f120830ed42e1a5113574a4be59d6c6c25cb97bb53557624c11713ae5"
-"src/filter.rs" = "f435db50ad50e77f550f3cc3a6027d9090dc7548cee69b3bb2455d270b2cbdb9"
+"src/filter.rs" = "60c8ebc77fae267f430ab1f469597dd42c82a3f7737056429df83c0e1bbb8fc0"
 "src/lib.rs" = "ae7935f3bd2cb4ceca021610755566a0cc4c3a7244384a378f647adc304917d4"
 "src/odb.rs" = "1db8c6dbeaaba20006ee1b8b9edfe9efc68367abb8eded38196d9ecb7abae9ed"
 "src/precompose.rs" = "62d572671125b27677774afacedd0522ffe9e49ca79de49a192eb1774892bf6c"

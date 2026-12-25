@@ -194,7 +194,17 @@ pub(crate) fn materialize_from(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    update_worktree(repo, previous, tree, environment, &AtomicBool::new(false))
+    materialize_from_cancellable(repo, previous, tree, environment, &AtomicBool::new(false))
+}
+
+pub(crate) fn materialize_from_cancellable(
+    repo: &Repository,
+    previous: Option<&Tree<'_>>,
+    tree: &Tree<'_>,
+    environment: GitEnvironmentPolicy,
+    cancelled: &AtomicBool,
+) -> Result<(), Error> {
+    update_worktree(repo, previous, tree, environment, cancelled)
 }
 
 pub(crate) fn restoring_on_failure(

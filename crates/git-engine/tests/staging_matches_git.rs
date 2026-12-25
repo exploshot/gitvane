@@ -176,6 +176,36 @@ fn encoded_files_come_back_byte_for_byte() {
     assert_eq!(fs::read(add_worktree(root, "wide-tree").join("wide.txt")).unwrap(), wide);
 }
 
+#[test]
+fn an_unknown_encoding_refuses_the_worktree_and_the_staging() {
+    for attribute in ["working-tree-encoding=no-such-encoding", "working-tree-encoding"] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        seed(root);
+        write(root, "wide.txt", "wide\n");
+        git(root, &["add", "-A"]);
+        write(root, ".gitattributes", &format!("wide.txt text {attribute}\n"));
+        git(root, &["add", ".gitattributes"]);
+        let repo = Repository::open(root).unwrap();
+        test_support::commit_index(&repo, "wide", &test_support::test_signature());
+        let refused = git_engine::add_worktree_from_start(
+            root.to_str().unwrap(),
+            "refused",
+            "refused",
+            "refused",
+            "HEAD",
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err();
+        assert!(refused.to_string().contains("wide.txt"), "{refused}");
+        assert!(!root.join("refused").exists());
+        write(root, "wide.txt", "changed\n");
+        let before = index_of(root);
+        assert!(stage(root, &["wide.txt"], false).is_err());
+        assert_eq!(index_of(root), before);
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_file_name_that_is_not_utf8_is_filtered_like_every_other() {

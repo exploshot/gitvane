@@ -52,7 +52,7 @@ const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 
 const TREES: [&str; 4] = ["before", "after", "index-before", "index-after"];
 const UNMERGED_STAGES: [i32; 3] = [1, 2, 3];
-const LINK_MODE: u32 = 0o120_000;
+pub(crate) const LINK_MODE: u32 = 0o120_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
 pub(crate) const GITLINK_MODE: u32 = 0o160_000;

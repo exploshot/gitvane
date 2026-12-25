@@ -68,7 +68,7 @@ const NOT_CAPABLE: &str = "the filter process does not offer this";
 const PROTOCOL: &str = "the filter process broke the protocol";
 const TOO_LARGE: &str = "the filter output exceeds its bound";
 const CANCELLED: &str = "the filter was cancelled";
-const WRONG_ENCODING: &str = "the content does not match its working-tree-encoding";
+const WRONG_ENCODING: &str = "the working-tree-encoding is unknown or does not fit the content";
 const TIMED_OUT: &str = "the filter made no progress in time";
 const HELPER_FAILED: &str = "a filter helper thread failed";
 
@@ -290,12 +290,21 @@ impl Filters<'_> {
         path: &Path,
         input: &[u8],
     ) -> Result<Option<Vec<u8>>, git2::Error> {
-        let encoding = encoding.filter(|label| !is_default(label) && !input.is_empty());
+        if self.limits.cancelled.load(Ordering::Relaxed) {
+            return Err(git2::Error::from_str(CANCELLED));
+        }
+        let encoding =
+            encoding.filter(|label| !label.is_empty() && !is_default(label) && !input.is_empty());
+        let wrong_encoding = |label: &str| {
+            git2::Error::from_str(&format!("{}: '{label}': {WRONG_ENCODING}", path.display()))
+        };
         if direction == FilterDirection::Smudge {
             if self.filter_use != FilterUse::Checkout {
                 return Ok(None);
             }
-            let encoded = encoding.and_then(|label| encode(label, input));
+            let encoded = encoding
+                .map(|label| encode(label, input).ok_or_else(|| wrong_encoding(label)))
+                .transpose()?;
             let content = match &encoded {
                 Some(encoded) => encoded,
                 None => input,
@@ -319,10 +328,7 @@ impl Filters<'_> {
         };
         match decode(label, content) {
             Some(decoded) => Ok(Some(decoded)),
-            None if self.filter_use == FilterUse::Add => Err(git2::Error::from_str(&format!(
-                "{}: {label}: {WRONG_ENCODING}",
-                path.display()
-            ))),
+            None if self.filter_use == FilterUse::Add => Err(wrong_encoding(label)),
             None => Ok(cleaned),
         }
     }

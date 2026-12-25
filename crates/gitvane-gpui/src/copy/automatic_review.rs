@@ -1,4 +1,5 @@
 use shared_types::automatic_review::{ReviewPass, ReviewSkip, ReviewStrictness};
+use shared_types::text_safety::sanitize;
 
 pub const REVIEW_SETTINGS_GROUP: &str = "Automatic reviews";
 pub const REVIEW_SETTINGS_NOTE: &str = "Notes are prepared with your own model account, with up to two agent runs per review. GitVane lets the agent read this without asking: the changes of the pull request, the list of files, single files, text search and code search. It can change nothing and post nothing. What it reads goes to the service of the account you chose. A switch covers only its own kind of review. These settings apply to this computer only.";
@@ -13,7 +14,7 @@ pub const REVIEW_CHECK_OWN_HELP: &str =
 pub const REVIEW_STRICTNESS: &str = "How strict";
 pub const REVIEW_STRICTNESS_HELP: &str = "What is worth a note.";
 pub const REVIEW_ACCOUNT: &str = "Account";
-pub const REVIEW_ACCOUNT_HELP: &str = "The account that pays for the reviews.";
+pub const REVIEW_ACCOUNT_HELP: &str = "Only the account you choose is used and pays, also when it reaches a limit. With Automatic, GitVane chooses the account and changes to another one after a limit.";
 pub const REVIEW_MODEL: &str = "Model";
 pub const REVIEW_MODEL_HELP: &str = "Empty uses the model of the account. Press Return to save.";
 pub const REVIEW_MODEL_PLACEHOLDER: &str = "Model of the account";
@@ -61,11 +62,11 @@ pub fn notes_older_commit(head_oid: &str) -> String {
 }
 
 pub fn notes_without_diff(paths: &[String]) -> String {
-    format!("{NOTES_WITHOUT_DIFF} {}", paths.join(", "))
+    format!("{NOTES_WITHOUT_DIFF} {}", sanitize(&paths.join(", ")))
 }
 
 pub fn note_location(path: &str, line: u32) -> String {
-    format!("{path}:{line}")
+    format!("{}:{line}", sanitize(path))
 }
 
 pub fn note_hint(title: &str, failure_case: &str) -> String {

@@ -23,7 +23,7 @@ use super::AppShell;
 use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
 use crate::messages::{MessageSeverity, failure_detail};
-use crate::model::{SharedReviewFeed, ShellPage};
+use crate::model::ShellPage;
 use crate::pull_requests::PullRequestRuntime;
 use crate::system_notifications;
 use crate::theme;
@@ -491,18 +491,9 @@ async fn scan_agent_runs(
     };
     let scanned_at_ms = jiff::Timestamp::now().as_millisecond();
     let runs = backend.watched_runs(since).await;
-    let reviews = shell.read_with(cx, |_, cx| {
-        cx.try_global::<SharedReviewFeed>().map(|shared| Arc::clone(&shared.reviews))
-    });
-    let mut automatic = HashSet::new();
-    if let (Some(reviews), Ok(runs)) = (reviews, &runs) {
-        let reviews = reviews.lock().await;
-        let ids = runs.iter().map(|watched| watched.run.run_id);
-        automatic.extend(ids.filter(|run| reviews.is_automatic_run(*run)));
-    }
     shell.update(cx, |shell, cx| match runs {
         Ok(runs) => {
-            let events = shell.notices.agent_runs.observe_runs(runs, scanned_at_ms, &automatic);
+            let events = shell.notices.agent_runs.observe_runs(runs, scanned_at_ms);
             shell.admit_notifications(events, settings, cx);
         }
         Err(error) => shell.report_notification_source(&error, cx),

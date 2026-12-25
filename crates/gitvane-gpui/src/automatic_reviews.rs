@@ -45,8 +45,14 @@ pub fn follow_automatic_reviews(
             cx.background_executor().timer(theme::AUTOMATIC_REVIEW_INTERVAL).await;
             match surfaces.runtime.due_automatic_reviews(Arc::clone(&surfaces.reviews)).await {
                 Ok(due) => {
-                    if let Some(fact) = due.into_iter().next() {
-                        run_review(&surfaces, fact, cx).await;
+                    for fact in due {
+                        let surfaces = surfaces.clone();
+                        cx.spawn(async move |cx: &mut AsyncApp| {
+                            let pull_request = fact.identity.clone();
+                            run_review(&surfaces, fact, cx).await;
+                            surfaces.reviews.lock().await.ended(&pull_request);
+                        })
+                        .detach();
                     }
                 }
                 Err(error) => report_unavailable(&surfaces, error.to_string(), cx),
@@ -107,7 +113,7 @@ async fn run_review(surfaces: &Surfaces, fact: PullRequestFact, cx: &mut AsyncAp
                     });
                     job = Some((id, None));
                 }
-                follow_pass(surfaces, &review, &mut job, cx).await;
+                follow_pass(surfaces, &review, &mut job, cx);
             }
             outcome = &mut work => break outcome,
             () = poll => {
@@ -116,7 +122,7 @@ async fn run_review(surfaces: &Surfaces, fact: PullRequestFact, cx: &mut AsyncAp
                         Ok(running) => {
                             for (_, review) in running {
                                 if review.pull_request == fact.identity {
-                                    follow_pass(surfaces, &review, &mut job, cx).await;
+                                    follow_pass(surfaces, &review, &mut job, cx);
                                 }
                             }
                         }
@@ -136,7 +142,7 @@ async fn run_review(surfaces: &Surfaces, fact: PullRequestFact, cx: &mut AsyncAp
     }
 }
 
-async fn follow_pass(
+fn follow_pass(
     surfaces: &Surfaces,
     review: &StoredAutomaticReview,
     job: &mut Option<(u64, Option<ReviewPass>)>,
@@ -145,7 +151,6 @@ async fn follow_pass(
     let AutomaticReviewState::Running { pass, .. } = review.state else {
         return;
     };
-    surfaces.reviews.lock().await.started(review);
     let Some((id, shown)) = job else {
         return;
     };

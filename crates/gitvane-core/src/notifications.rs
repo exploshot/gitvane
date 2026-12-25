@@ -347,6 +347,7 @@ impl PullRequestWatch {
 pub struct WatchedRun {
     pub run: AgentRun,
     pub repository: Option<String>,
+    pub automatic: bool,
 }
 
 #[derive(Debug)]
@@ -394,16 +395,13 @@ impl AgentRunWatch {
         &mut self,
         runs: Vec<WatchedRun>,
         scanned_at_ms: i64,
-        automatic: &HashSet<AgentRunId>,
     ) -> Vec<NotificationEvent> {
         let baseline = self.first_scan_ms.is_none();
         self.first_scan_ms.get_or_insert(scanned_at_ms);
         self.last_scan_ms = Some(scanned_at_ms);
         let mut events = Vec::new();
-        for WatchedRun { run, repository } in runs {
-            if matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild)
-                || automatic.contains(&run.run_id)
-            {
+        for WatchedRun { run, repository, automatic } in runs {
+            if automatic || matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
                 continue;
             }
             let known = KnownRun {

@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in GitVane does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, passwords, private keys or private repository content. Security problems go to the private reporting form linked from SECURITY.md, not here.
+  - type: input
+    id: version
+    attributes:
+      label: GitVane version
+      description: The version shown in the app, the package name, or the commit id for a build from source.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS on Apple silicon
+        - Linux x86_64 (Ubuntu 24.04 or other)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a repository with ...
+        2. Choose ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. Remove paths, host names and anything secret before you paste.
+      render: text

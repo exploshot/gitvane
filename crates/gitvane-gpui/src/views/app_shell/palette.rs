@@ -1,4 +1,3 @@
-use gpui::Subscription;
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
@@ -14,11 +13,8 @@ use crate::runtime::index_ready::forward_updates;
 impl AppShell {
     pub(super) fn load_palette_uses(&mut self, store: &SqlStore, cx: &mut Context<Self>) {
         match get_workspace_session(store) {
-            Ok(session) => {
-                if let Some(session) = session {
-                    self.palette.set_uses(session.palette_uses);
-                }
-            }
+            Ok(Some(session)) => self.palette.set_uses(session.palette_uses),
+            Ok(None) => {}
             Err(error) => self.report(copy::PALETTE_USE_FAILED, error, cx),
         }
     }
@@ -56,8 +52,8 @@ impl AppShell {
     }
 
     fn watch_palette_sources(&mut self, cx: &mut Context<Self>) {
-        let mut watch: Vec<Subscription> = Vec::new();
-        watch.push(cx.observe(&self.dashboard, |shell, _, cx| shell.palette_data_changed(cx)));
+        let mut watch =
+            vec![cx.observe(&self.dashboard, |shell, _, cx| shell.palette_data_changed(cx))];
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             watch.push(cx.observe(&panel, |shell, _, cx| shell.palette_data_changed(cx)));
         }

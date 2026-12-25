@@ -489,8 +489,7 @@ fn toggle_row(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
-    let switch = toggle(id, on, action_press(handlers.command, action))
-        .debug_selector(move || id.to_owned());
+    let switch = toggle(id, on, action_press(handlers.command, action));
     option_row(label, state.focusable(switch, id))
         .justify_between()
         .px(px(theme::SPACE_12_PX))

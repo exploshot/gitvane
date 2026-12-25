@@ -9,6 +9,7 @@ use rustix::process::geteuid;
 use shared_errors::Error;
 use tempfile::TempDir;
 
+use crate::clone_process::open_local_repository;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{FILE_SCHEME_PREFIX, filesystem_remote_path, is_filesystem_url};
 use crate::repository::git_err;
@@ -118,11 +119,17 @@ impl CloneSource {
         }
     }
 
-    pub(crate) fn name_remote(&self, clone: &Repository) -> Result<(), Error> {
-        if self.unpacked.is_none() {
-            return Ok(());
-        }
-        clone.remote_set_url(ORIGIN_REMOTE, &self.remote_url).map_err(failed)
+    pub(crate) fn name_remote(
+        &self,
+        clone: &Repository,
+        rewritten_from: Option<&str>,
+    ) -> Result<(), Error> {
+        let url = match (rewritten_from, &self.unpacked) {
+            (Some(typed), _) => typed,
+            (None, Some(_)) => &self.remote_url,
+            (None, None) => return Ok(()),
+        };
+        clone.remote_set_url(ORIGIN_REMOTE, url).map_err(failed)
     }
 
     pub(crate) fn copy_objects(
@@ -131,7 +138,7 @@ impl CloneSource {
         only_tips: bool,
         progress: &mut ObjectProgress<'_>,
     ) -> Result<(), Error> {
-        let source = Repository::open(&self.repository).map_err(failed)?;
+        let source = open_local_repository(&self.repository)?;
         if only_tips {
             pack_tips(&source, clone, progress)
         } else if self.shares_files {

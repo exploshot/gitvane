@@ -194,6 +194,7 @@ impl Walk<'_> {
                 found.push(path);
                 continue;
             }
+            let replaces_file = known.is_some_and(|known| known.file) && self.index.contains(&path);
             path.push(SEPARATOR);
             if let Some(known) = known.filter(|known| !known.below.is_empty()) {
                 below.push(Directory {
@@ -202,10 +203,10 @@ impl Walk<'_> {
                     ignore: ignore.clone(),
                 });
             } else if self.is_nested_repository(&child.on_disk)? {
-                found.push(path);
+                found.extend((!replaces_file).then_some(path));
             } else if self.every_file {
                 below.push(Directory { path, tracked: Vec::new(), ignore: ignore.clone() });
-            } else if self.has_visible_file(&path, ignore.as_ref())? {
+            } else if !replaces_file && self.has_visible_file(&path, ignore.as_ref())? {
                 found.push(path);
             }
         }

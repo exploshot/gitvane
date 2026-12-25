@@ -5,13 +5,14 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use git2::{AttrCheckFlags, Config, FilterDirection, IndexTransaction, Oid, Repository};
+use git2::{AttrCheckFlags, Config, FilterDirection, Oid, Repository};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
@@ -19,6 +20,7 @@ use shared_errors::Error;
 use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
 use crate::git_environment::{GitEnvironmentPolicy, process_cancelled};
+use crate::index_lock::{IndexLock, is_ending};
 use crate::lfs_pointer::{pointer_of, stored_content};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
@@ -109,6 +111,35 @@ pub(crate) enum FilterUse {
 
 pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
+thread_local! {
+    static CANCELLATION: RefCell<Option<Cancellation>> = const { RefCell::new(None) };
+}
+
+pub type Cancellation = Rc<dyn Fn() -> Result<(), Error>>;
+
+struct RestoreCancellation(Option<Cancellation>);
+
+impl Drop for RestoreCancellation {
+    fn drop(&mut self) {
+        CANCELLATION.set(self.0.take());
+    }
+}
+
+pub fn with_cancellation<T>(cancellation: Option<Cancellation>, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreCancellation(CANCELLATION.replace(cancellation));
+    run()
+}
+
+pub(crate) fn cancellation() -> Result<(), Error> {
+    if is_ending() || process_cancelled() {
+        return Err(cancelled());
+    }
+    match CANCELLATION.with_borrow(Clone::clone) {
+        Some(cancellation) => cancellation(),
+        None => Ok(()),
+    }
+}
+
 fn cancelled() -> Error {
     Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() }
 }
@@ -125,7 +156,7 @@ pub(crate) fn cancelled_by(flag: &AtomicBool) -> impl Fn() -> Result<(), Error> 
 pub(crate) fn commit_index(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    lock: IndexTransaction,
+    lock: IndexLock,
 ) -> Result<(), Error> {
     let mut written = false;
     let committed = with_clean_filters(repo, environment, || {
@@ -223,8 +254,7 @@ impl Limits<'_> {
     fn is_cancelled(&self) -> bool {
         let stopped = match self.stopped.take() {
             Some(stopped) => Some(stopped),
-            None if process_cancelled() => Some(cancelled()),
-            None => (self.checkpoint)().err(),
+            None => cancellation().and_then(|()| (self.checkpoint)()).err(),
         };
         let cancelled = stopped.is_some();
         self.stopped.set(stopped);

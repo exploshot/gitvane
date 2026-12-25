@@ -132,6 +132,16 @@ impl Pathspec {
         &self.text
     }
 
+    pub(crate) fn fixed_prefix(&self) -> &[u8] {
+        if self.literal {
+            return &self.text;
+        }
+        match self.text.iter().position(|byte| has_wildcard(&[*byte])) {
+            Some(end) => &self.text[..end],
+            None => &self.text,
+        }
+    }
+
     pub(crate) fn is_exclusion(&self) -> bool {
         self.exclude
     }

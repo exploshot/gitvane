@@ -11,7 +11,7 @@ use crate::status_matches_git::{Setup, TABLE_FLOOR, git, seed, table, write};
 const WORKERS: usize = 8;
 const NO_GIT_CHILD: &str = "GITVANE_STAGING_WITHOUT_GIT";
 const NO_GIT_TEST: &str = "staging_matches_git::staging_and_worktree_creation_need_no_git_program";
-const REQUESTS: [(&[&str], bool); 11] = [
+const REQUESTS: [(&[&str], bool); 13] = [
     (&["."], false),
     (&["."], true),
     (&["dir"], false),
@@ -23,6 +23,8 @@ const REQUESTS: [(&[&str], bool); 11] = [
     (&["b.txt"], false),
     (&["dir/one.txt", "a.txt"], false),
     (&["dir", "missing.txt"], false),
+    (&["dir/*"], false),
+    (&["di*", "dir/one.txt"], false),
 ];
 
 fn stage(root: &Path, pathspecs: &[&str], force: bool) -> Result<(), shared_errors::Error> {
@@ -188,8 +190,10 @@ fn an_unknown_encoding_refuses_the_worktree_and_the_staging() {
         write(root, "wide.txt", "wide\n");
         git(root, &["add", "-A"]);
         write(root, ".gitattributes", &format!("wide.txt text {attribute}\n"));
-        git(root, &["add", ".gitattributes"]);
         let repo = Repository::open(root).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(".gitattributes")).unwrap();
+        index.write().unwrap();
         test_support::commit_index(&repo, "wide", &test_support::test_signature());
         let refused = git_engine::add_worktree_from_start(
             root.to_str().unwrap(),

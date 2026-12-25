@@ -14,6 +14,7 @@ use std::time::Duration;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
+use crate::external_filter::cancellation;
 use crate::git_environment::optional_config;
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
@@ -529,7 +530,7 @@ pub(crate) fn dirty_workdir_paths(
 
 pub(crate) fn edited_paths(repo: &Repository, include_staged: bool) -> Result<Vec<Vec<u8>>, Error> {
     let conventions = Conventions::read(repo)?.checking_every_file();
-    let entries = compared_entries(repo, conventions, &UntrackedFilesMode::No, &|| Ok(()))?;
+    let entries = compared_entries(repo, conventions, &UntrackedFilesMode::No, &cancellation)?;
     changed_paths(entries, include_staged)
 }
 

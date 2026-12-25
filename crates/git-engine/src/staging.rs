@@ -1,4 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
+use crate::index_lock::IndexLock;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -10,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use git2::{
     ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, DiffOptions, FileMode,
-    Index, IndexTransaction, Oid, Patch, Repository,
+    Index, Oid, Patch, Repository,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -30,6 +31,7 @@ use crate::{
     validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
+const INDEX_WRITE: &str = "index_write";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
@@ -96,7 +98,7 @@ pub fn stage_file_with_retry(
         match std::fs::symlink_metadata(target) {
             Ok(metadata) => {
                 checkpoint()?;
-                let Some((mut index, lock)) = locked_index(&repo)? else {
+                let Some((mut index, lock)) = IndexLock::try_take(&repo, INDEX_WRITE)? else {
                     return Ok(IndexAttempt::Locked);
                 };
                 let options = AddOptions { force: !metadata.is_dir(), intent_to_add: false };
@@ -105,7 +107,7 @@ pub fn stage_file_with_retry(
                 write_index(&repo, lock, ())
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let Some((mut index, lock)) = locked_index(&repo)? else {
+                let Some((mut index, lock)) = IndexLock::try_take(&repo, INDEX_WRITE)? else {
                     return Ok(IndexAttempt::Locked);
                 };
                 let indexed =
@@ -253,7 +255,7 @@ pub fn stage_pathspec_with_retry(
 ) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
-        let Some((mut index, lock)) = locked_index(&repo)? else {
+        let Some((mut index, lock)) = IndexLock::try_take(&repo, INDEX_WRITE)? else {
             return Ok(IndexAttempt::Locked);
         };
         let before = index_entry_states(&index);
@@ -279,22 +281,7 @@ fn changed_entry_paths(before: &IndexEntryStates, after: &IndexEntryStates) -> V
         .collect()
 }
 
-fn locked_index(repo: &Repository) -> Result<Option<(Index, IndexTransaction)>, Error> {
-    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    let lock = match index.transaction() {
-        Ok(lock) => lock,
-        Err(error) if error.code() == git2::ErrorCode::Locked => return Ok(None),
-        Err(error) => return Err(staging_err("index_write", error)),
-    };
-    index.read(true).map_err(|err| staging_err("index_read", err))?;
-    Ok(Some((index, lock)))
-}
-
-fn write_index<T>(
-    repo: &Repository,
-    lock: IndexTransaction,
-    value: T,
-) -> Result<IndexAttempt<T>, Error> {
+fn write_index<T>(repo: &Repository, lock: IndexLock, value: T) -> Result<IndexAttempt<T>, Error> {
     commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     Ok(IndexAttempt::Complete(value))
 }
@@ -308,7 +295,7 @@ fn index_paths_with_retry<T>(
 ) -> Result<T, Error> {
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, checkpoint, || {
-        let Some((mut index, lock)) = locked_index(&repo)? else {
+        let Some((mut index, lock)) = IndexLock::try_take(&repo, INDEX_WRITE)? else {
             return Ok(IndexAttempt::Locked);
         };
         let operands = paths
@@ -1025,7 +1012,7 @@ fn write_partial_index(repo: &Repository, path: &str, content: &[u8]) -> Result<
         .map_err(|err| git_err("repo_index", err))?
         .get_path(&relative, 0)
         .ok_or_else(unsupported_partial)?;
-    let Some((mut index, lock)) = locked_index(repo)? else {
+    let Some((mut index, lock)) = IndexLock::try_take(repo, INDEX_WRITE)? else {
         return Err(Error::WorktreeLockedByAgent {
             worktree_path: repo.path().display().to_string(),
         });

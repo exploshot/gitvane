@@ -186,8 +186,7 @@ pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::{
-    checkout_branch, checkout_branch_with_checkpoint, checkout_commit,
-    checkout_commit_with_checkpoint, create_branch, delete_branch,
+    checkout_branch, checkout_commit, create_branch, delete_branch,
 };
 pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
@@ -233,6 +232,7 @@ pub use discard::{delete_discard, expire_discards, list_discards, restore_discar
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
+pub use external_filter::{Cancellation, with_cancellation};
 pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
@@ -481,7 +481,9 @@ pub use watch_snapshot::{
 };
 
 mod index_add;
+mod index_lock;
 mod index_lock_retry;
+pub use index_lock::release_index_locks;
 pub use index_lock_retry::SystemIndexLockWait;
 pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,

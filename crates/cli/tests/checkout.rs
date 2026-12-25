@@ -1,3 +1,6 @@
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
 use crate::common;
 
 use common::{Fixture, TRACKED, assert_failure, assert_success, json_in};
@@ -5,6 +8,10 @@ use common::{Fixture, TRACKED, assert_failure, assert_success, json_in};
 const TOPIC_CONTENT: &str = "two\n";
 const DIRTY_CONTENT: &str = "dirty-conflict\n";
 const INITIAL_CONTENT: &str = "one\n";
+const SLOW_SMUDGE: &str = "touch .git/filter-started; sleep 60; cat";
+const TERMINATED_EXIT: i32 = 143;
+const FILTER_START_LIMIT: Duration = Duration::from_secs(30);
+const FILTER_POLL: Duration = Duration::from_millis(20);
 
 fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
     test_support::write_and_stage(&fixture.repo, TRACKED, TOPIC_CONTENT);
@@ -134,4 +141,35 @@ fn checkout_commit_refuses_staged_tracked_changes() {
     index.write().unwrap();
 
     assert_dirty_checkout_commit_refused(&fixture);
+}
+
+#[test]
+fn a_terminated_checkout_releases_the_index_and_keeps_the_files() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    fixture.repo.config().unwrap().set_str("filter.slow.smudge", SLOW_SMUDGE).unwrap();
+    let git_directory = fixture.path.join(".git");
+    std::fs::create_dir_all(git_directory.join("info")).unwrap();
+    std::fs::write(git_directory.join("info/attributes"), "* filter=slow\n").unwrap();
+    let head = fixture.repo.head().unwrap().name().unwrap().to_owned();
+
+    let mut child = common::gv_command(&fixture.path, ["checkout", "topic"])
+        .env(common::GITVANE_DATA_DIR, common::isolated_data_dir(&fixture.path))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while !git_directory.join("filter-started").exists() {
+        assert!(child.try_wait().unwrap().is_none(), "the checkout ended before its filter ran");
+        assert!(started.elapsed() < FILTER_START_LIMIT, "the filter did not start");
+        std::thread::sleep(FILTER_POLL);
+    }
+    assert!(git_directory.join("index.lock").exists());
+    assert!(Command::new("kill").arg(child.id().to_string()).status().unwrap().success());
+
+    assert_eq!(child.wait().unwrap().code(), Some(TERMINATED_EXIT));
+    assert!(!git_directory.join("index.lock").exists());
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
+    assert_eq!(fixture.repo.head().unwrap().name().unwrap(), head);
 }

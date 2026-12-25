@@ -12,6 +12,7 @@ use workspace_runtime::bisect_run::{
     self, BisectRunCancellation, BisectRunEnd, BisectRunSetup, BisectRunStop, NoopBisectRunProgress,
 };
 use workspace_runtime::flow_execution::FlowProgress;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::local_checks::repository_check_guest;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
@@ -392,11 +393,10 @@ async fn run_automatic(
                 .map_err(Failure::from)
         },
     ));
-    let mut signal = Box::pin(tokio::signal::ctrl_c());
+    let mut signals = Signals::listen()?;
     let end = tokio::select! {
         biased;
-        result = &mut signal => {
-            result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        _ = signals.received() => {
             cancel.send_replace(true);
             (&mut run_future).await?
         }

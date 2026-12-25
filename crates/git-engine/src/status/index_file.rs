@@ -156,6 +156,11 @@ impl IndexFile {
         self.written <= stat.mtime
     }
 
+    pub(super) fn contains(&self, path: &[u8]) -> bool {
+        let start = self.entries.partition_point(|entry| entry.path.as_slice() < path);
+        self.entries.get(start).is_some_and(|entry| entry.path == path)
+    }
+
     pub(super) fn under(&self, within: Range<usize>, prefix: &[u8]) -> Range<usize> {
         let entries = &self.entries[within.clone()];
         let start = entries.partition_point(|entry| entry.path.as_slice() < prefix);

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use git2::{Config, ErrorCode, IndexTime, Oid, Repository};
+use git2::{Config, IndexTime, Oid, Repository};
 use shared_errors::Error;
 
 use super::index_file::{Stat, is_plain_index};
@@ -11,6 +11,7 @@ use super::{STATUS_CONFIG_OPERATION, STATUS_INDEX_OPERATION, STATUSES_OPERATION}
 use crate::GitEnvironmentPolicy;
 use crate::discard::index_entry;
 use crate::external_filter::commit_index;
+use crate::index_lock::IndexLock;
 use crate::repository::{git_err, index_path};
 
 const MAX_REPOSITORIES: usize = 64;
@@ -78,16 +79,12 @@ pub(super) fn write_to_index(repo: &Repository) -> Result<(), Error> {
         return Ok(());
     };
     let failed = |error| git_err(STATUS_INDEX_OPERATION, error);
-    let mut index = repo.index().map_err(failed)?;
-    let lock = match index.transaction() {
-        Ok(lock) => lock,
-        Err(error) if error.code() == ErrorCode::Locked => return Ok(()),
-        Err(error) => return Err(failed(error)),
+    let Some((mut index, lock)) = IndexLock::try_take(repo, STATUS_INDEX_OPERATION)? else {
+        return Ok(());
     };
     if !is_plain_index(&index_path(repo), repo.object_format())? {
         return Ok(());
     }
-    index.read(true).map_err(failed)?;
     for (path, Refreshed { id, mode, stat }) in refreshed.iter() {
         let mut entry = index_entry(path.clone(), *id, *mode);
         entry.mtime = IndexTime::new(stat.mtime.0 as i32, stat.mtime.1);

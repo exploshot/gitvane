@@ -38,6 +38,7 @@ use store::open_app_sql_store;
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
@@ -85,6 +86,10 @@ fn main() {
         Err(error) => fail(STAGE_RUNTIME, error),
     };
     let entered = tokio_runtime.enter();
+    match Signals::listen() {
+        Ok(signals) => drop(tokio_runtime.spawn(signals.exit_when_received())),
+        Err(error) => fail(STAGE_RUNTIME, error),
+    }
     let data_dir = match app_data_dir() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),

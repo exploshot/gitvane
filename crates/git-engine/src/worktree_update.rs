@@ -7,17 +7,18 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use git2::{
-    Delta, Diff, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, IndexTime,
-    IndexTransaction, Oid, Repository, Tree, build::CheckoutBuilder,
+    Delta, Diff, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, IndexTime, Oid,
+    Repository, Tree,
 };
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout::CHECKOUT_REFUSED;
-use crate::checkout_filters::{recovery_path, restoring_on_failure};
+use crate::checkout_filters::{recovery_path, restoring_on_failure, write_filtered};
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
-use crate::external_filter::{Checkpoint, FilterUse, commit_index, with_filter_session};
+use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
+use crate::index_lock::IndexLock;
 use crate::path_identity::encode;
 use crate::repository::git_err;
 use crate::status::{SparsePatterns, edited_paths};
@@ -55,18 +56,15 @@ pub(crate) fn update_worktree(
     previous: Option<&Tree<'_>>,
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
-    checkpoint: Checkpoint<'_>,
 ) -> Result<(), Error> {
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
-    let (mut index, lock) = locked_index(repo)?;
+    let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let mut changes = changes(&diff)?;
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
-    restoring_on_failure(repo, &diff, environment, || {
-        update.apply(&mut index, lock, environment, checkpoint)
-    })
+    restoring_on_failure(repo, &diff, environment, || update.apply(&mut index, lock, environment))
 }
 
 pub(crate) fn fill_new_worktree(
@@ -74,22 +72,14 @@ pub(crate) fn fill_new_worktree(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
-    let (mut index, lock) = locked_index(repo)?;
+    let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
         &mut index,
         lock,
         environment,
-        &|| Ok(()),
     )
-}
-
-fn locked_index(repo: &Repository) -> Result<(Index, IndexTransaction), Error> {
-    let mut index = repo.index().map_err(failed)?;
-    let lock = index.transaction().map_err(failed)?;
-    index.read(true).map_err(failed)?;
-    Ok((index, lock))
 }
 
 struct Update<'a> {
@@ -104,9 +94,8 @@ impl Update<'_> {
     fn apply(
         &self,
         index: &mut Index,
-        lock: IndexTransaction,
+        lock: IndexLock,
         environment: GitEnvironmentPolicy,
-        checkpoint: Checkpoint<'_>,
     ) -> Result<(), Error> {
         let Self { repo, previous, tree, changes, sparse } = *self;
         let written: Vec<_> = changes
@@ -115,7 +104,7 @@ impl Update<'_> {
             .map(|(path, change)| (bytes_path(path), change))
             .collect();
         clear_replaced(repo, &written)?;
-        with_filter_session(repo, environment, FilterUse::Checkout, checkpoint, |session| {
+        with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
             let (attributes, files): (Vec<_>, Vec<_>) = written
                 .iter()
                 .filter(|(_, change)| !is_gitlink(change.new.or(change.old)))
@@ -351,17 +340,7 @@ fn write_files(
             repo.find_tree(empty.map_err(failed)?).map_err(failed)?
         }
     };
-    let mut checkout = CheckoutBuilder::new();
-    checkout
-        .force()
-        .refresh(false)
-        .write_index(false)
-        .disable_pathspec_match(true)
-        .baseline(&baseline);
-    for (path, _) in files {
-        checkout.path(*path).map_err(failed)?;
-    }
-    repo.checkout_tree(tree.as_object(), Some(&mut checkout)).map_err(failed)
+    write_filtered(repo, &baseline, tree, files.iter().map(|(path, _)| *path))
 }
 
 fn clear_replaced(repo: &Repository, written: &[(&Path, &Change)]) -> Result<(), Error> {

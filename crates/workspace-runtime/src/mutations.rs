@@ -41,6 +41,7 @@ use shared_types::{
 };
 use shared_types::{SwitchWithChangesOutcome, SwitchWithChangesRequest};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
@@ -1128,6 +1129,7 @@ where
     let (deletion_sender, mut deletion) = oneshot::channel();
     let outcome = scheduler
         .run_mutation(interruption, Some(common), job, move |context| {
+            let external_checkpoint: git_engine::Cancellation = Rc::new(external_checkpoint);
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint()?;
@@ -1168,7 +1170,7 @@ where
                     admission.with_binding(check)?;
                 }
                 let dispatch = || {
-                    git_engine::with_process_limit(process_limit, || {
+                    let run = || {
                         dispatch_mutation(
                             path,
                             operation.clone(),
@@ -1182,6 +1184,10 @@ where
                             &begin_publication,
                             &mut staged,
                         )
+                    };
+                    let cancellation = Some(Rc::clone(&external_checkpoint));
+                    git_engine::with_cancellation(cancellation, || {
+                        git_engine::with_process_limit(process_limit, run)
                     })
                 };
                 result = Some(admission.with_binding(|| {
@@ -1855,11 +1861,10 @@ fn dispatch_mutation(
             git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
-            git_engine::checkout_branch_with_checkpoint(path, &request, environment, checkpoint)
-                .map(MutationResult::Checkout)
+            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
         }
         MutationOperation::CheckoutCommit { commit_oid } => {
-            git_engine::checkout_commit_with_checkpoint(path, &commit_oid, environment, checkpoint)
+            git_engine::checkout_commit(path, &commit_oid, environment)
                 .map(MutationResult::CheckoutCommit)
         }
         MutationOperation::CreateBranch { request } => {

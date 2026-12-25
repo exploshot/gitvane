@@ -9,7 +9,7 @@ use git2::{FileMode, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, 
 use shared_errors::Error;
 
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
-use crate::external_filter::{FilterUse, with_filters};
+use crate::external_filter::{FilterUse, cancellation, with_filters};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::pathspecs::Pathspec;
 use crate::repository::git_err;
@@ -55,6 +55,7 @@ pub(crate) fn add_to_index(
     if pathspecs.is_empty() {
         return Ok(());
     }
+    let checkpoint = &|| cancellation().and_then(|()| checkpoint());
     let root =
         repo.workdir().ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
     let conventions = Conventions::read(repo)?;
@@ -305,8 +306,8 @@ impl Addition<'_> {
     fn refuse_ignored(&self, index: &Index, pathspecs: &[Pathspec]) -> Result<(), Error> {
         let mut ignored = BTreeSet::new();
         for spec in pathspecs.iter().filter(|spec| !spec.is_exclusion()) {
-            let named = without_separator(spec.text());
-            if named.is_empty() || self.metadata(spec.text())?.is_none() {
+            let named = without_separator(spec.fixed_prefix());
+            if named.is_empty() {
                 continue;
             }
             let ends = named
@@ -317,11 +318,14 @@ impl Addition<'_> {
                 .chain(std::iter::once(named.len()));
             for end in ends {
                 let path = &named[..end];
+                if self.metadata(path)?.is_none() {
+                    break;
+                }
                 let is_ignored = self
                     .repo
                     .status_should_ignore(relative(path))
                     .map_err(|error| git_err(OPERATION, error))?;
-                if is_ignored && !is_indexed(index, path) && indexed_below(index, path).is_empty() {
+                if is_ignored && !is_indexed(index, path) {
                     ignored.insert(path.to_vec());
                     break;
                 }

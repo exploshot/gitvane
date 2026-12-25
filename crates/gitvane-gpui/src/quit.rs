@@ -10,6 +10,7 @@ use shared_errors::{Error, Result};
 use store::{CacheCompaction, CacheInstance, StoreHandle, compact_cache_store, seal_cache_store};
 use tokio::runtime::Handle;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::interrupt::LOCK_RELEASE_BUDGET;
 use workspace_runtime::jobs::GitScheduler;
 
 use crate::copy;
@@ -162,6 +163,7 @@ impl CacheSettler {
 }
 
 pub fn exit_if_still_running() {
+    git_engine::release_index_locks(LOCK_RELEASE_BUDGET);
     std::thread::sleep(EXIT_BUDGET);
     std::process::exit(EXIT_QUIT)
 }

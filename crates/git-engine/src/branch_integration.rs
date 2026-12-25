@@ -844,7 +844,7 @@ fn publish_result(
             }));
         }
         let object = repo.find_object(result, None).map_err(|error| git_err(OPERATION, error))?;
-        safe_checkout(repo, &object, branch_ref, environment, &|| Ok(()))?;
+        safe_checkout(repo, &object, branch_ref, environment)?;
     }
     if let Err(error) = update_ref(repo, branch_ref, previous, result) {
         if !current {

@@ -1140,9 +1140,7 @@ fn restore_index(repo: &Repository, before: &Files, after: &Files) -> Result<Vec
     if paths.is_empty() {
         return Ok(unstaged);
     }
-    let mut index = repo.index().map_err(git_error)?;
-    let lock = index.transaction().map_err(git_error)?;
-    index.read(true).map_err(git_error)?;
+    let (mut index, lock) = crate::index_lock::IndexLock::take(repo, OPERATION)?;
     for raw in paths {
         let relative = Path::new(OsStr::from_bytes(raw));
         let current = index.get_path(relative, 0).map(|entry| (entry.id, entry.mode));

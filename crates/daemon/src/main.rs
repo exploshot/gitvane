@@ -37,6 +37,7 @@ use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::daemon_runtime::{FINISH_SIGNAL, HostLifetime, SERVE_LOCAL_ARGUMENT};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
+use workspace_runtime::interrupt::LOCK_RELEASE_BUDGET;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
@@ -644,6 +645,7 @@ async fn serve_listener(
         }
     };
     drop(listener);
+    git_engine::release_index_locks(LOCK_RELEASE_BUDGET);
     outcome
 }
 async fn until_unused(

@@ -281,10 +281,11 @@ impl ProcessGroupGuard {
         let mut deadline = tokio::time::Instant::now() + grace;
         let mut killed = false;
         loop {
-            let _ = child
+            let leader_reaped = child
                 .try_wait()
-                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-            if group_settled(group).await? {
+                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?
+                .is_some();
+            if leader_reaped && group_settled(group).await? {
                 self.group = None;
                 return Ok(true);
             }

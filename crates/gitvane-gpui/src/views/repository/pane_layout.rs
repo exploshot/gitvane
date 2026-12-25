@@ -43,15 +43,19 @@ impl RepositoryView {
                 .child(bisect)
                 .into_any_element()
         });
+        let toggle = |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.toggle_history_menu(cx)
+        };
+        let trigger = icon_button(
+            HISTORY_ACTIONS_ID,
+            IconName::Ellipsis,
+            copy::HISTORY_ACTIONS,
+            IconButtonKind::Toggle { pressed: self.history_menu_open },
+            press(cx.listener(toggle)),
+        );
         let menu = dropdown_host(
             HISTORY_ACTIONS_ID,
-            icon_button(
-                HISTORY_ACTIONS_ID,
-                IconName::Ellipsis,
-                copy::HISTORY_ACTIONS,
-                IconButtonKind::Toggle { pressed: self.history_menu_open },
-                press(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx))),
-            ),
+            open_on_arrows(trigger, self.history_menu_open, cx.listener(toggle)),
             panel,
             theme::HISTORY_MENU_WIDTH_PX,
             DropdownAlign::End,

@@ -26,6 +26,8 @@ pub mod agent_run_metrics;
 pub mod agent_runtime;
 pub mod companion;
 pub mod conflict_agent;
+mod cvss4;
+mod cvss4_scores;
 pub mod relay_space;
 pub mod review_target;
 pub use conflict_agent::{

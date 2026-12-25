@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView, RepositorySurface,
-    RowView,
+    AgentsMode, HighlightStep, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView,
+    RepositorySurface, RowView,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -14,12 +14,6 @@ use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry,
 };
 use crate::theme;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaletteStep {
-    Previous,
-    Next,
-}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum FileListing {
@@ -63,13 +57,15 @@ impl CommandPalette {
         self.searching = false;
     }
 
-    pub fn step(&mut self, step: PaletteStep, count: usize) {
+    pub fn step(&mut self, step: HighlightStep, count: usize) {
         let Some(current) = self.active(count) else {
             return;
         };
         self.active = match step {
-            PaletteStep::Next => (current + 1) % count,
-            PaletteStep::Previous => (current + count - 1) % count,
+            HighlightStep::First => 0,
+            HighlightStep::Last => count - 1,
+            HighlightStep::Next => (current + 1) % count,
+            HighlightStep::Previous => (current + count - 1) % count,
         };
     }
 

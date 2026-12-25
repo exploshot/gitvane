@@ -40,6 +40,20 @@ impl MenuHighlight {
         }
     }
 
+    pub fn jump(&mut self, typed: char, labels: &[impl AsRef<str>]) -> Option<usize> {
+        let count = labels.len();
+        let start = self.index.map_or(0, |index| index + 1);
+        let starts = |index: &usize| {
+            let first = labels[*index].as_ref().chars().next();
+            first.is_some_and(|first| first.to_lowercase().eq(typed.to_lowercase()))
+        };
+        let landed = (0..count).map(|offset| (start + offset) % count).find(starts);
+        if landed.is_some() {
+            self.index = landed;
+        }
+        landed
+    }
+
     pub fn step(&mut self, step: HighlightStep, enabled: &[bool]) {
         let count = enabled.len();
         let landed = match (step, self.index) {

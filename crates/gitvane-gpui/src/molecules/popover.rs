@@ -3,11 +3,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, Entity, FocusHandle, MouseButton,
-    MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Deferred, Div, ElementId, Entity, FocusHandle,
+    MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 
-use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
+use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface, tab_reachable};
 use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP};
 use crate::model::HighlightStep;
 use crate::molecules::IssueHover;
@@ -53,11 +54,11 @@ pub fn popover_host(
 pub fn open_on_arrows(
     trigger: Stateful<Div>,
     open: bool,
-    on_open: impl Fn(&mut App) + 'static,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    trigger.tab_index(0).on_key_down(move |event, _, cx| {
+    tab_reachable(trigger).on_key_down(move |event, window, cx| {
         if !open && matches!(event.keystroke.key.as_str(), KEY_DOWN | KEY_UP) {
-            on_open(cx);
+            on_open(&ClickEvent::default(), window, cx);
             cx.stop_propagation();
         }
     })

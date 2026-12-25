@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_press, action_press_if,
-    badge, button, heading, icon_button, muted_text,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, action_press,
+    action_press_if, badge, button, heading, icon_button, muted_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +14,7 @@ use crate::element_ids::{
     flow_action_id,
 };
 use crate::model::{FlowAction, FlowLibraryModel, flow_state_name, flow_version_label};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 use shared_types::flow::FlowSummary;
@@ -45,6 +45,8 @@ fn more_menu(
         IconButtonKind::Toggle { pressed: model.more_open() },
         action_press(on_action, FlowAction::ToggleMore),
     );
+    let opener = action_click(on_action, FlowAction::ToggleMore);
+    let trigger = open_on_arrows(trigger, model.more_open(), opener);
     let handler = Rc::clone(on_action);
     dropdown_host(
         FLOW_MORE_ID,

@@ -322,7 +322,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn step_palette(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
+    pub(super) fn step_palette(&mut self, step: HighlightStep, cx: &mut Context<Self>) {
         self.palette.step(step, self.palette.entries().len());
         self.reveal_palette_selection();
         cx.notify();

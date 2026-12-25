@@ -11,7 +11,7 @@ use crate::copy;
 use crate::element_ids::{PR_HEADER_OVERFLOW_ID, PR_HEADER_SCOPE_ID};
 use crate::molecules::{
     DropdownAlign, OverflowItem, OverflowMenu, Segment, SwitcherChoice, SwitcherPanel, choice_row,
-    dropdown_host, overflow_menu, segmented_control, switcher_panel,
+    dropdown_host, open_on_arrows, overflow_menu, segmented_control, switcher_panel,
 };
 use crate::theme;
 use gpui_base::h_flex;
@@ -84,13 +84,11 @@ fn dismiss<A: Clone + 'static>(
 
 fn dropdown<A: Clone + 'static>(spec: HeaderDropdown<A>, on_action: &ActionHandler<A>) -> Div {
     let HeaderDropdown { id, label, badge, align, width_px, panel, actions } = spec;
+    let open = panel.is_some();
+    let on_click = Box::new(toggle(open, &actions, on_action));
+    let control = button(ButtonKind::Secondary, id, label, Some(on_click));
     let trigger = layout::inline(layout::COMPACT)
-        .child(button(
-            ButtonKind::Secondary,
-            id,
-            label,
-            Some(Box::new(toggle(panel.is_some(), &actions, on_action))),
-        ))
+        .child(open_on_arrows(control, open, toggle(open, &actions, on_action)))
         .children(badge.filter(|count| *count > 0).map(|count| count_badge(count.to_string())));
     dropdown_host(id, trigger, panel, width_px, align, dismiss(actions, on_action))
 }
@@ -127,6 +125,7 @@ fn scope<A: Clone + 'static>(spec: HeaderScope<A>, on_action: &ActionHandler<A>)
                     title: Some(copy::PR_HEADER_SCOPE_TITLE),
                     search: None,
                     rows: rows.into_iter().map(|row| scope_row(row, on_action)).collect(),
+                    highlighted: None,
                     empty: copy::PR_FACET_EMPTY,
                     footer: Vec::new(),
                 })

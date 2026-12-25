@@ -551,7 +551,7 @@ where
     T: 'a,
 {
     let mut rows: Vec<_> = rows.collect();
-    rows.sort_by_key(|row| Reverse(uses.get(key(row))));
+    rows.sort_by_key(|row| Reverse(uses.get(key(*row))));
     let mut ranked = Ranked::default();
     for row in rows {
         if ranked.is_full() {

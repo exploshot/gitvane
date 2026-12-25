@@ -109,20 +109,22 @@ impl RepositoryView {
         if self.commit_suggestion.running() {
             return;
         }
+        let refuse = |reason, cx: &mut Context<Self>| {
+            let error = Error::AiHelp { reason };
+            push_failure(&self.messages, copy::COMMIT_SUGGESTION_FAILED, &error, cx);
+        };
+        if matches!(self.state, RepositoryState::Remote) {
+            return refuse(AiHelpRefusal::RemoteRepository, cx);
+        }
         let Some(backend) = self.managed_backend() else {
-            push_failure(
-                &self.messages,
-                copy::COMMIT_SUGGESTION_FAILED,
-                &Error::AiHelp { reason: AiHelpRefusal::Off },
-                cx,
-            );
-            return;
+            return refuse(AiHelpRefusal::Off, cx);
         };
         let (run, hint) = self.commit_suggestion.start(kind, self.composer.snapshot());
         let runtime = self.runtime.clone();
         let path = self.shown_path();
         let amend = self.composer.amend();
         let identity_email = self.identity.as_ref().map(|identity| identity.email.clone());
+        let collected_from = backend.repository_clone(path.clone());
         let bindings = backend.tracker_bindings(path.clone());
         let (sender, receiver) = watch::channel(false);
         self.commit_suggestion_cancel = Some(sender);
@@ -130,6 +132,7 @@ impl RepositoryView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let prepared = async {
                 let bindings = bindings.await?;
+                let collected_from = collected_from.await?;
                 let request =
                     CommitSuggestionMaterialRequest { amend, identity_email, bindings, hint };
                 let material =
@@ -138,7 +141,7 @@ impl RepositoryView {
                     })
                     .await?;
                 let basis = material.basis.clone();
-                Ok((basis, backend.commit_suggestion_prepare(material).await?))
+                Ok((basis, backend.commit_suggestion_prepare(collected_from, material).await?))
             }
             .await;
             let Some(view) = this.upgrade() else {

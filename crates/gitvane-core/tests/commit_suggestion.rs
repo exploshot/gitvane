@@ -6,13 +6,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::ai_help::{MaterialCandidate, set_ai_help_settings};
+use gitvane_core::ai_help::{
+    AiHelpPreparedRequest, MaterialCandidate, RepositoryClone, repository_clone,
+    set_ai_help_settings,
+};
 use gitvane_core::commit_suggestion::{
     CommitSuggestionBasis, CommitSuggestionMaterial, CommitSuggestionMaterialRequest,
     commit_suggestion_basis, gather_commit_suggestion_material, parse_previous_suggestion,
     prepare_commit_suggestion, send_commit_suggestion,
 };
-use shared_errors::{CommitSuggestionRefusal, Error};
+use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AiHelpModelAssignment, AiHelpService, AiHelpSettings,
     MaterialOmission,
@@ -20,6 +23,7 @@ use shared_types::ai_help::{
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
+use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{
     CommitMessageRule, CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine,
     DiffLineOrigin, DiffTarget, EMPTY_TREE_SHA, GraphPage, MergeState, MessageInsights,
@@ -164,7 +168,7 @@ async fn a_file_whose_old_or_new_path_is_ignored_is_left_out() {
     };
     let mut gathered = repository.gather(false, new_hint()).await.expect("material");
     gathered.basis.repository = root;
-    let prepared = prepare_commit_suggestion(store, gathered).await.expect("prepared");
+    let prepared = prepare_at(store, gathered).await.expect("prepared");
     let details = prepared.details();
     let ignored: Vec<_> = details
         .omitted
@@ -192,7 +196,7 @@ async fn nothing_is_sent_when_every_changed_file_is_left_out() {
     let hint = CommitSuggestionHint { typed_text: Some("my wish".to_owned()), ..new_hint() };
     let mut gathered = repository.gather(false, hint).await.expect("material");
     gathered.basis.repository = root;
-    let refusal = prepare_commit_suggestion(store, gathered).await.expect_err("refused");
+    let refusal = prepare_at(store, gathered).await.expect_err("refused");
     expect_refusal(refusal, CommitSuggestionRefusal::EverythingLeftOut);
 }
 
@@ -233,6 +237,34 @@ async fn local_service(scratch: &Path, address: &str) -> (Arc<store::SqlStore>, 
     };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("settings");
     (store, root.canonicalize().expect("canonical repository"))
+}
+
+async fn clone_at(root: &Path) -> RepositoryClone {
+    let endpoint = RepositoryEndpoint::Local { path: root.to_path_buf() };
+    repository_clone(endpoint).await.expect("clone")
+}
+
+async fn prepare_at(
+    store: Arc<store::SqlStore>,
+    suggestion: CommitSuggestionMaterial,
+) -> Result<AiHelpPreparedRequest, Error> {
+    let clone = clone_at(&suggestion.basis.repository).await;
+    prepare_commit_suggestion(store, clone, suggestion).await
+}
+
+#[tokio::test]
+async fn content_of_a_replaced_clone_is_refused() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root) = local_service(scratch.path(), "http://127.0.0.1:9/v1").await;
+    let before = clone_at(&root).await;
+    let staged = Repository::staged(DiffTarget::IndexToHead);
+    let mut gathered = staged.gather(false, new_hint()).await.expect("material");
+    gathered.basis.repository = root.clone();
+    std::fs::remove_dir_all(root.join(".git")).expect("remove the clone");
+    git2::Repository::init(&root).expect("clone again");
+    let refusal = prepare_commit_suggestion(store, before, gathered).await.expect_err("replaced");
+    let expected = AiHelpRefusal::RepositoryChanged;
+    assert!(matches!(&refusal, Error::AiHelp { reason } if *reason == expected), "{refusal:?}");
 }
 
 async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
@@ -279,8 +311,7 @@ async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
         }],
         former_paths: HashMap::new(),
     };
-    let prepared =
-        prepare_commit_suggestion(Arc::clone(&store), suggestion).await.expect("prepared");
+    let prepared = prepare_at(Arc::clone(&store), suggestion).await.expect("prepared");
     let (_sender, cancel) = watch::channel(false);
     let outcome = send_commit_suggestion(store, prepared, cancel).await;
     server.join().expect("server");

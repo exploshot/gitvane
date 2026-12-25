@@ -305,12 +305,16 @@ fn consent_key(service: &AiHelpServiceIdentity, model: &str) -> Result<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RepositoryClone {
+pub struct RepositoryClone {
     directory: String,
     identity: Option<String>,
 }
 
 impl RepositoryClone {
+    fn of(repository: &RepositoryEndpoint) -> Result<Self> {
+        Self::read(repository_directory(local_folder(repository)?)?)
+    }
+
     fn read(directory: String) -> Result<Self> {
         let identity = clone_identity(Path::new(&directory))?;
         Ok(Self { directory, identity })
@@ -326,6 +330,10 @@ impl RepositoryClone {
         }
         Ok(())
     }
+}
+
+pub async fn repository_clone(repository: RepositoryEndpoint) -> Result<RepositoryClone> {
+    blocking(move || RepositoryClone::of(&repository)).await
 }
 
 fn local_folder(repository: &RepositoryEndpoint) -> Result<&Path> {
@@ -789,16 +797,31 @@ pub async fn prepare(
     store: Arc<SqlStore>,
     request: AiHelpAskRequest,
 ) -> Result<AiHelpPreparedRequest> {
-    blocking(move || prepared(&store, request)).await
+    blocking(move || prepared(&store, request, None)).await
 }
 
-fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPreparedRequest> {
+pub(crate) async fn prepare_collected(
+    store: Arc<SqlStore>,
+    request: AiHelpAskRequest,
+    collected_from: RepositoryClone,
+) -> Result<AiHelpPreparedRequest> {
+    blocking(move || prepared(&store, request, Some(collected_from))).await
+}
+
+fn prepared(
+    store: &SqlStore,
+    request: AiHelpAskRequest,
+    collected_from: Option<RepositoryClone>,
+) -> Result<AiHelpPreparedRequest> {
     if request.instruction.len() > AI_HELP_MAX_QUESTION_BYTES {
         return Err(refused(AiHelpRefusal::InstructionTooLarge));
     }
     let service = connection(store, &store::get_ai_help_settings(store)?)?.service;
     let model = service.models.model_for(request.function).to_owned();
-    let clone = RepositoryClone::read(repository_directory(local_folder(&request.repository)?)?)?;
+    let clone = RepositoryClone::of(&request.repository)?;
+    if collected_from.is_some_and(|before| before != clone) {
+        return Err(refused(AiHelpRefusal::RepositoryChanged));
+    }
     let may_cost_money = may_cost_money(&service.address)?;
     let (consent, size_must_be_shown) = if service.account.is_none() {
         (AiHelpConsentState::NotRequired, may_cost_money)

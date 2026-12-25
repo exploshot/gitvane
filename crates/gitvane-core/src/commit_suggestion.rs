@@ -25,7 +25,8 @@ use workspace_runtime::message_insights;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
-    AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, prepare, send,
+    AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, RepositoryClone,
+    prepare_collected, send,
 };
 
 const LEAVE_OUT_IGNORED: &str = "leave_out_ignored_material";
@@ -385,6 +386,7 @@ fn leave_out_ignored(
 
 pub async fn prepare_commit_suggestion(
     store: Arc<SqlStore>,
+    collected_from: RepositoryClone,
     suggestion: CommitSuggestionMaterial,
 ) -> Result<AiHelpPreparedRequest> {
     let CommitSuggestionMaterial { basis, instruction, mut material, former_paths } = suggestion;
@@ -397,7 +399,7 @@ pub async fn prepare_commit_suggestion(
     let repository = RepositoryEndpoint::Local { path: basis.repository };
     let function = AiHelpFunction::Message;
     let request = AiHelpAskRequest { repository, function, instruction, material };
-    let prepared = prepare(store, request).await?;
+    let prepared = prepare_collected(store, request, collected_from).await?;
     if prepared.details().included.iter().all(|path| path.starts_with(NOTE_MARK)) {
         return Err(refused(CommitSuggestionRefusal::EverythingLeftOut));
     }

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gitvane_core::ai_help::AiHelpRequestDetails;
+use gitvane_core::ai_help::{AiHelpRequestDetails, repository_clone};
 use gitvane_core::commit_suggestion::{
     CommitSuggestionMaterialRequest, commit_suggestion_basis, gather_commit_suggestion_material,
     parse_previous_suggestion, prepare_commit_suggestion, send_commit_suggestion,
@@ -9,6 +9,7 @@ use gitvane_core::commit_suggestion::{
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::AiHelpConsentState;
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
+use shared_types::endpoint::RepositoryEndpoint;
 use workspace_runtime::reads::ReadOperation;
 
 use super::commit::{CommitArgs, configured_identity, confirm_rewrite, create};
@@ -59,11 +60,13 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         bindings: store::get_repository_tracker_bindings(&store, local.path())?,
         hint,
     };
+    let endpoint = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
+    let collected_from = repository_clone(endpoint).await?;
     let material =
         gather_commit_suggestion_material(local.path().to_path_buf(), request, read).await?;
     confirm_rewrite(target, COMMAND, &args).await?;
     let basis = material.basis.clone();
-    let prepared = prepare_commit_suggestion(Arc::clone(&store), material).await?;
+    let prepared = prepare_commit_suggestion(Arc::clone(&store), collected_from, material).await?;
     let details = prepared.details();
     match details.consent {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}

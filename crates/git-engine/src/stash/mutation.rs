@@ -420,6 +420,11 @@ fn apply_without_conflict(
     stash_oid: &str,
     reinstate_index: bool,
 ) -> Result<(), Error> {
+    let tracked = tracked_untracked_paths(operation, repository, stash_oid)?;
+    if !tracked.is_empty() {
+        let refusal = StashMutationRefusal::UntrackedFilesAlreadyTracked { paths: tracked };
+        return Err(refused(operation, refusal));
+    }
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
@@ -657,7 +662,55 @@ pub fn stash_apply_would_conflict(repo_path: &str, stash_oid: &str) -> Result<bo
     let current = repository.find_tree(current).map_err(failed)?;
     let merged =
         repository.merge_trees(&base_tree, &current, &stashed_tree, None).map_err(failed)?;
-    Ok(merged.has_conflicts())
+    let tracked = tracked_untracked_paths(APPLY_OPERATION, &repository, &stash.id().to_string())?;
+    Ok(merged.has_conflicts() || !tracked.is_empty())
+}
+
+fn tracked_untracked_paths(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(operation, err);
+    let stash_oid =
+        crate::validation::parse_repository_oid(repository, stash_oid).map_err(failed)?;
+    let stash = repository.find_commit(stash_oid).map_err(failed)?;
+    if stash.parent_count() <= STASH_UNTRACKED_PARENT {
+        return Ok(Vec::new());
+    }
+    let untracked =
+        stash.parent(STASH_UNTRACKED_PARENT).and_then(|commit| commit.tree()).map_err(failed)?;
+    let added = repository.diff_tree_to_tree(None, Some(&untracked), None).map_err(failed)?;
+    let index = repository.index().map_err(failed)?;
+    let mut tracked = BTreeSet::new();
+    for delta in added.deltas() {
+        let file = delta.new_file();
+        let path = file
+            .path()
+            .ok_or_else(|| Error::Git { operation, detail: MISSING_DELTA_PATH.to_owned() })?;
+        let clashes = match index.get_path(path, MERGED_INDEX_STAGE) {
+            Some(entry) => entry.id != file.id() || entry.mode != u32::from(file.mode()),
+            None => {
+                let mut folder = path.as_os_str().as_bytes().to_vec();
+                folder.extend_from_slice(FOLDER_END);
+                let holds_folder = match index.find_prefix(folder) {
+                    Ok(_) => true,
+                    Err(err) if err.code() == ErrorCode::NotFound => false,
+                    Err(err) => return Err(failed(err)),
+                };
+                holds_folder
+                    || path
+                        .ancestors()
+                        .skip(1)
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .any(|parent| index.get_path(parent, MERGED_INDEX_STAGE).is_some())
+            }
+        };
+        if clashes {
+            tracked.insert(path.as_os_str().as_bytes().to_vec());
+        }
+    }
+    Ok(encoded(&tracked))
 }
 
 fn reinstate_index_conflict_paths(

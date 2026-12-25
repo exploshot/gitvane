@@ -172,12 +172,10 @@ impl CommandPalette {
 
     pub fn merge_uses(&mut self, stored: BTreeMap<String, u32>) {
         for (key, stored) in stored {
-            match self.uses.get_mut(&key) {
-                Some(count) => *count = (*count).max(stored),
-                None if self.make_room(stored) => {
-                    self.uses.insert(key, stored);
-                }
-                None => {}
+            if let Some(count) = self.uses.get_mut(&key) {
+                *count = (*count).max(stored);
+            } else if self.make_room(stored) {
+                self.uses.insert(key, stored);
             }
         }
     }

@@ -588,3 +588,65 @@ fn a_submodule_conflict_refuses_a_stash_apply_as_a_conflict() {
         "{error:?}"
     );
 }
+
+fn held(file: &Path) -> Vec<u8> {
+    match std::fs::read_link(file) {
+        Ok(target) => target.into_os_string().into_encoded_bytes(),
+        Err(_) => std::fs::read(file).unwrap(),
+    }
+}
+
+#[test]
+fn pop_stash_keeps_the_entry_when_an_untracked_file_was_committed_since() {
+    type Place = fn(&Path, &str);
+    let text: Place = |path, side| std::fs::write(path, format!("{side}\n")).unwrap();
+    let binary: Place = |path, side| std::fs::write(path, format!("\0{side}")).unwrap();
+    let link: Place = |path, side| std::os::unix::fs::symlink(side, path).unwrap();
+    let cases =
+        [(text, "committed"), (binary, "committed"), (link, "committed"), (text, "stashed")];
+    for (place, committed) in cases {
+        let fixture = Fixture::new();
+        let file = fixture.directory.path().join(UNTRACKED_FILE);
+        place(&file, "stashed");
+        let request =
+            StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+        let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+        place(&file, committed);
+        let mut index = fixture.repository.index().unwrap();
+        index.read(true).unwrap();
+        index.add_path(Path::new(UNTRACKED_FILE)).unwrap();
+        index.write().unwrap();
+        commit(&fixture.repository, "the same name");
+        let before = held(&file);
+        let would_conflict =
+            git_engine::stash_apply_would_conflict(&fixture.path_argument(), &entry.oid).unwrap();
+
+        let popped = git_engine::pop_stash(
+            &fixture.path_argument(),
+            &StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
+
+        let entries = git_engine::list_stashes(&fixture.path_argument()).unwrap().entries;
+        if committed == "stashed" {
+            assert!(!would_conflict);
+            popped.unwrap();
+            assert!(entries.is_empty());
+            continue;
+        }
+        assert!(would_conflict);
+        assert!(
+            matches!(
+                &popped,
+                Err(Error::StashMutationRefused {
+                    reason: StashMutationRefusal::UntrackedFilesAlreadyTracked { paths },
+                    ..
+                }) if paths == &[UNTRACKED_FILE.to_owned()]
+            ),
+            "{popped:?}"
+        );
+        assert_eq!(entries.len(), 1);
+        let after = held(&file);
+        assert_eq!(after, before);
+    }
+}

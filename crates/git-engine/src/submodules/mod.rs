@@ -833,17 +833,15 @@ fn require_work_folder(folder: &Path) -> Result<(), Error> {
 fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
     let moved = require_store_of_folder(store, folder)?;
     require_nothing_staged(store)?;
-    match moved {
-        Some(mut config) => {
-            let target = folder
-                .to_str()
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: folder.to_path_buf() })?;
-            config
-                .set_str(WORKTREE_CONFIG_KEY, target)
-                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-        }
-        None => require_work_folder(folder)?,
+    if let Some(mut config) = moved {
+        let target = folder
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: folder.to_path_buf() })?;
+        config
+            .set_str(WORKTREE_CONFIG_KEY, target)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     }
+    require_work_folder(folder)?;
     let index = store.join(STORE_INDEX_FILE);
     match std::fs::remove_file(&index) {
         Ok(()) => Ok(()),

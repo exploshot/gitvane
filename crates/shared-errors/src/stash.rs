@@ -56,6 +56,12 @@ pub enum StashMutationRefusal {
         render_conflict_paths(paths)
     )]
     RenamedFileChanged { paths: Vec<String> },
+    #[error(
+        "the stash was not applied and is kept: the repository already holds {} with other \
+         content; move or rename it first",
+        render_conflict_paths(paths)
+    )]
+    UntrackedFilesAlreadyTracked { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // The stash at `index` was resolved by the caller against

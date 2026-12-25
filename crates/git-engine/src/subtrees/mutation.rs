@@ -22,7 +22,7 @@ use shared_types::{
 use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url};
+use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url, push_url};
 use crate::repository::git_err;
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
@@ -290,10 +290,12 @@ pub fn push_subtree_with_remote(
         split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
     if networked {
+        let remote =
+            repo.remote_anonymous(&url.fetch_url).map_err(|err| git_err(PUSH_OPERATION, err))?;
         push_commit_to_url(
             &repo,
             DetachedPush {
-                url: &url.fetch_url,
+                url: push_url(&remote)?,
                 oid: split,
                 destination_ref: &destination,
                 environment,

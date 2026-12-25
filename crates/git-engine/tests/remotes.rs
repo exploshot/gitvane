@@ -1380,3 +1380,26 @@ fn a_private_fetch_applies_a_rule_that_matches_its_own_result_once() {
     .unwrap();
     assert_eq!(test_support::git(local, &["rev-parse", &destination]), tip);
 }
+
+#[test]
+fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
+    let fixture = BareRemoteFixture::new("remotes-push-instead-of");
+    let local = fixture.local.workdir().unwrap();
+    let root = fixture.root().to_str().unwrap();
+    let written = BARE_DIRECTORY.strip_suffix(".git").unwrap();
+    let rule = format!("url.{root}/{written}.pushInsteadOf");
+    test_support::git(local, &["config", &rule, &format!("{root}/")]);
+    test_support::git(local, &["config", "remote.origin.url", &format!("{root}/.git")]);
+    write_file(local, TRACKED_FILE, LOCAL_CONTENT);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    let tip = commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent));
+    push_branch(
+        repo_path(&fixture),
+        &push_request(),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
+}

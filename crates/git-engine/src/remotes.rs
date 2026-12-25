@@ -2335,7 +2335,7 @@ fn advertise<'repo, 'source>(
     context: SshContext<'_, 'source>,
 ) -> Result<(Remote<'repo>, RemoteSession<'source>, Option<Oid>), Error> {
     let mut remote = repo
-        .remote_anonymous(effective_url)
+        .remote_anonymous_effective(effective_url)
         .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source, intent, context)?;
     let advertised_oid = advertised_branch_oid(&mut remote, ref_name, &session, intent)?;

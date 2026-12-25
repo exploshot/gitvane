@@ -1,17 +1,25 @@
 use std::collections::BTreeMap;
-use std::slice;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Result, TeamDocumentRejection};
 use shared_types::LocalReviewAnchorOutcome;
+use shared_types::text_safety::is_bidi_control;
 
-use crate::authored::{Record, authored, require, require_bounded, verify_records};
+use crate::authored::{
+    Change, Record, Stated, authored, parse, require, require_bounded, verify_records,
+};
 use crate::document::{ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind};
 use crate::identity::MAX_AGENT_BYTES;
+use crate::rejected;
 use crate::{DeviceKey, ThreadAnchor};
 
 pub const MAX_CODE_NOTES: usize = 1024;
 pub const MAX_CODE_NOTES_BYTES: usize = 1024 * 1024;
+const MAX_MERGED_CODE_NOTE_VERSIONS: usize = 4096;
+const MAX_MERGED_CODE_NOTE_REMOVALS: usize = 4096;
+const MAX_MERGED_CODE_NOTES_BYTES: usize = 3 * 1024 * 1024;
+const MAX_LOCAL_CODE_NOTE_VERSIONS: usize = MAX_MERGED_CODE_NOTE_VERSIONS / 2;
+const MAX_LOCAL_CODE_NOTES_STORED_BYTES: usize = MAX_MERGED_CODE_NOTES_BYTES / 2;
 pub const MAX_CODE_NOTE_TEXT_BYTES: usize = 4096;
 const MAX_CODE_NOTE_RECORD_BYTES: usize = 24 * 1024;
 const MAX_CODE_NOTE_ID_BYTES: usize = 64;
@@ -43,11 +51,15 @@ pub struct AuthoredCodeNote {
 fn is_repository_path(path: &str) -> bool {
     path.len() <= MAX_CODE_NOTE_PATH_BYTES
         && !path.contains('\\')
-        && !path.chars().any(char::is_control)
+        && !path.chars().any(is_refused_character)
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn is_commit(oid: &str) -> bool {
+fn is_refused_character(symbol: char) -> bool {
+    symbol.is_control() || is_bidi_control(symbol) || matches!(symbol, '\u{2028}' | '\u{2029}')
+}
+
+fn is_object(oid: &str) -> bool {
     matches!(oid.len(), 0 | SHA1_HEX_BYTES | SHA256_HEX_BYTES)
         && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -60,16 +72,21 @@ impl Record for CodeNote {
         require(self.text.len() <= MAX_CODE_NOTE_TEXT_BYTES, TeamDocumentRejection::TooLarge)?;
         if let Some(agent) = &self.agent {
             require_bounded(agent, MAX_AGENT_BYTES)?;
+            require(
+                !agent.chars().any(is_refused_character),
+                TeamDocumentRejection::MalformedRecord,
+            )?;
         }
         let anchor = &self.anchor.anchor;
         let lines = (anchor.line_start, anchor.line_end);
         let ranged = lines.0 > 0 && lines.0 <= lines.1 && lines.1 <= MAX_CODE_NOTE_LINE;
-        let printable = |symbol: char| !symbol.is_control() || matches!(symbol, '\n' | '\r' | '\t');
+        let printable =
+            |symbol: char| matches!(symbol, '\n' | '\t') || !is_refused_character(symbol);
         require(
             is_repository_path(&anchor.file_path)
                 && (lines == (0, 0) || ranged)
-                && is_commit(&anchor.base_oid)
-                && is_commit(&anchor.head_oid)
+                && is_object(&anchor.base_oid)
+                && is_object(&anchor.head_oid)
                 && anchor.context_hash.is_empty()
                 && anchor.target_hash.is_empty()
                 && self.anchor.outcome == LocalReviewAnchorOutcome::Kept
@@ -91,51 +108,155 @@ pub struct CodeNotes;
 impl Schema for CodeNotes {
     const KIND: TeamDocumentKind = TeamDocumentKind::CodeNotes;
     const CONTAINERS: &'static [ContainerShape] = &[authored(CodeNote::CONTAINER)];
+    const KEEPS_WRITTEN: bool = true;
 
     fn verify_content(records: &Records) -> Result<()> {
-        require_capacity(records.keys(CodeNote::CONTAINER))?;
-        verify_records::<CodeNote>(records)
+        require_mergeable(records.keys(CodeNote::CONTAINER))?;
+        Self::verify_stored_content(records)
     }
 
     fn verify_stored_content(records: &Records) -> Result<()> {
-        verify_records::<CodeNote>(records)
+        verify_records::<CodeNote>(records)?;
+        require_superseded(records.keys(CodeNote::CONTAINER), records.written())
     }
 }
 
-fn require_capacity(keys: &[String]) -> Result<()> {
+#[derive(Default)]
+struct Stored {
+    versions: usize,
+    removals: usize,
+    bytes: usize,
+}
+
+fn stored(keys: &[String]) -> Result<Stored> {
+    let mut held = Stored::default();
+    for key in keys {
+        require(key.len() <= MAX_CODE_NOTE_RECORD_BYTES, TeamDocumentRejection::TooLarge)?;
+        held.bytes += key.len();
+        if parse::<CodeNote>(key)?.record.removed {
+            held.removals += 1;
+        } else {
+            held.versions += 1;
+        }
+    }
+    Ok(held)
+}
+
+fn require_mergeable(keys: &[String]) -> Result<()> {
+    let held = stored(keys)?;
     require(
-        keys.len() <= MAX_CODE_NOTES
-            && keys.iter().all(|key| key.len() <= MAX_CODE_NOTE_RECORD_BYTES)
-            && keys.iter().map(String::len).sum::<usize>() <= MAX_CODE_NOTES_BYTES,
+        held.versions <= MAX_MERGED_CODE_NOTE_VERSIONS
+            && held.removals <= MAX_MERGED_CODE_NOTE_REMOVALS
+            && held.bytes <= MAX_MERGED_CODE_NOTES_BYTES,
         TeamDocumentRejection::TooLarge,
     )
 }
 
+type Identity = (String, String);
+type Rank = (bool, u64, Option<u64>);
+
+fn identity(stated: &Stated<CodeNote>) -> Identity {
+    (stated.author.clone(), stated.record.id.clone())
+}
+
+fn require_superseded(keys: &[String], written: &[String]) -> Result<()> {
+    let mut newest: BTreeMap<Identity, (bool, u64)> = BTreeMap::new();
+    for key in keys {
+        let stated = parse::<CodeNote>(key)?;
+        let rank = (stated.record.removed, stated.revision);
+        let held = newest.entry(identity(&stated)).or_insert(rank);
+        *held = rank.max(*held);
+    }
+    for key in written.iter().filter(|key| keys.binary_search(key).is_err()) {
+        let deleted = parse::<CodeNote>(key)?;
+        let successor = newest.get(&identity(&deleted)).is_some_and(|(removed, revision)| {
+            *removed || (!deleted.record.removed && *revision > deleted.revision)
+        });
+        require(successor, TeamDocumentRejection::ForeignDeletion)?;
+    }
+    Ok(())
+}
+
 pub type CodeNotesDocument = TeamDocument<CodeNotes>;
 
+struct Held {
+    key: String,
+    stated: Stated<CodeNote>,
+}
+
 impl CodeNotesDocument {
+    fn held(&self) -> Result<Vec<Held>> {
+        self.keys(CodeNote::CONTAINER)
+            .into_iter()
+            .map(|key| parse(&key).map(|stated| Held { key, stated }))
+            .collect()
+    }
+
+    fn latest(&self) -> Result<Vec<Held>> {
+        let mut latest: BTreeMap<Identity, (Rank, Held)> = BTreeMap::new();
+        for held in self.held()? {
+            let editor = self.last_editor(CodeNote::CONTAINER, &held.key);
+            let rank = (held.stated.record.removed, held.stated.revision, editor);
+            let id = identity(&held.stated);
+            if latest.get(&id).is_none_or(|(known, _)| *known < rank) {
+                latest.insert(id, (rank, held));
+            }
+        }
+        Ok(latest.into_values().map(|(_, held)| held).collect())
+    }
+
     pub fn state_note(&self, key: &DeviceKey, note: &CodeNote) -> Result<()> {
+        note.verify()?;
         let author = key.device_id().to_hex();
-        let change = self.changes(&author, slice::from_ref(note), true)?;
-        if change.is_empty() {
-            return Ok(());
+        let text =
+            serde_json::to_string(note).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
+        let mut superseded = Vec::new();
+        for held in self.held()? {
+            if held.stated.author != author || held.stated.record.id != note.id {
+                continue;
+            }
+            if held.stated.record == *note {
+                return Ok(());
+            }
+            require(
+                note.removed || !held.stated.record.removed,
+                TeamDocumentRejection::UnknownNote,
+            )?;
+            superseded.push(held.key);
         }
-        self.write(key, &[change])?;
+        let adds = superseded.is_empty();
+        self.write(key, &[Change::replacing(CodeNote::CONTAINER, superseded, text)])?;
         if note.removed {
-            return Ok(());
+            return require_mergeable(&self.keys(CodeNote::CONTAINER));
         }
-        require_capacity(&self.keys(CodeNote::CONTAINER))
+        self.require_local_room(adds)
+    }
+
+    fn require_local_room(&self, adds: bool) -> Result<()> {
+        let kept = stored(&self.keys(CodeNote::CONTAINER))?;
+        let live: Vec<usize> = self
+            .latest()?
+            .into_iter()
+            .filter(|held| !held.stated.record.removed)
+            .map(|held| held.key.len())
+            .collect();
+        require(
+            kept.versions <= MAX_LOCAL_CODE_NOTE_VERSIONS
+                && kept.bytes <= MAX_LOCAL_CODE_NOTES_STORED_BYTES
+                && (!adds || live.len() <= MAX_CODE_NOTES)
+                && live.iter().sum::<usize>() <= MAX_CODE_NOTES_BYTES,
+            TeamDocumentRejection::TooLarge,
+        )
     }
 
     pub fn notes(&self) -> Result<Vec<AuthoredCodeNote>> {
-        let latest: BTreeMap<(String, String), CodeNote> = self
-            .records::<CodeNote>()?
+        Ok(self
+            .latest()?
             .into_iter()
-            .map(|stated| ((stated.author, stated.record.subject()), stated.record))
-            .collect();
-        Ok(latest
-            .into_iter()
-            .map(|((device_id, _), note)| AuthoredCodeNote { device_id, note })
+            .map(|held| AuthoredCodeNote {
+                device_id: held.stated.author,
+                note: held.stated.record,
+            })
             .collect())
     }
 }

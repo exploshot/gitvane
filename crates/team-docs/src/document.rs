@@ -1,7 +1,8 @@
 use std::marker::PhantomData;
 
 use loro::{
-    ExportMode, ID, IdSpan, ImportStatus, LoroDoc, LoroError, LoroResult, LoroValue, VersionVector,
+    ContainerID, ContainerType, ExportMode, ID, IdSpan, ImportStatus, JsonMapOp, JsonOpContent,
+    LoroDoc, LoroError, LoroResult, LoroValue, VersionVector,
 };
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
@@ -185,6 +186,7 @@ pub trait Schema {
     const KIND: TeamDocumentKind;
     const VERSION: u32 = SCHEMA_VERSION;
     const CONTAINERS: &'static [ContainerShape];
+    const KEEPS_WRITTEN: bool = false;
 
     fn verify_content(_records: &Records) -> Result<()> {
         Ok(())
@@ -199,6 +201,7 @@ pub struct Records {
     document: Option<String>,
     operations: u64,
     containers: Vec<(&'static str, Vec<String>)>,
+    written: Vec<String>,
 }
 
 impl Records {
@@ -208,6 +211,10 @@ impl Records {
 
     pub(crate) fn operations(&self) -> u64 {
         self.operations
+    }
+
+    pub(crate) fn written(&self) -> &[String] {
+        &self.written
     }
 
     pub fn keys(&self, container: &str) -> &[String] {
@@ -314,7 +321,8 @@ impl<S: Schema> TeamDocument<S> {
             containers.push((shape.name, keys));
         }
         let document = self.name.clone();
-        verify_content(&Records { document, operations: operations(doc)?, containers })
+        let written = if S::KEEPS_WRITTEN { written_keys(doc, S::CONTAINERS)? } else { Vec::new() };
+        verify_content(&Records { document, operations: operations(doc)?, containers, written })
     }
 
     fn verify_schema(doc: &LoroDoc) -> Result<()> {
@@ -389,6 +397,24 @@ fn operations(doc: &LoroDoc) -> Result<u64> {
             .and_then(|end| total.checked_add(end))
             .ok_or_else(|| rejected(TeamDocumentRejection::Decode))
     })
+}
+
+fn written_keys(doc: &LoroDoc, shapes: &[ContainerShape]) -> Result<Vec<String>> {
+    let history = doc
+        .export_json_updates(&VersionVector::default(), &doc.oplog_vv())
+        .map_err(|_| rejected(TeamDocumentRejection::Decode))?;
+    let declared: Vec<ContainerID> =
+        shapes.iter().map(|shape| ContainerID::new_root(shape.name, ContainerType::Map)).collect();
+    Ok(history
+        .changes
+        .into_iter()
+        .flat_map(|change| change.ops)
+        .filter(|operation| declared.contains(&operation.container))
+        .filter_map(|operation| match operation.content {
+            JsonOpContent::Map(JsonMapOp::Insert { key, .. }) => Some(key),
+            _ => None,
+        })
+        .collect())
 }
 
 pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {

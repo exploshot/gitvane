@@ -1647,6 +1647,8 @@ pub enum ToolResult {
         notes: Vec<RetrievalExcerpt>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         notes_incomplete: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        notes_unavailable: bool,
     },
     CodeSearch {
         excerpts: Vec<RetrievalExcerpt>,

@@ -150,7 +150,9 @@ pub enum SpaceCommand {
         #[command(flatten)]
         save: SaveArgs,
     },
-    #[command(about = "Share the reviews and programmes of this repository with a space")]
+    #[command(
+        about = "Share the reviews, programmes and notes on code of this repository with a space"
+    )]
     Link {
         #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
         space: SpaceId,

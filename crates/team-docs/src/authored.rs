@@ -47,12 +47,16 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    pub(crate) fn replacing(container: &'static str, removed: Vec<String>, added: String) -> Self {
+        Self { container, removed, added: vec![added] }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.removed.is_empty() && self.added.is_empty()
     }
 }
 
-fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
+pub(crate) fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
     let [author, revision, _, text] = split::<AUTHORED_PARTS>(key)?;
     let record: T =
         serde_json::from_str(text).map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))?;

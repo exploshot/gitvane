@@ -1,30 +1,46 @@
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
 use serde::Serialize;
-use shared_errors::{Result, TeamDocumentRejection};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::agent_tooling::RetrievalTrust;
-use shared_types::{DiffSide, ReviewAnchor};
-use store::{
-    ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
+use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
+use team_docs::{
+    CodeNote, CodeNotesDocument, DocumentIdentity, KeyVault, TeamDocumentKind, ThreadAnchor,
+    rejected,
 };
-use team_docs::{CodeNote, CodeNotesDocument, KeyVault, TeamDocumentKind, ThreadAnchor, rejected};
 
 pub use team_docs::AuthoredCodeNote;
 
-use crate::branch_review::scoped_document_name;
 use crate::local_review_quality::timestamp;
 use crate::random_hex::random_hex;
+use crate::space_link::CODE_NOTES_SCOPE;
+use crate::team_document_access::{claim_document, require_claimable_document};
 use crate::team_identity::{local_device_key, trust_scope_at};
 
 const HEAD: &str = "HEAD";
-const DOCUMENT_SCOPE: &str = "repository";
+const WORKING_TREE: &str = "working tree";
 const PATH_SEPARATOR: char = '/';
 const NOTE_ID_BYTES: usize = 16;
+const MAX_STORED_BYTES: usize = 2 * MAX_TEAM_DOCUMENT_BYTES;
+const CARRIAGE_LINE_END: &str = "\r\n";
+const LINE_END: &str = "\n";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeNoteListing {
     pub document: String,
     pub trust: RetrievalTrust,
-    pub notes: Vec<AuthoredCodeNote>,
+    pub notes: Vec<CodeNoteEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeNoteEntry {
+    #[serde(flatten)]
+    pub held: AuthoredCodeNote,
+    pub older_version: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +49,14 @@ pub struct CodeNoteDraft {
     pub lines: Option<(u32, u32)>,
     pub text: String,
     pub agent: Option<String>,
+}
+
+pub fn line_range(line: Option<u32>, end_line: Option<u32>) -> Option<(u32, u32)> {
+    match (line, end_line) {
+        (Some(start), Some(end)) => Some((start, end)),
+        (Some(start), None) => Some((start, start)),
+        (None, _) => None,
+    }
 }
 
 pub struct CodeNotes<'a> {
@@ -44,26 +68,34 @@ fn is_within(file: &str, path: &str) -> bool {
     file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEPARATOR))
 }
 
+fn normalized(text: &str) -> String {
+    text.replace(CARRIAGE_LINE_END, LINE_END)
+}
+
 impl<'a> CodeNotes<'a> {
     pub fn new(store: &'a SqlStore, path: &'a str) -> Self {
         Self { store, path }
     }
 
     pub fn list(&self, within: Option<&str>) -> Result<CodeNoteListing> {
-        let trust_scope = trust_scope_at(self.store, self.path)?;
-        let trusted = store::list_trusted_devices(self.store, &trust_scope)?;
-        let name = self.document_name()?;
-        let mut notes = self.load(&name)?.notes()?;
-        notes.retain(|held| {
-            !held.note.removed
-                && trusted.contains(&held.device_id)
-                && within.is_none_or(|path| is_within(&held.note.anchor.anchor.file_path, path))
-        });
-        notes.sort_by_key(|held| {
-            let anchor = &held.note.anchor.anchor;
-            (anchor.file_path.clone(), anchor.line_start, held.note.created_at)
-        });
-        Ok(CodeNoteListing { document: name, trust: RetrievalTrust::Untrusted, notes })
+        let document = self.document_name()?;
+        let mut current: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut notes = Vec::new();
+        for mut held in self.visible(&document, within)? {
+            let anchor = &mut held.note.anchor.anchor;
+            let present = match current.entry(anchor.file_path.clone()) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(slot) => {
+                    slot.insert(git_engine::working_blob_oid(self.path, &anchor.file_path)?)
+                }
+            };
+            let older_version = present.as_ref() != Some(&anchor.head_oid);
+            if older_version {
+                (anchor.line_start, anchor.line_end) = (0, 0);
+            }
+            notes.push(CodeNoteEntry { held, older_version });
+        }
+        Ok(CodeNoteListing { document, trust: RetrievalTrust::Untrusted, notes })
     }
 
     pub fn add(&self, vault: &dyn KeyVault, draft: CodeNoteDraft) -> Result<AuthoredCodeNote> {
@@ -76,19 +108,26 @@ impl<'a> CodeNotes<'a> {
             Some(_) => return Err(rejected(TeamDocumentRejection::ThreadLineZero)),
             None => (0, 0),
         };
+        let blob = git_engine::working_blob_oid(self.path, &draft.path)?.ok_or_else(|| {
+            Error::RevisionFileNotFound {
+                revision: WORKING_TREE.to_owned(),
+                path: draft.path.clone(),
+            }
+        })?;
+        let anchor = ReviewAnchor {
+            file_path: draft.path,
+            side: DiffSide::New,
+            line_start,
+            line_end,
+            base_oid: head,
+            head_oid: blob,
+            context_hash: String::new(),
+            target_hash: String::new(),
+        };
         let note = CodeNote {
             id,
-            anchor: ThreadAnchor::kept(ReviewAnchor {
-                file_path: draft.path,
-                side: DiffSide::New,
-                line_start,
-                line_end,
-                base_oid: head.clone(),
-                head_oid: head,
-                context_hash: String::new(),
-                target_hash: String::new(),
-            }),
-            text: draft.text,
+            anchor: ThreadAnchor::kept(anchor),
+            text: normalized(&draft.text),
             agent: draft.agent,
             created_at: now,
             edited_at: now,
@@ -104,7 +143,8 @@ impl<'a> CodeNotes<'a> {
         let now = timestamp()?;
         self.state(vault, |document, author| {
             let held = own_note(document, author, id)?;
-            Ok(CodeNote { text, edited_at: now.max(held.created_at), ..held })
+            let edited_at = now.max(held.created_at);
+            Ok(CodeNote { text: normalized(&text), edited_at, ..held })
         })
     }
 
@@ -117,24 +157,49 @@ impl<'a> CodeNotes<'a> {
         })
     }
 
-    pub fn attached(&self, file: &str) -> Result<Option<Vec<AuthoredCodeNote>>> {
+    pub fn document(&self) -> Result<Option<String>> {
         if git_engine::is_shallow_repository(self.path)? {
             return Ok(None);
         }
-        let mut notes = self.list(Some(file))?.notes;
+        self.document_name().map(Some)
+    }
+
+    pub fn attached(&self, document: &str, file: &str) -> Result<Vec<AuthoredCodeNote>> {
+        let mut notes = self.visible(document, Some(file))?;
         notes.retain(|held| held.note.anchor.anchor.file_path == file);
-        Ok(Some(notes))
+        Ok(notes)
+    }
+
+    fn visible(&self, document: &str, within: Option<&str>) -> Result<Vec<AuthoredCodeNote>> {
+        let trust_scope = trust_scope_at(self.store, self.path)?;
+        require_claimable_document(self.store, document, &trust_scope, false)?;
+        let trusted = store::list_trusted_devices(self.store, &trust_scope)?;
+        let mut notes = self.load(document)?.notes()?;
+        notes.retain(|held| {
+            !held.note.removed
+                && trusted.contains(&held.device_id)
+                && within.is_none_or(|path| is_within(&held.note.anchor.anchor.file_path, path))
+        });
+        notes.sort_by_key(|held| {
+            let anchor = &held.note.anchor.anchor;
+            (anchor.file_path.clone(), anchor.line_start, held.note.created_at)
+        });
+        Ok(notes)
     }
 
     fn document_name(&self) -> Result<String> {
         let root = git_engine::first_parent_root(self.path, HEAD)?;
-        let prefix = TeamDocumentKind::CodeNotes.document_prefix();
-        Ok(scoped_document_name(prefix, &root, DOCUMENT_SCOPE))
+        let kind = TeamDocumentKind::CodeNotes;
+        Ok(DocumentIdentity::new(&root, kind, CODE_NOTES_SCOPE)?.name())
     }
 
     fn load(&self, name: &str) -> Result<CodeNotesDocument> {
+        let changes = list_team_changes(self.store, name)?;
+        if changes.iter().map(Vec::len).sum::<usize>() > MAX_STORED_BYTES {
+            return Err(rejected(TeamDocumentRejection::TooLarge));
+        }
         let document = CodeNotesDocument::named(name, fresh_team_document_peer()?)?;
-        for stored in list_team_changes(self.store, name)? {
+        for stored in changes {
             document.merge_stored(&stored)?;
         }
         Ok(document)
@@ -146,13 +211,14 @@ impl<'a> CodeNotes<'a> {
         change: impl FnOnce(&CodeNotesDocument, &str) -> Result<CodeNote>,
     ) -> Result<AuthoredCodeNote> {
         let trust_scope = trust_scope_at(self.store, self.path)?;
+        let name = self.document_name()?;
+        require_claimable_document(self.store, &name, &trust_scope, false)?;
         let key = local_device_key(self.store, vault, &trust_scope)?;
         let device_id = key.device_id().to_hex();
-        let name = self.document_name()?;
         let document = self.load(&name)?;
         let note = change(&document, &device_id)?;
         document.state_note(&key, &note)?;
-        store::claim_team_document(self.store, &name, &trust_scope, ForeignOwner::Contest)?;
+        claim_document(self.store, &name, &trust_scope, false)?;
         merge_team_snapshot(self.store, &name, |stored| {
             for update in stored {
                 document.merge_stored(update)?;

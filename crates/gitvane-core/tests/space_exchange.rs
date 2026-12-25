@@ -364,10 +364,14 @@ async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
     ));
 
     let documents = store::list_space_documents(&owner.store, space.as_bytes()).unwrap();
-    assert_eq!(documents.len(), 1);
+    assert_eq!(documents.len(), 2);
     let relay = relay.lock().unwrap();
     assert!(relay.entries.len() >= 4, "{}", relay.entries.len());
-    for secret in [COMMENT, REPLY, BRANCH, OWNER_LABEL, GUEST_LABEL, &documents[0].name] {
+    let names = [&documents[0].name, &documents[1].name];
+    for secret in [COMMENT, REPLY, BRANCH, OWNER_LABEL, GUEST_LABEL]
+        .into_iter()
+        .chain(names.iter().map(|name| name.as_str()))
+    {
         for bytes in &relay.seen {
             assert!(!String::from_utf8_lossy(bytes).contains(secret), "{secret}");
         }

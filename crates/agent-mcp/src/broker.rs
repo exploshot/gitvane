@@ -4,14 +4,16 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision, ToolDecisionSource,
 };
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use store::SqlStore;
 use tokio::sync::watch;
 use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNotes};
 use workspace_runtime::history_index::HistoryOwner;
@@ -23,6 +25,35 @@ use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
+const CODE_NOTES_OPERATION: &str = "tool_code_notes";
+
+type NoteDocuments = Arc<Mutex<HashMap<String, String>>>;
+
+fn attached_notes(
+    store: &SqlStore,
+    documents: &NoteDocuments,
+    worktree: &str,
+    path: &str,
+) -> Result<Option<Vec<AuthoredCodeNote>>> {
+    let notes = CodeNotes::new(store, worktree);
+    let known = documents
+        .lock()
+        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?
+        .get(worktree)
+        .cloned();
+    let document = match known {
+        Some(document) => document,
+        None => {
+            let Some(document) = notes.document()? else { return Ok(None) };
+            documents
+                .lock()
+                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?
+                .insert(worktree.to_owned(), document.clone());
+            document
+        }
+    };
+    notes.attached(&document, path).map(Some)
+}
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -95,6 +126,7 @@ pub struct WorkspaceToolReadSource<S> {
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
     notes: Option<Arc<SqlStore>>,
+    note_documents: NoteDocuments,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -105,7 +137,8 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         code_index: Arc<CodeIndexService>,
     ) -> Self {
         let services = ReadServices { code_index: Some(code_index), ..Default::default() };
-        Self { tooling, scope, scheduler, services, notes: None }
+        let note_documents = NoteDocuments::default();
+        Self { tooling, scope, scheduler, services, notes: None, note_documents }
     }
 
     pub fn with_code_notes(mut self, store: Arc<SqlStore>) -> Self {
@@ -147,8 +180,15 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         let worktree = admission
             .canonical()
             .to_str()
-            .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
-        CodeNotes::new(store, worktree).attached(path)
+            .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?
+            .to_owned();
+        let store = Arc::clone(store);
+        let documents = Arc::clone(&self.note_documents);
+        let path = path.to_owned();
+        run_blocking(CODE_NOTES_OPERATION, move || {
+            attached_notes(&store, &documents, &worktree, &path)
+        })
+        .await
     }
 
     async fn read(

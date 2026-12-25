@@ -1,7 +1,9 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNoteDraft, CodeNoteListing, CodeNotes};
+use workspace_runtime::code_notes::{
+    AuthoredCodeNote, CodeNoteDraft, CodeNoteListing, CodeNotes, line_range,
+};
 
 const LIST_COMMAND: &str = "code-note.list";
 const ADD_COMMAND: &str = "code-note.add";
@@ -11,6 +13,7 @@ const ADD_COMPLETE: &str = "Added note";
 const EDIT_COMPLETE: &str = "Edited note";
 const REMOVE_COMPLETE: &str = "Removed note";
 const DOCUMENT_LABEL: &str = "document";
+const OLDER_VERSION: &str = "written for an older version";
 const PATH_HELP: &str = "Repository-relative file path";
 const ID_HELP: &str = "Note identifier";
 const TEXT_HELP: &str = "Note text";
@@ -59,8 +62,12 @@ fn place(held: &AuthoredCodeNote) -> String {
 
 fn listing_text(listing: &CodeNoteListing) -> String {
     let mut text = format!("{DOCUMENT_LABEL} {}\n", listing.document);
-    for held in &listing.notes {
+    for entry in &listing.notes {
+        let held = &entry.held;
         text.push_str(&format!("{} {} {}\n", held.note.id, place(held), held.device_id));
+        if entry.older_version {
+            text.push_str(&format!("  ({OLDER_VERSION})\n"));
+        }
         for line in held.note.text.lines() {
             text.push_str(&format!("  {line}\n"));
         }
@@ -86,7 +93,7 @@ pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Fa
             Output::new(LIST_COMMAND, &listing, text)
         }
         CodeNoteCommand::Add { path, text, line, end_line, agent_run } => {
-            let lines = line.map(|start| (start, end_line.map_or(start, |end| end)));
+            let lines = line_range(line, end_line);
             let draft = CodeNoteDraft { path, lines, text, agent: agent_run };
             changed(ADD_COMMAND, ADD_COMPLETE, &notes.add(&vault, draft)?)
         }

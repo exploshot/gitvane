@@ -36,7 +36,8 @@ pub const GIT_PUBLISHING_CONSEQUENCE: &str = "Reviews of this repository can the
 pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request reviews of this \
     repository, also the existing ones, will be shared with every member of the space. So will the \
     programmes that contain its pull requests: title, goal, groups, pull request titles and links, \
-    steps, dependencies and pull request state.";
+    steps, dependencies and pull request state. Notes on code in this repository, also the \
+    existing ones, are shared with every member too.";
 
 const RECOVERY_ITEM_TITLE: &str = "GitVane recovery code";
 const RECOVERY_ITEM_NOTES: &str = "Opens the encrypted GitVane space named in the user name when \

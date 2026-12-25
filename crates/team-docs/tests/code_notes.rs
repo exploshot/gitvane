@@ -1,8 +1,12 @@
 use std::cell::RefCell;
 
+use loro::{ExportMode, LoroDoc};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
-use team_docs::{CodeNote, CodeNotesDocument, DeviceKey, KeyVault, ThreadAnchor};
+use team_docs::{
+    CodeNote, CodeNotesDocument, DeviceKey, KeyVault, MAX_CODE_NOTE_TEXT_BYTES, MAX_CODE_NOTES,
+    ThreadAnchor,
+};
 
 const DOCUMENT: &str = "code-notes-fixture";
 const SEED: u64 = 4211;
@@ -65,7 +69,10 @@ fn code_notes_merge_commutes_and_repeats() -> Result<()> {
             0 => String::new(),
             _ => format!("text {step}"),
         };
-        document.state_note(key, &note((random >> 20) % NOTE_IDS, text))?;
+        match document.state_note(key, &note((random >> 20) % NOTE_IDS, text)) {
+            Ok(()) | Err(Error::TeamDocument { reason: TeamDocumentRejection::UnknownNote }) => {}
+            Err(error) => return Err(error),
+        }
         applied += 1;
     }
     assert_eq!(applied, OPERATIONS);
@@ -104,5 +111,58 @@ fn a_vector_sized_payload_is_refused_and_not_stored() -> Result<()> {
         Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge })
     ));
     assert!(document.notes()?.is_empty());
+    Ok(())
+}
+
+fn filled(peer: u64, first: u64) -> Result<(CodeNotesDocument, usize)> {
+    let document = CodeNotesDocument::named(DOCUMENT, peer)?;
+    let key = device()?;
+    let text = "n".repeat(MAX_CODE_NOTE_TEXT_BYTES);
+    for added in 0..MAX_CODE_NOTES {
+        let id = first + u64::try_from(added).expect("count");
+        match document.state_note(&key, &note(id, text.clone())) {
+            Ok(()) => {}
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge }) => {
+                return Ok((document, added));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    panic!("no local cap");
+}
+
+#[test]
+fn two_documents_filled_to_the_local_cap_still_merge() -> Result<()> {
+    let (first, first_count) = filled(1, 0)?;
+    let (second, second_count) = filled(2, 10_000)?;
+    assert!(first_count > 0 && second_count > 0);
+    let merged = CodeNotesDocument::named(DOCUMENT, 3)?;
+    merged.merge(&first.all_updates()?)?;
+    merged.merge(&second.all_updates()?)?;
+    assert_eq!(merged.notes()?.len(), first_count + second_count + 2);
+    Ok(())
+}
+
+#[test]
+fn a_note_deleted_by_somebody_else_is_refused() -> Result<()> {
+    let document = CodeNotesDocument::named(DOCUMENT, 1)?;
+    document.state_note(&device()?, &note(1, "kept".to_owned()))?;
+    let other = LoroDoc::new();
+    other.import(&document.all_updates()?).expect("import");
+    let records = other.get_map("notes");
+    let mut keys = Vec::new();
+    records.for_each(|key, _| keys.push(key.to_owned()));
+    assert_eq!(keys.len(), 1);
+    records.delete(&keys[0]).expect("delete");
+    other.commit();
+    let deleted = other.export(ExportMode::all_updates()).expect("export");
+    let fresh = CodeNotesDocument::named(DOCUMENT, 2)?;
+    for replica in [&document, &fresh] {
+        assert!(matches!(
+            replica.merge(&deleted),
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::ForeignDeletion })
+        ));
+    }
+    assert_eq!(document.notes()?.len(), 1);
     Ok(())
 }

@@ -16,6 +16,7 @@ use workspace_runtime::tool_patch::{is_secret_path, without_secrets};
 pub const RETRIEVAL_REVISION: &str = "HEAD";
 pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
 pub const MAX_RETRIEVAL_ENTRIES: usize = 256;
+const OLDER_VERSION_NOTE: &str = "(written for an older version) ";
 const MAX_NOTED_RESULT_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - ENTRY_OVERHEAD_BYTES;
 const ENTRY_OVERHEAD_BYTES: usize = 512;
 const INDEX_WAIT: Duration = Duration::from_secs(12);
@@ -323,20 +324,28 @@ pub(crate) async fn blob_read<S: ToolReadSource>(
         text: RetrievedText::new(slice.text)?,
         truncated: slice.truncated,
     };
-    let held = source.code_notes(grant, request.path.as_str()).await?;
-    let mut notes_incomplete = held.is_none();
+    let mut notes_incomplete = false;
+    let mut notes_unavailable = false;
     let mut notes = Vec::new();
     let mut used = encoded_bytes(&excerpt)?;
-    for held in held.into_iter().flatten() {
-        let note = note_excerpt(&excerpt, held, automatic)?;
-        used = used.saturating_add(encoded_bytes(&note)?);
-        if used > MAX_NOTED_RESULT_BYTES {
-            notes_incomplete = true;
-            break;
+    match source.code_notes(grant, request.path.as_str()).await {
+        Ok(Some(held)) => {
+            for held in held {
+                let Ok(note) = note_excerpt(&excerpt, held, automatic) else {
+                    notes_unavailable = true;
+                    continue;
+                };
+                used = used.saturating_add(encoded_bytes(&note)?);
+                if used > MAX_NOTED_RESULT_BYTES {
+                    notes_incomplete = true;
+                    break;
+                }
+                notes.push(note);
+            }
         }
-        notes.push(note);
+        Ok(None) | Err(_) => notes_unavailable = true,
     }
-    Ok(ToolResult::BlobRead { excerpt, notes, notes_incomplete })
+    Ok(ToolResult::BlobRead { excerpt, notes, notes_incomplete, notes_unavailable })
 }
 
 fn encoded_bytes(excerpt: &RetrievalExcerpt) -> Result<usize> {
@@ -351,11 +360,15 @@ fn note_excerpt(
     automatic: bool,
 ) -> Result<RetrievalExcerpt> {
     let anchor = held.note.anchor.anchor;
+    let current = anchor.head_oid == blob.blob_oid.as_str();
     let line_range = match anchor.line_start {
-        0 => blob.line_range,
-        start => LineRange::new(start, anchor.line_end)?,
+        start if current && start > 0 => LineRange::new(start, anchor.line_end)?,
+        _ => blob.line_range,
     };
-    let text = if automatic { without_secrets(&held.note.text, true) } else { held.note.text };
+    let mut text = if automatic { without_secrets(&held.note.text, true) } else { held.note.text };
+    if !current {
+        text.insert_str(0, OLDER_VERSION_NOTE);
+    }
     Ok(RetrievalExcerpt {
         repository: blob.repository.clone(),
         blob_oid: blob.blob_oid.clone(),

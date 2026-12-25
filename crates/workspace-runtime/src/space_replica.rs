@@ -491,6 +491,7 @@ impl OpenSpace {
                 | TeamDocumentKind::ReviewState
                 | TeamDocumentKind::Multiplan
                 | TeamDocumentKind::WeeklyTotals
+                | TeamDocumentKind::CodeNotes
         ) || !identity.belongs_to(self.space)
             || generations.is_closed(identity)
         {
@@ -811,7 +812,9 @@ impl OpenSpace {
                     } else {
                         settled.push((seq, row));
                     }
-                    documents.insert(name, document);
+                    if TeamDocumentKind::for_document(&name) != Some(TeamDocumentKind::CodeNotes) {
+                        documents.insert(name, document);
+                    }
                 }
                 Ok(None) => settled.push((seq, row)),
                 Err(error) => {

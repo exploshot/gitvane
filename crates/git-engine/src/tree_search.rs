@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git2::{ObjectType, Pathspec, PathspecFlags, Tree};
+use git2::{ObjectType, Oid, Pathspec, PathspecFlags, Tree};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -124,6 +124,15 @@ fn search_lines(
             text: String::from_utf8_lossy(&line[..cut]).into_owned(),
         });
     }
+}
+
+pub fn working_blob_oid(repo_path: &str, file: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let root = working_root(&repo)?;
+    let Some(content) = working_content(&root, file)? else { return Ok(None) };
+    Oid::hash_object_ext(ObjectType::Blob, &content, repo.object_format())
+        .map(|id| Some(id.to_string()))
+        .map_err(|error| git_err(OPERATION, error))
 }
 
 fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {

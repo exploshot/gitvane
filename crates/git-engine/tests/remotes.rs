@@ -550,6 +550,20 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
     assert!(matches!(error, Err(Error::PushOverwriteRefused { .. })), "{error:?}");
     push(reference.clone(), reference.clone(), Some(commit.id())).unwrap();
     assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), annotated);
+
+    let other = "refs/tags/signed".to_owned();
+    let error = push("refs/tags/annotated".to_owned(), other.clone(), Some(signed));
+    assert!(matches!(error, Err(Error::PushRejected { .. })), "{error:?}");
+    assert_eq!(fixture.remote.refname_to_id(&other).unwrap(), signed);
+
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(STUDIO_TRACKING_REF, base, false, FIXTURE_REFLOG).unwrap();
+    push("refs/tags/annotated".to_owned(), STUDIO_TRACKING_REF.to_owned(), None).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(STUDIO_TRACKING_REF).unwrap(), annotated);
+
+    push("refs/tags/annotated".to_owned(), MAIN_BRANCH.to_owned(), None).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), commit.id());
+    assert!(fixture.remote.find_reference(&format!("refs/tags/{MAIN_BRANCH}")).is_err());
 }
 
 #[test]

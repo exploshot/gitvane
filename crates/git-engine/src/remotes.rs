@@ -92,7 +92,6 @@ const OP_FETCH: &str = "fetch";
 const OP_PUSH: &str = "push";
 const OP_FIND_LOCAL_BRANCH: &str = "find_local_branch";
 const OP_FIND_LOCAL_TAG: &str = "find_local_tag";
-const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
 const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
@@ -141,6 +140,7 @@ const TAG_OPT_ALL: &str = "--tags";
 const TAG_OPT_NONE: &str = "--no-tags";
 const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
 const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
+const AMBIGUOUS_PUSH_DESTINATION: &str = "push destination names both a remote branch and a tag";
 const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
 const PUSH_TAG_WITHOUT_ANNOTATION: &str = "already exists as the bare commit without the tag \
     message and signature; only a push that expects that commit replaces it";
@@ -1639,7 +1639,7 @@ fn push_named_branch_with_checkpoint(
         });
     }
     let hook_ref = source_ref.clone();
-    let (destination_ref, branch_name, is_tag) =
+    let (mut destination_ref, branch_name, mut is_tag) =
         if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
             push_short_name_destination(short_name, false)?
         } else if let Some(tag) = destination_branch.strip_prefix(LOCAL_TAG_REF_PREFIX) {
@@ -1652,6 +1652,28 @@ fn push_named_branch_with_checkpoint(
         } else {
             push_short_name_destination(destination_branch, source_is_tag)?
         };
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
+    let context = SshContext {
+        remote_name: Some(&remote_name),
+        checkpoint: Some(checkpoint),
+        ..SshContext::new(&repo, environment)
+    };
+    let (mut remote, session, mut advertised_oid) =
+        advertise(&repo, &effective_url, &destination_ref, RemoteIntent::Push, source, context)?;
+    if source_is_tag
+        && destination_branch != source_branch
+        && !destination_branch.starts_with(FULL_REF_PREFIX)
+    {
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+        let held = advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Push)?;
+        if held.is_some() {
+            if advertised_oid.is_some() {
+                return Err(Error::Validation { reason: AMBIGUOUS_PUSH_DESTINATION.to_owned() });
+            }
+            (destination_ref, is_tag, advertised_oid) = (branch_ref, false, held);
+        }
+    }
     if destination_ref.starts_with(LOCAL_BRANCH_REF_PREFIX) {
         let commit = repo
             .find_object(local_oid, None)
@@ -1664,21 +1686,6 @@ fn push_named_branch_with_checkpoint(
         }
     }
     let local_oid_text = local_oid.to_string();
-    let refspec_prefix =
-        if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let upload_source =
-        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
-    let refspec =
-        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
-    let effective_url =
-        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
-    let context = SshContext {
-        remote_name: Some(&remote_name),
-        checkpoint: Some(checkpoint),
-        ..SshContext::new(&repo, environment)
-    };
-    let (mut remote, session, advertised_oid) =
-        advertise(&repo, &effective_url, &destination_ref, RemoteIntent::Push, source, context)?;
     let overwrite_refusal = |observed: Option<Oid>| Error::PushOverwriteRefused {
         remote_name: remote_name.clone(),
         branch_name: branch_name.clone(),
@@ -1699,12 +1706,10 @@ fn push_named_branch_with_checkpoint(
                     warnings: Vec::new(),
                 });
             }
-            if target.expected_oid.is_none() {
-                let reason = if peeled_commit(&repo, local_oid)? == Some(remote_oid) {
-                    PUSH_TAG_WITHOUT_ANNOTATION
-                } else {
-                    PUSH_TAG_ALREADY_EXISTS
-                };
+            let bare_commit = peeled_commit(&repo, local_oid)? == Some(remote_oid);
+            if !bare_commit || target.expected_oid.is_none() {
+                let reason =
+                    if bare_commit { PUSH_TAG_WITHOUT_ANNOTATION } else { PUSH_TAG_ALREADY_EXISTS };
                 return Err(Error::PushRejected {
                     remote_name,
                     rejections: vec![PushRejection {
@@ -1725,6 +1730,15 @@ fn push_named_branch_with_checkpoint(
             local_oid: local_oid.to_string(),
         });
     }
+    let lease = match target.expected_oid {
+        None if !is_tag && peeled_commit(&repo, local_oid)? != Some(local_oid) => advertised_oid,
+        expected => expected,
+    };
+    let refspec_prefix = if lease.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let upload_source =
+        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
+    let refspec =
+        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = if target.no_verify {
         None
@@ -1767,7 +1781,7 @@ fn push_named_branch_with_checkpoint(
                 .find(|update| update.dst_refname_bytes() == destination_ref.as_bytes())
                 .map(|update| update.src())
                 .filter(|oid| !oid.is_zero());
-            let result = if target.expected_oid.is_some() && observed != target.expected_oid {
+            let result = if lease.is_some() && observed != lease {
                 Err(overwrite_refusal(observed))
             } else {
                 checkpoint(TransportCheckpointPhase::PushBeforeUpload)
@@ -1803,9 +1817,9 @@ fn push_named_branch_with_checkpoint(
         return Err(error);
     }
     let rejected = bounded_push_rejections(rejections.take());
-    if target.expected_oid.is_some() && (push_result.is_err() || !rejected.is_empty()) {
+    if lease.is_some() && (push_result.is_err() || !rejected.is_empty()) {
         match advertised_branch_oid(&mut remote, &destination_ref, &session, RemoteIntent::Push) {
-            Ok(observed) if observed != target.expected_oid && observed != Some(local_oid) => {
+            Ok(observed) if observed != lease && observed != Some(local_oid) => {
                 return Err(overwrite_refusal(observed));
             }
             Err(error) => {
@@ -2457,13 +2471,12 @@ fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result
     if local_oid == remote_oid {
         return Ok(true);
     }
-    match repo.find_commit(remote_oid) {
-        Ok(_) => repo
-            .graph_descendant_of(local_oid, remote_oid)
-            .map_err(|err| git_err(OP_GRAPH_DESCENDANT, err)),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
-        Err(err) => Err(git_err(OP_FIND_REMOTE_COMMIT, err)),
-    }
+    let (Some(local), Some(remote)) =
+        (peeled_commit(repo, local_oid)?, peeled_commit(repo, remote_oid)?)
+    else {
+        return Ok(false);
+    };
+    reaches_fetched_commit(repo, &[local], remote)
 }
 
 pub(crate) fn classify_remote_url(url: &str, base: Option<&Path>) -> Result<RemoteEndpoint, Error> {

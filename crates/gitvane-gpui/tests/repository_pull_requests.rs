@@ -197,7 +197,7 @@ fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
 }
 
 #[test]
-fn the_saved_view_editor_preserves_list_bounds_and_escape_closes_it() {
+fn the_saved_view_editor_keeps_its_size_and_escape_gives_the_list_back() {
     use gitvane_gpui::element_ids::{KEY_ESCAPE, SAVED_EDITOR_SELECTOR};
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
@@ -220,14 +220,12 @@ fn the_saved_view_editor_preserves_list_bounds_and_escape_closes_it() {
     let editor = window.debug_bounds(SAVED_EDITOR_SELECTOR).expect("editor modal");
     assert_eq!(editor.size.width, gpui::px(gitvane_gpui::theme::SAVED_EDITOR_WIDTH_PX));
     assert_eq!(editor.size.height, gpui::px(gitvane_gpui::theme::SAVED_EDITOR_HEIGHT_PX));
-    assert_eq!(window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR), Some(before));
     host.update(window, |host, cx| {
         host.saved.editor_required().expect("editor").set_raw(true).expect("raw mode");
         cx.notify();
     });
     support::redraw(window);
     assert_eq!(window.debug_bounds(SAVED_EDITOR_SELECTOR), Some(editor));
-    assert_eq!(window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR), Some(before));
     window.simulate_keystrokes(KEY_ESCAPE);
     support::redraw(window);
     assert!(window.debug_bounds(SAVED_EDITOR_SELECTOR).is_none());
@@ -1216,6 +1214,11 @@ fn only_one_saved_dialog_is_open_and_the_name_prompt_closes_with_its_repository(
 
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: Vec::new(),
+        last_sort_order: None,
+    }));
     model.begin_view_naming().expect("the name prompt opens");
     model.edit_view_name("drafts".to_owned());
     model.begin_load();

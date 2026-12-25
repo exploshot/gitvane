@@ -430,6 +430,7 @@ fn main() {
                     .with_settings(settings_store, managed_backend.clone(), cx);
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
+                shell.watch_updates(cx);
                 shell
             })
         });

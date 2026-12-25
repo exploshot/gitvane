@@ -1,5 +1,6 @@
 mod agents;
 mod app_shell;
+mod app_update;
 mod blame_host;
 mod check_log_pane;
 mod ci_insights;
@@ -24,6 +25,7 @@ mod status_footer;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
+pub use app_update::AppUpdates;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::{

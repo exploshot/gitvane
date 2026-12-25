@@ -590,6 +590,8 @@ settings_keys! {
             app.appearance.graph_hover_lineage, string_setting(value)?;
         AppearanceMarkAgentCommits => "app.appearance.markAgentCommits",
             app.appearance.mark_agent_commits, parse_setting(value)?;
+        VersionCheckAutomatic => "app.versionCheck.automatic",
+            app.version_check.automatic, parse_setting(value)?;
         DiffLayout => "app.diffLayout",
             app.diff_layout, string_setting(value)?;
         DiffScope => "app.diffScope",

@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 pub mod advisory;
 pub mod antigravity;
+pub mod app_releases;
 pub mod avatar;
 mod ci_runs;
 pub use ci_runs::CiWorkflowSources;

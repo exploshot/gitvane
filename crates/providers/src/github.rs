@@ -1598,28 +1598,6 @@ impl GithubAdapter {
         Err(native_stack_page_limit_exceeded())
     }
 
-    pub async fn get_stack(
-        &self,
-        repository: &RepositoryIdentity,
-        stack_number: u64,
-    ) -> Result<CapabilityOutcome<ProviderStack>> {
-        if !self.capabilities().supports(Capability::NativeStacks) {
-            return Ok(CapabilityOutcome::unavailable(Capability::NativeStacks));
-        }
-        let mut path = self.stack_repository_path(repository).await?;
-        path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
-        let outcome =
-            self.client.get_stack_capability(&borrow_path(&path), Capability::NativeStacks).await?;
-        match outcome {
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-            CapabilityOutcome::Available(value) => {
-                Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?))
-            }
-        }
-    }
-
     // GitHub Stacks has no cross-fork support; reject up front.
     pub async fn create_stack(
         &self,

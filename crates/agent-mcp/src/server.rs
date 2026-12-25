@@ -63,6 +63,10 @@ const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
 const INITIAL_AUDIT_ELAPSED_MS: u64 = 0;
 const WAIT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const TOOL_DESCRIPTION: &str = "GitVane tool";
+pub const CODE_NOTE_TOOL: &str = "code_note_write";
+const CODE_NOTE_DESCRIPTION: &str = "Add a note to a file of this repository, with line and \
+    endLine for a part of it, or change or remove a note this run added, by its id. People see \
+    the note marked as written by an agent.";
 const ASKING_TOOL_DESCRIPTION: &str = "GitVane tool. The user has to approve every call; it can \
     take ten minutes and is denied without an answer, so call it only when the task needs it.";
 const NEEDS_USER_APPROVAL: ToolDecision =
@@ -316,6 +320,37 @@ fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
     schema
 }
 
+#[derive(Clone, Copy)]
+enum ExtraTool {
+    Bus(BusMcpTool),
+    CodeNote,
+}
+
+fn extra_tool(name: &str) -> Option<ExtraTool> {
+    match name {
+        CODE_NOTE_TOOL => Some(ExtraTool::CodeNote),
+        _ => named_bus_tool(name).map(ExtraTool::Bus),
+    }
+}
+
+fn note_schema() -> serde_json::Map<String, Value> {
+    let mut properties = serde_json::Map::new();
+    properties
+        .insert("action".to_owned(), json!({"type":"string","enum":["add","change","remove"]}));
+    for field in ["path", "text", "id"] {
+        properties.insert(field.to_owned(), json!({"type":"string"}));
+    }
+    for field in ["line", "endLine"] {
+        properties.insert(field.to_owned(), json!({"type":"integer"}));
+    }
+    let mut schema = serde_json::Map::new();
+    schema.insert("type".to_owned(), json!("object"));
+    schema.insert("properties".to_owned(), Value::Object(properties));
+    schema.insert("required".to_owned(), json!(["action"]));
+    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
+    schema
+}
+
 fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
     let (required, optional): (&[&str], &[&str]) = match tool {
         GitVaneTool::RepositoryStatus => (&[], &[]),
@@ -435,6 +470,20 @@ pub trait ToolExecutor: Send + Sync {
     ) -> impl Future<Output = Result<bool>> + Send {
         let _ = (grant, tool);
         async { Ok(false) }
+    }
+
+    fn authorize_note(&self, grant: &RunToolGrant) -> impl Future<Output = Result<bool>> + Send {
+        let _ = grant;
+        async { Ok(false) }
+    }
+
+    fn execute_note(
+        &self,
+        grant: &RunToolGrant,
+        arguments: Value,
+    ) -> impl Future<Output = Result<Value>> + Send {
+        let _ = (grant, arguments);
+        async { Err(rejected(AgentToolingRejection::Denied)) }
     }
 
     fn execute_bus(
@@ -1137,7 +1186,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
         let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
         let tool = GitVaneTool::from_wire_name(name);
-        let bus_tool = named_bus_tool(name);
+        let extra = extra_tool(name);
         let outcome_sequence = self.next_sequence()?;
         let attempt_elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
         let attempt = ToolCallRecord::new(ToolCallRecordInput {
@@ -1156,16 +1205,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let outcome: Result<(ToolDecision, CallToolResult)> = async {
             let mut decision = match tool {
                 Some(tool) if valid_payload => self.decide(tool).await?,
-                None if valid_payload && bus_tool.is_some() => {
-                    if self
-                        .executor
-                        .authorize_bus(
-                            &self.grant,
-                            bus_tool
-                                .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
-                        )
-                        .await?
-                    {
+                None if valid_payload && extra.is_some() => {
+                    let permitted = match extra {
+                        Some(ExtraTool::Bus(bus_tool)) => {
+                            self.executor.authorize_bus(&self.grant, bus_tool).await?
+                        }
+                        Some(ExtraTool::CodeNote) => {
+                            self.executor.authorize_note(&self.grant).await?
+                        }
+                        None => false,
+                    };
+                    if permitted {
                         ToolDecision::Allowed
                     } else {
                         ToolDecision::Denied { source: ToolDecisionSource::Broker }
@@ -1195,30 +1245,35 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             }
             failed_decision = decision;
             let result = if decision == ToolDecision::Allowed || decision.approved_once() {
-                if let Some(bus_tool) = bus_tool {
+                if let Some(extra) = extra {
                     let arguments = serde_json::to_value(&request.arguments)
                         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                    let output = self
-                        .executor
-                        .execute_bus(&self.grant, bus_tool, arguments)
-                        .await
-                        .inspect_err(|error| {
-                            failed_decision = match error {
-                                Error::AgentTooling { reason: AgentToolingRejection::Denied }
-                                | Error::AgentBus {
-                                    reason: shared_errors::AgentBusRejection::GrantDenied,
-                                } => ToolDecision::Denied { source: ToolDecisionSource::Broker },
-                                Error::AgentBus {
-                                    reason:
-                                        shared_errors::AgentBusRejection::InvalidReference
-                                        | shared_errors::AgentBusRejection::InvalidBody
-                                        | shared_errors::AgentBusRejection::BodyTooLarge,
-                                } => {
-                                    ToolDecision::Denied { source: ToolDecisionSource::Validation }
-                                }
-                                _ => ToolDecision::AuthorizationFailed,
-                            };
-                        })?;
+                    let executed = match extra {
+                        ExtraTool::Bus(bus_tool) => {
+                            self.executor.execute_bus(&self.grant, bus_tool, arguments).await
+                        }
+                        ExtraTool::CodeNote => {
+                            self.executor.execute_note(&self.grant, arguments).await
+                        }
+                    };
+                    let output = executed.inspect_err(|error| {
+                        failed_decision = match error {
+                            Error::AgentTooling { reason: AgentToolingRejection::Denied }
+                            | Error::AgentBus {
+                                reason: shared_errors::AgentBusRejection::GrantDenied,
+                            } => ToolDecision::Denied { source: ToolDecisionSource::Broker },
+                            Error::AgentBus {
+                                reason:
+                                    shared_errors::AgentBusRejection::InvalidReference
+                                    | shared_errors::AgentBusRejection::InvalidBody
+                                    | shared_errors::AgentBusRejection::BodyTooLarge,
+                            }
+                            | Error::TeamDocument { .. } => {
+                                ToolDecision::Denied { source: ToolDecisionSource::Validation }
+                            }
+                            _ => ToolDecision::AuthorizationFailed,
+                        };
+                    })?;
                     let encoded = serde_json::to_string(&output)
                         .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                     let result = CallToolResult::success(vec![ContentBlock::text(encoded)]);
@@ -1402,6 +1457,9 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             if self.executor.authorize_bus(&self.grant, tool).await.map_err(mcp_error)? {
                 tools.push(Tool::new(tool.name(), "GitVane inbox tool", bus_schema(tool)));
             }
+        }
+        if self.executor.authorize_note(&self.grant).await.map_err(mcp_error)? {
+            tools.push(Tool::new(CODE_NOTE_TOOL, CODE_NOTE_DESCRIPTION, note_schema()));
         }
         Ok(ListToolsResult::with_all_items(tools))
     }

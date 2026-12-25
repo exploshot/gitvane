@@ -2,7 +2,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
 use workspace_runtime::code_notes::{
-    AuthoredCodeNote, CodeNoteDraft, CodeNoteListing, CodeNotes, line_range,
+    AuthoredCodeNote, CodeNoteDraft, CodeNoteListing, CodeNotes, line_range, shown_text,
 };
 
 const LIST_COMMAND: &str = "code-note.list";
@@ -14,6 +14,7 @@ const EDIT_COMPLETE: &str = "Edited note";
 const REMOVE_COMPLETE: &str = "Removed note";
 const DOCUMENT_LABEL: &str = "document";
 const OLDER_VERSION: &str = "written for an older version";
+const AGENT_LABEL: &str = "written by an agent:";
 const UNKNOWN_DEVICE: &str = "unknown device";
 const PATH_HELP: &str = "Repository-relative file path";
 const ID_HELP: &str = "Note identifier";
@@ -68,6 +69,9 @@ fn listing_text(listing: &CodeNoteListing) -> String {
         text.push_str(&format!("{} {} {}\n", held.note.id, place(held), held.device_id));
         if entry.older_version {
             text.push_str(&format!("  ({OLDER_VERSION})\n"));
+        }
+        if let Some(agent) = &held.note.agent {
+            text.push_str(&format!("  ({AGENT_LABEL} {})\n", shown_text(agent)));
         }
         if entry.unknown_device {
             text.push_str(&format!("  ({UNKNOWN_DEVICE})\n"));

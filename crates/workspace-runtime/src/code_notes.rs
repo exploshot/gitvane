@@ -241,7 +241,7 @@ impl<'a> CodeNotes<'a> {
         self.state(vault, |document, author| {
             let held = own_note(document, author, id)?;
             let edited_at = now.max(held.created_at);
-            Ok(CodeNote { text: normalized(&text), edited_at, ..held })
+            Ok(CodeNote { text: normalized(&text), agent: None, edited_at, ..held })
         })
     }
 
@@ -252,6 +252,34 @@ impl<'a> CodeNotes<'a> {
             let edited_at = now.max(held.created_at);
             Ok(CodeNote { text: String::new(), edited_at, removed: true, ..held })
         })
+    }
+
+    pub(crate) fn change_of_agent(
+        &self,
+        vault: &dyn KeyVault,
+        id: &str,
+        agent: &str,
+        text: Option<String>,
+    ) -> Result<AuthoredCodeNote> {
+        let now = timestamp()?;
+        self.state(vault, |document, author| {
+            let held = own_note(document, author, id)?;
+            if held.agent.as_deref() != Some(agent) {
+                return Err(rejected(TeamDocumentRejection::UnknownNote));
+            }
+            let edited_at = now.max(held.created_at);
+            let removed = text.is_none();
+            let text = match text {
+                Some(text) => normalized(&text),
+                None => String::new(),
+            };
+            Ok(CodeNote { text, edited_at, removed, ..held })
+        })
+    }
+
+    pub(crate) fn count_of_agent(&self, agent: &str) -> Result<usize> {
+        let held = self.load(&self.document_name()?)?.notes()?;
+        Ok(held.iter().filter(|held| held.note.agent.as_deref() == Some(agent)).count())
     }
 
     pub fn document(&self) -> Result<Option<String>> {

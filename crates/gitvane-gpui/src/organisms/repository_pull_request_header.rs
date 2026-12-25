@@ -278,7 +278,7 @@ pub fn repository_pull_request_naming(
     model.view_naming().map(|text| {
         name_prompt(
             NamePromptIds {
-                title: copy::SAVED_VIEW_TITLE,
+                title: copy::PR_VIEW_SAVE,
                 selector: REPO_PR_VIEW_NAMING_SELECTOR,
                 input: REPO_PR_VIEW_NAME_ID,
                 submit: REPO_PR_VIEW_NAMING_SUBMIT_ID,

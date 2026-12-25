@@ -2187,6 +2187,8 @@ pub struct RemoteRewrite {
     #[serde(default)]
     pub touches_default_branch: Option<bool>,
     pub own_branch: bool,
+    #[serde(default)]
+    pub rewritten_branch: Option<String>,
 }
 
 const INCOMPLETE_CHECK_TEXT: &str =
@@ -2211,9 +2213,12 @@ impl RemoteRewrite {
             (_, true) => "These are your commits.",
             _ => "Others may have this work.",
         };
-        let mut places = self
-            .branches
-            .iter()
+        let mut branches = self.branches.iter().collect::<Vec<_>>();
+        branches.sort_by_key(|(name, _)| {
+            self.rewritten_branch.as_deref() != name.split_once('/').map(|(_, local)| local)
+        });
+        let mut places = branches
+            .into_iter()
             .take(MAX_NAMED_BRANCHES)
             .map(|(name, count)| match self.published_commits {
                 1 => name.clone(),

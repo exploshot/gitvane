@@ -82,7 +82,7 @@ fn fact(number: u64, authored: bool) -> PullRequestFact {
 fn scan(accounts: &[&str], facts: Vec<PullRequestFact>) -> PullRequestScan {
     let synced_accounts: BTreeSet<_> =
         accounts.iter().map(|account| (*account).to_owned()).collect();
-    PullRequestScan { facts, synced_accounts }
+    PullRequestScan { facts, synced_accounts, ..PullRequestScan::default() }
 }
 
 fn nothing() -> FrontView {

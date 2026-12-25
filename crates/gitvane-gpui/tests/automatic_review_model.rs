@@ -1,5 +1,5 @@
 use gitvane_gpui::model::{
-    NoticeScope, ReviewFeed, note_groups, note_markers, note_status, review_notice,
+    LoadedReview, NoticeScope, ReviewFeed, note_groups, note_markers, note_status, review_notice,
 };
 use shared_types::DiffSide;
 use shared_types::automatic_review::{
@@ -59,6 +59,7 @@ fn review(findings: Vec<ReviewFinding>, state: AutomaticReviewState) -> StoredAu
         reviewed_head: Some(HEAD.to_owned()),
         state,
         findings,
+        without_diff: Vec::new(),
         updated_at_ms: 0,
     }
 }
@@ -122,4 +123,18 @@ fn a_message_is_shown_once_per_key() {
     assert_eq!(shown, 2);
     let in_view = AutomaticReviewState::Skipped(ReviewSkip::ChangeTooLarge);
     assert_eq!(review_notice(&in_view, &scope("monday")), None);
+}
+
+#[test]
+fn only_a_failed_or_skipped_review_of_a_switched_on_repository_can_be_opened_again() {
+    let loaded = |state, enabled| {
+        let review = review(Vec::new(), state);
+        LoadedReview { pull_request: review.pull_request.clone(), enabled, review: Some(review) }
+    };
+    let skipped = AutomaticReviewState::Skipped(ReviewSkip::ChangeTooLarge);
+    let failed = AutomaticReviewState::Failed { code: "code".to_owned() };
+    assert!(loaded(skipped.clone(), true).can_review_again());
+    assert!(loaded(failed, true).can_review_again());
+    assert!(!loaded(skipped, false).can_review_again());
+    assert!(!loaded(AutomaticReviewState::Ready, true).can_review_again());
 }

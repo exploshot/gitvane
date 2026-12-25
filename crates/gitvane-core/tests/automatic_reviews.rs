@@ -4,16 +4,19 @@ use gitvane_core::automatic_reviews::AutomaticReviews;
 use gitvane_core::notifications::{PullRequestFact, PullRequestScan};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::transport::SpendCaller;
-use shared_types::automatic_review::AutomaticReviewSettings;
+use shared_types::automatic_review::{
+    AutomaticReviewSettings, AutomaticReviewState, ReviewTrigger, StoredAutomaticReview,
+};
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
 use store::{
     CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
-    open_app_sql_store,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, ReviewBudget, ReviewRepository,
+    StoredDeployment, StoredProviderKind, open_app_sql_store, start_automatic_review,
 };
 use tempfile::TempDir;
-use workspace_runtime::automatic_review::set_default_review_settings;
+use workspace_runtime::automatic_review::{set_default_review_settings, stored_review};
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -148,4 +151,39 @@ async fn only_the_lock_holder_with_the_review_switched_on_gets_work() {
     let mut reviews = AutomaticReviews::new(off.directory.path());
     reviews.due(&off.environment, &listed, 0).await.unwrap();
     assert!(reviews.due(&off.environment, &listed, 60_000).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_old_review_of_an_unlisted_pull_request_is_forgotten_after_a_complete_listing() {
+    let fixture = fixture(true).await;
+    let common = fixture.directory.path().join("clone").join(".git");
+    let identity = repository_identity_from_directory(&common).unwrap();
+    let pull_request = fact(&fixture.account, FIRST_HEAD, true).identity;
+    let candidate = StoredAutomaticReview {
+        directory_identity: identity.as_str().to_owned(),
+        pull_request: pull_request.clone(),
+        number: 12,
+        trigger: ReviewTrigger::ReviewRequested,
+        base_oid: SECOND_HEAD.to_owned(),
+        head_oid: FIRST_HEAD.to_owned(),
+        reviewed_head: Some(FIRST_HEAD.to_owned()),
+        state: AutomaticReviewState::Ready,
+        findings: Vec::new(),
+        without_diff: Vec::new(),
+        updated_at_ms: 0,
+    };
+    let store = fixture.environment.store();
+    let repository = ReviewRepository { directory: common.to_str().unwrap(), identity: &identity };
+    let budget = ReviewBudget { day: "monday", daily_limit: 1 };
+    start_automatic_review(store, repository, budget, &candidate).unwrap();
+    let mut listing = scan(Vec::new());
+    listing.synced_accounts.insert(fixture.account.clone());
+    listing.truncated = true;
+    let mut reviews = AutomaticReviews::new(fixture.directory.path());
+    let long_after = 40 * 24 * 60 * 60 * 1000;
+    reviews.due(&fixture.environment, &listing, long_after).await.unwrap();
+    assert!(stored_review(store, &common, &pull_request).unwrap().is_some());
+    listing.truncated = false;
+    reviews.due(&fixture.environment, &listing, long_after).await.unwrap();
+    assert!(stored_review(store, &common, &pull_request).unwrap().is_none());
 }

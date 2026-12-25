@@ -111,8 +111,6 @@ mod local_clone;
 mod local_review_quality;
 #[path = "../local_review_workflows.rs"]
 mod local_review_workflows;
-#[path = "../review_auto.rs"]
-mod review_auto;
 #[path = "../log.rs"]
 mod log;
 #[path = "../ls_tree.rs"]
@@ -133,6 +131,8 @@ mod multiplan;
 mod network_startup;
 #[path = "../../../store/tests/support/record_seed.rs"]
 mod record_seed;
+#[path = "../review_auto.rs"]
+mod review_auto;
 #[cfg(unix)]
 #[path = "../unit/review_local.rs"]
 mod review_local_binding;

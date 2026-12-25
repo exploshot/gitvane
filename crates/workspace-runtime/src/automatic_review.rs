@@ -33,6 +33,7 @@ use crate::local_agent_review::{
     QUEUED_POLL, await_review_output, cancel_review_run, diff_line, review_cancelled,
 };
 use crate::repository_scope::repository_identity_from_directory;
+use crate::tool_patch::file_patch;
 
 const REVIEW_OPERATION: &str = "automatic_review";
 const MAX_TITLE_BYTES: usize = 200;
@@ -389,6 +390,19 @@ impl ReviewScope {
     fn changed_files(&self) -> Vec<&str> {
         let full: Vec<&str> = self.full.iter().filter_map(file_path).collect();
         self.range.iter().filter_map(file_path).filter(|path| full.contains(path)).collect()
+    }
+
+    fn without_diff(&self, files: &[&str]) -> Vec<String> {
+        self.range
+            .iter()
+            .filter_map(|file| {
+                let path = file_path(file).filter(|path| files.contains(path))?;
+                file_patch(path, file).is_err().then(|| {
+                    let shown = safe_text(path, MAX_FILE_LIST_BYTES);
+                    shown.chars().filter(|character| !is_bidi_control(*character)).collect()
+                })
+            })
+            .collect()
     }
 
     fn located(&self, side: DiffSide, path: &str, line: u32) -> Option<u32> {
@@ -797,6 +811,7 @@ fn planned_review(
             reviewed_head: None,
             state: AutomaticReviewState::Ready,
             findings: Vec::new(),
+            without_diff: Vec::new(),
             updated_at_ms: now_ms()?,
         },
         run: None,
@@ -813,6 +828,7 @@ fn planned_review(
     let scope = ReviewScope::of(path, &subject.base_oid, &subject.head_oid, reviewed.as_deref())?;
     let carried = scope.carry(findings)?;
     let files = scope.changed_files();
+    planned.candidate.without_diff = scope.without_diff(&files);
     if files.is_empty() && carried.recheck.is_empty() {
         planned.candidate.reviewed_head = Some(subject.head_oid.clone());
         planned.candidate.findings = carried.kept;

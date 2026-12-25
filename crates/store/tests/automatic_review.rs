@@ -68,6 +68,7 @@ impl LocalClone {
                 run_id: AgentRunId::generate().expect("run id"),
                 candidates: Vec::new(),
             },
+            without_diff: Vec::new(),
             findings: Vec::new(),
             updated_at_ms: 1,
         }

@@ -232,6 +232,7 @@ pub struct StoredAutomaticReview {
     pub reviewed_head: Option<String>,
     pub state: AutomaticReviewState,
     pub findings: Vec<ReviewFinding>,
+    pub without_diff: Vec<String>,
     pub updated_at_ms: i64,
 }
 

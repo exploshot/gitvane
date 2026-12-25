@@ -12,8 +12,8 @@ use store::{RecordId, SqlStore};
 use tokio::sync::Mutex;
 use workspace_runtime::automatic_review::{
     automatic_review_settings, cancel_review, default_review_settings, forget_muted_patterns,
-    mark_not_useful, repository_review_settings, running_reviews, set_default_review_settings,
-    set_repository_review_settings, stored_review,
+    mark_not_useful, repository_review_settings, review_again, running_reviews,
+    set_default_review_settings, set_repository_review_settings, stored_review,
 };
 
 use super::{
@@ -109,6 +109,22 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         self.on_repository(path, move |_, store, common| {
             mark_not_useful(store, common, &pull_request, &finding)
+        })
+    }
+
+    pub fn review_note_again(
+        &self,
+        path: PathBuf,
+        pull_request: ProviderPrIdentity,
+        reviews: Arc<Mutex<AutomaticReviews>>,
+    ) -> RuntimeFuture<()> {
+        let identity = pull_request.clone();
+        let reopening = self
+            .on_repository(path, move |_, store, common| review_again(store, common, &identity));
+        Box::pin(async move {
+            reopening.await?;
+            reviews.lock().await.offer_again(&pull_request);
+            Ok(())
         })
     }
 

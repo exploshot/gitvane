@@ -118,13 +118,21 @@ impl ReviewRun {
         policy: EffectiveConfiguration,
         task_ref: impl FnOnce(Oid, Oid) -> String,
     ) -> Self {
+        Self::changing(HEAD_TEXT, policy, task_ref).await
+    }
+
+    async fn changing(
+        head_text: &str,
+        policy: EffectiveConfiguration,
+        task_ref: impl FnOnce(Oid, Oid) -> String,
+    ) -> Self {
         let scratch = tempfile::tempdir().expect("scratch");
         let root = scratch.path().canonicalize().expect("canonical scratch");
         let checkout = root.join("checkout");
         let path = checkout.to_str().expect("checkout path").to_owned();
         let repository = Repository::init(&checkout).expect("repository");
         let base = commit(&repository, Some("HEAD"), None, BASE_TEXT);
-        let head = commit(&repository, None, Some(base), HEAD_TEXT);
+        let head = commit(&repository, None, Some(base), head_text);
         let task_ref = task_ref(base, head);
         let scope = Arc::new(RepositoryScope::default());
         scope
@@ -283,6 +291,7 @@ impl ReviewRun {
                 candidates: Vec::new(),
             },
             findings: Vec::new(),
+            without_diff: Vec::new(),
             updated_at_ms: CREATED_AT_MS,
         };
         let budget = ReviewBudget { day: "2026-12-25", daily_limit: 1 };
@@ -362,6 +371,32 @@ async fn commit_diff_of_a_review_run_shows_the_reviewed_change() {
         panic!("not a commit_diff result");
     };
     assert!(patch.as_str().contains("-before\n+after\n"), "{}", patch.as_str());
+}
+
+#[tokio::test]
+async fn commit_diff_of_a_review_run_names_a_file_it_cannot_show() {
+    let allowed = policy(&[(GitVaneTool::CommitDiff, McpDecision::Allow)]);
+    let run = ReviewRun::changing("first\nafter", allowed, |base, head| {
+        format!("{REVIEW_TARGET_PREFIX}{base}:{head}")
+    })
+    .await;
+    let grant = run
+        .tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
+        .await
+        .expect("grant");
+    let output = dispatch_tool_call(
+        &run.broker(),
+        &grant,
+        call("commit_diff", json!({"path": CHANGED_FILE})),
+    )
+    .await
+    .expect("commit diff");
+    let ToolResult::CommitDiff { patch } = output.content() else {
+        panic!("not a commit_diff result");
+    };
+    assert!(patch.as_str().contains(CHANGED_FILE), "{}", patch.as_str());
+    assert!(patch.as_str().contains("blob_read"), "{}", patch.as_str());
 }
 
 #[tokio::test]

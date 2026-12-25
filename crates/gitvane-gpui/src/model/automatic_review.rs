@@ -130,7 +130,9 @@ pub fn note_status(
         AutomaticReviewState::Skipped(skip) => Some(copy::review_skip_line(*skip)),
         AutomaticReviewState::Failed { .. } => Some(copy::NOTES_FAILED),
     };
-    older.into_iter().chain(state.map(str::to_owned)).collect()
+    let unseen =
+        (!review.without_diff.is_empty()).then(|| copy::notes_without_diff(&review.without_diff));
+    older.into_iter().chain(state.map(str::to_owned)).chain(unseen).collect()
 }
 
 pub fn note_markers(
@@ -165,12 +167,23 @@ impl LoadedReview {
     pub fn shown(&self) -> bool {
         self.enabled || self.review.is_some()
     }
+
+    pub fn can_review_again(&self) -> bool {
+        let ended = self.review.as_ref().is_some_and(|review| {
+            matches!(
+                review.state,
+                AutomaticReviewState::Failed { .. } | AutomaticReviewState::Skipped(_)
+            )
+        });
+        self.enabled && ended
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoteAction {
     GoTo { path: String, line: Option<u32> },
     NotUseful(String),
+    ReviewAgain,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

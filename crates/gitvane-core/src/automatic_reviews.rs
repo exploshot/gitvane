@@ -14,7 +14,7 @@ use store::{PullRequestState, PullRequestSyncScope, RecordId, SqlStore};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::automatic_review::{
     ReviewClaim, ReviewStanding, ReviewSubject, automatic_review_settings, claim_review,
-    finish_review, running_reviews, stored_review,
+    finish_review, forget_old_reviews, running_reviews, stored_review,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 
@@ -208,6 +208,11 @@ impl AutomaticReviews {
             }
         }
         let store = environment.store();
+        if !scan.truncated && !scan.synced_accounts.is_empty() {
+            let synced: Vec<_> = scan.synced_accounts.iter().cloned().collect();
+            let listed: Vec<_> = facts.values().map(|fact| fact.identity.clone()).collect();
+            forget_old_reviews(store, &synced, &listed, now_ms)?;
+        }
         for (_, review) in running_reviews(store)? {
             self.started(&review);
             let fact = match facts.get(&key_of(&review.pull_request)) {
@@ -262,6 +267,10 @@ impl AutomaticReviews {
         if let AutomaticReviewState::Running { run_id, .. } = &review.state {
             self.runs.insert(*run_id);
         }
+    }
+
+    pub fn offer_again(&mut self, identity: &ProviderPrIdentity) {
+        self.offered.remove(&key_of(identity));
     }
 
     pub fn is_automatic_run(&self, run_id: AgentRunId) -> bool {

@@ -245,6 +245,7 @@ pub struct PullRequestFact {
 pub struct PullRequestScan {
     pub facts: Vec<PullRequestFact>,
     pub synced_accounts: BTreeSet<String>,
+    pub truncated: bool,
 }
 
 impl PullRequestFact {

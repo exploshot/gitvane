@@ -1,7 +1,7 @@
 use shared_types::automatic_review::{ReviewPass, ReviewSkip, ReviewStrictness};
 
 pub const REVIEW_SETTINGS_GROUP: &str = "Automatic reviews";
-pub const REVIEW_SETTINGS_NOTE: &str = "Notes are prepared with your own model account, with up to two agent runs per review, and the code of the pull request is sent to that model service. Switching this on also lets the agent of these runs do five things without asking you: see what the pull request changes, search the text of the code, list the files, read files, and search the code by meaning. It can change nothing. These settings apply to this computer only.";
+pub const REVIEW_SETTINGS_NOTE: &str = "Notes are prepared with your own model account, with up to two agent runs per review. GitVane lets the agent read this without asking: the changes of the pull request, the list of files, single files, text search and code search. It can change nothing and post nothing. What it reads goes to the service of the account you chose. A switch covers only its own kind of review. These settings apply to this computer only.";
 pub const REVIEW_USE_DEFAULT: &str = "Use the default";
 pub const REVIEW_USE_DEFAULT_HELP: &str = "Follow the settings of the application.";
 pub const REVIEW_PREPARE_REQUESTED: &str = "Prepare my reviews";
@@ -46,6 +46,10 @@ pub const NOTES_FAILED: &str = "The review did not finish.";
 pub const NOTES_SOLVED: &str = "Solved since";
 pub const NOTE_GO_TO_LINE: &str = "Go to line";
 pub const NOTE_NOT_USEFUL: &str = "Not useful";
+pub const NOTES_REVIEW_AGAIN: &str = "Review again";
+pub const JOB_REOPENING_REVIEW: &str = "Opening the review again";
+pub const REVIEW_AGAIN_FAILED: &str = "The review could not be opened again";
+const NOTES_WITHOUT_DIFF: &str = "No diff for these files, so they may not have been looked at:";
 
 pub fn review_job_label(number: u64) -> String {
     format!("Preparing the review of #{number}")
@@ -54,6 +58,10 @@ pub fn review_job_label(number: u64) -> String {
 pub fn notes_older_commit(head_oid: &str) -> String {
     let short: String = head_oid.chars().take(crate::theme::SHORT_SHA_LEN).collect();
     format!("These notes are for an older commit, {short}.")
+}
+
+pub fn notes_without_diff(paths: &[String]) -> String {
+    format!("{NOTES_WITHOUT_DIFF} {}", paths.join(", "))
 }
 
 pub fn note_location(path: &str, line: u32) -> String {

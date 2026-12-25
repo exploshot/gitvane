@@ -7,7 +7,9 @@ use crate::atoms::{
     ActionHandler, action_press, highlight_card, muted_text, section_title, text_action,
 };
 use crate::copy;
-use crate::element_ids::{REVIEW_NOTES_SELECTOR, review_note_go_id, review_note_hide_id};
+use crate::element_ids::{
+    REVIEW_NOTES_AGAIN_ID, REVIEW_NOTES_SELECTOR, review_note_go_id, review_note_hide_id,
+};
 use crate::model::{NoteAction, note_groups, note_status};
 use crate::molecules::content_layout as layout;
 
@@ -16,6 +18,7 @@ pub struct ReviewNotes<'a> {
     pub review: Option<&'a StoredAutomaticReview>,
     pub shown_head: Option<&'a str>,
     pub on_note: &'a ActionHandler<NoteAction>,
+    pub review_again: bool,
 }
 
 fn note_row(note: &ReviewFinding, open: bool, on_note: &ActionHandler<NoteAction>) -> Div {
@@ -56,6 +59,13 @@ pub fn review_notes_block(notes: ReviewNotes) -> Div {
         .child(section_title(copy::NOTES_TITLE))
         .child(muted_text(copy::NOTES_PRIVATE))
         .children(note_status(notes.review, notes.shown_head).into_iter().map(muted_text))
+        .children(notes.review_again.then(|| {
+            div().child(text_action(
+                REVIEW_NOTES_AGAIN_ID,
+                copy::NOTES_REVIEW_AGAIN,
+                action_press(notes.on_note, NoteAction::ReviewAgain),
+            ))
+        }))
         .children(open.into_iter().map(|note| note_row(note, true, notes.on_note)))
         .children((!solved.is_empty()).then(|| muted_text(copy::NOTES_SOLVED)))
         .children(solved.into_iter().map(|note| note_row(note, false, notes.on_note)))

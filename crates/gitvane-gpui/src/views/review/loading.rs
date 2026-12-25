@@ -649,6 +649,29 @@ impl ReviewView {
     pub(super) fn note_action(&mut self, action: NoteAction, cx: &mut Context<Self>) {
         match action {
             NoteAction::GoTo { path, line } => self.open_in_files(&path, line, cx),
+            NoteAction::ReviewAgain => {
+                let reviews =
+                    cx.try_global::<SharedReviewFeed>().map(|shared| Arc::clone(&shared.reviews));
+                let (Some(linked), Some(notes), Some(reviews)) =
+                    (&self.linked, &self.notes, reviews)
+                else {
+                    return;
+                };
+                let reopening = self.runtime.review_note_again(
+                    linked.path.clone(),
+                    notes.pull_request.clone(),
+                    reviews,
+                );
+                self.spawn_tracked(
+                    copy::JOB_REOPENING_REVIEW,
+                    reopening,
+                    cx,
+                    |view, outcome, cx| match outcome {
+                        Ok(()) => announce_review_change(cx),
+                        Err(error) => view.report(copy::REVIEW_AGAIN_FAILED, &error, cx),
+                    },
+                );
+            }
             NoteAction::NotUseful(finding) => {
                 let (Some(linked), Some(notes)) = (&self.linked, &self.notes) else {
                     return;

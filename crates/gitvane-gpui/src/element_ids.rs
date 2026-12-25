@@ -1905,6 +1905,7 @@ pub const REVIEW_SIDE_TAB_CHECKS_ID: &str = "review-side-tab-checks";
 pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
 pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_NOTES_SELECTOR: &str = "review-notes";
+pub const REVIEW_NOTES_AGAIN_ID: &str = "review-notes-again";
 formatted_id!(review_note_go_id(note: &str) -> SharedString, "review-note-go-{note}");
 formatted_id!(review_note_hide_id(note: &str) -> SharedString, "review-note-hide-{note}");
 pub const AUTOMATIC_REVIEW_DEFAULT_ID: &str = "automatic-review-default";

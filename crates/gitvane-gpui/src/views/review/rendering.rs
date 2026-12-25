@@ -634,6 +634,7 @@ impl Render for ReviewView {
                         review: notes.review.as_ref(),
                         shown_head: self.model.head_oid(),
                         on_note: &on_note,
+                        review_again: notes.can_review_again(),
                     }),
                 },
             },

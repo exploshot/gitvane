@@ -216,6 +216,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.appearance.contentWidth" => ("readable", json!("readable")),
         "app.appearance.graphHoverLineage" => ("both", json!("both")),
         "app.appearance.markAgentCommits" => ("true", json!(true)),
+        "app.versionCheck.automatic" => ("false", json!(false)),
         "app.diffLayout" => ("split", json!("split")),
         "app.afterReviewSubmit" => ("close", json!("close")),
         "app.reviewOrder" => {

@@ -158,19 +158,6 @@ impl RepositoryView {
                     let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);
                 }
-                if head_moved {
-                    let branch = data
-                        .branches
-                        .iter()
-                        .find(|branch| branch.is_head)
-                        .map(|branch| branch.name.clone());
-                    self.commit_suggestion.repository_changed(&CommitSuggestionScope {
-                        repository: self.path.to_string_lossy().into_owned(),
-                        branch,
-                        amend: self.composer.amend(),
-                        staged_signature: self.commit_suggestion_staged_signature(),
-                    });
-                }
                 if !self.open_deferred {
                     if opening || (unread && head_moved) {
                         self.refresh_working(cx);

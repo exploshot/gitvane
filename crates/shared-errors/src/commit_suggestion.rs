@@ -7,8 +7,10 @@ pub enum CommitSuggestionRefusal {
     MergeInProgress,
     #[error("the repository has no commit to amend")]
     NoCommitToAmend,
-    #[error("the typed hint is larger than AI help allows")]
-    HintTooLarge,
+    #[error(
+        "the staged change, branch or amend choice changed since the message was asked for; suggest again"
+    )]
+    StagedChangeMoved,
     #[error("the service answered with a title or body GitVane could not use")]
     AnswerMalformed,
     #[error("commit suggestions run only against a local repository; see NGG-4380")]

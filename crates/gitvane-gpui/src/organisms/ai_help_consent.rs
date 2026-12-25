@@ -2,6 +2,7 @@ use gitvane_core::ai_help::AiHelpRequestDetails;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px, rgb};
 use gpui_base::v_flex;
+use shared_types::ai_help::AiHelpConsentState;
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
@@ -70,23 +71,25 @@ fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> 
 
 pub fn ai_help_consent_dialog<A: Clone + 'static>(
     details: &AiHelpRequestDetails,
-    size_only: bool,
     focus: &FocusHandle,
     file_scroll: &ScrollHandle,
     on_action: &ActionHandler<A>,
     allow: A,
     not_now: A,
 ) -> AnyElement {
-    let title =
-        if size_only { copy::AI_HELP_SIZE_MODAL_TITLE } else { copy::AI_HELP_CONSENT_MODAL_TITLE };
+    let title = match details.consent {
+        AiHelpConsentState::NeedsConsent => copy::AI_HELP_CONSENT_MODAL_TITLE,
+        _ => copy::AI_HELP_SIZE_MODAL_TITLE,
+    };
+    let already_allowed = matches!(details.consent, AiHelpConsentState::Granted);
     let body = v_flex()
         .gap_2()
-        .child(muted_text(copy::ai_help_consent_request_service(details)))
+        .children(copy::ai_help_consent_request_lines(details).map(muted_text))
         .child(meta_text(copy::ai_help_consent_size_line(
             details.request_bytes,
             details.estimated_tokens,
         )))
-        .children(size_only.then(|| muted_text(copy::AI_HELP_CONSENT_ALREADY_GRANTED)))
+        .children(already_allowed.then(|| muted_text(copy::AI_HELP_CONSENT_ALREADY_GRANTED)))
         .child(material_file_list(details, file_scroll));
     form_dialog(
         FormDialog {

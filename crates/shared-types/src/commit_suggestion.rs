@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-pub const COMMIT_SUGGESTION_MAX_HINT_BYTES: usize = 2_048;
 pub const COMMIT_SUGGESTION_MAX_TITLE_CHARS: usize = 120;
 pub const COMMIT_SUGGESTION_MAX_BODY_BYTES: usize = 4_096;
 

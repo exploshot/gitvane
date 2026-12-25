@@ -17,6 +17,14 @@ const TOO_LARGE: &str = "project config file exceeds the size limit";
 const NOT_ALLOWED: &str = "is not a project config path";
 const PATH_OUTSIDE_ROOT: &str = "project config path leaves the repository root";
 
+#[derive(Debug)]
+pub(crate) enum ProjectFileProblem {
+    TooLarge,
+    Outside(Error),
+    NotRegular,
+    Failed(Error),
+}
+
 fn failure(path: &Path, source: io::Error) -> Error {
     Error::Repo {
         operation: WRITE_PROJECT_CONFIG,
@@ -51,27 +59,44 @@ fn contained_target(workdir: &Path, relative: &str) -> Result<PathBuf, Error> {
 }
 
 pub fn read_project_file(root: &Path, relative: &str, limit: u64) -> Result<Option<String>, Error> {
-    let workdir = root.canonicalize().map_err(|source| failure(root, source))?;
-    let target = contained_target(&workdir, relative)?;
+    let invalid = |reason: &str| Error::Validation { reason: format!("{relative}: {reason}") };
+    checked_project_file(root, relative, limit).map_err(|problem| match problem {
+        ProjectFileProblem::TooLarge => invalid(TOO_LARGE),
+        ProjectFileProblem::NotRegular => invalid(NOT_REGULAR),
+        ProjectFileProblem::Outside(error) | ProjectFileProblem::Failed(error) => error,
+    })
+}
+
+pub(crate) fn checked_project_file(
+    root: &Path,
+    relative: &str,
+    limit: u64,
+) -> Result<Option<String>, ProjectFileProblem> {
+    let failed = |path: &Path, source| ProjectFileProblem::Failed(failure(path, source));
+    let workdir = root.canonicalize().map_err(|source| failed(root, source))?;
+    let target = contained_target(&workdir, relative).map_err(|error| match error {
+        Error::Validation { .. } => ProjectFileProblem::Outside(error),
+        error => ProjectFileProblem::Failed(error),
+    })?;
     match fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.is_file() => {
             if metadata.len() > limit {
-                return Err(Error::Validation { reason: format!("{relative}: {TOO_LARGE}") });
+                return Err(ProjectFileProblem::TooLarge);
             }
         }
-        Ok(_) => return Err(Error::Validation { reason: format!("{relative}: {NOT_REGULAR}") }),
+        Ok(_) => return Err(ProjectFileProblem::NotRegular),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(failure(&target, error)),
+        Err(error) => return Err(failed(&target, error)),
     }
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&target)
-        .map_err(|source| failure(&target, source))?;
+        .map_err(|source| failed(&target, source))?;
     let mut content = String::new();
-    file.take(limit + 1).read_to_string(&mut content).map_err(|source| failure(&target, source))?;
+    file.take(limit + 1).read_to_string(&mut content).map_err(|source| failed(&target, source))?;
     if u64::try_from(content.len()).is_ok_and(|length| length > limit) {
-        return Err(Error::Validation { reason: format!("{relative}: {TOO_LARGE}") });
+        return Err(ProjectFileProblem::TooLarge);
     }
     Ok(Some(content))
 }

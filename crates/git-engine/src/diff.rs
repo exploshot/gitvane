@@ -13,7 +13,7 @@ use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget, WorkingBlob,
+    DiffTarget, EMPTY_TREE_SHA, WorkingBlob,
 };
 
 use crate::{
@@ -1820,6 +1820,9 @@ pub(crate) fn resolve_tree<'repo>(
     sha: &str,
 ) -> Result<Tree<'repo>, Error> {
     let oid = validated_oid(sha)?;
+    if sha == EMPTY_TREE_SHA {
+        return repo.find_tree(oid).map_err(|err| git_err("find_empty_tree", err));
+    }
     let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
     commit.tree().map_err(|err| git_err("commit_tree", err))
 }

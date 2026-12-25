@@ -128,6 +128,11 @@ pub enum MaterialOmission {
     Ignored,
     Binary,
     Budget,
+    TooLarge,
+    OutsideRepository,
+    NotRegularFile,
+    Missing,
+    Unreadable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -327,6 +327,8 @@ impl RepositoryView {
         match action {
             Some(action) => {
                 self.composer.reset_commit();
+                self.cancel_commit_suggestion(cx);
+                self.commit_suggestion.committed();
                 self.reload(cx);
                 if self.inspects(&path) {
                     self.load_working(WorkingTarget::Inspected, cx);
@@ -631,7 +633,6 @@ impl RepositoryView {
                 if field == ComposerField::Summary {
                     this.load_commit_prefix(cx);
                 }
-                this.note_commit_suggestion_typed();
                 cx.notify();
             })
         })

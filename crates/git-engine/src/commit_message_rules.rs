@@ -1,40 +1,41 @@
 use git2::ErrorCode;
 use shared_errors::Error;
-use shared_types::CommitMessageRule;
+use shared_types::{CommitMessageRule, MaterialOmission};
 use std::path::Path;
 
 use crate::git_environment::GitEnvironmentPolicy;
-use crate::project_config::read_project_file;
+use crate::project_config::{ProjectFileProblem, checked_project_file};
 use crate::repository::git_err;
 
 const OPERATION: &str = "commit_message_rules";
 const TEMPLATE_KEY: &str = "commit.template";
-const TEMPLATE_SOURCE: &str = "commit.template";
 const GITMESSAGE_RELATIVE: &str = ".gitmessage";
-const GITMESSAGE_SOURCE: &str = ".gitmessage";
 const MAX_RULE_BYTES: u64 = 8 * 1024;
 const WORKDIR_REQUIRED: &str = "commit message rules need a working directory";
 
-fn configured_template(repo: &git2::Repository) -> Result<Option<String>, Error> {
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    match config.get_string(TEMPLATE_KEY) {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err(OPERATION, error)),
+fn rule(source: &str, outcome: Result<String, MaterialOmission>) -> CommitMessageRule {
+    let (content, omission) = match outcome {
+        Ok(content) => (content, None),
+        Err(omission) => (String::new(), Some(omission)),
+    };
+    CommitMessageRule { source: source.to_owned(), content, omission }
+}
+
+fn read_rule(workdir: &Path, relative: &str) -> Result<String, MaterialOmission> {
+    match checked_project_file(workdir, relative, MAX_RULE_BYTES) {
+        Ok(Some(content)) => Ok(content),
+        Ok(None) => Err(MaterialOmission::Missing),
+        Err(ProjectFileProblem::TooLarge) => Err(MaterialOmission::TooLarge),
+        Err(ProjectFileProblem::Outside(_)) => Err(MaterialOmission::OutsideRepository),
+        Err(ProjectFileProblem::NotRegular) => Err(MaterialOmission::NotRegularFile),
+        Err(ProjectFileProblem::Failed(_)) => Err(MaterialOmission::Unreadable),
     }
 }
 
-fn read_contained_rule(
-    workdir: &Path,
-    relative: &str,
-    source: &str,
-) -> Result<Option<CommitMessageRule>, Error> {
-    match read_project_file(workdir, relative, MAX_RULE_BYTES) {
-        Ok(Some(content)) => Ok(Some(CommitMessageRule { source: source.to_owned(), content })),
-        Ok(None) => Ok(None),
-        Err(Error::Validation { .. }) => Ok(None),
-        Err(error) => Err(error),
-    }
+fn read_template(workdir: &Path, template: &Path) -> Result<String, MaterialOmission> {
+    let inside = template.strip_prefix(workdir).ok().and_then(Path::to_str);
+    let relative = inside.or_else(|| template.to_str()).ok_or(MaterialOmission::Unreadable)?;
+    read_rule(workdir, relative)
 }
 
 fn gitmessage_is_tracked(repo: &git2::Repository) -> Result<bool, Error> {
@@ -52,15 +53,14 @@ pub fn commit_message_rules(
         .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?
         .to_path_buf();
     let mut rules = Vec::new();
-    if let Some(relative) = configured_template(&repo)?
-        && let Some(rule) = read_contained_rule(&workdir, &relative, TEMPLATE_SOURCE)?
-    {
-        rules.push(rule);
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    match config.get_path(TEMPLATE_KEY) {
+        Ok(template) => rules.push(rule(TEMPLATE_KEY, read_template(&workdir, &template))),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(_) => rules.push(rule(TEMPLATE_KEY, Err(MaterialOmission::Unreadable))),
     }
-    if gitmessage_is_tracked(&repo)?
-        && let Some(rule) = read_contained_rule(&workdir, GITMESSAGE_RELATIVE, GITMESSAGE_SOURCE)?
-    {
-        rules.push(rule);
+    if gitmessage_is_tracked(&repo)? {
+        rules.push(rule(GITMESSAGE_RELATIVE, read_rule(&workdir, GITMESSAGE_RELATIVE)));
     }
     Ok(rules)
 }

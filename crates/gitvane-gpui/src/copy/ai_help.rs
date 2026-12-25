@@ -2,7 +2,9 @@ use gitvane_core::ai_help::{
     AiHelpConsentClone, AiHelpRequestDetails, AiHelpTestAnswer, AiHelpTestReport,
     LocalAiHelpProblem,
 };
-use shared_types::ai_help::{AiHelpProblem, MaterialOmission, MaterialShortenReason};
+use shared_types::ai_help::{
+    AiHelpConsentState, AiHelpProblem, MaterialOmission, MaterialShortenReason,
+};
 
 pub const AI_HELP_PAGE_DESCRIPTION: &str = "Choose where AI help for commit messages, explain and split runs. Nothing is sent anywhere until you choose a service and it stays off until you do.";
 
@@ -188,12 +190,25 @@ pub const AI_HELP_CONSENT_INCLUDED_TITLE: &str = "Sent:";
 pub const AI_HELP_CONSENT_LEFT_OUT_TITLE: &str = "Left out:";
 pub const AI_HELP_CONSENT_SHORTENED_TITLE: &str = "Shortened:";
 
-pub fn ai_help_consent_request_service(details: &AiHelpRequestDetails) -> String {
-    ai_help_consent_service(
-        &details.service.address,
-        &details.model,
-        details.service.account.as_ref().map(|account| account.label.as_str()),
-    )
+const AI_HELP_CONSENT_NO_ACCOUNT: &str = "Account: none";
+
+pub fn ai_help_consent_request_lines(details: &AiHelpRequestDetails) -> [String; 4] {
+    let AiHelpRequestDetails { service, model, repository_directory, .. } = details;
+    let allowed = service.models.distinct_models();
+    let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
+    [
+        format!("Repository: {repository_directory}"),
+        format!("Address: {}", service.address),
+        if asks_consent && allowed.len() > 1 {
+            format!("Models this allows: {} (this request uses {model})", allowed.join(", "))
+        } else {
+            format!("Model: {model}")
+        },
+        match &service.account {
+            Some(account) => format!("Account: {}", account.label),
+            None => AI_HELP_CONSENT_NO_ACCOUNT.to_owned(),
+        },
+    ]
 }
 
 pub fn ai_help_consent_size_line(request_bytes: usize, estimated_tokens: usize) -> String {
@@ -207,6 +222,11 @@ fn material_omission_reason(reason: MaterialOmission) -> &'static str {
         MaterialOmission::Ignored => "ignored by this repository",
         MaterialOmission::Binary => "binary",
         MaterialOmission::Budget => "did not fit",
+        MaterialOmission::TooLarge => "too large",
+        MaterialOmission::OutsideRepository => "outside this repository",
+        MaterialOmission::NotRegularFile => "not a regular file",
+        MaterialOmission::Missing => "file not found",
+        MaterialOmission::Unreadable => "cannot be read",
     }
 }
 

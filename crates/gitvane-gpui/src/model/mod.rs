@@ -303,9 +303,9 @@ pub use commit_card::{
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use commit_suggestion::{
-    AppliedSuggestion, CommitSuggestionAvailability, CommitSuggestionModel,
-    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionScope, CommitSuggestionStep,
-    ComposerSnapshot, commit_suggestion_availability,
+    CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
+    CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
+    commit_suggestion_availability,
 };
 pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
@@ -315,7 +315,7 @@ pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
-    ComposerRefusal, commit_prefix, message_notices,
+    ComposerRefusal, ComposerSnapshot, commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,

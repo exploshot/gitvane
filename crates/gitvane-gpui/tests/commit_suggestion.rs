@@ -1,269 +1,246 @@
+use std::path::PathBuf;
+
+use gitvane_core::ai_help::AiHelpRequestDetails;
+use gitvane_core::commit_suggestion::{CommitSuggestionBasis, StagedChange};
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionScope,
+    CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun,
     CommitSuggestionStep, ComposerSnapshot,
 };
-use shared_errors::{AiHelpRefusal, Error};
-use shared_types::ai_help::AiHelpConsentState;
+use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
+use shared_types::account_registry::AccountId;
+use shared_types::ai_help::{
+    AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
+    AiHelpServiceIdentity,
+};
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 
-fn scope() -> CommitSuggestionScope {
-    CommitSuggestionScope {
-        repository: "/repo".to_owned(),
+const BLOB: &str = "1111111111111111111111111111111111111111";
+const RESTAGED_BLOB: &str = "2222222222222222222222222222222222222222";
+
+fn basis() -> CommitSuggestionBasis {
+    CommitSuggestionBasis {
+        repository: PathBuf::from("/repo"),
         branch: Some("main".to_owned()),
+        head_sha: Some("head".to_owned()),
         amend: false,
-        staged_signature: "a.rs".to_owned(),
+        staged: vec![staged(BLOB)],
     }
 }
 
-fn other_branch() -> CommitSuggestionScope {
-    CommitSuggestionScope {
-        repository: "/repo".to_owned(),
-        branch: Some("other".to_owned()),
-        amend: false,
-        staged_signature: "a.rs".to_owned(),
+fn staged(blob: &str) -> StagedChange {
+    StagedChange {
+        old_path: Some("a.rs".to_owned()),
+        new_path: Some("a.rs".to_owned()),
+        old_blob: None,
+        new_blob: Some(blob.to_owned()),
     }
 }
 
-fn amend_scope() -> CommitSuggestionScope {
-    CommitSuggestionScope { amend: true, ..scope() }
-}
-
-fn restaged_scope() -> CommitSuggestionScope {
-    CommitSuggestionScope { staged_signature: "b.rs".to_owned(), ..scope() }
+fn moved_bases() -> [CommitSuggestionBasis; 4] {
+    [
+        CommitSuggestionBasis { staged: vec![staged(RESTAGED_BLOB)], ..basis() },
+        CommitSuggestionBasis { branch: Some("other".to_owned()), ..basis() },
+        CommitSuggestionBasis { head_sha: Some("moved".to_owned()), ..basis() },
+        CommitSuggestionBasis { amend: true, ..basis() },
+    ]
 }
 
 fn typed(summary: &str) -> ComposerSnapshot {
     ComposerSnapshot { summary: summary.to_owned(), description: String::new() }
 }
 
-fn blank() -> ComposerSnapshot {
-    ComposerSnapshot { summary: String::new(), description: String::new() }
-}
-
 fn message(title: &str) -> SuggestedCommitMessage {
     SuggestedCommitMessage { title: title.to_owned(), body: None }
 }
 
-fn run_to_ready(model: &mut CommitSuggestionModel, draft: ComposerSnapshot) {
-    model.start(scope(), CommitSuggestionHintKind::New, draft);
-    assert_eq!(
-        model.decide(&scope(), AiHelpConsentState::NotRequired, false),
-        CommitSuggestionStep::Send
-    );
+fn running(
+    model: &mut CommitSuggestionModel,
+    kind: CommitSuggestionHintKind,
+    form: &ComposerSnapshot,
+) -> CommitSuggestionRun {
+    let (run, _) = model.start(kind, form.clone());
+    let step = model.decide(run, Ok(basis()), AiHelpConsentState::NotRequired, false);
+    assert_eq!(step.expect("decided"), CommitSuggestionStep::Send);
+    run
+}
+
+fn suggest(
+    model: &mut CommitSuggestionModel,
+    kind: CommitSuggestionHintKind,
+    form: ComposerSnapshot,
+    title: &str,
+) -> ComposerSnapshot {
+    let run = running(model, kind, &form);
+    match model.complete(run, Ok(basis()), form, message(title)).expect("completed") {
+        CommitSuggestionOutcome::Apply(shown) => shown,
+        other => panic!("expected Apply, got {other:?}"),
+    }
+}
+
+fn assert_moved<T: std::fmt::Debug>(outcome: Result<T>) {
+    match outcome.expect_err("the staged change moved on") {
+        Error::CommitSuggestion { reason } => {
+            assert_eq!(reason, CommitSuggestionRefusal::StagedChangeMoved)
+        }
+        other => panic!("expected StagedChangeMoved, got {other:?}"),
+    }
 }
 
 #[test]
-fn a_typed_hint_can_be_brought_back_after_a_suggestion_lands() {
+fn every_text_the_person_wrote_comes_back_step_by_step() {
     let mut model = CommitSuggestionModel::default();
-    run_to_ready(&mut model, typed("my own draft"));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Running);
+    let first = suggest(&mut model, CommitSuggestionHintKind::New, typed("my draft"), "one");
+    assert_eq!(first, typed("one"));
+    let second =
+        suggest(&mut model, CommitSuggestionHintKind::Shorter, typed("one, edited"), "two");
+    let third = suggest(&mut model, CommitSuggestionHintKind::Again, second, "three");
 
-    let outcome = model.complete(&scope(), Ok(message("feat: add thing")));
-    assert_eq!(outcome, CommitSuggestionOutcome::Apply(message("feat: add thing")));
-    assert_eq!(
-        model.applied().map(|applied| applied.message.title.clone()),
-        Some("feat: add thing".to_owned())
-    );
-    assert!(model.can_bring_back());
-
-    let restored = model.bring_back().expect("stashed text");
-    assert_eq!(restored.summary, "my own draft");
-    assert!(model.applied().is_none());
-    assert!(!model.can_bring_back(), "bringing it back consumes the stash");
+    assert_eq!(model.bring_back(third), Some(typed("one, edited")));
+    assert_eq!(model.bring_back(typed("one, edited")), Some(typed("my draft")));
 }
 
 #[test]
-fn a_blank_draft_leaves_nothing_to_bring_back() {
+fn an_untouched_suggestion_is_not_kept_as_the_persons_text() {
     let mut model = CommitSuggestionModel::default();
-    run_to_ready(&mut model, blank());
-    model.complete(&scope(), Ok(message("feat: add thing")));
+    let shown = suggest(&mut model, CommitSuggestionHintKind::New, typed(""), "one");
     assert!(!model.can_bring_back());
+
+    let (_, hint) = model.start(CommitSuggestionHintKind::Shorter, shown);
+    assert_eq!(hint.previous, Some(message("one")));
+    assert_eq!(hint.typed_text, None);
+    let (_, hint) = model.start(CommitSuggestionHintKind::Shorter, typed("one, edited"));
+    assert_eq!(hint.typed_text.as_deref(), Some("one, edited"));
 }
 
 #[test]
-fn again_and_shorter_keep_the_previous_suggestion_as_context_not_as_the_stash() {
+fn typing_while_a_suggestion_runs_offers_it_and_accepting_keeps_the_typed_text() {
     let mut model = CommitSuggestionModel::default();
-    run_to_ready(&mut model, typed("my own draft"));
-    model.complete(&scope(), Ok(message("feat: add thing")));
+    let run = running(&mut model, CommitSuggestionHintKind::New, &typed(""));
+    let outcome = model.complete(run, Ok(basis()), typed("typed meanwhile"), message("one"));
+    assert_eq!(outcome.expect("completed"), CommitSuggestionOutcome::Offered);
+    assert_eq!(model.pending_offer(), Some(&message("one")));
 
-    let hint = model.start(scope(), CommitSuggestionHintKind::Shorter, typed("feat: add thing"));
-    assert_eq!(
-        hint.previous.as_ref().map(|previous| previous.title.clone()),
-        Some("feat: add thing".to_owned())
-    );
-    assert!(hint.typed_text.is_none(), "Shorter sends the previous suggestion, not a fresh hint");
-    assert!(model.can_bring_back(), "the original draft is still recoverable");
+    for now in moved_bases() {
+        assert_moved(model.accept_offer(run, Ok(now), typed("typed meanwhile")));
+    }
+    let accepted = model.accept_offer(run, Ok(basis()), typed("typed meanwhile"));
+    assert_eq!(accepted.expect("accepted"), CommitSuggestionOutcome::Apply(typed("one")));
+    assert_eq!(model.bring_back(typed("one")), Some(typed("typed meanwhile")));
 }
 
 #[test]
-fn typing_while_a_suggestion_runs_offers_it_instead_of_overwriting() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    assert_eq!(
-        model.decide(&scope(), AiHelpConsentState::NotRequired, false),
-        CommitSuggestionStep::Send
-    );
-
-    model.note_typed();
-    let outcome = model.complete(&scope(), Ok(message("feat: add thing")));
-    assert_eq!(outcome, CommitSuggestionOutcome::Offered(message("feat: add thing")));
-    assert!(model.applied().is_none(), "typed text during the run is never overwritten");
-    assert_eq!(model.pending_offer(), Some(&message("feat: add thing")));
-
-    let accepted = model.accept_offer().expect("offer accepted");
-    assert_eq!(accepted.title, "feat: add thing");
-    assert!(model.applied().is_some());
+fn a_result_for_another_staged_content_branch_or_amend_state_never_reaches_the_form() {
+    for now in moved_bases() {
+        let mut model = CommitSuggestionModel::default();
+        let run = running(&mut model, CommitSuggestionHintKind::New, &typed("mine"));
+        assert_moved(model.complete(run, Ok(now), typed("mine"), message("one")));
+        assert!(model.applied().is_none());
+        assert!(model.fail(run), "the failed run is ended and reported once");
+        assert!(!model.fail(run));
+    }
 }
 
 #[test]
-fn switching_repository_during_the_run_discards_the_result() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    assert_eq!(
-        model.decide(&scope(), AiHelpConsentState::NotRequired, false),
-        CommitSuggestionStep::Send
-    );
-
-    model.repository_changed(&other_branch());
-    let outcome = model.complete(&scope(), Ok(message("feat: add thing")));
-    assert_eq!(outcome, CommitSuggestionOutcome::Stale);
-    assert!(model.applied().is_none());
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
+fn allow_is_refused_once_the_staged_change_moved_on() {
+    for now in moved_bases() {
+        let mut model = CommitSuggestionModel::default();
+        let (run, _) = model.start(CommitSuggestionHintKind::New, typed(""));
+        let step = model.decide(run, Ok(basis()), AiHelpConsentState::NeedsConsent, false);
+        assert_eq!(step.expect("decided"), CommitSuggestionStep::Confirm);
+        assert_moved(model.allow(run, Ok(now)));
+        assert_eq!(model.phase(), CommitSuggestionPhase::Confirming);
+        let step = model.allow(run, Ok(basis()));
+        assert_eq!(step.expect("allowed"), CommitSuggestionStep::Send);
+    }
 }
 
 #[test]
-fn switching_branch_discards_a_stashed_draft_and_an_applied_suggestion() {
+fn a_cancelled_run_never_decides_fails_or_completes_the_next_one() {
     let mut model = CommitSuggestionModel::default();
-    run_to_ready(&mut model, typed("my own draft"));
-    model.complete(&scope(), Ok(message("feat: add thing")));
-    assert!(model.applied().is_some());
+    let (cancelled, _) = model.start(CommitSuggestionHintKind::New, typed(""));
+    model.cancel();
+    let (next, _) = model.start(CommitSuggestionHintKind::New, typed(""));
 
-    model.repository_changed(&other_branch());
-    assert!(model.applied().is_none());
+    let step = model.decide(cancelled, Ok(basis()), AiHelpConsentState::NotRequired, false);
+    assert_eq!(step.expect("ignored"), CommitSuggestionStep::Stale);
+    assert!(!model.fail(cancelled));
+    assert_eq!(model.phase(), CommitSuggestionPhase::Preparing);
+
+    let step = model.decide(next, Ok(basis()), AiHelpConsentState::NotRequired, false);
+    assert_eq!(step.expect("decided"), CommitSuggestionStep::Send);
+    let late = model.complete(cancelled, Ok(basis()), typed(""), message("late"));
+    assert_eq!(late.expect("ignored"), CommitSuggestionOutcome::Stale);
+    let outcome = model.complete(next, Ok(basis()), typed(""), message("next"));
+    assert_eq!(outcome.expect("completed"), CommitSuggestionOutcome::Apply(typed("next")));
+}
+
+#[test]
+fn a_commit_forgets_the_texts_and_the_run_that_was_under_way() {
+    let mut model = CommitSuggestionModel::default();
+    suggest(&mut model, CommitSuggestionHintKind::New, typed("my draft"), "one");
+    let run = running(&mut model, CommitSuggestionHintKind::Again, &typed("one"));
+    model.committed();
     assert!(!model.can_bring_back());
+
+    let (next, _) = model.start(CommitSuggestionHintKind::New, typed(""));
+    assert_ne!(run, next);
+    let late = model.complete(run, Ok(basis()), typed(""), message("late"));
+    assert_eq!(late.expect("ignored"), CommitSuggestionOutcome::Stale);
 }
 
 #[test]
-fn an_already_declined_consent_refuses_before_any_modal_is_shown() {
+fn a_declined_consent_ends_the_run_without_a_question() {
     let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    let step = model.decide(&scope(), AiHelpConsentState::Declined, false);
-    assert_eq!(step, CommitSuggestionStep::Refused(AiHelpRefusal::ConsentDeclined));
+    let (run, _) = model.start(CommitSuggestionHintKind::New, typed(""));
+    let refusal = model.decide(run, Ok(basis()), AiHelpConsentState::Declined, false);
+    assert!(matches!(refusal, Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined })));
+    assert!(model.fail(run));
     assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
-}
-
-#[test]
-fn consent_is_asked_for_the_service_shown_and_allow_only_then_proceeds() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    let step = model.decide(&scope(), AiHelpConsentState::NeedsConsent, false);
-    assert_eq!(step, CommitSuggestionStep::Confirm);
-    assert!(model.awaiting_consent());
-
-    assert!(model.confirm_allow(&scope()));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Running);
-    assert!(!model.awaiting_consent());
-}
-
-#[test]
-fn allow_refuses_when_the_staged_change_moved_on_since_the_modal_was_shown() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    let step = model.decide(&scope(), AiHelpConsentState::NeedsConsent, false);
-    assert_eq!(step, CommitSuggestionStep::Confirm);
-
-    assert!(!model.confirm_allow(&restaged_scope()), "the staged set changed since showing");
-    assert!(!model.confirm_allow(&amend_scope()), "the amend toggle changed since showing");
-    assert!(model.awaiting_consent(), "still awaiting the original request");
-    assert!(model.confirm_allow(&scope()), "the unchanged scope is still allowed");
-}
-
-#[test]
-fn not_now_cancels_without_losing_the_stashed_draft() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, typed("my own draft"));
-    model.decide(&scope(), AiHelpConsentState::NeedsConsent, false);
-    assert!(model.awaiting_consent());
-
-    model.decline();
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
-    assert!(model.can_bring_back(), "declining a single request keeps the earlier draft");
 }
 
 #[test]
 fn a_first_paid_use_is_confirmed_even_when_consent_is_not_required() {
     let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    let step = model.decide(&scope(), AiHelpConsentState::NotRequired, true);
-    assert_eq!(step, CommitSuggestionStep::Confirm);
-    assert!(model.confirm_allow(&scope()));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Running);
+    let (run, _) = model.start(CommitSuggestionHintKind::New, typed(""));
+    let step = model.decide(run, Ok(basis()), AiHelpConsentState::NotRequired, true);
+    assert_eq!(step.expect("decided"), CommitSuggestionStep::Confirm);
 }
 
 #[test]
-fn a_stale_confirmation_result_is_ignored() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    model.repository_changed(&other_branch());
-    let step = model.decide(&scope(), AiHelpConsentState::NeedsConsent, false);
-    assert_eq!(step, CommitSuggestionStep::Stale);
-}
-
-#[test]
-fn cancelling_a_running_suggestion_returns_to_idle_and_ignores_the_late_answer() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    model.decide(&scope(), AiHelpConsentState::NotRequired, false);
-    model.cancel();
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
-
-    let outcome = model.complete(&scope(), Ok(message("feat: add thing")));
-    assert_eq!(outcome, CommitSuggestionOutcome::Stale);
-    assert!(model.applied().is_none());
-}
-
-#[test]
-fn a_service_failure_reports_its_message_and_returns_to_idle() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, blank());
-    model.decide(&scope(), AiHelpConsentState::NotRequired, false);
-    let error = Error::AiHelp { reason: AiHelpRefusal::ServiceNotRunning };
-    let outcome = model.complete(&scope(), Err(error));
-    match outcome {
-        CommitSuggestionOutcome::Failed(line) => assert!(!line.is_empty()),
-        other => panic!("expected Failed, got {other:?}"),
+fn the_consent_question_names_the_repository_and_every_model_it_allows() {
+    let id = AccountId::try_from("12345678-1234-4234-8234-123456789abc".to_owned());
+    let details = AiHelpRequestDetails {
+        repository_directory: "/code/repo".to_owned(),
+        function: AiHelpFunction::Message,
+        service: AiHelpServiceIdentity {
+            address: "https://api.example.test/v1".to_owned(),
+            account: Some(AiHelpAccountIdentity {
+                id: id.expect("account id"),
+                label: "work".to_owned(),
+            }),
+            models: AiHelpModelAssignment::PerFunction {
+                message: "model-a".to_owned(),
+                explain: "model-b".to_owned(),
+                split: "model-c".to_owned(),
+            },
+        },
+        model: "model-a".to_owned(),
+        prompt: String::new(),
+        included: Vec::new(),
+        omitted: Vec::new(),
+        shortened: Vec::new(),
+        request_bytes: 0,
+        estimated_tokens: 0,
+        local: false,
+        may_cost_money: true,
+        size_must_be_shown: true,
+        consent: AiHelpConsentState::NeedsConsent,
+    };
+    let shown = copy::ai_help_consent_request_lines(&details).join("\n");
+    for named in
+        ["/code/repo", "https://api.example.test/v1", "work", "model-a", "model-b", "model-c"]
+    {
+        assert!(shown.contains(named), "{named} missing: {shown}");
     }
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
-}
-
-#[test]
-fn cancelling_while_the_material_is_still_being_collected_discards_the_result() {
-    let mut model = CommitSuggestionModel::default();
-    model.start(scope(), CommitSuggestionHintKind::New, typed("my own draft"));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Preparing);
-
-    model.cancel();
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
-    assert!(model.can_bring_back(), "cancelling during collection keeps the earlier draft");
-
-    let step = model.decide(&scope(), AiHelpConsentState::NotRequired, false);
-    assert_eq!(step, CommitSuggestionStep::Stale, "a late prepare never resumes a cancelled run");
-}
-
-#[test]
-fn bringing_back_after_again_restores_the_first_typed_text_not_the_latest_suggestion() {
-    let mut model = CommitSuggestionModel::default();
-    run_to_ready(&mut model, typed("my own draft"));
-    model.complete(&scope(), Ok(message("feat: add thing")));
-
-    model.start(scope(), CommitSuggestionHintKind::Again, typed("feat: add thing"));
-    assert_eq!(
-        model.decide(&scope(), AiHelpConsentState::NotRequired, false),
-        CommitSuggestionStep::Send
-    );
-    model.complete(&scope(), Ok(message("feat: add a better thing")));
-
-    let restored = model.bring_back().expect("the original draft is still stashed");
-    assert_eq!(restored.summary, "my own draft");
-    assert!(model.applied().is_none());
 }

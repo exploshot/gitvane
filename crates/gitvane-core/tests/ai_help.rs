@@ -210,22 +210,22 @@ fn secret_ignored_and_binary_material_is_left_out_and_listed() {
         MaterialCandidate {
             path: "src/lib.rs".to_owned(),
             content: b"fn main() {}".to_vec(),
-            ignored: false,
+            omission: None,
         },
         MaterialCandidate {
             path: ".env".to_owned(),
             content: b"TOKEN=abc".to_vec(),
-            ignored: false,
+            omission: None,
         },
         MaterialCandidate {
             path: "dist/bundle.js".to_owned(),
             content: b"// built".to_vec(),
-            ignored: true,
+            omission: Some(MaterialOmission::Ignored),
         },
         MaterialCandidate {
             path: "image.bin".to_owned(),
             content: vec![0, 159, 146, 150],
-            ignored: false,
+            omission: None,
         },
     ];
 
@@ -259,7 +259,7 @@ fn an_oversized_file_is_shortened_with_its_reason_noted() {
     let candidates = vec![MaterialCandidate {
         path: "generated.rs".to_owned(),
         content: body.into_bytes(),
-        ignored: false,
+        omission: None,
     }];
 
     let collected = collect_material(candidates, AI_HELP_MAX_MATERIAL_BYTES).expect("material");
@@ -278,14 +278,14 @@ fn when_the_total_budget_is_tight_generated_material_is_cut_before_normal_materi
         candidates.push(MaterialCandidate {
             path: format!("gen{index}.rs"),
             content: body.into_bytes(),
-            ignored: false,
+            omission: None,
         });
     }
     let normal_body = "n".repeat(5_000);
     candidates.push(MaterialCandidate {
         path: "src/important.rs".to_owned(),
         content: normal_body.clone().into_bytes(),
-        ignored: false,
+        omission: None,
     });
 
     let collected = collect_material(candidates, AI_HELP_MAX_MATERIAL_BYTES).expect("material");
@@ -304,7 +304,7 @@ fn repository_markers_and_paths_cannot_forge_material_records() {
         vec![MaterialCandidate {
             path: path.to_owned(),
             content: content.as_bytes().to_vec(),
-            ignored: false,
+            omission: None,
         }]
     };
     let first = collect_material(make(), AI_HELP_MAX_MATERIAL_BYTES).expect("first");
@@ -331,7 +331,7 @@ fn headers_and_escaped_paths_count_towards_the_material_budget() {
         .map(|index| MaterialCandidate {
             path: format!("{index}{}", "\n\"".repeat(200)),
             content: b"x".to_vec(),
-            ignored: false,
+            omission: None,
         })
         .collect::<Vec<_>>();
     let population = candidates.len();
@@ -342,7 +342,7 @@ fn headers_and_escaped_paths_count_towards_the_material_budget() {
     let kept = collected.text.lines().count().saturating_sub(2);
     assert_eq!(kept + collected.omitted.len(), population);
     let oversized = collect_material(
-        vec![MaterialCandidate { path: "x".to_owned(), content: b"x".to_vec(), ignored: false }],
+        vec![MaterialCandidate { path: "x".to_owned(), content: b"x".to_vec(), omission: None }],
         1,
     )
     .expect_err("framing too large");
@@ -361,7 +361,7 @@ fn secret_contents_and_additional_secret_suffixes_are_excluded() {
             } else {
                 b"ghp_abcdefghijklmnopqrstuvwxyz0123456789".to_vec()
             },
-            ignored: false,
+            omission: None,
         })
         .collect::<Vec<_>>();
     let population = candidates.len();
@@ -687,7 +687,7 @@ async fn a_paid_request_shows_what_would_be_sent_before_the_first_use() {
     let candidate = |path: &str| MaterialCandidate {
         path: path.to_owned(),
         content: b"fn main() {}".to_vec(),
-        ignored: false,
+        omission: None,
     };
     let mut request = request(&directory);
     request.material = vec![candidate("src/main.rs"), candidate(".env")];
@@ -863,7 +863,7 @@ async fn a_local_service_receives_exactly_the_prepared_prompt() {
     request.material = vec![MaterialCandidate {
         path: "src/main.rs".to_owned(),
         content: b"fn main() {}".to_vec(),
-        ignored: false,
+        omission: None,
     }];
     let prepared = prepare(Arc::clone(&store), request).await.expect("prepared");
     let details = prepared.details().clone();

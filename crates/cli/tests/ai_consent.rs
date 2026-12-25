@@ -6,10 +6,10 @@ use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings
 use crate::common;
 
 const ACCOUNT_ID: &str = "12345678-1234-4234-8234-123456789abc";
-const ADDRESS: &str = "https://api.example.test/v1";
-const MODEL: &str = "cheap-model";
+pub const ADDRESS: &str = "https://api.example.test/v1";
+pub const MODEL: &str = "cheap-model";
 
-fn save_account_service(store: &store::SqlStore) {
+pub fn save_account_service(store: &store::SqlStore) {
     let id = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account id");
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     store

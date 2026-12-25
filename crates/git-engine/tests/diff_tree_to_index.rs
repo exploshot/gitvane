@@ -2,7 +2,7 @@ use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
-use shared_types::{DiffFileStats, DiffFileStatus, DiffLineOrigin, DiffTarget};
+use shared_types::{DiffFileStats, DiffFileStatus, DiffLineOrigin, DiffTarget, EMPTY_TREE_SHA};
 use test_support::stage;
 
 const TRACKED: &str = "text.txt";
@@ -74,4 +74,25 @@ fn amend_target_combines_the_old_commit_and_the_staged_change_in_one_diff() {
         1,
         "the tree-to-tree comparison alone must miss the staged-only file"
     );
+}
+
+#[test]
+fn amending_the_first_commit_compares_the_index_with_the_empty_tree() {
+    let directory = scratch_repo_path("tree-to-index-amend-root");
+    std::fs::create_dir_all(&directory).unwrap();
+    let repo = Repository::init(&directory).unwrap();
+    write_file(&directory, TRACKED, ROOT_BODY);
+    stage(&repo, TRACKED);
+    commit_all(&repo, "root", None);
+    write_file(&directory, TRACKED, STAGED_BODY);
+    stage(&repo, TRACKED);
+
+    let target = DiffTarget::TreeToIndex { old_sha: EMPTY_TREE_SHA.to_owned() };
+    let files = git_engine::get_diff(directory.to_str().unwrap(), &target).unwrap();
+
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, DiffFileStatus::Added);
+    let lines = files[0].hunks.iter().flat_map(|hunk| &hunk.lines);
+    let added: Vec<_> = lines.map(|line| line.content.trim_end()).collect();
+    assert_eq!(added, STAGED_BODY.lines().collect::<Vec<_>>());
 }

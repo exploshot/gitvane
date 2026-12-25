@@ -90,6 +90,10 @@ fn status_text(status: &AiHelpStatus) -> String {
 }
 
 fn service_text(service: &AiHelpServiceIdentity) -> String {
+    service_model_text(service, &service.models.distinct_models().join(", "))
+}
+
+pub(crate) fn service_model_text(service: &AiHelpServiceIdentity, model: &str) -> String {
     let account = match &service.account {
         Some(account) => format!("{} ({})", views::sanitize(&account.label), account.id),
         None => NO_ACCOUNT.to_owned(),
@@ -97,7 +101,7 @@ fn service_text(service: &AiHelpServiceIdentity) -> String {
     format!(
         "address: {}\nmodel: {}\naccount: {account}\n",
         views::sanitize(&service.address),
-        views::sanitize(&service.models.distinct_models().join(", "))
+        views::sanitize(model)
     )
 }
 

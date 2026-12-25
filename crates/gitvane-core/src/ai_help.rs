@@ -538,7 +538,7 @@ pub async fn ai_help_overview(store: Arc<SqlStore>) -> Result<AiHelpOverview> {
 pub struct MaterialCandidate {
     pub path: String,
     pub content: Vec<u8>,
-    pub ignored: bool,
+    pub omission: Option<MaterialOmission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -602,9 +602,8 @@ pub fn collect_material(
     let mut omitted = Vec::new();
     let mut items = Vec::new();
     for candidate in candidates {
-        if candidate.ignored {
-            omitted
-                .push(OmittedMaterial { path: candidate.path, reason: MaterialOmission::Ignored });
+        if let Some(reason) = candidate.omission {
+            omitted.push(OmittedMaterial { path: candidate.path, reason });
             continue;
         }
         if is_secret_path(&candidate.path) {

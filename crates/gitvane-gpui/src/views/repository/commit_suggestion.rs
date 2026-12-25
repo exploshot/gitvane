@@ -1,18 +1,17 @@
-use gitvane_core::ai_help::AiHelpAskResponse;
+use gitvane_core::ai_help::{AiHelpAskResponse, AiHelpPreparedRequest};
 use gitvane_core::commit_suggestion::{
-    CommitSuggestionMaterialRequest, gather_commit_suggestion_material,
+    CommitSuggestionBasis, CommitSuggestionMaterialRequest, commit_suggestion_basis,
+    gather_commit_suggestion_material,
 };
-use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::ai_help::{AiHelpConsentState, AiHelpService};
+use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
+use shared_types::ai_help::AiHelpService;
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
-use shared_types::endpoint::RepositoryEndpoint;
 use tokio::sync::watch;
-use workspace_runtime::reads::ReadOperation;
 
 use super::*;
 use crate::model::{
-    CommitSuggestionAvailability, CommitSuggestionOutcome, CommitSuggestionPhase,
-    CommitSuggestionScope, CommitSuggestionStep, ComposerSnapshot, commit_suggestion_availability,
+    CommitSuggestionAvailability, CommitSuggestionOutcome, CommitSuggestionRun,
+    CommitSuggestionStep, commit_suggestion_availability,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -20,8 +19,6 @@ enum CommitSuggestionConsentAction {
     Allow,
     NotNow,
 }
-
-const STAGED_SIGNATURE_SEPARATOR: char = '\u{1}';
 
 impl RepositoryView {
     pub(crate) fn load_ai_help_off(&mut self, cx: &mut Context<Self>) {
@@ -43,30 +40,6 @@ impl RepositoryView {
                 Err(error) => push_failure(&view.messages, copy::AI_HELP_LOAD_FAILED, &error, cx),
             },
         );
-    }
-
-    fn commit_suggestion_branch(&self) -> Option<String> {
-        match &self.state {
-            RepositoryState::Ready(data) => {
-                data.branches.iter().find(|branch| branch.is_head).map(|branch| branch.name.clone())
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn commit_suggestion_staged_signature(&self) -> String {
-        let mut staged = self.shown().staged_paths();
-        staged.sort();
-        staged.join(&STAGED_SIGNATURE_SEPARATOR.to_string())
-    }
-
-    pub(super) fn commit_suggestion_scope(&self) -> CommitSuggestionScope {
-        CommitSuggestionScope {
-            repository: self.path.to_string_lossy().into_owned(),
-            branch: self.commit_suggestion_branch(),
-            amend: self.composer.amend(),
-            staged_signature: self.commit_suggestion_staged_signature(),
-        }
     }
 
     fn commit_suggestion_operation_reason(&self) -> Option<&'static str> {
@@ -100,7 +73,6 @@ impl RepositoryView {
             }
         };
         CommitSuggestionUi {
-            available: matches!(availability, CommitSuggestionAvailability::Available),
             disabled_reason,
             show_settings_link: matches!(availability, CommitSuggestionAvailability::Off),
             phase: self.commit_suggestion.phase(),
@@ -108,6 +80,28 @@ impl RepositoryView {
             has_applied: self.commit_suggestion.applied().is_some(),
             has_offer: self.commit_suggestion.pending_offer().is_some(),
         }
+    }
+
+    fn commit_suggestion_basis(
+        &self,
+    ) -> impl Future<Output = Result<CommitSuggestionBasis>> + use<> {
+        let runtime = self.runtime.clone();
+        commit_suggestion_basis(self.shown_path(), self.composer.amend(), move |path, operation| {
+            runtime.read_operation(path, operation, Ok)
+        })
+    }
+
+    fn shown_commit_suggestion_basis(
+        &self,
+        basis: Result<CommitSuggestionBasis>,
+    ) -> Result<CommitSuggestionBasis> {
+        let basis = basis?;
+        if basis.amend != self.composer.amend() || basis.repository != self.shown_path() {
+            return Err(Error::CommitSuggestion {
+                reason: CommitSuggestionRefusal::StagedChangeMoved,
+            });
+        }
+        Ok(basis)
     }
 
     pub(super) fn start_commit_suggestion(
@@ -127,104 +121,82 @@ impl RepositoryView {
             );
             return;
         };
-        let scope = self.commit_suggestion_scope();
-        let typed = ComposerSnapshot {
-            summary: self.composer.commit_summary().to_owned(),
-            description: self.composer.description().to_owned(),
-        };
-        let hint = self.commit_suggestion.start(scope.clone(), kind, typed);
+        let (run, hint) = self.commit_suggestion.start(kind, self.composer.snapshot());
         let runtime = self.runtime.clone();
-        let path = self.path.clone();
+        let path = self.shown_path();
         let amend = self.composer.amend();
-        let head_sha = self.shown().head_sha().map(str::to_owned);
         let identity_email = self.identity.as_ref().map(|identity| identity.email.clone());
-        let branch = scope.branch.clone();
-        let bindings_future = backend.tracker_bindings(path.clone());
-
+        let bindings = backend.tracker_bindings(path.clone());
         let (sender, receiver) = watch::channel(false);
         self.commit_suggestion_cancel = Some(sender);
 
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let prepared = async {
-                let bindings = bindings_future.await?;
-                let request = CommitSuggestionMaterialRequest {
-                    amend,
-                    head_sha,
-                    identity_email,
-                    branch,
-                    bindings,
-                    hint,
-                };
-                let material = gather_commit_suggestion_material(
-                    path.clone(),
-                    request,
-                    move |read_path, operation: ReadOperation| {
-                        runtime.read_operation(read_path, operation, Ok)
-                    },
-                )
-                .await?;
-                let repository = RepositoryEndpoint::Local { path: path.clone() };
-                backend
-                    .commit_suggestion_prepare(repository, material.instruction, material.material)
-                    .await
+                let bindings = bindings.await?;
+                let request =
+                    CommitSuggestionMaterialRequest { amend, identity_email, bindings, hint };
+                let material =
+                    gather_commit_suggestion_material(path, request, move |path, operation| {
+                        runtime.read_operation(path, operation, Ok)
+                    })
+                    .await?;
+                let basis = material.basis.clone();
+                Ok((basis, backend.commit_suggestion_prepare(material).await?))
             }
             .await;
-
-            let prepared = match prepared {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    if let Some(view) = this.upgrade() {
-                        view.update(cx, |view, cx| {
-                            view.commit_suggestion.cancel();
-                            push_failure(
-                                &view.messages,
-                                copy::COMMIT_SUGGESTION_FAILED,
-                                &error,
-                                cx,
-                            );
-                            cx.notify();
-                        });
-                    }
-                    return;
-                }
-            };
-            let details = prepared.details();
-            let consent = details.consent;
-            let size_must_be_shown = details.size_must_be_shown;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let step = view.update(cx, |view, _| {
-                view.commit_suggestion.decide(&scope, consent, size_must_be_shown)
-            });
-            match step {
-                CommitSuggestionStep::Stale => {}
-                CommitSuggestionStep::Refused(reason) => {
-                    view.update(cx, |view, cx| {
-                        push_failure(
-                            &view.messages,
-                            copy::COMMIT_SUGGESTION_FAILED,
-                            &Error::AiHelp { reason },
-                            cx,
-                        );
-                        cx.notify();
-                    });
-                }
-                CommitSuggestionStep::Confirm => {
-                    view.update(cx, |view, cx| {
-                        view.commit_suggestion_prepared = Some(prepared);
-                        cx.notify();
-                    });
-                }
-                CommitSuggestionStep::Send => {
-                    let sent = backend.commit_suggestion_send(prepared, receiver).await;
-                    view.update(cx, |view, cx| {
-                        view.apply_commit_suggestion_result(&scope, sent, cx);
-                    });
-                }
+            let released = view
+                .update(cx, |view, cx| view.apply_prepared_commit_suggestion(run, prepared, cx));
+            if let Some(prepared) = released {
+                let sent = backend.commit_suggestion_send(prepared, receiver).await;
+                Self::finish_commit_suggestion(&this, run, sent, cx).await;
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn apply_prepared_commit_suggestion(
+        &mut self,
+        run: CommitSuggestionRun,
+        prepared: Result<(CommitSuggestionBasis, AiHelpPreparedRequest)>,
+        cx: &mut Context<Self>,
+    ) -> Option<AiHelpPreparedRequest> {
+        let decided = prepared.and_then(|(basis, prepared)| {
+            let details = prepared.details();
+            let basis = self.shown_commit_suggestion_basis(Ok(basis));
+            let step = self.commit_suggestion.decide(
+                run,
+                basis,
+                details.consent,
+                details.size_must_be_shown,
+            )?;
+            Ok((step, prepared))
+        });
+        cx.notify();
+        match decided {
+            Ok((CommitSuggestionStep::Send, prepared)) => return Some(prepared),
+            Ok((CommitSuggestionStep::Confirm, prepared)) => {
+                self.commit_suggestion_prepared = Some(prepared);
+            }
+            Ok((CommitSuggestionStep::Stale, _)) => {}
+            Err(error) => self.fail_commit_suggestion(run, &error, cx),
+        }
+        None
+    }
+
+    fn fail_commit_suggestion(
+        &mut self,
+        run: CommitSuggestionRun,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if self.commit_suggestion.fail(run) {
+            self.commit_suggestion_cancel = None;
+            push_failure(&self.messages, copy::COMMIT_SUGGESTION_FAILED, error, cx);
+        }
     }
 
     fn commit_suggestion_consent_action(
@@ -234,51 +206,48 @@ impl RepositoryView {
     ) {
         match action {
             CommitSuggestionConsentAction::Allow => self.confirm_commit_suggestion(cx),
-            CommitSuggestionConsentAction::NotNow => self.decline_commit_suggestion(cx),
+            CommitSuggestionConsentAction::NotNow => self.cancel_commit_suggestion(cx),
         }
     }
 
     fn confirm_commit_suggestion(&mut self, cx: &mut Context<Self>) {
-        let Some(prepared) = self.commit_suggestion_prepared.take() else {
-            return;
-        };
-        let scope = self.commit_suggestion_scope();
-        if !self.commit_suggestion.confirm_allow(&scope) {
-            push_note(
-                &self.messages,
-                copy::COMMIT_SUGGESTION_FAILED,
-                Some(copy::COMMIT_SUGGESTION_CHANGED.to_owned()),
-                cx,
-            );
-            cx.notify();
-            return;
-        }
         let Some(backend) = self.managed_backend() else {
             return;
         };
+        let Some(prepared) = self.commit_suggestion_prepared.take() else {
+            return;
+        };
+        let run = self.commit_suggestion.current_run();
+        let now = self.commit_suggestion_basis();
         let (sender, receiver) = watch::channel(false);
         self.commit_suggestion_cancel = Some(sender);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome: Result<(SuggestedCommitMessage, AiHelpAskResponse)> = async {
+            let now = now.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let allowed = view.update(cx, |view, cx| {
+                let now = view.shown_commit_suggestion_basis(now);
+                let step = view.commit_suggestion.allow(run, now);
+                if let Err(error) = &step {
+                    view.fail_commit_suggestion(run, error, cx);
+                }
+                cx.notify();
+                matches!(step, Ok(CommitSuggestionStep::Send))
+            });
+            if !allowed {
+                return;
+            }
+            let sent = async {
                 if let Some(question) = prepared.consent_question() {
                     backend.set_ai_help_consent(question, true).await?;
                 }
                 backend.commit_suggestion_send(prepared.size_shown(), receiver).await
             }
             .await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_commit_suggestion_result(&scope, outcome, cx)
-                });
-            }
+            Self::finish_commit_suggestion(&this, run, sent, cx).await;
         })
         .detach();
-        cx.notify();
-    }
-
-    fn decline_commit_suggestion(&mut self, cx: &mut Context<Self>) {
-        self.commit_suggestion_prepared = None;
-        self.commit_suggestion.decline();
         cx.notify();
     }
 
@@ -291,42 +260,56 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn apply_commit_suggestion_result(
-        &mut self,
-        scope: &CommitSuggestionScope,
-        result: Result<(SuggestedCommitMessage, AiHelpAskResponse)>,
-        cx: &mut Context<Self>,
+    async fn finish_commit_suggestion(
+        this: &WeakEntity<Self>,
+        run: CommitSuggestionRun,
+        sent: Result<(SuggestedCommitMessage, AiHelpAskResponse)>,
+        cx: &mut AsyncApp,
     ) {
-        self.commit_suggestion_cancel = None;
-        let outcome = self.commit_suggestion.complete(scope, result.map(|(message, _)| message));
-        match outcome {
-            CommitSuggestionOutcome::Stale => {}
-            CommitSuggestionOutcome::Failed(line) => {
-                push_note(&self.messages, copy::COMMIT_SUGGESTION_FAILED, Some(line), cx);
+        let Some(view) = this.upgrade() else {
+            return;
+        };
+        let now = view.update(cx, |view, _| view.commit_suggestion_basis()).await;
+        view.update(cx, |view, cx| {
+            let now = view.shown_commit_suggestion_basis(now);
+            let form = view.composer.snapshot();
+            let outcome = sent
+                .and_then(|(message, _)| view.commit_suggestion.complete(run, now, form, message));
+            match outcome {
+                Ok(CommitSuggestionOutcome::Stale) => {}
+                Ok(CommitSuggestionOutcome::Offered) => view.commit_suggestion_cancel = None,
+                Ok(CommitSuggestionOutcome::Apply(text)) => {
+                    view.commit_suggestion_cancel = None;
+                    view.composer.fill(text);
+                }
+                Err(error) => view.fail_commit_suggestion(run, &error, cx),
             }
-            CommitSuggestionOutcome::Apply(message) => self.apply_suggested_message(&message),
-            CommitSuggestionOutcome::Offered(_) => {}
-        }
-        cx.notify();
-    }
-
-    fn apply_suggested_message(&mut self, message: &SuggestedCommitMessage) {
-        self.composer.focus(ComposerField::Summary);
-        self.composer.set_active_text(message.title.clone());
-        self.composer.focus(ComposerField::Description);
-        if let Some(body) = message.body.clone() {
-            self.composer.set_active_text(body);
-        } else {
-            self.composer.set_active_text(String::new());
-        }
-        self.composer.focus(ComposerField::Summary);
+            cx.notify();
+        });
     }
 
     pub(super) fn accept_commit_suggestion_offer(&mut self, cx: &mut Context<Self>) {
-        if let Some(message) = self.commit_suggestion.accept_offer() {
-            self.apply_suggested_message(&message);
-        }
-        cx.notify();
+        let run = self.commit_suggestion.current_run();
+        let now = self.commit_suggestion_basis();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let now = now.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                let now = view.shown_commit_suggestion_basis(now);
+                let form = view.composer.snapshot();
+                match view.commit_suggestion.accept_offer(run, now, form) {
+                    Ok(CommitSuggestionOutcome::Apply(text)) => view.composer.fill(text),
+                    Ok(CommitSuggestionOutcome::Stale | CommitSuggestionOutcome::Offered) => {}
+                    Err(error) => {
+                        push_failure(&view.messages, copy::COMMIT_SUGGESTION_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn dismiss_commit_suggestion_offer(&mut self, cx: &mut Context<Self>) {
@@ -335,18 +318,10 @@ impl RepositoryView {
     }
 
     pub(super) fn bring_back_commit_suggestion_text(&mut self, cx: &mut Context<Self>) {
-        if let Some(typed) = self.commit_suggestion.bring_back() {
-            self.composer.focus(ComposerField::Summary);
-            self.composer.set_active_text(typed.summary);
-            self.composer.focus(ComposerField::Description);
-            self.composer.set_active_text(typed.description);
-            self.composer.focus(ComposerField::Summary);
+        if let Some(typed) = self.commit_suggestion.bring_back(self.composer.snapshot()) {
+            self.composer.fill(typed);
         }
         cx.notify();
-    }
-
-    pub(super) fn note_commit_suggestion_typed(&mut self) {
-        self.commit_suggestion.note_typed();
     }
 
     pub(super) fn open_ai_help_settings(&mut self, cx: &mut Context<Self>) {
@@ -358,11 +333,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let prepared = self.commit_suggestion_prepared.as_ref()?;
-        let size_only = prepared.consent_question().is_none();
         let on_action = Self::bind(&cx.entity(), Self::commit_suggestion_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),
-            size_only,
             &self.commit_suggestion_focus,
             &self.commit_suggestion_file_scroll,
             &on_action,

@@ -1,3 +1,4 @@
+use crate::ai_consent::{ADDRESS, MODEL, save_account_service};
 use crate::common;
 
 use common::{GITVANE_DATA_DIR, gv_command, isolated_data_dir};
@@ -79,8 +80,8 @@ fn without_yes_and_without_a_terminal_only_the_text_is_printed() {
     server.join().expect("server");
 
     assert!(!output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains(ANSWER_TITLE), "{stdout}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(ANSWER_TITLE), "{stderr}");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }
 
@@ -95,10 +96,38 @@ fn with_yes_it_commits_the_suggested_message() {
     let output = suggest_command(&fixture.path, &["--yes"]);
     server.join().expect("server");
 
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    for shown in ["size: ", address.as_str(), MODEL_NAME, ANSWER_TITLE] {
+        assert!(stderr.contains(shown), "{shown} missing: {stderr}");
+    }
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_ne!(head.id(), fixture.head);
     assert_eq!(head.summary(), Ok(Some(ANSWER_TITLE)));
+}
+
+#[test]
+fn yes_does_not_approve_the_size_of_a_first_paid_request() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    stage_a_change(&fixture);
+    let data = isolated_data_dir(&fixture.path);
+    std::fs::create_dir_all(&data).expect("data directory");
+    let store = store::open_app_sql_store(&data).expect("store");
+    save_account_service(&store);
+    drop(store);
+    let root = fixture.path.to_str().expect("root");
+    let consent = ["ai", "consent", root, "--allow", ADDRESS, "--model", MODEL];
+    let (exit, reply) = common::json_command(&data, &consent);
+    assert_eq!(exit, 0, "{reply}");
+
+    let output = suggest_command(&fixture.path, &["--yes"]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("size: ") && stderr.contains(ADDRESS), "{stderr}");
+    assert!(stderr.contains("nothing was sent"), "{stderr}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }
 
 #[test]

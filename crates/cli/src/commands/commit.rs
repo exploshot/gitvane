@@ -8,7 +8,9 @@ use clap::{Args, ValueEnum};
 use git_engine::current_author_signature;
 use shared_errors::Error;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
-use shared_types::{CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning};
+use shared_types::{
+    CommitIdentity, CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
@@ -20,19 +22,19 @@ const LINT_HELP: &str = "Show advisory commit-message warnings";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
-pub(crate) const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
-pub(crate) const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
+const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
+const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
-pub(crate) const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
-pub(crate) const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const LINT_UNAVAILABLE: &str = "Commit-message guidance unavailable";
 const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline";
 const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
 const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
 const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
 const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given";
-const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; needs --yes or a terminal to commit. Never offered to agents (see NGG-4380)";
+const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; needs --yes or a terminal to commit, and always a terminal when the size of a paid request is shown. Never offered to agents (see NGG-4380)";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
 const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
 const SUGGEST_PREVIOUS_HELP: &str = "The last printed suggestion (title, a blank line, then an optional body); required with --suggest-again";
@@ -91,31 +93,22 @@ pub struct CommitArgs {
     pub suggest_previous: Option<String>,
 }
 
-pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
-    if args.suggest {
-        return Box::pin(super::commit_suggest::run(target, args)).await;
-    }
-    let message = match args.message {
-        Some(message) => message,
-        None => return Err(Error::Validation { reason: MESSAGE_REQUIRED.to_owned() }.into()),
-    };
-    let (lint, lint_failure) = if args.lint {
-        match insights::read(target, Some(message.clone())).await {
-            Ok(report) if report.availability == MessageAvailability::Available => {
-                (Some(report), None)
-            }
-            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
-            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
-        }
-    } else {
-        (None, None)
-    };
-    let identity_result = target.read(ReadOperation::CommitIdentity {}).await?;
-    expect_read!(&identity_result, CommitIdentity(identity), COMMAND);
-    let identity = match identity {
-        Some(identity) => identity.clone(),
-        None => return Err(Error::Validation { reason: NO_IDENTITY.to_owned() }.into()),
-    };
+pub(crate) async fn configured_identity(
+    target: &Target,
+    command: &'static str,
+) -> Result<CommitIdentity, Failure> {
+    let result = target.read(ReadOperation::CommitIdentity {}).await?;
+    expect_read!(result, CommitIdentity(identity), command);
+    identity.ok_or_else(|| Error::Validation { reason: NO_IDENTITY.to_owned() }.into())
+}
+
+pub(crate) async fn create(
+    target: &Target,
+    command: &'static str,
+    args: CommitArgs,
+    identity: CommitIdentity,
+    message: String,
+) -> Result<Output, Failure> {
     let author = current_author_signature(
         identity_override(AUTHOR_NAME_ENV, identity.name)?,
         identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
@@ -135,7 +128,7 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     };
     let amend = args.amend;
     if amend {
-        let head_oid = crate::commands::revision::resolve_revision(target, COMMAND, "HEAD").await?;
+        let head_oid = crate::commands::revision::resolve_revision(target, command, "HEAD").await?;
         warn_rewrite(
             target,
             DestructiveOperation::RewriteRange { upstream_oid: None, head_oid },
@@ -151,14 +144,41 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(operation).await?;
     let outcome = match &result {
         MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) => outcome,
-        _ => return Err(result_mismatch(COMMAND)),
+        _ => return Err(result_mismatch(command)),
     };
     let mut text = String::new();
     if let Some(stdout) = &outcome.stdout {
         text.push_str(stdout);
     }
     text.push_str(&views::commit(amend, outcome));
-    let mut output = Output::new(COMMAND, &result, text)?;
+    let mut output = Output::new(command, &result, text)?;
+    if let Some(stderr) = &outcome.stderr {
+        output = output.with_stderr(stderr.clone());
+    }
+    Ok(output)
+}
+
+pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failure> {
+    if args.suggest {
+        return Box::pin(super::commit_suggest::run(target, args)).await;
+    }
+    let message = args
+        .message
+        .take()
+        .ok_or_else(|| Error::Validation { reason: MESSAGE_REQUIRED.to_owned() })?;
+    let (lint, lint_failure) = if args.lint {
+        match insights::read(target, Some(message.clone())).await {
+            Ok(report) if report.availability == MessageAvailability::Available => {
+                (Some(report), None)
+            }
+            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
+            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
+        }
+    } else {
+        (None, None)
+    };
+    let identity = configured_identity(target, COMMAND).await?;
+    let mut output = create(target, COMMAND, args, identity, message).await?;
     if let Some(report) = lint
         && !report.warnings.is_empty()
     {
@@ -173,9 +193,6 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         output = output.with_warning(Some(warning.clone()));
         output.text.push_str(&format!("{warning}\n"));
     }
-    if let Some(stderr) = &outcome.stderr {
-        output = output.with_stderr(stderr.clone());
-    }
     Ok(output)
 }
 
@@ -188,7 +205,7 @@ fn warning_text(warning: &MessageWarning) -> &'static str {
     }
 }
 
-pub(crate) fn date_override(name: &str) -> Result<Option<String>, Failure> {
+fn date_override(name: &str) -> Result<Option<String>, Failure> {
     match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
@@ -198,7 +215,7 @@ pub(crate) fn date_override(name: &str) -> Result<Option<String>, Failure> {
     }
 }
 
-pub(crate) fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
+fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
     match std::env::var(name) {
         Ok(value) => Ok(value),
         Err(std::env::VarError::NotPresent) => Ok(configured),

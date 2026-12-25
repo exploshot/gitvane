@@ -1,82 +1,47 @@
-use shared_errors::{AiHelpRefusal, Error};
+use gitvane_core::commit_suggestion::CommitSuggestionBasis;
+use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
 use shared_types::ai_help::AiHelpConsentState;
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComposerSnapshot {
-    pub summary: String,
-    pub description: String,
-}
+use super::composer::ComposerSnapshot;
 
-impl ComposerSnapshot {
-    pub fn is_blank(&self) -> bool {
-        self.summary.trim().is_empty() && self.description.trim().is_empty()
-    }
-
-    fn combined(&self) -> String {
-        let summary = self.summary.trim();
-        let description = self.description.trim();
-        if description.is_empty() {
-            summary.to_owned()
-        } else {
-            format!("{summary}\n\n{description}")
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitSuggestionScope {
-    pub repository: String,
-    pub branch: Option<String>,
-    pub amend: bool,
-    pub staged_signature: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CommitSuggestionPhase {
+    #[default]
     Idle,
     Preparing,
     Confirming,
     Running,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppliedSuggestion {
-    pub message: SuggestedCommitMessage,
-}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitSuggestionRun(u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum CommitSuggestionStep {
     Stale,
-    Refused(AiHelpRefusal),
     Confirm,
     Send,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum CommitSuggestionOutcome {
     Stale,
-    Failed(String),
-    Apply(SuggestedCommitMessage),
-    Offered(SuggestedCommitMessage),
+    Offered,
+    Apply(ComposerSnapshot),
 }
 
 #[derive(Debug, Default)]
 pub struct CommitSuggestionModel {
-    scope: Option<CommitSuggestionScope>,
+    run: CommitSuggestionRun,
     phase: CommitSuggestionPhase,
-    applied: Option<AppliedSuggestion>,
-    stashed_typed: Option<ComposerSnapshot>,
-    pending_offer: Option<SuggestedCommitMessage>,
-    diverged: bool,
-}
-
-impl Default for CommitSuggestionPhase {
-    fn default() -> Self {
-        Self::Idle
-    }
+    basis: Option<CommitSuggestionBasis>,
+    started_with: ComposerSnapshot,
+    applied: Option<SuggestedCommitMessage>,
+    offer: Option<SuggestedCommitMessage>,
+    typed: Vec<ComposerSnapshot>,
 }
 
 impl CommitSuggestionModel {
@@ -88,178 +53,165 @@ impl CommitSuggestionModel {
         !matches!(self.phase, CommitSuggestionPhase::Idle)
     }
 
-    pub fn awaiting_consent(&self) -> bool {
-        matches!(self.phase, CommitSuggestionPhase::Confirming)
-    }
-
     pub fn can_bring_back(&self) -> bool {
-        self.stashed_typed.is_some()
+        !self.typed.is_empty()
     }
 
-    pub fn applied(&self) -> Option<&AppliedSuggestion> {
+    pub fn applied(&self) -> Option<&SuggestedCommitMessage> {
         self.applied.as_ref()
     }
 
     pub fn pending_offer(&self) -> Option<&SuggestedCommitMessage> {
-        self.pending_offer.as_ref()
+        self.offer.as_ref()
     }
 
-    fn to_idle_keep_stash(&mut self) {
-        self.phase = CommitSuggestionPhase::Idle;
-        self.diverged = false;
+    fn at(&self, run: CommitSuggestionRun, phase: CommitSuggestionPhase) -> bool {
+        self.run == run && self.phase == phase
     }
 
-    /// Captures the typed hint, moves to `Preparing`, and returns the hint to send.
-    /// Resets everything first when `scope` names a different repository or branch
-    /// than the one currently tracked, so a result can never land in the wrong form.
+    fn holds_typed_text(&self, form: &ComposerSnapshot) -> bool {
+        !form.is_blank()
+            && self.applied.as_ref().is_none_or(|message| *form != ComposerSnapshot::from(message))
+    }
+
     pub fn start(
         &mut self,
-        scope: CommitSuggestionScope,
         kind: CommitSuggestionHintKind,
-        typed: ComposerSnapshot,
-    ) -> CommitSuggestionHint {
-        if self.scope.as_ref() != Some(&scope) {
-            self.reset();
-        }
-        self.scope = Some(scope);
+        form: ComposerSnapshot,
+    ) -> (CommitSuggestionRun, CommitSuggestionHint) {
+        self.run.0 += 1;
         self.phase = CommitSuggestionPhase::Preparing;
-        self.diverged = false;
-        self.pending_offer = None;
-        if matches!(kind, CommitSuggestionHintKind::New)
-            && self.applied.is_none()
-            && self.stashed_typed.is_none()
-            && !typed.is_blank()
-        {
-            self.stashed_typed = Some(typed.clone());
-        }
-        let previous = self.applied.as_ref().map(|applied| applied.message.clone());
-        let typed_text = matches!(kind, CommitSuggestionHintKind::New)
-            .then(|| typed.combined())
-            .filter(|text| !text.is_empty());
-        CommitSuggestionHint { kind, typed_text, previous }
+        self.basis = None;
+        self.offer = None;
+        let typed_text = self.holds_typed_text(&form).then(|| form.message());
+        self.started_with = form;
+        (self.run, CommitSuggestionHint { kind, typed_text, previous: self.applied.clone() })
     }
 
-    /// Decides what to do once a request has been prepared, from the consent
-    /// state and whether this request's size must be shown before it is sent.
     pub fn decide(
         &mut self,
-        scope: &CommitSuggestionScope,
+        run: CommitSuggestionRun,
+        now: Result<CommitSuggestionBasis>,
         consent: AiHelpConsentState,
         size_must_be_shown: bool,
-    ) -> CommitSuggestionStep {
-        if self.scope.as_ref() != Some(scope)
-            || !matches!(self.phase, CommitSuggestionPhase::Preparing)
-        {
-            return CommitSuggestionStep::Stale;
+    ) -> Result<CommitSuggestionStep> {
+        if !self.at(run, CommitSuggestionPhase::Preparing) {
+            return Ok(CommitSuggestionStep::Stale);
         }
-        match consent {
-            AiHelpConsentState::Declined => {
-                self.to_idle_keep_stash();
-                CommitSuggestionStep::Refused(AiHelpRefusal::ConsentDeclined)
-            }
-            AiHelpConsentState::NeedsConsent => {
-                self.phase = CommitSuggestionPhase::Confirming;
-                CommitSuggestionStep::Confirm
-            }
-            AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {
-                if size_must_be_shown {
-                    self.phase = CommitSuggestionPhase::Confirming;
-                    CommitSuggestionStep::Confirm
-                } else {
-                    self.phase = CommitSuggestionPhase::Running;
-                    CommitSuggestionStep::Send
-                }
-            }
+        if matches!(consent, AiHelpConsentState::Declined) {
+            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined });
         }
-    }
-
-    /// Moves from the confirmation step to `Running`; `false` when nothing was
-    /// awaiting confirmation (a stale click, already cancelled, or the staged
-    /// change, branch or amend state moved on since the modal was shown).
-    pub fn confirm_allow(&mut self, scope: &CommitSuggestionScope) -> bool {
-        if self.scope.as_ref() != Some(scope)
-            || !matches!(self.phase, CommitSuggestionPhase::Confirming)
-        {
-            return false;
+        self.basis = Some(now?);
+        if size_must_be_shown || matches!(consent, AiHelpConsentState::NeedsConsent) {
+            self.phase = CommitSuggestionPhase::Confirming;
+            return Ok(CommitSuggestionStep::Confirm);
         }
         self.phase = CommitSuggestionPhase::Running;
-        true
+        Ok(CommitSuggestionStep::Send)
     }
 
-    pub fn decline(&mut self) {
-        if matches!(self.phase, CommitSuggestionPhase::Confirming) {
-            self.to_idle_keep_stash();
+    pub fn allow(
+        &mut self,
+        run: CommitSuggestionRun,
+        now: Result<CommitSuggestionBasis>,
+    ) -> Result<CommitSuggestionStep> {
+        if !self.at(run, CommitSuggestionPhase::Confirming) {
+            return Ok(CommitSuggestionStep::Stale);
         }
+        self.require_unmoved(now)?;
+        self.phase = CommitSuggestionPhase::Running;
+        Ok(CommitSuggestionStep::Send)
     }
 
-    pub fn note_typed(&mut self) {
-        if matches!(self.phase, CommitSuggestionPhase::Confirming | CommitSuggestionPhase::Running)
-        {
-            self.diverged = true;
+    fn require_unmoved(&self, now: Result<CommitSuggestionBasis>) -> Result<()> {
+        if self.basis != Some(now?) {
+            return Err(Error::CommitSuggestion {
+                reason: CommitSuggestionRefusal::StagedChangeMoved,
+            });
         }
+        Ok(())
     }
 
     pub fn cancel(&mut self) {
-        if self.running() {
-            self.to_idle_keep_stash();
-        }
+        self.phase = CommitSuggestionPhase::Idle;
     }
 
-    /// Applies the answer, unless the repository/branch moved on or this run
-    /// was already cancelled (both reported as `Stale`, never misapplied).
+    pub fn fail(&mut self, run: CommitSuggestionRun) -> bool {
+        let current = self.run == run && self.running();
+        if current {
+            self.cancel();
+        }
+        current
+    }
+
     pub fn complete(
         &mut self,
-        scope: &CommitSuggestionScope,
-        outcome: Result<SuggestedCommitMessage, Error>,
-    ) -> CommitSuggestionOutcome {
-        if self.scope.as_ref() != Some(scope)
-            || !matches!(self.phase, CommitSuggestionPhase::Running)
-        {
-            return CommitSuggestionOutcome::Stale;
+        run: CommitSuggestionRun,
+        now: Result<CommitSuggestionBasis>,
+        form: ComposerSnapshot,
+        message: SuggestedCommitMessage,
+    ) -> Result<CommitSuggestionOutcome> {
+        if !self.at(run, CommitSuggestionPhase::Running) {
+            return Ok(CommitSuggestionOutcome::Stale);
         }
+        self.require_unmoved(now)?;
         self.phase = CommitSuggestionPhase::Idle;
-        match outcome {
-            Err(error) => CommitSuggestionOutcome::Failed(error.to_string()),
-            Ok(message) => {
-                if self.diverged {
-                    self.diverged = false;
-                    self.pending_offer = Some(message.clone());
-                    CommitSuggestionOutcome::Offered(message)
-                } else {
-                    self.applied = Some(AppliedSuggestion { message: message.clone() });
-                    CommitSuggestionOutcome::Apply(message)
-                }
-            }
+        if form != self.started_with {
+            self.offer = Some(message);
+            return Ok(CommitSuggestionOutcome::Offered);
         }
+        Ok(CommitSuggestionOutcome::Apply(self.replace(form, message)))
     }
 
-    pub fn accept_offer(&mut self) -> Option<SuggestedCommitMessage> {
-        let message = self.pending_offer.take()?;
-        self.applied = Some(AppliedSuggestion { message: message.clone() });
-        Some(message)
+    fn replace(
+        &mut self,
+        form: ComposerSnapshot,
+        message: SuggestedCommitMessage,
+    ) -> ComposerSnapshot {
+        if self.holds_typed_text(&form) {
+            self.typed.push(form);
+        }
+        let shown = ComposerSnapshot::from(&message);
+        self.applied = Some(message);
+        shown
+    }
+
+    pub fn accept_offer(
+        &mut self,
+        run: CommitSuggestionRun,
+        now: Result<CommitSuggestionBasis>,
+        form: ComposerSnapshot,
+    ) -> Result<CommitSuggestionOutcome> {
+        if !self.at(run, CommitSuggestionPhase::Idle) {
+            return Ok(CommitSuggestionOutcome::Stale);
+        }
+        self.require_unmoved(now)?;
+        let Some(message) = self.offer.take() else {
+            return Ok(CommitSuggestionOutcome::Stale);
+        };
+        Ok(CommitSuggestionOutcome::Apply(self.replace(form, message)))
     }
 
     pub fn dismiss_offer(&mut self) {
-        self.pending_offer = None;
+        self.offer = None;
     }
 
-    pub fn bring_back(&mut self) -> Option<ComposerSnapshot> {
-        let typed = self.stashed_typed.take()?;
+    pub fn current_run(&self) -> CommitSuggestionRun {
+        self.run
+    }
+
+    pub fn bring_back(&mut self, form: ComposerSnapshot) -> Option<ComposerSnapshot> {
+        let typed = self.typed.pop()?;
+        if self.holds_typed_text(&form) && form != typed {
+            self.typed.insert(0, form);
+        }
         self.applied = None;
-        self.pending_offer = None;
+        self.offer = None;
         Some(typed)
     }
 
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Clears every trace of a suggestion once the repository or branch no
-    /// longer matches the one this model is bound to.
-    pub fn repository_changed(&mut self, scope: &CommitSuggestionScope) {
-        if self.scope.as_ref() != Some(scope) {
-            self.reset();
-        }
+    pub fn committed(&mut self) {
+        *self = Self { run: self.run, ..Self::default() };
     }
 }
 

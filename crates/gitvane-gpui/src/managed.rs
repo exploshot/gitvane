@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use gitvane_core::ai_help::{
     self, AiHelpAskResponse, AiHelpOverview, AiHelpPreparedRequest, AiHelpTestReport,
-    LocalAiHelpSearch, MaterialCandidate,
+    LocalAiHelpSearch,
 };
 use gitvane_core::antigravity;
-use gitvane_core::commit_suggestion;
+use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
@@ -29,7 +29,6 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
-use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -413,18 +412,11 @@ impl ManagedBackend {
 
     pub fn commit_suggestion_prepare(
         &self,
-        repository: RepositoryEndpoint,
-        instruction: String,
-        material: Vec<MaterialCandidate>,
+        suggestion: CommitSuggestionMaterial,
     ) -> RuntimeFuture<AiHelpPreparedRequest> {
         run_on(
             &self.handle,
-            commit_suggestion::prepare_commit_suggestion(
-                Arc::clone(&self.store),
-                repository,
-                instruction,
-                material,
-            ),
+            commit_suggestion::prepare_commit_suggestion(Arc::clone(&self.store), suggestion),
         )
     }
 

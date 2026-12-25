@@ -439,6 +439,7 @@ pub struct CommitIdentity {
 pub struct CommitMessageRule {
     pub source: String,
     pub content: String,
+    pub omission: Option<MaterialOmission>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -886,6 +887,8 @@ pub struct DiffContextRequest {
     pub new_start: u32,
     pub count: u32,
 }
+
+pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]

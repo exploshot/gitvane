@@ -21,7 +21,6 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct CommitSuggestionState {
-    pub available: bool,
     pub disabled_reason: Option<SharedString>,
     pub show_settings_link: bool,
     pub phase: CommitSuggestionPhase,
@@ -78,17 +77,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
                 press(move |event, window, cx| on_offer_dismiss(event, window, cx)),
             ));
     }
-    if !state.available {
-        return row.child(muted_text(state.disabled_reason.clone().unwrap_or_default())).when(
-            state.show_settings_link,
-            |row| {
-                row.child(text_action(
-                    COMMIT_SUGGEST_OFF_SETTINGS_ID,
-                    copy::COMMIT_SUGGESTION_OFF_SETTINGS,
-                    press(move |event, window, cx| on_off_settings(event, window, cx)),
-                ))
-            },
-        );
+    if let Some(reason) = &state.disabled_reason {
+        return row.child(muted_text(reason.clone())).when(state.show_settings_link, |row| {
+            row.child(text_action(
+                COMMIT_SUGGEST_OFF_SETTINGS_ID,
+                copy::COMMIT_SUGGESTION_OFF_SETTINGS,
+                press(move |event, window, cx| on_off_settings(event, window, cx)),
+            ))
+        });
     }
     row.child(button(
         ButtonKind::Secondary,

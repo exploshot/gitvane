@@ -298,6 +298,10 @@ pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
     Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))
 }
 
+pub(crate) fn run_review_range(kind: RunKind, task_ref: &str) -> Result<Option<ReviewRange>> {
+    if kind == RunKind::Reviewer { parse_review_task(task_ref) } else { Ok(None) }
+}
+
 pub(crate) fn planned_run_commit(
     repo_path: &str,
     kind: RunKind,

@@ -1,3 +1,4 @@
+use crate::agent_author::{ReviewRange, run_review_range};
 use crate::agent_runs::validate_active_server_definitions;
 use crate::blocking::run_blocking;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repository_lease};
@@ -85,6 +86,7 @@ pub struct ToolingContext {
     pub repository_identity: String,
     pub worktree_path: PathBuf,
     pub effective: EffectiveConfiguration,
+    pub review_range: Option<ReviewRange>,
 }
 
 pub trait ToolingSource: Send + Sync {
@@ -226,6 +228,7 @@ impl ToolingSource for WorkspaceToolingSource {
             repository_identity,
             worktree_path: admission.canonical().to_path_buf(),
             effective,
+            review_range: run_review_range(record.run.kind, &record.task_ref)?,
         })
     }
 
@@ -299,6 +302,7 @@ impl ToolingSource for WorkspaceToolingSource {
             repository_identity,
             worktree_path: admission.canonical().to_path_buf(),
             effective,
+            review_range: run_review_range(record.run.kind, &record.task_ref)?,
         })
     }
 

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::{StoredBusRunPrincipal, open_app_sql_store};
 use tempfile::TempDir;
+use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -40,6 +41,10 @@ impl ToolReadSource for FakeSource {
 
     async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
         Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    }
+
+    async fn review_range(&self, _grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
+        Ok(None)
     }
 
     async fn read(

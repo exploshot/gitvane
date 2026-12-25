@@ -116,8 +116,15 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             ToolResult::RepositoryStatus { clean: current.entries.is_empty() }
         }
         ToolCallInput::CommitDiff(request) => {
-            let current = status(source, grant, checkpoint.clone()).await?;
-            let target = DiffTarget::TreeToWorkdir { sha: head_oid(&current)?.to_owned() };
+            let target = match source.review_range(grant).await? {
+                Some(range) => {
+                    DiffTarget::TreeToTree { old_sha: range.base_oid, new_sha: range.head_oid }
+                }
+                None => {
+                    let current = status(source, grant, checkpoint.clone()).await?;
+                    DiffTarget::TreeToWorkdir { sha: head_oid(&current)?.to_owned() }
+                }
+            };
             let path = request.path.as_str();
             let file = source
                 .read(

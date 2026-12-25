@@ -9,6 +9,7 @@ use shared_types::agent_tooling::{
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::code_index::{CodeIndexReport, CodeSearchHit, CodeSearchReport};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -27,6 +28,10 @@ impl ToolReadSource for RepositorySource {
 
     async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
         Ok(REPOSITORY_IDENTITY.to_owned())
+    }
+
+    async fn review_range(&self, _grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
+        Ok(None)
     }
 
     async fn read(
@@ -192,6 +197,10 @@ impl ToolReadSource for IndexedSource {
 
     async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
         Ok(REPOSITORY_IDENTITY.to_owned())
+    }
+
+    async fn review_range(&self, _grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
+        Ok(None)
     }
 
     async fn read(

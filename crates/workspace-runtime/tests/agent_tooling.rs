@@ -576,6 +576,7 @@ impl ToolingSource for FakeSource {
             repository_identity: state.repository.clone(),
             worktree_path: std::path::PathBuf::from(state.repository.clone()),
             effective: state.effective.clone(),
+            review_range: None,
         })
     }
 

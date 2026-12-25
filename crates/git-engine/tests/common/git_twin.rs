@@ -129,21 +129,58 @@ pub fn assert_child_succeeded(output: &std::process::Output) {
     );
 }
 
-fn ref_listing(path: &Path) -> BTreeMap<Vec<u8>, (Option<Oid>, Option<Vec<u8>>)> {
+fn shown(bytes: &[u8]) -> String {
+    bytes.escape_ascii().to_string()
+}
+
+fn assert_same_entries<K, V>(ours: &BTreeMap<K, V>, git: &BTreeMap<K, V>, what: &str)
+where
+    K: Ord + std::fmt::Debug,
+    V: PartialEq + std::fmt::Debug,
+{
+    let mut different = Vec::new();
+    for (key, value) in git {
+        if ours.get(key) != Some(value) {
+            different
+                .push(format!("{key:?}\n  gitvane: {:?}\n  git:     {value:?}", ours.get(key)));
+        }
+    }
+    for (key, value) in ours {
+        if !git.contains_key(key) {
+            different.push(format!("{key:?}\n  gitvane: {value:?}\n  git:     nothing"));
+        }
+    }
+    assert!(different.is_empty(), "{what}\n{}", different.join("\n"));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RefTargets {
+    direct: Option<Oid>,
+    symbolic: Option<String>,
+}
+
+fn ref_listing(path: &Path) -> BTreeMap<String, RefTargets> {
     let repo = Repository::open(path).expect("twin repository");
     let mut listing = BTreeMap::new();
     for reference in repo.references().expect("twin references") {
         let reference = reference.expect("twin reference");
         listing.insert(
-            reference.name_bytes().to_vec(),
-            (reference.target(), reference.symbolic_target_bytes().map(<[u8]>::to_vec)),
+            shown(reference.name_bytes()),
+            RefTargets {
+                direct: reference.target(),
+                symbolic: reference.symbolic_target_bytes().map(shown),
+            },
         );
     }
     listing
 }
 
 pub fn assert_refs_match(twin: &TwinRepos) {
-    assert_eq!(ref_listing(&twin.gitvane_path), ref_listing(&twin.git_path), "refs diverged");
+    assert_same_entries(
+        &ref_listing(&twin.gitvane_path),
+        &ref_listing(&twin.git_path),
+        "refs diverged",
+    );
 }
 
 pub fn assert_head_matches(twin: &TwinRepos) {
@@ -165,8 +202,8 @@ fn reflog_entries(path: &Path, name: &str) -> Option<Vec<u8>> {
 
 pub fn assert_reflog_matches(twin: &TwinRepos, name: &str) {
     assert_eq!(
-        reflog_entries(&twin.gitvane_path, name),
-        reflog_entries(&twin.git_path, name),
+        reflog_entries(&twin.gitvane_path, name).as_deref().map(shown),
+        reflog_entries(&twin.git_path, name).as_deref().map(shown),
         "reflog for {name} diverged"
     );
 }
@@ -188,7 +225,7 @@ pub fn assert_index_matches(twin: &TwinRepos) {
     );
 }
 
-fn worktree_listing(path: &Path) -> BTreeMap<PathBuf, (String, Vec<u8>)> {
+fn worktree_listing(path: &Path) -> BTreeMap<PathBuf, (String, String)> {
     snapshot(path, path, false)
 }
 
@@ -218,7 +255,7 @@ fn snapshot(
     root: &Path,
     repository_root: &Path,
     admin: bool,
-) -> BTreeMap<PathBuf, (String, Vec<u8>)> {
+) -> BTreeMap<PathBuf, (String, String)> {
     let mut found = BTreeMap::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(folder) = pending.pop() {
@@ -247,7 +284,10 @@ fn snapshot(
             } else {
                 std::fs::read(entry.path()).expect("snapshot file")
             };
-            found.insert(path, (describe_mode(&metadata), normalise(bytes, repository_root)));
+            found.insert(
+                path,
+                (describe_mode(&metadata), shown(&normalise(bytes, repository_root))),
+            );
         }
     }
     found
@@ -270,10 +310,10 @@ fn describe_mode(metadata: &std::fs::Metadata) -> String {
 }
 
 pub fn assert_worktree_matches(twin: &TwinRepos) {
-    assert_eq!(
-        worktree_listing(&twin.gitvane_path),
-        worktree_listing(&twin.git_path),
-        "working tree files diverged"
+    assert_same_entries(
+        &worktree_listing(&twin.gitvane_path),
+        &worktree_listing(&twin.git_path),
+        "working tree files diverged",
     );
 }
 
@@ -281,14 +321,18 @@ pub fn assert_state_files_match(twin: &TwinRepos) {
     let ours = snapshot(twin.gitvane.path(), &twin.gitvane_path, true);
     let git = snapshot(twin.git.path(), &twin.git_path, true);
     assert!(!git.is_empty(), "Git admin snapshot must be populated");
-    assert_eq!(ours, git, "Git state files diverged");
+    assert_same_entries(&ours, &git, "Git state files diverged");
     let ours_logs = twin.gitvane.path().join("logs");
     let git_logs = twin.git.path().join("logs");
     assert_eq!(ours_logs.exists(), git_logs.exists(), "reflog directory presence");
     if git_logs.exists() {
         let logs = snapshot(&git_logs, &twin.git_path, false);
         assert!(!logs.is_empty(), "Git reflogs must be populated");
-        assert_eq!(snapshot(&ours_logs, &twin.gitvane_path, false), logs, "reflog bytes");
+        assert_same_entries(
+            &snapshot(&ours_logs, &twin.gitvane_path, false),
+            &logs,
+            "reflog bytes",
+        );
     }
 }
 
@@ -300,8 +344,8 @@ fn read_state_file(path: &Path, file: &str) -> Option<Vec<u8>> {
 pub fn assert_sequencer_matches(twin: &TwinRepos) {
     for file in ["head", "todo", "abort-safety", "opts"] {
         assert_eq!(
-            read_state_file(&twin.gitvane_path, &format!("sequencer/{file}")),
-            read_state_file(&twin.git_path, &format!("sequencer/{file}")),
+            read_state_file(&twin.gitvane_path, &format!("sequencer/{file}")).as_deref().map(shown),
+            read_state_file(&twin.git_path, &format!("sequencer/{file}")).as_deref().map(shown),
             "sequencer file {file} diverged"
         );
     }
@@ -314,7 +358,7 @@ pub fn assert_commits_match(twin: &TwinRepos, gitvane_oid: Oid, git_oid: Oid) {
     let expected = git.read(git_oid).expect("git raw commit");
     assert_eq!(actual.kind(), git2::ObjectType::Commit);
     assert_eq!(expected.kind(), git2::ObjectType::Commit);
-    assert_eq!(actual.data(), expected.data(), "raw commit bytes diverged");
+    assert_eq!(shown(actual.data()), shown(expected.data()), "raw commit bytes diverged");
 }
 
 pub fn assert_identical(twin: &TwinRepos) {

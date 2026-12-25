@@ -377,8 +377,11 @@ fn cherry_pick_conflict_both_ways_match_stock_git() {
     assert!(!real_git_output(&twin.git_path, &["cherry-pick", &topic]).status.success());
     if start_gitvane {
         let path = twin.gitvane_path.to_str().expect("utf8 path");
-        let result =
-            cherry_pick_commits(path, &[topic.clone()], GitEnvironmentPolicy::HonourCaller);
+        let result = cherry_pick_commits(
+            path,
+            std::slice::from_ref(&topic),
+            GitEnvironmentPolicy::HonourCaller,
+        );
         assert!(result.is_ok(), "a conflicted pick returns an outcome, not an error: {result:?}");
         assert!(result.expect("outcome").conflict.is_some());
     } else {

@@ -18,8 +18,10 @@ use shared_types::{
 };
 
 use crate::{
+    GitEnvironmentPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    external_filter::{FilterUse, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
@@ -68,7 +70,9 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
-    require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
+        require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
+    })?;
     require_marked_files_unchanged(&repository, &index)?;
     let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
     if !paths.is_empty() {
@@ -96,12 +100,17 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    let oid = repository.stash_save2(&signature, request.message.as_deref(), Some(flags)).map_err(
-        |error| Error::Git {
-            operation: SAVE_OPERATION,
-            detail: format!("{error}; changes may be in the stash list"),
-        },
-    )?;
+    let filters = open_repository(repo_path)?;
+    let interrupted = |error: String| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: format!("{error}; changes may be in the stash list"),
+    };
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let oid = writing_through_filters(&filters, environment, FilterUse::Stash, || {
+        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
+    })
+    .map_err(|error| interrupted(error.to_string()))?
+    .map_err(|error| interrupted(error.to_string()))?;
     let saved = || {
         crate::stash::list_stashes(repo_path)?
             .entries
@@ -336,6 +345,7 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
     let _change = OpenChange::begin(APPLY_OPERATION)?;
     apply_without_conflict(
         APPLY_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -373,6 +383,7 @@ pub(crate) fn pop_stash_reporting_removal(
     let _change = OpenChange::begin(POP_OPERATION)?;
     apply_without_conflict(
         POP_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -381,8 +392,18 @@ pub(crate) fn pop_stash_reporting_removal(
     Ok(stash.remove())
 }
 
+fn writing_through_filters<T>(
+    filters: &Repository,
+    environment: GitEnvironmentPolicy,
+    filter_use: FilterUse,
+    write: impl FnOnce() -> Result<T, git2::Error>,
+) -> Result<Result<T, git2::Error>, Error> {
+    with_filters(filters, environment, filter_use, &|| Ok(()), || Ok(write()))
+}
+
 fn apply_without_conflict(
     operation: &'static str,
+    filters: &Repository,
     repository: &mut Repository,
     index: usize,
     stash_oid: &str,
@@ -391,7 +412,11 @@ fn apply_without_conflict(
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
-    match repository.stash_apply(index, Some(&mut options)) {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let applied = writing_through_filters(filters, environment, FilterUse::Checkout, || {
+        repository.stash_apply(index, Some(&mut options))
+    })?;
+    match applied {
         Ok(()) => {}
         Err(err) if err.code() == ErrorCode::Conflict => {
             let checkout_conflicts = conflicts.borrow().clone();
@@ -438,8 +463,9 @@ fn refuse_overwritten_local_changes(
     for path in &rewritten {
         status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
-    let statuses =
-        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    let statuses = with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))
+    })?;
     let mut overwritten = Vec::new();
     for entry in statuses.iter() {
         if entry.status().intersects(OVERWRITTEN_LOCAL_CHANGES) {

@@ -114,6 +114,9 @@ impl RepositoryView {
         self.ci.model.list_failing = false;
         self.ci.model.run_failing = false;
         if self.ci.model.session.is_some() {
+            if self.ci.model.runs.is_empty() {
+                self.ci.model.phase = CiListPhase::Loading;
+            }
             self.load_ci_runs(FIRST_PAGE, false, cx);
             self.load_ci_run(false, cx);
         } else {

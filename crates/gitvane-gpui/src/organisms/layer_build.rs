@@ -38,19 +38,21 @@ pub fn layer_build(
             copy::LAYER_SOURCE,
             Some(SharedString::from(copy::LAYER_DISCLAIMER)),
             None,
-            [select_row(
-                LAYER_SOURCE_ID,
-                copy::LAYER_SOURCE,
-                form.source_label(),
-                SelectState { open: form.source_menu(), enabled: true },
-                LayerAction::SetSourceMenu,
-                LayerSource::ALL
-                    .iter()
-                    .map(|source| (source.label(), LayerAction::PickSource(*source)))
-                    .collect(),
-                on_action,
-            )
-            .into_any_element()],
+            [div()
+                .py_3()
+                .child(select_row(
+                    LAYER_SOURCE_ID,
+                    copy::LAYER_SOURCE,
+                    form.source_label(),
+                    SelectState { open: form.source_menu(), enabled: true },
+                    LayerAction::SetSourceMenu,
+                    LayerSource::ALL
+                        .iter()
+                        .map(|source| (source.label(), LayerAction::PickSource(*source)))
+                        .collect(),
+                    on_action,
+                ))
+                .into_any_element()],
         )
         .into_any_element(),
         settings_group(

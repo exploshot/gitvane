@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, div, px};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Styled, div, px};
 use gpui_base::v_flex;
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
@@ -307,8 +307,9 @@ pub fn account_dialog(
                 ButtonKind::Primary,
                 ACCOUNT_SUBMIT_ID,
                 submit_label,
-                action_press_if(tracker || token_page, on_action, AccountAction::Submit),
-            ),
+                action_press(on_action, AccountAction::Submit),
+            )
+            .when(!(tracker || token_page), Styled::hidden),
         },
         focus,
         on_action,

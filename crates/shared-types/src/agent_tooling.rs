@@ -1101,6 +1101,8 @@ pub struct ToolCallAnswer {
     pub argument_sha256: String,
     pub approve: bool,
     pub by: ToolCallAnswerer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

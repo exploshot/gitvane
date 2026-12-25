@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::{CommitPullRequest, CommitPullRequests};
-use shared_errors::Error;
+use shared_errors::{BisectRejection, Error};
 use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
@@ -141,8 +141,12 @@ impl BisectPossibleRange {
                 self.possible = Arc::new(commits.into_iter().collect());
                 None
             }
-            Err(error) => {
+            Err(Error::Bisect { reason: BisectRejection::TooManyPossibleCommits }) => {
                 self.possible = Arc::new(HashSet::new());
+                None
+            }
+            Err(error) => {
+                self.clear();
                 Some(error)
             }
         }

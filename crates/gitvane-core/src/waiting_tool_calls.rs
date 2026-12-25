@@ -26,15 +26,33 @@ impl HostedToolCall {
     }
 
     pub async fn answer(self, approve: bool, by: ToolCallAnswerer) -> Result<()> {
+        self.send(approve, by, None).await
+    }
+
+    pub async fn answer_from_phone(self, approve: bool, device: String) -> Result<()> {
+        self.send(approve, ToolCallAnswerer::Phone, Some(device)).await
+    }
+
+    async fn send(self, approve: bool, by: ToolCallAnswerer, device: Option<String>) -> Result<()> {
         let WaitingToolCall { call_id, argument_sha256, .. } = self.call;
-        let answer = ToolCallAnswer { call_id, argument_sha256, approve, by };
+        let answer = ToolCallAnswer { call_id, argument_sha256, approve, by, device };
         match self.host {
-            ToolCallHost::Here(services) => services.waiting_tool_calls().answer(&answer),
+            ToolCallHost::Here(services) => services.waiting_tool_calls().answer(answer).await,
             ToolCallHost::Elsewhere(host) => {
                 host.agent_run(AgentRunOperation::AnswerToolCall(answer)).await.map(drop)
             }
         }
     }
+}
+
+pub fn calls_waiting_here_for_companion(
+    services: &Arc<RunServices>,
+) -> Result<Vec<HostedToolCall>> {
+    let calls = services.waiting_tool_calls().list_for_companion()?;
+    Ok(calls
+        .into_iter()
+        .map(|call| HostedToolCall { call, host: ToolCallHost::Here(Arc::clone(services)) })
+        .collect())
 }
 
 pub fn calls_waiting_here(services: &Arc<RunServices>) -> Result<Vec<HostedToolCall>> {
@@ -46,7 +64,22 @@ pub fn calls_waiting_here(services: &Arc<RunServices>) -> Result<Vec<HostedToolC
 }
 
 pub async fn calls_waiting_elsewhere(owners: &[Arc<RunOwner>]) -> Vec<HostedToolCall> {
-    let asked = join_all(owners.iter().map(|owner| owner.waiting_tool_calls())).await;
+    read_elsewhere(owners, false).await
+}
+
+pub async fn companion_calls_waiting_elsewhere(owners: &[Arc<RunOwner>]) -> Vec<HostedToolCall> {
+    read_elsewhere(owners, true).await
+}
+
+async fn read_elsewhere(owners: &[Arc<RunOwner>], companion: bool) -> Vec<HostedToolCall> {
+    let asked = join_all(owners.iter().map(|owner| async move {
+        if companion {
+            owner.companion_waiting_tool_calls().await
+        } else {
+            owner.waiting_tool_calls().await
+        }
+    }))
+    .await;
     let mut waiting = Vec::new();
     for answered in asked {
         match answered {

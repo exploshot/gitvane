@@ -1014,7 +1014,7 @@ impl AppShell {
         self.select_page(ShellPage::Workspace, cx);
     }
 
-    fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
+    fn report(&self, summary: impl Into<SharedString>, error: Error, cx: &mut Context<Self>) {
         let detail = match error.validation_reason() {
             Some(reason) => reason.to_owned(),
             None => error.to_string(),
@@ -1315,14 +1315,14 @@ impl AppShell {
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
-            .filter(|(_, path)| {
+            .filter(|(open, path)| {
                 if path.to_str().is_some_and(is_remote_endpoint) {
                     return seen.insert(path.to_path_buf());
                 }
                 match runtime.common_directory(path) {
                     Ok(common) => seen.insert(common),
                     Err(error) => {
-                        failures.push(error);
+                        failures.push((open.label.to_string(), error));
                         false
                     }
                 }
@@ -1337,10 +1337,11 @@ impl AppShell {
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => {
-                        failures.extend(local_listing_error(&loaded));
+                        let refused = local_listing_error(&loaded);
+                        failures.extend(refused.map(|error| (label.clone(), error)));
                         groups.extend(LocalPullRequestGroup::of(path, label, &loaded));
                     }
-                    Err(error) => failures.push(error),
+                    Err(error) => failures.push((label, error)),
                 }
             }
             Ok((groups, failures))
@@ -1362,8 +1363,8 @@ impl AppShell {
                     Ok(loaded) => loaded,
                     Err(error) => return shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
                 };
-                for error in failures {
-                    shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx);
+                for (label, error) in failures {
+                    shell.report(copy::local_pull_requests_failed_in(&label), error, cx);
                 }
                 match shell.dashboard.read(cx).pull_request_panel().cloned() {
                     Some(panel) => {

@@ -1,6 +1,7 @@
 use crate::element_ids::{SCROLLBAR_OVERLAY_SELECTOR, SCROLLBAR_SUFFIX};
+use crate::theme;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, Stateful, div};
+use gpui::{Div, ElementId, ScrollHandle, Stateful, div, px};
 use gpui_base::{Scrollbar, ScrollbarHandle, ScrollbarMode, v_flex};
 use gpui_component::scroll::{Scrollable, ScrollableElement};
 
@@ -59,7 +60,13 @@ pub fn steady_scrollbar_frame(
     let id = id.into();
     let bar =
         Scrollbar::vertical(handle).id((id.clone(), SCROLLBAR_SUFFIX)).mode(ScrollbarMode::Always);
-    with_scrollbar(id, scroller.overflow_y_scroll().track_scroll(handle).flex_1().min_h_0(), bar)
+    let body = scroller
+        .overflow_y_scroll()
+        .track_scroll(handle)
+        .flex_1()
+        .min_h_0()
+        .pr(px(theme::SPACE_16_PX));
+    with_scrollbar(id, body, bar)
 }
 
 pub fn scrollbar_frame_x(

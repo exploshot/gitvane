@@ -1195,6 +1195,7 @@ pub const STACK_NUMBER_COLUMN_PX: f32 = 28.0;
 pub const STACK_PULL_REQUEST_COLUMN_PX: f32 = 144.0;
 pub const STACK_CI_COLUMN_PX: f32 = 112.0;
 pub const STACK_SYNC_COLUMN_PX: f32 = 112.0;
+pub const STACK_TABLE_MIN_WIDTH_PX: f32 = 820.0;
 pub const STACK_RAIL_BADGE_LIMIT: usize = 2;
 pub const STACK_SKELETON_ROWS: usize = 9;
 pub const STACK_RAIL_SKELETON_ROWS: usize = 4;

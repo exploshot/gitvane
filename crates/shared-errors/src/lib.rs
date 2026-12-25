@@ -1679,6 +1679,16 @@ impl Error {
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub trait AsError {
+    fn as_error(&self) -> Option<&Error>;
+}
+
+impl AsError for Error {
+    fn as_error(&self) -> Option<&Error> {
+        Some(self)
+    }
+}
+
 mod lease;
 pub use lease::{LeaseError, LeaseResult};
 

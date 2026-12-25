@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gitvane_core::explain::ExplainBasis;
 use gitvane_gpui::model::{
-    ExplainModel, ExplainOutcome, ExplainPhase, ExplainStep, ExplainTarget, explain_span_sha,
+    AskStep, ExplainModel, ExplainOutcome, ExplainPhase, ExplainTarget, explain_span_sha,
 };
 use shared_errors::{AiHelpRefusal, Error, ExplainRefusal, Result};
 use shared_types::ai_help::AiHelpConsentState;
@@ -71,14 +71,14 @@ fn nothing_is_sent_before_the_yes() {
     assert_eq!(model.phase(), ExplainPhase::Preparing);
 
     let step = model.decide(run, basis(), AiHelpConsentState::NeedsConsent, false);
-    assert_eq!(step.expect("decided"), ExplainStep::Confirm);
+    assert_eq!(step.expect("decided"), AskStep::Confirm);
     assert_eq!(model.phase(), ExplainPhase::Confirming);
 
     assert!(model.begin_send(run));
     assert_eq!(model.phase(), ExplainPhase::Running);
 
     let step = model.confirm_unmoved(run, Ok(basis()));
-    assert_eq!(step.expect("confirmed"), ExplainStep::Send);
+    assert_eq!(step.expect("confirmed"), AskStep::Send);
     assert_eq!(model.phase(), ExplainPhase::Running);
 }
 
@@ -122,6 +122,7 @@ fn a_late_answer_after_closing_is_dropped() {
 
     let next = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
     assert_ne!(run, next);
+    model.decide(next, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
 
     let late = model.complete(run, Ok(basis()), answer("model-a"));
     assert_eq!(late.expect("ignored"), ExplainOutcome::Stale);
@@ -136,7 +137,7 @@ fn a_selection_or_repository_change_refuses_the_stale_basis() {
     let mut model = ExplainModel::default();
     let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
     let step = model.decide(run, basis(), AiHelpConsentState::NeedsConsent, false);
-    assert_eq!(step.expect("decided"), ExplainStep::Confirm);
+    assert_eq!(step.expect("decided"), AskStep::Confirm);
 
     assert!(model.begin_send(run));
     assert_eq!(model.phase(), ExplainPhase::Running);

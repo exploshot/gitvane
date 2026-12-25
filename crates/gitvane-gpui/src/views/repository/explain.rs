@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::managed::ManagedBackend;
-use crate::model::ExplainRun;
+use crate::model::AskRun;
 
 #[derive(Debug, Clone, Copy)]
 enum ExplainConsentAction {
@@ -26,7 +26,7 @@ pub(super) struct ExplainCacheKey {
 }
 
 struct FinishExplainArgs {
-    run: ExplainRun,
+    run: AskRun,
     cache_key: ExplainCacheKey,
     target: ExplainTarget,
     sent: Result<(ExplainAnswer, AiHelpAskResponse)>,
@@ -162,14 +162,14 @@ impl RepositoryView {
                 step
             });
             match step {
-                Ok(ExplainStep::Send) => {}
-                Ok(ExplainStep::Confirm) => {
+                Ok(AskStep::Send) => {}
+                Ok(AskStep::Confirm) => {
                     view.update(cx, |view, _| {
                         view.explain_prepared = Some((cache_key, prepared));
                     });
                     return;
                 }
-                Ok(ExplainStep::Stale) => return,
+                Ok(AskStep::Stale) => return,
                 Err(error) => {
                     view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
                     return;
@@ -187,7 +187,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn fail_explain(&mut self, run: ExplainRun, error: &Error, cx: &mut Context<Self>) {
+    fn fail_explain(&mut self, run: AskRun, error: &Error, cx: &mut Context<Self>) {
         if self.explain.fail(run, error.to_string()) {
             self.explain_cancel = None;
         }
@@ -230,7 +230,7 @@ impl RepositoryView {
                     view.fail_explain(run, error, cx);
                 }
                 cx.notify();
-                matches!(step, Ok(ExplainStep::Send))
+                matches!(step, Ok(AskStep::Send))
             });
             if !proceed {
                 return;

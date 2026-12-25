@@ -109,25 +109,6 @@ fn gv_never_creates_the_app_cache_file_and_asks_again_next_process() {
 }
 
 #[test]
-fn again_bypasses_the_cache_and_asks_a_second_time() {
-    let fixture = common::repository();
-    let sha = fixture.head.to_string();
-    let (address, server) = stand_in_service("first explanation of the change");
-    configure_local_service(&fixture.path, &address);
-
-    let first = explain_command(&fixture.path, &sha, &[]);
-    server.join().expect("server");
-    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
-
-    let (_address, server) = stand_in_service("second explanation of the change");
-    let again = explain_command(&fixture.path, &sha, &["--again"]);
-    server.join().expect("server");
-    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
-    let stdout = String::from_utf8(again.stdout).expect("utf8");
-    assert!(stdout.contains("second explanation"), "{stdout}");
-}
-
-#[test]
 fn nothing_to_explain_is_refused_before_any_network_call() {
     let fixture = common::repository();
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");

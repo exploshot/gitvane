@@ -233,7 +233,6 @@ const AI_ABOUT: &str = "Show AI help status and test the configured service";
 const EXPLAIN_ABOUT: &str = "Explain a commit, a commit range or a file's history in plain words";
 const EXPLAIN_REVISION_HELP: &str = "Commit to explain, or a FROM..TO range";
 const EXPLAIN_PATH_HELP: &str = "Explain only the change to this path";
-const EXPLAIN_AGAIN_HELP: &str = "Ask again instead of printing a cached answer";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
@@ -489,8 +488,6 @@ pub enum Command {
         revision: String,
         #[arg(long, value_name = "FILE", help = EXPLAIN_PATH_HELP, value_parser = crate::parse_text)]
         path: Option<String>,
-        #[arg(long, help = EXPLAIN_AGAIN_HELP)]
-        again: bool,
     },
     #[command(about = BLAME_ABOUT)]
     Blame {
@@ -1264,8 +1261,8 @@ async fn dispatch(
             .await
         }
         Command::Changelog { range } => Box::pin(changelog::run(target, &range)).await,
-        Command::Explain { revision, path, again } => {
-            Box::pin(explain::run(target, &revision, path.as_deref(), again)).await
+        Command::Explain { revision, path } => {
+            Box::pin(explain::run(target, &revision, path.as_deref())).await
         }
         Command::Blame { path, rev } => Box::pin(log::blame(target, &path, rev.as_deref())).await,
         Command::LsFiles { rev, nul, pathspecs } => {

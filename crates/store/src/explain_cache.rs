@@ -1,7 +1,10 @@
 use shared_errors::Result;
 use shared_types::explain::StoredExplainAnswer;
 
-use crate::engine::{EXPLAIN_ANSWER_USES, EXPLAIN_ANSWERS, Engine, RecordKey, Snapshot, WriteSet};
+use crate::engine::{
+    EXPLAIN_ANSWER_LAST_USE, EXPLAIN_ANSWER_USES, EXPLAIN_ANSWERS, Engine, RecordKey, Snapshot,
+    WriteSet,
+};
 
 pub const EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET: usize = 200;
 pub const EXPLAIN_ANSWER_REPOSITORIES_BUDGET: usize = 64;
@@ -46,20 +49,36 @@ pub fn put_explain_answer(
         let key = answer_key(repository_id, service, scope_key, &answer.model, &answer.language);
         writes.put(&EXPLAIN_ANSWERS, &key, answer)?;
         writes.put(&EXPLAIN_ANSWER_USES, &repository_prefix(repository_id), &now_ms)?;
+        writes.put(&EXPLAIN_ANSWER_LAST_USE, &key, &now_ms)?;
         evict_repository_overflow(snapshot, writes, repository_id, &key)?;
         evict_stale_repositories(snapshot, writes, repository_id)?;
         Ok(())
     })
 }
 
-pub fn record_explain_answer_use(engine: &Engine, repository_id: &str, now_ms: i64) -> Result<()> {
-    let key = repository_prefix(repository_id);
+pub fn record_explain_answer_use(
+    engine: &Engine,
+    repository_id: &str,
+    service: &str,
+    scope_key: &str,
+    model: &str,
+    language: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let repository_key = repository_prefix(repository_id);
+    let answer_key = answer_key(repository_id, service, scope_key, model, language);
     engine.update(|snapshot, writes| {
-        let recent = snapshot
-            .get(&EXPLAIN_ANSWER_USES, &key)?
+        let repository_recent = snapshot
+            .get(&EXPLAIN_ANSWER_USES, &repository_key)?
             .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
-        if !recent {
-            writes.put(&EXPLAIN_ANSWER_USES, &key, &now_ms)?;
+        if !repository_recent {
+            writes.put(&EXPLAIN_ANSWER_USES, &repository_key, &now_ms)?;
+        }
+        let answer_recent = snapshot
+            .get(&EXPLAIN_ANSWER_LAST_USE, &answer_key)?
+            .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
+        if !answer_recent {
+            writes.put(&EXPLAIN_ANSWER_LAST_USE, &answer_key, &now_ms)?;
         }
         Ok(())
     })
@@ -67,6 +86,7 @@ pub fn record_explain_answer_use(engine: &Engine, repository_id: &str, now_ms: i
 
 fn forget_repository(writes: &mut WriteSet, repository_key: &RecordKey) -> Result<()> {
     writes.delete_prefix(&EXPLAIN_ANSWERS, repository_key)?;
+    writes.delete_prefix(&EXPLAIN_ANSWER_LAST_USE, repository_key)?;
     writes.delete(&EXPLAIN_ANSWER_USES, repository_key)?;
     Ok(())
 }
@@ -84,10 +104,18 @@ fn evict_repository_overflow(
     if settled_count <= EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET {
         return Ok(());
     }
-    entries.sort_by_key(|(_, record)| record.value.set_at_ms);
+    let mut ranked = Vec::with_capacity(entries.len());
+    for (key, record) in entries {
+        let last_use = snapshot
+            .get(&EXPLAIN_ANSWER_LAST_USE, &key)?
+            .map_or(record.value.set_at_ms, |used| used.value);
+        ranked.push((last_use, key));
+    }
+    ranked.sort_by_key(|(last_use, _)| *last_use);
     let overflow = settled_count - EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET;
-    for (key, _) in entries.into_iter().take(overflow) {
+    for (_, key) in ranked.into_iter().take(overflow) {
         writes.delete(&EXPLAIN_ANSWERS, &key)?;
+        writes.delete(&EXPLAIN_ANSWER_LAST_USE, &key)?;
     }
     Ok(())
 }

@@ -188,29 +188,24 @@ pub(crate) fn rendered_file_content(file: &DiffFile) -> String {
     }
 }
 
+pub(crate) fn material_candidate_for_file(file: &DiffFile) -> Option<MaterialCandidate> {
+    let path = diff_candidate_path(file)?;
+    if file_has_secret_path(file) {
+        return Some(MaterialCandidate {
+            path,
+            content: Vec::new(),
+            omission: Some(MaterialOmission::SecretLooking),
+        });
+    }
+    if file.binary {
+        return Some(MaterialCandidate { path, content: BINARY_MARKER.to_vec(), omission: None });
+    }
+    let content = rendered_file_content(file);
+    Some(MaterialCandidate { path, content: content.into_bytes(), omission: None })
+}
+
 pub fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
-    files
-        .iter()
-        .filter_map(|file| {
-            let path = diff_candidate_path(file)?;
-            if file_has_secret_path(file) {
-                return Some(MaterialCandidate {
-                    path,
-                    content: Vec::new(),
-                    omission: Some(MaterialOmission::SecretLooking),
-                });
-            }
-            if file.binary {
-                return Some(MaterialCandidate {
-                    path,
-                    content: BINARY_MARKER.to_vec(),
-                    omission: None,
-                });
-            }
-            let content = rendered_file_content(file);
-            Some(MaterialCandidate { path, content: content.into_bytes(), omission: None })
-        })
-        .collect()
+    files.iter().filter_map(material_candidate_for_file).collect()
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(

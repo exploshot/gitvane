@@ -3,10 +3,7 @@ use shared_errors::{Error, ExplainRefusal, Result};
 use shared_types::ai_help::AiHelpConsentState;
 use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 
-use super::ai_help_flow::{AskFlow, AskPhase, decide_step};
-
-pub type ExplainRun = super::ai_help_flow::AskRun;
-pub type ExplainStep = super::ai_help_flow::AskStep;
+use super::ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExplainTarget {
@@ -104,7 +101,7 @@ impl ExplainModel {
         self.error.as_deref()
     }
 
-    pub fn start(&mut self, target: ExplainTarget) -> ExplainRun {
+    pub fn start(&mut self, target: ExplainTarget) -> AskRun {
         let run = self.flow.start();
         self.terminal = None;
         self.target = Some(target);
@@ -114,7 +111,7 @@ impl ExplainModel {
         run
     }
 
-    pub fn show_cached(&mut self, run: ExplainRun, answer: StoredExplainAnswer) -> ExplainOutcome {
+    pub fn show_cached(&mut self, run: AskRun, answer: StoredExplainAnswer) -> ExplainOutcome {
         if !self.flow.at(run, AskPhase::Preparing) {
             return ExplainOutcome::Stale;
         }
@@ -125,11 +122,11 @@ impl ExplainModel {
 
     pub fn decide(
         &mut self,
-        run: ExplainRun,
+        run: AskRun,
         basis: ExplainBasis,
         consent: AiHelpConsentState,
         size_must_be_shown: bool,
-    ) -> Result<ExplainStep> {
+    ) -> Result<AskStep> {
         if let Some(stale) = self.flow.stale_or_declined(run, consent)? {
             return Ok(stale);
         }
@@ -153,20 +150,16 @@ impl ExplainModel {
         Ok(())
     }
 
-    pub fn begin_send(&mut self, run: ExplainRun) -> bool {
+    pub fn begin_send(&mut self, run: AskRun) -> bool {
         self.flow.begin_send(run)
     }
 
-    pub fn confirm_unmoved(
-        &mut self,
-        run: ExplainRun,
-        now: Result<ExplainBasis>,
-    ) -> Result<ExplainStep> {
+    pub fn confirm_unmoved(&mut self, run: AskRun, now: Result<ExplainBasis>) -> Result<AskStep> {
         if !self.flow.at(run, AskPhase::Running) {
-            return Ok(ExplainStep::Stale);
+            return Ok(AskStep::Stale);
         }
         self.require_unmoved(now)?;
-        Ok(ExplainStep::Send)
+        Ok(AskStep::Send)
     }
 
     pub fn cancel(&mut self) {
@@ -178,7 +171,7 @@ impl ExplainModel {
         self.error = None;
     }
 
-    pub fn fail(&mut self, run: ExplainRun, message: String) -> bool {
+    pub fn fail(&mut self, run: AskRun, message: String) -> bool {
         let current = self.flow.current_run() == run && !matches!(self.phase(), ExplainPhase::Idle);
         if current {
             self.terminal = Some(ExplainTerminal::Failed);
@@ -189,7 +182,7 @@ impl ExplainModel {
 
     pub fn complete(
         &mut self,
-        run: ExplainRun,
+        run: AskRun,
         now: Result<ExplainBasis>,
         answer: StoredExplainAnswer,
     ) -> Result<ExplainOutcome> {
@@ -202,7 +195,7 @@ impl ExplainModel {
         Ok(ExplainOutcome::Answered)
     }
 
-    pub fn current_run(&self) -> ExplainRun {
+    pub fn current_run(&self) -> AskRun {
         self.flow.current_run()
     }
 }

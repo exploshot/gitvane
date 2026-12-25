@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::model::{
-    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionOutcome,
-    CommitSuggestionRun, CommitSuggestionStep, commit_suggestion_availability,
+    AskRun, AskStep, CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionOutcome,
+    commit_suggestion_availability,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -163,7 +163,7 @@ impl RepositoryView {
 
     fn apply_prepared_commit_suggestion(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         prepared: Result<(CommitSuggestionBasis, AiHelpPreparedRequest)>,
         cx: &mut Context<Self>,
     ) -> Option<AiHelpPreparedRequest> {
@@ -180,22 +180,17 @@ impl RepositoryView {
         });
         cx.notify();
         match decided {
-            Ok((CommitSuggestionStep::Send, prepared)) => return Some(prepared),
-            Ok((CommitSuggestionStep::Confirm, prepared)) => {
+            Ok((AskStep::Send, prepared)) => return Some(prepared),
+            Ok((AskStep::Confirm, prepared)) => {
                 self.commit_suggestion_prepared = Some(prepared);
             }
-            Ok((CommitSuggestionStep::Stale, _)) => {}
+            Ok((AskStep::Stale, _)) => {}
             Err(error) => self.fail_commit_suggestion(run, &error, cx),
         }
         None
     }
 
-    fn fail_commit_suggestion(
-        &mut self,
-        run: CommitSuggestionRun,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
+    fn fail_commit_suggestion(&mut self, run: AskRun, error: &Error, cx: &mut Context<Self>) {
         if self.commit_suggestion.fail(run) {
             self.commit_suggestion_cancel = None;
             push_failure(&self.messages, copy::COMMIT_SUGGESTION_FAILED, error, cx);
@@ -236,7 +231,7 @@ impl RepositoryView {
                     view.fail_commit_suggestion(run, error, cx);
                 }
                 cx.notify();
-                matches!(step, Ok(CommitSuggestionStep::Send))
+                matches!(step, Ok(AskStep::Send))
             });
             if !allowed {
                 return;
@@ -266,7 +261,7 @@ impl RepositoryView {
 
     async fn finish_commit_suggestion(
         this: &WeakEntity<Self>,
-        run: CommitSuggestionRun,
+        run: AskRun,
         facts: CommitSuggestionFacts,
         sent: Result<(SuggestedCommitMessage, AiHelpAskResponse)>,
         cx: &mut AsyncApp,

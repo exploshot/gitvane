@@ -3,8 +3,9 @@ use std::sync::Arc;
 use gitvane_core::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentClone, AiHelpConsents, MaterialCandidate,
     ai_help_consent_question, ai_help_overview, collect_material, forget_ai_help_consent,
-    list_ai_help_accounts, list_ai_help_consents, prepare, send, set_ai_help_consent,
-    set_ai_help_settings, test_ai_help_connection,
+    leave_out_ignored_or_unreadable_blocking, list_ai_help_accounts, list_ai_help_consents,
+    material_from_diff, prepare, send, set_ai_help_consent, set_ai_help_settings,
+    test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
@@ -12,6 +13,7 @@ use shared_types::ai_help::{
     AiHelpProblem, AiHelpService, AiHelpSettings, MaterialOmission, MaterialShortenReason,
 };
 use shared_types::endpoint::RepositoryEndpoint;
+use shared_types::{DiffFile, DiffFileStatus};
 use store::open_app_sql_store;
 use tokio::sync::watch;
 
@@ -898,4 +900,39 @@ async fn a_local_service_receives_exactly_the_prepared_prompt() {
     let sent = server.join().expect("server");
     assert_eq!(sent["messages"].as_array().expect("messages").len(), 1);
     assert_eq!(sent["messages"][0]["content"], details.prompt);
+}
+
+#[tokio::test]
+async fn an_ignored_force_added_binary_file_keeps_its_real_path_and_is_left_out() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = repository(scratch.path());
+    std::fs::write(repository_path.join(".gitignore"), "deploy/\n").expect("gitignore");
+    std::fs::create_dir_all(repository_path.join("deploy")).expect("deploy directory");
+    std::fs::write(repository_path.join("deploy/prod-db.sqlite"), [0_u8, 159, 146, 150])
+        .expect("binary file");
+
+    let file = DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: None,
+        new_path: Some("deploy/prod-db.sqlite".to_owned()),
+        status: DiffFileStatus::Added,
+        binary: true,
+        old_blob: None,
+        new_blob: None,
+        encoding: None,
+        hunks: Vec::new(),
+        content_unchanged: false,
+    };
+    let candidates = material_from_diff(&[file]);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].path, "deploy/prod-db.sqlite");
+    assert_eq!(candidates[0].omission, None);
+
+    let left_out =
+        leave_out_ignored_or_unreadable_blocking(repository_path, candidates, Default::default())
+            .await
+            .expect("left out");
+    assert_eq!(left_out[0].path, "deploy/prod-db.sqlite");
+    assert_eq!(left_out[0].omission, Some(MaterialOmission::Ignored));
 }

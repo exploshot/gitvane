@@ -297,8 +297,8 @@ pub use durable::{
     update_app_settings,
 };
 pub use explain_cache::{
-    EXPLAIN_ANSWER_REPOSITORIES_BUDGET, EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, get_explain_answer,
-    put_explain_answer, record_explain_answer_use,
+    EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, get_explain_answer, put_explain_answer,
+    record_explain_answer_use,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};

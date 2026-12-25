@@ -101,6 +101,7 @@ struct Repository {
     expected_target: Option<DiffTarget>,
     not_ancestor: bool,
     merge_base: Option<String>,
+    merge_base_failure: Option<Error>,
 }
 
 impl Repository {
@@ -108,8 +109,9 @@ impl Repository {
         Ok(match operation {
             ReadOperation::ResolveRevision { revision } => ReadResult::ResolveRevision(revision),
             ReadOperation::GraphPage { request } => {
+                let single_commit_lookup = request.limit == 1;
                 let filter = request.seed_filter.expect("seed filter");
-                if filter.hidden_refs.is_empty() {
+                if single_commit_lookup {
                     let sha = filter.solo_ref.expect("solo ref");
                     let commit = self.commits.get(&sha).cloned().into_iter().collect();
                     ReadResult::GraphPage(empty_graph_page(commit))
@@ -124,10 +126,17 @@ impl Repository {
                 ReadResult::Diff(self.files.clone())
             }
             ReadOperation::IsAncestor { .. } => ReadResult::IsAncestor(!self.not_ancestor),
-            ReadOperation::ResolveMergeBase { .. } => match &self.merge_base {
-                Some(sha) => ReadResult::ResolveMergeBase(sha.clone()),
-                None => return Err(Error::RevisionNotFound { revision: "unrelated".to_owned() }),
-            },
+            ReadOperation::ResolveMergeBase { .. } => {
+                if let Some(failure) = &self.merge_base_failure {
+                    return Err(failure.clone());
+                }
+                match &self.merge_base {
+                    Some(sha) => ReadResult::ResolveMergeBase(sha.clone()),
+                    None => {
+                        return Err(Error::RevisionNotFound { revision: "unrelated".to_owned() });
+                    }
+                }
+            }
             other => panic!("unexpected read: {other:?}"),
         })
     }
@@ -200,14 +209,13 @@ async fn a_commit_with_only_binary_files_names_them_without_content() {
     let (_directory, path) = repository_path();
     let gathered =
         gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
-    let note = gathered
+    let candidate = gathered
         .material
         .iter()
-        .find(|candidate| candidate.path == "/explain/binary file: image.png")
-        .expect("binary note");
-    let text = String::from_utf8(note.content.clone()).expect("utf8");
-    assert!(text.contains("image.png"));
-    assert!(text.contains("binary"));
+        .find(|candidate| candidate.path == "image.png")
+        .expect("binary candidate");
+    assert_eq!(candidate.content, vec![0]);
+    assert_eq!(candidate.omission, None);
     assert!(gathered.known_paths.contains(&"image.png".to_owned()));
 }
 
@@ -300,6 +308,41 @@ async fn a_range_between_unrelated_commits_is_refused() {
     let error = gather_explain_material(path, request("from-sha..to-sha"), read_fn(repo))
         .await
         .expect_err("refused");
+    match error {
+        Error::Explain { reason } => assert_eq!(reason, ExplainRefusal::RangeNotExpressible),
+        other => panic!("expected RangeNotExpressible, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_failure_other_than_no_merge_base_is_not_turned_into_unrelated_history() {
+    let repo = Repository {
+        range_nodes: vec![commit_node("to-sha", vec![])],
+        not_ancestor: true,
+        merge_base_failure: Some(Error::Validation { reason: "lease timed out".to_owned() }),
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let error = gather_explain_material(path, request("from-sha..to-sha"), read_fn(repo))
+        .await
+        .expect_err("propagated");
+    match error {
+        Error::Validation { reason } => assert_eq!(reason, "lease timed out"),
+        other => panic!("expected the real error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn two_commits_on_separate_branches_are_refused() {
+    let repo = Repository { not_ancestor: true, ..Default::default() };
+    let (_directory, path) = repository_path();
+    let error = gather_explain_material(
+        path,
+        request_including_oldest("branch-x-sha..branch-y-sha"),
+        read_fn(repo),
+    )
+    .await
+    .expect_err("refused");
     match error {
         Error::Explain { reason } => assert_eq!(reason, ExplainRefusal::RangeNotExpressible),
         other => panic!("expected RangeNotExpressible, got {other:?}"),

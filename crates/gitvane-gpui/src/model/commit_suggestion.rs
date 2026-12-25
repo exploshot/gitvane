@@ -6,12 +6,8 @@ use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
 
-use super::ai_help_flow::{AskFlow, AskPhase, AskStep, decide_step};
+use super::ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 use super::composer::ComposerSnapshot;
-
-pub type CommitSuggestionPhase = AskPhase;
-pub type CommitSuggestionRun = super::ai_help_flow::AskRun;
-pub type CommitSuggestionStep = AskStep;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CommitSuggestionOutcome {
@@ -49,7 +45,7 @@ pub struct CommitSuggestionModel {
 }
 
 impl CommitSuggestionModel {
-    pub fn phase(&self) -> CommitSuggestionPhase {
+    pub fn phase(&self) -> AskPhase {
         self.flow.phase()
     }
 
@@ -82,7 +78,7 @@ impl CommitSuggestionModel {
         &mut self,
         kind: CommitSuggestionHintKind,
         form: ComposerSnapshot,
-    ) -> (CommitSuggestionRun, CommitSuggestionHint) {
+    ) -> (AskRun, CommitSuggestionHint) {
         let run = self.flow.start();
         self.basis = None;
         self.dismiss_offer();
@@ -93,11 +89,11 @@ impl CommitSuggestionModel {
 
     pub fn decide(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         consent: AiHelpConsentState,
         size_must_be_shown: bool,
-    ) -> Result<CommitSuggestionStep> {
+    ) -> Result<AskStep> {
         if let Some(stale) = self.flow.stale_or_declined(run, consent)? {
             return Ok(stale);
         }
@@ -105,16 +101,13 @@ impl CommitSuggestionModel {
         Ok(self.flow.apply_decision(decide_step(consent, size_must_be_shown)))
     }
 
-    pub fn allow(
-        &mut self,
-        run: CommitSuggestionRun,
-        now: Result<CommitSuggestionBasis>,
-    ) -> Result<CommitSuggestionStep> {
-        if !self.flow.begin_send(run) {
-            return Ok(CommitSuggestionStep::Stale);
+    pub fn allow(&mut self, run: AskRun, now: Result<CommitSuggestionBasis>) -> Result<AskStep> {
+        if !self.flow.at(run, AskPhase::Confirming) {
+            return Ok(AskStep::Stale);
         }
         self.require_unmoved(now)?;
-        Ok(CommitSuggestionStep::Send)
+        self.flow.begin_send(run);
+        Ok(AskStep::Send)
     }
 
     fn require_unmoved(&self, now: Result<CommitSuggestionBasis>) -> Result<()> {
@@ -130,13 +123,13 @@ impl CommitSuggestionModel {
         self.flow.cancel();
     }
 
-    pub fn fail(&mut self, run: CommitSuggestionRun) -> bool {
+    pub fn fail(&mut self, run: AskRun) -> bool {
         self.flow.fail(run)
     }
 
     pub fn complete(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
         (message, facts): (SuggestedCommitMessage, CommitSuggestionFacts),
@@ -169,7 +162,7 @@ impl CommitSuggestionModel {
 
     pub fn accept_offer(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
     ) -> Result<CommitSuggestionOutcome> {
@@ -188,7 +181,7 @@ impl CommitSuggestionModel {
         self.facts = CommitSuggestionFacts::default();
     }
 
-    pub fn current_run(&self) -> CommitSuggestionRun {
+    pub fn current_run(&self) -> AskRun {
         self.flow.current_run()
     }
 

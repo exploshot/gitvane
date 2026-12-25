@@ -2,12 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::explain::{
-    ExplainMaterialRequest, cached_explain_answer, gather_explain_material, prepare_explain,
-    send_explain, store_explain_answer,
+    ExplainMaterialRequest, explain_answer_view, gather_explain_material, prepare_explain,
+    send_explain,
 };
 use shared_errors::{AiHelpRefusal, Error, ExplainRefusal};
 use shared_types::ai_help::AiHelpConsentState;
-use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainSpan, StoredExplainAnswer};
+use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use workspace_runtime::reads::ReadOperation;
 
 use super::ai;
@@ -27,12 +27,7 @@ fn render_text(stored: &StoredExplainAnswer) -> String {
     format!("{body}\n\n(written by {})", views::sanitize(&stored.model))
 }
 
-pub async fn run(
-    target: &Target,
-    revision: &str,
-    path: Option<&str>,
-    again: bool,
-) -> Result<Output, Failure> {
+pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<Output, Failure> {
     let Target::Local(local) = target else {
         return Err(refused(ExplainRefusal::RemoteWorkspaceUnsupported));
     };
@@ -44,33 +39,11 @@ pub async fn run(
         include_oldest: false,
     };
     let material = gather_explain_material(local.path().to_path_buf(), request, read).await?;
-    let basis = material.basis.clone();
-    let repository_id = basis.repository_identity.clone();
-    let scope_key = basis.scope_key();
 
     let data_dir = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&data_dir)?);
-    let cache = Arc::new(store::open_in_memory_cache_engine()?);
     let prepared = prepare_explain(Arc::clone(&store), material).await?;
     let details = prepared.details();
-    let model = details.model.clone();
-    let service = details.service.address.clone();
-
-    if !again {
-        let cached = cached_explain_answer(
-            Arc::clone(&cache),
-            repository_id.clone(),
-            service.clone(),
-            scope_key.clone(),
-            model.clone(),
-            EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-        )
-        .await?;
-        if let Some(stored) = cached {
-            let text = render_text(&stored);
-            return Output::new(COMMAND, &stored, text);
-        }
-    }
 
     match details.consent {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
@@ -100,7 +73,7 @@ pub async fn run(
     if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
         eprintln!("{}", views::sanitize(paid_use_unsaved));
     }
-    let stored = store_explain_answer(cache, repository_id, service, scope_key, answer).await?;
+    let stored = explain_answer_view(answer)?;
     let text = render_text(&stored);
     Output::new(COMMAND, &stored, text)
 }

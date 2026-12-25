@@ -2188,6 +2188,7 @@ pub const PR_PREVIEW_FORM_ENVIRONMENT_ID: &str = "pr-preview-form-environment";
 pub const PR_PREVIEW_FORM_CANCEL_ID: &str = "pr-preview-form-cancel";
 pub const PR_PREVIEW_FORM_SAVE_ID: &str = "pr-preview-form-save";
 pub const PR_PREVIEW_START_ID: &str = "pr-preview-start";
+pub const PR_PREVIEW_INSTALL_ID: &str = "pr-preview-install";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";
 pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
 pub const PR_PREVIEW_CLOSE_ID: &str = "pr-preview-close";

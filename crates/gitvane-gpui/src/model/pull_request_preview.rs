@@ -152,12 +152,17 @@ pub enum PreviewAction {
     Locate(PreviewStep),
     Viewport(PreviewViewport),
     OpenRoute(String),
+    AskInstallRuntime,
+    InstallRuntime,
+    CancelInstallRuntime,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PreviewPanelView {
     pub number: u64,
     pub notice: Option<&'static str>,
+    pub blocked: Vec<&'static str>,
+    pub can_install: bool,
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
@@ -708,8 +713,10 @@ impl PreviewModel {
             return Some(view);
         };
         view.can_close = true;
-        if let PreviewBody::Open(opened) = body {
-            self.fill_open(&mut view, opened);
+        match body {
+            PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
+            PreviewBody::Unavailable(reason) => view.blocked.push(unavailable_line(*reason)),
+            PreviewBody::Opening => {}
         }
         Some(view)
     }
@@ -761,11 +768,17 @@ impl PreviewModel {
                 };
             }
         }
-        if view.notice.is_none()
-            && self.unavailable_message().is_some()
-            && (!opened.preconditions.is_empty() || opened.preflight_error.is_some())
-        {
-            view.notice = Some(copy::PREVIEW_CANNOT_START_HERE);
+        if !session_of(&opened.session).is_some_and(session_active) {
+            view.blocked = opened.preconditions.iter().copied().map(unavailable_line).collect();
+            if let PreviewSessionOutcome::Unavailable(reason) = &opened.session
+                && !view.blocked.contains(&unavailable_line(*reason))
+            {
+                view.blocked.push(unavailable_line(*reason));
+            }
+            let failed = opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED);
+            view.blocked.extend(failed);
+            view.can_install =
+                !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
         }
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = !self.busy && session_active(session);

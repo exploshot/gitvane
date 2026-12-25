@@ -19,6 +19,12 @@ pub const FORGE_BACK: &str = "Back";
 pub const FORGE_NEXT: &str = "Next";
 pub const FORGE_SKIP: &str = "Skip";
 pub const FORGE_FOLDER: &str = "Clone into";
+pub const FORGE_CHANGE_FOLDER: &str = "Change";
+
+pub fn forge_clone_target(folder: &str, name: &str) -> String {
+    format!("{FORGE_FOLDER} {}", super::home_relative(std::path::Path::new(folder).join(name)))
+}
+
 pub const FORGE_BROWSE_PROMPT: &str = "Choose clone folder";
 pub const FORGE_VISIBILITY_PUBLIC: &str = "Public";
 pub const FORGE_VISIBILITY_PRIVATE: &str = "Private";

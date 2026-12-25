@@ -166,7 +166,7 @@ fn file_row(
             &row.entry,
             model.is_selected(index) || model.is_marked(index),
             Some(reveal),
-            move |event, _, cx| match event.modifiers().secondary() {
+            move |event, _, cx| match event.modifiers().secondary(cx) {
                 true => mark(index, cx),
                 false => select(index, cx),
             },

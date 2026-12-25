@@ -38,7 +38,8 @@ pub enum ForgeCloneEvent {
     ConnectAccount,
     CloneByAddress,
     OpenFolder,
-    Clone { requests: Vec<RemoteCloneRequest>, folder: String, account: Option<String> },
+    FolderChosen(String),
+    Clone { requests: Vec<RemoteCloneRequest>, account: Option<String> },
 }
 
 pub struct ForgeCloneView {
@@ -206,11 +207,7 @@ impl ForgeCloneView {
     }
 
     fn emit_clone(&mut self, requests: Vec<RemoteCloneRequest>, cx: &mut Context<Self>) {
-        cx.emit(ForgeCloneEvent::Clone {
-            requests,
-            folder: self.folder.clone(),
-            account: self.browser.connection_id(),
-        });
+        cx.emit(ForgeCloneEvent::Clone { requests, account: self.browser.connection_id() });
     }
 
     fn browse(&mut self, cx: &mut Context<Self>) {
@@ -221,6 +218,7 @@ impl ForgeCloneView {
             if let (Some(view), Some(path)) = (this.upgrade(), paths.first()) {
                 view.update(cx, |view, cx| {
                     view.folder = path.display().to_string();
+                    cx.emit(ForgeCloneEvent::FolderChosen(view.folder.clone()));
                     cx.notify();
                 });
             }
@@ -274,7 +272,26 @@ impl ForgeCloneView {
     }
 
     fn browser_body(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
-        forge_repositories(&self.browser, ForgeRowMode::CloneEach, &self.scroll, on_action)
+        let mode = ForgeRowMode::CloneEach { folder: &self.folder };
+        forge_repositories(&self.browser, mode, &self.scroll, on_action)
+    }
+
+    fn folder_choice(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
+        let target = format!("{} {}", copy::FORGE_FOLDER, copy::home_relative(&self.folder));
+        layout::inline(layout::NORMAL)
+            .min_w_0()
+            .child(
+                layout::column(layout::COMPACT)
+                    .min_w_0()
+                    .child(muted_text(target).truncate())
+                    .child(clone_folder_note(clone_folder_is_missing(&self.folder))),
+            )
+            .child(tab_reachable(button(
+                ButtonKind::Secondary,
+                FORGE_BROWSE_ID,
+                copy::FORGE_CHANGE_FOLDER,
+                press(action_click(on_action, ForgeAction::Browse)),
+            )))
     }
 
     fn wizard_body(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {
@@ -316,29 +333,19 @@ impl ForgeCloneView {
             WizardStep::Choose => {
                 forge_repositories(&self.browser, ForgeRowMode::SelectMany, &self.scroll, on_action)
             }
-            WizardStep::Destination => layout::column(layout::NORMAL)
-                .child(muted_text(format!(
-                    "{} {}",
-                    copy::FORGE_FOLDER,
-                    copy::home_relative(&self.folder)
-                )))
-                .child(clone_folder_note(clone_folder_is_missing(&self.folder)))
-                .child(layout::inline(layout::NORMAL).child(tab_reachable(button(
-                    ButtonKind::Secondary,
-                    FORGE_BROWSE_ID,
-                    copy::CLONE_BROWSE,
-                    press(action_click(on_action, ForgeAction::Browse)),
-                )))),
+            WizardStep::Destination => self.folder_choice(on_action),
         }
     }
 
     fn browser_footer(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
-        modal_footer().justify_end().child(tab_reachable(button(
-            ButtonKind::Secondary,
-            FORGE_CLOSE_ID,
-            copy::FORGE_CLOSE,
-            press(action_click(on_action, ForgeAction::Close)),
-        )))
+        modal_footer().justify_between().child(self.folder_choice(on_action)).child(tab_reachable(
+            button(
+                ButtonKind::Secondary,
+                FORGE_CLOSE_ID,
+                copy::FORGE_CLOSE,
+                press(action_click(on_action, ForgeAction::Close)),
+            ),
+        ))
     }
 
     fn wizard_footer(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {

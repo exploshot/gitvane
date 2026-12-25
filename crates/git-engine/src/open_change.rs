@@ -62,7 +62,7 @@ impl IndexLock {
         let failed = |error| git_err(operation, error);
         let change = OpenChange::begin(operation)?;
         let mut index = repo.index().map_err(failed)?;
-        let transaction = match index.transaction() {
+        let transaction = match index.hold_lock() {
             Ok(transaction) => transaction,
             Err(error) if error.code() == ErrorCode::Locked => return Ok(None),
             Err(error) => return Err(failed(error)),

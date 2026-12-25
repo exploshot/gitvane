@@ -656,7 +656,7 @@ impl Index {
 
     /// Lock the file of this index. Read the index after this call: what was
     /// read before may be out of date.
-    pub fn transaction(&self) -> Result<IndexTransaction, Error> {
+    pub fn hold_lock(&self) -> Result<IndexTransaction, Error> {
         let mut raw = ptr::null_mut();
         unsafe {
             try_call!(raw::git_index_transaction_new(&mut raw, self.raw));

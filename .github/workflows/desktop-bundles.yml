@@ -43,14 +43,12 @@ jobs:
           - target: macos-app
           - target: macos-daemons
           - target: linux
-            platform: linux/amd64
     timeout-minutes: 30
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
       DAGGER_PLATFORM: linux/amd64
       GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
-      DAGGER_PLATFORM: ${{ matrix.platform }}
     steps:
       - &checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -136,6 +134,7 @@ jobs:
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
       GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
     steps:
       - *checkout

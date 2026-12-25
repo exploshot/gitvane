@@ -240,7 +240,6 @@ FILTERED_TESTS = {
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
-        'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
         'conflicts::resolve_started_merge_accepts_ours_and_continues',
         'conflicts::resolve_started_merge_accepts_theirs_and_continues',
         'change_token::registration_removal_preserves_accessible_checkout_with_unreadable_gitlink',

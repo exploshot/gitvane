@@ -133,7 +133,7 @@ SERIAL_BUDGET_TESTS = {
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'gitvane-terminal': ('gitvane_terminal_integration', 28),
+    'gitvane-terminal': ('gitvane_terminal_integration', 33),
     'agent-mcp': ('agent_mcp_integration', 53),
     'git-engine': ('git_engine_integration', 1217),
     'agents': ('agents_integration', 215),
@@ -190,7 +190,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_target_is_preserved',
 )
 EXPECTED_NAME_DIGESTS = {
-    'gitvane-terminal': 'bec64e6b47d5fd076e21d241b5ad394d93d7bcd1b4e8da2b88881e1231f470cd',
+    'gitvane-terminal': 'aa89997009ca9ae756b3ec2889ed152cc1993e149a0b712dcce23d7e2c338c72',
     'gitvane-core/team_document_replica_iroh': '3a7353ee80fac428ff30f96fda7ca22eacaad5e0fbcd249e444bffd873e163b0',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',

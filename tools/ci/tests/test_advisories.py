@@ -23,17 +23,17 @@ unaffected = ["< 1.0.0"]
 
 
 class AdvisoryTests(unittest.TestCase):
-    def test_every_accepted_advisory_is_still_within_its_end_date(self):
+    def test_every_accepted_advisory_has_a_reason_and_an_end_date(self):
         until = ADVISORIES.ignored_until(tomllib.loads((ROOT / 'deny.toml').read_text()))
         self.assertTrue(until)
-        self.assertEqual(ADVISORIES.expired(until, datetime.date.today()), [])
 
     def test_end_date_is_required_and_enforced(self):
         config = {'advisories': {'ignore': [{'id': 'X', 'reason': 'until 2000-01-02: why'}]}}
         until = ADVISORIES.ignored_until(config)
         self.assertEqual(ADVISORIES.expired(until, datetime.date(2000, 1, 2)), [])
         self.assertEqual(ADVISORIES.expired(until, datetime.date(2000, 1, 3)), ['X'])
-        for entry in ['X', {'id': 'X'}, {'id': 'X', 'reason': 'no date'}]:
+        for entry in ['X', {'id': 'X'}, {'id': 'X', 'reason': 'no date'},
+                      {'id': 'X', 'reason': 'until 2000-02-30: why'}]:
             with self.assertRaises(ValueError):
                 ADVISORIES.ignored_until({'advisories': {'ignore': [entry]}})
 

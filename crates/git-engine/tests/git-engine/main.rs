@@ -180,6 +180,9 @@ mod rebase_ignored;
 mod rebase_recovery;
 #[path = "../rebase_sequencer.rs"]
 mod rebase_sequencer;
+#[cfg(unix)]
+#[path = "../rebase_twin.rs"]
+mod rebase_twin;
 #[path = "../../src/ref_prefixes.rs"]
 mod ref_prefixes;
 #[path = "../ref_snapshot.rs"]
@@ -200,6 +203,9 @@ mod repository_binding;
 mod repository_discovery;
 #[path = "../reset.rs"]
 mod reset;
+#[cfg(unix)]
+#[path = "../reset_twin.rs"]
+mod reset_twin;
 #[path = "../revert.rs"]
 mod revert;
 #[path = "../review_anchor.rs"]

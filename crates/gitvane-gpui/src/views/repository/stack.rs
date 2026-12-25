@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
+use gitvane_core::stack_land::StackLandRun;
 use shared_errors::{Error, StackRejection};
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -94,6 +95,10 @@ impl RepositoryView {
             }
             StackAction::PreviewLand => self.run_stack(self.stack.land_plan(), cx),
             StackAction::ContinueLand => self.run_stack(self.stack.land_plan(), cx),
+            StackAction::StopLanding => {
+                self.stack.stop_landing();
+                self.announce(copy::STACK_LANDING_STOPPED_HERE, cx);
+            }
             StackAction::ConfirmLand => {
                 if let Some(plan) = self.stack.confirm_land() {
                     self.spawn_stack_plan(plan, cx);
@@ -440,6 +445,37 @@ impl RepositoryView {
         );
     }
 
+    pub(super) fn advance_landing(&mut self, cx: &mut Context<Self>) {
+        let pull_requests = &self.repository_pull_requests;
+        let step = self.stack.landing_step(|number| pull_requests.open_pull_request(number));
+        if let Some(plan) = step {
+            self.spawn_stack_plan(plan, cx);
+        }
+    }
+
+    fn report_landing(&mut self, run: &StackLandRun, cx: &mut Context<Self>) {
+        let Some(detail) = run.receipt.failure.clone() else {
+            self.announce(copy::STACK_DONE, cx);
+            return;
+        };
+        if !run.receipt.restack_needed {
+            self.warn(copy::STACK_LAND_STOPPED, Some(detail), cx);
+            return;
+        }
+        let action = self.retry_action(copy::STACK_ACTION_PREVIEW, cx, |view, cx| {
+            view.run_stack(view.stack.preview_plan(), cx);
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::STACK_LAND_STOPPED,
+                Some(detail),
+                Some(action),
+                cx,
+            )
+        });
+    }
+
     fn spawn_stack_plan(&mut self, plan: StackPlan, cx: &mut Context<Self>) {
         let job = plan.job();
         let failure = plan.failure();
@@ -452,7 +488,9 @@ impl RepositoryView {
                 | StackPlan::RecoverSubmission(_)
                 | StackPlan::PreviewLand(_)
                 | StackPlan::Land(_)
+                | StackPlan::ContinueLanding(_)
         );
+        let continues_landing = matches!(plan, StackPlan::ContinueLanding(_));
         let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
             copy::STACK_ADOPT_BIND_WARNING
         } else {
@@ -498,14 +536,14 @@ impl RepositoryView {
                         view.stack.set_land_offer(*offer, repository);
                     }
                 }
-                Ok(StackOutcome::Landed(receipt)) => {
-                    match &receipt.failure {
-                        Some(detail) => {
-                            view.warn(copy::STACK_LAND_STOPPED, Some(detail.clone()), cx)
-                        }
-                        None => view.announce(copy::STACK_DONE, cx),
-                    }
-                    view.stack.set_landed(*receipt);
+                Ok(StackOutcome::Landed(run)) => {
+                    view.report_landing(&run, cx);
+                    view.stack.set_landed(*run);
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::Continued(run)) => {
+                    view.report_landing(&run, cx);
+                    view.stack.set_continued(*run);
                     view.reload(cx);
                 }
                 Ok(StackOutcome::Recovered) => {
@@ -552,6 +590,9 @@ impl RepositoryView {
                     view.reload(cx);
                 }
                 Err(error) => {
+                    if continues_landing {
+                        view.stack.stop_landing();
+                    }
                     let title = copy::stack_failure(failure, &error);
                     match merged_layer_behind(&error) {
                         Some(branch_name) => {

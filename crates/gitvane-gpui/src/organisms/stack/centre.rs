@@ -20,7 +20,7 @@ use crate::element_ids::{
     STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
-    STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_STOP_LANDING_ID, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
     STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_attention_action_id, stack_attention_id,
     stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
@@ -157,8 +157,10 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
-    let continues_landing =
-        !sections.can_apply && !sections.can_submit && !restack && sections.can_continue_land;
+    let continues_landing = !sections.can_apply
+        && !sections.can_submit
+        && !restack
+        && (sections.can_continue_land || sections.can_stop_landing);
     let primary: Option<(&'static str, SharedString, StackAction)> = if sections.can_apply {
         Some((STACK_APPLY_ID, copy::STACK_ACTION_APPLY.into(), StackAction::Apply))
     } else if sections.can_submit {
@@ -168,6 +170,12 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             STACK_RESTACK_ID,
             copy::stack_restack_layers(sections.out_of_sync).into(),
             StackAction::Preview,
+        ))
+    } else if sections.can_stop_landing {
+        Some((
+            STACK_STOP_LANDING_ID,
+            copy::STACK_ACTION_STOP_LANDING.into(),
+            StackAction::StopLanding,
         ))
     } else if sections.can_continue_land {
         Some((

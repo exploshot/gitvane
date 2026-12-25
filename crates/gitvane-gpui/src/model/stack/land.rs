@@ -1,4 +1,7 @@
+use shared_types::provider::ProviderRequestState;
+
 use super::*;
+use crate::model::OpenPullRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackLandLine {
@@ -14,6 +17,35 @@ pub struct StackLandDialog {
     pub note: &'static str,
     pub writes: Vec<StackLandLine>,
     pub stop: Option<String>,
+}
+
+pub(super) struct Landing {
+    approval: StackLandApproval,
+    waiting_for: u64,
+    head: String,
+    running: bool,
+}
+
+fn landing_after(run: StackLandRun) -> Option<Landing> {
+    if run.receipt.failure.is_some() {
+        return None;
+    }
+    let number = run
+        .receipt
+        .results_bottom_to_top
+        .iter()
+        .find(|result| result.state == StackLandState::Queued)?
+        .change_request_number;
+    let head = run
+        .approval
+        .preview
+        .requests_bottom_to_top
+        .iter()
+        .find(|request| request.binding.change_request_number == number)?
+        .binding
+        .last_seen_head_oid
+        .clone();
+    Some(Landing { approval: run.approval, waiting_for: number, head, running: false })
 }
 
 fn state_chip(state: StackLandState, position: Option<i64>) -> StackChip {
@@ -55,8 +87,41 @@ impl StackModel {
         self.land_offer.take().map(|(offer, _)| StackPlan::Land(Box::new(offer)))
     }
 
-    pub fn set_landed(&mut self, receipt: StackLandReceipt) {
-        self.landed = Some(receipt);
+    pub fn set_landed(&mut self, run: StackLandRun) {
+        self.landed = Some(run.receipt.clone());
+        self.landing = landing_after(run);
+    }
+
+    pub fn set_continued(&mut self, run: StackLandRun) {
+        self.landed = Some(run.receipt.clone());
+        if self.landing.is_some() {
+            self.landing = landing_after(run);
+        }
+    }
+
+    pub fn awaits_landing(&self) -> bool {
+        self.landing.is_some()
+    }
+
+    pub fn stop_landing(&mut self) {
+        self.landing = None;
+    }
+
+    pub fn landing_step(
+        &mut self,
+        observe: impl FnOnce(u64) -> OpenPullRequest,
+    ) -> Option<StackPlan> {
+        let landing = self.landing.as_mut().filter(|landing| !landing.running)?;
+        let moved = match observe(landing.waiting_for) {
+            OpenPullRequest::Unknown => false,
+            OpenPullRequest::Gone => true,
+            OpenPullRequest::Open(head) => head != landing.head,
+        };
+        if !moved {
+            return None;
+        }
+        landing.running = true;
+        Some(StackPlan::ContinueLanding(Box::new(landing.approval.clone())))
     }
 
     pub fn request_mark_merged(&mut self, branch_name: &str) -> Result<(), StackRefusal> {
@@ -79,13 +144,26 @@ impl StackModel {
         Ok(())
     }
 
-    pub(super) fn can_continue_land(&self, stack_id: &StackId) -> bool {
-        self.landed.as_ref().is_some_and(|receipt| {
-            receipt.stack_id == *stack_id
+    pub(super) fn can_stop_landing(&self, stack_id: &StackId) -> bool {
+        self.landing.as_ref().is_some_and(|landing| landing.approval.preview.stack_id == *stack_id)
+    }
+
+    pub(super) fn can_continue_land(&self, stack: &Stack) -> bool {
+        if self.can_stop_landing(&stack.id) {
+            return false;
+        }
+        let unfinished = self.landed.as_ref().is_some_and(|receipt| {
+            receipt.stack_id == stack.id
                 && receipt.results_bottom_to_top.iter().any(|result| {
                     !matches!(result.state, StackLandState::Merged | StackLandState::Closed)
                 })
-        })
+        });
+        let merged = |node: &StackNode| {
+            node.provider_binding
+                .as_ref()
+                .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
+        };
+        unfinished || stack.nodes.iter().any(merged) && !stack.nodes.iter().all(merged)
     }
 
     pub(super) fn land_state_chip(&self, stack_id: &StackId, branch: &str) -> Option<StackChip> {
@@ -116,7 +194,13 @@ impl StackModel {
                 .map(|write| StackLandLine {
                     branch: write.branch_name.clone(),
                     pull_request: copy::stack_land_number(write.change_request_number),
-                    detail: action_line(write.action, &preview.trunk_branch),
+                    detail: match write.later {
+                        true => copy::stack_land_later(&action_line(
+                            write.action,
+                            &preview.trunk_branch,
+                        )),
+                        false => action_line(write.action, &preview.trunk_branch),
+                    },
                 })
                 .collect(),
             stop: offer.rehearsal.stop.clone(),

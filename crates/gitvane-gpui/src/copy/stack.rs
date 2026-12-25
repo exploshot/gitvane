@@ -788,6 +788,9 @@ pub fn stack_preview_leaving(branch: &str) -> String {
 }
 
 pub const STACK_ACTION_LAND: &str = "Land stack";
+pub const STACK_ACTION_STOP_LANDING: &str = "Stop landing";
+pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request already in the merge \
+    queue stays there";
 pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
 pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
 pub const STACK_LAND_TITLE: &str = "Land this stack?";
@@ -835,6 +838,10 @@ pub fn stack_land_retarget(trunk: &str) -> String {
 
 pub fn stack_land_subject(repository: &str, stack: &str) -> String {
     format!("{repository}: {stack}")
+}
+
+pub fn stack_land_later(action: &str) -> String {
+    format!("{action}, after the layer below")
 }
 
 pub fn stack_land_stop(reason: &str) -> String {

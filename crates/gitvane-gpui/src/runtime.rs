@@ -790,6 +790,26 @@ async fn diff_of_file(
     git_engine::select_diff_file(files, &file)
 }
 
+pub(crate) async fn transport_on(
+    session: &DashboardSession,
+    path: PathBuf,
+    operation: TransportOperation,
+    unattended: bool,
+    job: Option<JobId>,
+) -> Result<CredentialSettlement<TransportResult>> {
+    let credentials = session_credentials(session, &path, unattended)?;
+    let operation = with_configured_refspecs(session, &path, operation).await?;
+    Ok(session
+        .transport(
+            path,
+            operation,
+            credentials,
+            Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
+            job,
+        )
+        .await)
+}
+
 async fn with_configured_refspecs(
     session: &DashboardSession,
     path: &Path,
@@ -1969,17 +1989,7 @@ impl RepositoryRuntime {
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
-            let credentials = session_credentials(&session, &path, unattended)?;
-            let operation = with_configured_refspecs(&session, &path, operation).await?;
-            Ok(session
-                .transport(
-                    path,
-                    operation,
-                    credentials,
-                    Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
-                    job,
-                )
-                .await)
+            transport_on(&session, path, operation, unattended, job).await
         })
     }
 

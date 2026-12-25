@@ -714,7 +714,8 @@ impl StackModel {
             sections.can_submit = self.submission.is_some();
             sections.can_land = pull_requests_linked
                 && selected.nodes.iter().any(|node| node.provider_binding.is_some());
-            sections.can_continue_land = self.can_continue_land(&selected.id);
+            sections.can_continue_land = self.can_continue_land(selected);
+            sections.can_stop_landing = self.can_stop_landing(&selected.id);
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }

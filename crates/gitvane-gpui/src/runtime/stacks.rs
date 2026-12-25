@@ -150,8 +150,23 @@ impl RepositoryRuntime {
                     return Ok(StackOutcome::LandPreviewed(Box::new(preview)));
                 }
                 StackPlan::Land(offer) => {
-                    let receipt = stack_panel::land_stack(&session, path, *offer, sink).await?;
-                    return Ok(StackOutcome::Landed(Box::new(receipt)));
+                    let run = stack_panel::land_stack(&session, path, *offer, sink).await?;
+                    return Ok(StackOutcome::Landed(Box::new(run)));
+                }
+                StackPlan::ContinueLanding(approval) => {
+                    let request = shared_types::FetchRequest {
+                        remote_name: approval.preview.remote_name.clone(),
+                        refspecs: Vec::new(),
+                        prune: false,
+                        download_tags: false,
+                    };
+                    let operation = TransportOperation::Fetch { request };
+                    transport_on(&session, path.clone(), operation, true, None)
+                        .await?
+                        .result
+                        .and_then(TransportResult::into_fetch_remote)?;
+                    let run = stack_panel::continue_land(&session, path, *approval, sink).await?;
+                    return Ok(StackOutcome::Continued(Box::new(run)));
                 }
                 StackPlan::MarkMerged { stack_id, branch_name } => {
                     stack_panel::mark_layer_merged(&session, path, stack_id, branch_name, sink)

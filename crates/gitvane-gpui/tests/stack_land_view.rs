@@ -1,10 +1,11 @@
 use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandOffer, StackLandPreview, StackLandReceipt, StackLandRehearsal,
-    StackLandRequest, StackLandResult, StackLandState, StackLandWrite,
+    StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview, StackLandReceipt,
+    StackLandRehearsal, StackLandRequest, StackLandResult, StackLandRun, StackLandState,
+    StackLandWrite,
 };
 use gitvane_core::stack_panel::StackPanelData;
-use gitvane_gpui::model::{StackBody, StackModel, StackPlan, StackSections};
+use gitvane_gpui::model::{OpenPullRequest, StackBody, StackModel, StackPlan, StackSections};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{Stack, StackDiscoveryState, StackListing, StackProviderBinding};
 
@@ -108,6 +109,15 @@ fn receipt(bottom: StackLandState, top: StackLandState) -> StackLandReceipt {
         results_bottom_to_top: vec![result(BOTTOM, 11, bottom), result(TOP, 12, top)],
         recoverable: true,
         failure: None,
+        restack_needed: false,
+    }
+}
+
+fn run(bottom: StackLandState, top: StackLandState) -> StackLandRun {
+    let offer = offer();
+    StackLandRun {
+        receipt: receipt(bottom, top),
+        approval: StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes },
     }
 }
 
@@ -119,6 +129,7 @@ fn offer() -> StackLandOffer {
                 branch_name: BOTTOM.to_owned(),
                 change_request_number: 11,
                 action: StackLandAction::Enqueue,
+                later: false,
             }],
             stop: None,
         },
@@ -137,9 +148,10 @@ fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
     assert!(matches!(model.confirm_land(), Some(StackPlan::Land(_))));
     assert!(sections(&model).land_dialog.is_none());
 
-    model.set_landed(receipt(StackLandState::Queued, StackLandState::Pending));
+    model.set_landed(run(StackLandState::Queued, StackLandState::Pending));
     let shown = sections(&model);
-    assert!(shown.can_continue_land);
+    assert!(shown.can_stop_landing);
+    assert!(!shown.can_continue_land);
     let states: Vec<&str> = shown.table.iter().map(|row| row.sync.label.as_str()).collect();
     assert!(states.contains(&"Queued, place 2"));
     assert!(states.contains(&"Waiting"));
@@ -147,11 +159,28 @@ fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
 }
 
 #[test]
+fn a_landing_goes_on_only_when_the_queued_pull_request_left_the_open_listing() {
+    let mut model = model();
+    model.set_landed(run(StackLandState::Queued, StackLandState::Pending));
+    let unchanged = |_| OpenPullRequest::Open("head-11".to_owned());
+    assert!(model.landing_step(unchanged).is_none());
+    assert!(model.landing_step(|_| OpenPullRequest::Unknown).is_none());
+    let step = model.landing_step(|_| OpenPullRequest::Gone);
+    assert!(matches!(step, Some(StackPlan::ContinueLanding(_))));
+    assert!(model.landing_step(|_| OpenPullRequest::Gone).is_none());
+
+    model.stop_landing();
+    model.set_continued(run(StackLandState::Merged, StackLandState::Queued));
+    assert!(!model.awaits_landing());
+    assert!(sections(&model).can_continue_land);
+}
+
+#[test]
 fn discarding_previews_and_a_landed_stack_offer_no_continue() {
     let mut model = model();
-    model.set_landed(receipt(StackLandState::Uncertain, StackLandState::Pending));
+    model.set_landed(run(StackLandState::Uncertain, StackLandState::Pending));
     model.clear_preview();
     assert!(!sections(&model).can_continue_land);
-    model.set_landed(receipt(StackLandState::Merged, StackLandState::Merged));
+    model.set_landed(run(StackLandState::Merged, StackLandState::Merged));
     assert!(!sections(&model).can_continue_land);
 }

@@ -510,6 +510,7 @@ impl RepositoryView {
                         );
                     }
                     view.walk_repository_pull_request_search(cx);
+                    view.advance_landing(cx);
                 }
             }
         });
@@ -831,10 +832,8 @@ impl RepositoryView {
                             messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
                         });
                     }
-                    if job.is_some()
-                        && outcome.reload
-                        && view.subview == RepositorySubview::PullRequests
-                    {
+                    let shown = job.is_some() && view.subview == RepositorySubview::PullRequests;
+                    if outcome.reload && (shown || view.stack.awaits_landing()) {
                         view.load_repository_pull_requests(false, cx);
                     }
                 }

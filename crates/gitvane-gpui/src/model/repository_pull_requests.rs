@@ -515,6 +515,13 @@ pub enum OpenCount {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenPullRequest {
+    Unknown,
+    Gone,
+    Open(String),
+}
+
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     offline: OfflineMarks,
@@ -557,6 +564,7 @@ pub struct RepositoryPullRequestsModel {
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
     complete_open_numbers: Vec<u64>,
+    open_listing_complete: bool,
     views: PrSavedViews,
     accounts: AccountMaps,
     viewer_teams_loaded: bool,
@@ -1196,6 +1204,18 @@ impl RepositoryPullRequestsModel {
         admitted
     }
 
+    pub fn open_pull_request(&self, number: u64) -> OpenPullRequest {
+        if !self.open_listing_complete {
+            return OpenPullRequest::Unknown;
+        }
+        self.open_pull_requests
+            .iter()
+            .find(|pull_request| u64::try_from(pull_request.number) == Ok(number))
+            .map_or(OpenPullRequest::Gone, |pull_request| {
+                OpenPullRequest::Open(pull_request.head_oid.clone())
+            })
+    }
+
     pub fn apply_loaded(
         &mut self,
         generation: u64,
@@ -1213,6 +1233,7 @@ impl RepositoryPullRequestsModel {
             self.repository = None;
             self.open_pull_requests.clear();
             self.complete_open_numbers.clear();
+            self.open_listing_complete = false;
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1314,6 +1335,7 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
+        self.open_listing_complete = !linked.page.truncated;
         self.complete_open_numbers = if linked.page.truncated {
             Vec::new()
         } else {

@@ -1135,8 +1135,7 @@ impl LiveFlowRunner {
             RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
         };
         if let Some(delivery) = delivery {
-            record_delivery(self.store.as_ref(), record.run.worktree_path.as_deref(), delivery)
-                .await;
+            record_delivery(self.store.as_ref(), &record.run, delivery).await;
         }
         if settlement == AuthorSettlement::Idle {
             self.cancel_author(run_id).await?;

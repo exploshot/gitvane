@@ -83,9 +83,14 @@ async fn marks_only_commits_the_run_created_and_their_amendments() {
     log.append(created, &author, Some("commit: by the run")).expect("created");
     log.write().expect("write");
     let checkout = std::fs::canonicalize(checkout).expect("checkout");
-    let captured =
-        git_engine::worktree_created_commits(&checkout, &base.to_string(), &created.to_string())
-            .expect("captured");
+    let captured = git_engine::worktree_created_commits(
+        &checkout,
+        &base.to_string(),
+        &created.to_string(),
+        0,
+        false,
+    )
+    .expect("captured");
     assert_eq!(captured, [created.to_string()]);
 
     let kept = AgentRunId::from_bytes([1; 16]);

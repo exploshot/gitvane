@@ -7,6 +7,7 @@ use git_engine::{
     RangeCommit, RevisionBlobSource,
 };
 use shared_errors::{Error, Result};
+use shared_types::agent_runtime::{AgentRun, IsolationClass};
 use store::{
     ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
     SqlStore, StoredAgentRunCommits, StoredAgentRunDelivery, StoredDeliveredPullRequest,
@@ -27,11 +28,11 @@ const LINK_WINDOW_SECONDS: i64 = 14 * 24 * 60 * 60;
 
 pub(crate) async fn record_delivery(
     store: &SqlStore,
-    worktree_path: Option<&str>,
+    run: &AgentRun,
     delivery: StoredAgentRunDelivery,
 ) {
-    if let Some(path) = worktree_path
-        && let Err(error) = record_written_commits(store, path.into(), &delivery).await
+    if let Some(path) = &run.worktree_path
+        && let Err(error) = record_written_commits(store, path.into(), run, &delivery).await
     {
         tracing::warn!(%error, "{UNRECORDED_COMMITS}");
     }
@@ -43,13 +44,17 @@ pub(crate) async fn record_delivery(
 async fn record_written_commits(
     store: &SqlStore,
     worktree: PathBuf,
+    run: &AgentRun,
     delivery: &StoredAgentRunDelivery,
 ) -> Result<()> {
     let Some(range) = delivery.commits.clone() else {
         return Ok(());
     };
+    let started = run.created_at_ms / MILLIS_PER_SECOND;
+    let sandboxed = run.required_isolation == IsolationClass::MicroVm;
     let commits = run_blocking(OPERATION, move || {
-        git_engine::worktree_created_commits(&worktree, &range.base_oid, &range.head_oid)
+        let (base, head) = (&range.base_oid, &range.head_oid);
+        git_engine::worktree_created_commits(&worktree, base, head, started, sandboxed)
     })
     .await?;
     store

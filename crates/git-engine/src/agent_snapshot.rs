@@ -40,6 +40,8 @@ const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+pub(crate) const GUEST_AGENT_EMAIL: &str = "gitvane-agent@localhost";
+const UNCARRIED_COMMITS: &str = "the commits of a sandboxed run could not be noted";
 const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
 const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
 const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
@@ -365,8 +367,9 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
         let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-        carry_created_commits(&guest, &host)
-            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        if let Err(error) = carry_created_commits(&guest, &host, guest_head.id()) {
+            tracing::warn!(%error, "{UNCARRIED_COMMITS}");
+        }
         imported_index
             .write()
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;

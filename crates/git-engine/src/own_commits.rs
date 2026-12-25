@@ -5,6 +5,7 @@ use std::path::Path;
 use git2::{BranchType, Direction, Oid, ReferenceType, Remote, Repository};
 use shared_errors::Error;
 
+use crate::agent_snapshot::GUEST_AGENT_EMAIL;
 use crate::push_target::DEFAULT_REMOTE;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{
@@ -19,7 +20,9 @@ const MADE_HERE_MESSAGES: [&[u8]; 4] =
     [b"commit:", AMEND_MESSAGE, b"commit (initial):", b"commit (merge):"];
 
 const SANDBOX_MESSAGE: &str = "sandbox commit: carried";
-const CREATING_MESSAGES: [&[u8]; 14] = [
+const CREATING_MESSAGES: [&[u8]; 16] = [
+    b"am:",
+    b"pull --rebase (pick):",
     b"commit:",
     AMEND_MESSAGE,
     b"commit (initial):",
@@ -36,7 +39,10 @@ const CREATING_MESSAGES: [&[u8]; 14] = [
     SANDBOX_MESSAGE.as_bytes(),
 ];
 const FAST_FORWARD_SUFFIX: &[u8] = b": fast-forward";
-const MERGE_PREFIX: &[u8] = b"merge ";
+const MERGE_PREFIXES: [&[u8]; 2] = [b"merge ", b"pull"];
+const CARRIED_HEAD_MESSAGE: &str = "sandbox: head";
+const MAX_GUEST_REFLOG_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_GUEST_REFLOG_ENTRIES: usize = 10_000;
 const MERGE_COMMIT_MARK: &[u8] = b": Merge made by ";
 
 type MadeHere = HashMap<Oid, HashSet<Oid>>;
@@ -53,7 +59,7 @@ pub fn amended_commits(repo_path: &str) -> Result<Vec<(String, String)>, Error> 
 
 fn creates_commit(message: &[u8]) -> bool {
     let message = message.trim_ascii_end();
-    let merged = message.starts_with(MERGE_PREFIX)
+    let merged = MERGE_PREFIXES.iter().any(|prefix| message.starts_with(prefix))
         && message.windows(MERGE_COMMIT_MARK.len()).any(|part| part == MERGE_COMMIT_MARK);
     !message.ends_with(FAST_FORWARD_SUFFIX)
         && (merged || CREATING_MESSAGES.iter().any(|created| message.starts_with(created)))
@@ -63,34 +69,77 @@ pub fn worktree_created_commits(
     worktree: &Path,
     base_oid: &str,
     head_oid: &str,
+    since_seconds: i64,
+    sandboxed: bool,
 ) -> Result<Vec<String>, Error> {
     let repo = open_admitted_linked_worktree(worktree, OPERATION)?;
     let base = Oid::from_str(base_oid).map_err(failed)?;
     let head = Oid::from_str(head_oid).map_err(failed)?;
     let range: HashSet<Oid> = commits_beyond(&repo, &[head], &[base])?.into_iter().collect();
     let log = repo.reflog(HEAD_REF).map_err(failed)?;
-    let created: BTreeSet<String> = log
-        .iter()
-        .filter(|entry| entry.message_bytes().is_some_and(creates_commit))
-        .filter(|entry| range.contains(&entry.id_new()))
-        .map(|entry| entry.id_new().to_string())
-        .collect();
+    let mut created = BTreeSet::new();
+    for entry in log.iter().filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
+        if !range.contains(&entry.id_new()) {
+            continue;
+        }
+        let commit = repo.find_commit(entry.id_new()).map_err(failed)?;
+        let (author, committer) = (commit.author(), commit.committer());
+        let identity = committer.email_bytes();
+        if commit.time().seconds() >= since_seconds
+            && author.email_bytes() == identity
+            && (!sandboxed || identity == GUEST_AGENT_EMAIL.as_bytes())
+        {
+            created.insert(commit.id().to_string());
+        }
+    }
     Ok(created.into_iter().collect())
+}
+
+fn refuse_oversized_log(repo: &Repository) -> Result<(), Error> {
+    let path = repo.path().join("logs").join(HEAD_REF);
+    let refused =
+        |detail: String| Error::Repo { operation: OPERATION, path: Some(path.clone()), detail };
+    let size = match path.symlink_metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    if size > MAX_GUEST_REFLOG_BYTES {
+        return Err(refused(format!("reflog has {size} bytes")));
+    }
+    let log = std::fs::read(&path).map_err(|error| refused(error.to_string()))?;
+    let entries = log.iter().filter(|byte| **byte == b'\n').count();
+    if entries > MAX_GUEST_REFLOG_ENTRIES {
+        return Err(refused(format!("reflog has {entries} entries")));
+    }
+    Ok(())
 }
 
 pub(crate) fn carry_created_commits(
     guest: &Repository,
     host: &Repository,
-) -> Result<(), git2::Error> {
-    let source = guest.reflog(HEAD_REF)?;
-    let mut target = host.reflog(HEAD_REF)?;
-    let objects = host.odb()?;
-    for entry in source.iter().filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
+    head: Oid,
+) -> Result<(), Error> {
+    refuse_oversized_log(guest)?;
+    let source = guest.reflog(HEAD_REF).map_err(failed)?;
+    let mut target = host.reflog(HEAD_REF).map_err(failed)?;
+    let objects = host.odb().map_err(failed)?;
+    let mut last = None;
+    let created = source.iter().rev();
+    for entry in created.filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
         if objects.exists(entry.id_new()) {
-            target.append(entry.id_new(), &entry.committer(), Some(SANDBOX_MESSAGE))?;
+            target
+                .append(entry.id_new(), &entry.committer(), Some(SANDBOX_MESSAGE))
+                .map_err(failed)?;
+            last = Some((entry.id_new(), entry.committer().to_owned()));
         }
     }
-    target.write()
+    if let Some((carried, committer)) = last
+        && carried != head
+    {
+        target.append(head, &committer, Some(CARRIED_HEAD_MESSAGE)).map_err(failed)?;
+    }
+    target.write().map_err(failed)
 }
 
 pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {

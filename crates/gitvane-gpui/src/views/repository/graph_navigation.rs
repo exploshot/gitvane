@@ -308,6 +308,12 @@ impl RepositoryView {
         })
     }
 
+    pub fn agent_runs_changed(&mut self, cx: &mut Context<Self>) {
+        if self.agent_marks.recheck() {
+            cx.notify();
+        }
+    }
+
     pub(super) fn sync_agent_marks(&mut self, cx: &mut Context<Self>) {
         let enabled = theme::palette().mark_agent_commits && self.remote_host.is_none();
         let load = match self.agent_marks.plan(enabled, self.graph.snapshot()) {

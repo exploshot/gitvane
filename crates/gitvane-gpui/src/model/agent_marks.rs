@@ -61,8 +61,9 @@ impl AgentMarks {
         MarkPlan::Load(MarkLoad { snapshot: snapshot.to_owned(), known_clock: self.clock })
     }
 
-    pub fn recheck(&mut self) {
+    pub fn recheck(&mut self) -> bool {
         self.stale = true;
+        self.enabled
     }
 
     pub fn apply(&mut self, snapshot: &str, loaded: Option<LoadedCommitMarks>) {

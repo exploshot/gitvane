@@ -20,6 +20,7 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const TRANSPORT_OPERATION: &str = "transport";
+const REFUSED_MARKER: &str = "connection refused";
 const REQUEST_TOO_LARGE: &str = "provider request exceeds its size limit";
 
 impl ApiClient {
@@ -552,7 +553,32 @@ fn json_error_category(error: &serde_json::Error) -> &'static str {
 pub(super) fn transport_fault(error: &reqwest::Error, response_received: bool) -> TransportFault {
     let signature = ErrorSignature::from_transport_error(error);
     let failure = classify_transport(&signature);
-    TransportFault::with_delivery(failure, signature.delivery(response_received))
+    let delivery = signature.delivery(response_received);
+    match blocked_local_host(error, failure, &signature) {
+        Some((host, cause)) => {
+            let error = Error::Transport { host, username: None, cause };
+            TransportFault { failure, error, delivery }
+        }
+        None => TransportFault::with_delivery(failure, delivery),
+    }
+}
+
+fn blocked_local_host(
+    error: &reqwest::Error,
+    failure: ConnectionFailure,
+    signature: &ErrorSignature,
+) -> Option<(String, shared_errors::TransportCause)> {
+    use shared_errors::TransportCause;
+    let cause = match failure {
+        ConnectionFailure::Routing if !signature.chain.contains(REFUSED_MARKER) => {
+            TransportCause::Unreachable
+        }
+        ConnectionFailure::Timeout => TransportCause::TimedOut,
+        ConnectionFailure::Dns => TransportCause::Dns,
+        _ => return None,
+    };
+    let host = error.url()?.host_str()?;
+    shared_errors::local_network_may_block(host, cause).then(|| (host.to_owned(), cause))
 }
 
 pub(super) fn transport_error(error: &reqwest::Error) -> Error {

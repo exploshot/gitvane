@@ -4,8 +4,8 @@ pub enum SshDirectoryError {
     InvalidRequest { field: &'static str },
     #[error("remote directory listing operation {operation} failed: {source}")]
     Io { operation: &'static str, source: std::io::Error },
-    #[error("the remote host could not be reached")]
-    HostUnreachable,
+    #[error("the remote host could not be reached{hint}")]
+    HostUnreachable { hint: &'static str },
     #[error("authentication with the remote host failed")]
     AuthenticationFailed,
     #[error("the remote host key is not present in the known-hosts file")]

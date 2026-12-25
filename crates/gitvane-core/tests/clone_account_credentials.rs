@@ -54,7 +54,7 @@ struct TokenKeychain;
 
 impl CredentialBuilderApi for TokenKeychain {
     fn build(&self, _: Option<&str>, _: &str, _: &str) -> keyring::Result<Box<Credential>> {
-        let credential: Box<Credential> = Box::new(MockCredential::default());
+        let credential: Box<Credential> = Box::<MockCredential>::default();
         credential.set_secret(TOKEN.as_bytes())?;
         Ok(credential)
     }

@@ -69,9 +69,12 @@ const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
-const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope, agents.runs or \
+const SETTINGS_KEY_HELP: &str = concat!(
+    "Typed setting key with app. or repository. scope, agents.runs or \
     agents.tools.<read|worktree|reviews|tickets|delivery>, which counts only once agents are \
-    allowed in the repository";
+    allowed in the repository. The choices of agents.runs: ",
+    gitvane_core::docs_page!("agents.md")
+);
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
 const SETTINGS_APP_LABEL: &str = "application";
 const SETTINGS_REPOSITORY_LABEL: &str = "repository";

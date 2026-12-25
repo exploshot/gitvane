@@ -26,6 +26,8 @@ use crate::organisms::{
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::{RuntimeFuture, is_remote_path};
+use crate::views::open_external;
+use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
 
 pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
@@ -91,6 +93,13 @@ impl RepositoryView {
                 self.settings.request_tracker_removal(&id)
             }
             RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
+            RepositorySettingsAction::OpenAgentsDocs => open_external(
+                Ok(Some(AGENTS_DOCS_URL.to_owned())),
+                copy::AGENT_ACCESS_DOCS_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
             RepositorySettingsAction::Reviews(action) => self.review_settings_action(action, cx),
             RepositorySettingsAction::SetToolPermission(group, permission) => {
                 self.set_tool_permission(group, permission, cx);

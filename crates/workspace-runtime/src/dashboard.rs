@@ -492,6 +492,10 @@ impl DashboardSnapshot {
         !self.rows.is_empty() && self.rows.iter().all(|row| matches!(row.state, RowState::Ready(_)))
     }
 
+    pub fn unrecorded(&self, path: &str) -> Option<&DashboardRow> {
+        self.row(path).filter(|row| row.entry.opened_at == UNRECORDED_OPENED_AT)
+    }
+
     pub fn checking(&self) -> bool {
         self.refreshing || self.rows.iter().any(|row| matches!(row.state, RowState::Loading { .. }))
     }

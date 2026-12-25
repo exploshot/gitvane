@@ -233,13 +233,15 @@ pub fn repository_row(
                         focus,
                     )
                 }))
-                .child(row_action(
-                    &row.path,
-                    RecentAction::Remove,
-                    copy::REMOVE_FROM_RECENTS,
-                    remove,
-                    missing,
-                    focus,
-                )),
+                .children(row.recorded.then(|| {
+                    row_action(
+                        &row.path,
+                        RecentAction::Remove,
+                        copy::REMOVE_FROM_RECENTS,
+                        remove,
+                        missing,
+                        focus,
+                    )
+                })),
         )
 }

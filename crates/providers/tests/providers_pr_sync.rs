@@ -1168,3 +1168,35 @@ async fn a_github_bot_author_is_marked_and_keeps_its_own_picture() {
     assert!(page.items[0].display.author_is_bot);
     assert_eq!(page.items[0].display.author_avatar_url.as_deref(), Some(PICTURE));
 }
+
+#[tokio::test]
+async fn an_unusable_github_picture_address_drops_the_picture_only() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let node = github_node_with(
+        |node| {
+            node["author"] = json!({
+                "__typename": "User", "login": "octocat", "avatarUrl": "javascript:alert(1)"
+            })
+        },
+        1,
+        1,
+    );
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [node],
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].display.author_avatar_url, None);
+}

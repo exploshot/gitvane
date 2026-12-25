@@ -611,7 +611,7 @@ fn collect_reviewers(
                 if !latest_authors.insert(login.clone()) {
                     return Err(wire::rejected("latestReviews.author"));
                 }
-                (login, bounded_avatar(author.avatar_url)?)
+                (login, usable_avatar(author.avatar_url))
             }
             None => (GHOST_LOGIN.to_owned(), None),
         };
@@ -624,7 +624,7 @@ fn collect_reviewers(
         let login = wire::bounded_text(&request.login, "login")?;
         merged.insert(
             (kind, login),
-            (bounded_avatar(request.avatar_url)?, PullRequestReviewerState::Requested),
+            (usable_avatar(request.avatar_url), PullRequestReviewerState::Requested),
         );
     }
     let reviewers = merged
@@ -644,8 +644,8 @@ fn collect_reviewers(
     Ok((checked_reviewers(reviewers)?, display))
 }
 
-fn bounded_avatar(raw: Option<String>) -> Result<Option<String>> {
-    raw.map(|url| wire::bounded_text(&url, "avatarUrl")).transpose()
+fn usable_avatar(raw: Option<String>) -> Option<String> {
+    raw.as_deref().and_then(wire::usable_picture_address)
 }
 
 fn actor_display(
@@ -664,7 +664,7 @@ fn collect_assignees(page: Option<Page<Person>>) -> Result<Vec<PullRequestReview
             Ok(actor_display(
                 PullRequestReviewerDisplayKind::User,
                 wire::bounded_text(&person.login, "login")?,
-                bounded_avatar(person.avatar_url)?,
+                usable_avatar(person.avatar_url),
                 None,
             ))
         })
@@ -753,7 +753,7 @@ fn parse_record(
         Some(author) => (Some(author.login), author.avatar_url),
         None => (None, None),
     };
-    let author_avatar_url = skippable(bounded_avatar(avatar_url), known, SkipReason::Text)?;
+    let author_avatar_url = usable_avatar(avatar_url);
     let author = skippable(
         match login {
             Some(login) => wire::bounded_text(&login, "login"),

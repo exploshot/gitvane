@@ -426,6 +426,13 @@ pub(crate) fn run_over_ssh(
 }
 
 fn destination(url: &str) -> String {
+    match ssh_login_host(url) {
+        (Some(user), host) => format!("{user}{USERINFO_SEPARATOR}{host}"),
+        (None, host) => host.to_owned(),
+    }
+}
+
+pub(super) fn ssh_login_host(url: &str) -> (Option<&str>, &str) {
     let (login, is_address) = match url.split_once(SCHEME_SEPARATOR) {
         Some((_, remainder)) => (up_to(remainder, PATH_SEPARATOR), true),
         None => (url, false),
@@ -439,10 +446,7 @@ fn destination(url: &str) -> String {
     } else {
         up_to(host, PORT_SEPARATOR)
     };
-    match user {
-        Some(user) => format!("{user}{USERINFO_SEPARATOR}{host}"),
-        None => host.to_owned(),
-    }
+    (user, host)
 }
 
 fn authorize(

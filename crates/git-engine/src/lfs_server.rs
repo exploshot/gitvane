@@ -23,8 +23,8 @@ use crate::lfs_endpoint::{https_url_of_ssh_remote, lfs_info_url, remote_lfs_url_
 use crate::lfs_pointer::lfs_temporary_directory;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{
-    SshContext, effective_remote_url, fetch_url, is_filesystem_url, is_ssh,
-    rewritten_configured_url, run_over_ssh, ssh_host_name,
+    SshContext, effective_remote_url, fetch_url, is_filesystem_url, rewritten_configured_url,
+    run_over_ssh, ssh_host_name,
 };
 use crate::repository::git_err;
 
@@ -621,8 +621,7 @@ fn remote_url(
 ) -> Result<String, Error> {
     let remote = repo.find_remote(remote_name).map_err(failed)?;
     let configured = fetch_url(&remote)?;
-    if environment == GitEnvironmentPolicy::HonourCaller || is_ssh(configured).is_ok_and(|ssh| ssh)
-    {
+    if environment == GitEnvironmentPolicy::HonourCaller || is_ssh_remote(configured) {
         return effective_remote_url(
             repo,
             repo_path,

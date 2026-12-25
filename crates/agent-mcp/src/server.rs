@@ -5,9 +5,9 @@ use crate::relay::{
     RelaySender,
 };
 use crate::rpc::success as json_rpc_success;
-use agents::RepositoryLeaseFence;
 use agents::microvm::protocol::HOST_NONCE_BYTES;
 use agents::microvm::session::McpHostChannel;
+use agents::{RepositoryLeaseFence, RunClock};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ClientRequest,
     ContentBlock, Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
@@ -565,6 +565,7 @@ struct RunHandler<A, E, U> {
     waiting: Arc<WaitingToolCalls>,
     asked: Mutex<AskedCalls>,
     asking: AskingCalls,
+    clock: Arc<RunClock>,
     grant: RunToolGrant,
     fence: RepositoryLeaseFence,
     sequence: AtomicU64,
@@ -620,10 +621,11 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
     ) -> Result<()> {
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
+        let clock = Arc::clone(channel.run_clock());
         let reader = RelayReader::new(channel).with_exit_signal(relay_exited);
         let closer = reader.sender();
         let served = match RepositoryLeaseFence::new(grant.fence()) {
-            Ok(fence) => self.serve_reader(reader, grant, fence, vm_id, nonce).await,
+            Ok(fence) => self.serve_reader(reader, grant, fence, vm_id, nonce, clock).await,
             Err(_) => Err(rejected(AgentToolingRejection::StaleGrant)),
         };
         served.and(closer.shutdown())
@@ -636,6 +638,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         fence: RepositoryLeaseFence,
         vm_id: MicroVmSessionId,
         nonce: [u8; HOST_NONCE_BYTES],
+        clock: Arc<RunClock>,
     ) -> Result<()> {
         let recorded = self.audit.recorded(grant.run_id()).await?;
         let last_sequence = recorded.iter().map(ToolCallRecord::sequence).fold(0, u64::max);
@@ -651,6 +654,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             waiting: Arc::clone(&self.waiting),
             asked: Mutex::new(AskedCalls { used_once, ..AskedCalls::default() }),
             asking: AskingCalls::new(),
+            clock,
             grant,
             fence,
             sequence: AtomicU64::new(last_sequence),
@@ -1075,6 +1079,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             return Ok(UserDecision::Refused(reason));
         }
         let mut wait = self.waiting.register(&self.grant, sequence, input)?;
+        let _paused = self.clock.wait_for_user();
         let asking = self.asking.begin(request_id);
         loop {
             let answer = tokio::select! {

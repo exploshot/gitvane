@@ -565,8 +565,11 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
     let mut next = waiting.register(&grant, 2, &hiding).unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
     assert!(call.hidden_characters > 0 && !call.arguments.contains("hidden"));
+    allow_companion(store, &device, CompanionCapability::DecideToolCalls, false).unwrap();
+    let withdrawn = ask(&host, phone, act(4, answer(&call.call_id, &call.argument_sha256))).await;
+    refused(withdrawn, CompanionRejection::CapabilityMissing);
     revoke_companion(store, &device).unwrap();
-    let revoked = ask(&host, phone, act(4, answer(&call.call_id, &call.argument_sha256))).await;
+    let revoked = ask(&host, phone, act(5, answer(&call.call_id, &call.argument_sha256))).await;
     refused(revoked, CompanionRejection::NotPaired);
     let unanswered = next.answer_within(Duration::ZERO).await.unwrap();
     assert!(matches!(unanswered, CallAnswer::Pending));

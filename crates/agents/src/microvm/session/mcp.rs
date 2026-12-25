@@ -11,6 +11,7 @@ pub struct McpHostChannel {
     pub(super) closer: Mutex<Box<dyn VmStream>>,
     pub(super) stopping: Arc<AtomicBool>,
     pub(super) relay_traffic: watch::Sender<Option<tokio::time::Instant>>,
+    pub(super) run_clock: Arc<RunClock>,
 }
 
 pub(super) struct McpReader {
@@ -43,6 +44,7 @@ impl McpHostChannel {
             closer: Mutex::new(closer),
             stopping: Arc::new(AtomicBool::new(false)),
             relay_traffic: watch::channel(None).0,
+            run_clock: Arc::default(),
             peer_session_id,
         })
     }
@@ -57,6 +59,15 @@ impl McpHostChannel {
 
     pub fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
         self.peer_nonce
+    }
+
+    pub fn run_clock(&self) -> &Arc<RunClock> {
+        &self.run_clock
+    }
+
+    pub(crate) fn with_run_clock(mut self, clock: Arc<RunClock>) -> Self {
+        self.run_clock = clock;
+        self
     }
 
     pub fn report_relay_traffic(

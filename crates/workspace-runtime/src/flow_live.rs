@@ -55,7 +55,8 @@ const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
-pub(crate) const RUN_WAIT: Duration = Duration::from_secs(3600);
+pub(crate) const RUN_WAIT: Duration =
+    Duration::from_secs(3600).saturating_add(agents::MAX_RUN_USER_WAIT);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
 const AUTHOR_IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
 const GUEST_SERIAL_ARTIFACT_PREFIX: &str = "guest-serial-tail-";

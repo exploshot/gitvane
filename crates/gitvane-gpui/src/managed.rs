@@ -400,13 +400,6 @@ impl ManagedBackend {
         )
     }
 
-    pub fn ai_help_consent_question(
-        &self,
-        repository: RepositoryEndpoint,
-    ) -> RuntimeFuture<ai_help::AiHelpConsentQuestion> {
-        run_on(&self.handle, ai_help::ai_help_consent_question(Arc::clone(&self.store), repository))
-    }
-
     pub fn set_ai_help_consent(
         &self,
         question: ai_help::AiHelpConsentQuestion,

@@ -211,29 +211,7 @@ impl RepositoryView {
                     });
                 }
                 CommitSuggestionStep::Confirm => {
-                    let question = if matches!(consent, AiHelpConsentState::NeedsConsent) {
-                        let repository = RepositoryEndpoint::Local { path: path.clone() };
-                        match backend.ai_help_consent_question(repository).await {
-                            Ok(question) => Some(question),
-                            Err(error) => {
-                                view.update(cx, |view, cx| {
-                                    view.commit_suggestion.cancel();
-                                    push_failure(
-                                        &view.messages,
-                                        copy::COMMIT_SUGGESTION_FAILED,
-                                        &error,
-                                        cx,
-                                    );
-                                    cx.notify();
-                                });
-                                return;
-                            }
-                        }
-                    } else {
-                        None
-                    };
                     view.update(cx, |view, cx| {
-                        view.commit_suggestion_consent_question = question;
                         view.commit_suggestion_prepared = Some(prepared);
                         cx.notify();
                     });
@@ -264,7 +242,6 @@ impl RepositoryView {
         let Some(prepared) = self.commit_suggestion_prepared.take() else {
             return;
         };
-        let question = self.commit_suggestion_consent_question.take();
         let scope = self.commit_suggestion_scope();
         if !self.commit_suggestion.confirm_allow(&scope) {
             push_note(
@@ -283,7 +260,7 @@ impl RepositoryView {
         self.commit_suggestion_cancel = Some(sender);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome: Result<(SuggestedCommitMessage, AiHelpAskResponse)> = async {
-                if let Some(question) = question {
+                if let Some(question) = prepared.consent_question() {
                     backend.set_ai_help_consent(question, true).await?;
                 }
                 backend.commit_suggestion_send(prepared.size_shown(), receiver).await
@@ -301,7 +278,6 @@ impl RepositoryView {
 
     fn decline_commit_suggestion(&mut self, cx: &mut Context<Self>) {
         self.commit_suggestion_prepared = None;
-        self.commit_suggestion_consent_question = None;
         self.commit_suggestion.decline();
         cx.notify();
     }
@@ -311,7 +287,6 @@ impl RepositoryView {
             cancel.send_replace(true);
         }
         self.commit_suggestion_prepared = None;
-        self.commit_suggestion_consent_question = None;
         self.commit_suggestion.cancel();
         cx.notify();
     }
@@ -383,7 +358,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let prepared = self.commit_suggestion_prepared.as_ref()?;
-        let size_only = self.commit_suggestion_consent_question.is_none();
+        let size_only = prepared.consent_question().is_none();
         let on_action = Self::bind(&cx.entity(), Self::commit_suggestion_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),

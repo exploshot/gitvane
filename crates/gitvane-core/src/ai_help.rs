@@ -761,6 +761,16 @@ impl AiHelpPreparedRequest {
     pub fn details(&self) -> &AiHelpRequestDetails {
         &self.details
     }
+
+    pub fn consent_question(&self) -> Option<AiHelpConsentQuestion> {
+        matches!(self.details.consent, AiHelpConsentState::NeedsConsent).then(|| {
+            AiHelpConsentQuestion {
+                clone: self.clone.clone(),
+                named_folder: None,
+                service: self.details.service.clone(),
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

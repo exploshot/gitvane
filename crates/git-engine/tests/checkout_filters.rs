@@ -296,6 +296,14 @@ fn rollback_restores_symlinks_and_file_modes() {
             & 0o777,
         0o640
     );
+    let kept = kept_files(&fixture.repository);
+    assert!(
+        kept.iter()
+            .any(|path| { fs::read_link(path).is_ok_and(|target| target == Path::new("hostile")) })
+    );
+    assert!(kept.iter().any(|path| {
+        path.symlink_metadata().unwrap().is_file() && fs::read(path).unwrap() == b"corrupted"
+    }));
 }
 
 #[test]
@@ -1179,13 +1187,14 @@ fn updating_a_submodule_folder_with_files_and_no_repository_keeps_them() {
 }
 
 #[test]
-fn a_file_saved_while_a_stash_apply_fails_is_set_aside() {
+fn files_saved_while_a_stash_apply_fails_are_set_aside() {
     let (directory, repository) =
-        filtered_repository(&[("a.txt", "A BASE\n"), ("b.txt", "B BASE\n")]);
+        filtered_repository(&[("a.txt", "A BASE\n"), ("b.txt", "B BASE\n"), ("c.txt", "C BASE\n")]);
     let root = directory.path().to_str().unwrap();
-    for name in ["a.txt", "b.txt"] {
+    for name in ["aa.txt", "a.txt", "b.txt", "c.txt"] {
         fs::write(directory.path().join(name), "STASHED\n").unwrap();
     }
+    git_engine::stage_file(root, "aa.txt").unwrap();
     let entry = git_engine::save_stash(
         root,
         &shared_types::StashSaveRequest {
@@ -1196,9 +1205,12 @@ fn a_file_saved_while_a_stash_apply_fails_is_set_aside() {
     )
     .unwrap();
     let smudge = format!(
-        "case %f in b.txt) printf 'SAVED MEANWHILE\\n' > a.txt; exit 1;; *) {UPPER_SMUDGE};; esac"
+        "case %f in c.txt) printf 'FIRST\\n' > a.txt; printf 'JUNK\\n' > b.txt; printf 'ADDED\\n' > aa.txt; exit 1;; *) {UPPER_SMUDGE};; esac"
     );
-    repository.config().unwrap().set_str("filter.upper.smudge", &smudge).unwrap();
+    let clean = "data=$(cat); case \"$data\" in JUNK) printf 'SECOND\\n' > a.txt;; esac; printf '%s\\n' \"$data\" | tr '[:upper:]' '[:lower:]'";
+    let mut config = repository.config().unwrap();
+    config.set_str("filter.upper.smudge", &smudge).unwrap();
+    config.set_str("filter.upper.clean", clean).unwrap();
 
     let error = git_engine::apply_stash(
         root,
@@ -1207,14 +1219,30 @@ fn a_file_saved_while_a_stash_apply_fails_is_set_aside() {
     .unwrap_err();
 
     assert!(error.to_string().contains("a.txt: changed while"), "{error}");
-    assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"A BASE\n");
-    assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"B BASE\n");
-    let kept = fs::read_dir(repository.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().path().join("changed-0"))
-        .find(|path| path.is_file())
-        .unwrap();
-    assert_eq!(fs::read(kept).unwrap(), b"SAVED MEANWHILE\n");
+    for (name, content) in [("a.txt", "A BASE\n"), ("b.txt", "B BASE\n"), ("c.txt", "C BASE\n")] {
+        assert_eq!(fs::read_to_string(directory.path().join(name)).unwrap(), content);
+    }
+    assert!(!directory.path().join("aa.txt").exists());
+    let kept: Vec<_> =
+        kept_files(&repository).iter().map(|path| fs::read_to_string(path).unwrap()).collect();
+    for content in ["SECOND\n", "JUNK\n", "ADDED\n"] {
+        assert!(kept.iter().any(|kept| kept == content), "{kept:?}");
+    }
+}
+
+fn kept_files(repository: &Repository) -> Vec<PathBuf> {
+    let named = |folder: &Path, prefix: &str| -> Vec<PathBuf> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    named(repository.path(), "gitvane-kept-")
+        .iter()
+        .flat_map(|folder| named(folder, "changed-"))
+        .collect()
 }
 
 #[test]

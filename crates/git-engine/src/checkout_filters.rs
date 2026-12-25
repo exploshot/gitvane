@@ -22,7 +22,7 @@ use crate::{
     agent_worktrees::active_checkout_filter,
     external_filter::{cancellation, commit_index, finishing, with_clean_filters},
     git_environment::select_repository_location,
-    open_change::{IndexLock, OpenChange},
+    open_change::{IndexLock, OpenChange, is_ending},
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
     status::edited_paths,
@@ -33,6 +33,9 @@ const OPERATION: &str = "checkout_filters";
 const RESTORED_COPY: &str = "restored";
 const CHANGED_MEANWHILE: &str = "changed while the files were written, that version is at";
 const CHANGED_COPY: &str = "changed";
+const KEPT_PREFIX: &str = "gitvane-kept-";
+const CHANGED_WHILE_COPIED: &str = "the file changed while it was copied";
+const LEFT_AS_IT_IS: &str = "changed while the files were written, left as it is";
 const EXECUTE_BITS: u32 = 0o111;
 const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
@@ -250,7 +253,8 @@ pub(crate) fn restoring_on_failure(
     write: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let _change = OpenChange::begin(OPERATION)?;
-    let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
+    let directory =
+        tempfile::Builder::new().prefix(KEPT_PREFIX).tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = Backup::new();
     let mut files = HashMap::new();
     for delta in diff.deltas() {
@@ -454,15 +458,74 @@ fn found_after_write(
     Ok(if is_target(&stored)? { Found::Written } else { Found::Changed })
 }
 
-fn set_aside_copy(
-    repo: &Repository,
-    relative: &str,
-    directory: &Path,
-    number: usize,
-) -> Result<PathBuf, Error> {
-    let copy = directory.join(format!("{CHANGED_COPY}-{number}"));
-    copy_entry(&recovery_path(repo, relative)?, &copy).map_err(io_error)?;
-    Ok(copy)
+type Seen = Option<(bool, bool, Oid)>;
+
+fn seen_at(repo: &Repository, path: &Path) -> Result<Seen, Error> {
+    let Some(content) = content_of(path).map_err(io_error)? else {
+        return Ok(None);
+    };
+    let (is_link, is_executable, bytes) = match content {
+        Content::Link(bytes) => (true, false, bytes),
+        Content::File { bytes, executable } => (false, executable, bytes),
+    };
+    let id = Oid::hash_object_ext(ObjectType::Blob, &bytes, repo.object_format())
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(Some((is_link, is_executable, id)))
+}
+
+fn move_aside(path: &Path, copy: &Path) -> std::io::Result<()> {
+    match fs::rename(path, copy) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_entry(path, copy)?;
+            if content_of(path)? == content_of(copy)? {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(CHANGED_WHILE_COPIED))
+            }
+        }
+        moved => moved,
+    }
+}
+
+struct Aside<'a> {
+    repo: &'a Repository,
+    directory: &'a Path,
+    kept: Vec<String>,
+}
+
+impl Aside<'_> {
+    fn may_restore(
+        &mut self,
+        relative: &str,
+        before: &Before,
+        found: &Found,
+        seen: &Seen,
+    ) -> Result<bool, Error> {
+        let path = recovery_path(self.repo, relative)?;
+        let now = seen_at(self.repo, &path)?;
+        if now.is_none() {
+            return Ok(true);
+        }
+        if now == *seen {
+            match found {
+                Found::Untouched => return Ok(matches!(before, Before::OtherName)),
+                Found::Written => return Ok(true),
+                Found::Changed => {}
+            }
+        }
+        if is_ending() {
+            tracing::error!(
+                path = %path.display(),
+                backup = %self.directory.display(),
+                "a file changed during a cancelled write was left as it is"
+            );
+            return Err(Error::Validation { reason: LEFT_AS_IT_IS.to_owned() });
+        }
+        let copy = self.directory.join(format!("{CHANGED_COPY}-{}", self.kept.len()));
+        move_aside(&path, &copy).map_err(io_error)?;
+        self.kept.push(format!("{relative}: {CHANGED_MEANWHILE}: {}", copy.display()));
+        Ok(true)
+    }
 }
 
 fn put_back(
@@ -489,53 +552,54 @@ fn put_back(
             copies.entry(folded(relative, ignores_case)).or_default().push(saved);
         }
     }
-    let mut set_aside = Vec::new();
     let mut decided = Vec::new();
     for (relative, before) in backup {
-        let found = found_after_write(repo, relative, &copies, written, environment, ignores_case)
-            .and_then(|found| match found {
-                Found::Changed => {
-                    let copy = set_aside_copy(repo, relative, directory, set_aside.len())?;
-                    set_aside.push(format!("{relative}: {CHANGED_MEANWHILE}: {}", copy.display()));
-                    Ok(Found::Written)
-                }
-                found => Ok(found),
+        let found =
+            recovery_path(repo, relative).and_then(|path| seen_at(repo, &path)).and_then(|seen| {
+                found_after_write(repo, relative, &copies, written, environment, ignores_case)
+                    .map(|found| (found, seen))
             });
         match found {
-            Ok(found) => decided.push((relative, before, found)),
+            Ok((found, seen)) => decided.push((relative, before, found, seen)),
             Err(error) => note(relative, Err(error)),
         }
     }
-    let remove = |relative: &str| {
-        recovery_path(repo, relative)
-            .and_then(|path| remove_written(&path).map_err(io_error).map(|()| path))
-    };
-    for (relative, before, found) in decided.iter().rev() {
-        let removed = match (before, found) {
-            (Before::OtherName, _) => {
-                remove(relative).and_then(|path| remove_empty_parents(&path).map_err(io_error))
+    let mut aside = Aside { repo, directory, kept: Vec::new() };
+    for (relative, before, found, seen) in decided.iter().rev() {
+        if matches!(before, Before::Saved(_)) {
+            continue;
+        }
+        let removed = aside.may_restore(relative, before, found, seen).and_then(|may_restore| {
+            if !may_restore {
+                return Ok(());
             }
-            (Before::Absent | Before::Directory, Found::Written) => remove(relative).map(drop),
-            _ => continue,
-        };
+            let path = recovery_path(repo, relative)?;
+            remove_written(&path).map_err(io_error)?;
+            if matches!(before, Before::OtherName) {
+                remove_empty_parents(&path).map_err(io_error)?;
+            }
+            Ok(())
+        });
         note(relative, removed);
     }
-    for (relative, before, found) in &decided {
+    for (relative, before, found, seen) in &decided {
         let restored = match before {
             Before::Absent | Before::OtherName => continue,
             Before::Directory => recovery_path(repo, relative)
                 .and_then(|path| fs::create_dir_all(path).map_err(io_error)),
-            Before::Saved(saved) => recovery_path(repo, relative).and_then(|path| {
-                let is_missing = content_of(&path).map_err(io_error)?.is_none();
-                if is_missing || matches!(found, Found::Written) {
-                    replace_entry(saved, &path).map_err(io_error)?;
-                }
-                Ok(())
-            }),
+            Before::Saved(saved) => {
+                aside.may_restore(relative, before, found, seen).and_then(|may_restore| {
+                    if may_restore {
+                        let path = recovery_path(repo, relative)?;
+                        replace_entry(saved, &path).map_err(io_error)?;
+                    }
+                    Ok(())
+                })
+            }
         };
         note(relative, restored);
     }
-    (failures, set_aside)
+    (failures, aside.kept)
 }
 
 fn is_name_on_disk(repo: &Repository, relative: &str) -> Result<bool, Error> {

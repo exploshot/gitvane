@@ -399,7 +399,7 @@ fn cached_remote_stacks(
     })
 }
 
-pub fn bind_cached_open_pull_requests(stack: &mut Stack, cached: &CachedOpenPullRequests) {
+pub fn bind_cached_pull_requests(stack: &mut Stack, cached: &CachedOpenPullRequests) {
     let CachedOpenPullRequests::Ready { provider, repository, open, .. } = cached else {
         return;
     };

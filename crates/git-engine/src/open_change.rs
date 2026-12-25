@@ -1,6 +1,8 @@
+use std::cell::Cell;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use git2::{ErrorCode, Index, IndexTransaction, Repository};
 use shared_errors::Error;
@@ -11,20 +13,38 @@ const POLL: Duration = Duration::from_millis(10);
 const HELD_ELSEWHERE: &str = "another process holds the lock on the index";
 const STOPPING: &str = "GitVane is about to end";
 
-static HELD: AtomicUsize = AtomicUsize::new(0);
+static OPEN: AtomicUsize = AtomicUsize::new(0);
 static ENDING: AtomicBool = AtomicBool::new(false);
 
-struct Held;
+thread_local! {
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+}
 
-impl Drop for Held {
+pub(crate) struct OpenChange(PhantomData<*const ()>);
+
+impl OpenChange {
+    pub(crate) fn begin(operation: &'static str) -> Result<Self, Error> {
+        let is_outermost = DEPTH.get() == 0;
+        OPEN.fetch_add(1, Ordering::SeqCst);
+        DEPTH.set(DEPTH.get() + 1);
+        let change = Self(PhantomData);
+        if is_outermost && is_ending() {
+            return Err(Error::Git { operation, detail: STOPPING.to_owned() });
+        }
+        Ok(change)
+    }
+}
+
+impl Drop for OpenChange {
     fn drop(&mut self) {
-        HELD.fetch_sub(1, Ordering::SeqCst);
+        DEPTH.set(DEPTH.get() - 1);
+        OPEN.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 pub(crate) struct IndexLock {
     transaction: IndexTransaction,
-    _held: Held,
+    _change: OpenChange,
 }
 
 impl IndexLock {
@@ -33,18 +53,14 @@ impl IndexLock {
         operation: &'static str,
     ) -> Result<Option<(Index, Self)>, Error> {
         let failed = |error| git_err(operation, error);
-        HELD.fetch_add(1, Ordering::SeqCst);
-        let held = Held;
-        if is_ending() {
-            return Err(Error::Git { operation, detail: STOPPING.to_owned() });
-        }
+        let change = OpenChange::begin(operation)?;
         let mut index = repo.index().map_err(failed)?;
         let transaction = match index.transaction() {
             Ok(transaction) => transaction,
             Err(error) if error.code() == ErrorCode::Locked => return Ok(None),
             Err(error) => return Err(failed(error)),
         };
-        let lock = Self { transaction, _held: held };
+        let lock = Self { transaction, _change: change };
         index.read(true).map_err(failed)?;
         Ok(Some((index, lock)))
     }
@@ -59,18 +75,13 @@ impl IndexLock {
     }
 }
 
-pub(crate) fn is_ending() -> bool {
+pub fn is_ending() -> bool {
     ENDING.load(Ordering::SeqCst)
 }
 
-pub fn release_index_locks(budget: Duration) -> bool {
+pub fn finish_open_changes() {
     ENDING.store(true, Ordering::SeqCst);
-    let started = Instant::now();
-    while HELD.load(Ordering::SeqCst) > 0 {
-        if started.elapsed() >= budget {
-            return false;
-        }
+    while OPEN.load(Ordering::SeqCst) > 0 {
         thread::sleep(POLL);
     }
-    true
 }

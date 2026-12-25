@@ -119,6 +119,7 @@ fn resolve_merge_conflicts_with_checkout(
         paths.push(path);
     }
     if checkout_resolutions && !paths.is_empty() {
+        let _change = crate::open_change::OpenChange::begin(OPERATION)?;
         require_unfiltered_checkout(repository, None, Some(index), &checkout)?
             .checkout_index(Some(index), Some(&mut checkout))
             .map_err(|error| git_err(OPERATION, error))?;

@@ -9,6 +9,10 @@ const TOPIC_CONTENT: &str = "two\n";
 const DIRTY_CONTENT: &str = "dirty-conflict\n";
 const INITIAL_CONTENT: &str = "one\n";
 const SLOW_SMUDGE: &str = "touch .git/filter-started; sleep 60; cat";
+const SLOW_FILE: &str = "zz-slow.txt";
+const MANY_FILES: usize = 3_000;
+const MANY_FOLDERS: usize = 30;
+const BACKUP_PREFIX: &str = ".tmp";
 const TERMINATED_EXIT: i32 = 143;
 const FILTER_START_LIMIT: Duration = Duration::from_secs(30);
 const FILTER_POLL: Duration = Duration::from_millis(20);
@@ -143,16 +147,13 @@ fn checkout_commit_refuses_staged_tracked_changes() {
     assert_dirty_checkout_commit_refused(&fixture);
 }
 
-#[test]
-fn a_terminated_checkout_releases_the_index_and_keeps_the_files() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
+fn terminate_checkout_during_filter(fixture: &Fixture, filtered: &str, during: impl FnOnce()) {
     fixture.repo.config().unwrap().set_str("filter.slow.smudge", SLOW_SMUDGE).unwrap();
     let git_directory = fixture.path.join(".git");
     std::fs::create_dir_all(git_directory.join("info")).unwrap();
-    std::fs::write(git_directory.join("info/attributes"), "* filter=slow\n").unwrap();
+    let attributes = format!("{filtered} filter=slow\n");
+    std::fs::write(git_directory.join("info/attributes"), attributes).unwrap();
     let head = fixture.repo.head().unwrap().name().unwrap().to_owned();
-
     let mut child = common::gv_command(&fixture.path, ["checkout", "topic"])
         .env(common::GITVANE_DATA_DIR, common::isolated_data_dir(&fixture.path))
         .stdout(Stdio::null())
@@ -166,10 +167,60 @@ fn a_terminated_checkout_releases_the_index_and_keeps_the_files() {
         std::thread::sleep(FILTER_POLL);
     }
     assert!(git_directory.join("index.lock").exists());
+    during();
     assert!(Command::new("kill").arg(child.id().to_string()).status().unwrap().success());
 
     assert_eq!(child.wait().unwrap().code(), Some(TERMINATED_EXIT));
     assert!(!git_directory.join("index.lock").exists());
-    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
     assert_eq!(fixture.repo.head().unwrap().name().unwrap(), head);
+    let left = std::fs::read_dir(&git_directory)
+        .unwrap()
+        .any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(BACKUP_PREFIX));
+    assert!(!left, "the backup folder is still there");
+}
+
+#[test]
+fn a_terminated_checkout_releases_the_index_and_keeps_the_files() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    terminate_checkout_during_filter(&fixture, "*", || ());
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
+}
+
+fn write_many(fixture: &Fixture, content: &str) {
+    for number in 0..MANY_FILES {
+        test_support::write_file(&fixture.path, &many_path(number), content);
+    }
+    test_support::write_file(&fixture.path, SLOW_FILE, content);
+    let mut index = fixture.repo.index().unwrap();
+    index.add_all(["many", SLOW_FILE], git2::IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+}
+
+fn many_path(number: usize) -> String {
+    format!("many/{:02}/{number:04}.txt", number % MANY_FOLDERS)
+}
+
+#[test]
+fn a_terminated_checkout_puts_every_file_back_before_the_process_ends() {
+    let fixture = common::repository();
+    let signature = common::signature();
+    write_many(&fixture, INITIAL_CONTENT);
+    let base = test_support::commit_index(&fixture.repo, "many", &signature);
+    write_many(&fixture, TOPIC_CONTENT);
+    let topic = test_support::commit_staged_to(&fixture.repo, None, &[base], "topic", &signature);
+    fixture.repo.branch("topic", &fixture.repo.find_commit(topic).unwrap(), false).unwrap();
+    let base = fixture.repo.find_object(base, None).unwrap();
+    fixture.repo.reset(&base, git2::ResetType::Hard, None).unwrap();
+    let read = |path: &str| std::fs::read(fixture.path.join(path)).unwrap();
+
+    terminate_checkout_during_filter(&fixture, SLOW_FILE, || {
+        assert_eq!(read(&many_path(0)), TOPIC_CONTENT.as_bytes());
+    });
+
+    for number in 0..MANY_FILES {
+        let path = many_path(number);
+        assert_eq!(read(&path), INITIAL_CONTENT.as_bytes(), "{path}");
+    }
+    assert_eq!(read(SLOW_FILE), INITIAL_CONTENT.as_bytes());
 }

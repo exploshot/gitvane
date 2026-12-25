@@ -1,6 +1,6 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use crate::index_lock::IndexLock;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
+use crate::open_change::IndexLock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};

@@ -20,8 +20,8 @@ use shared_errors::Error;
 use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
 use crate::git_environment::{GitEnvironmentPolicy, process_cancelled};
-use crate::index_lock::{IndexLock, is_ending};
 use crate::lfs_pointer::{pointer_of, stored_content};
+use crate::open_change::{IndexLock, is_ending};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
 
@@ -113,6 +113,7 @@ pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
 thread_local! {
     static CANCELLATION: RefCell<Option<Cancellation>> = const { RefCell::new(None) };
+    static FINISHING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub type Cancellation = Rc<dyn Fn() -> Result<(), Error>>;
@@ -125,12 +126,28 @@ impl Drop for RestoreCancellation {
     }
 }
 
-pub fn with_cancellation<T>(cancellation: Option<Cancellation>, run: impl FnOnce() -> T) -> T {
-    let _restore = RestoreCancellation(CANCELLATION.replace(cancellation));
+pub fn with_cancellation<T>(cancellation: Cancellation, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreCancellation(CANCELLATION.replace(Some(cancellation)));
+    run()
+}
+
+struct RestoreFinishing(bool);
+
+impl Drop for RestoreFinishing {
+    fn drop(&mut self) {
+        FINISHING.set(self.0);
+    }
+}
+
+pub(crate) fn finishing<T>(run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreFinishing(FINISHING.replace(true));
     run()
 }
 
 pub(crate) fn cancellation() -> Result<(), Error> {
+    if FINISHING.get() {
+        return Ok(());
+    }
     if is_ending() || process_cancelled() {
         return Err(cancelled());
     }

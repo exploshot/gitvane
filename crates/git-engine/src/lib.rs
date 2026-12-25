@@ -72,6 +72,8 @@ mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
+mod open_change;
+pub use open_change::{finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
 mod patch;
@@ -185,9 +187,7 @@ pub use branches::{
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
-pub use checkout::{
-    checkout_branch, checkout_commit, create_branch, delete_branch,
-};
+pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
     OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,
@@ -229,10 +229,10 @@ pub use diff::{
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
 pub use discard::{delete_discard, expire_discards, list_discards, restore_discard};
+pub use external_filter::{Cancellation, with_cancellation};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use external_filter::{Cancellation, with_cancellation};
 pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
@@ -481,9 +481,7 @@ pub use watch_snapshot::{
 };
 
 mod index_add;
-mod index_lock;
 mod index_lock_retry;
-pub use index_lock::release_index_locks;
 pub use index_lock_retry::SystemIndexLockWait;
 pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,

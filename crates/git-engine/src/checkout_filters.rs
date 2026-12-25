@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs,
     os::unix::{
@@ -19,9 +19,9 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    external_filter::{cancellation, commit_index, with_cancellation, with_clean_filters},
+    external_filter::{cancellation, commit_index, with_clean_filters},
     git_environment::select_repository_location,
-    index_lock::IndexLock,
+    open_change::{IndexLock, OpenChange},
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
     status::edited_paths,
@@ -29,6 +29,7 @@ use crate::{
 };
 
 const OPERATION: &str = "checkout_filters";
+const RESTORED_COPY: &str = "restored";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
@@ -194,7 +195,7 @@ pub(crate) fn materialize_from(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    with_cancellation(None, || update_worktree(repo, previous, tree, environment))
+    update_worktree(repo, previous, tree, environment)
 }
 
 pub(crate) fn write_filtered<'a>(
@@ -227,15 +228,25 @@ pub(crate) fn write_filtered<'a>(
     written.map_err(failed)
 }
 
+enum Before {
+    Absent,
+    Directory,
+    Saved(PathBuf),
+}
+
+type Backup = BTreeMap<String, Before>;
+
 pub(crate) fn restoring_on_failure(
     repo: &Repository,
     diff: &Diff<'_>,
     environment: GitEnvironmentPolicy,
     write: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let _change = OpenChange::begin(OPERATION)?;
     let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
-    let mut backup = std::collections::BTreeMap::new();
+    let mut backup = Backup::new();
     for delta in diff.deltas() {
+        cancellation()?;
         for file in [delta.old_file(), delta.new_file()] {
             if !file.exists() || file.mode() == git2::FileMode::Commit {
                 continue;
@@ -250,14 +261,14 @@ pub(crate) fn restoring_on_failure(
                 match fs::symlink_metadata(&path) {
                     Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
                         copy_entry(&path, &saved).map_err(io_error)?;
-                        backup.insert(relative, Some(saved));
+                        backup.insert(relative, Before::Saved(saved));
                     }
                     Ok(metadata) if metadata.is_dir() => {
-                        backup.insert(relative, None);
+                        backup.insert(relative, Before::Directory);
                     }
                     Ok(_) => {}
                     Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
-                        backup.insert(relative, None);
+                        backup.insert(relative, Before::Absent);
                     }
                     Err(error) => return Err(io_error(error)),
                 }
@@ -269,33 +280,7 @@ pub(crate) fn restoring_on_failure(
         if staged_ids(repo, diff)? != staged {
             return Err(error);
         }
-        let paths: Vec<_> = backup.keys().cloned().collect();
-        let mut failures = Vec::new();
-        let mut restore = Vec::new();
-        for (relative, saved) in backup.into_iter().rev() {
-            match recovery_path(repo, &relative)
-                .and_then(|path| remove_entry(&path).map_err(io_error))
-            {
-                Ok(()) => restore.push((relative, saved)),
-                Err(error) => failures.push(format!("{relative}: {error}")),
-            }
-        }
-        for (relative, saved) in restore.into_iter().rev() {
-            let restored = (|| -> Result<(), Error> {
-                let path = recovery_path(repo, &relative)?;
-                if let Some(saved) = saved {
-                    if let Some(parent) = path.parent() {
-                        fs::create_dir_all(parent).map_err(io_error)?;
-                    }
-                    copy_entry(&saved, &path).map_err(io_error)?;
-                    fs::remove_file(saved).map_err(io_error)?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = restored {
-                failures.push(format!("{relative}: {error}"));
-            }
-        }
+        let failures = put_back(repo, &backup);
         if !failures.is_empty() {
             return Err(Error::CheckoutFilterPartial {
                 detail: format!(
@@ -305,12 +290,72 @@ pub(crate) fn restoring_on_failure(
                 ),
             });
         }
+        if cancellation().is_err() {
+            return Err(error);
+        }
+        let paths: Vec<_> = backup.into_keys().collect();
         return Err(match refresh_index(repo, environment, &paths) {
             Ok(()) => error,
             Err(cleanup) => error.with_cleanup(cleanup),
         });
     }
     Ok(())
+}
+
+fn put_back(repo: &Repository, backup: &Backup) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut note = |relative: &str, outcome: Result<(), Error>| {
+        if let Err(error) = outcome {
+            failures.push(format!("{relative}: {error}"));
+        }
+    };
+    for (relative, before) in backup.iter().rev() {
+        if !matches!(before, Before::Saved(_)) {
+            let removed = recovery_path(repo, relative)
+                .and_then(|path| remove_written(&path).map_err(io_error));
+            note(relative, removed);
+        }
+    }
+    for (relative, before) in backup {
+        let restored = match before {
+            Before::Absent => continue,
+            Before::Directory => recovery_path(repo, relative)
+                .and_then(|path| fs::create_dir_all(path).map_err(io_error)),
+            Before::Saved(saved) => recovery_path(repo, relative)
+                .and_then(|path| replace_entry(saved, &path).map_err(io_error)),
+        };
+        note(relative, restored);
+    }
+    failures
+}
+
+fn remove_written(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => fs::remove_file(path),
+        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn replace_entry(saved: &Path, path: &Path) -> std::io::Result<()> {
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => remove_entry(path)?,
+        Ok(_) => {}
+        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {}
+        Err(error) => return Err(error),
+    }
+    match fs::rename(saved, path) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let beside = tempfile::tempdir_in(parent)?;
+            let copy = beside.path().join(RESTORED_COPY);
+            copy_entry(saved, &copy)?;
+            fs::rename(copy, path)
+        }
+        moved => moved,
+    }
 }
 
 fn remove_entry(path: &Path) -> std::io::Result<()> {

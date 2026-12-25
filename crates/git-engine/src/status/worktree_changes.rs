@@ -18,7 +18,7 @@ use super::{
     STATUS_BLOB_OPERATION, STATUS_CONFIG_OPERATION, STATUS_FILE_OPERATION, STATUSES_OPERATION,
     UntrackedFilesMode, bytes_path, file_error, file_type, status_entries,
 };
-use crate::external_filter::{FilterUse, cancelled_by, with_filters};
+use crate::external_filter::{FilterUse, cancelled_by, finishing, with_filters};
 use crate::git_environment::{GitEnvironmentPolicy, optional_config};
 use crate::repository::{git_err, open_repository_path};
 use crate::validation::is_absent;
@@ -284,7 +284,7 @@ impl Scan<'_> {
         let found = run_workers(workers, self.cancelled, checkpoint, |repo| {
             let scrubbed = GitEnvironmentPolicy::ScrubInherited;
             let stopped = cancelled_by(self.cancelled);
-            with_filters(&repo, scrubbed, FilterUse::Compare, &stopped, || {
+            let compare = || {
                 let mut verdicts = Vec::new();
                 while !self.cancelled.load(Ordering::Relaxed) {
                     let Some(position) = entries.get(next.fetch_add(1, Ordering::Relaxed)) else {
@@ -294,7 +294,8 @@ impl Scan<'_> {
                         .push((*position, self.content(&repo, &self.index.entries[*position])?));
                 }
                 Ok(verdicts)
-            })
+            };
+            finishing(|| with_filters(&repo, scrubbed, FilterUse::Compare, &stopped, compare))
         })?;
         Ok(found.into_iter().flatten().collect())
     }

@@ -1,4 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
+use crate::open_change::OpenChange;
 use crate::ref_transaction::transaction;
 use std::collections::HashSet;
 use std::path::Path;
@@ -72,8 +73,10 @@ pub fn checkout_commit(
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CHECKOUT, err))?;
     let old_oid = checkout_head_oid(&repo)?;
+    let change = OpenChange::begin(CHECKOUT)?;
     safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
+    drop(change);
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
 }
@@ -102,8 +105,10 @@ pub fn checkout_branch(
         let commit =
             repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
         let old_oid = checkout_head_oid(&repo)?;
+        let change = OpenChange::begin(CHECKOUT)?;
         safe_checkout(&repo, commit.as_object(), &request.target, environment)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
+        drop(change);
         run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
             head_oid: Some(oid),
@@ -118,6 +123,7 @@ pub fn checkout_branch(
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
     let old_oid = checkout_head_oid(&repo)?;
+    let change = OpenChange::begin(CHECKOUT)?;
     let created = match remote {
         Some((local_name, upstream)) => {
             let mut local = crate::ref_transaction::create_branch(
@@ -150,6 +156,7 @@ pub fn checkout_branch(
         ));
     }
     drop(reservation_lock);
+    drop(change);
     run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
     Ok(CheckoutOutcome {
         head_oid: Some(commit.id().to_string()),
@@ -832,6 +839,7 @@ pub(crate) fn safe_checkout(
     target: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    let _change = OpenChange::begin(CHECKOUT)?;
     require_no_decomposed_names_replaced(repo, object, target)?;
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();

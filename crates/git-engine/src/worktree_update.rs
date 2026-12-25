@@ -18,7 +18,7 @@ use crate::checkout_filters::{recovery_path, restoring_on_failure, write_filtere
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
 use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
-use crate::index_lock::IndexLock;
+use crate::open_change::IndexLock;
 use crate::path_identity::encode;
 use crate::repository::git_err;
 use crate::status::{SparsePatterns, edited_paths};

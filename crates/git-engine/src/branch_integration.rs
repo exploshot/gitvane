@@ -2,6 +2,8 @@ use crate::checkout::safe_checkout;
 use crate::checkout_filters::{
     conflicts_are_unmodified, materialize_from, require_unfiltered_checkout,
 };
+use crate::external_filter::finishing;
+use crate::open_change::OpenChange;
 use std::{
     fs,
     io::Read,
@@ -837,6 +839,7 @@ fn publish_result(
         .map(|path| same_path(Path::new(path), current_path(repo)?))
         .transpose()?
         .is_some_and(|same| same);
+    let _change = OpenChange::begin(OPERATION)?;
     if current {
         if tip(repo, branch_ref)? != previous {
             return Err(refusal(BranchIntegrationRejection::Stale {
@@ -850,7 +853,8 @@ fn publish_result(
         if !current {
             return Err(error);
         }
-        return Err(match restore_checkout(repo, result, previous, environment) {
+        let restored = finishing(|| restore_checkout(repo, result, previous, environment));
+        return Err(match restored {
             Ok(()) => error,
             Err(cleanup) => error.with_cleanup(cleanup),
         });
@@ -1608,7 +1612,8 @@ pub fn abort_branch_integration_merge(
             prune_reserved(&root, &name)
         }
         None => {
-            restore_merge_paths(&worktree, source, target)?;
+            let _change = OpenChange::begin(OPERATION)?;
+            finishing(|| restore_merge_paths(&worktree, source, target))?;
             worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
             remove_session(&worktree)
         }

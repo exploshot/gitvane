@@ -122,6 +122,7 @@ use crate::{
     git_environment::{
         GitEnvironmentPolicy, capture_drained_output, select_repository_location_without_selection,
     },
+    open_change::OpenChange,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
         git_err, open_admitted_linked_worktree, open_repository, open_repository_directory,

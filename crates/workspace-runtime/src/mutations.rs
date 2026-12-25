@@ -1185,7 +1185,7 @@ where
                             &mut staged,
                         )
                     };
-                    let cancellation = Some(Rc::clone(&external_checkpoint));
+                    let cancellation = Rc::clone(&external_checkpoint);
                     git_engine::with_cancellation(cancellation, || {
                         git_engine::with_process_limit(process_limit, run)
                     })

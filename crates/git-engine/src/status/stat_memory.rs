@@ -9,9 +9,10 @@ use shared_errors::Error;
 use super::index_file::{Stat, is_plain_index};
 use super::{STATUS_CONFIG_OPERATION, STATUS_INDEX_OPERATION, STATUSES_OPERATION};
 use crate::GitEnvironmentPolicy;
+use crate::agent_snapshot::is_staged_for_agent;
 use crate::discard::index_entry;
 use crate::external_filter::commit_index;
-use crate::index_lock::IndexLock;
+use crate::open_change::IndexLock;
 use crate::repository::{git_err, index_path};
 
 const MAX_REPOSITORIES: usize = 64;
@@ -82,7 +83,7 @@ pub(super) fn write_to_index(repo: &Repository) -> Result<(), Error> {
     let Some((mut index, lock)) = IndexLock::try_take(repo, STATUS_INDEX_OPERATION)? else {
         return Ok(());
     };
-    if !is_plain_index(&index_path(repo), repo.object_format())? {
+    if is_staged_for_agent(repo)? || !is_plain_index(&index_path(repo), repo.object_format())? {
         return Ok(());
     }
     for (path, Refreshed { id, mode, stat }) in refreshed.iter() {

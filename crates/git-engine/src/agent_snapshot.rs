@@ -33,6 +33,7 @@ const RECONCILE_INDEX_BACKUP: &str = "index";
 const RECONCILE_COMPLETE_FILE: &str = "complete";
 const RECONCILE_COMPLETE_BYTES: &[u8] = b"complete\n";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_BASELINE_OPERATION: &str = "read_stage_index_baseline";
 const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
 const STAGE_PENDING_PREFIX: &str = ".gitvane-microvm-stage-";
 const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
@@ -234,6 +235,19 @@ fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> 
         return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
     }
     remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+pub(crate) fn is_staged_for_agent(repo: &Repository) -> Result<bool> {
+    let baseline = repo.path().join(STAGE_INDEX_BASELINE);
+    match fs::symlink_metadata(&baseline) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: STAGE_BASELINE_OPERATION,
+            path: Some(baseline),
+            detail: error.to_string(),
+        }),
+    }
 }
 
 #[cfg(unix)]

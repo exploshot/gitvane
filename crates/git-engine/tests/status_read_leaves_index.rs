@@ -10,6 +10,7 @@ const REFRESH_MARKER_PATH: &str = ".git/gitvane-status-refresh";
 const STAT_DRIFT: Duration = Duration::from_secs(5);
 const SETTLED: Duration = Duration::from_millis(3_100);
 const LOCK_PATH: &str = ".git/index.lock";
+const AGENT_BASELINE_PATH: &str = ".git/gitvane-microvm-stage-index";
 const STATUS_READS: usize = 3;
 const SLOW_FILTER_NAME: &str = "slow";
 const SLOW_CLEAN_COMMAND: &str = "sleep 0.3; cat";
@@ -61,6 +62,11 @@ fn a_requested_status_writes_the_refreshed_times_when_the_index_is_free() {
     assert!(read().entries.is_empty());
     assert_eq!(fs::read(&index).unwrap(), before);
     fs::remove_file(&lock).unwrap();
+
+    fs::write(root.join(AGENT_BASELINE_PATH), "").unwrap();
+    assert!(read().entries.is_empty());
+    assert_eq!(fs::read(&index).unwrap(), before, "a staged agent run compares this index");
+    fs::remove_file(root.join(AGENT_BASELINE_PATH)).unwrap();
 
     assert!(read().entries.is_empty());
     let refreshed = fs::read(&index).unwrap();

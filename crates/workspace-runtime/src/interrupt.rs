@@ -1,9 +1,6 @@
-use std::time::Duration;
-
 use shared_errors::{Error, Result};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
-pub const LOCK_RELEASE_BUDGET: Duration = Duration::from_secs(2);
 const EXIT_INTERRUPTED: i32 = 130;
 const EXIT_TERMINATED: i32 = 143;
 
@@ -30,7 +27,13 @@ impl Signals {
 
     pub async fn exit_when_received(mut self) {
         let status = self.received().await;
-        git_engine::release_index_locks(LOCK_RELEASE_BUDGET);
+        git_engine::finish_open_changes();
         std::process::exit(status)
+    }
+}
+
+pub async fn wait_if_ending() {
+    if git_engine::is_ending() {
+        std::future::pending::<()>().await;
     }
 }

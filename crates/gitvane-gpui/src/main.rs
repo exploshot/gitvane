@@ -229,6 +229,7 @@ fn main() {
                     tracing::warn!(%error, "running changes did not finish before the quit");
                 }
             }
+            git_engine::finish_open_changes();
             std::thread::spawn(quit::exit_if_still_running);
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {

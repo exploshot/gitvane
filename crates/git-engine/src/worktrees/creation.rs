@@ -53,6 +53,7 @@ fn add_worktree_with_placement_internal(
 
     let repo = open_repository(repo_path)?;
     let reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
+    let change = OpenChange::begin(ADD_OPERATION)?;
     let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
     let admin_root_existed =
@@ -139,6 +140,7 @@ fn add_worktree_with_placement_internal(
     }
     if run_hook {
         drop(reservation);
+        drop(change);
         let zero = crate::validation::repository_zero_oid(&repo)
             .map_err(|err| git_err(ADD_OPERATION, err))?;
         run_post_checkout_hook(&target_path, &git_dir, zero, new_oid, environment)?;
@@ -466,6 +468,7 @@ fn add_worktree_detached_at_revision(
     ensure_worktree_name_available(repo, name)?;
     let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     let temp_branch_name = temporary_detach_branch_name()?;
+    let change = OpenChange::begin(ADD_OPERATION)?;
     crate::ref_transaction::create_branch(repo, &temp_branch_name, commit.id(), environment)?;
     let state = match add_worktree_with_placement_internal(
         repo_path,
@@ -500,6 +503,7 @@ fn add_worktree_detached_at_revision(
         ));
     }
     if post_checkout == PostCheckoutHook::Run {
+        drop(change);
         let zero = crate::validation::repository_zero_oid(repo)
             .map_err(|err| git_err(ADD_OPERATION, err))?;
         run_post_checkout_hook(

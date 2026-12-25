@@ -7,7 +7,7 @@ use gitvane_cli::{
 };
 use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode};
-use workspace_runtime::interrupt::Signals;
+use workspace_runtime::interrupt::{Signals, wait_if_ending};
 
 const JSON_FLAG: &str = "--json";
 const VERSION_FLAG: &str = "--version";
@@ -240,7 +240,9 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     if !commands::handles_signals(&cli.command) {
         tokio::spawn(Signals::listen()?.exit_when_received());
     }
-    match commands::run(cli.command, &cli.global).await {
+    let outcome = commands::run(cli.command, &cli.global).await;
+    wait_if_ending().await;
+    match outcome {
         Ok(output) if json => {
             write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
             Ok(ExitCode::from(output.exit_code()))

@@ -1762,6 +1762,19 @@ impl RepositoryRuntime {
         run_on(&self.handle, body(self.providers()))
     }
 
+    fn on_provider<T, Fut>(
+        &self,
+        body: impl FnOnce(Arc<ProviderService>) -> Fut + Send + 'static,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.on_providers(move |providers| async move {
+            body(Arc::clone(providers?.environment.provider())).await
+        })
+    }
+
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self

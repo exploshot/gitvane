@@ -270,6 +270,8 @@ mod team_document_replica_iroh;
 mod team_identity;
 #[path = "../team_thread_mirror.rs"]
 mod team_thread_mirror;
+#[path = "../tool_patch.rs"]
+mod tool_patch;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../waiting_tool_calls.rs"]

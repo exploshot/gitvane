@@ -1,15 +1,20 @@
-use shared_types::agent_tooling::{MAX_TOOL_PATCH_BYTES, ToolPatch};
+use shared_types::agent_tooling::{
+    MAX_TOOL_PATCH_BYTES, TOOL_TEXT_REDACTION, ToolPatch, redact_tool_text_credentials,
+};
+use shared_types::text_safety::is_bidi_control;
 use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin};
+
+const MAX_LINE_CHARACTERS: usize = 8192;
+const LINE_CUT: &str = "[the line goes on]";
+const PATCH_CUT: &str =
+    "[The diff is longer than this. Read the rest of the file with the blob_read tool.]";
+const NO_FINAL_NEWLINE: &str = "\\ No newline at end of file";
+const NO_FILE: &str = "/dev/null";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoPatch {
     Binary,
-    Renamed,
-    Copied,
     NoContent,
-    NotText,
-    NoFinalNewline,
-    TooLarge,
     Withheld,
 }
 
@@ -17,62 +22,116 @@ impl NoPatch {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::Binary => "it is a binary file",
-            Self::Renamed => "it was renamed",
-            Self::Copied => "it was copied",
             Self::NoContent => "no line changed",
-            Self::NotText => "it is not UTF-8 text",
-            Self::NoFinalNewline => "a line has no newline at the end",
-            Self::TooLarge => "the diff is too large",
             Self::Withheld => "the diff has text that may not be passed on",
         }
     }
 }
 
-fn add_patch_text(patch: &mut String, text: &str) -> Result<(), NoPatch> {
-    if text.len() > MAX_TOOL_PATCH_BYTES.saturating_sub(patch.len()) {
-        return Err(NoPatch::TooLarge);
+fn shown_line(line: &str) -> String {
+    let mut text = String::new();
+    let mut characters = line.chars();
+    for character in characters.by_ref().take(MAX_LINE_CHARACTERS) {
+        match character {
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push('\t'),
+            hidden if hidden.is_control() || is_bidi_control(hidden) => {
+                text.extend(hidden.escape_unicode());
+            }
+            plain => text.push(plain),
+        }
     }
-    patch.push_str(text);
-    Ok(())
+    if characters.next().is_some() {
+        text.push_str(LINE_CUT);
+    }
+    let text = redact_tool_text_credentials(&text);
+    if text.trim().is_empty() || ToolPatch::new(text.clone()).is_ok() {
+        return text;
+    }
+    let mut hidden: String = text.chars().take(1).collect();
+    hidden.push_str(TOOL_TEXT_REDACTION);
+    hidden
+}
+
+fn encoded_size(line: &str) -> usize {
+    let escaped = line.bytes().filter(|byte| matches!(byte, b'"' | b'\\' | b'\t')).count();
+    line.len() + escaped + "\\n".len()
+}
+
+struct PatchText {
+    text: String,
+    room: usize,
+}
+
+impl PatchText {
+    fn add(&mut self, line: &str) -> bool {
+        let line = shown_line(line);
+        let Some(room) = self.room.checked_sub(encoded_size(&line)) else {
+            return false;
+        };
+        self.room = room;
+        self.text.push_str(&line);
+        self.text.push('\n');
+        true
+    }
+}
+
+fn header_lines(path: &str, file: &DiffFile) -> Vec<String> {
+    let old = file.old_path.as_deref().filter(|_| file.status != DiffFileStatus::Added);
+    let new = Some(path).filter(|_| file.status != DiffFileStatus::Deleted);
+    let named = |side: &str, path: Option<&str>| match path {
+        Some(path) => format!("{side}/{path}"),
+        None => NO_FILE.to_owned(),
+    };
+    let mut lines = vec![format!("diff --git a/{path} b/{path}")];
+    let moved = match file.status {
+        DiffFileStatus::Renamed => Some("rename"),
+        DiffFileStatus::Copied => Some("copy"),
+        _ => None,
+    };
+    if let Some((moved, old)) = moved.zip(old) {
+        lines.push(format!("{moved} from {old}"));
+        lines.push(format!("{moved} to {path}"));
+    }
+    if !file.hunks.is_empty() {
+        lines.push(format!("--- {}", named("a", old)));
+        lines.push(format!("+++ {}", named("b", new)));
+    }
+    lines
+}
+
+fn add_file(patch: &mut PatchText, path: &str, file: &DiffFile) -> bool {
+    header_lines(path, file).iter().all(|line| patch.add(line))
+        && file.hunks.iter().all(|hunk| {
+            patch.add(hunk.header.trim_end_matches(['\r', '\n']))
+                && hunk.lines.iter().all(|line| {
+                    let prefix = match line.origin {
+                        DiffLineOrigin::Context => ' ',
+                        DiffLineOrigin::Addition => '+',
+                        DiffLineOrigin::Deletion => '-',
+                    };
+                    let raw = String::from_utf8_lossy(&line.raw_content);
+                    match raw.strip_suffix('\n') {
+                        Some(content) => patch.add(&format!("{prefix}{content}")),
+                        None => patch.add(&format!("{prefix}{raw}")) && patch.add(NO_FINAL_NEWLINE),
+                    }
+                })
+        })
 }
 
 pub fn file_patch(path: &str, file: &DiffFile) -> Result<ToolPatch, NoPatch> {
-    match file.status {
-        DiffFileStatus::Renamed => return Err(NoPatch::Renamed),
-        DiffFileStatus::Copied => return Err(NoPatch::Copied),
-        _ if file.binary => return Err(NoPatch::Binary),
-        _ if file.hunks.is_empty() => return Err(NoPatch::NoContent),
-        _ => {}
+    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
+    if file.binary {
+        return Err(NoPatch::Binary);
     }
-    let mut patch = String::new();
-    add_patch_text(&mut patch, &format!("diff --git a/{path} b/{path}\n"))?;
-    let old_header = if file.status == DiffFileStatus::Added {
-        "--- /dev/null\n".to_owned()
-    } else {
-        format!("--- a/{path}\n")
-    };
-    let new_header = if file.status == DiffFileStatus::Deleted {
-        "+++ /dev/null\n".to_owned()
-    } else {
-        format!("+++ b/{path}\n")
-    };
-    add_patch_text(&mut patch, &old_header)?;
-    add_patch_text(&mut patch, &new_header)?;
-    for hunk in &file.hunks {
-        add_patch_text(&mut patch, &hunk.header)?;
-        for line in &hunk.lines {
-            let raw = std::str::from_utf8(&line.raw_content).map_err(|_| NoPatch::NotText)?;
-            if !raw.ends_with('\n') {
-                return Err(NoPatch::NoFinalNewline);
-            }
-            let prefix = match line.origin {
-                DiffLineOrigin::Context => " ",
-                DiffLineOrigin::Addition => "+",
-                DiffLineOrigin::Deletion => "-",
-            };
-            add_patch_text(&mut patch, prefix)?;
-            add_patch_text(&mut patch, raw)?;
-        }
+    if file.hunks.is_empty() && !moved {
+        return Err(NoPatch::NoContent);
     }
-    ToolPatch::new(patch).map_err(|_| NoPatch::Withheld)
+    let marker = encoded_size(PATCH_CUT);
+    let mut patch = PatchText { text: String::new(), room: MAX_TOOL_PATCH_BYTES - marker };
+    if !add_file(&mut patch, path, file) {
+        patch.room += marker;
+        patch.add(PATCH_CUT);
+    }
+    ToolPatch::new(patch.text).map_err(|_| NoPatch::Withheld)
 }

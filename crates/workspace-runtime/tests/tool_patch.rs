@@ -1,0 +1,80 @@
+use shared_types::agent_tooling::{ToolCallOutput, ToolResult};
+use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin};
+use workspace_runtime::tool_patch::{NoPatch, file_patch};
+
+const PATH: &str = "src/lib.rs";
+
+fn changed(status: DiffFileStatus, lines: &[&[u8]]) -> DiffFile {
+    let lines: Vec<_> = (1..)
+        .zip(lines)
+        .map(|(number, content)| DiffLine {
+            origin: DiffLineOrigin::Addition,
+            old_lineno: None,
+            new_lineno: Some(number),
+            content: String::from_utf8_lossy(content).into_owned(),
+            raw_content: content.to_vec(),
+        })
+        .collect();
+    let hunk = DiffHunk {
+        selection: None,
+        header: "@@ -0,0 +1 @@\n".to_owned(),
+        old_start: 0,
+        old_lines: 0,
+        new_start: 1,
+        new_lines: 1,
+        lines,
+    };
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: Some("src/old.rs".to_owned()),
+        new_path: Some(PATH.to_owned()),
+        status,
+        binary: false,
+        old_blob: None,
+        new_blob: None,
+        encoding: None,
+        hunks: if hunk.lines.is_empty() { Vec::new() } else { vec![hunk] },
+        content_unchanged: false,
+    }
+}
+
+#[test]
+fn one_line_that_may_not_be_passed_on_does_not_hide_the_file() {
+    let lines: [&[u8]; 6] = [
+        b"first\r\n",
+        b"api_key = \"abcdef\"\n",
+        b"caf\xe9\n",
+        b"\x1b[31m\xe2\x80\xaered\n",
+        b"\n",
+        b"last",
+    ];
+    let patch = file_patch(PATH, &changed(DiffFileStatus::Modified, &lines)).expect("patch");
+    let shown: Vec<_> = patch.as_str().lines().skip(4).collect();
+    assert_eq!(shown.len(), lines.len() + 1, "{shown:?}");
+    assert_eq!(shown[0], "+first\\r");
+    assert!(!shown[1].contains("abcdef"));
+    assert_eq!(shown[2], "+caf\u{fffd}");
+    assert_eq!(shown[3], "+\\u{1b}[31m\\u{202e}red");
+    assert_eq!(shown[4..], ["+", "+last", "\\ No newline at end of file"]);
+}
+
+#[test]
+fn a_large_diff_is_cut_with_a_marker_and_still_fits_a_tool_answer() {
+    let line = b"\t\"quoted\" \\ text\n".as_slice();
+    let file = changed(DiffFileStatus::Modified, &vec![line; 20_000]);
+    let patch = file_patch(PATH, &file).expect("patch");
+    assert!(patch.as_str().lines().count() > 1000);
+    assert!(patch.as_str().ends_with("with the blob_read tool.]\n"));
+    ToolCallOutput::new(ToolResult::CommitDiff { patch }, false).expect("answer");
+}
+
+#[test]
+fn a_renamed_file_is_shown_and_a_binary_one_is_not() {
+    let renamed = file_patch(PATH, &changed(DiffFileStatus::Renamed, &[])).expect("patch");
+    assert!(renamed.as_str().contains("rename from src/old.rs\nrename to src/lib.rs\n"));
+    let binary = DiffFile { binary: true, ..changed(DiffFileStatus::Modified, &[b"text\n"]) };
+    assert_eq!(file_patch(PATH, &binary), Err(NoPatch::Binary));
+    let empty = changed(DiffFileStatus::Modified, &[]);
+    assert_eq!(file_patch(PATH, &empty), Err(NoPatch::NoContent));
+}

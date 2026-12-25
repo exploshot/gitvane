@@ -374,12 +374,13 @@ async fn commit_diff_of_a_review_run_shows_the_reviewed_change() {
 }
 
 #[tokio::test]
-async fn commit_diff_of_a_review_run_names_a_file_it_cannot_show() {
+async fn commit_diff_of_a_review_run_shows_every_line_it_may_pass_on() {
     let allowed = policy(&[(GitVaneTool::CommitDiff, McpDecision::Allow)]);
-    let run = ReviewRun::changing("first\nafter", allowed, |base, head| {
-        format!("{REVIEW_TARGET_PREFIX}{base}:{head}")
-    })
-    .await;
+    let run =
+        ReviewRun::changing("first\npassword=hunter2\nafter\r\nlast", allowed, |base, head| {
+            format!("{REVIEW_TARGET_PREFIX}{base}:{head}")
+        })
+        .await;
     let grant = run
         .tooling
         .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff])
@@ -395,8 +396,10 @@ async fn commit_diff_of_a_review_run_names_a_file_it_cannot_show() {
     let ToolResult::CommitDiff { patch } = output.content() else {
         panic!("not a commit_diff result");
     };
-    assert!(patch.as_str().contains(CHANGED_FILE), "{}", patch.as_str());
-    assert!(patch.as_str().contains("blob_read"), "{}", patch.as_str());
+    let patch = patch.as_str();
+    assert!(patch.contains("+after\\r\n+last\n\\ No newline at end of file\n"), "{patch}");
+    assert!(patch.contains("-before\n"), "{patch}");
+    assert!(!patch.contains("hunter2"), "{patch}");
 }
 
 #[tokio::test]

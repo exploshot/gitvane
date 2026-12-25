@@ -13,15 +13,13 @@ pub fn preview_bisect(
     request: &BisectRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BisectPreview, Error> {
-    let repo = crate::repository::open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     super::validate_bisect_paths(&request.paths)?;
     let good_id = crate::revision::revparse_peeled(&repo, &request.good, ObjectType::Commit)?.id();
     let bad_id = crate::revision::revparse_peeled(&repo, &request.bad, ObjectType::Commit)?.id();
     let merge_base_first = super::classify_pair(&repo, good_id, bad_id, PREVIEW_OPERATION)?;
     let (first_commit, commits, steps) = if merge_base_first {
-        let merge_base = repo
-            .merge_base(good_id, bad_id)
-            .map_err(|error| crate::repository::git_err(PREVIEW_OPERATION, error))?;
+        let merge_base = super::initial_merge_base(&repo, bad_id, good_id)?;
         (merge_base.to_string(), 1, None)
     } else {
         let bad_text = bad_id.to_string();

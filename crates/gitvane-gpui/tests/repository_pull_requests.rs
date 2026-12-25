@@ -509,6 +509,7 @@ mod stack_layers_detail {
     #[test]
     fn the_stack_section_lists_layers_with_the_base_branch_at_the_bottom() {
         let mut cx = TestAppContext::single();
+        cx.update(gpui_component::init);
         let (_host, window) = cx.add_window_view(DetailHost::new);
         support::redraw(window);
         let base = support::bounds(window, stack_layer_row_selector(BASE_BRANCH))

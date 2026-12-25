@@ -224,7 +224,11 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
             incomplete: None,
             notices: Vec::new(),
         }),
-        transitive: Vec::new(),
+        transitive: vec![matched_insight(
+            child_identity(),
+            "1.4.2",
+            DependencyInsightStatus::Clear,
+        )],
         online: true,
     };
     let fetch = |rows| {
@@ -305,7 +309,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
     );
     check(&model, RiskGroup::MinorBehind, StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED);
     let (generation, rows) = model.begin_reevaluation().expect("a policy change reads again");
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 2, "direct and transitive packages are read again");
     let _ = model.apply_releases(
         reload.generation,
         fetch(vec![release(UpdateStatus::UpToDate, RiskGroup::UpToDate)]),

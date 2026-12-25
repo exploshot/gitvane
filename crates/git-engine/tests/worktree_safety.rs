@@ -11,6 +11,9 @@ use super::status_matches_git::{git, write};
 
 const HOSTILE_DEPTH: usize = 2_100;
 const INDEX_CHECKSUM: [u8; 20] = [0; 20];
+const SHARED_ID: [u8; 20] = [7; 20];
+const DOUBLINGS: usize = 40;
+const LONG_NAME: usize = 200;
 const NOTICE_LOCK: &str = "if test -e .git/index.lock; then echo held; else echo free; fi \
                            >> .git/lock-seen; cat";
 
@@ -141,6 +144,17 @@ fn an_index_out_of_order_is_an_error() {
     assert!(get_repository_status(root.to_str().unwrap()).is_err());
 }
 
+fn nested_tree(repo: &git2::Repository) -> git2::Oid {
+    let blob = repo.blob(b"deep\n").unwrap();
+    let mut item = (blob, i32::from(git2::FileMode::Blob));
+    for _ in 0..HOSTILE_DEPTH {
+        let mut builder = repo.treebuilder(None).unwrap();
+        builder.insert("d", item.0, item.1).unwrap();
+        item = (builder.write().unwrap(), i32::from(git2::FileMode::Tree));
+    }
+    item.0
+}
+
 #[test]
 fn folders_nested_without_end_are_an_error() {
     let directory = tempfile::tempdir().unwrap();
@@ -161,16 +175,9 @@ fn folders_nested_without_end_are_an_error() {
     assert!(get_repository_status(root.to_str().unwrap()).is_ok());
 
     let repo = git2::Repository::open(root).unwrap();
-    let blob = repo.blob(b"deep\n").unwrap();
-    let mut item = (blob, i32::from(git2::FileMode::Blob));
-    for _ in 0..HOSTILE_DEPTH {
-        let mut builder = repo.treebuilder(None).unwrap();
-        builder.insert("d", item.0, item.1).unwrap();
-        item = (builder.write().unwrap(), i32::from(git2::FileMode::Tree));
-    }
     let author = test_support::test_signature();
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let tree = repo.find_tree(item.0).unwrap();
+    let tree = repo.find_tree(nested_tree(&repo)).unwrap();
     repo.commit(Some("HEAD"), &author, &author, "deep", &tree, &[&parent]).unwrap();
     assert!(get_repository_status(root.to_str().unwrap()).is_err());
 }
@@ -197,4 +204,73 @@ fn attributes_outside_the_sparse_patterns_apply_to_the_files_that_are_written() 
         checkout(root, target).unwrap();
         assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), content, "{target}");
     }
+}
+
+fn index_with(entries: &[u8], count: u8, extension: &[u8]) -> Vec<u8> {
+    [b"DIRC\0\0\0\x02\0\0\0".as_slice(), &[count], entries, extension, &INDEX_CHECKSUM].concat()
+}
+
+fn is_refused(root: &Path, index: &[u8]) {
+    fs::write(root.join(".git/index"), index).unwrap();
+    assert!(get_repository_status(root.to_str().unwrap()).is_err());
+    assert!(git2::Repository::open(root).unwrap().index().is_err());
+}
+
+#[test]
+fn a_shared_index_that_names_itself_is_an_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    with_branches(root, "");
+    let index = index_with(b"", 0, &[b"link\0\0\0\x14".as_slice(), &SHARED_ID].concat());
+    let shared = git2::Oid::from_bytes(&SHARED_ID).unwrap();
+    fs::write(root.join(format!(".git/sharedindex.{shared}")), &index).unwrap();
+    is_refused(root, &index);
+}
+
+fn sparse_index(tree: git2::Oid) -> Vec<u8> {
+    let entry = [
+        [0; 24].as_slice(),
+        &u32::from(git2::FileMode::Tree).to_be_bytes(),
+        &[0; 12],
+        tree.as_bytes(),
+        b"\0\x02d/",
+        &[0; 8],
+    ]
+    .concat();
+    index_with(&entry, 1, b"sdir\0\0\0\0")
+}
+
+#[test]
+fn a_sparse_directory_without_end_is_an_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    with_branches(root, "");
+    let repo = git2::Repository::open(root).unwrap();
+    let mode = i32::from(git2::FileMode::Tree);
+    let deep = nested_tree(&repo);
+    let mut wide = repo.head().unwrap().peel_to_tree().unwrap().id();
+    fs::write(root.join(".git/index"), sparse_index(wide)).unwrap();
+    assert_eq!(repo.index().unwrap().len(), 4);
+    for _ in 0..DOUBLINGS {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for letter in ["a", "b"] {
+            builder.insert(letter.repeat(LONG_NAME), wide, mode).unwrap();
+        }
+        wide = builder.write().unwrap();
+    }
+    for tree in [deep, wide] {
+        is_refused(root, &sparse_index(tree));
+    }
+}
+
+#[test]
+fn an_empty_path_or_a_folder_in_an_ordinary_index_is_an_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    with_branches(root, "");
+    let repo = git2::Repository::open(root).unwrap();
+    let mut folder = sparse_index(repo.head().unwrap().peel_to_tree().unwrap().id());
+    let signature = folder.windows(4).position(|bytes| bytes == b"sdir").unwrap();
+    folder.drain(signature..signature + 8);
+    is_refused(root, &folder);
 }

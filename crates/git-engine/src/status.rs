@@ -30,8 +30,8 @@ mod worktree_changes;
 
 use head_changes::{HeadChange, head_changes};
 pub(crate) use ignore_rules::SparsePatterns;
-pub(crate) use index_file::shared_index_name;
 use index_file::{Entry, IndexFile};
+pub(crate) use index_file::{is_plain_index, shared_index_name};
 use renames::{Side, pair_renames};
 use untracked::untracked_paths;
 pub(crate) use worktree_changes::repository_head;

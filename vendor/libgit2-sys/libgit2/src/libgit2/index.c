@@ -3046,7 +3046,17 @@ static int open_shared_index(git_index **out, git_index *index, const git_oid *i
 
 	if ((error = git_fs_path_dirname_r(&path, index->index_file_path)) < 0 ||
 	    (error = git_str_printf(&path, "/" INDEX_SHARED_FILE_PREFIX "%s", git_oid_tostr_s(id))) < 0 ||
-	    (error = git_index_open_ext(out, path.ptr, &opts)) < 0)
+	    (error = git_index_new_ext(out, &opts)) < 0)
+		goto done;
+
+	(*out)->is_shared = 1;
+	(*out)->index_file_path = git__strdup(path.ptr);
+	if (!(*out)->index_file_path) {
+		error = -1;
+		goto done;
+	}
+
+	if ((error = git_index_read(*out, true)) < 0)
 		goto done;
 
 	if (!(*out)->on_disk ||
@@ -3143,74 +3153,124 @@ done:
 	return error;
 }
 
+#define SPARSE_MAX_DEPTH 2048
+#define SPARSE_MAX_BYTES ((size_t)1024 * 1024 * 1024)
+
 struct sparse_expansion {
 	git_index *index;
-	const char *directory;
+	git_str path;
+	size_t bytes;
+	bool measured;
 	git_vector entries;
 };
 
-static int expand_sparse_cb(
-	const char *root, const git_tree_entry *tentry, void *payload)
+static int expand_sparse_entry(
+	struct sparse_expansion *expansion, const git_tree_entry *tentry)
 {
-	struct sparse_expansion *expansion = payload;
 	git_index_entry *entry = NULL;
-	git_str path = GIT_STR_INIT;
 	int error;
 
-	if (git_tree_entry__is_tree(tentry))
-		return 0;
-
-	if ((error = git_str_printf(&path, "%s%s%s", expansion->directory, root, tentry->filename)) < 0 ||
-	    (error = index_entry_create(&entry, INDEX_OWNER(expansion->index), path.ptr, NULL, false)) < 0)
-		goto done;
+	if ((error = index_entry_create(&entry, INDEX_OWNER(expansion->index),
+			expansion->path.ptr, NULL, false)) < 0)
+		return error;
 
 	entry->mode = git_tree_entry_filemode(tentry);
 	git_oid_cpy(&entry->id, git_tree_entry_id(tentry));
 	entry->flags = GIT_INDEX_ENTRY_EXTENDED;
 	entry->flags_extended = GIT_INDEX_ENTRY_SKIP_WORKTREE;
-	index_entry_adjust_namemask(entry, path.size);
+	index_entry_adjust_namemask(entry, expansion->path.size);
 
 	if ((error = git_vector_insert(&expansion->entries, entry)) < 0)
 		index_entry_free(entry);
-
-done:
-	git_str_dispose(&path);
 	return error;
+}
+
+/*
+ * Runs twice: the first run measures what the second one will need, so that
+ * a few trees that repeat each other cannot fill the memory.
+ */
+static int expand_sparse_tree(
+	struct sparse_expansion *expansion, const git_oid *id, size_t depth)
+{
+	const size_t length = expansion->path.size;
+	const git_tree_entry *tentry;
+	git_tree *tree;
+	size_t i;
+	int error;
+
+	if (depth > SPARSE_MAX_DEPTH)
+		return index_error_invalid("sparse directory is nested too deeply");
+
+	if ((error = git_tree_lookup(&tree, INDEX_OWNER(expansion->index), id)) < 0)
+		return error;
+
+	for (i = 0; !error && i < git_tree_entrycount(tree); i++) {
+		tentry = git_tree_entry_byindex(tree, i);
+
+		git_str_truncate(&expansion->path, length);
+		if ((error = git_str_puts(&expansion->path, git_tree_entry_name(tentry))) < 0)
+			break;
+
+		if (!expansion->measured) {
+			expansion->bytes += sizeof(struct entry_internal) + expansion->path.size;
+			if (expansion->bytes > SPARSE_MAX_BYTES) {
+				error = index_error_invalid("sparse directory is too large");
+				break;
+			}
+		}
+
+		if (git_tree_entry__is_tree(tentry)) {
+			if (!(error = git_str_putc(&expansion->path, '/')))
+				error = expand_sparse_tree(expansion, git_tree_entry_id(tentry), depth + 1);
+		} else if (expansion->measured) {
+			error = expand_sparse_entry(expansion, tentry);
+		}
+	}
+
+	git_tree_free(tree);
+	return error;
+}
+
+static int expand_sparse_directories(struct sparse_expansion *expansion)
+{
+	git_index_entry *entry;
+	size_t i;
+	int error;
+
+	git_vector_foreach(&expansion->index->entries, i, entry) {
+		if (entry->mode != GIT_FILEMODE_TREE)
+			continue;
+		if (git__suffixcmp(entry->path, "/"))
+			return index_error_invalid("sparse directory without a slash");
+		if ((error = git_str_sets(&expansion->path, entry->path)) < 0 ||
+		    (error = expand_sparse_tree(expansion, &entry->id, 0)) < 0)
+			return error;
+	}
+
+	return 0;
 }
 
 int git_index__expand_sparse_directories(git_index *index)
 {
-	struct sparse_expansion expansion = { index, NULL, GIT_VECTOR_INIT };
-	git_repository *repo = INDEX_OWNER(index);
+	struct sparse_expansion expansion = { index, GIT_STR_INIT, 0, false, GIT_VECTOR_INIT };
 	git_index_entry *entry;
 	size_t i, kept = 0, directories = 0;
 	int error = 0;
 
-	if (!repo)
+	if (!INDEX_OWNER(index))
 		return 0;
 
-	git_vector_foreach(&index->entries, i, entry) {
-		git_tree *tree;
-
-		if (entry->mode != GIT_FILEMODE_TREE)
-			continue;
-
-		directories++;
-		expansion.directory = entry->path;
-		if (!git__suffixcmp(entry->path, "/"))
-			error = git_tree_lookup(&tree, repo, &entry->id);
-		else
-			error = index_error_invalid("sparse directory without a slash");
-		if (error < 0)
-			goto done;
-
-		error = git_tree_walk(tree, GIT_TREEWALK_PRE, expand_sparse_cb, &expansion);
-		git_tree_free(tree);
-		if (error < 0)
-			goto done;
-	}
+	git_vector_foreach(&index->entries, i, entry)
+		if (entry->mode == GIT_FILEMODE_TREE)
+			directories++;
 
 	if (!directories)
+		return 0;
+
+	if ((error = expand_sparse_directories(&expansion)) < 0)
+		goto done;
+	expansion.measured = true;
+	if ((error = expand_sparse_directories(&expansion)) < 0)
 		goto done;
 
 	git_vector_foreach(&index->entries, i, entry) {
@@ -3237,6 +3297,7 @@ done:
 	git_vector_foreach(&expansion.entries, i, entry)
 		index_entry_free(entry);
 	git_vector_dispose(&expansion.entries);
+	git_str_dispose(&expansion.path);
 	return error;
 }
 
@@ -3245,6 +3306,9 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 	int error = 0;
 	const char *split = NULL;
 	size_t split_size = 0;
+	bool sparse = false;
+	git_index_entry *checked;
+	size_t position;
 	unsigned int i;
 	struct index_header header = { 0 };
 	unsigned char checksum[GIT_HASH_MAX_SIZE];
@@ -3329,6 +3393,8 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 		if (memcmp(buffer, INDEX_EXT_SPLIT_SIG, 4) == 0) {
 			split = buffer + sizeof(struct index_extension_header);
 			split_size = extension_size - sizeof(struct index_extension_header);
+		} else if (memcmp(buffer, INDEX_EXT_SPARSE_SIG, 4) == 0) {
+			sparse = true;
 		}
 
 		seek_forward(extension_size);
@@ -3357,6 +3423,11 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 
 #undef seek_forward
 
+	if (index->is_shared && (split || sparse)) {
+		error = index_error_invalid("shared index that needs another file or tree");
+		goto done;
+	}
+
 	if (split) {
 		if ((error = read_split_index(index, split, split_size)) < 0)
 			goto done;
@@ -3366,13 +3437,14 @@ static int parse_index(git_index *index, const char *buffer, size_t buffer_size)
 	/* Entries are stored case-sensitively on disk, so re-sort now if
 	 * in-memory index is supposed to be case-insensitive
 	 */
-	git_vector_set_sorted(&index->entries, !index->ignore_case);
+	git_vector_set_sorted(&index->entries, !split && !index->ignore_case);
 	git_vector_sort(&index->entries);
 
-	if (index->entries.length &&
-	    *((git_index_entry *)index->entries.contents[0])->path == '\0') {
-		error = index_error_invalid("entry without a path");
-		goto done;
+	git_vector_foreach(&index->entries, position, checked) {
+		if (*checked->path == '\0' || (checked->mode == GIT_FILEMODE_TREE && !sparse)) {
+			error = index_error_invalid("entry without a path or a directory");
+			goto done;
+		}
 	}
 
 	if ((split && (error = rebuild_entries_map(index)) < 0) ||

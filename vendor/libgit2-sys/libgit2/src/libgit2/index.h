@@ -46,6 +46,7 @@ struct git_index {
 	unsigned int distrust_filemode:1;
 	unsigned int no_symlinks:1;
 	unsigned int dirty:1;	/* whether we have unsaved changes */
+	unsigned int is_shared:1;	/* the shared part of a split index */
 
 	git_tree_cache *tree;
 	git_pool tree_pool;

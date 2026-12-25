@@ -105,6 +105,12 @@ pub(crate) fn shared_index_name(
     Ok(shared.map(|id| format!("{SHARED_INDEX_PREFIX}{id}")))
 }
 
+pub(crate) fn is_plain_index(path: &Path, format: ObjectFormat) -> Result<bool, Error> {
+    let bytes = std::fs::read(path).map_err(|error| file_error(path, error))?;
+    let content = Reader::of(&bytes, format)?.content()?;
+    Ok(content.shared.is_none() && !content.sparse)
+}
+
 impl IndexFile {
     pub(super) fn read(repo: &Repository) -> Result<Self, Error> {
         let path = &index_path(repo);

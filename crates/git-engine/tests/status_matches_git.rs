@@ -112,6 +112,7 @@ fn holds(root: &Path, signature: &[u8]) -> bool {
 
 fn split_index(root: &Path) {
     git(root, &["config", "splitIndex.maxPercentChange", "100"]);
+    git(root, &["config", "core.ignoreCase", "false"]);
     git(root, &["update-index", "--split-index"]);
     write(root, "b.txt", "replaced\n");
     write(root, "new.txt", "added\n");

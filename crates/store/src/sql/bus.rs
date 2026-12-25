@@ -1836,13 +1836,15 @@ where
     })
 }
 
+type ReceivingRun = (String, bool);
+
 pub(crate) fn send_review_validated<F>(
     durable: &DurableEngine,
     human_id: &str,
     request: &StoredBusSendRequest,
     run_ids: &[String],
     mut decide: F,
-) -> Result<(StoredBusSendOutcome, Option<(String, bool)>, bool)>
+) -> Result<(StoredBusSendOutcome, Option<ReceivingRun>, bool)>
 where
     F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision>,
 {

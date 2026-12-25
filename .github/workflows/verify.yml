@@ -50,6 +50,7 @@ jobs:
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
     strategy:
       fail-fast: false
       max-parallel: 1

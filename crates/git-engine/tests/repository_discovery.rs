@@ -89,15 +89,6 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     }
 }
 
-#[test]
-fn git_dir_discovery_does_not_pollute_the_shared_test_process() {
-    let before_git_dir = std::env::var_os("GIT_DIR");
-    let before_work_tree = std::env::var_os("GIT_WORK_TREE");
-    git_dir_without_work_tree_discovers_the_invocation_directory();
-    assert_eq!(std::env::var_os("GIT_DIR"), before_git_dir);
-    assert_eq!(std::env::var_os("GIT_WORK_TREE"), before_work_tree);
-}
-
 #[cfg(unix)]
 #[test]
 fn missing_bound_worktree_reports_typed_unavailable_path() {

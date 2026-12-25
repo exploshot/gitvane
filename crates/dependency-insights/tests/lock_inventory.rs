@@ -368,6 +368,32 @@ fn diff_pairs_each_version_of_a_crate_locked_twice() {
     assert_eq!(pairs, vec![("0.8.5", "0.8.6"), ("0.9.9", "0.10.0")]);
 }
 
+#[test]
+fn diff_compares_declared_requirements_without_a_lock_file() {
+    let unlocked = |dependencies: &str| {
+        let mut documents = cargo_documents(dependencies, "");
+        documents.remove("Cargo.lock");
+        documents
+    };
+    let (_, _, diff) = diffed(unlocked("a='1'\nb='1'"), unlocked("a='2'\nc='1'")).expect("diff");
+    let changes: Vec<(&str, Option<&str>, Option<&str>)> = diff
+        .changed
+        .iter()
+        .map(|change| (change.identity.name.as_str(), change.from.as_deref(), change.to.as_deref()))
+        .collect();
+    assert_eq!(
+        changes,
+        vec![("a", Some("1"), Some("2")), ("b", Some("1"), None), ("c", None, Some("1"))]
+    );
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
+        registry_package("a", "1.0.0", &[]),
+    );
+    let (base, _, diff) = diffed(cargo_documents("a='1'", &lock), unlocked("a='1'")).expect("diff");
+    assert_eq!(base.nodes.len(), 1);
+    assert_eq!(diff.changed, Vec::new());
+}
+
 fn npm_v1_documents(manifest: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         ("package.json".to_owned(), manifest.as_bytes().to_vec()),

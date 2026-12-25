@@ -15,6 +15,7 @@ use crate::watch_refresh::{Mounted, mount};
 
 const MAIN_BRANCH: &str = "main";
 const OTHER_BRANCH: &str = "aaa";
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const OTHER_BRANCH_CHOICE: usize = 1;
 const TRIGGER_INSET: f32 = 6.0;
 
@@ -22,20 +23,22 @@ fn commit_manifest(repository: &Path, dependency: &str) {
     let manifest = format!(
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dependency} = \"1\"\n"
     );
+    let lockfile = format!(
+        "version = 3\n\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\ndependencies = [\"{dependency}\"]\n\n[[package]]\nname = \"{dependency}\"\nversion = \"1.0.0\"\nsource = \"{CRATES_IO}\"\n"
+    );
     std::fs::write(repository.join("Cargo.toml"), manifest).expect("manifest");
-    git(repository, &["add", "Cargo.toml"]);
+    std::fs::write(repository.join("Cargo.lock"), lockfile).expect("lockfile");
+    git(repository, &["add", "Cargo.toml", "Cargo.lock"]);
     git(repository, &["commit", "--quiet", "-m", dependency]);
 }
 
-fn open_base_panel(mounted: &mut Mounted<'_>) -> String {
+fn open_base_panel(mounted: &mut Mounted<'_>) {
     let choice = choice_id(DEPENDENCIES_REF_BASE_SELECTOR, OTHER_BRANCH_CHOICE).to_string();
     let row = support::bounds(mounted.cx, DEPENDENCIES_REF_BASE_SELECTOR.to_owned())
         .expect("base ref row");
     let trigger = point(row.left() + px(TRIGGER_INSET), row.bottom() - px(TRIGGER_INSET));
     mounted.cx.simulate_click(trigger, Modifiers::none());
-    let listed = choice.clone();
-    mounted.wait_until(move |mounted| mounted.present(listed.clone()), "no ref panel");
-    choice
+    mounted.wait_until(move |mounted| mounted.present(choice.clone()), "no ref panel");
 }
 
 #[test]
@@ -71,7 +74,13 @@ fn the_ref_panel_picks_by_keyboard_and_closes_when_the_focus_leaves() {
         "the highlighted ref was not picked",
     );
 
-    let choice = open_base_panel(&mut mounted);
+    mounted.cx.simulate_keystrokes("down");
+    let choice = choice_id(DEPENDENCIES_REF_BASE_SELECTOR, OTHER_BRANCH_CHOICE).to_string();
+    let listed = choice.clone();
+    mounted.wait_until(
+        move |mounted| mounted.present(listed.clone()),
+        "the focus did not return to the trigger",
+    );
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::History, cx));
     mounted.redraw();
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));

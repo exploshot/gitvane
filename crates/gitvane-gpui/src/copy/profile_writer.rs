@@ -14,11 +14,11 @@ fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
     }
 }
 
-pub fn profile_writer_label(state: ProfileWriterState) -> &'static str {
+pub fn profile_writer_label(state: ProfileWriterState) -> Option<&'static str> {
     match state {
-        ProfileWriterState::Alone => "Sole writer",
-        ProfileWriterState::DaemonPeer => "Daemon shares profile",
-        ProfileWriterState::Unknown { .. } => "Peer state unknown",
+        ProfileWriterState::Alone => None,
+        ProfileWriterState::DaemonPeer => Some("Daemon shares profile"),
+        ProfileWriterState::Unknown { .. } => Some("Peer state unknown"),
     }
 }
 

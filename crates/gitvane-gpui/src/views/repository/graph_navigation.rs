@@ -25,6 +25,27 @@ impl RepositoryView {
         self.focus_find(cx);
     }
 
+    pub fn find_in_history(&mut self, term: String, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        self.show_subview(RepositorySubview::History, cx);
+        self.select_find_scope(FindScope::Commits, cx);
+        self.focus_find(cx);
+        self.find.set_query(term);
+        self.find.await_hit();
+        self.seek_awaited_hit(cx);
+    }
+
+    pub(super) fn seek_awaited_hit(&mut self, cx: &mut Context<Self>) {
+        if self.find.awaiting() {
+            self.step_find(true, cx);
+            if self.graph.history_ended() {
+                self.find.stop_awaiting();
+            }
+        }
+    }
+
     pub(super) fn stop_file_search(&mut self, cx: &mut Context<Self>) {
         self.file_search_debounce = None;
         self.cancel_flight(LoadKind::FileSearch, cx);
@@ -116,7 +137,7 @@ impl RepositoryView {
             push_note(&self.messages, copy::CODE_SEARCH_FILES_FAILED, None, cx);
             return;
         };
-        self.open_revision_file_at_line(head, found.path, found.line as usize, cx);
+        self.open_revision_file_at_line(head, found.path, Some(found.line as usize), cx);
         cx.notify();
     }
 

@@ -1,10 +1,10 @@
 use std::collections::HashMap;
+use workspace_runtime::commit_query::CommitQuery;
 
 use shared_errors::Error;
 use shared_types::durable::MAX_GRAPH_PAGE_SIZE;
 use shared_types::{BranchRef, CommitNode};
 
-use super::graph::commit_matches;
 use super::management::ManagementAction;
 use super::repository::Listing;
 
@@ -125,11 +125,7 @@ impl SubmoduleHistory {
     }
 
     pub fn visible(&self) -> Vec<(usize, &CommitNode)> {
-        let needle = self.query.trim().to_lowercase();
-        self.nodes()
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| needle.is_empty() || commit_matches(node, &needle))
-            .collect()
+        let query = CommitQuery::new(&self.query);
+        self.nodes().iter().enumerate().filter(|(_, node)| query.matches(node)).collect()
     }
 }

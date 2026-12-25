@@ -9,7 +9,7 @@ Desktop exports need a clean working tree so they can record the source commit.
 | Command | Target | Output |
 | --- | --- | --- |
 | `make gpui-bundle GPUI_BUNDLE_TARGET=linux` | x86_64 Linux | `dist/gpui-bundle-linux/gitvane_<version>_amd64.deb` |
-| `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 11.0 or later | `dist/gpui-bundle-macos/GitVane.app.zip` |
+| `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 11.0 or later | `dist/gpui-bundle-macos/GitVane.dmg` |
 
 Each output directory includes `SHA256SUMS` and `source-revision.txt`. Verify
 checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or
@@ -21,7 +21,7 @@ registry. A manual dispatch on a tag with `publish` enabled can create a draft
 GitHub release. The tag has to name the version in `Cargo.toml`. A tag like
 `v0.1.0-beta.1` or `v0.1.0-rc.1` makes a pre-release, whose macOS app may come
 without Apple's paid signature. A tag like `v0.1.0` requires a notarized macOS
-bundle. This describes the workflow, not the availability of a published release. AppImage and DMG packaging are not
+bundle. This describes the workflow, not the availability of a published release. AppImage packaging is not
 implemented.
 
 ### Linux
@@ -50,8 +50,11 @@ build those separately if needed.
 ### macOS
 
 The macOS build needs `MACOS_SDK` pointing to a complete SDK directory, or
-`xcrun` from the Xcode command line tools. Extract `GitVane.app.zip`, copy
-`GitVane.app` into `/Applications` and start it.
+`xcrun` from the Xcode command line tools.
+
+1. Open `GitVane.dmg`.
+2. Drag `GitVane.app` onto the `Applications` folder next to it.
+3. Start GitVane from Applications, then eject the `GitVane` disk.
 
 `signing.txt` in the output directory says `adhoc`, `signed` or `notarized`.
 Without signing secrets the bundle is ad-hoc signed. `APPLE_CERTIFICATE` and
@@ -60,7 +63,7 @@ Without signing secrets the bundle is ad-hoc signed. `APPLE_CERTIFICATE` and
 See [`tools/ci/desktop-bundles.md`](../tools/ci/desktop-bundles.md) for the formats.
 
 macOS 15 and later block an app without a notarization at its first start. Compare the checksum
-of the download first. Try to open the app once, then choose **Open Anyway** in
+of the download first. Try to start the app once, then choose **Open Anyway** in
 System Settings > Privacy & Security. Only do this for a download from our own
 releases. Test versions may ask for the keychain again after an update.
 

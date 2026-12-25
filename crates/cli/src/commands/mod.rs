@@ -89,7 +89,7 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
-use crate::lfs_checkout::naming_left_files;
+use crate::lfs_checkout::{load_remote_files, naming_left_files};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -1093,6 +1093,9 @@ where
         }
     };
     let output = dispatch(command, &target, global, placement, mcp).await;
+    if output.is_ok() && target.has_changed_remote() {
+        Box::pin(load_remote_files(&target)).await;
+    }
     let closed = close(target).await;
     match insights_command {
         Some(insights::InsightsCommand::Messages) => {

@@ -37,7 +37,7 @@ const EXTENSION_SMUDGE: &str = "smudge";
 const EXTENSION_PRIORITY: &str = "priority";
 const POINTER_EXTENSION_PREFIX: &str = "ext-";
 const POINTER_HASH_PREFIX: &str = "sha256:";
-const MAX_FETCHED_BYTES: u64 = 1024 * 1024 * 1024;
+pub(crate) const MAX_FETCHED_BYTES: u64 = 1024 * 1024 * 1024;
 const FREE_SPACE_RESERVE: u64 = 256 * 1024 * 1024;
 const WAIT_STEP: Duration = Duration::from_millis(20);
 const NO_SOURCE: &str = "no Git LFS download is configured";
@@ -59,6 +59,7 @@ const CONFIG_TOO_LARGE: &str = "the Git LFS configuration is too large";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LfsFile {
     pub path: PathBuf,
+    pub blob_oid: String,
     pub object: LfsObject,
 }
 
@@ -111,7 +112,7 @@ impl FreeSpace {
     }
 }
 
-fn free_bytes(path: &Path) -> Result<u64, Error> {
+pub(crate) fn free_bytes(path: &Path) -> Result<u64, Error> {
     let space = rustix::fs::statvfs(path).map_err(failed)?;
     Ok(space.f_bavail.saturating_mul(space.f_frsize).saturating_sub(FREE_SPACE_RESERVE))
 }
@@ -390,7 +391,7 @@ pub(crate) struct LfsFetches {
     halted: Option<Error>,
     server: Option<Arc<LfsServer>>,
     permission: Option<LfsPermission>,
-    left: BTreeMap<PathBuf, (LfsObject, Error)>,
+    left: BTreeMap<PathBuf, LeftPointer>,
 }
 
 impl LfsFetches {
@@ -486,18 +487,14 @@ impl LfsFetches {
     }
 
     pub(crate) fn leave(&mut self, file: LfsFile, reason: Error) {
-        self.left.insert(file.path, (file.object, reason));
+        self.left.insert(file.path.clone(), LeftPointer { file, reason });
     }
 
     pub(crate) fn report(self, repo: &Repository) {
         if self.left.is_empty() {
             return;
         }
-        let files: Vec<_> = self
-            .left
-            .into_iter()
-            .map(|(path, (object, reason))| LeftPointer { file: LfsFile { path, object }, reason })
-            .collect();
+        let files: Vec<_> = self.left.into_values().collect();
         match OBJECT_SOURCE.get() {
             Some(source) => source.left_as_pointers(repository_root(repo), files),
             None => tracing::warn!(files = files.len(), "Git LFS files stayed pointers"),

@@ -1,16 +1,29 @@
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use git_engine::{LeftPointer, LfsPermission};
+use crate::target::Target;
+use git_engine::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{
-    LfsReports, LfsTransfer, install_lfs_checkout, left_pointer_lines, split_questions,
+    LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
 };
+use gitvane_core::lfs_download::LfsDownloads;
+use gitvane_core::remote_lfs::{NamedFiles, RemoteWorkspace, named_files};
 use shared_errors::Error;
+use shared_types::{LfsDownloadRequest, LfsDownloadResult};
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, MutexGuard};
+use workspace_runtime::lfs_files::{LfsHost, left_files_of};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LEFT_AS_POINTERS: &str = "these Git LFS files stayed pointers";
 const ALLOWED_BY: &str = "to download them this once, run";
+const REMEMBERED_BY: &str =
+    "to sign in there, remember this address for the workspace and download them, run";
+const INSIDE: &str = " (inside a private network or on this computer)";
+const NOT_NAMED: &str = "warning: the Git LFS files of the daemon were not downloaded";
 const PULL_COMMAND: &str = "gv lfs pull";
+const SERVER_FLAG: &str = "--allow-server";
+const STORAGE_FLAG: &str = "--allow-storage";
 const QUOTE: char = '\'';
 const QUOTED_QUOTE: &str = "'\\''";
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
@@ -34,7 +47,7 @@ pub fn install() -> Result<(), Error> {
         Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
         LfsReports {
-            started: Box::new(|transfer| announce(&transfer)),
+            started: Box::new(|transfer| announce(transfer.objects, transfer.bytes)),
             left: Box::new(|_, files| remember(files)),
         },
     )
@@ -48,19 +61,106 @@ fn remember(files: Vec<LeftPointer>) {
 }
 
 pub fn permission_line(permission: &LfsPermission) -> String {
-    let flag = match permission {
-        LfsPermission::Server(_) => "--allow-server",
-        LfsPermission::Storage(_) => "--allow-storage",
+    let (explained, flag) = match permission {
+        LfsPermission::Server(_) => (ALLOWED_BY.to_owned(), SERVER_FLAG),
+        LfsPermission::Storage(_) => (ALLOWED_BY.to_owned(), STORAGE_FLAG),
+        LfsPermission::Workspace { is_inside: false, .. } => {
+            (REMEMBERED_BY.to_owned(), SERVER_FLAG)
+        }
+        LfsPermission::Workspace { is_inside: true, .. } => {
+            (format!("{REMEMBERED_BY}{INSIDE}"), STORAGE_FLAG)
+        }
     };
     let origin = permission.origin().replace(QUOTE, QUOTED_QUOTE);
-    format!("{ALLOWED_BY}: {PULL_COMMAND} {flag} {QUOTE}{origin}{QUOTE}")
+    format!("{explained}: {PULL_COMMAND} {flag} {QUOTE}{origin}{QUOTE}")
 }
 
-fn announce(transfer: &LfsTransfer) {
+fn announce(objects: usize, bytes: u64) {
     if std::io::stderr().is_terminal() {
-        let size = transfer.bytes.div_ceil(BYTES_PER_MEBIBYTE);
-        eprintln!("downloading {} Git LFS files ({size} MiB)", transfer.objects);
+        let size = bytes.div_ceil(BYTES_PER_MEBIBYTE);
+        eprintln!("downloading {objects} Git LFS files ({size} MiB)");
     }
+}
+
+pub struct SilentProgress;
+
+impl providers::lfs::LfsProgress for SilentProgress {
+    fn received(&self, _bytes: u64) {}
+
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+struct DaemonHost<'a>(&'a Target);
+
+impl LfsHost for DaemonHost<'_> {
+    async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Error> {
+        self.0.read(operation).await.map_err(Failure::into_error)
+    }
+
+    async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Error> {
+        self.0.mutate(operation).await.map_err(Failure::into_error)
+    }
+}
+
+fn workspace<'a>(
+    target: &'a Target,
+    endpoint: &'a str,
+) -> Result<RemoteWorkspace<'a, DaemonHost<'a>>, Error> {
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    Ok(RemoteWorkspace { host: DaemonHost(target), store, endpoint })
+}
+
+pub async fn download_for_remote(
+    target: &Target,
+    request: &LfsDownloadRequest,
+) -> Result<LfsDownloadResult, Failure> {
+    let endpoint = target.remote_workspace()?;
+    let workspace = workspace(target, &endpoint)?;
+    Ok(workspace.download_object(&LfsDownloads::new(), request, &SilentProgress).await?)
+}
+
+async fn fill_remote_files(
+    target: &Target,
+    files: Vec<LfsFile>,
+    permission: Option<&LfsPermission>,
+) -> Result<Vec<LeftPointer>, Failure> {
+    let endpoint = target.remote_workspace()?;
+    let workspace = workspace(target, &endpoint)?;
+    announce(files.len(), files.iter().map(|file| file.object.size()).fold(0, u64::saturating_add));
+    Ok(workspace.fill_pointers(&LfsDownloads::new(), files, permission, &SilentProgress).await?)
+}
+
+async fn load_named_files(
+    target: &Target,
+    permission: Option<&LfsPermission>,
+) -> Result<usize, Failure> {
+    let NamedFiles { missing, lines } = named_files(left_files_of(&DaemonHost(target)).await?)?;
+    left().files.extend(lines);
+    if missing.is_empty() {
+        return Ok(0);
+    }
+    let named = missing.len();
+    let unfilled = fill_remote_files(target, missing, permission).await?;
+    let filled = named - unfilled.len();
+    remember(unfilled);
+    Ok(filled)
+}
+
+pub async fn load_remote_files(target: &Target) {
+    if let Err(failure) = load_named_files(target, None).await {
+        eprintln!("{NOT_NAMED}: {}", crate::output::terminal_safe_field(&failure.message()));
+    }
+}
+
+pub async fn pull_for_remote(
+    target: &Target,
+    permission: Option<&LfsPermission>,
+) -> Result<usize, Failure> {
+    let filled =
+        target.mutate(MutationOperation::FillLfsPointers {}).await?.into_fill_lfs_pointers()?;
+    Ok(filled + load_named_files(target, permission).await?)
 }
 
 pub fn take_left_files() -> Option<String> {

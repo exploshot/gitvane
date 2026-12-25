@@ -1,5 +1,17 @@
 use super::*;
 
+fn remote_workspace<'a>(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    endpoint: &'a str,
+) -> RemoteWorkspace<'a, SessionHost> {
+    RemoteWorkspace {
+        host: SessionHost { session: Arc::clone(session), path },
+        store: session.store(),
+        endpoint,
+    }
+}
+
 impl RepositoryRuntime {
     pub fn graph_page(
         &self,
@@ -121,6 +133,45 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn fill_remote_lfs_pointers(
+        &self,
+        path: PathBuf,
+        files: Vec<LfsFile>,
+        permission: Option<LfsPermission>,
+        cancelled: Arc<AtomicBool>,
+        bytes: Arc<AtomicU64>,
+    ) -> RuntimeFuture<Vec<LeftPointer>> {
+        let downloads = Arc::clone(&self.lfs_downloads);
+        self.on_session(move |session| async move {
+            let endpoint = path_text(&path)?.to_owned();
+            let progress = RuntimeLfsProgress { cancelled, bytes };
+            remote_workspace(&session, path, &endpoint)
+                .fill_pointers(&downloads, files, permission.as_ref(), &progress)
+                .await
+        })
+    }
+
+    pub fn confirmed_lfs_address(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+        self.on_session(move |session| async move {
+            let store = session.store();
+            run_blocking(LFS_ADDRESS_OPERATION, move || {
+                let known = store::confirmed_lfs_address(&store, path_text(&path)?)?;
+                Ok(known.map(|known| known.address))
+            })
+            .await
+        })
+    }
+
+    pub fn forget_lfs_address(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.on_session(move |session| async move {
+            let store = session.store();
+            run_blocking(LFS_ADDRESS_OPERATION, move || {
+                store::forget_lfs_address(&store, path_text(&path)?)
+            })
+            .await
+        })
+    }
+
     pub fn download_lfs_object(
         &self,
         path: PathBuf,
@@ -133,10 +184,9 @@ impl RepositoryRuntime {
             let repo_path = path_text(&path)?.to_owned();
             let progress = RuntimeLfsProgress { cancelled, bytes };
             if gitvane_core::remote_routing::is_remote(&repo_path)? {
-                return gitvane_core::lfs_download::download_remote_lfs_object(
-                    &downloads, &session, &repo_path, &request, &progress,
-                )
-                .await;
+                return remote_workspace(&session, path, &repo_path)
+                    .download_object(&downloads, &request, &progress)
+                    .await;
             }
             let common_directory = session.granted_common(&path)?;
             let store = session.store();

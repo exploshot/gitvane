@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use gitvane_gpui::element_ids::{commit_row_selector, lfs_download_id};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TokenCache, flatten};
 use gitvane_gpui::organisms::{CheckoutQuestion, LfsConsent};
+use gitvane_gpui::shortcuts::CloseTab;
 use gitvane_gpui::{copy, element_ids, theme};
 use gpui::prelude::*;
 use gpui::{Context, Render, TestAppContext, Window, div};
@@ -131,7 +133,7 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
     let request = LfsDownloadRequest {
         blob_oid: "a".repeat(40),
         remote_name: None,
-        preview: LfsPreviewUse::Image,
+        preview: Some(LfsPreviewUse::Image),
         allow_server: None,
         allow_storage: None,
     };
@@ -145,7 +147,15 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
     let server_request = request.clone();
     let server_handler = Rc::clone(&on_decide);
     let (dialog, window) = cx.add_window_view(move |_, cx| {
-        Dialog(LfsConsent::new(&error, &server_request, server_handler, cx).unwrap())
+        Dialog(
+            LfsConsent::new(
+                &error,
+                (Path::new("/work/files"), &server_request),
+                server_handler,
+                cx,
+            )
+            .unwrap(),
+        )
     });
     support::redraw(window);
     let server = support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).unwrap();
@@ -163,7 +173,13 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
         reason: LfsDownloadRefusal::StorageNeedsConsent,
     };
     dialog.update(window, |dialog, cx| {
-        dialog.0 = LfsConsent::new(&error, &request, on_decide, cx).unwrap();
+        dialog.0 = LfsConsent::new(
+            &error,
+            (Path::new("/work/files"), &request),
+            Rc::clone(&on_decide),
+            cx,
+        )
+        .unwrap();
         cx.notify();
     });
     support::redraw(window);
@@ -177,15 +193,40 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
     assert_eq!(accepted.allow_server, None);
     click_support::click(window, element_ids::LFS_CONSENT_CANCEL_ID.to_owned());
     assert_eq!(decisions.borrow().last(), Some(&None));
+    let address = "https://files.example.test:8443/team/lfs";
+    let workspace = Path::new("remote://build.example.test/work/files");
+    for (reason, is_inside) in [
+        (LfsDownloadRefusal::RemoteNeedsConsent, false),
+        (LfsDownloadRefusal::RemoteInsideNeedsConsent, true),
+    ] {
+        let error = Error::LfsDownload { host: Some(address.to_owned()), reason };
+        let handler = Rc::clone(&on_decide);
+        let asked = (workspace, &request);
+        dialog.update(window, |dialog, cx| {
+            dialog.0 = LfsConsent::new(&error, asked, handler, cx).unwrap();
+            cx.notify();
+        });
+        support::redraw(window);
+        let shown = support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).unwrap();
+        assert_eq!(server.size, shown.size);
+        click_support::click(window, element_ids::LFS_CONSENT_ACCEPT_ID.to_owned());
+        let accepted = decisions.borrow().last().unwrap().clone().unwrap();
+        assert_eq!(accepted.allow_server.as_deref(), Some(address));
+        assert_eq!(accepted.allow_storage.as_deref(), is_inside.then_some(address));
+        let text = copy::lfs_workspace_consent_body(address, is_inside, "remote://build/work");
+        assert!(text.contains(address) && text.contains("remote://build/work"), "{text}");
+        assert_eq!(text.contains("private network"), is_inside, "{text}");
+    }
     assert_eq!(request.allow_server, None);
     assert_eq!(request.allow_storage, None);
 }
 
 fn checkout_question(permission: LfsPermission, files: usize) -> CheckoutQuestion {
-    let object = LfsObject::from_pointer(&"a".repeat(64), 9, LfsPreviewUse::Uasset).unwrap();
+    let object = LfsObject::from_pointer(&"a".repeat(64), 9, Some(LfsPreviewUse::Uasset)).unwrap();
     let files = (0..files)
         .map(|number| LfsFile {
             path: format!("assets/large-{number}.bin").into(),
+            blob_oid: "b".repeat(40),
             object: object.clone(),
         })
         .collect();
@@ -261,4 +302,38 @@ fn a_second_host_is_asked_about_separately_after_the_first_answer() {
     assert!(is_asking(window), "the yes for the first host answered for the second");
     click_support::click(window, element_ids::LFS_CONSENT_CANCEL_ID.to_owned());
     assert!(!is_asking(window), "the same question was asked twice");
+}
+
+#[test]
+fn closing_a_tab_drops_the_open_and_the_waiting_questions_of_its_repository() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[("readme".to_owned(), "base\n".to_owned())],
+        "base",
+    );
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let is_asking = |window: &mut gpui::VisualTestContext| {
+        support::redraw(window);
+        support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).is_some()
+    };
+    let open = repository.canonicalize().expect("path");
+    let question = |host: &str, repository: &Path| CheckoutQuestion {
+        repository: repository.to_path_buf(),
+        ..checkout_question(LfsPermission::Server(host.to_owned()), 1)
+    };
+    shell.update(window, |shell, cx| {
+        for host in ["one.example.test", "two.example.test"] {
+            shell.ask_about_lfs(question(host, &open), cx);
+        }
+        shell.ask_about_lfs(question("three.example.test", Path::new("/work/other")), cx);
+    });
+    assert!(is_asking(window));
+    window.dispatch_action(CloseTab);
+    assert!(is_asking(window), "the question of another repository was dropped");
+    click_support::click(window, element_ids::LFS_CONSENT_CANCEL_ID.to_owned());
+    assert!(!is_asking(window), "a question of the closed repository was asked");
 }

@@ -342,6 +342,7 @@ async fn serve_claimed(
                 &canonical,
                 GrantSource::HostConfiguration,
             )?;
+            workspace_runtime::lfs_files::remove_unfinished_uploads(&canonical)?;
             repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
         let scheduler = GitScheduler::new(Default::default())?;

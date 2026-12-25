@@ -828,6 +828,7 @@ define_error_codes! {
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreUnsafe, .. } => "lfs_download_store_unsafe", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreFull, .. } => "lfs_download_store_full", Unavailable,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteNeedsConsent, .. } => "lfs_download_remote_needs_consent", Refused,
+    Error::LfsDownload { reason: LfsDownloadRefusal::RemoteInsideNeedsConsent, .. } => "lfs_download_remote_inside_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. } => "lfs_download_remote_workspace", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::SettingsUnreadable, .. } => "lfs_download_settings_unreadable", InvalidInput,
     Error::LfsDownload { reason: LfsDownloadRefusal::TransferUnsupported, .. } => "lfs_download_transfer_unsupported", Refused,

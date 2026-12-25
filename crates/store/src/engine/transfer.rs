@@ -16,7 +16,7 @@ use super::{
     keyspace::MAX_RECORD_BYTES,
     registry::{
         AGENT_RUN_CHOICES, AGENT_RUN_FORK_CONFIRMATIONS, AUTOMATIC_REVIEW_DEFAULTS,
-        AUTOMATIC_REVIEW_REPOSITORIES, AUTOMATIC_REVIEWS,
+        AUTOMATIC_REVIEW_REPOSITORIES, AUTOMATIC_REVIEWS, CONFIRMED_LFS_ADDRESSES,
     },
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
@@ -28,6 +28,7 @@ const IMPORT_DROPPED_PREFIXES: &[&[u8]] = &[
     AUTOMATIC_REVIEW_DEFAULTS.prefix().bytes,
     AUTOMATIC_REVIEW_REPOSITORIES.prefix().bytes,
     AUTOMATIC_REVIEWS.prefix().bytes,
+    CONFIRMED_LFS_ADDRESSES.prefix().bytes,
 ];
 
 fn import_drops_key(key: &[u8]) -> bool {

@@ -1,19 +1,80 @@
 use super::merge_recovery::start_daemon;
 use super::{REPLY_SUCCESS, TOKEN, gv_remote, hello, setup};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use git2::Repository;
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use sha2::{Digest, Sha256};
 use shared_types::remote_protocol::RpcResponse;
+use shared_types::{LeftLfsFile, LfsPart};
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::Path;
+use std::time::Duration;
 use tokio::net::UnixStream;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LARGE_FILE: &str = "large.bin";
-const REASON: &str = "the remote computer does not download Git LFS files";
+const CONTENT: &[u8] = b"123456789";
+const OTHER_CONTENT: &[u8] = b"987654321";
+const LEFTOVER: &str = "gitvane-lfs-upload-leftover";
+const UPLOAD_LIMIT: Duration = Duration::from_secs(10);
+const UPLOAD_POLL: Duration = Duration::from_millis(10);
+
+type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+async fn connect(root: &Path) -> Client {
+    Client::connect_private_stream(
+        UnixStream::connect(root.join("gitvane.sock")).await.unwrap(),
+        &AuthSecret::from_bytes(TOKEN),
+        hello(),
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn ask(client: &Client, operation: RepositoryOperation) -> Result<RepositoryResult, String> {
+    let grant = client.repository_grants().repositories[0].grant_id.clone();
+    match client.request(grant, operation).await.unwrap() {
+        RpcResponse::Success(success) => Ok(success.result),
+        RpcResponse::Failure(failure) => {
+            Err(failure.error.typed.unwrap().code().unwrap().to_owned())
+        }
+    }
+}
+
+async fn left_files(client: &Client) -> Vec<LeftLfsFile> {
+    match ask(client, RepositoryOperation::Read(ReadOperation::LfsFilesLeft {})).await.unwrap() {
+        RepositoryResult::Read(ReadResult::LfsFilesLeft(files)) => files,
+        _ => panic!("wrong result for the files left"),
+    }
+}
+
+async fn send(client: &Client, blob: &str, part: Option<(u64, &[u8])>) -> Result<bool, String> {
+    let part = part.map(|(offset, bytes)| LfsPart { offset, bytes_base64: STANDARD.encode(bytes) });
+    let operation = MutationOperation::StoreLfsObject { blob_oid: blob.to_owned(), part };
+    match ask(client, RepositoryOperation::Mutation(operation)).await? {
+        RepositoryResult::Mutation(MutationResult::StoreLfsObject(is_complete)) => Ok(is_complete),
+        _ => panic!("wrong result for a part"),
+    }
+}
+
+fn pointer_to(content: &[u8]) -> String {
+    let oid = format!("{:x}", Sha256::digest(content));
+    format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+        content.len()
+    )
+}
+
+fn uploads(repository: &Repository) -> usize {
+    std::fs::read_dir(repository.commondir().join("lfs/tmp")).unwrap().count()
+}
 
 #[tokio::test]
-async fn the_remote_computer_downloads_no_lfs_file_and_names_it_to_the_app() {
+async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() {
     let root = setup();
     let repository = Repository::open(root.path().join("repository")).unwrap();
     let forge = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -25,38 +86,72 @@ async fn the_remote_computer_downloads_no_lfs_file_and_names_it_to_the_app() {
     config.set_str("credential.helper", &format!("!echo asked >> '{}'", asked.display())).unwrap();
     config.set_str("filter.lfs.process", "git-lfs filter-process").unwrap();
     config.set_bool("filter.lfs.required", true).unwrap();
-    let oid = "a".repeat(64);
-    let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 9\n");
+    let pointer = pointer_to(CONTENT);
     let files = [(".gitattributes", "*.bin filter=lfs\n"), (LARGE_FILE, pointer.as_str())];
     let base = repository.head().unwrap().target();
     let target = test_support::commit_blobs(&repository, None, base, &files, "Large file");
+
+    let folder = repository.commondir().join("lfs/tmp");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(LEFTOVER), b"half").unwrap();
 
     let _daemon = start_daemon(root.path()).await;
     let reply = gv_remote(root.path(), &["checkout", "--commit", &target.to_string()]).await;
 
     assert_eq!(reply["status"], REPLY_SUCCESS, "{reply}");
+    assert_eq!(uploads(&repository), 0);
     let written = repository.workdir().unwrap().join(LARGE_FILE);
-    assert_eq!(std::fs::read_to_string(written).unwrap(), pointer);
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), pointer);
     assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert!(!asked.exists());
 
-    let client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
-        UnixStream::connect(root.path().join("gitvane.sock")).await.unwrap(),
-        &AuthSecret::from_bytes(TOKEN),
-        hello(),
-        TransportLimits::default(),
-    )
+    let client = connect(root.path()).await;
+    let filled = RepositoryOperation::Mutation(MutationOperation::FillLfsPointers {});
+    assert!(matches!(
+        ask(&client, filled).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::FillLfsPointers(0))
+    ));
+    let named = left_files(&client).await;
+    assert_eq!(named.len(), 1, "{named:?}");
+    let blob = repository.find_commit(target).unwrap().tree().unwrap();
+    let blob = blob.get_name(LARGE_FILE).unwrap().id().to_string();
+    assert_eq!((named[0].path.as_str(), named[0].blob_oid.as_str()), (LARGE_FILE, blob.as_str()));
+    assert_eq!((named[0].size, &named[0].reason), (CONTENT.len() as u64, &None));
+    assert!(left_files(&client).await.is_empty());
+
+    let (first, rest) = CONTENT.split_at(4);
+    let (_, wrong) = OTHER_CONTENT.split_at(4);
+    for (offset, bytes) in [(4, wrong), (3, rest), (5, rest)] {
+        assert_eq!(send(&client, &blob, Some((0, first))).await, Ok(false));
+        let refused = send(&client, &blob, Some((offset, bytes))).await.unwrap_err();
+        assert_eq!(refused, "lfs_download_content_mismatch");
+        assert_eq!(uploads(&repository), 0);
+    }
+
+    let other = connect(root.path()).await;
+    assert_eq!(send(&client, &blob, Some((0, first))).await, Ok(false));
+    let refused = send(&other, &blob, Some((0, first))).await.unwrap_err();
+    assert_eq!(refused, "lfs_download_already_running");
+    assert_eq!(send(&client, &blob, None).await, Ok(false));
+    assert_eq!(uploads(&repository), 0);
+
+    assert_eq!(send(&other, &blob, Some((0, first))).await, Ok(false));
+    assert_eq!(uploads(&repository), 1);
+    other.shutdown().await.unwrap();
+    tokio::time::timeout(UPLOAD_LIMIT, async {
+        while uploads(&repository) > 0 {
+            tokio::time::sleep(UPLOAD_POLL).await;
+        }
+    })
     .await
-    .unwrap();
-    let grant = client.repository_grants().repositories[0].grant_id.clone();
-    let left = client
-        .request(grant, RepositoryOperation::Read(ReadOperation::LfsFilesLeft {}))
-        .await
-        .unwrap();
-    let RpcResponse::Success(left) = left else { panic!("the files were not named: {left:?}") };
-    let RepositoryResult::Read(ReadResult::LfsFilesLeft(lines)) = left.result else {
-        panic!("wrong result for the files left")
-    };
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains(LARGE_FILE) && lines[0].contains(REASON), "{lines:?}");
+    .expect("the upload of a lost connection stayed");
+
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), pointer);
+    assert_eq!(send(&client, &blob, Some((0, first))).await, Ok(false));
+    assert_eq!(send(&client, &blob, Some((4, rest))).await, Ok(true));
+    assert_eq!(std::fs::read(&written).unwrap(), CONTENT);
+    assert_eq!(uploads(&repository), 0);
+    assert!(left_files(&client).await.is_empty());
+    assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert!(!asked.exists());
 }

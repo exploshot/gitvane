@@ -48,7 +48,7 @@ impl LfsDownloads {
         }
     }
 
-    fn reserve(&self, key: &str) -> Result<Reservation<'_>> {
+    pub(crate) fn reserve(&self, key: &str) -> Result<Reservation<'_>> {
         fn already_running() -> Error {
             Error::LfsDownload { host: None, reason: LfsDownloadRefusal::AlreadyRunning }
         }
@@ -81,7 +81,7 @@ fn recovered_in_flight(
     }
 }
 
-struct Reservation<'a> {
+pub(crate) struct Reservation<'a> {
     downloads: &'a LfsDownloads,
     key: String,
     _permit: SemaphorePermit<'a>,
@@ -138,10 +138,12 @@ enum Prepared {
     Ready(Box<PreparedDownload>),
 }
 
+pub(crate) type SignIn = (GitCredential, Arc<dyn CredentialSource>);
+
 struct PreparedDownload {
     object: LfsObject,
     endpoint: LfsEndpoint,
-    credential: Option<(GitCredential, Arc<dyn CredentialSource>)>,
+    credential: Option<SignIn>,
 }
 
 fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<String> {
@@ -152,6 +154,24 @@ fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<Stri
     crate::review_checkout::default_remote_name(&remotes, None)
         .map(str::to_owned)
         .ok_or(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::NoRemote })
+}
+
+pub(crate) fn stored_sign_in(
+    credentials: Arc<dyn CredentialSource>,
+    request: &CredentialRequest,
+) -> Result<Option<SignIn>> {
+    match credentials.credential(request) {
+        Ok(credential @ GitCredential::UserPassPlaintext { .. }) => {
+            Ok(Some((credential, credentials)))
+        }
+        Ok(
+            GitCredential::DefaultHelper
+            | GitCredential::Username { .. }
+            | GitCredential::SshAgent { .. },
+        )
+        | Err(Error::MissingCredential { .. } | Error::CredentialHelper { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn prepare_download(
@@ -191,16 +211,7 @@ fn prepare_download(
         git_config_source(Path::new(repo_path))
     };
     let credentials = linked_repository_source(open_store, common_directory, helper);
-    let credential = match credentials.credential(&credential_request) {
-        Ok(credential @ GitCredential::UserPassPlaintext { .. }) => Some((credential, credentials)),
-        Ok(
-            GitCredential::DefaultHelper
-            | GitCredential::Username { .. }
-            | GitCredential::SshAgent { .. },
-        ) => None,
-        Err(Error::MissingCredential { .. } | Error::CredentialHelper { .. }) => None,
-        Err(error) => return Err(error),
-    };
+    let credential = stored_sign_in(credentials, &credential_request)?;
     if source.needs_account() && credential.is_none() {
         return Err(Error::LfsDownload {
             host: Some(source.remote().host().to_owned()),
@@ -244,9 +255,7 @@ pub async fn download_lfs_object(
     let key = format!("{repo_path}:{}", object.oid());
     let reservation = downloads.reserve(&key)?;
 
-    let authentication =
-        credential.as_ref().map(|(credential, source)| (credential, source.as_ref()));
-    let bytes = download_bytes(&object, &endpoint, authentication, progress).await?;
+    let bytes = download_bytes(&object, &endpoint, credential.as_ref(), progress).await?;
 
     if progress.cancelled() {
         return Err(cancelled(object.oid()));
@@ -266,10 +275,10 @@ pub async fn download_lfs_object(
     })
 }
 
-async fn download_bytes(
+pub(crate) async fn download_bytes(
     object: &LfsObject,
     endpoint: &LfsEndpoint,
-    authentication: Option<(&GitCredential, &dyn CredentialSource)>,
+    sign_in: Option<&SignIn>,
     progress: &dyn LfsProgress,
 ) -> Result<Vec<u8>> {
     let transport =
@@ -277,15 +286,10 @@ async fn download_bytes(
     let batch = racing_cancel(
         progress,
         object.oid(),
-        request_download(
-            &transport,
-            endpoint,
-            authentication.map(|(credential, _)| credential),
-            object,
-        ),
+        request_download(&transport, endpoint, sign_in.map(|(credential, _)| credential), object),
     )
     .await;
-    if let Some((_, credentials)) = authentication {
+    if let Some((_, credentials)) = sign_in {
         match &batch {
             Ok(_) => credentials.authenticated(),
             Err(Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. }) => {
@@ -301,59 +305,4 @@ async fn download_bytes(
         fetch_object(&action, endpoint, &LfsTrust::none(), object, progress),
     )
     .await
-}
-
-pub async fn download_remote_lfs_object(
-    downloads: &LfsDownloads,
-    session: &workspace_runtime::dashboard_session::DashboardSession,
-    repo_path: &str,
-    request: &LfsDownloadRequest,
-    progress: &dyn LfsProgress,
-) -> Result<LfsDownloadResult> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use workspace_runtime::mutations::MutationOperation;
-    use workspace_runtime::reads::ReadOperation;
-
-    if !remote_routing::is_remote(repo_path)? {
-        return Err(remote_routing::unsupported());
-    }
-    let operation = ReadOperation::LfsDownloadInfo {
-        blob_oid: request.blob_oid.clone(),
-        preview: request.preview,
-        remote_name: request.remote_name.clone(),
-    };
-    let info = racing_cancel(
-        progress,
-        &request.blob_oid,
-        session.read(PathBuf::from(repo_path), operation),
-    )
-    .await?
-    .into_lfs_download_info()?;
-    let object = LfsObject::from_pointer(&info.oid, info.size, request.preview)?;
-    let source = git_engine::LfsEndpointSource::from_remote_workspace(
-        info.endpoint_url,
-        request.allow_server.as_deref(),
-    )?;
-    let endpoint = LfsEndpoint::new(&source, None)?;
-    let key = format!("{repo_path}:{}", object.oid());
-    let _reservation = downloads.reserve(&key)?;
-    let bytes = download_bytes(&object, &endpoint, None, progress).await?;
-    if progress.cancelled() {
-        return Err(cancelled(object.oid()));
-    }
-    session
-        .mutate(
-            PathBuf::from(repo_path),
-            MutationOperation::StoreLfsObject {
-                blob_oid: request.blob_oid.clone(),
-                bytes_base64: STANDARD.encode(bytes),
-            },
-        )
-        .await?
-        .into_store_lfs_object()?;
-    Ok(LfsDownloadResult {
-        host: Some(endpoint.host().to_owned()),
-        size: object.size(),
-        already_present: false,
-    })
 }

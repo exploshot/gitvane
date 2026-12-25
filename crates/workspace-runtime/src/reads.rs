@@ -138,7 +138,7 @@ pub enum ReadOperation {
     LfsFilesLeft {},
     LfsDownloadInfo {
         blob_oid: String,
-        preview: shared_types::LfsPreviewUse,
+        preview: Option<shared_types::LfsPreviewUse>,
         remote_name: Option<String>,
     },
     CurrentOwnershipGaps {
@@ -522,7 +522,7 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
-    LfsFilesLeft(Vec<String>),
+    LfsFilesLeft(Vec<shared_types::LeftLfsFile>),
     LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     MessageInsights(MessageInsights),
@@ -987,7 +987,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
-        into_lfs_files_left => LfsFilesLeft: Vec<String>,
+        into_lfs_files_left => LfsFilesLeft: Vec<shared_types::LeftLfsFile>,
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_uasset_summary => UassetSummary: UassetSummaryRead,

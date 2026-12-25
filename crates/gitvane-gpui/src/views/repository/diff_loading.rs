@@ -534,7 +534,7 @@ impl RepositoryView {
         let request = LfsDownloadRequest {
             blob_oid: target.oid.clone(),
             remote_name: None,
-            preview: target.preview,
+            preview: Some(target.preview),
             allow_server: None,
             allow_storage: None,
         };
@@ -611,7 +611,7 @@ impl RepositoryView {
                         let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
                             &mut view.lfs_consent,
                             &error,
-                            &request,
+                            (&view.path, &request),
                             on_decide,
                             cx,
                         ) else {

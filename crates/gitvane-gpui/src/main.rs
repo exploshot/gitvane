@@ -114,7 +114,7 @@ fn main() {
             tracing::warn!(files = ?lost.0, "Git LFS files stayed pointers");
         }
     };
-    let name_remote_files = name_left_files.clone();
+    let (remote_lfs_files, remote_lfs_inbox) = tokio::sync::mpsc::unbounded_channel();
     let installed = install_lfs_checkout(
         Box::new(move || Ok(Arc::clone(&lfs_accounts))),
         false,
@@ -138,7 +138,13 @@ fn main() {
             }),
         },
     )
-    .and_then(|()| listen_for_remote_left_files(Box::new(name_remote_files)));
+    .and_then(|()| {
+        listen_for_remote_left_files(Box::new(move |endpoint, files| {
+            if remote_lfs_files.send((endpoint, files)).is_err() {
+                tracing::debug!("the window closed before a host named its Git LFS files");
+            }
+        }))
+    });
     if let Err(error) = installed {
         fail(STAGE_LFS, error);
     }
@@ -502,6 +508,7 @@ fn main() {
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
                 shell.follow_lfs_questions(lfs_question_inbox, cx);
+                shell.follow_remote_lfs_files(remote_lfs_inbox, cx);
                 shell
             })
         });

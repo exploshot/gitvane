@@ -61,6 +61,7 @@ mod lfs_fetch;
 mod lfs_fill;
 mod lfs_pointer;
 mod lfs_server;
+mod lfs_upload;
 mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
@@ -263,11 +264,12 @@ pub use image_blob::{
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source, remote_workspace_lfs_endpoint};
 pub use lfs_fetch::{FailedObjects, LeftPointer, LfsFile, LfsObjectSource, configure_lfs_objects};
-pub use lfs_fill::fill_lfs_pointers;
+pub use lfs_fill::{fill_lfs_pointers, fill_stored_lfs_object};
 pub use lfs_pointer::{
     LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object, take_lfs_file,
 };
 pub use lfs_server::{LfsAddress, LfsHop, LfsPermission, LfsServer, TransferAgent, lfs_origin};
+pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, remove_lfs_uploads};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,

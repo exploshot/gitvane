@@ -472,6 +472,7 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     StoreUnsafe => "lfs_download_store_unsafe",
     StoreFull => "lfs_download_store_full",
     RemoteNeedsConsent => "lfs_download_remote_needs_consent",
+    RemoteInsideNeedsConsent => "lfs_download_remote_inside_needs_consent",
     RemoteWorkspace => "lfs_download_remote_workspace",
     SettingsUnreadable => "lfs_download_settings_unreadable",
     TransferUnsupported => "lfs_download_transfer_unsupported",

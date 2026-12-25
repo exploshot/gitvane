@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use git_engine::LfsPermission;
 use gitvane_core::lfs_checkout::LfsQuestion;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div};
-use shared_errors::{Error, LfsDownloadRefusal};
+use shared_errors::Error;
 use shared_types::LfsDownloadRequest;
 use shared_types::text_safety::sanitize;
 
@@ -28,7 +28,43 @@ struct ConsentText {
     title: &'static str,
     body: String,
     once: &'static str,
+    accept: &'static str,
     files: Vec<SharedString>,
+}
+
+impl ConsentText {
+    fn asking(
+        permission: &LfsPermission,
+        repository: &Path,
+        files: Option<Vec<SharedString>>,
+    ) -> Self {
+        let address = sanitize(permission.origin());
+        let repository = sanitize(&repository.to_string_lossy());
+        let is_storage = matches!(permission, LfsPermission::Storage(_));
+        match (permission, files) {
+            (LfsPermission::Workspace { is_inside, .. }, files) => Self {
+                title: copy::LFS_WORKSPACE_CONSENT_TITLE,
+                body: copy::lfs_workspace_consent_body(&address, *is_inside, &repository),
+                once: copy::LFS_WORKSPACE_CONSENT_REMEMBERED,
+                accept: copy::LFS_WORKSPACE_CONSENT_ACCEPT,
+                files: files.into_iter().flatten().collect(),
+            },
+            (_, None) => Self {
+                title: copy::LFS_CONSENT_TITLE,
+                body: copy::lfs_consent_body(&address, is_storage),
+                once: copy::LFS_CONSENT_ONCE,
+                accept: copy::LFS_CONSENT_ACCEPT,
+                files: Vec::new(),
+            },
+            (_, Some(files)) => Self {
+                title: copy::LFS_CHECKOUT_CONSENT_TITLE,
+                body: copy::lfs_checkout_consent_body(&address, is_storage, &repository),
+                once: copy::LFS_CHECKOUT_CONSENT_ONCE,
+                accept: copy::LFS_CONSENT_ACCEPT,
+                files,
+            },
+        }
+    }
 }
 
 pub struct LfsConsent<Answer = LfsDownloadRequest> {
@@ -45,11 +81,11 @@ impl LfsConsent {
     pub fn show_or_explain(
         current: &mut Option<Self>,
         error: &Error,
-        request: &LfsDownloadRequest,
+        asked: (&Path, &LfsDownloadRequest),
         on_decide: ActionHandler<Option<LfsDownloadRequest>>,
         cx: &mut App,
     ) -> Option<String> {
-        let Some(consent) = Self::new(error, request, on_decide, cx) else {
+        let Some(consent) = Self::new(error, asked, on_decide, cx) else {
             return Some(error.to_string());
         };
         if current.is_some() {
@@ -61,37 +97,31 @@ impl LfsConsent {
 
     pub fn new(
         error: &Error,
-        request: &LfsDownloadRequest,
+        (repository, request): (&Path, &LfsDownloadRequest),
         on_decide: ActionHandler<Option<LfsDownloadRequest>>,
         cx: &mut App,
     ) -> Option<Self> {
-        let Error::LfsDownload { host: Some(host), reason } = error else {
-            return None;
-        };
         let mut retry = request.clone();
-        let storage = match reason {
-            LfsDownloadRefusal::RepositoryNamesOtherServer
-            | LfsDownloadRefusal::RemoteNeedsConsent => {
-                retry.allow_server = Some(host.clone());
-                false
+        let permission = LfsPermission::asked_by(error)?;
+        let host = Some(permission.origin().to_owned());
+        match &permission {
+            LfsPermission::Server(_) => retry.allow_server = host,
+            LfsPermission::Storage(_) => retry.allow_storage = host,
+            LfsPermission::Workspace { is_inside, .. } => {
+                retry.allow_storage = host.clone().filter(|_| *is_inside);
+                retry.allow_server = host;
             }
-            LfsDownloadRefusal::StorageNeedsConsent => {
-                retry.allow_storage = Some(host.clone());
-                true
-            }
-            _ => return None,
-        };
-        let text = ConsentText {
-            title: copy::LFS_CONSENT_TITLE,
-            body: copy::lfs_consent_body(host, storage),
-            once: copy::LFS_CONSENT_ONCE,
-            files: Vec::new(),
-        };
+        }
+        let text = ConsentText::asking(&permission, repository, None);
         Some(Self::with_text(text, retry, on_decide, cx))
     }
 }
 
 impl LfsConsent<CheckoutQuestion> {
+    pub fn repository(&self) -> &Path {
+        &self.answer.repository
+    }
+
     pub fn for_checkout(
         asked: CheckoutQuestion,
         on_decide: ActionHandler<Option<CheckoutQuestion>>,
@@ -106,16 +136,7 @@ impl LfsConsent<CheckoutQuestion> {
         if files.len() > MAX_NAMED_FILES {
             named.push(copy::lfs_more_files(files.len() - MAX_NAMED_FILES).into());
         }
-        let text = ConsentText {
-            title: copy::LFS_CHECKOUT_CONSENT_TITLE,
-            body: copy::lfs_checkout_consent_body(
-                &sanitize(permission.origin()),
-                matches!(permission, LfsPermission::Storage(_)),
-                &sanitize(&asked.repository.to_string_lossy()),
-            ),
-            once: copy::LFS_CHECKOUT_CONSENT_ONCE,
-            files: named,
-        };
+        let text = ConsentText::asking(permission, &asked.repository, Some(named));
         Self::with_text(text, asked, on_decide, cx)
     }
 }
@@ -201,7 +222,7 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
                     tab_reachable(button(
                         ButtonKind::Primary,
                         element_ids::LFS_CONSENT_ACCEPT_ID,
-                        copy::LFS_CONSENT_ACCEPT,
+                        self.text.accept,
                         press(move |_, window, cx| {
                             if let Some(focus) = &accept_focus {
                                 window.focus(focus, cx);

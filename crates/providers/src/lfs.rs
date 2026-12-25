@@ -8,6 +8,7 @@ use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
 
 use crate::egress::forbidden;
 use crate::transport::{HttpTransport, ReqwestTransport};
+use address::{AddressClass, address_class};
 
 pub mod address;
 pub mod agent;
@@ -45,6 +46,13 @@ pub struct LfsEndpoint {
     host: String,
     foreign: bool,
     allowed_storage: Option<String>,
+    reach: Option<Reach>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    Outside,
+    Inside,
 }
 
 impl LfsEndpoint {
@@ -60,7 +68,30 @@ impl LfsEndpoint {
             host,
             foreign: source.is_foreign(),
             allowed_storage: allowed_storage.map(str::to_owned),
+            reach: None,
         })
+    }
+
+    pub fn confirmed(self, reach: Reach) -> Self {
+        Self { foreign: false, reach: Some(reach), ..self }
+    }
+
+    pub async fn reach(&self) -> Result<Reach> {
+        self.reach_of(&resolved(&self.url, self).await?)
+    }
+
+    fn reach_of(&self, addresses: &[SocketAddr]) -> Result<Reach> {
+        let mut reach = Reach::Outside;
+        for address in addresses {
+            match address_class(address.ip()) {
+                AddressClass::Public => {}
+                AddressClass::Never => {
+                    return Err(refusal(self.host(), LfsDownloadRefusal::StorageAddressRefused));
+                }
+                _ => reach = Reach::Inside,
+            }
+        }
+        Ok(reach)
     }
 
     pub async fn transport(&self, trust: &LfsTrust) -> Result<ReqwestTransport> {
@@ -419,6 +450,12 @@ fn download_timeout(size: u64) -> Duration {
 }
 
 async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<Vec<SocketAddr>> {
+    let addresses = resolved(href, endpoint).await?;
+    endpoint.validate_storage_addresses(href, &addresses)?;
+    Ok(addresses)
+}
+
+async fn resolved(href: &Url, endpoint: &LfsEndpoint) -> Result<Vec<SocketAddr>> {
     let host = href
         .host_str()
         .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
@@ -426,13 +463,11 @@ async fn resolve_and_pin(href: &Url, endpoint: &LfsEndpoint) -> Result<Vec<Socke
         .port_or_known_default()
         .ok_or_else(|| refusal(endpoint.host(), LfsDownloadRefusal::StorageAddressRefused))?;
     let lookup_name = format!("{host}:{port}");
-    let addresses = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host(lookup_name))
+    Ok(tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host(lookup_name))
         .await
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::TimedOut))?
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::Unreachable))?
-        .collect::<Vec<SocketAddr>>();
-    endpoint.validate_storage_addresses(href, &addresses)?;
-    Ok(addresses)
+        .collect())
 }
 
 impl LfsEndpoint {
@@ -444,7 +479,12 @@ impl LfsEndpoint {
             return Err(refusal(self.host(), LfsDownloadRefusal::Unreachable));
         }
         if !self.foreign && href.origin() == self.url.origin() {
-            return Ok(());
+            return match self.reach {
+                Some(confirmed) if self.reach_of(addresses)? > confirmed => {
+                    Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused))
+                }
+                _ => Ok(()),
+            };
         }
         let same_host = host == self.host();
         if !same_host && href.domain().is_none() {

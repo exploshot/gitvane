@@ -7,8 +7,7 @@ use shared_errors::{
 
 pub const REMOTE_PROTOCOL_VERSION: u16 = 84;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
-pub const MAX_LFS_STORE_OBJECT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_LFS_STORE_BASE64_BYTES: usize = MAX_LFS_STORE_OBJECT_BYTES.div_ceil(3) * 4;
+pub const MAX_LFS_PART_BYTES: usize = 2 * MAX_REQUEST_BYTES;
 pub const MAX_CHUNKED_REQUEST_BYTES: usize = 4 * MAX_REQUEST_BYTES;
 pub const MAX_CHUNKED_REQUEST_FRAMING_BYTES: usize = 4 * MIN_FRAME_BYTES;
 const JSON_ESCAPE_EXPANSION: usize = 6;
@@ -150,8 +149,6 @@ pub enum RpcMethod {
     RepositoryJobCancel,
     #[serde(rename = "repository.mutation")]
     RepositoryMutation,
-    #[serde(rename = "repository.lfsStore")]
-    RepositoryLfsStore,
     #[serde(rename = "host.clone")]
     HostClone,
     #[serde(rename = "host.liveControl")]

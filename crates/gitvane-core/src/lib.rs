@@ -76,6 +76,7 @@ pub mod relative_time;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod remote_integrations;
+pub mod remote_lfs;
 pub mod remote_loss;
 pub mod remote_reconnect;
 pub mod remote_reopen;

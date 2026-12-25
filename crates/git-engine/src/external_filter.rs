@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use git2::{AttrCheckFlags, Config, FilterDirection, Oid, Repository, Tree};
+use git2::{AttrCheckFlags, Config, FilterDirection, ObjectType, Oid, Repository, Tree};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::{Error, LfsDownloadRefusal};
@@ -770,8 +770,14 @@ impl Filters<'_> {
         match smudged {
             Ok(content) => Ok(content),
             Err(reason) => {
-                let object = LfsObject::named_by(&pointer);
-                self.lfs.leave(LfsFile { path: path.to_path_buf(), object }, reason);
+                let blob =
+                    Oid::hash_object_ext(ObjectType::Blob, input, self.repo.object_format())?;
+                let file = LfsFile {
+                    path: path.to_path_buf(),
+                    blob_oid: blob.to_string(),
+                    object: LfsObject::named_by(&pointer),
+                };
+                self.lfs.leave(file, reason);
                 Ok(input.to_vec())
             }
         }

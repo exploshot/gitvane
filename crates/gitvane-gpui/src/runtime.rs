@@ -28,7 +28,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -84,6 +84,7 @@ use gitvane_core::pull_request_issue_links::{
 use gitvane_core::pull_request_snapshots::{LedgerSyncBudget, ProviderSnapshotSources};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
+use gitvane_core::remote_lfs::RemoteWorkspace;
 use gitvane_core::remote_stacks::{adopt_remote_stack, checkout_remote_tip};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
@@ -212,6 +213,7 @@ use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, open_index, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::{JobLane, MutationInterruption, ReadStarted, announcing_start};
+use workspace_runtime::lfs_files::SessionHost;
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -268,6 +270,7 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const RUN_HOST_OPERATION: &str = "run_host";
 const LFS_FILL_OPERATION: &str = "fill_lfs_pointers";
+const LFS_ADDRESS_OPERATION: &str = "confirmed_lfs_address";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const PICTURE_OPERATION: &str = "read_picture";

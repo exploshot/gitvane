@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, Once};
 use git_engine::{
     FailedObjects, GitEnvironmentPolicy, LeftPointer, LfsFile, LfsObject, LfsObjectSource,
     LfsPermission, LfsServer, TransferAgent, checkout_commit, configure_lfs_objects,
-    fill_lfs_pointers, get_repository_status, stage_file, store_lfs_object,
+    fill_lfs_pointers, fill_stored_lfs_object, get_repository_status, receive_lfs_part,
+    remove_lfs_uploads, stage_file, store_lfs_object,
 };
 use git2::{FileMode, Oid, Repository, Signature};
 use sha2::{Digest, Sha256};
@@ -120,9 +121,10 @@ fn file(path: &str, content: &[u8]) -> LfsFile {
     let object = LfsObject::from_pointer(
         &hash(content),
         content.len() as u64,
-        shared_types::LfsPreviewUse::Uasset,
+        Some(shared_types::LfsPreviewUse::Uasset),
     );
-    LfsFile { path: path.into(), object: object.unwrap() }
+    let blob = Oid::hash_object(git2::ObjectType::Blob, &pointer_to(content)).unwrap();
+    LfsFile { path: path.into(), blob_oid: blob.to_string(), object: object.unwrap() }
 }
 
 fn pointer_to(content: &[u8]) -> Vec<u8> {
@@ -877,4 +879,56 @@ fn the_skip_variable_leaves_the_pointers() {
             fixture.assert_skips(is_stored, true, &format!("{process:?} stored: {is_stored}"));
         }
     }
+}
+
+fn upload_folder(fixture: &Fixture) -> Vec<String> {
+    let folder = fixture.repository.commondir().join("lfs/tmp");
+    let entries = fs::read_dir(folder).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.starts_with("gitvane-lfs-upload-")).collect()
+}
+
+#[test]
+fn an_uploaded_object_is_checked_and_fills_only_its_unchanged_pointers() {
+    let fixture = Fixture::new();
+    let pointer = pointer_to(CONTENT);
+    fixture.checkout(&[
+        (".gitattributes", ATTRIBUTES),
+        ("a.bin", &pointer),
+        ("changed.bin", &pointer),
+        ("other.bin", &pointer_to(OTHER_CONTENT)),
+    ]);
+    fs::write(fixture.root().join("changed.bin"), b"mine").unwrap();
+    let root = fixture.root().to_str().unwrap();
+    let blob = file("a.bin", CONTENT).blob_oid;
+    let (first, rest) = CONTENT.split_at(5);
+    let mut wrong = rest.to_vec();
+    wrong[0] ^= 1;
+    let refusals: [(u64, &[u8]); 4] =
+        [(4, rest), (6, rest), (5, wrong.as_slice()), (5, OTHER_CONTENT)];
+    for (offset, bytes) in refusals {
+        assert!(!receive_lfs_part(root, &blob, 0, first).unwrap());
+        assert_eq!(upload_folder(&fixture).len(), 1);
+        let error = receive_lfs_part(root, &blob, offset, bytes).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LfsDownload { reason: LfsDownloadRefusal::ContentMismatch, .. }
+        ));
+        assert!(upload_folder(&fixture).is_empty(), "{offset}");
+    }
+    assert!(receive_lfs_part(root, &blob, 5, rest).is_err());
+    assert!(!receive_lfs_part(root, &blob, 0, first).unwrap());
+    remove_lfs_uploads(root).unwrap();
+    assert!(upload_folder(&fixture).is_empty());
+
+    assert!(!receive_lfs_part(root, &blob, 0, first).unwrap());
+    assert!(receive_lfs_part(root, &blob, 5, rest).unwrap());
+    assert!(upload_folder(&fixture).is_empty());
+    let filled = fill_stored_lfs_object(root, GitEnvironmentPolicy::ScrubInherited, &blob).unwrap();
+
+    assert_eq!(filled, 1);
+    assert_eq!(fixture.read("a.bin"), CONTENT);
+    assert_eq!(fixture.read("changed.bin"), b"mine");
+    assert_eq!(fixture.read("other.bin"), pointer_to(OTHER_CONTENT));
+    assert!(receive_lfs_part(root, &blob, 0, &[]).unwrap());
 }

@@ -825,7 +825,8 @@ pub struct LfsDownloadRequest {
     pub blob_oid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,
-    pub preview: LfsPreviewUse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<LfsPreviewUse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -843,6 +844,23 @@ pub struct RemoteLfsDownloadInfo {
     pub oid: String,
     pub size: u64,
     pub endpoint_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeftLfsFile {
+    pub path: String,
+    pub blob_oid: String,
+    pub oid: String,
+    pub size: u64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LfsPart {
+    pub offset: u64,
+    pub bytes_base64: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

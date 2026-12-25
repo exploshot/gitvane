@@ -99,6 +99,15 @@ pub fn tracker_group(
         .collect()
 }
 
+pub fn lfs_address_group(
+    entry: &RepositorySettingsRow,
+    index: usize,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
+    let rows = [row(index, entry, on_action).into_any_element()];
+    settings_group(copy::REPO_SETTINGS_GROUP_LFS, None, None, rows)
+}
+
 fn grant_row(
     index: usize,
     grant: &RepositoryGrantRow,

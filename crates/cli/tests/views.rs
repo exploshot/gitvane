@@ -84,6 +84,13 @@ fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
     assert!(line.ends_with("gv lfs pull --allow-server 'files.example.test:8443'"), "{line}");
     let line = permission_line(&LfsPermission::Storage("a'$(id)'b".to_owned()));
     assert!(line.ends_with(r"gv lfs pull --allow-storage 'a'\''$(id)'\''b'"), "{line}");
+    let address = "https://files.example.test:8443/lfs".to_owned();
+    for (is_inside, flag) in [(false, "server"), (true, "storage")] {
+        let line =
+            permission_line(&LfsPermission::Workspace { address: address.clone(), is_inside });
+        assert!(line.ends_with(&format!("gv lfs pull --allow-{flag} '{address}'")), "{line}");
+        assert_eq!(line.contains("private network"), is_inside, "{line}");
+    }
 }
 
 #[test]

@@ -96,6 +96,7 @@ pub enum RepositorySettingsAction {
     OpenAgentsDocs,
     Reviews(ReviewSettingsAction),
     SetToolPermission(ToolGroup, ToolPermission),
+    ForgetLfsAddress,
 }
 
 super::enum_metadata! {
@@ -231,6 +232,7 @@ pub struct RepositorySettingsModel {
     tool_permissions: Option<ToolPermissions>,
     tool_permissions_saving: bool,
     tool_permissions_revision: u64,
+    lfs_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +329,22 @@ impl RepositorySettingsModel {
 
     pub fn set_settings(&mut self, settings: RepositorySettings) {
         self.settings = Some(settings);
+    }
+
+    pub fn set_lfs_address(&mut self, address: Option<String>) {
+        self.lfs_address = address;
+    }
+
+    pub fn lfs_address_row(&self) -> Option<RepositorySettingsRow> {
+        self.lfs_address.as_ref().map(|address| RepositorySettingsRow {
+            label: copy::REPO_SETTINGS_LFS_ADDRESS.to_owned(),
+            detail: address.clone(),
+            actions: vec![(
+                RepositorySettingsAction::ForgetLfsAddress,
+                copy::REPO_SETTINGS_LFS_FORGET,
+            )],
+            toggled: None,
+        })
     }
 
     pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {

@@ -76,6 +76,7 @@ fn failed(error: git2::Error) -> Error {
 pub enum LfsPermission {
     Server(String),
     Storage(String),
+    Workspace { address: String, is_inside: bool },
 }
 
 impl LfsPermission {
@@ -89,6 +90,14 @@ impl LfsPermission {
                 host: Some(origin),
                 reason: LfsDownloadRefusal::StorageNeedsConsent,
             } => Some(Self::Storage(origin.clone())),
+            Error::LfsDownload {
+                host: Some(address),
+                reason: LfsDownloadRefusal::RemoteNeedsConsent,
+            } => Some(Self::Workspace { address: address.clone(), is_inside: false }),
+            Error::LfsDownload {
+                host: Some(address),
+                reason: LfsDownloadRefusal::RemoteInsideNeedsConsent,
+            } => Some(Self::Workspace { address: address.clone(), is_inside: true }),
             _ => None,
         }
     }
@@ -96,6 +105,7 @@ impl LfsPermission {
     pub fn origin(&self) -> &str {
         match self {
             Self::Server(origin) | Self::Storage(origin) => origin,
+            Self::Workspace { address, .. } => address,
         }
     }
 }
@@ -335,7 +345,8 @@ impl LfsServer {
                 && transfers.standalone.is_none()
             {
                 let origin = lfs_origin(&address.url);
-                if permission != Some(LfsPermission::Server(origin.clone())) {
+                let permitted = permission.as_ref().map(LfsPermission::origin);
+                if permitted != Some(origin.as_str()) {
                     let reason = LfsDownloadRefusal::RepositoryNamesOtherServer;
                     return Err(refused(Some(&origin), reason));
                 }

@@ -18,6 +18,7 @@ use providers::lfs::checkout::{
 };
 use providers::lfs::{BatchResponseAction, DownloadAction, LfsProgress};
 use shared_errors::{Error, LfsDownloadRefusal, MessageAudience, Result};
+use shared_types::LeftLfsFile;
 use shared_types::text_safety::sanitize;
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
@@ -61,9 +62,19 @@ impl LfsObjectSource for UndownloadedObjects {
     }
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
-        let lines = left_pointer_lines(&files);
-        tracing::warn!(files = ?lines, "Git LFS files stayed pointers");
-        if let Err(error) = record_left_files(repo_path, lines) {
+        tracing::warn!(files = ?left_pointer_lines(&files), "Git LFS files stayed pointers");
+        let named = files
+            .into_iter()
+            .map(|LeftPointer { file, reason }| LeftLfsFile {
+                path: file.path.to_string_lossy().into_owned(),
+                oid: file.object.oid().to_owned(),
+                size: file.object.size(),
+                blob_oid: file.blob_oid,
+                reason: (!is_left_to_the_app(&reason))
+                    .then(|| reason.user_message(MessageAudience::Remote)),
+            })
+            .collect();
+        if let Err(error) = record_left_files(repo_path, named) {
             tracing::warn!(%error, "the Git LFS files were not kept for the app");
         }
     }
@@ -179,16 +190,21 @@ pub fn install_lfs_checkout(
 }
 
 pub fn left_pointer_lines(files: &[LeftPointer]) -> Vec<String> {
+    named_lines(files.iter().map(|LeftPointer { file, reason }| {
+        (file.path.to_string_lossy().into_owned(), reason.user_message(MessageAudience::Local))
+    }))
+}
+
+pub(crate) fn named_lines(files: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    let mut files = files.into_iter();
     let mut lines: Vec<_> = files
-        .iter()
+        .by_ref()
         .take(MAX_NAMED_FILES)
-        .map(|file| {
-            let reason = file.reason.user_message(MessageAudience::Local);
-            format!("{}: {}", sanitize(&file.file.path.to_string_lossy()), sanitize(&reason))
-        })
+        .map(|(path, reason)| format!("{}: {}", sanitize(&path), sanitize(&reason)))
         .collect();
-    if files.len() > MAX_NAMED_FILES {
-        lines.push(format!("and {} more", files.len() - MAX_NAMED_FILES));
+    let others = files.count();
+    if others > 0 {
+        lines.push(format!("and {others} more"));
     }
     lines
 }
@@ -628,11 +644,15 @@ async fn run_agent(
     Ok(failed)
 }
 
+fn is_left_to_the_app(error: &Error) -> bool {
+    matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. })
+}
+
 fn is_sign_in_refusal(error: &Error) -> bool {
     matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. })
 }
 
-fn concerns_one_object(error: &Error) -> bool {
+pub(crate) fn concerns_one_object(error: &Error) -> bool {
     is_program_failure(error)
         || matches!(
             error,

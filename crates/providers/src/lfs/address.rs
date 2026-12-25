@@ -133,6 +133,8 @@ impl AddressPolicy {
             let allowed = allowed_addresses(&addresses, true, &none);
             return if allowed.is_empty() { Err(not_allowed(host)) } else { Ok(allowed) };
         }
+        let is_repository_server = !self.server.may_sign_in()
+            && self.server.address().is_some_and(|named| named.url().origin() == url.origin());
         let known = self.known().await?;
         let of_this_host = if known.hosts.contains(&plain(host)) { &known.trusted } else { &none };
         let allowed = allowed_addresses(&addresses, false, of_this_host);
@@ -140,7 +142,8 @@ impl AddressPolicy {
             return Ok(allowed);
         }
         let askable = askable_addresses(&addresses, &known.trusted);
-        if askable.is_empty() || hop == LfsHop::Redirected || !self.server.may_sign_in() {
+        let is_asked = self.server.may_sign_in() || is_repository_server;
+        if askable.is_empty() || hop == LfsHop::Redirected || !is_asked {
             return Err(not_allowed(host));
         }
         if self.server.is_permitted_storage(url) {
@@ -160,15 +163,10 @@ impl AddressPolicy {
                 for name in &hosts {
                     trusted.extend(trusted_class(&resolved(name, 0).await?));
                 }
-                let mut own: BTreeSet<_> = self
-                    .server
-                    .address()
-                    .and_then(|address| address.url().host_str())
-                    .map(plain)
-                    .into_iter()
-                    .collect();
+                let mut own = BTreeSet::new();
                 if self.server.may_sign_in() {
-                    own.extend(hosts.iter().map(|name| plain(name)));
+                    let named = self.server.address().and_then(|address| address.url().host_str());
+                    own.extend(hosts.iter().map(String::as_str).chain(named).map(plain));
                 }
                 Ok(Known { hosts: own, trusted })
             })

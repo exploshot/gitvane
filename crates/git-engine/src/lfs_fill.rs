@@ -16,6 +16,7 @@ use crate::lfs_pointer::{LfsObject, committed_pointer};
 use crate::lfs_server::LfsPermission;
 use crate::path_identity::encode;
 use crate::repository::git_err;
+use crate::validation::validated_oid;
 
 const OPERATION: &str = "lfs_fill";
 const STAGE_MASK: u16 = 0x3000;
@@ -40,8 +41,32 @@ pub fn fill_lfs_pointers(
     wanted: Option<&[LfsFile]>,
     permission: Option<LfsPermission>,
 ) -> Result<usize, Error> {
+    let wanted: Option<HashMap<&Path, &str>> = wanted.map(|files| {
+        files.iter().map(|file| (file.path.as_path(), file.blob_oid.as_str())).collect()
+    });
+    fill(repo_path, environment, permission, &|path, blob| match &wanted {
+        Some(wanted) => wanted.get(path).is_some_and(|known| *known == blob.to_string()),
+        None => true,
+    })
+}
+
+pub fn fill_stored_lfs_object(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    blob_oid: &str,
+) -> Result<usize, Error> {
+    let stored = validated_oid(blob_oid)?;
+    fill(repo_path, environment, None, &|_, blob| blob == stored)
+}
+
+fn fill(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    permission: Option<LfsPermission>,
+    is_wanted: &dyn Fn(&Path, Oid) -> bool,
+) -> Result<usize, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let (waiting, refused) = unchanged_pointers(&repo, wanted)?;
+    let (waiting, refused) = unchanged_pointers(&repo, is_wanted)?;
     let targets: Vec<_> =
         waiting.iter().map(|waiting| (waiting.file.path.clone(), waiting.blob)).collect();
     let mut written = Vec::new();
@@ -77,28 +102,28 @@ pub fn fill_lfs_pointers(
 
 type Pointers = (Vec<Waiting>, Vec<(LfsFile, Error)>);
 
-fn unchanged_pointers(repo: &Repository, wanted: Option<&[LfsFile]>) -> Result<Pointers, Error> {
-    let wanted: Option<HashMap<&Path, &LfsObject>> = wanted
-        .map(|wanted| wanted.iter().map(|file| (file.path.as_path(), &file.object)).collect());
+fn unchanged_pointers(
+    repo: &Repository,
+    is_wanted: &dyn Fn(&Path, Oid) -> bool,
+) -> Result<Pointers, Error> {
     let mut index = repo.index().map_err(failed)?;
     index.read(false).map_err(failed)?;
     let odb = repo.odb().map_err(failed)?;
     let (mut waiting, mut refused) = (Vec::new(), Vec::new());
     for entry in index.iter() {
         let path = Path::new(OsStr::from_bytes(&entry.path));
-        let requested = wanted.as_ref().map(|wanted| wanted.get(path));
         if entry.flags & STAGE_MASK != 0
             || matches!(entry.mode, LINK_MODE | GITLINK_MODE)
-            || matches!(requested, Some(None))
+            || !is_wanted(path, entry.id)
         {
             continue;
         }
         let Some(pointer) = committed_pointer(&odb, entry.id)? else { continue };
-        let object = LfsObject::named_by(&pointer);
-        if matches!(requested, Some(Some(expected)) if **expected != object) {
-            continue;
-        }
-        let file = LfsFile { path: path.to_path_buf(), object };
+        let file = LfsFile {
+            path: path.to_path_buf(),
+            blob_oid: entry.id.to_string(),
+            object: LfsObject::named_by(&pointer),
+        };
         let blob = repo.find_blob(entry.id).map_err(failed)?;
         let unchanged = recovery_path(repo, &encode(&entry.path)).and_then(|target| {
             match holds(&target, blob.content()) {

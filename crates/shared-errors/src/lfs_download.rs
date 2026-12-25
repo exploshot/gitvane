@@ -53,6 +53,10 @@ pub enum LfsDownloadRefusal {
     )]
     RemoteNeedsConsent,
     #[error(
+        "the remote workspace names a Git LFS server inside a private network; permission is required for this download"
+    )]
+    RemoteInsideNeedsConsent,
+    #[error(
         "the remote computer does not download Git LFS files; use Download on the file in GitVane"
     )]
     RemoteWorkspace,

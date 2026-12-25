@@ -68,19 +68,12 @@ pub fn remote_workspace_lfs_endpoint(
 }
 
 impl LfsEndpointSource {
-    pub fn from_remote_workspace(
-        url: String,
-        accepted_server: Option<&str>,
-    ) -> Result<Self, Error> {
-        let mut source = validated_https_endpoint(url)?;
-        if accepted_server != Some(source.remote().host()) {
-            return Err(Error::LfsDownload {
-                host: Some(source.remote().host().to_owned()),
-                reason: LfsDownloadRefusal::RemoteNeedsConsent,
-            });
-        }
-        source.foreign = true;
-        Ok(source)
+    pub fn from_remote_workspace(url: &str) -> Result<Self, Error> {
+        let invalid =
+            |_| Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid };
+        let shown = url::Url::parse(url).map_err(invalid)?;
+        let source = validated_https_endpoint(shown.into())?;
+        Ok(Self { foreign: true, ..source })
     }
 }
 

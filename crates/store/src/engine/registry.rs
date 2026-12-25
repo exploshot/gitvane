@@ -30,6 +30,7 @@ use crate::{
         StoredModelPoolCapacitySample, StoredPoolHistoryRetention, StoredPoolState, StoredSpending,
     },
     code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
+    confirmed_lfs_address::ConfirmedLfsAddress,
     conflict_agent_drafts::StoredDraftRow,
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
@@ -212,6 +213,9 @@ pub const AUTHORIZED_REPOSITORIES: Keyspace<DurableBlob> =
 
 pub const REMOTE_DEPLOYMENT_CONSENT: Keyspace<DurableBlob> =
     Keyspace::new("durable.remote_deployment_consent", &[0x3C, 0x03], 1, DurabilityClass::Synced);
+
+pub const CONFIRMED_LFS_ADDRESSES: Keyspace<ConfirmedLfsAddress> =
+    Keyspace::new("durable.confirmed_lfs_addresses", &[0x3C, 0x09], 1, DurabilityClass::Synced);
 
 pub const REPOSITORY_CONFIGURATION: Keyspace<DurableBlob> =
     Keyspace::new("durable.repository_configuration", &[0x3C, 0x04], 1, DurabilityClass::Synced);
@@ -909,6 +913,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         APP_SETTINGS.descriptor(),
         AUTHORIZED_REPOSITORIES.descriptor(),
         REMOTE_DEPLOYMENT_CONSENT.descriptor(),
+        CONFIRMED_LFS_ADDRESSES.descriptor(),
         REPOSITORY_CONFIGURATION.descriptor(),
         TRACKER_BINDINGS.descriptor(),
         TRACKER_CONNECTIONS.descriptor(),
@@ -1134,6 +1139,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     APP_SETTINGS.prefix(),
     AUTHORIZED_REPOSITORIES.prefix(),
     REMOTE_DEPLOYMENT_CONSENT.prefix(),
+    CONFIRMED_LFS_ADDRESSES.prefix(),
     REPOSITORY_CONFIGURATION.prefix(),
     TRACKER_BINDINGS.prefix(),
     TRACKER_CONNECTIONS.prefix(),

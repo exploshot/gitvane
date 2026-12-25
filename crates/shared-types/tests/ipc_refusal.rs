@@ -103,6 +103,7 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteNeedsConsent,
+        LfsDownloadRefusal::RemoteInsideNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
         LfsDownloadRefusal::SettingsUnreadable,
         LfsDownloadRefusal::TransferUnsupported,

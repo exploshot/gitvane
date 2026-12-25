@@ -13,6 +13,7 @@ use super::{
     automatic_review_migration::introduce_automatic_reviews,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
+    confirmed_lfs_addresses_migration::introduce_confirmed_lfs_addresses,
     dependency_inventory_migration::clear_dependency_inventory,
     dependency_policy_migration::migrate_dependency_policies,
     flow_execution_runs_migration::record_flow_node_runs,
@@ -38,7 +39,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 28;
+pub const ENGINE_FORMAT: u32 = 29;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -81,6 +82,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     append_absent_mcp_approval_time,
     introduce_late_review_deliveries,
     introduce_automatic_reviews,
+    introduce_confirmed_lfs_addresses,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

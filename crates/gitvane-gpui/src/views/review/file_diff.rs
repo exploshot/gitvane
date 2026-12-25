@@ -166,7 +166,7 @@ impl ReviewView {
         let request = LfsDownloadRequest {
             blob_oid: target.oid.clone(),
             remote_name: None,
-            preview: target.preview,
+            preview: Some(target.preview),
             allow_server: None,
             allow_storage: None,
         };
@@ -247,7 +247,7 @@ impl ReviewView {
                         let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
                             &mut view.lfs_consent,
                             &error,
-                            &request,
+                            (&path, &request),
                             on_decide,
                             cx,
                         ) else {

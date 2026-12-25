@@ -134,10 +134,11 @@ pub async fn ai_help_status(store: Arc<SqlStore>) -> Result<AiHelpStatus> {
     let service = settings.service.clone();
     let key_present = blocking(move || match service {
         AiHelpService::Off | AiHelpService::Local { .. } => Ok(false),
-        AiHelpService::Account { .. } => {
-            let handle = connection(&store, &service)?.1.ok_or(Error::ModelKeyMissing)?;
-            model_key_stored(&handle)
-        }
+        AiHelpService::Account { .. } => match connection(&store, &service) {
+            Ok((_, Some(handle))) => model_key_stored(&handle),
+            Ok((_, None)) | Err(Error::Validation { .. } | Error::ModelKeyMissing) => Ok(false),
+            Err(error) => Err(error),
+        },
     })
     .await?;
     Ok(AiHelpStatus { settings, key_present })

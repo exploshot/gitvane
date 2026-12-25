@@ -28,6 +28,7 @@ pub const CODE_NOTES_OWN: &str = "You";
 pub const CODE_NOTES_MARKER_LABEL: &str = "Show the notes on this line";
 pub const JOB_LOADING_CODE_NOTES: &str = "Loading notes";
 pub const JOB_SAVING_CODE_NOTE: &str = "Saving note";
+pub const JOB_CHECKING_CODE_NOTE_STORE: &str = "Checking whether notes can be saved";
 pub const JOB_CHECKING_CODE_NOTE_LINE: &str = "Checking the line for a note";
 const SHOWN_DEVICE_CHARS: usize = 8;
 

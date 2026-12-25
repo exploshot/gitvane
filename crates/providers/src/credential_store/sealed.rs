@@ -212,12 +212,20 @@ impl SealedKeychain {
         }
     }
 
+    pub(super) fn refusal(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<CredentialStoreUnavailableReason>, keyring::Error> {
+        let entry = (service.to_owned(), account.to_owned());
+        let refused = self.refused.lock().map_err(|_| failure(Unrecognised))?;
+        Ok(refused.get(&entry).filter(|refusal| refusal.holds()).map(|refusal| refusal.reason))
+    }
+
     fn read_entry(&self, service: &str, account: &str) -> Result<Value, keyring::Error> {
         let entry = (service.to_owned(), account.to_owned());
-        if let Some(refusal) = self.refused.lock().map_err(|_| failure(Unrecognised))?.get(&entry)
-            && refusal.holds()
-        {
-            return Err(failure(refusal.reason));
+        if let Some(reason) = self.refusal(service, account)? {
+            return Err(failure(reason));
         }
         match self.inner.read(service, account) {
             Ok(value) => Ok(value),

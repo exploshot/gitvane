@@ -24,6 +24,14 @@ const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 #[cfg(target_os = "macos")]
 const MACOS_ITEM_NOT_FOUND: i32 = -25300;
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_DAEMON: &str = "org.freedesktop.DBus";
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_DAEMON_PATH: &str = "/org/freedesktop/DBus";
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_NAME_LISTINGS: [&str; 2] = ["ListNames", "ListActivatableNames"];
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_SECRET_SERVICE: &str = "org.freedesktop.secrets";
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 const DBUS_SERVICE_MISSING: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -254,6 +262,35 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
         },
         _ => Unrecognised,
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+fn secret_service_listed() -> std::result::Result<bool, dbus::Error> {
+    let bus = dbus::blocking::Connection::new_session()?;
+    let daemon = bus.with_proxy(DBUS_DAEMON, DBUS_DAEMON_PATH, CREDENTIAL_STORE_DEADLINE);
+    for listing in DBUS_NAME_LISTINGS {
+        let (names,): (Vec<String>,) = daemon.method_call(DBUS_DAEMON, listing, ())?;
+        if names.iter().any(|name| name == DBUS_SECRET_SERVICE) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn refusal_without_asking(
+    service: &str,
+    account: &str,
+) -> Result<Option<CredentialStoreUnavailableReason>> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    match secret_service_listed() {
+        Ok(true) => {}
+        Ok(false) => return Ok(Some(CredentialStoreUnavailableReason::ServiceMissing)),
+        Err(error) if error.name().is_some_and(|name| DBUS_SERVICE_MISSING.contains(&name)) => {
+            return Ok(Some(CredentialStoreUnavailableReason::ServiceMissing));
+        }
+        Err(_) => return Err(unavailable(Unrecognised)),
+    }
+    SYSTEM_KEYCHAIN.refusal(service, account).map_err(|error| unavailable(platform_reason(&error)))
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {

@@ -54,12 +54,18 @@ pub fn code_notes_modal(
                 copy::CODE_NOTES_CLOSE,
                 press(action_click(on_action, CodeNotesAction::Close)),
             ),
-            toolbar: toolbar(dialog, on_action),
-            body: match &dialog.composer {
-                Some(composer) => compose_body(model, composer, on_action),
-                None => list_body(model, dialog, on_action),
-            },
-            footer: footer(dialog, on_action),
+            toolbar: toolbar(model, dialog, on_action),
+            body: v_flex()
+                .flex_1()
+                .min_h_0()
+                .children(model.refusal().map(|reason| {
+                    div().flex_none().px_3().pt_3().child(muted_text(copy::credential_note(reason)))
+                }))
+                .child(match &dialog.composer {
+                    Some(composer) => compose_body(model, composer, on_action),
+                    None => list_body(model, dialog, on_action),
+                }),
+            footer: footer(model, dialog, on_action),
         },
         move |_: &KeyDownEvent, _, cx| back(CodeNotesAction::Back, cx),
     )
@@ -93,14 +99,18 @@ pub fn code_note_discard_panel(file: &str, on_action: &CodeNotesHandler) -> Div 
     )
 }
 
-fn toolbar(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
+fn toolbar(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     modal_bar()
         .child(div().flex_1().min_w_0().truncate().child(muted_text(dialog.file.clone())))
         .child(button(
             ButtonKind::Secondary,
             CODE_NOTES_ADD_ID,
             copy::CODE_NOTES_ADD,
-            action_press_if(dialog.composer.is_none(), on_action, CodeNotesAction::Compose),
+            action_press_if(
+                dialog.composer.is_none() && model.refusal().is_none(),
+                on_action,
+                CodeNotesAction::Compose,
+            ),
         ))
 }
 
@@ -142,7 +152,7 @@ fn compose_body(
             )
             .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
             .tab_navigates()
-            .readonly(composer.saving.is_some())
+            .readonly(composer.saving.is_some() || model.refusal().is_some())
             .autofocus(true),
         )
         .child(muted_text(audience(model)))
@@ -227,11 +237,12 @@ fn note_card(
     })
 }
 
-fn footer(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
+fn footer(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     let Some(composer) = &dialog.composer else {
         return div();
     };
-    let ready = composer.saving.is_none() && !composer.text.trim().is_empty();
+    let ready =
+        model.refusal().is_none() && composer.saving.is_none() && !composer.text.trim().is_empty();
     modal_footer()
         .justify_end()
         .child(secondary_button(

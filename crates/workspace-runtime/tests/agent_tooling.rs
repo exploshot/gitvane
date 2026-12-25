@@ -1,4 +1,6 @@
-use agents::guest_mcp::effective_configuration_digest;
+use agents::guest_mcp::{
+    GuestMcpLaunch, GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
+};
 use agents::{
     LeaseService, RepositoryLeaseFence, RepositoryLeasePermit, RunTransition, SystemLeaseClock,
     apply_run_transition,
@@ -19,7 +21,7 @@ use shared_types::repository_configuration::{
     McpServerDefinition, McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
     RepositoryConfiguration,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use workspace_runtime::agent_runs::set_repository_choice;
 use workspace_runtime::agent_tooling::{
@@ -32,7 +34,7 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::tool_permissions::{
-    ToolGroup, ToolPermission, set_tool_permission, show_tool_permissions,
+    ToolGroup, ToolPermission, host_grant, set_tool_permission, show_tool_permissions,
 };
 
 const RUN_SEED: u8 = 42;
@@ -1106,4 +1108,120 @@ async fn an_explicit_entry_keeps_asking_and_survives_a_change_of_another_group()
     for kept in &entries {
         assert!(layers[0].mcp_policy().entries.contains(kept));
     }
+}
+
+const THIRD_PARTY_SERVER: &str = "third-party";
+const GUEST_EXECUTABLE: &str = "gitvane-mcp-server";
+
+struct AcceptingVm;
+
+impl GuestMcpVm for AcceptingVm {
+    fn launch(
+        &self,
+        _run_id: AgentRunId,
+        _fence: RepositoryLeaseFence,
+        _repository_root: &Path,
+        _launch: &GuestMcpLaunch,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    fn revoke(
+        &self,
+        _run_id: AgentRunId,
+        _fence: RepositoryLeaseFence,
+        _repository_root: &Path,
+        _server_id: &str,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_allowed_tool_reaches_a_guest_server_only_with_a_stored_approval() {
+    let fixture = workspace_fixture().await;
+    choose(&fixture, RepositoryAgentChoice::InMicroVm);
+    let identity = repository_identity_from_directory(&common_directory(&fixture))
+        .expect("repository identity");
+    let definition = McpServerDefinition {
+        id: THIRD_PARTY_SERVER.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: GUEST_EXECUTABLE.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    store::update_repository_configuration(&fixture.store, identity.as_str(), |_| {
+        let entries = [STATUS_NAME, DIFF_NAME].map(|tool| McpPolicyEntry {
+            server: THIRD_PARTY_SERVER.to_owned(),
+            tool: tool.to_owned(),
+            decision: McpDecision::Allow,
+        });
+        RepositoryConfiguration::new_with_servers(
+            ConfigurationScope::Repository,
+            Vec::new(),
+            Vec::new(),
+            McpPolicy { default_decision: McpDecision::Deny, entries: entries.to_vec() },
+            vec![definition.clone()],
+        )
+        .map_err(|reason| Error::RepositoryConfiguration { reason })
+    })
+    .expect("third-party server");
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let context = source.context(run_id()).await.expect("run context");
+    let digest = effective_configuration_digest(&context.effective).expect("digest");
+    store::set_tool_approval_policy_digest(&fixture.store, identity.as_str(), &digest)
+        .await
+        .expect("policy digest");
+    store::set_tool_approval_scope(&fixture.store, ToolApprovalScope::PerRun)
+        .await
+        .expect("approval scope");
+    let approval = ToolApproval::new(
+        ToolApprovalScope::PerRun,
+        Some(run_id()),
+        Some(identity.as_str().to_owned()),
+        digest.clone(),
+        GitVaneTool::CommitDiff,
+    )
+    .expect("approval");
+    store::put_tool_approval(&fixture.store, identity.as_str(), &approval)
+        .await
+        .expect("stored approval");
+    let stored =
+        store::matching_tool_approvals(&fixture.store, run_id(), identity.as_str(), &digest)
+            .await
+            .expect("matching approvals");
+    let guest = RunToolGrant::new(run_id(), context.fence.get(), digest.clone(), stored, i64::MAX)
+        .expect("guest grant");
+    let host = host_grant(&guest, context.role, &context.effective).expect("host grant");
+    assert_eq!(guest.approved_tools(), &[GitVaneTool::CommitDiff]);
+    assert_eq!(host.approved_tools().len(), 2);
+    for tool in [GitVaneTool::RepositoryStatus, GitVaneTool::CommitDiff] {
+        assert!(host.approved_tools().contains(&tool));
+    }
+    let run = GuestMcpRun::new(
+        run_id(),
+        context.fence,
+        identity.as_str().to_owned(),
+        digest,
+        fixture.main.clone(),
+        Arc::new(AcceptingVm),
+    )
+    .expect("guest run");
+    let activation = McpServerActivation::new(
+        identity.as_str().to_owned(),
+        THIRD_PARTY_SERVER.to_owned(),
+        definition.definition_digest(&fixture.main).expect("definition digest"),
+        true,
+        RUN_CREATED_AT_MS,
+    )
+    .expect("activation");
+    let prepared = prepare_guest_servers(&run, &context.effective, &[activation], &guest)
+        .expect("guest servers");
+    assert_eq!(prepared.servers().len(), 1);
+    assert_eq!(prepared.servers()[0].approved_tools(), [GitVaneTool::CommitDiff]);
 }

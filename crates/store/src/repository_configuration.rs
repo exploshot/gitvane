@@ -5,7 +5,6 @@ use shared_types::repository_configuration::{
 };
 
 use crate::SqlStore;
-use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::durable_blob;
 use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
 use crate::error::{store_err, store_failure};
@@ -17,7 +16,7 @@ const REPOSITORY_CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const REPOSITORY_CONFIGURATION_LEGACY_SCHEMA_VERSION: u64 = 1;
 const REPOSITORY_CONFIGURATION_CURRENT_SCHEMA_VERSION: u64 =
     REPOSITORY_CONFIGURATION_SCHEMA_VERSION as u64;
-const REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES: usize = 640 * 1024;
+pub(crate) const REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES: usize = 640 * 1024;
 const MAX_REPOSITORY_IDENTITY_BYTES: usize = 256;
 
 const CORRUPT_RECORD: &str = "repository configuration record is corrupt";
@@ -52,7 +51,7 @@ pub fn update_repository_configuration(
 ) -> Result<()> {
     let name = record_key(repository_identity, &ConfigurationScope::Repository)?;
     let key = RecordKey::new().text(repository_identity).text(&name);
-    let budget = DURABLE_RECORD_BUDGET_BYTES;
+    let budget = REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES;
     store.durable().update(|snapshot, writes| {
         let current = match durable_blob::get(snapshot, &REPOSITORY_CONFIGURATION, &key, budget)? {
             Some(payload) => decode(repository_identity, &name, &payload)?,

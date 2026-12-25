@@ -1205,15 +1205,6 @@ impl RunServices {
             &configuration_digest,
         )
         .await?;
-        if self.mcp_host.is_some() {
-            approved_tools.extend(
-                GitVaneTool::ALL
-                    .into_iter()
-                    .filter(|tool| tool_permission(&effective, *tool) == ToolPermission::Allowed),
-            );
-            approved_tools.sort_unstable_by_key(|tool| tool.wire_name());
-            approved_tools.dedup();
-        }
         let template = RoleToolTemplate::new(role);
         approved_tools.retain(|tool| template.tools().contains(tool));
         if approved_tools.is_empty() && self.mcp_host.is_none() {
@@ -1224,14 +1215,15 @@ impl RunServices {
         let expires_at_ms = now_ms()?.checked_add(runtime_ms).ok_or_else(|| {
             Error::invalid_agent_run(InvalidRequestSite::GuestMcpGrantExpiryOverflow)
         })?;
-        let grant =
+        let guest_grant =
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
+        let grant = host_grant(&guest_grant, role, &effective)?;
         if let Some(host) = &self.mcp_host {
             host.register(grant.clone(), role, repository_identity.to_owned(), effective.clone())
                 .await?;
         }
-        Ok(Some(GuestMcpAdmission { effective, activations, grant }))
+        Ok(Some(GuestMcpAdmission { effective, activations, grant, guest_grant }))
     }
 
     pub(super) async fn start_prepared(

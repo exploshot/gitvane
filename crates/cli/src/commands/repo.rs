@@ -70,7 +70,8 @@ const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
 const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope, agents.runs or \
-    agents.tools.<read|worktree|reviews|tickets|delivery>";
+    agents.tools.<read|worktree|reviews|tickets|delivery>, which counts only once agents are \
+    allowed in the repository";
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
 const SETTINGS_APP_LABEL: &str = "application";
 const SETTINGS_REPOSITORY_LABEL: &str = "repository";
@@ -101,6 +102,8 @@ const AGENTS_RUNS_KEY: &str = "agents.runs";
 const AGENTS_RUNS_REMOTE_UNSUPPORTED: &str =
     "the agent run choice and tool permissions are local-only; set them with gv on this computer";
 const AGENTS_TOOLS_PREFIX: &str = "agents.tools.";
+const AGENTS_TOOLS_CONDITION: &str =
+    " (agents.tools counts only once agents are allowed in this repository)";
 const AGENTS_TOOLS_MIXED: &str = "mixed";
 const AGENTS_TOOLS_NEED_TERMINAL: &str =
     "agents cannot change what they may do; changing a tool permission needs a terminal";
@@ -1133,11 +1136,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
 }
 
 fn settings_text(settings: &SettingsScopes) -> String {
-    let tools: String = settings
+    let mut tools: String = settings
         .agents_tools
         .iter()
         .map(|(group, permission)| format!(", {AGENTS_TOOLS_PREFIX}{group} {permission}"))
         .collect();
+    if !tools.is_empty() {
+        tools.push_str(AGENTS_TOOLS_CONDITION);
+    }
     format!(
         "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}\n",
         settings.app.review_order.version,

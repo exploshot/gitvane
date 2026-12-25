@@ -17,7 +17,7 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
-use crate::tool_permissions::{ToolPermission, effective_configuration, tool_permission};
+use crate::tool_permissions::{ToolPermission, effective_configuration, host_grant};
 use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
@@ -63,9 +63,7 @@ use shared_types::agent_runtime::{
     WorktreeId, validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS, RunTerminal};
-use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, McpServerActivation, RoleToolTemplate, RunToolGrant,
-};
+use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
     is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,

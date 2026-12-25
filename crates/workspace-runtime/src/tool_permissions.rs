@@ -2,7 +2,7 @@ use std::path::Path;
 
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::RepositoryAgentChoice;
-use shared_types::agent_tooling::GitVaneTool;
+use shared_types::agent_tooling::{AgentRole, GitVaneTool, RoleToolTemplate, RunToolGrant};
 use shared_types::repository_configuration::{
     ConfigurationRule, EffectiveConfiguration, McpDecision, McpPolicyEntry,
     RepositoryConfiguration, ResolutionContext, resolve_configuration,
@@ -189,6 +189,29 @@ pub fn tool_permission(effective: &EffectiveConfiguration, tool: GitVaneTool) ->
     } else {
         ToolPermission::AskMe
     }
+}
+
+pub fn host_grant(
+    approved: &RunToolGrant,
+    role: AgentRole,
+    effective: &EffectiveConfiguration,
+) -> Result<RunToolGrant> {
+    let tools = RoleToolTemplate::new(role)
+        .tools()
+        .iter()
+        .copied()
+        .filter(|tool| {
+            approved.approved_tools().contains(tool)
+                || tool_permission(effective, *tool) == ToolPermission::Allowed
+        })
+        .collect();
+    RunToolGrant::new(
+        approved.run_id(),
+        approved.fence(),
+        approved.configuration_digest().to_owned(),
+        tools,
+        approved.expires_at_ms(),
+    )
 }
 
 pub async fn show_tool_permissions(store: &SqlStore, common: &Path) -> Result<ToolPermissions> {

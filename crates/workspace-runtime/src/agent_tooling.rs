@@ -4,7 +4,9 @@ use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repos
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
-use crate::tool_permissions::{ToolPermission, effective_configuration, tool_permission};
+use crate::tool_permissions::{
+    ToolPermission, effective_configuration, host_grant, tool_permission,
+};
 use agents::RepositoryLeaseFence;
 use git_engine::list_worktrees;
 use sha2::{Digest, Sha256};
@@ -480,22 +482,14 @@ impl<S: ToolingSource> RunTooling<S> {
         let expires_at_ms = issued_at_ms
             .checked_add(RUN_TOOL_GRANT_LIFETIME_MS)
             .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
-        let granted = template
-            .tools()
-            .iter()
-            .copied()
-            .filter(|tool| {
-                approved.contains(tool)
-                    || tool_permission(&context.effective, *tool) == ToolPermission::Allowed
-            })
-            .collect();
         let grant = RunToolGrant::new(
             run_id,
             context.fence.get(),
             configuration_digest,
-            granted,
+            approved,
             expires_at_ms,
         )?;
+        let grant = host_grant(&grant, context.role, &context.effective)?;
         let mut grants = self.grants.lock().await;
         grants.retain(|_, issued| issued.grant.expires_at_ms() > issued_at_ms);
         grants.insert(

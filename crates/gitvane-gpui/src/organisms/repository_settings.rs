@@ -231,7 +231,7 @@ fn tool_row(
             active: current == Some(permission),
             focus: None,
             on_click: action_press_if(
-                body.tools.is_some(),
+                body.tools.is_some() && !body.tools_saving,
                 on_action,
                 RepositorySettingsAction::SetToolPermission(group, permission),
             ),

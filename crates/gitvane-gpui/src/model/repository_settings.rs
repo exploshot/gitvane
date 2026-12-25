@@ -148,6 +148,7 @@ pub struct AgentAccessSettingsBody {
     pub loaded: bool,
     pub active_runs: usize,
     pub tools: Option<ToolPermissions>,
+    pub tools_saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +224,8 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     tool_permissions: Option<ToolPermissions>,
+    tool_permissions_saving: bool,
+    tool_permissions_revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,8 +444,30 @@ impl RepositorySettingsModel {
         self.agent_choice = None;
     }
 
-    pub fn set_tool_permissions(&mut self, permissions: ToolPermissions) {
-        self.tool_permissions = Some(permissions);
+    pub fn tool_permissions_revision(&self) -> u64 {
+        self.tool_permissions_revision
+    }
+
+    pub fn load_tool_permissions(&mut self, revision: u64, permissions: ToolPermissions) {
+        if !self.tool_permissions_saving && self.tool_permissions_revision == revision {
+            self.tool_permissions = Some(permissions);
+        }
+    }
+
+    pub fn begin_tool_permission_save(&mut self) -> bool {
+        if self.tool_permissions_saving {
+            return false;
+        }
+        self.tool_permissions_saving = true;
+        true
+    }
+
+    pub fn finish_tool_permission_save(&mut self, permissions: Option<ToolPermissions>) {
+        self.tool_permissions_saving = false;
+        self.tool_permissions_revision += 1;
+        if permissions.is_some() {
+            self.tool_permissions = permissions;
+        }
     }
 
     pub fn set_active_agent_runs(&mut self, count: usize) {
@@ -600,6 +625,7 @@ impl RepositorySettingsModel {
             loaded: self.agent_choice_loaded,
             active_runs: self.active_agent_runs,
             tools: self.tool_permissions.clone(),
+            tools_saving: self.tool_permissions_saving,
         })
     }
 

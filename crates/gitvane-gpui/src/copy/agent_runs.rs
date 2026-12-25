@@ -272,9 +272,10 @@ pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
     "Waiting for you to choose where agents may run in this repository";
 
 pub const AGENT_TOOLS_GROUP: &str = "GitVane tools for agents";
-pub const AGENT_TOOLS_DESCRIPTION: &str = "What agents in this repository may do through GitVane. A change counts for new runs; agents \
-     that run now lose these tools until they start again. Without a microVM the agent also has \
-     its own access to your files, and these settings do not limit it.";
+pub const AGENT_TOOLS_DESCRIPTION: &str = "What agents in this repository may do through GitVane. This counts only once agents are \
+     allowed in this repository. A change counts for new runs; agents that run now lose these \
+     tools until they start again. Without a microVM the agent also has its own access to your \
+     files, and these settings do not limit it.";
 pub const AGENT_TOOLS_MIXED: &str = "Mixed";
 pub const AGENT_TOOLS_SAVE_FAILED: &str = "Could not save what agents may do";
 pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";

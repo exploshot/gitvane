@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use gitvane_core::ai_help::{
-    AiHelpAskRequest, MaterialCandidate, ask, collect_material, set_ai_help_consent,
-    set_ai_help_settings, test_ai_help_connection,
+    AiHelpAskRequest, MaterialCandidate, ask, collect_material, list_ai_help_accounts,
+    list_ai_help_consents, revoke_ai_help_consent, set_ai_help_consent, set_ai_help_settings,
+    test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
@@ -382,4 +383,74 @@ async fn account_requires_an_existing_enabled_registry_entry() {
     assert!(set_ai_help_settings(Arc::clone(&store), settings).await.is_err());
     let error = ask(store, request(""), never_cancelled()).await.expect_err("missing account");
     assert!(error.to_string().contains("AI help account is missing, disabled or incompatible"));
+}
+
+#[tokio::test]
+async fn listed_accounts_exclude_disabled_and_ineligible_entries() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let eligible = account(&store, ADDRESS, ACCOUNT_ID);
+    let AiHelpService::Account { account: eligible_id } = eligible else { panic!("account") };
+
+    let disabled_id =
+        shared_types::account_registry::AccountId::try_from(OTHER_ACCOUNT_ID.to_owned())
+            .expect("account id");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
+                id: disabled_id.clone(),
+                tool: shared_types::account_registry::AccountToolKind::Codex,
+                label: "disabled account".to_owned(),
+                credential:
+                    shared_types::account_registry::AccountCredentialReference::OpenAiCompatible {
+                        handle: providers::model_keys::model_key_handle(disabled_id.as_str()),
+                        url: ADDRESS.to_owned(),
+                        model: "model".to_owned(),
+                    },
+                enabled: false,
+                concurrency_cap: 1,
+                key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
+                run_limit: None,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .expect("add disabled account");
+
+    let accounts = list_ai_help_accounts(Arc::clone(&store)).await.expect("list accounts");
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].id, eligible_id);
+}
+
+#[tokio::test]
+async fn consents_are_listed_and_revoke_clears_every_function_for_the_repository() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::PerFunction {
+            message: "message".to_owned(),
+            explain: "explain".to_owned(),
+            split: "split".to_owned(),
+        },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+
+    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list before"), Vec::new());
+    assert!(revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.is_err());
+
+    set_ai_help_consent(Arc::clone(&store), directory.clone(), true).await.expect("allow");
+    let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list after consent");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].repository_directory, directory);
+
+    revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.expect("revoke");
+    assert_eq!(
+        list_ai_help_consents(Arc::clone(&store)).await.expect("list after revoke"),
+        Vec::new()
+    );
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
 }

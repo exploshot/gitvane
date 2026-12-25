@@ -34,7 +34,8 @@ mod agent_records;
 mod agent_run_choice;
 mod ai_help_settings;
 pub use ai_help_settings::{
-    get_ai_help_consent, get_ai_help_settings, set_ai_help_consent, set_ai_help_settings,
+    delete_ai_help_consent, get_ai_help_consent, get_ai_help_settings, list_ai_help_consents,
+    set_ai_help_consent, set_ai_help_settings,
 };
 mod agent_run_process_identity;
 mod authorized_repository;

@@ -318,6 +318,15 @@ impl ManagementConfirmation {
         }
     }
 
+    pub fn revoke_ai_help_consent(repository_directory: String) -> Self {
+        Self {
+            title: copy::AI_HELP_REVOKE_TITLE,
+            warning: copy::AI_HELP_REVOKE_WARNING,
+            confirm: copy::AI_HELP_REVOKE_CONFIRM,
+            subject: repository_directory,
+        }
+    }
+
     pub fn revoke_companion(name: String) -> Self {
         Self {
             title: copy::COMPANION_REMOVE_TITLE,

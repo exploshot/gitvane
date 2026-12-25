@@ -293,6 +293,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (
             ManagedPage::GitAccounts
             | ManagedPage::TeamSpace
+            | ManagedPage::AiHelp
             | ManagedPage::UserLayers
             | ManagedPage::Companion,
             _,
@@ -307,6 +308,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         }
         ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
+        ManagedPage::AiHelp => super::AI_HELP_PAGE_DESCRIPTION,
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {

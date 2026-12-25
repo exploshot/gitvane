@@ -1360,6 +1360,19 @@ pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const MODEL_LANE_ID: &str = "model-add-lane";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
+pub const AI_HELP_SERVICE_MENU_ID: &str = "ai-help-service";
+pub const AI_HELP_ADDRESS_ID: &str = "ai-help-address";
+pub const AI_HELP_FIND_ID: &str = "ai-help-find";
+pub const AI_HELP_ACCOUNT_MENU_ID: &str = "ai-help-account";
+pub const AI_HELP_ASSIGNMENT_MENU_ID: &str = "ai-help-assignment";
+pub const AI_HELP_SHARED_MODEL_ID: &str = "ai-help-shared-model";
+pub const AI_HELP_MESSAGE_MODEL_ID: &str = "ai-help-message-model";
+pub const AI_HELP_EXPLAIN_MODEL_ID: &str = "ai-help-explain-model";
+pub const AI_HELP_SPLIT_MODEL_ID: &str = "ai-help-split-model";
+pub const AI_HELP_TEST_ID: &str = "ai-help-test";
+pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
+pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
+prefixed_id!(ai_help_consent_revoke_id, AI_HELP_CONSENT_PREFIX = "ai-help-consent-", &str);
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 

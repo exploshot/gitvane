@@ -139,6 +139,7 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GitAccounts => "Accounts & trackers",
         ManagedPage::TeamSpace => "Team space",
         ManagedPage::ModelProviders => "Model providers",
+        ManagedPage::AiHelp => "AI help",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",

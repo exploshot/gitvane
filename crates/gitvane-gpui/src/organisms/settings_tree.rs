@@ -36,6 +36,7 @@ fn page_icon(page: ManagedPage) -> IconName {
         ManagedPage::GitAccounts => IconName::Globe,
         ManagedPage::TeamSpace => IconName::KeyRound,
         ManagedPage::ModelProviders => IconName::Layers,
+        ManagedPage::AiHelp => IconName::Sparkles,
         ManagedPage::GuestImage => IconName::Server,
         ManagedPage::UserLayers => IconName::FolderDown,
         ManagedPage::EngineRemotes => IconName::GitBranch,

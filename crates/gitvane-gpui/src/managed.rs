@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gitvane_core::ai_help::{self, AiHelpAskResponse, AiHelpOverview, LocalAiHelpService};
 use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -36,6 +37,7 @@ use shared_types::{
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
+use tokio::sync::watch;
 use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::agent_runs::show_repository_choice;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
@@ -348,6 +350,21 @@ impl ManagedBackend {
 
     pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {
         run_on(&self.handle, core_snapshot_usage(Arc::clone(&self.store), self.data_dir.clone()))
+    }
+
+    pub fn ai_help_overview(&self) -> RuntimeFuture<AiHelpOverview> {
+        run_on(&self.handle, ai_help::ai_help_overview(Arc::clone(&self.store)))
+    }
+
+    pub fn ai_help_find_local(
+        &self,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<Option<LocalAiHelpService>> {
+        run_on(&self.handle, ai_help::find_local_ai_help_service(cancel))
+    }
+
+    pub fn ai_help_test(&self, cancel: watch::Receiver<bool>) -> RuntimeFuture<AiHelpAskResponse> {
+        run_on(&self.handle, ai_help::test_ai_help_connection(Arc::clone(&self.store), cancel))
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {
@@ -722,6 +739,7 @@ impl ManagedBackend {
                     .await
                 }
                 ManagedPage::TeamSpace => Ok(Vec::new()),
+                ManagedPage::AiHelp => Ok(Vec::new()),
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;
@@ -962,6 +980,12 @@ impl ManagedBackend {
                     guest_layers::status(&data_dir).await.map(|_| None)
                 }
                 ManagedCommand::RefreshStorage => Ok(None),
+                ManagedCommand::SetAiHelpSettings(settings) => {
+                    ai_help::set_ai_help_settings(store, settings).await.map(|()| None)
+                }
+                ManagedCommand::RevokeAiHelpConsent(directory) => {
+                    ai_help::revoke_ai_help_consent(store, directory).await.map(|()| None)
+                }
             }
         })
     }

@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 mod accounts;
+mod ai_help;
 mod companion;
 mod danger;
 mod engine;
@@ -194,6 +195,7 @@ pub struct SettingsView {
     engine: engine::EngineState,
     layers: LayerForm,
     models: model_providers::ModelProvidersState,
+    ai_help: ai_help::AiHelpState,
     spaces: Option<Entity<SpacesView>>,
 }
 
@@ -250,6 +252,7 @@ impl SettingsView {
             engine: engine::EngineState::default(),
             layers: LayerForm::default(),
             models: model_providers::ModelProvidersState::default(),
+            ai_help: ai_help::AiHelpState::default(),
             spaces: None,
         };
         view.refresh_shortcuts(cx);
@@ -376,7 +379,9 @@ impl SettingsView {
     ) -> Option<AnyElement> {
         let question = match self.managed_page() {
             Some(ManagedPage::GitAccounts) => self.tracker_removal_question(cx),
-            Some(ManagedPage::EngineRemotes | ManagedPage::Companion) => self.revoke_question(cx),
+            Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp) => {
+                self.revoke_question(cx)
+            }
             _ => None,
         };
         self.question_focus.follow_inside(question.is_some(), window, cx);
@@ -490,6 +495,9 @@ impl SettingsView {
         };
         if page == ManagedPage::GitAccounts {
             self.refresh_gitvane(cx);
+        }
+        if page == ManagedPage::AiHelp {
+            self.refresh_ai_help(cx);
         }
         if page == ManagedPage::TeamSpace
             && let Some(spaces) = &self.spaces
@@ -1589,7 +1597,7 @@ impl SettingsView {
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
-            _ if page == ManagedPage::TeamSpace => Vec::new(),
+            _ if matches!(page, ManagedPage::TeamSpace | ManagedPage::AiHelp) => Vec::new(),
             ManagedState::Loading => {
                 vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
             }
@@ -1622,6 +1630,7 @@ impl SettingsView {
                 None => muted_row(copy::SPACE_UNAVAILABLE),
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
+            ManagedPage::AiHelp => Some(self.ai_help_body(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {

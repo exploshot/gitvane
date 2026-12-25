@@ -59,3 +59,29 @@ pub fn set_ai_help_consent(
     };
     store.durable().put(&AI_HELP_CONSENT, &key, &stored)
 }
+
+const CONSENT_KEY_MALFORMED: &str = "AI help consent key missing its repository directory";
+
+pub fn list_ai_help_consents(store: &SqlStore) -> Result<Vec<(String, StoredAiHelpConsent)>> {
+    store
+        .durable()
+        .scan(&AI_HELP_CONSENT)?
+        .into_iter()
+        .map(|(key, record)| {
+            let repository_directory =
+                key.texts()?.into_iter().next().ok_or_else(|| Error::Validation {
+                    reason: CONSENT_KEY_MALFORMED.to_owned(),
+                })?;
+            Ok((repository_directory, record.value))
+        })
+        .collect()
+}
+
+pub fn delete_ai_help_consent(
+    store: &SqlStore,
+    repository_directory: &str,
+    service_identity: &str,
+) -> Result<bool> {
+    let key = consent_key(repository_directory, service_identity);
+    store.durable().delete_if_present(&AI_HELP_CONSENT, &key)
+}

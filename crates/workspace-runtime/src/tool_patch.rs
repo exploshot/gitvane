@@ -2,7 +2,9 @@ use shared_types::agent_tooling::{
     MAX_TOOL_PATCH_BYTES, TOOL_TEXT_REDACTION, ToolPatch, redact_tool_text_credentials,
 };
 use shared_types::text_safety::is_bidi_control;
-use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin};
+use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin};
+
+use crate::code_index::secrets::{is_secret_path, secret_hunk_lines};
 
 const MAX_LINE_CHARACTERS: usize = 8192;
 const LINE_CUT: &str = "[the line goes on]";
@@ -23,7 +25,7 @@ impl NoPatch {
         match self {
             Self::Binary => "it is a binary file",
             Self::NoContent => "no line changed",
-            Self::Withheld => "the diff has text that may not be passed on",
+            Self::Withheld => "it is a file for secrets or its text may not be passed on",
         }
     }
 }
@@ -100,23 +102,26 @@ fn header_lines(path: &str, file: &DiffFile) -> Vec<String> {
     lines
 }
 
-fn add_file(patch: &mut PatchText, path: &str, file: &DiffFile) -> bool {
-    header_lines(path, file).iter().all(|line| patch.add(line))
-        && file.hunks.iter().all(|hunk| {
-            patch.add(hunk.header.trim_end_matches(['\r', '\n']))
-                && hunk.lines.iter().all(|line| {
-                    let prefix = match line.origin {
-                        DiffLineOrigin::Context => ' ',
-                        DiffLineOrigin::Addition => '+',
-                        DiffLineOrigin::Deletion => '-',
-                    };
-                    let raw = String::from_utf8_lossy(&line.raw_content);
-                    match raw.strip_suffix('\n') {
-                        Some(content) => patch.add(&format!("{prefix}{content}")),
-                        None => patch.add(&format!("{prefix}{raw}")) && patch.add(NO_FINAL_NEWLINE),
-                    }
-                })
-        })
+fn add_hunk(patch: &mut PatchText, hunk: &DiffHunk) -> bool {
+    let raw: Vec<_> =
+        hunk.lines.iter().map(|line| String::from_utf8_lossy(&line.raw_content)).collect();
+    let contents: Vec<_> = raw.iter().map(|line| line.trim_end_matches('\n')).collect();
+    patch.add(hunk.header.trim_end_matches(['\r', '\n']))
+        && hunk.lines.iter().zip(&raw).zip(secret_hunk_lines(&contents)).all(
+            |((line, raw), secret)| {
+                let prefix = match line.origin {
+                    DiffLineOrigin::Context => ' ',
+                    DiffLineOrigin::Addition => '+',
+                    DiffLineOrigin::Deletion => '-',
+                };
+                let (content, ended) = match raw.strip_suffix('\n') {
+                    Some(content) => (content, true),
+                    None => (&**raw, false),
+                };
+                let content = if secret { TOOL_TEXT_REDACTION } else { content };
+                patch.add(&format!("{prefix}{content}")) && (ended || patch.add(NO_FINAL_NEWLINE))
+            },
+        )
 }
 
 pub fn file_patch(path: &str, file: &DiffFile) -> Result<ToolPatch, NoPatch> {
@@ -124,12 +129,17 @@ pub fn file_patch(path: &str, file: &DiffFile) -> Result<ToolPatch, NoPatch> {
     if file.binary {
         return Err(NoPatch::Binary);
     }
+    if [Some(path), file.old_path.as_deref()].into_iter().flatten().any(is_secret_path) {
+        return Err(NoPatch::Withheld);
+    }
     if file.hunks.is_empty() && !moved {
         return Err(NoPatch::NoContent);
     }
     let marker = encoded_size(PATCH_CUT);
     let mut patch = PatchText { text: String::new(), room: MAX_TOOL_PATCH_BYTES - marker };
-    if !add_file(&mut patch, path, file) {
+    let complete = header_lines(path, file).iter().all(|line| patch.add(line))
+        && file.hunks.iter().all(|hunk| add_hunk(&mut patch, hunk));
+    if !complete {
         patch.room += marker;
         patch.add(PATCH_CUT);
     }

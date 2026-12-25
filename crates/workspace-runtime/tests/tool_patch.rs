@@ -78,3 +78,22 @@ fn a_renamed_file_is_shown_and_a_binary_one_is_not() {
     let empty = changed(DiffFileStatus::Modified, &[]);
     assert_eq!(file_patch(PATH, &empty), Err(NoPatch::NoContent));
 }
+
+#[test]
+fn a_private_key_and_a_file_for_secrets_are_not_passed_on() {
+    let label = "PRIVATE KEY-----";
+    let block = [
+        format!("-----BEGIN {label}\n"),
+        "MIIEvQIBADAN\n".to_owned(),
+        format!("-----END {label}\n"),
+    ];
+    let whole: Vec<_> = block.iter().map(String::as_bytes).chain([b"after\n".as_slice()]).collect();
+    for (lines, hidden) in [(whole.as_slice(), 3), (&whole[1..], 2)] {
+        let patch = file_patch(PATH, &changed(DiffFileStatus::Modified, lines)).expect("patch");
+        assert!(!patch.as_str().contains("MIIE"), "{}", patch.as_str());
+        assert_eq!(patch.as_str().matches("+[redacted]\n").count(), hidden);
+        assert!(patch.as_str().ends_with("+after\n"));
+    }
+    let secrets = changed(DiffFileStatus::Modified, &[b"text\n"]);
+    assert_eq!(file_patch("deploy/.env", &secrets), Err(NoPatch::Withheld));
+}

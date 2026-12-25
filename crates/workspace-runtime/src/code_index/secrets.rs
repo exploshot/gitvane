@@ -77,7 +77,7 @@ const LIST_SEPARATOR: char = ',';
 const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
-pub(super) fn is_secret_path(path: &str) -> bool {
+pub(crate) fn is_secret_path(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     path.rsplit(PATH_SEPARATOR).next().is_some_and(|name| {
         let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| path.ends_with(suffix));
@@ -104,6 +104,19 @@ pub(super) fn secret_lines(lines: &[&str]) -> Vec<bool> {
                 && (begins || !line.contains(CODE_PUNCTUATION));
             secret
         })
+        .collect()
+}
+
+pub(crate) fn secret_hunk_lines(lines: &[&str]) -> Vec<bool> {
+    let marker = |kind: &str| {
+        lines.iter().position(|line| line.contains(KEY_BLOCK_LABEL) && line.contains(kind))
+    };
+    let begin = marker(KEY_BLOCK_BEGIN);
+    let cut_block_end = marker(KEY_BLOCK_END).filter(|end| begin.is_none_or(|begin| begin > *end));
+    secret_lines(lines)
+        .into_iter()
+        .enumerate()
+        .map(|(index, secret)| secret || cut_block_end.is_some_and(|end| index <= end))
         .collect()
 }
 

@@ -85,10 +85,9 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 .into_diff_file()?;
             let patch = match file_patch(path, &file) {
                 Ok(patch) => patch,
-                Err(missing) if reviewing => ToolPatch::new(format!(
-                    "No diff for {path}: {}. Read the file with the blob_read tool.\n",
-                    missing.reason()
-                ))?,
+                Err(missing) if reviewing => {
+                    ToolPatch::new(format!("No diff for {path}: {}.\n", missing.reason()))?
+                }
                 Err(_) => return Err(rejected(AgentToolingRejection::RejectedResult)),
             };
             ToolResult::CommitDiff { patch }

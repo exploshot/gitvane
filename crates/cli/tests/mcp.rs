@@ -560,6 +560,36 @@ fn mcp_rejects_resource_directory_overrides_for_host_sidecars() {
     assert_no_lease(&fixture.path);
 }
 
+#[test]
+fn mcp_hides_commit_suggest_from_agents() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    let commit = tools.iter().find(|tool| tool["name"] == "commit").expect("commit tool");
+    let properties = &commit["inputSchema"]["properties"];
+    for hidden in ["suggest", "suggest_hint", "suggest_again"] {
+        assert!(properties[hidden].is_null(), "{hidden} must not be offered to agents: {commit}");
+    }
+    let required = commit["inputSchema"]["required"].as_array().expect("required list");
+    assert!(
+        required.iter().any(|name| name == "message"),
+        "message must be required for agents, since --suggest is hidden: {commit}"
+    );
+    let rejected = server.send(&json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
+        "params":{"name":"commit","arguments":{"suggest":true}}
+    }));
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .expect("typed rejection")
+            .contains("does not offer --suggest"),
+        "{rejected}"
+    );
+}
+
 fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<String>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());

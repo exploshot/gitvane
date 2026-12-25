@@ -79,6 +79,11 @@ const RESOURCE_DIR_OVERRIDE: &str = "MCP tools cannot override the host resource
 const RESOURCE_DIR_ARG: &str = "resource_dir";
 const RESOURCE_DIR_TOOLS: [&str; 3] =
     ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
+const COMMIT_TOOL: &str = "commit";
+const MESSAGE_ARG: &str = "message";
+const COMMIT_SUGGEST_ARGS: [&str; 3] = ["suggest", "suggest_hint", "suggest_again"];
+const COMMIT_SUGGEST_REFUSED: &str =
+    "MCP commit tool does not offer --suggest; a human confirms the suggestion (see NGG-4380)";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
@@ -718,6 +723,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
             || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
+            || (tool == COMMIT_TOOL && COMMIT_SUGGEST_ARGS.contains(&name))
         {
             continue;
         }
@@ -963,6 +969,7 @@ fn required_in_tool(tool: &str, arg: &Arg) -> bool {
     arg.is_required_set()
         || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
         || (tool == REVIEW_DRAFT_SAVE_TOOL && arg.get_id() == REVIEW_DRAFT_PAYLOAD_ARG)
+        || (tool == COMMIT_TOOL && arg.get_id() == MESSAGE_ARG)
 }
 
 fn positional_index(command: &clap::Command, arg: &Arg) -> Option<usize> {
@@ -1657,6 +1664,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let object = required_parameter(input.as_object())?;
     if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && object.contains_key(RESOURCE_DIR_ARG) {
         return Err(argument_error(RESOURCE_DIR_OVERRIDE));
+    }
+    if tool.name == COMMIT_TOOL && COMMIT_SUGGEST_ARGS.iter().any(|arg| object.contains_key(*arg)) {
+        return Err(argument_error(COMMIT_SUGGEST_REFUSED));
     }
     if tool
         .command

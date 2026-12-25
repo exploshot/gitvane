@@ -16,6 +16,7 @@ pub mod ci_insights;
 pub mod ci_runs;
 pub mod cli_provider;
 pub mod commit_pull_requests;
+pub mod commit_suggestion;
 pub mod companion;
 pub mod conflict_agent;
 pub mod conflict_host;

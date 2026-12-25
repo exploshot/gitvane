@@ -4,37 +4,59 @@ use crate::parse_text;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use clap::Args;
+use clap::{Args, ValueEnum};
 use git_engine::current_author_signature;
 use shared_errors::Error;
+use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use shared_types::{CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "commit";
-const MESSAGE_HELP: &str = "Commit message";
+const MESSAGE_HELP: &str = "Commit message; required unless --suggest is given";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
-const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
-const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
+pub(crate) const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
+pub(crate) const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
-const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
-const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+pub(crate) const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+pub(crate) const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const LINT_UNAVAILABLE: &str = "Commit-message guidance unavailable";
 const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline";
 const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
 const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
 const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
+const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given";
+const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; needs --yes or a terminal to commit. Never offered to agents (see NGG-4380)";
+const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
+const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SuggestAgainArg {
+    Again,
+    Shorter,
+    MoreDetail,
+}
+
+impl From<SuggestAgainArg> for CommitSuggestionHintKind {
+    fn from(value: SuggestAgainArg) -> Self {
+        match value {
+            SuggestAgainArg::Again => Self::Again,
+            SuggestAgainArg::Shorter => Self::Shorter,
+            SuggestAgainArg::MoreDetail => Self::MoreDetail,
+        }
+    }
+}
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
-    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text)]
-    pub message: String,
+    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text, required_unless_present = "suggest", conflicts_with = "suggest")]
+    pub message: Option<String>,
     #[arg(long, help = LINT_HELP)]
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
@@ -47,11 +69,24 @@ pub struct CommitArgs {
     pub author_date: Option<String>,
     #[arg(long, value_name = "DATE", help = COMMITTER_DATE_HELP, value_parser = parse_text)]
     pub committer_date: Option<String>,
+    #[arg(long, help = SUGGEST_HELP)]
+    pub suggest: bool,
+    #[arg(long, value_name = "TEXT", help = SUGGEST_HINT_HELP, requires = "suggest", value_parser = parse_text)]
+    pub suggest_hint: Option<String>,
+    #[arg(long, value_enum, help = SUGGEST_AGAIN_HELP, requires = "suggest")]
+    pub suggest_again: Option<SuggestAgainArg>,
 }
 
 pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
+    if args.suggest {
+        return Box::pin(super::commit_suggest::run(target, args)).await;
+    }
+    let message = match args.message {
+        Some(message) => message,
+        None => return Err(Error::Validation { reason: MESSAGE_REQUIRED.to_owned() }.into()),
+    };
     let (lint, lint_failure) = if args.lint {
-        match insights::read(target, Some(args.message.clone())).await {
+        match insights::read(target, Some(message.clone())).await {
             Ok(report) if report.availability == MessageAvailability::Available => {
                 (Some(report), None)
             }
@@ -72,7 +107,7 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
         identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
     )?;
     let request = CommitRequest {
-        message: args.message,
+        message,
         author,
         author_date: match args.author_date {
             Some(value) => Some(value),
@@ -139,7 +174,7 @@ fn warning_text(warning: &MessageWarning) -> &'static str {
     }
 }
 
-fn date_override(name: &str) -> Result<Option<String>, Failure> {
+pub(crate) fn date_override(name: &str) -> Result<Option<String>, Failure> {
     match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
@@ -149,7 +184,7 @@ fn date_override(name: &str) -> Result<Option<String>, Failure> {
     }
 }
 
-fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
+pub(crate) fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
     match std::env::var(name) {
         Ok(value) => Ok(value),
         Err(std::env::VarError::NotPresent) => Ok(configured),

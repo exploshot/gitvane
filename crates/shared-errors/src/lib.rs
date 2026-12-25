@@ -50,6 +50,8 @@ mod model_key;
 pub use model_key::ModelKeyRefusal;
 mod ai_help;
 pub use ai_help::AiHelpRefusal;
+mod commit_suggestion;
+pub use commit_suggestion::CommitSuggestionRefusal;
 mod lfs_download;
 mod notification;
 pub use lfs_download::LfsDownloadRefusal;
@@ -489,6 +491,8 @@ pub enum Error {
     ModelKeyRefused { reason: ModelKeyRefusal },
     #[error("{reason}")]
     AiHelp { reason: AiHelpRefusal },
+    #[error("{reason}")]
+    CommitSuggestion { reason: CommitSuggestionRefusal },
     #[error(
         "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
     )]

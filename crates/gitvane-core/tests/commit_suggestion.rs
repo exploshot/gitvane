@@ -1,0 +1,240 @@
+use gitvane_core::commit_suggestion::{
+    author_style, check_not_merging, material_from_diff, parse_suggested_message,
+    ticket_from_branch, validate_hint,
+};
+use shared_errors::{CommitSuggestionRefusal, Error};
+use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
+use shared_types::{
+    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, Signature,
+};
+
+fn signature(email: &str) -> Signature {
+    Signature {
+        name: "author".to_owned(),
+        email: email.to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    }
+}
+
+fn commit_node(summary: &str, body: Option<&str>, email: &str) -> CommitNode {
+    CommitNode {
+        sha: "deadbeef".to_owned(),
+        parents: Vec::new(),
+        author: signature(email),
+        committer: signature(email),
+        summary: summary.to_owned(),
+        body: body.map(str::to_owned),
+    }
+}
+
+fn diff_file(
+    old_path: Option<&str>,
+    new_path: Option<&str>,
+    status: DiffFileStatus,
+    hunks: Vec<DiffHunk>,
+) -> DiffFile {
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: old_path.map(str::to_owned),
+        new_path: new_path.map(str::to_owned),
+        status,
+        binary: false,
+        old_blob: None,
+        new_blob: None,
+        encoding: None,
+        hunks,
+        content_unchanged: false,
+    }
+}
+
+fn hunk(lines: Vec<(DiffLineOrigin, &str)>) -> DiffHunk {
+    DiffHunk {
+        selection: None,
+        header: "@@ -1,1 +1,1 @@".to_owned(),
+        old_start: 1,
+        old_lines: 1,
+        new_start: 1,
+        new_lines: 1,
+        lines: lines
+            .into_iter()
+            .map(|(origin, content)| DiffLine {
+                origin,
+                old_lineno: None,
+                new_lineno: None,
+                content: content.to_owned(),
+                raw_content: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+fn expect_refusal(error: Error, reason: CommitSuggestionRefusal) {
+    match error {
+        Error::CommitSuggestion { reason: actual } => assert_eq!(actual, reason),
+        other => panic!("expected CommitSuggestion({reason:?}), got {other:?}"),
+    }
+}
+
+#[test]
+fn a_pure_rename_becomes_a_one_line_note() {
+    let files =
+        vec![diff_file(Some("old.rs"), Some("new.rs"), DiffFileStatus::Renamed, Vec::new())];
+    let material = material_from_diff(&files);
+    assert_eq!(material.len(), 1);
+    let text = String::from_utf8(material[0].content.clone()).expect("utf8");
+    assert_eq!(text, "renamed old.rs -> new.rs");
+}
+
+#[test]
+fn a_rename_with_content_changes_keeps_both_the_note_and_the_hunks() {
+    let files = vec![diff_file(
+        Some("old.rs"),
+        Some("new.rs"),
+        DiffFileStatus::Renamed,
+        vec![hunk(vec![(DiffLineOrigin::Addition, "fn main() {}")])],
+    )];
+    let material = material_from_diff(&files);
+    let text = String::from_utf8(material[0].content.clone()).expect("utf8");
+    assert!(text.starts_with("renamed old.rs -> new.rs\n"));
+    assert!(text.contains("+fn main() {}"));
+}
+
+#[test]
+fn only_a_lock_file_is_recognised_by_the_base_material_rules() {
+    let files = vec![diff_file(
+        Some("Cargo.lock"),
+        Some("Cargo.lock"),
+        DiffFileStatus::Modified,
+        vec![hunk(vec![(DiffLineOrigin::Addition, "version = \"2\"")])],
+    )];
+    let material = material_from_diff(&files);
+    assert_eq!(material.len(), 1);
+    assert_eq!(material[0].path, "Cargo.lock");
+    let collected = gitvane_core::ai_help::collect_material(material, 1)
+        .expect_err("a tight budget cannot fit any material");
+    expect_refusal_ai_help(collected);
+}
+
+fn expect_refusal_ai_help(error: Error) {
+    match error {
+        Error::AiHelp { .. } => {}
+        other => panic!("expected an AiHelp refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_oversized_file_is_shortened_as_long_context() {
+    let body = "n".repeat(60_000);
+    let files = vec![diff_file(
+        Some("src/big.rs"),
+        Some("src/big.rs"),
+        DiffFileStatus::Modified,
+        vec![hunk(vec![(DiffLineOrigin::Addition, &body)])],
+    )];
+    let material = material_from_diff(&files);
+    let collected = gitvane_core::ai_help::collect_material(
+        material,
+        shared_types::ai_help::AI_HELP_MAX_MATERIAL_BYTES,
+    )
+    .expect("material");
+    let entry = collected.shortened.first().expect("shortened entry");
+    assert_eq!(entry.path, "src/big.rs");
+    assert!(entry.kept_bytes < entry.original_bytes);
+}
+
+#[test]
+fn amending_a_repository_without_commits_is_refused() {
+    expect_refusal(
+        gitvane_core::commit_suggestion::check_amend_target(true, None)
+            .expect_err("no commit to amend"),
+        CommitSuggestionRefusal::NoCommitToAmend,
+    );
+    gitvane_core::commit_suggestion::check_amend_target(true, Some("deadbeef"))
+        .expect("head exists");
+    gitvane_core::commit_suggestion::check_amend_target(false, None).expect("not amending");
+}
+
+#[test]
+fn a_merge_in_progress_is_refused() {
+    expect_refusal(
+        check_not_merging(true).expect_err("merge in progress"),
+        CommitSuggestionRefusal::MergeInProgress,
+    );
+    check_not_merging(false).expect("no merge in progress");
+}
+
+#[test]
+fn an_oversized_typed_hint_is_refused() {
+    let hint = CommitSuggestionHint {
+        kind: CommitSuggestionHintKind::New,
+        typed_text: Some(
+            "x".repeat(shared_types::commit_suggestion::COMMIT_SUGGESTION_MAX_HINT_BYTES + 1),
+        ),
+        previous: None,
+    };
+    expect_refusal(
+        validate_hint(&hint).expect_err("oversized"),
+        CommitSuggestionRefusal::HintTooLarge,
+    );
+    let short_hint = CommitSuggestionHint { typed_text: Some("shorter".to_owned()), ..hint };
+    validate_hint(&short_hint).expect("within limit");
+}
+
+#[test]
+fn an_answer_without_a_title_line_is_a_typed_error() {
+    expect_refusal(
+        parse_suggested_message("just a sentence with no convention").expect_err("malformed"),
+        CommitSuggestionRefusal::AnswerMalformed,
+    );
+}
+
+#[test]
+fn a_well_formed_answer_is_parsed_and_untrusted_text_is_cleaned() {
+    let raw = "```\nTITLE: feat(core): add thing\nBODY: explains why\nCo-Authored-By: an AI\n```";
+    let message = parse_suggested_message(raw).expect("parsed");
+    assert_eq!(message.title, "feat(core): add thing");
+    assert_eq!(message.body.as_deref(), Some("explains why"));
+}
+
+#[test]
+fn a_quoted_title_has_its_quotes_removed() {
+    let message = parse_suggested_message("TITLE: \"fix: quoted title\"").expect("parsed");
+    assert_eq!(message.title, "fix: quoted title");
+}
+
+#[test]
+fn a_duplicate_title_line_is_malformed() {
+    expect_refusal(
+        parse_suggested_message("TITLE: one\nTITLE: two").expect_err("duplicate"),
+        CommitSuggestionRefusal::AnswerMalformed,
+    );
+}
+
+#[test]
+fn ticket_from_branch_combines_a_bare_number_with_the_single_known_project() {
+    let keys = vec!["NGG".to_owned()];
+    assert_eq!(ticket_from_branch("feat/4380-suggest-message", &keys), Some("NGG-4380".to_owned()));
+    assert_eq!(ticket_from_branch("feat/4380-suggest-message", &[]), None);
+    let ambiguous = vec!["NGG".to_owned(), "OTHER".to_owned()];
+    assert_eq!(ticket_from_branch("feat/4380-suggest-message", &ambiguous), None);
+}
+
+#[test]
+fn ticket_from_branch_recognises_a_full_key_already_in_the_branch_name() {
+    let keys = vec!["NGG".to_owned()];
+    assert_eq!(ticket_from_branch("fix/NGG-99-bug", &keys), Some("NGG-99".to_owned()));
+}
+
+#[test]
+fn author_style_detects_rare_bodies_and_non_ascii_subjects() {
+    let commits = vec![
+        commit_node("ändere die Nachricht", None, "a@example.test"),
+        commit_node("ändere mehr", Some("mit Erklärung"), "a@example.test"),
+    ];
+    let style = author_style(&commits);
+    assert!(style.mostly_non_ascii);
+    assert_eq!(style.body_ratio_percent, 50);
+    assert_eq!(author_style(&[]).body_ratio_percent, 0);
+}

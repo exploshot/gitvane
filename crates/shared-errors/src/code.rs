@@ -936,4 +936,9 @@ define_error_codes! {
     Error::AiHelp { reason: crate::AiHelpRefusal::TimedOut } => "ai_help_timed_out", Transport,
     Error::AiHelp { reason: crate::AiHelpRefusal::ConsentRequired } => "ai_help_consent_required", Refused,
     Error::AiHelp { .. } => "ai_help_refused", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::RemoteWorkspaceUnsupported } => "commit_suggestion_remote_workspace_unsupported", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::AnswerMalformed } => "commit_suggestion_answer_malformed", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::MergeInProgress } => "commit_suggestion_merge_in_progress", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::NoCommitToAmend } => "commit_suggestion_no_commit_to_amend", Refused,
+    Error::CommitSuggestion { .. } => "commit_suggestion_refused", Refused,
 }

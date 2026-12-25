@@ -48,14 +48,23 @@ const STASH_REF: &str = "refs/stash";
 const FINALIZE_CHECKPOINT_STRIDE: usize = 64;
 const EMPTY: usize = 0;
 const ONE: usize = 1;
+const TEXT_NOT_STORED: &str = "the replaced text is not stored";
+const OLDER_MANIFEST: &str = "an older version made this purge and did not record what to check";
+const MARKER_REFLOG_QUOTE: char = '"';
 
 type PathTree = (Oid, Vec<u8>);
+
+#[derive(Default)]
+struct StartedFinalize {
+    blobs: HashSet<Oid>,
+    reflogs: Vec<String>,
+}
 
 pub(crate) struct ContentRule<'a> {
     repo: &'a Repository,
     request: &'a PurgeRequest,
     purged: &'a HashSet<Oid>,
-    sees_every_version: bool,
+    blind_spot: Option<&'static str>,
     trees: RefCell<HashMap<PathTree, bool>>,
     recorded: RefCell<HashSet<(Oid, Vec<u8>, bool)>>,
     versions: RefCell<HashSet<Oid>>,
@@ -67,7 +76,11 @@ impl<'a> ContentRule<'a> {
             repo,
             request: &manifest.request,
             purged,
-            sees_every_version: manifest.replaces_text == Some(false),
+            blind_spot: match manifest.replaces_text {
+                Some(false) => None,
+                Some(true) => Some(TEXT_NOT_STORED),
+                None => Some(OLDER_MANIFEST),
+            },
             trees: RefCell::default(),
             recorded: RefCell::default(),
             versions: RefCell::default(),
@@ -82,8 +95,8 @@ impl<'a> ContentRule<'a> {
         self.versions.borrow().clone()
     }
 
-    pub(crate) fn sees_every_version(&self) -> bool {
-        self.sees_every_version
+    pub(crate) fn blind_spot(&self) -> Option<&'static str> {
+        self.blind_spot
     }
 
     pub(crate) fn matches_path(&self, path: &[u8]) -> bool {
@@ -490,11 +503,14 @@ pub fn finalize_history_purge_with_publication(
     let marker = finalizing_path(&repo, id)?;
     let started = read_finalize_marker(&repo, &manifest, &marker, &tick)?;
     let resuming = started.is_some();
-    let purged = match started {
+    let started = match started {
         Some(recorded) => recorded,
-        None => purged_path_blobs(&repo, &manifest, &tick)?,
+        None => StartedFinalize {
+            blobs: purged_path_blobs(&repo, &manifest, &tick)?,
+            ..Default::default()
+        },
     };
-    let purged_blobs = &purged;
+    let purged_blobs = &started.blobs;
     ensure_no_remaining_purge_references(&repo, &manifest, purged_blobs, &tick)?;
     if !resuming {
         for change in &manifest.refs {
@@ -515,7 +531,7 @@ pub fn finalize_history_purge_with_publication(
     repack.write_pack(checkpoint)?;
     begin_publication()?;
     if !resuming {
-        write_finalize_marker(&marker, id, purged_blobs)?;
+        write_finalize_marker(&marker, id, purged_blobs, &repack.stale_reflogs())?;
     }
     let mut transaction = transaction(&repo, environment, OPERATION)?;
     for change in &manifest.refs {
@@ -548,12 +564,17 @@ pub fn finalize_history_purge_with_publication(
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         clear_reflog(&linked, HEAD)?;
     }
-    let removed = repack.execute()?;
+    let mut finalized = repack.execute()?;
+    for reflog in started.reflogs {
+        let is_present =
+            Path::new(&reflog).try_exists().map_err(|error| refused(error.to_string()))?;
+        if !is_present && !finalized.removed_reflogs.contains(&reflog) {
+            finalized.removed_reflogs.push(reflog);
+        }
+    }
     remove_manifest(&repo, id)?;
     fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
-    Ok(PurgeFinalized {
-        removed_reflogs: removed.iter().map(|path| path.display().to_string()).collect(),
-    })
+    Ok(finalized)
 }
 
 fn read_finalize_marker(
@@ -561,30 +582,47 @@ fn read_finalize_marker(
     manifest: &PurgeManifest,
     marker: &Path,
     tick: &dyn Fn() -> Result<(), Error>,
-) -> Result<Option<HashSet<Oid>>, Error> {
+) -> Result<Option<StartedFinalize>, Error> {
     let text = match fs::read_to_string(marker) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(refused(error.to_string())),
     };
     if text == manifest.purge_id {
-        return purged_path_blobs(repo, manifest, tick).map(Some);
+        let blobs = purged_path_blobs(repo, manifest, tick)?;
+        return Ok(Some(StartedFinalize { blobs, ..Default::default() }));
     }
     let recorded = text
         .strip_prefix(&manifest.purge_id)
         .and_then(|rest| rest.strip_prefix('\n'))
         .ok_or_else(|| refused("finalize marker mismatch"))?;
-    recorded
-        .lines()
-        .map(|oid| parse_repository_oid(repo, oid).map_err(|error| git_err(OPERATION, error)))
-        .collect::<Result<_, _>>()
-        .map(Some)
+    let mut started = StartedFinalize::default();
+    for line in recorded.lines() {
+        if line.starts_with(MARKER_REFLOG_QUOTE) {
+            let reflog = serde_json::from_str(line).map_err(|error| refused(error.to_string()))?;
+            started.reflogs.push(reflog);
+        } else {
+            let oid =
+                parse_repository_oid(repo, line).map_err(|error| git_err(OPERATION, error))?;
+            started.blobs.insert(oid);
+        }
+    }
+    Ok(Some(started))
 }
 
-fn write_finalize_marker(marker: &Path, id: &str, purged: &HashSet<Oid>) -> Result<(), Error> {
+fn write_finalize_marker(
+    marker: &Path,
+    id: &str,
+    purged: &HashSet<Oid>,
+    reflogs: &[String],
+) -> Result<(), Error> {
     let mut text = format!("{id}\n");
     for oid in purged {
         text.push_str(&oid.to_string());
+        text.push('\n');
+    }
+    for reflog in reflogs {
+        text.push_str(&serde_json::to_string(reflog).map_err(|error| refused(error.to_string()))?);
         text.push('\n');
     }
     crate::atomic_write::publish(marker, text.as_bytes(), true)

@@ -120,11 +120,13 @@ pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> Stri
 }
 
 pub fn history_purge_finalized(finalized: &shared_types::history_purge::PurgeFinalized) -> String {
-    if finalized.removed_reflogs.is_empty() {
-        return HISTORY_PURGE_FINALIZED.to_owned();
+    let mut lines = vec![HISTORY_PURGE_FINALIZED.to_owned()];
+    if !finalized.removed_reflogs.is_empty() {
+        let reflogs = finalized.removed_reflogs.join(", ");
+        lines.push(format!("{HISTORY_PURGE_REMOVED_REFLOGS}: {reflogs}"));
     }
-    let reflogs = shared_types::text_safety::sanitize(&finalized.removed_reflogs.join(", "));
-    format!("{HISTORY_PURGE_FINALIZED}. {HISTORY_PURGE_REMOVED_REFLOGS}: {reflogs}")
+    lines.extend(finalized.kept_unchecked.iter().cloned());
+    shared_types::text_safety::sanitize(&lines.join(". "))
 }
 
 pub fn history_purge_paths_remainder(remaining: usize) -> String {

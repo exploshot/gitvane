@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +21,7 @@ use rustix::process::{Pid, test_kill_process};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use shared_types::history_purge::PurgeFinalized;
 use tempfile::{TempDir, TempPath};
 
 use crate::atomic_write::sync_file;
@@ -109,7 +110,11 @@ const PACK_POLL: Duration = Duration::from_millis(250);
 const REFLOGS_DIR: &str = "logs";
 const REFLOG_OID_FIELDS: usize = 2;
 const MAIN_HEAD_REFLOG: &str = "the HEAD reflog of the main checkout; finalize this purge from the main checkout, which clears that reflog";
-const UNEXAMINED_REFLOG: &str = "is the reflog of a deleted reference and names commits whose content this purge cannot check, because the replaced text is not stored; create a branch at the commits to keep them, or delete that file to let them go, and finalize again";
+const UNEXAMINED_REFLOG: &str =
+    "is the reflog of a deleted reference and names commits whose content this purge cannot check";
+const UNEXAMINED_REFLOG_REMEDY: &str = "create a branch at the commits to keep them, or delete that file to let them go, and finalize again";
+const KEPT_PLACE: &str = "which a .keep file protects from repacking";
+const PROMISOR_PLACE: &str = "which came from the remote of a partial clone";
 const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
 const PARENT_HEADER: &[u8] = b"parent ";
 const COUNT_SEPARATOR: char = ' ';
@@ -1268,11 +1273,17 @@ impl Dropped {
     }
 }
 
+struct Unprotected {
+    source: String,
+    reflog: Option<PathBuf>,
+    oids: Vec<Oid>,
+}
+
 #[derive(Default)]
 struct Roots {
     protected: Vec<(String, Vec<Oid>)>,
     paused: Vec<(String, Vec<Oid>)>,
-    unprotected: Vec<(Option<PathBuf>, Vec<Oid>)>,
+    unprotected: Vec<Unprotected>,
     matching: Vec<String>,
 }
 
@@ -1344,7 +1355,11 @@ impl Roots {
             self.protected.push((source, vec![oid]));
         }
         if let Some(replaced) = name.strip_prefix(REPLACE_REF_PREFIX) {
-            self.unprotected.push((None, hex_oid(worktree, replaced)?.into_iter().collect()));
+            self.unprotected.push(Unprotected {
+                source: format!("the object that {} replaces", String::from_utf8_lossy(name)),
+                reflog: None,
+                oids: hex_oid(worktree, replaced)?.into_iter().collect(),
+            });
         }
         Ok(())
     }
@@ -1444,7 +1459,12 @@ impl Roots {
                 || name.as_bytes().ends_with(PSEUDO_REF_SUFFIX.as_bytes())
                     && !OPERATION_PATHS.iter().any(|operation| name == *operation);
             if is_disposable {
-                self.unprotected.push((None, state_oids(worktree, &entry.path())?));
+                let mut source = name.to_string_lossy().into_owned();
+                if worktree.is_worktree() {
+                    source = format!("{source} of {}", gitdir.display());
+                }
+                let oids = state_oids(worktree, &entry.path())?;
+                self.unprotected.push(Unprotected { source, reflog: None, oids });
             }
         }
         Ok(())
@@ -1469,7 +1489,8 @@ impl Roots {
                 oids.retain(|oid| Some(*oid) != dropped.stash);
             }
             if name != HEAD.as_bytes() && !(listed.contains(&name) && (is_main || is_own)) {
-                self.unprotected.push((file, oids));
+                let source = format!("the reflog of {}", String::from_utf8_lossy(&name));
+                self.unprotected.push(Unprotected { source, reflog: file, oids });
                 continue;
             }
             let source = if is_other_main && name == HEAD.as_bytes() {
@@ -1699,6 +1720,7 @@ type Progress<'a> = &'a dyn Fn(usize, usize) -> Result<(), Error>;
 struct Reached {
     objects: HashSet<Oid>,
     doomed: HashSet<Oid>,
+    unchecked: Vec<(String, HashSet<Oid>)>,
     stale_reflogs: Vec<PathBuf>,
 }
 
@@ -1757,29 +1779,40 @@ fn reach(
             }
         }
     }
-    roots.unprotected.push((None, shallow.iter().copied().collect()));
-    walker.adopts_only_known_blobs = !rule.sees_every_version();
+    roots.unprotected.push(Unprotected {
+        source: SHALLOW_FILE.to_owned(),
+        reflog: None,
+        oids: shallow.iter().copied().collect(),
+    });
+    walker.adopts_only_known_blobs = rule.blind_spot().is_some();
+    let mut unchecked = Vec::new();
     let mut stale_reflogs = Vec::new();
-    for (file, oids) in roots.unprotected {
+    for Unprotected { source, reflog, oids } in roots.unprotected {
         let mut is_tainted = false;
         for oid in oids {
-            match (walker.adopt(oid, &purged, rule, checkpoint)?, &file) {
-                (Adoption::Tainted, _) => is_tainted = true,
-                (Adoption::Unexamined, Some(file)) => {
-                    return Err(refused(format!("{} {UNEXAMINED_REFLOG}", file.display())));
+            match (walker.adopt(oid, &purged, rule, checkpoint)?, &reflog, rule.blind_spot()) {
+                (Adoption::Tainted, ..) => is_tainted = true,
+                (Adoption::Unexamined, Some(file), Some(reason)) => {
+                    return Err(refused(format!(
+                        "{} {UNEXAMINED_REFLOG}, because {reason}; {UNEXAMINED_REFLOG_REMEDY}",
+                        file.display()
+                    )));
                 }
-                (Adoption::Unexamined, None) | (Adoption::Adopted | Adoption::Incomplete, _) => {}
+                (Adoption::Unexamined | Adoption::Adopted | Adoption::Incomplete, ..) => {}
             }
         }
-        stale_reflogs.extend(file.filter(|_| is_tainted));
+        stale_reflogs.extend(reflog.filter(|_| is_tainted));
+        unchecked.push((source, std::mem::take(&mut walker.unexamined)));
     }
-    let doomed = purged
+    let doomed: HashSet<Oid> = purged
         .into_iter()
         .chain(rule.versions())
-        .chain(walker.unexamined)
         .filter(|oid| !walker.reachable.contains(oid))
         .collect();
-    Ok(Reached { objects: walker.reachable, doomed, stale_reflogs })
+    for (_, blobs) in &mut unchecked {
+        blobs.retain(|oid| !doomed.contains(oid));
+    }
+    Ok(Reached { objects: walker.reachable, doomed, unchecked, stale_reflogs })
 }
 
 fn still_reachable(source: &str) -> Error {
@@ -1877,18 +1910,62 @@ impl RepackPlan<'_> {
             {
                 let pack = index.path.with_extension(PACK_EXTENSION);
                 return Err(refused(format!(
-                    "object {oid}, which this purge has to remove, is in {}, {reason}",
+                    "purged object {oid} is in {}, {reason}",
                     pack.display()
                 )));
             }
             if let Some(store) = self.foreign.iter().find(|store| store.holds(*oid)) {
                 return Err(refused(format!(
-                    "object {oid}, which this purge has to remove, is in the alternate object store {}, which belongs to another repository; purge it there first",
+                    "purged object {oid} is in the alternate object store {}, which belongs to another repository; purge it there first",
                     store.directory.display()
                 )));
             }
         }
         Ok(())
+    }
+
+    fn kept_unchecked(&self) -> Vec<String> {
+        let mut places: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for (source, blobs) in &self.reached.unchecked {
+            let packs = self
+                .packs
+                .retained
+                .iter()
+                .filter(|(index, _)| blobs.iter().any(|oid| index.contains(*oid)))
+                .map(|(index, reason)| {
+                    let pack = index.path.with_extension(PACK_EXTENSION);
+                    let why = if *reason == PROMISOR_REASON { PROMISOR_PLACE } else { KEPT_PLACE };
+                    format!("{}, {why}", pack.display())
+                });
+            let stores =
+                self.foreign.iter().filter(|store| blobs.iter().any(|oid| store.holds(*oid))).map(
+                    |store| {
+                        format!(
+                            "the alternate object store {}, which belongs to another repository",
+                            store.directory.display()
+                        )
+                    },
+                );
+            for place in packs.chain(stores) {
+                let sources = places.entry(place).or_default();
+                if !sources.contains(&source.as_str()) {
+                    sources.push(source);
+                }
+            }
+        }
+        places
+            .into_iter()
+            .map(|(place, sources)| {
+                format!(
+                    "{}: content that could not be checked stays in {place}",
+                    sources.join(", ")
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn stale_reflogs(&self) -> Vec<String> {
+        self.reached.stale_reflogs.iter().map(|path| path.display().to_string()).collect()
     }
 
     fn is_packed(&self, oid: Oid) -> bool {
@@ -1977,7 +2054,7 @@ impl RepackPlan<'_> {
         }
     }
 
-    pub(crate) fn execute(mut self) -> Result<Vec<PathBuf>, Error> {
+    pub(crate) fn execute(mut self) -> Result<PurgeFinalized, Error> {
         let has_promisor = self.packs.has_promisor();
         let mut reached =
             reach(self.repo, &self.kept_backups, self.rule, has_promisor, &|| Ok(()))?;
@@ -1993,10 +2070,14 @@ impl RepackPlan<'_> {
         self.delete_loose()?;
         self.leftovers.iter().try_for_each(Leftover::remove)?;
         self.require_purged_objects_gone()?;
+        let finalized = PurgeFinalized {
+            removed_reflogs: self.stale_reflogs(),
+            kept_unchecked: self.kept_unchecked(),
+        };
         let quarantine = self.quarantine.path().to_path_buf();
         self.quarantine.close().map_err(|error| file_error(&quarantine, &error))?;
         refuse_leftovers_in_use(&read_leftovers(self.repo)?)?;
-        Ok(self.reached.stale_reflogs)
+        Ok(finalized)
     }
 
     fn install_packs(&mut self) -> Result<(), Error> {

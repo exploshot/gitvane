@@ -83,17 +83,22 @@ fn cell_background(
     (!same_color(resolved, default_bg)).then_some(resolved)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct RowPlace<'a> {
+    row: u16,
+    palette: &'a Palette,
+    area: Bounds<Pixels>,
+    style: &'a TerminalCanvasStyle,
+}
+
 fn paint_row_backgrounds(
     cells: &[TerminalCell],
-    row: u16,
+    place: RowPlace<'_>,
     display_offset: usize,
     search_hit: Option<&FindHit>,
-    palette: &Palette,
-    area: Bounds<Pixels>,
-    style: &TerminalCanvasStyle,
     window: &mut Window,
 ) {
+    let RowPlace { row, palette, area, style } = place;
     let mut column = 0usize;
     while column < cells.len() {
         let Some(color) = cell_background(
@@ -170,21 +175,17 @@ fn glyph_text(cell: &TerminalCell) -> String {
     text
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_glyph_run(
     cells: &[TerminalCell],
-    row: u16,
-    start_column: usize,
-    width_factor: f32,
-    palette: &Palette,
-    area: Bounds<Pixels>,
-    style: &TerminalCanvasStyle,
+    run: GlyphRun,
+    place: RowPlace<'_>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let RowPlace { row, palette, area, style } = place;
     let mut text = String::new();
-    let mut runs = Vec::with_capacity(cells.len());
-    for cell in cells {
+    let mut runs = Vec::with_capacity(run.end_column - run.start_column);
+    for cell in &cells[run.start_column..run.end_column] {
         let glyph = glyph_text(cell);
         runs.push(text_run(palette, cell, &style.font, glyph.len()));
         text.push_str(&glyph);
@@ -192,7 +193,7 @@ fn paint_glyph_run(
     if text.is_empty() {
         return;
     }
-    let force_width = px(style.cell_width_px * width_factor);
+    let force_width = px(style.cell_width_px * run.width_factor);
     let shaped = window.text_system().shape_line(
         text.into(),
         px(style.font_size_px),
@@ -200,7 +201,7 @@ fn paint_glyph_run(
         Some(force_width),
     );
     let origin =
-        cell_bounds(area, start_column, row, style.cell_width_px, style.cell_height_px).origin;
+        cell_bounds(area, run.start_column, row, style.cell_width_px, style.cell_height_px).origin;
     if let Err(error) =
         shaped.paint(origin, px(style.cell_height_px), TextAlign::Left, None, window, cx)
     {
@@ -242,27 +243,9 @@ pub fn glyph_runs(cells: &[TerminalCell]) -> Vec<GlyphRun> {
     runs
 }
 
-fn paint_row_text(
-    cells: &[TerminalCell],
-    row: u16,
-    palette: &Palette,
-    area: Bounds<Pixels>,
-    style: &TerminalCanvasStyle,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn paint_row_text(cells: &[TerminalCell], place: RowPlace<'_>, window: &mut Window, cx: &mut App) {
     for run in glyph_runs(cells) {
-        paint_glyph_run(
-            &cells[run.start_column..run.end_column],
-            row,
-            run.start_column,
-            run.width_factor,
-            palette,
-            area,
-            style,
-            window,
-            cx,
-        );
+        paint_glyph_run(cells, run, place, window, cx);
     }
 }
 
@@ -398,21 +381,19 @@ pub fn terminal_canvas(
         |area, window, _cx| window.insert_hitbox(area, HitboxBehavior::Normal),
         move |area, hitbox, window, cx| {
             window.paint_quad(fill(area, style.background));
+            let place = |row| RowPlace { row, palette: &palette, area, style: &style };
             for row in 0..snapshot.rows {
                 paint_row_backgrounds(
                     snapshot.row(row),
-                    row,
+                    place(row),
                     snapshot.display_offset,
                     search_hit.as_ref(),
-                    &palette,
-                    area,
-                    &style,
                     window,
                 );
             }
             paint_cursor(&snapshot, &style, area, window);
             for row in 0..snapshot.rows {
-                paint_row_text(snapshot.row(row), row, &palette, area, &style, window, cx);
+                paint_row_text(snapshot.row(row), place(row), window, cx);
             }
             if let Some(composing) = &composing {
                 paint_composing(composing, &snapshot, &palette, area, &style, window, cx);

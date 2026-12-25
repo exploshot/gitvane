@@ -164,7 +164,7 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
     });
-    repository_mount::wait_until(window, "the terminal session was never tracked", |window| {
+    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
         !tracker.borrow().is_empty()
     });
 
@@ -203,7 +203,7 @@ fn quitting_with_a_busy_terminal_asks_first() {
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
     });
-    repository_mount::wait_until(window, "the terminal session was never tracked", |window| {
+    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
         !tracker.borrow().is_empty()
     });
 

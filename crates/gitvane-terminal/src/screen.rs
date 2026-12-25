@@ -90,39 +90,70 @@ const BASE_PALETTE: [(u8, u8, u8); 16] = [
     (0xFF, 0xFF, 0xFF),
 ];
 
-fn fallback_rgb(index: usize) -> (u8, u8, u8) {
-    match BASE_PALETTE.get(index) {
-        Some(rgb) => *rgb,
-        None => (0x30, 0x30, 0x30),
+pub type PaletteColor = (u8, u8, u8);
+
+#[derive(Clone, Copy)]
+pub struct TerminalPalette {
+    pub foreground: PaletteColor,
+    pub background: PaletteColor,
+    pub cursor: PaletteColor,
+    pub colors: [PaletteColor; 16],
+}
+
+impl Default for TerminalPalette {
+    fn default() -> Self {
+        Self {
+            foreground: (0xe5, 0xe5, 0xe5),
+            background: (0, 0, 0),
+            cursor: (0xe5, 0xe5, 0xe5),
+            colors: BASE_PALETTE,
+        }
+    }
+}
+
+impl TerminalPalette {
+    fn color(&self, index: usize) -> Option<PaletteColor> {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        match index {
+            0..=15 => Some(self.colors[index]),
+            16..=231 => {
+                let offset = index - 16;
+                let component = |value: usize| if value == 0 { 0 } else { (55 + value * 40) as u8 };
+                Some((component(offset / 36), component(offset / 6 % 6), component(offset % 6)))
+            }
+            232..=255 => {
+                let value = (8 + (index - 232) * 10) as u8;
+                Some((value, value, value))
+            }
+            value if value == NamedColor::Foreground as usize => Some(self.foreground),
+            value if value == NamedColor::Background as usize => Some(self.background),
+            value if value == NamedColor::Cursor as usize => Some(self.cursor),
+            _ => None,
+        }
     }
 }
 
 fn is_valid_reply(bytes: &[u8]) -> bool {
-    if bytes.len() < 3 || bytes.len() > MAX_REPLY_BYTES {
+    if !(3..=MAX_REPLY_BYTES).contains(&bytes.len()) || bytes[0] != 0x1b {
         return false;
     }
-    if bytes[0] != 0x1B {
-        return false;
-    }
-    if bytes[1] != b'[' && bytes[1] != b']' {
-        return false;
-    }
-    let body = &bytes[2..];
-    if body.iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
-        return false;
-    }
-    let payload = if body.last() == Some(&0x07) {
-        &body[..body.len() - 1]
-    } else if body.len() >= 2 && body[body.len() - 2] == 0x1B && body[body.len() - 1] == b'\\' {
-        &body[..body.len() - 2]
-    } else {
-        return false;
+    let payload = match bytes[1] {
+        b'[' if bytes.last().is_some_and(u8::is_ascii_alphabetic) => &bytes[2..],
+        b']' => {
+            if let Some(payload) = bytes[2..].strip_suffix(b"\x07") {
+                payload
+            } else if let Some(payload) = bytes[2..].strip_suffix(b"\x1b\\") {
+                payload
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
     };
-    payload.iter().all(|byte| {
-        byte.is_ascii_digit()
-            || matches!(byte, b';' | b'?' | b'>' | b'$' | b'/' | b':')
-            || byte.is_ascii_alphabetic()
-    })
+    !payload.is_empty()
+        && payload.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b';' | b'?' | b'>' | b'$' | b'/' | b':')
+        })
 }
 
 pub(crate) struct Screen {
@@ -133,7 +164,10 @@ pub(crate) struct Screen {
     reply_queue: Vec<u8>,
     bell_pending: bool,
     sync_deadline: Option<Instant>,
+    sync_active: bool,
     grid_size: GridSize,
+    palette: TerminalPalette,
+    revision: u64,
 }
 
 impl Screen {
@@ -159,7 +193,19 @@ impl Screen {
             reply_queue: Vec::new(),
             bell_pending: false,
             sync_deadline: None,
+            sync_active: false,
+            grid_size,
+            palette: TerminalPalette::default(),
+            revision: 0,
         }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(crate) fn set_palette(&mut self, palette: TerminalPalette) {
+        self.palette = palette;
     }
 
     pub(crate) fn filter(&mut self, raw: &[u8]) -> Vec<FilteredPiece> {
@@ -167,34 +213,49 @@ impl Screen {
     }
 
     pub(crate) fn advance_bytes(&mut self, bytes: &[u8]) {
+        self.revision = self.revision.wrapping_add(1);
         self.processor.advance(&mut self.term, bytes);
         self.drain_events();
     }
 
     pub(crate) fn advance_mark(&mut self, mark: char) -> bool {
         let saturated = {
-            let cell = self.term.grid_mut().cursor_cell();
-            match cell.zerowidth() {
-                Some(marks) => marks.len() >= MAX_COMBINING_MARKS,
-                None => false,
+            let grid = self.term.grid();
+            let point = grid.cursor.point;
+            let mut column = point.column.0;
+            if !grid.cursor.input_needs_wrap {
+                column = column.saturating_sub(1);
             }
+            if grid[point.line][Column(column)]
+                .flags
+                .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER)
+            {
+                column = column.saturating_sub(1);
+            }
+            grid[point.line][Column(column)]
+                .zerowidth()
+                .is_some_and(|marks| marks.len() >= MAX_COMBINING_MARKS)
         };
         if saturated {
             return false;
         }
         let mut buffer = [0_u8; 4];
         let encoded = mark.encode_utf8(&mut buffer);
-        let bytes = encoded.as_bytes().to_vec();
-        self.processor.advance(&mut self.term, &bytes);
+        self.revision = self.revision.wrapping_add(1);
+        self.processor.advance(&mut self.term, encoded.as_bytes());
         self.drain_events();
         true
     }
 
     pub(crate) fn begin_sync(&mut self) {
-        self.sync_deadline = Some(Instant::now() + crate::limits::SYNC_UPDATE_HOLD);
+        if !self.sync_active {
+            self.sync_active = true;
+            self.sync_deadline = Some(Instant::now() + crate::limits::SYNC_UPDATE_HOLD);
+        }
     }
 
     pub(crate) fn end_sync(&mut self) {
+        self.sync_active = false;
         self.sync_deadline = None;
     }
 
@@ -226,8 +287,9 @@ impl Screen {
             return;
         }
         let remaining = REPLY_QUEUE_BYTES.saturating_sub(self.reply_queue.len());
-        let take = bytes.len().min(remaining);
-        self.reply_queue.extend_from_slice(&bytes[..take]);
+        if bytes.len() <= remaining {
+            self.reply_queue.extend_from_slice(&bytes);
+        }
     }
 
     fn drain_events(&mut self) {
@@ -237,8 +299,11 @@ impl Screen {
                 AlacrittyEvent::PtyWrite(text) => self.queue_reply(text.into_bytes()),
                 AlacrittyEvent::ColorRequest(index, format) => {
                     let rgb = match self.term.colors()[index] {
-                        Some(color) => (color.r, color.g, color.b),
-                        None => fallback_rgb(index),
+                        Some(color) => Some((color.r, color.g, color.b)),
+                        None => self.palette.color(index),
+                    };
+                    let Some(rgb) = rgb else {
+                        continue;
                     };
                     self.queue_reply(
                         format(alacritty_terminal::vte::ansi::Rgb { r: rgb.0, g: rgb.1, b: rgb.2 })
@@ -260,6 +325,7 @@ impl Screen {
     }
 
     pub(crate) fn resize(&mut self, grid_size: GridSize) {
+        self.revision = self.revision.wrapping_add(1);
         self.grid_size = grid_size;
         let dimensions = GridDimensions {
             columns: usize::from(grid_size.columns),
@@ -298,8 +364,23 @@ impl Screen {
 
     pub(crate) fn row_chars(&self, line: i32) -> Vec<char> {
         let grid = self.term.grid();
+        if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
+            return Vec::new();
+        }
         let row = &grid[Line(line)];
-        (0..self.grid_size.columns).map(|column| row[Column(usize::from(column))].c).collect()
+        (0..self.grid_size.columns)
+            .map(|column| {
+                let cell = &row[Column(usize::from(column))];
+                if cell.flags.intersects(
+                    alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER
+                        | alacritty_terminal::term::cell::Flags::LEADING_WIDE_CHAR_SPACER,
+                ) {
+                    '\0'
+                } else {
+                    cell.c
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn topmost_line(&self) -> i32 {

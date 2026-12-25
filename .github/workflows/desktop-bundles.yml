@@ -154,7 +154,7 @@ jobs:
           done
           mkdir dist/release
           python3 tools/ci/release_draft.py "$GITHUB_REF_NAME" dist/gpui-bundle-macos/signing.txt dist/gpui-bundle-linux dist/release-notes.md > dist/release-flags
-          cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-macos/*.app.zip dist/release/
+          cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-macos/*.dmg dist/release/
           test "$(find dist/release -type f | wc -l)" -eq 2
           (cd dist/release && sha256sum -- * > SHA256SUMS)
 

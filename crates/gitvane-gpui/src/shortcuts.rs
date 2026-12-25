@@ -640,12 +640,6 @@ impl ShortcutEntry {
     pub fn action(&self) -> Box<dyn Action> {
         (self.action)()
     }
-
-    fn matches(&self, term: &str) -> bool {
-        term.is_empty()
-            || self.label.to_lowercase().contains(term)
-            || self.group.to_lowercase().contains(term)
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -779,7 +773,12 @@ impl ShortcutRegistry {
                 let rows = self
                     .entries
                     .iter()
-                    .filter(|entry| entry.group == *group && entry.matches(&term))
+                    .filter(|entry| {
+                        entry.group == *group
+                            && (term.is_empty()
+                                || entry.label.to_lowercase().contains(&term)
+                                || entry.group.to_lowercase().contains(&term))
+                    })
                     .collect::<Vec<_>>();
                 (*group, rows)
             })
@@ -803,12 +802,8 @@ impl ShortcutRegistry {
             .collect()
     }
 
-    pub fn commands(&self, query: &str) -> Vec<&ShortcutEntry> {
-        let term = query.trim().to_lowercase();
-        self.entries
-            .iter()
-            .filter(|entry| entry.id != OPEN_COMMAND_PALETTE_ID && entry.matches(&term))
-            .collect()
+    pub fn commands(&self) -> Vec<&ShortcutEntry> {
+        self.entries.iter().filter(|entry| entry.id != OPEN_COMMAND_PALETTE_ID).collect()
     }
 
     fn bound_chords(&self) -> impl Iterator<Item = (&ShortcutEntry, &Chord)> {

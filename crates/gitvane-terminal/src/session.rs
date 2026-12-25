@@ -1,0 +1,650 @@
+use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use parking_lot::{Mutex, MutexGuard};
+use rustix::io::retry_on_intr;
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use shared_errors::{Error, TerminalError};
+
+use crate::foreground;
+use crate::guard::FilteredPiece;
+use crate::keys::{self, KeyOutcome, KeyPress, MouseReport, ScrollBy, SelectionChange};
+use crate::limits::{
+    ADVANCE_BYTES, INPUT_QUEUE_BYTES, IO_INTERVAL, LOCK_BUDGET, MAX_COLUMNS, MAX_ROWS,
+    MAX_SEARCH_QUERY_BYTES, MIN_COLUMNS, MIN_ROWS, READ_BYTES, RESIZE_INTERVAL, SEARCH_BATCH_LINES,
+    TERMINAL_CLOSE_GRACE,
+};
+use crate::links::TerminalLink;
+use crate::paste;
+use crate::pty;
+use crate::screen::{FindDirection, FindHit, Screen};
+use crate::shell;
+use crate::snapshot::ScreenSnapshot;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridSize {
+    pub columns: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+fn validate_grid_size(size: GridSize) -> Result<GridSize, Error> {
+    if !(MIN_COLUMNS..=MAX_COLUMNS).contains(&size.columns)
+        || !(MIN_ROWS..=MAX_ROWS).contains(&size.rows)
+        || size.cell_width == 0
+        || size.cell_height == 0
+    {
+        return Err(Error::Terminal {
+            reason: TerminalError::Pty {
+                operation: "grid_size",
+                kind: std::io::ErrorKind::InvalidInput,
+            },
+        });
+    }
+    Ok(size)
+}
+
+#[derive(Debug, Clone)]
+pub struct SpawnRequest {
+    pub directory: PathBuf,
+    pub size: GridSize,
+    pub descriptor_limit: Option<u64>,
+    pub environment: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEndReason {
+    Exited { code: i32 },
+    Signaled { signal: i32 },
+    Failed { kind: std::io::ErrorKind },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionChange {
+    pub screen_updated: bool,
+    pub bell: bool,
+    pub ended: Option<SessionEndReason>,
+}
+
+struct ChildState {
+    ended: Option<SessionEndReason>,
+    io_finished: bool,
+    reaped: bool,
+}
+
+struct SharedState {
+    screen: Mutex<Screen>,
+    controller: Mutex<Option<Arc<std::os::fd::OwnedFd>>>,
+    input: Mutex<crate::input::InputQueue>,
+    resize: Mutex<Option<GridSize>>,
+    poller: polling::Poller,
+    child_pid: Pid,
+    child: Mutex<ChildState>,
+    io_finished: parking_lot::Condvar,
+    notify: tokio::sync::Notify,
+    closing: AtomicBool,
+    updated: AtomicBool,
+    handles: std::sync::atomic::AtomicUsize,
+    pending_bell: AtomicBool,
+    directory: PathBuf,
+}
+
+fn io_error(operation: &'static str, error: std::io::Error) -> Error {
+    Error::Terminal { reason: TerminalError::Pty { operation, kind: error.kind() } }
+}
+
+fn notify(shared: &SharedState) {
+    shared.updated.store(true, Ordering::Release);
+    shared.notify.notify_waiters();
+    shared.notify.notify_one();
+}
+
+fn directory_error(operation: &'static str, kind: std::io::ErrorKind) -> Error {
+    Error::Terminal { reason: TerminalError::DirectoryUnavailable { operation, kind } }
+}
+
+fn validate_directory(path: &Path) -> Result<PathBuf, Error> {
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|error| directory_error("canonicalize", error.kind()))?;
+    let refused = canonical
+        .components()
+        .any(|component| component.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY);
+    if refused {
+        return Err(directory_error("agent_worktree", std::io::ErrorKind::PermissionDenied));
+    }
+    Ok(canonical)
+}
+
+fn validate_input_size(text: &str) -> Result<(), Error> {
+    if text.len() > INPUT_QUEUE_BYTES {
+        return Err(Error::Terminal { reason: TerminalError::InputQueueFull });
+    }
+    Ok(())
+}
+
+fn write_raw(shared: &SharedState, bytes: &[u8]) -> Result<(), Error> {
+    let mut input = shared.input.lock();
+    if shared.closing.load(Ordering::Acquire) || shared.child.lock().ended.is_some() {
+        return Err(Error::Terminal { reason: TerminalError::Ended });
+    }
+    input.push(bytes)?;
+    drop(input);
+    shared.poller.notify().map_err(|error| io_error("wake_input", error))
+}
+
+fn feed(shared: &Arc<SharedState>, raw: &[u8]) -> bool {
+    let mut guard = shared.screen.lock();
+    let mut budget_start = Instant::now();
+    for chunk in raw.chunks(ADVANCE_BYTES) {
+        if shared.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let pieces = guard.filter(chunk);
+        for piece in &pieces {
+            match piece {
+                FilteredPiece::Bytes(bytes) => {
+                    let mut offset = 0;
+                    while offset < bytes.len() {
+                        let end = (offset + ADVANCE_BYTES).min(bytes.len());
+                        guard.advance_bytes(&bytes[offset..end]);
+                        offset = end;
+                        if budget_start.elapsed() >= LOCK_BUDGET {
+                            MutexGuard::unlock_fair(guard);
+                            guard = shared.screen.lock();
+                            budget_start = Instant::now();
+                        }
+                    }
+                }
+                FilteredPiece::CombiningMark(mark) => {
+                    guard.advance_mark(*mark);
+                }
+                FilteredPiece::SyncBegin => {
+                    guard.begin_sync();
+                }
+                FilteredPiece::SyncEnd => guard.end_sync(),
+            }
+        }
+        if budget_start.elapsed() >= LOCK_BUDGET {
+            MutexGuard::unlock_fair(guard);
+            guard = shared.screen.lock();
+            budget_start = Instant::now();
+        }
+    }
+    let held = guard.sync_held();
+    drop(guard);
+    !held
+}
+
+fn signal_groups(
+    shared: &SharedState,
+    controller: &std::os::fd::OwnedFd,
+    signal: Signal,
+) -> std::io::Result<()> {
+    let child = shared.child.lock();
+    if child.reaped {
+        return Ok(());
+    }
+    let own_group = rustix::process::getpgrp();
+    let foreground =
+        foreground::foreground_group(controller.as_fd()).map_err(std::io::Error::other)?;
+    let foreground = foreground.filter(|group| *group != shared.child_pid);
+    for group in [foreground, Some(shared.child_pid)].into_iter().flatten() {
+        if group != own_group {
+            match kill_process_group(group, signal) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+struct IoLifetime {
+    shared: Arc<SharedState>,
+    controller: Arc<std::os::fd::OwnedFd>,
+    escalated: bool,
+}
+
+impl Drop for IoLifetime {
+    fn drop(&mut self) {
+        let _ = self.shared.poller.delete(self.controller.as_fd());
+        self.shared.controller.lock().take();
+        self.shared.closing.store(true, Ordering::Release);
+        *self.shared.input.lock() = crate::input::InputQueue::default();
+        let shared = Arc::clone(&self.shared);
+        let controller = Arc::clone(&self.controller);
+        let escalated = self.escalated;
+        std::thread::spawn(move || {
+            let _ = signal_groups(&shared, &controller, Signal::HUP);
+            let _ = signal_groups(&shared, &controller, Signal::CONT);
+            if !escalated && shared.child.lock().ended.is_none() {
+                std::thread::sleep(TERMINAL_CLOSE_GRACE);
+                let _ = signal_groups(&shared, &controller, Signal::KILL);
+            }
+            drop(controller);
+            shared.child.lock().io_finished = true;
+            shared.io_finished.notify_all();
+            notify(&shared);
+        });
+    }
+}
+
+fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
+    let shared = &lifetime.shared;
+    let controller = lifetime.controller.as_fd();
+    unsafe { shared.poller.add(&controller, polling::Event::readable(0)) }?;
+    let mut buffer = [0_u8; READ_BYTES];
+    let mut events = polling::Events::new();
+    let mut close_deadline = None;
+    let mut drain_deadline = None;
+    let mut last_resize = Instant::now() - RESIZE_INTERVAL;
+    loop {
+        if shared.closing.load(Ordering::Acquire) && close_deadline.is_none() {
+            signal_groups(shared, &lifetime.controller, Signal::HUP)?;
+            signal_groups(shared, &lifetime.controller, Signal::CONT)?;
+            close_deadline = Some(Instant::now() + TERMINAL_CLOSE_GRACE);
+        }
+        if close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            signal_groups(shared, &lifetime.controller, Signal::KILL)?;
+            lifetime.escalated = true;
+            return Ok(());
+        }
+        if last_resize.elapsed() >= RESIZE_INTERVAL
+            && let Some(size) = shared.resize.lock().take()
+        {
+            pty::resize_pty(controller, size).map_err(std::io::Error::other)?;
+            shared.screen.lock().resize(size);
+            last_resize = Instant::now();
+            notify(shared);
+        }
+        let ended = shared.child.lock().ended.is_some();
+        if ended
+            && Instant::now()
+                >= *drain_deadline.get_or_insert_with(|| Instant::now() + TERMINAL_CLOSE_GRACE)
+        {
+            return Ok(());
+        }
+        match retry_on_intr(|| rustix::io::read(controller, &mut buffer)) {
+            Ok(0) | Err(rustix::io::Errno::IO) if close_deadline.is_some() => {
+                std::thread::sleep(IO_INTERVAL);
+                continue;
+            }
+            Ok(0) | Err(rustix::io::Errno::IO) => return Ok(()),
+            Ok(count) => {
+                if close_deadline.is_none() {
+                    let changed = feed(shared, &buffer[..count]);
+                    let (replies, bell) = {
+                        let mut screen = shared.screen.lock();
+                        (screen.take_replies(), screen.take_bell())
+                    };
+                    shared.input.lock().reply(replies);
+                    if bell {
+                        shared.pending_bell.store(true, Ordering::Release);
+                    }
+                    if changed || bell {
+                        notify(shared);
+                    }
+                }
+            }
+            Err(rustix::io::Errno::AGAIN) if ended && close_deadline.is_none() => return Ok(()),
+            Err(rustix::io::Errno::AGAIN) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if !ended && close_deadline.is_none() {
+            shared.input.lock().write(controller)?;
+        }
+        let sync_released = {
+            let mut screen = shared.screen.lock();
+            screen.sync_wait().is_some() && !screen.sync_held()
+        };
+        if sync_released {
+            notify(shared);
+        }
+        let writable = !shared.input.lock().is_empty() && close_deadline.is_none() && !ended;
+        shared.poller.modify(controller, polling::Event::new(0, true, writable))?;
+        events.clear();
+        match shared.poller.wait(&mut events, Some(IO_INTERVAL)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn waiter_loop(shared: &SharedState) {
+    let status = retry_on_intr(|| {
+        waitid(WaitId::Pid(shared.child_pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
+    });
+    let mut child = shared.child.lock();
+    child.ended = Some(match status {
+        Ok(Some(status)) => match (status.exit_status(), status.terminating_signal()) {
+            (Some(code), _) => SessionEndReason::Exited { code },
+            (_, Some(signal)) => SessionEndReason::Signaled { signal },
+            _ => SessionEndReason::Failed { kind: std::io::ErrorKind::InvalidData },
+        },
+        Ok(None) => SessionEndReason::Failed { kind: std::io::ErrorKind::InvalidData },
+        Err(error) => {
+            child.reaped = true;
+            SessionEndReason::Failed { kind: std::io::Error::from(error).kind() }
+        }
+    });
+    notify(shared);
+    let _ = shared.poller.notify();
+    while !child.io_finished {
+        shared.io_finished.wait(&mut child);
+    }
+    match retry_on_intr(|| waitid(WaitId::Pid(shared.child_pid), WaitIdOptions::EXITED)) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            child.ended = Some(SessionEndReason::Failed { kind: std::io::ErrorKind::InvalidData })
+        }
+        Err(error) => {
+            child.ended =
+                Some(SessionEndReason::Failed { kind: std::io::Error::from(error).kind() })
+        }
+    }
+    child.reaped = true;
+    notify(shared);
+}
+
+pub struct ClosingSession {
+    shared: Arc<SharedState>,
+}
+
+impl ClosingSession {
+    pub fn is_finished(&self) -> bool {
+        self.shared.child.lock().reaped
+    }
+
+    pub async fn wait(&self) {
+        while !self.is_finished() {
+            let notified = self.shared.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_finished() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+pub struct Session {
+    shared: Arc<SharedState>,
+}
+
+impl Session {
+    pub fn spawn(request: SpawnRequest) -> Result<Self, Error> {
+        Self::spawn_resolved(request, shell::resolve_login_shell()?)
+    }
+
+    fn spawn_resolved(
+        request: SpawnRequest,
+        resolved_shell: shell::ResolvedShell,
+    ) -> Result<Self, Error> {
+        let size = validate_grid_size(request.size)?;
+        let directory = validate_directory(&request.directory)?;
+        let pty_pair = pty::open_pty()?;
+        pty::resize_pty(pty_pair.controller.as_fd(), size)?;
+        let flags = rustix::fs::fcntl_getfl(&pty_pair.controller)
+            .map_err(|error| io_error("nonblocking", error.into()))?;
+        rustix::fs::fcntl_setfl(&pty_pair.controller, flags | rustix::fs::OFlags::NONBLOCK)
+            .map_err(|error| io_error("nonblocking", error.into()))?;
+        let poller = polling::Poller::new().map_err(|error| io_error("poller", error))?;
+        let child = pty::spawn_child(
+            &pty_pair,
+            &resolved_shell,
+            &directory,
+            request.environment.into_iter(),
+            request.descriptor_limit,
+        )?;
+        let controller = Arc::new(pty_pair.controller);
+        let child_pid = Pid::from_child(&child);
+        drop(child);
+        let shared = Arc::new(SharedState {
+            screen: Mutex::new(Screen::new(size)),
+            controller: Mutex::new(Some(Arc::clone(&controller))),
+            input: Mutex::new(crate::input::InputQueue::default()),
+            resize: Mutex::new(None),
+            poller,
+            child_pid,
+            child: Mutex::new(ChildState { ended: None, io_finished: false, reaped: false }),
+            io_finished: parking_lot::Condvar::new(),
+            notify: tokio::sync::Notify::new(),
+            closing: AtomicBool::new(false),
+            updated: AtomicBool::new(false),
+            handles: std::sync::atomic::AtomicUsize::new(1),
+            pending_bell: AtomicBool::new(false),
+            directory,
+        });
+        std::thread::spawn({
+            let mut lifetime =
+                IoLifetime { shared: Arc::clone(&shared), controller, escalated: false };
+            move || {
+                if reader_loop(&mut lifetime).is_err() {
+                    lifetime.shared.closing.store(true, Ordering::Release);
+                    notify(&lifetime.shared);
+                }
+            }
+        });
+        std::thread::spawn({
+            let shared = Arc::clone(&shared);
+            move || waiter_loop(&shared)
+        });
+        Ok(Self { shared })
+    }
+
+    fn ensure_running(&self) -> Result<(), Error> {
+        if self.shared.closing.load(Ordering::Acquire) || self.shared.child.lock().ended.is_some() {
+            return Err(Error::Terminal { reason: TerminalError::Ended });
+        }
+        Ok(())
+    }
+
+    pub fn resize(&self, size: GridSize) -> Result<(), Error> {
+        self.ensure_running()?;
+        let size = validate_grid_size(size)?;
+        *self.shared.resize.lock() = Some(size);
+        self.shared.poller.notify().map_err(|error| io_error("wake_resize", error))?;
+        Ok(())
+    }
+
+    pub fn set_palette(&self, palette: crate::screen::TerminalPalette) {
+        self.shared.screen.lock().set_palette(palette);
+        notify(&self.shared);
+    }
+
+    pub fn send_text(&self, text: &str) -> Result<(), Error> {
+        self.ensure_running()?;
+        validate_input_size(text)?;
+        let sanitized = paste::sanitize_paste(text);
+        if paste::needs_confirmation(&sanitized).is_some() {
+            return Err(io_error(
+                "text_requires_confirmation",
+                std::io::ErrorKind::InvalidInput.into(),
+            ));
+        }
+        write_raw(&self.shared, sanitized.as_bytes())
+    }
+
+    pub fn running_program(&self) -> Result<Option<String>, Error> {
+        self.ensure_running()?;
+        let controller = self
+            .shared
+            .controller
+            .lock()
+            .clone()
+            .ok_or(Error::Terminal { reason: TerminalError::Ended })?;
+        let child = self.shared.child.lock();
+        if child.reaped {
+            return Err(Error::Terminal { reason: TerminalError::Ended });
+        }
+        let pid = foreground::foreground_pid(controller.as_fd())?;
+        if pid == self.shared.child_pid {
+            return Ok(None);
+        }
+        foreground::process_name(pid)
+            .map(Some)
+            .ok_or_else(|| io_error("process_name", std::io::ErrorKind::NotFound.into()))
+    }
+
+    pub fn working_directory(&self) -> Result<PathBuf, Error> {
+        let controller = self.shared.controller.lock().clone();
+        let Some(controller) = controller else {
+            return Ok(self.shared.directory.clone());
+        };
+        let child = self.shared.child.lock();
+        if child.reaped {
+            return Ok(self.shared.directory.clone());
+        }
+        let pid = foreground::foreground_pid(controller.as_fd())?;
+        foreground::process_working_directory(pid)
+            .ok_or_else(|| io_error("working_directory", std::io::ErrorKind::NotFound.into()))
+    }
+
+    pub fn send_key(&self, key: KeyPress) -> Result<KeyOutcome, Error> {
+        self.ensure_running()?;
+        let mode = self.shared.screen.lock().mode();
+        match keys::encode_key(&key, &mode) {
+            Some(bytes) => {
+                write_raw(&self.shared, &bytes)?;
+                Ok(KeyOutcome::Written)
+            }
+            None => Ok(KeyOutcome::Ignored),
+        }
+    }
+
+    pub fn send_mouse(&self, report: MouseReport) -> Result<KeyOutcome, Error> {
+        self.ensure_running()?;
+        let mode = self.shared.screen.lock().mode();
+        match keys::encode_mouse(report, &mode) {
+            Some(bytes) => {
+                write_raw(&self.shared, &bytes)?;
+                Ok(KeyOutcome::Written)
+            }
+            None => Ok(KeyOutcome::Ignored),
+        }
+    }
+
+    pub fn scroll(&self, amount: ScrollBy) -> Result<(), Error> {
+        self.ensure_running()?;
+        self.shared.screen.lock().scroll(amount);
+        notify(&self.shared);
+        Ok(())
+    }
+
+    pub fn select(&self, change: SelectionChange) -> Result<(), Error> {
+        self.ensure_running()?;
+        self.shared.screen.lock().select(change);
+        notify(&self.shared);
+        Ok(())
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.shared.screen.lock().selected_text()
+    }
+
+    pub fn paste(&self, text: &str) -> Result<Option<crate::paste::PastePreview>, Error> {
+        self.ensure_running()?;
+        validate_input_size(text)?;
+        let sanitized = paste::sanitize_paste(text);
+        if let Some(preview) = paste::needs_confirmation(&sanitized) {
+            return Ok(Some(preview));
+        }
+        self.write_paste(&sanitized)?;
+        Ok(None)
+    }
+
+    pub fn paste_confirmed(&self, text: &str) -> Result<(), Error> {
+        self.ensure_running()?;
+        validate_input_size(text)?;
+        let sanitized = paste::sanitize_paste(text);
+        self.write_paste(&sanitized)
+    }
+
+    fn write_paste(&self, sanitized: &str) -> Result<(), Error> {
+        let bracketed = self
+            .shared
+            .screen
+            .lock()
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+        let bytes = paste::encode_paste(sanitized, bracketed);
+        write_raw(&self.shared, &bytes)
+    }
+
+    pub fn find(&self, query: &str, direction: FindDirection) -> Option<FindHit> {
+        if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_BYTES {
+            return None;
+        }
+        let (top, bottom, revision) = {
+            let screen = self.shared.screen.lock();
+            (screen.topmost_line(), screen.bottommost_line(), screen.revision())
+        };
+        let lines: Vec<i32> = match direction {
+            FindDirection::Forward => (top..=bottom).collect(),
+            FindDirection::Backward => (top..=bottom).rev().collect(),
+        };
+        for batch in lines.chunks(SEARCH_BATCH_LINES) {
+            let screen = self.shared.screen.lock();
+            if screen.revision() != revision {
+                return None;
+            }
+            if let Some(hit) = screen.find_in_lines(query, batch.iter().copied()) {
+                return Some(hit);
+            }
+            MutexGuard::unlock_fair(screen);
+        }
+        None
+    }
+
+    pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {
+        self.shared.screen.lock().links_in_line(line)
+    }
+
+    pub fn snapshot(&self, reuse: &mut ScreenSnapshot) {
+        self.shared.screen.lock().snapshot(reuse);
+    }
+
+    pub fn change(&self) -> SessionChange {
+        SessionChange {
+            screen_updated: self.shared.updated.swap(false, Ordering::AcqRel),
+            bell: self.shared.pending_bell.swap(false, Ordering::SeqCst),
+            ended: self.shared.child.lock().ended,
+        }
+    }
+
+    pub async fn changed(&self) {
+        self.shared.notify.notified().await;
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.shared.child.lock().ended.is_some()
+    }
+
+    pub fn close(&self) -> ClosingSession {
+        if !self.shared.closing.swap(true, Ordering::SeqCst) {
+            let _ = self.shared.poller.notify();
+        }
+        ClosingSession { shared: Arc::clone(&self.shared) }
+    }
+}
+
+impl Clone for Session {
+    fn clone(&self) -> Self {
+        self.shared.handles.fetch_add(1, Ordering::Relaxed);
+        Self { shared: Arc::clone(&self.shared) }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.shared.handles.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.close();
+        }
+    }
+}

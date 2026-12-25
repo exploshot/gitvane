@@ -4,8 +4,8 @@ pub enum SshHostSpecsError {
     InvalidRequest { field: &'static str },
     #[error("remote host specs probe operation {operation} failed: {source}")]
     Io { operation: &'static str, source: std::sync::Arc<std::io::Error> },
-    #[error("the remote host could not be reached")]
-    HostUnreachable,
+    #[error("the remote host could not be reached{hint}")]
+    HostUnreachable { hint: &'static str },
     #[error("authentication with the remote host failed")]
     AuthenticationFailed,
     #[error("the remote host key is not present in the known-hosts file")]

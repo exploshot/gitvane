@@ -20,3 +20,6 @@ pub const RESIZE_INTERVAL: Duration = Duration::from_millis(50);
 pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(2);
 pub const SYNC_UPDATE_HOLD: Duration = Duration::from_millis(150);
 pub const MAX_FOREGROUND_NAME_BYTES: usize = 32;
+pub const SEARCH_BATCH_LINES: usize = 500;
+pub const READ_BYTES: usize = 65_536;
+pub const IO_INTERVAL: Duration = Duration::from_millis(10);

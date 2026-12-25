@@ -9,6 +9,8 @@ pub use bisect::BisectRejection;
 mod merge_cleanup;
 pub use merge_cleanup::MergeCleanupCheck;
 
+mod local_network;
+pub use local_network::{is_private_network, local_network_hint, local_network_may_block};
 mod branch_integration;
 mod copy;
 mod oauth_session;
@@ -1026,7 +1028,7 @@ pub enum Error {
     #[error("job scheduler parallelism is unavailable: {detail}")]
     SchedulerParallelismUnavailable { detail: String },
 
-    #[error("transport to '{host}' failed: {cause}")]
+    #[error("transport to '{host}' failed: {cause}{}", local_network_hint(.host, *.cause))]
     Transport { host: String, username: Option<String>, cause: TransportCause },
 
     #[error("authentication for '{host}' failed; check credentials and repository access")]

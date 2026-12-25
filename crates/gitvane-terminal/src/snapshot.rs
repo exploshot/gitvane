@@ -18,7 +18,15 @@ impl Default for TerminalColor {
     }
 }
 
-fn resolve_color(color: Color) -> TerminalColor {
+fn resolve_color(color: Color, colors: &alacritty_terminal::term::color::Colors) -> TerminalColor {
+    let index = match color {
+        Color::Named(named) => Some(named as usize),
+        Color::Indexed(index) => Some(usize::from(index)),
+        Color::Spec(_) => None,
+    };
+    if let Some(rgb) = index.and_then(|index| colors[index]) {
+        return TerminalColor::Rgb(rgb.r, rgb.g, rgb.b);
+    }
     match color {
         Color::Named(named) => TerminalColor::Named(named as u16),
         Color::Indexed(index) => TerminalColor::Indexed(index),
@@ -110,7 +118,7 @@ pub struct TerminalModes {
     pub line_wrap: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ScreenSnapshot {
     pub columns: u16,
     pub rows: u16,
@@ -133,19 +141,20 @@ fn fill_cell(
     cell: &mut TerminalCell,
     source: &alacritty_terminal::term::cell::Cell,
     selected: bool,
+    colors: &alacritty_terminal::term::color::Colors,
 ) {
     cell.glyph = source.c;
     cell.marks.clear();
     if let Some(marks) = source.zerowidth() {
         cell.marks.extend(marks.iter().take(MAX_COMBINING_MARKS));
     }
-    cell.foreground = resolve_color(source.fg);
-    cell.background = resolve_color(source.bg);
+    cell.foreground = resolve_color(source.fg, colors);
+    cell.background = resolve_color(source.bg, colors);
     cell.bold = source.flags.contains(Flags::BOLD);
     cell.dim = source.flags.contains(Flags::DIM);
     cell.italic = source.flags.contains(Flags::ITALIC);
     cell.underline = underline_style(source.flags);
-    cell.underline_color = source.underline_color().map(resolve_color);
+    cell.underline_color = source.underline_color().map(|color| resolve_color(color, colors));
     cell.strikeout = source.flags.contains(Flags::STRIKEOUT);
     cell.inverse = source.flags.contains(Flags::INVERSE);
     cell.hidden = source.flags.contains(Flags::HIDDEN);
@@ -186,14 +195,14 @@ pub(crate) fn populate<T: EventListener>(
     };
     let selection = content.selection;
     let cursor_point = content.cursor.point;
-    let cursor_visible = !matches!(content.cursor.shape, CursorShape::Hidden);
-    let mut index = 0usize;
-    for indexed in content.display_iter {
+    let cursor_visible = content.mode.contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
+        && !matches!(content.cursor.shape, CursorShape::Hidden);
+    for (index, indexed) in content.display_iter.enumerate() {
         if index >= total {
             break;
         }
         let selected = selection.is_some_and(|range| range.contains(indexed.point));
-        fill_cell(&mut reuse.cells[index], &indexed.cell, selected);
+        fill_cell(&mut reuse.cells[index], indexed.cell, selected, content.colors);
         if indexed.point == cursor_point {
             reuse.cursor = CursorState {
                 column: (index % usize::from(columns)) as u16,
@@ -202,6 +211,5 @@ pub(crate) fn populate<T: EventListener>(
                 visible: cursor_visible,
             };
         }
-        index += 1;
     }
 }

@@ -6,7 +6,9 @@ use std::process::{Child, Command, Stdio};
 
 use rustix::fs::{Mode, OFlags, fchmod};
 use rustix::process::{Resource, Rlimit, setrlimit, setsid};
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+#[cfg(target_os = "linux")]
+use rustix::pty::{OpenptFlags, openpt};
+use rustix::pty::{grantpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use shared_errors::{Error, TerminalError};
 
@@ -88,35 +90,43 @@ pub(crate) fn resize_pty(controller: BorrowedFd<'_>, size: GridSize) -> Result<(
 }
 
 #[cfg(target_os = "linux")]
-fn close_other_descriptors() {
-    unsafe {
-        libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int);
+fn close_other_descriptors(_ceiling: libc::rlim_t) -> std::io::Result<()> {
+    if unsafe { libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) }
+        != 0
+    {
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn close_other_descriptors() {
-    let ceiling = unsafe {
-        let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-        if libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) == 0 {
-            i32::try_from(limit.assume_init().rlim_cur).unwrap_or(i32::MAX)
-        } else {
-            1024
-        }
-    };
+fn close_other_descriptors(ceiling: libc::rlim_t) -> std::io::Result<()> {
+    let ceiling = libc::c_int::try_from(ceiling).map_err(|_| std::io::ErrorKind::InvalidInput)?;
     for descriptor in 3..ceiling {
-        unsafe {
-            libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
+        if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error);
+            }
         }
     }
+    Ok(())
 }
 
-fn reset_inherited_signals() {
+fn reset_inherited_signals() -> std::io::Result<()> {
     for signal in PRE_EXEC_SIGNALS {
-        unsafe {
-            libc::signal(signal, libc::SIG_DFL);
+        if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+            return Err(std::io::Error::last_os_error());
         }
     }
+    let mut mask = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+    if unsafe { libc::sigemptyset(mask.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { libc::sigprocmask(libc::SIG_SETMASK, mask.as_ptr(), std::ptr::null_mut()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn acquire_controlling_terminal() -> std::io::Result<()> {
@@ -128,7 +138,8 @@ fn acquire_controlling_terminal() -> std::io::Result<()> {
 }
 
 fn restore_descriptor_limit(previous: u64) -> std::io::Result<()> {
-    setrlimit(Resource::Nofile, Rlimit { current: Some(previous), maximum: Some(previous) })
+    let limit = rustix::process::getrlimit(Resource::Nofile);
+    setrlimit(Resource::Nofile, Rlimit { current: Some(previous), maximum: limit.maximum })
         .map_err(std::io::Error::from)
 }
 
@@ -140,6 +151,16 @@ pub(crate) fn spawn_child(
     descriptor_limit: Option<u64>,
 ) -> Result<Child, Error> {
     let environment = environment::build_environment(inherited);
+    let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
+        return Err(Error::Terminal {
+            reason: TerminalError::Spawn {
+                operation: "getrlimit",
+                kind: std::io::Error::last_os_error().kind(),
+            },
+        });
+    }
+    let descriptor_ceiling = unsafe { limit.assume_init() }.rlim_cur;
     let stdin_fd = open_user_side(&pty.user_path)?;
     let stdout_fd = open_user_side(&pty.user_path)?;
     let stderr_fd = open_user_side(&pty.user_path)?;
@@ -156,11 +177,11 @@ pub(crate) fn spawn_child(
     unsafe {
         command.pre_exec(move || {
             acquire_controlling_terminal()?;
-            reset_inherited_signals();
+            reset_inherited_signals()?;
+            close_other_descriptors(descriptor_ceiling)?;
             if let Some(previous) = descriptor_limit {
                 restore_descriptor_limit(previous)?;
             }
-            close_other_descriptors();
             Ok(())
         });
     }

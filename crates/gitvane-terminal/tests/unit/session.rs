@@ -543,10 +543,10 @@ mod crash_checks {
             #[cfg(target_os = "linux")]
             {
                 let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-                if let Ok(stat) = stat {
-                    if stat.rsplit_once(") ").is_some_and(|(_, fields)| fields.starts_with('Z')) {
-                        break;
-                    }
+                if let Ok(stat) = stat
+                    && stat.rsplit_once(") ").is_some_and(|(_, fields)| fields.starts_with('Z'))
+                {
+                    break;
                 }
             }
             assert!(began.elapsed() < Duration::from_secs(10));

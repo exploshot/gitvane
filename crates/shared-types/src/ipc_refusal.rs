@@ -536,6 +536,8 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     JoinRestackUnsupported { .. },
     RestackMergeCommitUnsupported { .. },
     RestackExternalSecondaryUnresolved { .. },
+    RestackTrunkBehind { .. },
+    RestackMergedLayerChanged { .. },
     RestackPreviewStale { .. },
     CheckedOutBranchDirty { .. },
     CheckedOutBranchMarkedChanges { .. },

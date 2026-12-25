@@ -2191,6 +2191,7 @@ fn build_preview(
         nodes,
         before_edges,
         after_edges,
+        leaving_branches: Vec::new(),
     })
 }
 

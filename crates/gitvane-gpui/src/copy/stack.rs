@@ -783,6 +783,10 @@ pub fn stack_provisional_oid(oid: &str) -> String {
     format!("{oid} (provisional, holds conflict markers)")
 }
 
+pub fn stack_preview_leaving(branch: &str) -> String {
+    format!("{branch} is merged and leaves the stack")
+}
+
 pub fn stack_push_step(branch: &str) -> String {
     format!("Push {branch} to its remote")
 }

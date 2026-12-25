@@ -1175,8 +1175,17 @@ impl StackJobContext for Restacked {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
+struct SquashedBottom {
+    fixture: Fixture,
+    provider: FakeProvider,
+    store: Arc<store::SqlStore>,
+    path: String,
+    root: git2::Oid,
+    first: git2::Oid,
+    squashed: git2::Oid,
+}
+
+async fn squashed_bottom() -> SquashedBottom {
     let mut fixture = entry_fixture();
     test_support::configure_identity(&fixture.repository, "fixture", "fixture@example.invalid");
     let signature = test_support::signature("fixture", "fixture@example.invalid");
@@ -1191,13 +1200,10 @@ async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
     let first = commit(&[root], &lower, "first");
     let second = commit(&[first], &upper, "second");
     let squashed = commit(&[root], &lower, "squashed");
-    let point = |name: &str, oid: git2::Oid| {
-        repository.reference(name, oid, true, "fixture").unwrap();
-    };
-    point("refs/heads/main", root);
-    point("refs/remotes/origin/main", root);
-    point("refs/heads/feature/first", first);
-    point("refs/heads/feature/second", second);
+    point(repository, "refs/heads/main", root);
+    point(repository, "refs/remotes/origin/main", root);
+    point(repository, "refs/heads/feature/first", first);
+    point(repository, "refs/heads/feature/second", second);
     fixture.stack.nodes[0].tip_oid = first.to_string();
     fixture.stack.nodes[0].provider_binding = Some(binding(FIRST_NUMBER, first, TRUNK));
     fixture.stack.nodes[1].tip_oid = second.to_string();
@@ -1218,8 +1224,8 @@ async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
     confirm_with_provider(&path, &store, &plan, &provider).unwrap();
 
     merged_by_queue(&mut provider, FIRST_NUMBER);
-    point("refs/heads/main", squashed);
-    point("refs/remotes/origin/main", squashed);
+    point(repository, "refs/heads/main", squashed);
+    point(repository, "refs/remotes/origin/main", squashed);
     provider.live_trunk_tip = squashed.to_string();
     provider
         .queue
@@ -1229,60 +1235,134 @@ async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
     let receipt = recover_with_store(&path, &store, &plan, &provider).unwrap();
     assert!(receipt.failure.unwrap().contains("gv stack restack"));
 
-    let identity = fixture.stack.repository_identity.clone();
-    let stack_id = fixture.stack.id.as_str().to_owned();
-    let load = async || {
-        let stored = store
-            .load_stack_with_import(stack_id.clone(), identity.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        stack_with_import_to_dto(stored).unwrap()
-    };
-    let merged = load().await;
+    SquashedBottom { fixture, provider, store, path, root, first, squashed }
+}
+
+fn point(repository: &git2::Repository, name: &str, oid: git2::Oid) {
+    repository.reference(name, oid, true, "fixture").unwrap();
+}
+
+async fn stored_stack(bottom: &SquashedBottom) -> Stack {
+    let stored = bottom
+        .store
+        .load_stack_with_import(
+            bottom.fixture.stack.id.as_str().to_owned(),
+            bottom.fixture.stack.repository_identity.clone(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    stack_with_import_to_dto(stored).unwrap()
+}
+
+fn restack_preview(
+    bottom: &SquashedBottom,
+    stack: &Stack,
+) -> shared_errors::Result<shared_types::StackPreview> {
     let data_dir = tempfile::tempdir().unwrap();
-    let restack = preview_stack_restack_impl(
+    preview_stack_restack_impl(
         &STACK_SERVICES,
-        path.clone(),
-        merged.clone(),
-        PathBuf::from(&identity),
+        bottom.path.clone(),
+        stack.clone(),
+        PathBuf::from(&stack.repository_identity),
         data_dir.path(),
     )
-    .unwrap();
+}
+
+fn apply_restack(
+    bottom: &SquashedBottom,
+    stack: Stack,
+    restack: shared_types::StackPreview,
+) -> shared_errors::Result<shared_types::StackOperation> {
     let scope = StackExecutionScope {
         services: &STACK_SERVICES,
-        store: Arc::clone(&store),
-        canonical: PathBuf::from(&path),
+        store: Arc::clone(&bottom.store),
+        canonical: PathBuf::from(&bottom.path),
     };
     let job = JobId { query_key: "queued-restack".to_owned(), sequence: 0 };
-    let operation = apply_stack_restack_impl(
-        scope,
-        merged,
-        restack,
-        job,
-        NODE_BOUNDARY_CANCELLATION,
-        &Restacked,
-    )
-    .unwrap();
+    apply_stack_restack_impl(scope, stack, restack, job, NODE_BOUNDARY_CANCELLATION, &Restacked)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
+    let mut bottom = squashed_bottom().await;
+    let merged = stored_stack(&bottom).await;
+    let restack = restack_preview(&bottom, &merged).unwrap();
+    assert_eq!(restack.leaving_branches, [FIRST]);
+    let operation = apply_restack(&bottom, merged, restack).unwrap();
     assert_eq!(operation.state, StackOperationState::Completed);
 
-    let mut submitted = load().await;
+    let mut submitted = stored_stack(&bottom).await;
     assert_eq!(submitted.nodes.len(), 1);
     assert_eq!(submitted.edges[0].parent_branch, TRUNK);
-    let moved = repository.refname_to_id("refs/heads/feature/second").unwrap();
-    assert_eq!(repository.find_commit(moved).unwrap().parent_id(0).unwrap(), squashed);
+    let moved = bottom.fixture.repository.refname_to_id("refs/heads/feature/second").unwrap();
+    let parent = bottom.fixture.repository.find_commit(moved).unwrap().parent_id(0).unwrap();
+    assert_eq!(parent, bottom.squashed);
     submitted.nodes[0].provider_binding = Some(binding(SECOND_NUMBER, moved, TRUNK));
-    store.write_stack(stack_to_stored(&submitted, TIMESTAMP, TIMESTAMP).unwrap()).await.unwrap();
+    bottom
+        .store
+        .write_stack(stack_to_stored(&submitted, TIMESTAMP, TIMESTAMP).unwrap())
+        .await
+        .unwrap();
     {
-        let mut requests = provider.requests.lock().unwrap();
+        let mut requests = bottom.provider.requests.lock().unwrap();
         let request = requests.get_mut(&SECOND_NUMBER).unwrap();
         request.head_oid = moved.to_string();
         request.target.ref_name = TRUNK.to_owned();
     }
-    let mut next = preview_with_provider(&path, &submitted, REMOTE, &provider).unwrap();
-    next.store_revision = Some(store.stack_revision(identity.clone()).await.unwrap());
-    confirm_with_provider(&path, &store, &next, &provider).unwrap();
-    assert_eq!(provider.writes(), ["enqueue:11", "enqueue:12"]);
+    let mut next =
+        preview_with_provider(&bottom.path, &submitted, REMOTE, &bottom.provider).unwrap();
+    let identity = submitted.repository_identity.clone();
+    next.store_revision = Some(bottom.store.stack_revision(identity).await.unwrap());
+    confirm_with_provider(&bottom.path, &bottom.store, &next, &bottom.provider).unwrap();
+    assert_eq!(bottom.provider.writes(), ["enqueue:11", "enqueue:12"]);
+    bottom.provider.live_trunk_tip = UNKNOWN_TIP_OID.to_owned();
+    let receipt = recover_with_provider(&bottom.path, &next, &bottom.provider).unwrap();
+    assert!(receipt.failure.unwrap().contains("gv fetch"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restack_refuses_while_the_local_trunk_lacks_the_merged_layer() {
+    let bottom = squashed_bottom().await;
+    point(&bottom.fixture.repository, "refs/heads/main", bottom.root);
+    let merged = stored_stack(&bottom).await;
+    assert!(matches!(
+        restack_preview(&bottom, &merged),
+        Err(Error::Stack { reason: StackRejection::RestackTrunkBehind { .. } })
+    ));
+    assert_eq!(stored_stack(&bottom).await, merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restack_refuses_a_merged_layer_with_later_commits() {
+    let bottom = squashed_bottom().await;
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    commit_blob_tree(
+        &bottom.fixture.repository,
+        Some("refs/heads/feature/first"),
+        &[bottom.first],
+        &[("later.txt", "later")],
+        "later",
+        &signature,
+    );
+    let merged = stored_stack(&bottom).await;
+    let expected =
+        StackRejection::RestackMergedLayerChanged { branch_name: FIRST.to_owned(), count: 1 };
+    assert!(matches!(
+        restack_preview(&bottom, &merged),
+        Err(Error::Stack { reason }) if reason == expected
+    ));
+    assert_eq!(stored_stack(&bottom).await, merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_restack_apply_keeps_the_merged_layer_in_the_record() {
+    let bottom = squashed_bottom().await;
+    let merged = stored_stack(&bottom).await;
+    let mut restack = restack_preview(&bottom, &merged).unwrap();
+    restack.affected_refs.clear();
+    assert!(apply_restack(&bottom, merged.clone(), restack).is_err());
+    assert_eq!(stored_stack(&bottom).await.nodes, merged.nodes);
 }
 
 #[test]

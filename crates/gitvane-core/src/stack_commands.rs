@@ -11,9 +11,10 @@ use shared_types::{
     StackCheckoutRefresh, StackDiscoveryCandidate, StackDiscoveryRejection, StackDiscoveryState,
     StackEdge, StackId, StackImportOutcome, StackImportPreview, StackListing,
     StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
-    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
-    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
+    StackNode, StackOperation, StackOperationId, StackOperationKind, StackOperationState,
+    StackOperationStep, StackPreview, StackProviderProjection, StackReconciliation,
+    StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
+    StackStepState,
 };
 
 pub async fn mark_dropped_entity_change_reviewed_impl(
@@ -291,6 +292,11 @@ fn load_restack_target(
     )?;
     let stack =
         load_operation_stack(services, store, &workspace.repository_identity, &operation, command)?;
+    let replayed = operation.steps.iter().map(|step| step.branch_name.clone()).collect();
+    let moves_refs =
+        command == CONTINUE_STACK_RESTACK_COMMAND || command == SKIP_STACK_RESTACK_COMMAND;
+    let verify_in = moves_refs.then_some(workspace.repo_path.as_str());
+    let (stack, _) = without_merged_layers(stack, &replayed, verify_in)?;
     let validated = validated_stack(&workspace.repo_path, &stack)?;
     Ok((operation, stack, validated))
 }
@@ -689,33 +695,124 @@ pub(crate) fn stacks_for_repository(
     Ok(stacks)
 }
 
-fn without_merged_layers(mut stack: Stack) -> Stack {
-    while let Some(merged) = stack
-        .nodes
-        .iter()
-        .find(|node| {
-            node.provider_binding.as_ref().is_some_and(|binding| {
+fn merged_bottom_layer<'a>(stack: &'a Stack, kept: &BTreeSet<String>) -> Option<&'a StackNode> {
+    stack.nodes.iter().find(|node| {
+        let mut edges =
+            stack.edges.iter().filter(|edge| edge.child_branch == node.branch_name).peekable();
+        !kept.contains(&node.branch_name)
+            && node.provider_binding.as_ref().is_some_and(|binding| {
                 binding.state == ProviderRequestState::Merged
                     && binding.target_branch == stack.trunk_branch
-            }) && stack.edges.iter().any(|edge| {
-                edge.primary
-                    && edge.child_branch == node.branch_name
-                    && edge.parent_branch == stack.trunk_branch
             })
-        })
-        .map(|node| node.branch_name.clone())
-    {
+            && edges.peek().is_some()
+            && edges.all(|edge| edge.parent_branch == stack.trunk_branch)
+    })
+}
+
+fn require_merged_layer_may_leave(
+    repo_path: &str,
+    stack: &Stack,
+    node: &StackNode,
+    merged_head_oid: &str,
+) -> shared_errors::Result<()> {
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let detector = git_engine::StackMergeDetector::open(
+        repo_path,
+        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+    )?;
+    let branch_tip = match repository.branch_tip(&node.branch_name) {
+        Ok(tip) => tip,
+        Err(Error::GitRefNotFound { .. }) => node.tip_oid.clone(),
+        Err(error) => return Err(error),
+    };
+    if branch_tip != merged_head_oid {
+        let count =
+            match detector.bounded_commits_between(&branch_tip, &[merged_head_oid.to_owned()])? {
+                git_engine::BoundedCommitWalk::Complete { commits } => commits.len(),
+                git_engine::BoundedCommitWalk::BoundExceeded { max_commits } => max_commits,
+            };
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::RestackMergedLayerChanged {
+                branch_name: node.branch_name.clone(),
+                count,
+            },
+        });
+    }
+    let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
+    let held = git_engine::CommitAncestry::is_ancestor(&repository, merged_head_oid, &trunk_tip)?
+        || match stack
+            .edges
+            .iter()
+            .find(|edge| edge.primary && edge.child_branch == node.branch_name)
+        {
+            Some(edge) => matches!(
+                detector.detect(
+                    merged_head_oid,
+                    &edge.fork_oid,
+                    &trunk_tip,
+                    StackMergeProviderHint::Unknown,
+                )?,
+                StackMergeDetection::Merged { .. }
+            ),
+            None => false,
+        };
+    if !held {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::RestackTrunkBehind {
+                branch_name: node.branch_name.clone(),
+                trunk_branch: stack.trunk_branch.clone(),
+            },
+        });
+    }
+    Ok(())
+}
+
+fn without_merged_layers(
+    mut stack: Stack,
+    kept: &BTreeSet<String>,
+    verify_in: Option<&str>,
+) -> shared_errors::Result<(Stack, Vec<String>)> {
+    let mut leaving = Vec::new();
+    while let Some(node) = merged_bottom_layer(&stack, kept) {
+        if let (Some(repo_path), Some(binding)) = (verify_in, &node.provider_binding) {
+            require_merged_layer_may_leave(repo_path, &stack, node, &binding.last_seen_head_oid)?;
+        }
+        let merged = node.branch_name.clone();
         stack.nodes.retain(|node| node.branch_name != merged);
         stack.edges.retain(|edge| edge.child_branch != merged);
         for edge in stack.edges.iter_mut().filter(|edge| edge.parent_branch == merged) {
             edge.parent_branch.clone_from(&stack.trunk_branch);
         }
+        let on_trunk: BTreeSet<String> = stack
+            .edges
+            .iter()
+            .filter(|edge| edge.primary && edge.parent_branch == stack.trunk_branch)
+            .map(|edge| edge.child_branch.clone())
+            .collect();
+        stack.edges.retain(|edge| {
+            edge.primary
+                || edge.parent_branch != stack.trunk_branch
+                || !on_trunk.contains(&edge.child_branch)
+        });
         stack.frozen_branches.retain(|branch| *branch != merged);
         stack
             .native_chain_overrides
             .retain(|chosen| chosen.fork_branch != merged && chosen.native_child_branch != merged);
+        leaving.push(merged);
     }
-    stack
+    Ok((stack, leaving))
+}
+
+fn leaving_the_restack(
+    stack: Stack,
+    root_branch: Option<&str>,
+    repo_path: &str,
+) -> shared_errors::Result<(Stack, Vec<String>)> {
+    match root_branch {
+        Some(_) => Ok((stack, Vec::new())),
+        None => without_merged_layers(stack, &BTreeSet::new(), Some(repo_path)),
+    }
 }
 
 pub fn preview_stack_restack_impl(
@@ -739,21 +836,23 @@ pub fn preview_stack_subtree_restack_impl(
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
-    let stack = without_merged_layers(stack);
+    let (stack, leaving) = leaving_the_restack(stack, root_branch.as_deref(), &target)?;
     let validated = validated_stack(&target, &stack)?;
-    git_engine::preview_subtree_restack(
+    let mut preview = git_engine::preview_subtree_restack(
         &target,
         &validated,
         git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
         root_branch.as_deref(),
         workspace_runtime::repository_settings::policy_at(data_dir, &target)?,
-    )
+    )?;
+    preview.leaving_branches = leaving;
+    Ok(preview)
 }
 
 pub fn apply_stack_restack_impl(
     scope: StackExecutionScope<'_>,
     stack: Stack,
-    preview: StackPreview,
+    mut preview: StackPreview,
     job: JobId,
     cancellation: &'static dyn StackRestackCancellationSource,
     job_context: &dyn StackJobContext,
@@ -766,7 +865,16 @@ pub fn apply_stack_restack_impl(
         &workspace.repository_identity,
         APPLY_STACK_RESTACK_COMMAND,
     )?;
-    let stack = without_merged_layers(stack);
+    let recorded = stack.clone();
+    let (stack, leaving) =
+        leaving_the_restack(stack, preview.root_branch.as_deref(), &workspace.repo_path)?;
+    if leaving != std::mem::take(&mut preview.leaving_branches) {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::RestackPreviewStale {
+                stack_id: stack.id.as_str().to_owned(),
+            },
+        });
+    }
     let validated = validated_stack(&workspace.repo_path, &stack)?;
     let mut siblings = stacks_for_membership_check(
         services,
@@ -784,8 +892,8 @@ pub fn apply_stack_restack_impl(
         Some(existing) => existing.created_at_unix_ms,
         None => timestamp,
     };
-    let record = (services.stack_to_stored)(&stack, created_at, timestamp)?;
-    match (services.stack_import_record_for)(&stack) {
+    let record = (services.stack_to_stored)(&recorded, created_at, timestamp)?;
+    match (services.stack_import_record_for)(&recorded) {
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,
     }

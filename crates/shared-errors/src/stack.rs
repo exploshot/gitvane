@@ -9,7 +9,7 @@ pub enum StackRejection {
     #[error("stack '{stack_id}' has no nodes to land")]
     LandEmpty { stack_id: String },
     #[error(
-        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable; fetch it before landing"
+        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable or out of date; run `gv fetch` before landing"
     )]
     LandTrunkUnavailable { remote: String, trunk_branch: String },
     #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
@@ -138,6 +138,14 @@ pub enum StackRejection {
         commit_oid: String,
         secondary_oid: String,
     },
+    #[error(
+        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold it yet; update {trunk_branch} first"
+    )]
+    RestackTrunkBehind { branch_name: String, trunk_branch: String },
+    #[error(
+        "'{branch_name}' was merged, but its branch differs from the merged head by {count} later commits; move them to another branch or reset it to the merged head first"
+    )]
+    RestackMergedLayerChanged { branch_name: String, count: usize },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]

@@ -1654,6 +1654,7 @@ fn scoped_preview(preview: &StackPreview, stack: &Stack) -> StackPreview {
         root_branch: preview.root_branch.clone(),
         stack_id: preview.stack_id.clone(),
         operation_kind: preview.operation_kind,
+        leaving_branches: preview.leaving_branches.clone(),
     }
 }
 
@@ -1828,6 +1829,12 @@ fn preview_summary(preview: &StackPreview) -> Vec<StackChip> {
     if preview.nodes.iter().any(|node| conflicting(node.verdict)) {
         chips.push(chip(copy::STACK_PREVIEW_CONFLICTS, BadgeTone::Warning));
     }
+    chips.extend(
+        preview
+            .leaving_branches
+            .iter()
+            .map(|branch| chip(copy::stack_preview_leaving(branch), BadgeTone::Neutral)),
+    );
     if preview.nodes.is_empty() {
         chips.push(chip(copy::STACK_PREVIEW_NOTHING, BadgeTone::Neutral));
     }

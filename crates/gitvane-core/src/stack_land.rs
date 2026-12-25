@@ -657,6 +657,12 @@ fn queue_step(
         git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
     let trunk_tip = provider.trunk_tip(&plan.binding, &preview.trunk_branch)?;
+    git_engine::CommitAncestry::is_ancestor(&repository, &trunk_tip, &trunk_tip).map_err(|_| {
+        rejection(StackRejection::LandTrunkUnavailable {
+            remote: preview.remote_name.clone(),
+            trunk_branch: preview.trunk_branch.clone(),
+        })
+    })?;
     let mut standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
     match request.state {
         ChangeRequestState::Merged => {

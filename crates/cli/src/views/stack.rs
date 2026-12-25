@@ -375,6 +375,9 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
         text.push_str(&current_topology(&preview.before_edges));
     }
     text.push_str(&topology(PREVIEW_TITLE, &preview.after_edges));
+    for branch_name in &preview.leaving_branches {
+        text.push_str(&format!("{}{LEAVES_SUFFIX}\n", sanitize(branch_name)));
+    }
     if show_verdicts {
         let rows = preview
             .nodes
@@ -504,6 +507,7 @@ pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
     format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
 }
 
+const LEAVES_SUFFIX: &str = " is merged and leaves the stack";
 const LAND_TITLE: &str = "Stack land preview";
 const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
 const LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. Confirming, and each later \

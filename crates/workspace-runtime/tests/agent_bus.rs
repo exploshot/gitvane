@@ -939,6 +939,7 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     fixture.connection.put_run(&corrupt).expect("newer unreadable run");
     let mut delivery = deliveries[0].clone();
     delivery.run_id = unrelated.to_hex();
+    delivery.commits = None;
     fixture.store.record_agent_run_delivery(delivery).await.expect("matching unreadable delivery");
     let lookup = review_comment_runs(&fixture.store, repository_path.clone(), selection(12)).await;
     assert!(lookup.is_err());

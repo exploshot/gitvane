@@ -355,8 +355,8 @@ fn own_thread() -> ReviewThread {
     thread
 }
 
-#[gpui::test]
-fn open_agent_thread_shows_agents_on_the_filtered_bus_panel(cx: &mut TestAppContext) {
+#[test]
+fn open_agent_thread_shows_agents_on_the_filtered_bus_panel() {
     use gitvane_core::provider_environment::ProviderEnvironment;
     use gitvane_gpui::element_ids::{
         AGENT_BUS_ALL_THREADS_ID, AGENT_BUS_PANEL_SELECTOR, AGENTS_VIEW_SELECTOR, ThreadControl,
@@ -370,6 +370,9 @@ fn open_agent_thread_shows_agents_on_the_filtered_bus_panel(cx: &mut TestAppCont
     use gpui::AppContext;
     use providers::transport::SpendCaller;
     use workspace_runtime::agent_bus::BusService;
+    let mut single = TestAppContext::single();
+    let cx = &mut single;
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     support::install_shortcuts(cx);
     let tokio = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");

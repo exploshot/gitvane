@@ -446,6 +446,26 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> Result<()> {
+    let command = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request(CODEX_MODEL)?)?;
+    let writes = "workspace-write".to_owned();
+    assert!(command.arguments.contains(&writes));
+    let restricted = command.restricted_to_reading()?.arguments;
+    let sandboxes: Vec<_> = restricted
+        .windows(2)
+        .filter(|pair| pair[0] == "--sandbox")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(sandboxes, ["read-only"]);
+    assert_eq!(restricted[..2], ["-c", "web_search=\"disabled\""]);
+    assert!(!restricted.contains(&writes));
+    let claude =
+        ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request(CLAUDE_MODEL)?)?;
+    assert!(claude.clone().restricted_to_reading()? == claude);
+    Ok(())
+}
+
 fn conflict_input(content: Vec<u8>) -> Result<AgentRunInput> {
     let context_refs = vec![AgentContextRef::new("host:review-2032".to_owned())?];
     let bundle = ConflictAgentBundle::seal(

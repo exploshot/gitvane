@@ -613,8 +613,9 @@ impl FindingRules<'_> {
             side: found.side,
             concern: found.concern,
             pattern,
-            title: ToolText::new(found.title).ok()?,
-            failure_case: ToolText::new(found.failure_case).ok()?,
+            title: ToolText::new(safe_text(&found.title, MAX_TITLE_BYTES)).ok()?,
+            failure_case: ToolText::new(safe_text(&found.failure_case, MAX_FAILURE_CASE_BYTES))
+                .ok()?,
             certainty: found.certainty,
             state: FindingState::Open,
         })

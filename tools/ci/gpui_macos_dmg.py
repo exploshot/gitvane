@@ -39,7 +39,6 @@ def chunk(kind: int, sector: int, count: int, offset: int, length: int) -> bytes
 
 
 def volume_only(image: bytes, epoch: int) -> bytearray:
-    """Cut the HFS+ volume out of the hybrid and keep only what it refers to."""
     source = Volume(image)
     blocks = struct.unpack_from('>I', image, source.header + 44)[0]
     volume = Volume(bytes(image[source.start:source.start + blocks * source.block_size]))

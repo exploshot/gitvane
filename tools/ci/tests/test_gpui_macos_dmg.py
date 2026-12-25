@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gpui_macos_dmg
-from dmg_read import check
+from dmg_read import BLOCK_CRC, FORK_CRC, MASTER_CRC, TRAILER_SIZE, check, udif_bytes
 
 BLOCK = 512
 NODE = 4096
@@ -116,6 +116,26 @@ class DiskImageTests(unittest.TestCase):
         first = self.dmg.read_bytes()
         self.build(noisy)
         self.assertEqual(self.dmg.read_bytes(), first)
+
+    def test_every_changed_checksum_is_refused(self):
+        self.build()
+        data = self.dmg.read_bytes()
+        listing, length = struct.unpack_from('>QQ', data, len(data) - TRAILER_SIZE + 216)
+        blocks = plistlib.loads(data[listing:listing + length])
+        table = bytearray(blocks['resource-fork']['blkx'][0]['Data'])
+        table[BLOCK_CRC] ^= 1
+        blocks['resource-fork']['blkx'][0]['Data'] = bytes(table)
+        changed_listing = plistlib.dumps(blocks)
+        self.assertEqual(len(changed_listing), length)
+        damaged = [('block table', data[:listing] + changed_listing + data[listing + length:])]
+        for name, offset in (('data fork', FORK_CRC), ('master', MASTER_CRC)):
+            changed = bytearray(data)
+            changed[len(data) - TRAILER_SIZE + offset] ^= 1
+            damaged.append((name, bytes(changed)))
+        for name, content in damaged:
+            self.dmg.write_bytes(content)
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f'wrong {name} checksum'):
+                udif_bytes(self.dmg)
 
     def test_every_difference_from_the_app_folder_is_refused(self):
         self.build()

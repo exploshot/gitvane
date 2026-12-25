@@ -287,7 +287,7 @@ impl AppShell {
                 if self.tabs.index_of_path(&repository).is_none() {
                     self.open_repository(repository.clone(), cx);
                 }
-                self.open_agent_run(&repository, run_id, cx);
+                self.open_agent_run(&repository, run_id, None, cx);
             }
             NotificationTarget::Programme { multiplan_id } => {
                 self.update_pull_requests(cx, |panel, cx| panel.open_programme(&multiplan_id, cx));

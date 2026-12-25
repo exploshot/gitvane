@@ -14,6 +14,8 @@ mod agent_environment;
 mod agent_history;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_notes.rs"]
+mod agent_notes;
 #[path = "../agent_run_io.rs"]
 mod agent_run_io;
 #[path = "../private/agent_run_microvm.rs"]

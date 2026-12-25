@@ -1,3 +1,4 @@
+use crate::server::CODE_NOTE_TOOL;
 use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -6,10 +7,10 @@ use shared_types::agent_tooling::{
 };
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use store::SqlStore;
+use store::{SqlStore, list_tool_calls};
 use tokio::sync::watch;
 use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_notes::{
@@ -159,7 +160,6 @@ pub struct WorkspaceToolReadSource<S> {
     services: ReadServices,
     notes: Option<(Arc<SqlStore>, NoteKeyVault)>,
     note_documents: NoteDocuments,
-    note_writes: AtomicUsize,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -171,8 +171,7 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
     ) -> Self {
         let services = ReadServices { code_index: Some(code_index), ..Default::default() };
         let note_documents = NoteDocuments::default();
-        let note_writes = AtomicUsize::new(0);
-        Self { tooling, scope, scheduler, services, notes: None, note_documents, note_writes }
+        Self { tooling, scope, scheduler, services, notes: None, note_documents }
     }
 
     pub fn with_code_notes(mut self, store: Arc<SqlStore>, vault: NoteKeyVault) -> Self {
@@ -261,11 +260,16 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
     ) -> Result<AuthoredCodeNote> {
         let run =
             self.note_run(grant).await?.ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
-        self.note_writes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |writes| {
-                (writes < MAX_AGENT_RUN_NOTE_WRITES).then(|| writes + 1)
+        let attempts = list_tool_calls(&run.store, &grant.run_id())
+            .await?
+            .iter()
+            .filter(|call| {
+                call.tool() == CODE_NOTE_TOOL && call.decision() == ToolDecision::Attempted
             })
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+            .count();
+        if attempts > MAX_AGENT_RUN_NOTE_WRITES {
+            return Err(rejected(AgentToolingRejection::LimitExceeded));
+        }
         run_blocking(NOTE_WRITE_OPERATION, move || {
             let writer = AgentNoteWriter {
                 store: &run.store,

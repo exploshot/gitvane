@@ -284,8 +284,10 @@ pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
 
 pub const AGENT_NOTES_LABEL: &str = "Add notes on code";
 pub const AGENT_NOTES_HELP: &str = "When on, an agent may add notes to files of this \
-    repository, and change or remove the notes of its own run. It never changes notes of people. \
-    Its notes are marked with its name. If the repository is linked to a space, members see them.";
+    repository. Through GitVane it changes and removes only the notes of its own run, and its \
+    notes are marked with its name. If the repository is linked to a space, members see them. \
+    These limits hold for agents in a microVM. An agent that runs on this computer without one \
+    can act as you, so it can write, change and remove notes even when this is off.";
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {

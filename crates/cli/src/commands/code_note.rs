@@ -14,6 +14,8 @@ const EDIT_COMPLETE: &str = "Edited note";
 const REMOVE_COMPLETE: &str = "Removed note";
 const DOCUMENT_LABEL: &str = "document";
 const OLDER_VERSION: &str = "written for an older version";
+const NEED_TERMINAL: &str =
+    "agents cannot write notes through gv; adding, changing or removing a note needs a terminal";
 const AGENT_LABEL: &str = "written by an agent:";
 const UNKNOWN_DEVICE: &str = "unknown device";
 const PATH_HELP: &str = "Repository-relative file path";
@@ -37,8 +39,6 @@ pub enum CodeNoteCommand {
         line: Option<u32>,
         #[arg(long, requires = "line", help = "Last line the note is about")]
         end_line: Option<u32>,
-        #[arg(long, help = "Agent run that wrote the note", value_parser = crate::parse_text)]
-        agent_run: Option<String>,
     },
     #[command(about = "Change the text of one of your notes")]
     Edit {
@@ -88,6 +88,9 @@ fn changed(command: &'static str, label: &str, held: &AuthoredCodeNote) -> Resul
 }
 
 pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Failure> {
+    if !matches!(command, CodeNoteCommand::List { .. }) {
+        super::history::require_terminal(NEED_TERMINAL)?;
+    }
     let local = target.local()?;
     local.admission()?;
     let path = local.repository_path()?;
@@ -100,9 +103,9 @@ pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Fa
             let text = listing_text(&listing);
             Output::new(LIST_COMMAND, &listing, text)
         }
-        CodeNoteCommand::Add { path, text, line, end_line, agent_run } => {
+        CodeNoteCommand::Add { path, text, line, end_line } => {
             let lines = line_range(line, end_line);
-            let draft = CodeNoteDraft { path, lines, text, agent: agent_run, checked: None };
+            let draft = CodeNoteDraft { path, lines, text, agent: None, checked: None };
             changed(ADD_COMMAND, ADD_COMPLETE, &notes.add(&vault, draft)?)
         }
         CodeNoteCommand::Edit { id, text } => {

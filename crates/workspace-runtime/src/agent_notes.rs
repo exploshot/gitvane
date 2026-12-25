@@ -1,17 +1,26 @@
 use std::path::Path;
+use std::sync::Mutex;
 
 use serde::Deserialize;
 use shared_errors::{AgentToolingRejection, Error, Result, TeamDocumentRejection};
 use shared_types::AgentRunId;
 use shared_types::repository_configuration::{ConfigurationRule, RepositoryConfiguration};
 use store::SqlStore;
-use team_docs::rejected;
+use team_docs::{MAX_AGENT_BYTES, rejected};
 
-use crate::code_notes::{AuthoredCodeNote, CodeNoteDraft, CodeNotes, KeyVault, line_range};
+use crate::code_notes::{
+    AuthoredCodeNote, CodeNoteDraft, CodeNotes, KeyVault, PERSON_EDIT, cut, line_range,
+};
 use crate::repository_scope::repository_identity_from_directory;
 
 const SWITCH_RULE_ID: &str = "gitvane-code-notes.agent-write";
 const SWITCH_RULE_VALUE: &str = "allowed";
+const RUN_LABEL: &str = ", run ";
+const UNNAMED_AGENT: &str = "unnamed agent";
+const RUN_ID_HEX_BYTES: usize = 32;
+const MAX_AGENT_NAME_BYTES: usize =
+    MAX_AGENT_BYTES - RUN_LABEL.len() - RUN_ID_HEX_BYTES - PERSON_EDIT.len();
+static ADDING: Mutex<()> = Mutex::new(());
 pub const MAX_AGENT_RUN_NOTES: usize = 16;
 pub const MAX_AGENT_RUN_NOTE_WRITES: usize = 48;
 pub const MAX_AGENT_NOTE_BYTES: usize = 2048;
@@ -65,10 +74,11 @@ pub fn set_agent_notes_allowed(store: &SqlStore, common: &Path, allowed: bool) -
 }
 
 pub fn agent_mark(provider: Option<&str>, run: AgentRunId) -> String {
-    match provider {
-        Some(provider) => format!("{provider}, run {}", run.to_hex()),
-        None => format!("unnamed agent, run {}", run.to_hex()),
-    }
+    let name = match provider {
+        Some(provider) => cut(provider, MAX_AGENT_NAME_BYTES),
+        None => UNNAMED_AGENT,
+    };
+    format!("{name}{RUN_LABEL}{}", run.to_hex())
 }
 
 pub struct AgentNoteWriter<'a> {
@@ -103,6 +113,9 @@ impl AgentNoteWriter<'_> {
                 require_text(&text)?;
                 let lines = line_range(line, end_line);
                 self.require_lines(&path, lines)?;
+                notes.require_person_key(vault)?;
+                let _adding =
+                    ADDING.lock().map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
                 if notes.count_of_agent(self.agent)? >= MAX_AGENT_RUN_NOTES {
                     return Err(rejected(TeamDocumentRejection::TooLarge));
                 }

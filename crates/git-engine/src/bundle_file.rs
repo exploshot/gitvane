@@ -8,7 +8,7 @@ use shared_errors::Error;
 use shared_types::BundleCreateRequest;
 
 use crate::purge_repack::{Walker, shallow_boundaries};
-use crate::ref_ledger::is_recovery_ref;
+use crate::ref_ledger::is_recovery_ref_bytes;
 use crate::repository::git_err;
 
 const OPERATION: &str = "bundle_create";
@@ -19,14 +19,34 @@ const PREREQUISITE_MARK: u8 = b'-';
 const LINE_FEED: u8 = b'\n';
 const FIELD_SPACE: u8 = b' ';
 const MAX_SUBJECT_BYTES: usize = 1024;
+const HEAD_REVISION: &str = "HEAD";
+const ALL_FLAG: &str = "--all";
+const BRANCHES_FLAG: &str = "--branches";
+const TAGS_FLAG: &str = "--tags";
+const REMOTES_FLAG: &str = "--remotes";
+const TRIPLE_DOT: &str = "...";
+const DOUBLE_DOT: &str = "..";
+const HEADS_NAMESPACE: &str = "refs/heads/";
+const TAGS_NAMESPACE: &str = "refs/tags/";
+const REMOTES_NAMESPACE: &str = "refs/remotes/";
 
 fn refused(file: &str, detail: impl Into<String>) -> Error {
     Error::BundleRefused { file: file.to_owned(), detail: detail.into() }
 }
 
+#[derive(Default)]
 struct Wanted {
     include: Vec<Oid>,
     exclude: Vec<Oid>,
+    named: Vec<(Vec<u8>, Oid)>,
+}
+
+impl Wanted {
+    fn merge(&mut self, other: Wanted) {
+        self.include.extend(other.include);
+        self.exclude.extend(other.exclude);
+        self.named.extend(other.named);
+    }
 }
 
 fn peel_to_commit(object: &Object<'_>, revision: &str, file: &str) -> Result<Oid, Error> {
@@ -36,46 +56,150 @@ fn peel_to_commit(object: &Object<'_>, revision: &str, file: &str) -> Result<Oid
         .map_err(|_| refused(file, format!("revision {revision} does not resolve to a commit")))
 }
 
-fn resolve_all(repo: &Repository, file: &str) -> Result<Wanted, Error> {
-    let mut include = Vec::new();
+fn resolve_all(repo: &Repository, _file: &str) -> Result<Wanted, Error> {
+    let mut wanted = Wanted::default();
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-        let name = reference.name().map_err(|error| {
-            refused(file, format!("reference name is not valid UTF-8: {error}"))
-        })?;
-        if is_recovery_ref(name) {
+        let name_bytes = reference.name_bytes();
+        if is_recovery_ref_bytes(name_bytes) {
             continue;
         }
         let Some(oid) = reference.target() else { continue };
-        include.push(oid);
+        wanted.include.push(oid);
+        wanted.named.push((name_bytes.to_vec(), oid));
     }
-    match repo.head() {
-        Ok(head) if !head.is_branch() => {
+    if let Ok(head) = repo.head() {
+        if !head.is_branch() {
             if let Some(oid) = head.target() {
-                include.push(oid);
+                wanted.include.push(oid);
+                wanted.named.push((HEAD_REVISION.as_bytes().to_vec(), oid));
             }
         }
-        Ok(_) | Err(_) => {}
     }
-    Ok(Wanted { include, exclude: Vec::new() })
+    Ok(wanted)
+}
+
+fn glob_refs(
+    repo: &Repository,
+    namespace: &str,
+    pattern: Option<&str>,
+    file: &str,
+) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
+    let glob = match pattern {
+        Some(pattern) => format!("{namespace}{pattern}"),
+        None => format!("{namespace}*"),
+    };
+    let mut refs = repo
+        .references_glob(&glob)
+        .map_err(|_| refused(file, format!("unreadable ref pattern {glob}")))?;
+    let mut found = Vec::new();
+    while let Some(reference) = refs.next() {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let Some(oid) = reference.target() else { continue };
+        found.push((reference.name_bytes().to_vec(), oid));
+    }
+    Ok(found)
+}
+
+fn split_flag_argument<'a>(argument: &'a str, flag: &str) -> Option<Option<&'a str>> {
+    if argument == flag {
+        return Some(None);
+    }
+    argument.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')).map(Some)
+}
+
+fn resolve_endpoint(
+    repo: &Repository,
+    text: &str,
+    file: &str,
+) -> Result<(Oid, Option<Vec<u8>>), Error> {
+    if text == HEAD_REVISION {
+        let head =
+            repo.head().map_err(|error| refused(file, format!("HEAD is unresolvable: {error}")))?;
+        let oid = head
+            .target()
+            .ok_or_else(|| refused(file, "HEAD does not resolve to a direct target"))?;
+        return Ok((oid, Some(HEAD_REVISION.as_bytes().to_vec())));
+    }
+    let (object, reference) = repo
+        .revparse_ext(text)
+        .map_err(|_| refused(file, format!("unreadable revision {text}")))?;
+    let oid = peel_to_commit(&object, text, file)?;
+    let name = reference.map(|reference| reference.name_bytes().to_vec());
+    Ok((oid, name))
+}
+
+fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wanted, Error> {
+    let mut wanted = Wanted::default();
+    if argument == ALL_FLAG {
+        return resolve_all(repo, file);
+    }
+    if let Some(pattern) = split_flag_argument(argument, BRANCHES_FLAG) {
+        for (name, oid) in glob_refs(repo, HEADS_NAMESPACE, pattern, file)? {
+            wanted.include.push(oid);
+            wanted.named.push((name, oid));
+        }
+        return Ok(wanted);
+    }
+    if let Some(pattern) = split_flag_argument(argument, TAGS_FLAG) {
+        for (name, oid) in glob_refs(repo, TAGS_NAMESPACE, pattern, file)? {
+            wanted.include.push(oid);
+            wanted.named.push((name, oid));
+        }
+        return Ok(wanted);
+    }
+    if let Some(pattern) = split_flag_argument(argument, REMOTES_FLAG) {
+        for (name, oid) in glob_refs(repo, REMOTES_NAMESPACE, pattern, file)? {
+            wanted.include.push(oid);
+            wanted.named.push((name, oid));
+        }
+        return Ok(wanted);
+    }
+    if argument.starts_with('-') {
+        return Err(refused(file, format!("unsupported bundle revision argument {argument}")));
+    }
+    if let Some((left, right)) = argument.split_once(TRIPLE_DOT) {
+        let (left_oid, left_name) = resolve_endpoint(repo, left, file)?;
+        let (right_oid, right_name) = resolve_endpoint(repo, right, file)?;
+        let bases =
+            repo.merge_bases(left_oid, right_oid).map_err(|error| git_err(OPERATION, error))?;
+        wanted.include.push(left_oid);
+        wanted.include.push(right_oid);
+        if let Some(name) = left_name {
+            wanted.named.push((name, left_oid));
+        }
+        if let Some(name) = right_name {
+            wanted.named.push((name, right_oid));
+        }
+        for base in bases.iter() {
+            wanted.exclude.push(*base);
+        }
+        return Ok(wanted);
+    }
+    if let Some((left, right)) = argument.split_once(DOUBLE_DOT) {
+        let (left_oid, _left_name) = resolve_endpoint(repo, left, file)?;
+        let (right_oid, right_name) = resolve_endpoint(repo, right, file)?;
+        wanted.include.push(right_oid);
+        wanted.exclude.push(left_oid);
+        if let Some(name) = right_name {
+            wanted.named.push((name, right_oid));
+        }
+        return Ok(wanted);
+    }
+    let (oid, name) = resolve_endpoint(repo, argument, file)?;
+    wanted.include.push(oid);
+    if let Some(name) = name {
+        wanted.named.push((name, oid));
+    }
+    Ok(wanted)
 }
 
 fn resolve_revisions(repo: &Repository, revisions: &[String], file: &str) -> Result<Wanted, Error> {
-    let mut include = Vec::new();
-    let mut exclude = Vec::new();
+    let mut wanted = Wanted::default();
     for revision in revisions {
-        let revspec = repo
-            .revparse(revision)
-            .map_err(|_| refused(file, format!("unreadable revision {revision}")))?;
-        if let Some(from) = revspec.from() {
-            exclude.push(peel_to_commit(from, revision, file)?);
-        }
-        let Some(to) = revspec.to() else {
-            return Err(refused(file, format!("revision {revision} resolves to nothing")));
-        };
-        include.push(peel_to_commit(to, revision, file)?);
+        wanted.merge(resolve_argument(repo, revision, file)?);
     }
-    Ok(Wanted { include, exclude })
+    Ok(wanted)
 }
 
 fn reachable_closure(
@@ -92,26 +216,14 @@ fn reachable_closure(
 }
 
 fn ref_lines(
-    repo: &Repository,
-    include: &HashSet<Oid>,
+    named: &[(Vec<u8>, Oid)],
+    pack_objects: &HashSet<Oid>,
     file: &str,
-) -> Result<Vec<(String, Oid)>, Error> {
-    let mut heads = Vec::new();
-    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
-        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-        let name = reference
-            .name()
-            .map_err(|error| refused(file, format!("reference name is not valid UTF-8: {error}")))?
-            .to_owned();
-        if is_recovery_ref(&name) {
-            continue;
-        }
-        let Some(oid) = reference.target() else { continue };
-        if include.contains(&oid) {
-            heads.push((name, oid));
-        }
-    }
-    heads.sort_by(|left, right| left.0.cmp(&right.0));
+) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
+    let mut heads: Vec<(Vec<u8>, Oid)> =
+        named.iter().filter(|(_, oid)| pack_objects.contains(oid)).cloned().collect();
+    heads.sort();
+    heads.dedup();
     if heads.is_empty() {
         return Err(refused(file, "no ref in the repository points at a requested revision"));
     }
@@ -157,7 +269,7 @@ fn write_header(
     destination: &mut File,
     repo: &Repository,
     prerequisites: &[Oid],
-    heads: &[(String, Oid)],
+    heads: &[(Vec<u8>, Oid)],
     file: &str,
 ) -> Result<(), Error> {
     let sha256 = repo.object_format() == ObjectFormat::Sha256;
@@ -177,7 +289,7 @@ fn write_header(
     for (name, oid) in heads {
         header.extend_from_slice(oid.to_string().as_bytes());
         header.push(FIELD_SPACE);
-        header.extend_from_slice(name.as_bytes());
+        header.extend_from_slice(name);
         header.push(LINE_FEED);
     }
     header.push(LINE_FEED);
@@ -220,7 +332,7 @@ pub(crate) fn create(
     if pack_commits.is_empty() {
         return Err(refused(file, "revision selection produced no commits to bundle"));
     }
-    let heads = ref_lines(repo, &pack_objects, file)?;
+    let heads = ref_lines(&wanted.named, &pack_objects, file)?;
     let prerequisites = prerequisite_lines(repo, &pack_commits, &excluded_objects)?;
     let mut destination_file =
         File::create(destination).map_err(|error| refused(file, error.to_string()))?;

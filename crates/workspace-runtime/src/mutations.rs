@@ -1723,10 +1723,10 @@ fn dispatch_mutation(
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
         }
         MutationOperation::BundleCreate { request } => {
-            git_engine::bundle_create(path, &request, environment).map(MutationResult::BundleCreate)
+            git_engine::bundle_create(path, &request).map(MutationResult::BundleCreate)
         }
         MutationOperation::BundleFetch { request } => {
-            git_engine::bundle_fetch(path, &request, environment).map(MutationResult::BundleFetch)
+            git_engine::bundle_fetch(path, &request).map(MutationResult::BundleFetch)
         }
         MutationOperation::SetRef { request } => {
             git_engine::set_ref(path, &request, environment).map(MutationResult::SetRef)

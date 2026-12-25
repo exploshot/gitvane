@@ -7,7 +7,6 @@ use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest, BundleHead, BundleReport};
 
 use crate::bundle_file;
-use crate::git_environment::GitEnvironmentPolicy;
 use crate::repository::open_repository;
 
 const FORCE_PREFIX: char = '+';
@@ -22,6 +21,8 @@ const PATH_TRAVERSAL: &str = "bundle path must not contain parent components";
 const PATH_INVALID: &str = "bundle path contains a NUL byte";
 const ARGUMENT_INVALID: &str =
     "revision or refspec must be non-empty, free of control characters and must not start with '-'";
+const REVISION_FLAG_INVALID: &str = "revision must be non-empty, free of control characters, and any '-' prefixed revision must be one of --all, --branches[=pattern], --tags[=pattern], --remotes[=pattern]";
+const REVISION_FLAGS: [&str; 4] = ["--all", "--branches", "--tags", "--remotes"];
 const FORCE_REFSPEC: &str = "refspecs must not force-update; drop the leading '+'";
 const EMPTY_SOURCE: &str = "refspec source must not be empty";
 const ARGUMENT_COUNT: &str = "too many revisions or refspecs";
@@ -34,35 +35,26 @@ const MALFORMED_HEAD: &str = "bundle lists a malformed head";
 pub fn bundle_create(
     repo_path: &str,
     request: &BundleCreateRequest,
-    _environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
         return Err(Error::Validation { reason: NO_REVISIONS.to_owned() });
     }
-    require_arguments(&request.revisions)?;
+    require_revision_arguments(&request.revisions)?;
     require_absent_file(&file, &request.file)?;
     let repository = open_repository(repo_path)?;
     bundle_file::create(&repository, request, &file)?;
     read_back(&repository, &file, &request.file)
 }
 
-pub fn bundle_verify(
-    repo_path: &str,
-    file: &str,
-    _environment: GitEnvironmentPolicy,
-) -> Result<BundleReport, Error> {
+pub fn bundle_verify(repo_path: &str, file: &str) -> Result<BundleReport, Error> {
     let path = absolute_path(file)?;
     require_regular_file(&path, file)?;
     let repository = open_repository(repo_path)?;
     read_back(&repository, &path, file)
 }
 
-pub fn bundle_fetch(
-    repo_path: &str,
-    request: &BundleFetchRequest,
-    _environment: GitEnvironmentPolicy,
-) -> Result<BundleReport, Error> {
+pub fn bundle_fetch(repo_path: &str, request: &BundleFetchRequest) -> Result<BundleReport, Error> {
     let path = absolute_path(&request.file)?;
     require_regular_file(&path, &request.file)?;
     require_arguments(&request.refspecs)?;
@@ -140,6 +132,25 @@ fn require_arguments(arguments: &[String]) -> Result<(), Error> {
             && !argument.chars().any(char::is_control)
     });
     if valid { Ok(()) } else { Err(Error::Validation { reason: ARGUMENT_INVALID.to_owned() }) }
+}
+
+fn is_allowed_revision_flag(argument: &str) -> bool {
+    REVISION_FLAGS.iter().any(|flag| {
+        argument == *flag || argument.strip_prefix(flag).is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
+fn require_revision_arguments(arguments: &[String]) -> Result<(), Error> {
+    if arguments.len() > MAX_ARGUMENTS {
+        return Err(Error::Validation { reason: ARGUMENT_COUNT.to_owned() });
+    }
+    let valid = arguments.iter().all(|argument| {
+        !argument.is_empty()
+            && argument.len() <= MAX_ARGUMENT_BYTES
+            && !argument.chars().any(char::is_control)
+            && (!argument.starts_with('-') || is_allowed_revision_flag(argument))
+    });
+    if valid { Ok(()) } else { Err(Error::Validation { reason: REVISION_FLAG_INVALID.to_owned() }) }
 }
 
 fn require_bundle_destination(refspec: &str) -> Result<(), Error> {

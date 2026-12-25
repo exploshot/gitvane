@@ -2,10 +2,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{ObjectType, Odb, Oid, Repository};
 use regex::bytes::Regex;
 use shared_errors::Error;
 
@@ -45,9 +46,37 @@ const MULTI_OID_STATE_FILES: [&str; 2] = [MERGE_HEAD_FILE, FETCH_HEAD_FILE];
 const STATE_DIRECTORIES: [&str; 3] = ["rebase-merge", "rebase-apply", "sequencer"];
 const MAX_STATE_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STATE_FILES_SCANNED: usize = 4_096;
-const ALLOWED_EXTENSIONS: [&str; 2] = ["extensions.worktreeconfig", "extensions.objectformat"];
+const KNOWN_SAFE_EXTENSIONS: [&str; 6] = [
+    "extensions.noop",
+    "extensions.partialclone",
+    "extensions.worktreeconfig",
+    "extensions.objectformat",
+    "extensions.relativeworktrees",
+    "extensions.refstorage",
+];
+const PRECIOUS_OBJECTS_EXTENSION: &str = "extensions.preciousobjects";
+const PARTIAL_CLONE_EXTENSION: &str = "extensions.partialclone";
 const EXTENSIONS_GLOB: &str = "extensions.*";
 const CHECKPOINT_STRIDE: usize = 512;
+const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
+const GRAFTS_LINE_SEPARATOR: char = ' ';
+const ALTERNATES_FILE: &str = "info/alternates";
+const SPLIT_INDEX_EXTENSION_SIGNATURE: &[u8; 4] = b"link";
+const SPARSE_INDEX_CONFIG: &str = "core.sparseindex";
+const REUC_SIGNATURE: &[u8; 4] = b"REUC";
+const INDEX_SIGNATURE: &[u8; 4] = b"DIRC";
+const INDEX_HEADER_BYTES: usize = 12;
+const INDEX_FIXED_STAT_BYTES: usize = 40;
+const INDEX_FLAGS_BYTES: usize = 2;
+const INDEX_EXTENDED_FLAG: u16 = 0x4000;
+const INDEX_EXTENDED_EXTRA_BYTES: usize = 2;
+const INDEX_PAD_ALIGN: usize = 8;
+const INDEX_CHECKSUM_BYTES_SHA1: usize = 20;
+const INDEX_CHECKSUM_BYTES_SHA256: usize = 32;
+const EXTENSION_HEADER_BYTES: usize = 8;
+const MAX_INDEX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const OID_BYTES_SHA1: usize = 20;
+const OID_BYTES_SHA256: usize = 32;
 
 pub(crate) struct RepackPlan {
     pub reachable: Vec<Oid>,
@@ -149,33 +178,56 @@ pub(crate) fn shallow_boundaries(repo: &Repository) -> Result<HashSet<Oid>, Erro
     Ok(boundaries)
 }
 
-fn refuse_unsupported_state(repo: &Repository) -> Result<(), Error> {
-    let commondir = repo.commondir();
-    let grafts = commondir.join(GRAFTS_FILE);
-    match fs::metadata(&grafts) {
-        Ok(metadata) if metadata.len() > 0 => {
-            return Err(refused("info/grafts is present; purge refuses to run with legacy grafts"));
-        }
-        Ok(_) | Err(_) => {}
-    }
-    let mut replace_refs =
-        repo.references_glob("refs/replace/*").map_err(|error| git_err(OPERATION, error))?;
-    if replace_refs.next().is_some() {
-        return Err(refused(
-            "refs/replace/* is present; purge refuses while replacement refs exist",
-        ));
-    }
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    let mut entries =
-        config.entries(Some(EXTENSIONS_GLOB)).map_err(|error| git_err(OPERATION, error))?;
-    while let Some(entry) = entries.next() {
-        let entry = entry.map_err(|error| git_err(OPERATION, error))?;
-        let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
-        if !ALLOWED_EXTENSIONS.iter().any(|allowed| allowed.eq_ignore_ascii_case(name)) {
-            return Err(refused(format!("unsupported repository extension {name}")));
+fn collect_graft_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
+    let path = repo.commondir().join(GRAFTS_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        for field in line.split(GRAFTS_LINE_SEPARATOR).filter(|field| !field.is_empty()) {
+            let oid = parse_repository_oid(repo, field)
+                .map_err(|_| refused(format!("unreadable grafts entry {field}")))?;
+            walker.enqueue(oid)?;
         }
     }
     Ok(())
+}
+
+struct RepositoryMode {
+    partial_clone: bool,
+}
+
+fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let mut entries =
+        config.entries(Some(EXTENSIONS_GLOB)).map_err(|error| git_err(OPERATION, error))?;
+    let mut partial_clone = false;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(OPERATION, error))?;
+        let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.eq_ignore_ascii_case(PRECIOUS_OBJECTS_EXTENSION) {
+            return Err(refused(
+                "extensions.preciousObjects is set; purge refuses destructive gc on preciousObjects repositories",
+            ));
+        }
+        if !KNOWN_SAFE_EXTENSIONS.iter().any(|allowed| allowed.eq_ignore_ascii_case(name)) {
+            return Err(refused(format!("unsupported repository extension {name}")));
+        }
+        if name.eq_ignore_ascii_case(PARTIAL_CLONE_EXTENSION) {
+            partial_clone = true;
+        }
+    }
+    let sparse_index = match config.get_bool(SPARSE_INDEX_CONFIG) {
+        Ok(value) => value,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    if sparse_index {
+        return Err(refused("core.sparseIndex is set; purge does not support sparse indexes yet"));
+    }
+    Ok(RepositoryMode { partial_clone })
 }
 
 fn pack_directory(repo: &Repository) -> PathBuf {
@@ -255,6 +307,7 @@ fn snapshot_loose(repo: &Repository) -> Result<Vec<(Oid, PathBuf, SystemTime, u6
 pub(crate) struct Walker<'repo> {
     repo: &'repo Repository,
     shallow: HashSet<Oid>,
+    partial_clone: bool,
     reachable: HashSet<Oid>,
     commits: HashSet<Oid>,
     commit_queue: VecDeque<Oid>,
@@ -264,9 +317,18 @@ pub(crate) struct Walker<'repo> {
 
 impl<'repo> Walker<'repo> {
     pub(crate) fn new(repo: &'repo Repository, shallow: HashSet<Oid>) -> Self {
+        Self::with_partial_clone(repo, shallow, false)
+    }
+
+    pub(crate) fn with_partial_clone(
+        repo: &'repo Repository,
+        shallow: HashSet<Oid>,
+        partial_clone: bool,
+    ) -> Self {
         Self {
             repo,
             shallow,
+            partial_clone,
             reachable: HashSet::new(),
             commits: HashSet::new(),
             commit_queue: VecDeque::new(),
@@ -287,11 +349,14 @@ impl<'repo> Walker<'repo> {
         if self.reachable.contains(&oid) {
             return Ok(());
         }
-        let (_, kind) = self
-            .repo
-            .odb()
-            .and_then(|odb| odb.read_header(oid))
-            .map_err(|error| missing_object(oid, error))?;
+        let header = self.repo.odb().and_then(|odb| odb.read_header(oid));
+        let (_, kind) = match header {
+            Ok(header) => header,
+            Err(error) if self.partial_clone && error.code() == git2::ErrorCode::NotFound => {
+                return Ok(());
+            }
+            Err(error) => return Err(missing_object(oid, error)),
+        };
         self.reachable.insert(oid);
         match kind {
             ObjectType::Blob => {}
@@ -500,6 +565,153 @@ fn each_worktree_gitdir(repo: &Repository) -> Result<Vec<(Repository, PathBuf)>,
     Ok(repositories)
 }
 
+fn oid_byte_len(repo: &Repository) -> usize {
+    match repo.object_format() {
+        git2::ObjectFormat::Sha256 => OID_BYTES_SHA256,
+        _ => OID_BYTES_SHA1,
+    }
+}
+
+fn index_checksum_len(oid_len: usize) -> usize {
+    if oid_len == OID_BYTES_SHA256 {
+        INDEX_CHECKSUM_BYTES_SHA256
+    } else {
+        INDEX_CHECKSUM_BYTES_SHA1
+    }
+}
+
+fn read_u16_be(bytes: &[u8], offset: usize) -> Result<u16, Error> {
+    let slice = bytes.get(offset..offset + 2).ok_or_else(|| refused("index file truncated"))?;
+    Ok(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_be(bytes: &[u8], offset: usize) -> Result<u32, Error> {
+    let slice = bytes.get(offset..offset + 4).ok_or_else(|| refused("index file truncated"))?;
+    Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn find_nul(bytes: &[u8], from: usize) -> Result<usize, Error> {
+    bytes
+        .get(from..)
+        .and_then(|slice| slice.iter().position(|&byte| byte == 0))
+        .map(|position| position + from)
+        .ok_or_else(|| refused("index entry name is not NUL-terminated"))
+}
+
+fn skip_index_entry(
+    bytes: &[u8],
+    cursor: usize,
+    version: u32,
+    oid_len: usize,
+) -> Result<usize, Error> {
+    let flags_offset = cursor + INDEX_FIXED_STAT_BYTES + oid_len;
+    let flags = read_u16_be(bytes, flags_offset)?;
+    let extended = version >= 3 && flags & INDEX_EXTENDED_FLAG != 0;
+    let name_start =
+        flags_offset + INDEX_FLAGS_BYTES + if extended { INDEX_EXTENDED_EXTRA_BYTES } else { 0 };
+    if version >= 4 {
+        let mut offset = name_start;
+        loop {
+            let byte = *bytes.get(offset).ok_or_else(|| refused("index file truncated"))?;
+            offset += 1;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        let nul = find_nul(bytes, offset)?;
+        Ok(nul + 1)
+    } else {
+        let nul = find_nul(bytes, name_start)?;
+        let name_len = nul - name_start;
+        let base = name_start - cursor;
+        let entry_len = (base + name_len + INDEX_PAD_ALIGN) & !(INDEX_PAD_ALIGN - 1);
+        cursor.checked_add(entry_len).ok_or_else(|| refused("index entry size overflow"))
+    }
+}
+
+fn parse_octal_mode(text: &str) -> Result<u32, Error> {
+    u32::from_str_radix(text, 8).map_err(|_| refused(format!("REUC entry has invalid mode {text}")))
+}
+
+fn skip_nul_terminated(bytes: &[u8], cursor: usize) -> Result<usize, Error> {
+    find_nul(bytes, cursor).map(|nul| nul + 1)
+}
+
+fn read_nul_terminated(bytes: &[u8], cursor: usize) -> Result<(&str, usize), Error> {
+    let nul = find_nul(bytes, cursor)?;
+    let text = std::str::from_utf8(&bytes[cursor..nul])
+        .map_err(|_| refused("REUC entry field is not valid UTF-8"))?;
+    Ok((text, nul + 1))
+}
+
+fn collect_reuc_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> Result<(), Error> {
+    let mut cursor = 0usize;
+    while cursor < body.len() {
+        cursor = skip_nul_terminated(body, cursor)?;
+        let mut stage_modes = [0u32; 3];
+        for mode in &mut stage_modes {
+            let (text, next) = read_nul_terminated(body, cursor)?;
+            *mode = parse_octal_mode(text)?;
+            cursor = next;
+        }
+        for mode in stage_modes {
+            if mode == 0 {
+                continue;
+            }
+            let end = cursor
+                .checked_add(oid_len)
+                .ok_or_else(|| refused("REUC extension size overflow"))?;
+            let raw = body.get(cursor..end).ok_or_else(|| refused("REUC extension truncated"))?;
+            oids.push(Oid::from_bytes(raw).map_err(|error| git_err(OPERATION, error))?);
+            cursor = end;
+        }
+    }
+    Ok(())
+}
+
+fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<Vec<Oid>, Error> {
+    let metadata = match fs::metadata(index_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    if metadata.len() > MAX_INDEX_FILE_BYTES {
+        return Err(refused("index file exceeds the scan size bound"));
+    }
+    let bytes = fs::read(index_path).map_err(|error| refused(error.to_string()))?;
+    if bytes.len() < INDEX_HEADER_BYTES || &bytes[0..4] != INDEX_SIGNATURE {
+        return Err(refused("index file has no DIRC signature"));
+    }
+    let version = read_u32_be(&bytes, 4)?;
+    let entry_count = read_u32_be(&bytes, 8)?;
+    let oid_len = oid_byte_len(repo);
+    let mut cursor = INDEX_HEADER_BYTES;
+    for _ in 0..entry_count {
+        cursor = skip_index_entry(&bytes, cursor, version, oid_len)?;
+    }
+    let checksum_len = index_checksum_len(oid_len);
+    let mut oids = Vec::new();
+    while cursor + EXTENSION_HEADER_BYTES + checksum_len <= bytes.len() {
+        let signature =
+            bytes.get(cursor..cursor + 4).ok_or_else(|| refused("index file truncated"))?;
+        let size = read_u32_be(&bytes, cursor + 4)? as usize;
+        let body_start = cursor + EXTENSION_HEADER_BYTES;
+        let body_end =
+            body_start.checked_add(size).ok_or_else(|| refused("index extension size overflow"))?;
+        if body_end > bytes.len() {
+            return Err(refused("index extension runs past end of file"));
+        }
+        if signature == SPLIT_INDEX_EXTENSION_SIGNATURE {
+            return Err(refused("split index is not supported"));
+        }
+        if signature == REUC_SIGNATURE {
+            collect_reuc_oids(&bytes[body_start..body_end], oid_len, &mut oids)?;
+        }
+        cursor = body_end;
+    }
+    Ok(oids)
+}
+
 fn collect_worktree_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
     for (worktree_repo, gitdir) in each_worktree_gitdir(repo)? {
         if !worktree_repo.is_bare() {
@@ -538,33 +750,88 @@ fn collect_worktree_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<
             }
             walker.enqueue(entry.id)?;
         }
+        if let Some(index_path) = index.path().map(Path::to_path_buf) {
+            for oid in index_extension_roots(&worktree_repo, &index_path)? {
+                walker.enqueue(oid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn enqueue_replace_target(
+    walker: &mut Walker<'_>,
+    repo: &Repository,
+    name_bytes: &[u8],
+) -> Result<(), Error> {
+    let Some(suffix) = name_bytes.strip_prefix(REPLACE_REF_PREFIX) else { return Ok(()) };
+    let hex = std::str::from_utf8(suffix)
+        .map_err(|_| refused("refs/replace/* entry name is not valid hex"))?;
+    let oid = parse_repository_oid(repo, hex)
+        .map_err(|_| refused(format!("unreadable replaced object oid {hex}")))?;
+    walker.enqueue(oid)
+}
+
+fn reflog_file_path(gitdir: &Path, name_bytes: &[u8]) -> PathBuf {
+    gitdir.join("logs").join(OsStr::from_bytes(name_bytes))
+}
+
+fn walk_reflog_bytes(
+    walker: &mut Walker<'_>,
+    repo: &Repository,
+    gitdir: &Path,
+    name_bytes: &[u8],
+) -> Result<(), Error> {
+    let path = reflog_file_path(gitdir, name_bytes);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    for line in bytes.split(|&byte| byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = line.splitn(3, |&byte| byte == b' ');
+        let (Some(old_hex), Some(new_hex)) = (fields.next(), fields.next()) else { continue };
+        for hex in [old_hex, new_hex] {
+            let Ok(text) = std::str::from_utf8(hex) else { continue };
+            let Ok(oid) = parse_repository_oid(repo, text) else { continue };
+            if !oid.is_zero() {
+                walker.enqueue(oid)?;
+            }
+        }
     }
     Ok(())
 }
 
 fn collect_ref_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
+    let gitdir = repo.path().to_path_buf();
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         if let Some(oid) = reference.target() {
             walker.enqueue(oid)?;
         }
-        let name = reference
-            .name()
-            .map_err(|error| refused(format!("reference name is not valid UTF-8: {error}")))?
-            .to_owned();
-        let reflog = match repo.reflog(&name) {
-            Ok(reflog) => Some(reflog),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        if let Some(reflog) = reflog {
-            for entry in reflog.iter() {
-                for oid in [entry.id_old(), entry.id_new()] {
-                    if !oid.is_zero() {
-                        walker.enqueue(oid)?;
+        let name_bytes = reference.name_bytes().to_vec();
+        enqueue_replace_target(walker, repo, &name_bytes)?;
+        match std::str::from_utf8(&name_bytes) {
+            Ok(name) => {
+                let reflog = match repo.reflog(name) {
+                    Ok(reflog) => Some(reflog),
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                    Err(error) => return Err(git_err(OPERATION, error)),
+                };
+                if let Some(reflog) = reflog {
+                    for entry in reflog.iter() {
+                        for oid in [entry.id_old(), entry.id_new()] {
+                            if !oid.is_zero() {
+                                walker.enqueue(oid)?;
+                            }
+                        }
                     }
                 }
             }
+            Err(_) => walk_reflog_bytes(walker, repo, &gitdir, &name_bytes)?,
         }
     }
     Ok(())
@@ -575,13 +842,14 @@ pub(crate) fn plan(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepackPlan, Error> {
     let lock = GcLock::acquire(repo.commondir())?;
-    refuse_unsupported_state(repo)?;
+    let mode = detect_repository_mode(repo)?;
     let (pack_candidates, pack_snapshots) = snapshot_packs(repo)?;
     let loose_candidates = snapshot_loose(repo)?;
     let shallow = shallow_boundaries(repo)?;
-    let mut walker = Walker::new(repo, shallow);
+    let mut walker = Walker::with_partial_clone(repo, shallow, mode.partial_clone);
     collect_ref_roots(&mut walker, repo)?;
     collect_worktree_roots(&mut walker, repo)?;
+    collect_graft_roots(&mut walker, repo)?;
     walker.drain(checkpoint)?;
     let mut loose = Vec::new();
     let mut loose_snapshots = HashMap::new();
@@ -609,21 +877,70 @@ fn unchanged(path: &Path, expected_modified: SystemTime, expected_len: u64) -> b
     modified == expected_modified && metadata.len() == expected_len
 }
 
+fn alternate_object_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+    let objects_dir = repo.commondir().join(OBJECTS_DIR);
+    let path = objects_dir.join(ALTERNATES_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    let mut directories = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let candidate = Path::new(line);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            objects_dir.join(candidate)
+        };
+        directories.push(resolved);
+    }
+    Ok(directories)
+}
+
+fn open_alternate_odbs(repo: &Repository) -> Result<Vec<Odb<'static>>, Error> {
+    let format = repo.object_format();
+    alternate_object_directories(repo)?
+        .into_iter()
+        .map(|directory| {
+            Odb::open_ext(&directory, format).map_err(|error| git_err(OPERATION, error))
+        })
+        .collect()
+}
+
+fn is_local_object(repo: &Repository, alternates: &[Odb<'static>], oid: Oid) -> bool {
+    if fs::symlink_metadata(loose_object_path(repo, oid)).is_ok() {
+        return true;
+    }
+    !alternates.iter().any(|odb| odb.exists(oid))
+}
+
 fn write_pack(repo: &Repository, reachable: &[Oid]) -> Result<(), Error> {
-    let mut builder = repo.packbuilder().map_err(|error| git_err(OPERATION, error))?;
-    for oid in reachable {
-        builder.insert_object(*oid, None).map_err(|error| missing_object(*oid, error))?;
+    let alternates = open_alternate_odbs(repo)?;
+    let local: Vec<Oid> =
+        reachable.iter().copied().filter(|oid| is_local_object(repo, &alternates, *oid)).collect();
+    if !local.is_empty() {
+        let mut builder = repo.packbuilder().map_err(|error| git_err(OPERATION, error))?;
+        for oid in &local {
+            builder.insert_object(*oid, None).map_err(|error| missing_object(*oid, error))?;
+        }
+        if builder.object_count() != local.len() {
+            return Err(refused(
+                "packbuilder object count does not match the computed local reachable set",
+            ));
+        }
+        let directory = pack_directory(repo);
+        fs::create_dir_all(&directory).map_err(|error| refused(error.to_string()))?;
+        builder.write(&directory, 0).map_err(|error| git_err(OPERATION, error))?;
+        if builder.written() != builder.object_count() {
+            return Err(refused("packbuilder wrote fewer objects than it staged"));
+        }
+        sync_new_pack(&directory, builder.name_bytes())?;
     }
-    if builder.object_count() != reachable.len() {
-        return Err(refused("packbuilder object count does not match the computed reachable set"));
-    }
-    let directory = pack_directory(repo);
-    fs::create_dir_all(&directory).map_err(|error| refused(error.to_string()))?;
-    builder.write(&directory, 0).map_err(|error| git_err(OPERATION, error))?;
-    if builder.written() != builder.object_count() {
-        return Err(refused("packbuilder wrote fewer objects than it staged"));
-    }
-    sync_new_pack(&directory, builder.name_bytes())?;
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     odb.refresh().map_err(|error| git_err(OPERATION, error))?;
     for oid in reachable {

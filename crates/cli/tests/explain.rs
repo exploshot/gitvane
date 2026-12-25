@@ -68,7 +68,7 @@ fn explain_command(
 }
 
 #[test]
-fn a_cached_answer_is_served_again_without_any_network_request() {
+fn an_answer_is_served_with_a_written_by_note() {
     let fixture = common::repository();
     let sha = fixture.head.to_string();
     let (address, server) = stand_in_service("this change adds a tracked file for the user");
@@ -80,11 +80,32 @@ fn a_cached_answer_is_served_again_without_any_network_request() {
     let stdout = String::from_utf8(first.stdout).expect("utf8");
     assert!(stdout.contains("adds a tracked file"), "{stdout}");
     assert!(stdout.contains("written by"), "{stdout}");
+}
 
+#[test]
+fn gv_never_creates_the_app_cache_file_and_asks_again_next_process() {
+    let fixture = common::repository();
+    let sha = fixture.head.to_string();
+    let data_dir = isolated_data_dir(&fixture.path);
+
+    let (address, server) = stand_in_service("first process explanation");
+    configure_local_service(&fixture.path, &address);
+    let first = explain_command(&fixture.path, &sha, &[]);
+    server.join().expect("server");
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+
+    let (address, server) = stand_in_service("second process explanation");
+    configure_local_service(&fixture.path, &address);
     let second = explain_command(&fixture.path, &sha, &[]);
+    server.join().expect("server");
     assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
     let stdout = String::from_utf8(second.stdout).expect("utf8");
-    assert!(stdout.contains("adds a tracked file"), "{stdout}");
+    assert!(stdout.contains("second process explanation"), "{stdout}");
+
+    assert!(
+        !data_dir.join(store::CACHE_ENGINE_FILE_NAME).is_file(),
+        "gv explain must never create the app's cache file"
+    );
 }
 
 #[test]

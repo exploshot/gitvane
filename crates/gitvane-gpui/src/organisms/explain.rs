@@ -70,13 +70,10 @@ fn answer_text(
 }
 
 fn answer_body(
-    model: &ExplainModel,
+    target: &ExplainTarget,
     answer: &StoredExplainAnswer,
     on_navigate: &ExplainNavigate,
 ) -> AnyElement {
-    let Some(target) = model.target() else {
-        return div().into_any_element();
-    };
     scroll_column(EXPLAIN_ANSWER_ID)
         .p_3()
         .gap_3()
@@ -113,11 +110,8 @@ pub fn explain_answer_modal(
     let body = match model.phase() {
         ExplainPhase::Preparing => preparing_body(),
         ExplainPhase::Running => waiting_body(),
-        ExplainPhase::Answered => match model.answer() {
-            Some(answer) => answer_body(model, answer, on_navigate),
-            None => return None,
-        },
-        ExplainPhase::Failed => failed_body(model.error().unwrap_or(copy::EXPLAIN_FAILED)),
+        ExplainPhase::Answered => answer_body(model.target()?, model.answer()?, on_navigate),
+        ExplainPhase::Failed => failed_body(model.error()?),
         ExplainPhase::Idle | ExplainPhase::Confirming => return None,
     };
     let answered = matches!(model.phase(), ExplainPhase::Answered);

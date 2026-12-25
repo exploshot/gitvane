@@ -50,7 +50,7 @@ pub async fn run(
 
     let data_dir = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&data_dir)?);
-    let cache = Arc::new(store::open_cache_engine(&data_dir)?);
+    let cache = Arc::new(store::open_in_memory_cache_engine()?);
     let prepared = prepare_explain(Arc::clone(&store), material).await?;
     let details = prepared.details();
     let model = details.model.clone();

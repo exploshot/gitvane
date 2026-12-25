@@ -145,6 +145,49 @@ fn a_selection_or_repository_change_refuses_the_stale_basis() {
 }
 
 #[test]
+fn switching_the_inspected_worktree_does_not_invalidate_a_matching_basis() {
+    let mut model = ExplainModel::default();
+    let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    model.decide(run, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
+    let other_worktree = ExplainBasis { repository: PathBuf::from("/other-worktree"), ..basis() };
+    let completed = model.complete(run, Ok(other_worktree), answer("model-a"));
+    assert_eq!(completed.expect("completed"), ExplainOutcome::Answered);
+}
+
+#[test]
+fn busy_is_true_only_while_a_run_is_in_flight() {
+    let mut model = ExplainModel::default();
+    assert!(!model.busy());
+    let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    assert!(model.busy());
+    model.decide(run, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
+    assert!(model.busy());
+    model.complete(run, Ok(basis()), answer("model-a")).expect("completed");
+    assert!(!model.busy());
+    assert_eq!(model.phase(), ExplainPhase::Answered);
+
+    let again = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    assert_ne!(run, again);
+    assert!(model.busy());
+    assert_eq!(model.phase(), ExplainPhase::Preparing);
+}
+
+#[test]
+fn a_late_failure_for_a_stale_run_leaves_the_current_run_untouched() {
+    let mut model = ExplainModel::default();
+    let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    model.cancel();
+    let next = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    assert_ne!(run, next);
+
+    assert!(!model.fail(run, "stale failure".to_owned()));
+    assert_eq!(model.phase(), ExplainPhase::Preparing);
+
+    assert!(model.fail(next, "current failure".to_owned()));
+    assert_eq!(model.phase(), ExplainPhase::Failed);
+}
+
+#[test]
 fn a_link_opens_the_commit_it_names() {
     let target = ExplainTarget::Commit(COMMIT_SHA.to_owned());
     let span = ExplainSpan::Commit(COMMIT_SHA.to_owned());

@@ -5,6 +5,7 @@ use crate::engine::{EXPLAIN_ANSWER_USES, EXPLAIN_ANSWERS, Engine, RecordKey, Sna
 
 pub const EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET: usize = 200;
 pub const EXPLAIN_ANSWER_REPOSITORIES_BUDGET: usize = 64;
+const USE_RESOLUTION_MS: i64 = 60 * 60 * 1000;
 
 fn repository_prefix(repository_id: &str) -> RecordKey {
     RecordKey::new().text(repository_id)
@@ -45,8 +46,21 @@ pub fn put_explain_answer(
         let key = answer_key(repository_id, service, scope_key, &answer.model, &answer.language);
         writes.put(&EXPLAIN_ANSWERS, &key, answer)?;
         writes.put(&EXPLAIN_ANSWER_USES, &repository_prefix(repository_id), &now_ms)?;
-        evict_repository_overflow(snapshot, writes, repository_id)?;
+        evict_repository_overflow(snapshot, writes, repository_id, &key)?;
         evict_stale_repositories(snapshot, writes, repository_id)?;
+        Ok(())
+    })
+}
+
+pub fn record_explain_answer_use(engine: &Engine, repository_id: &str, now_ms: i64) -> Result<()> {
+    let key = repository_prefix(repository_id);
+    engine.update(|snapshot, writes| {
+        let recent = snapshot
+            .get(&EXPLAIN_ANSWER_USES, &key)?
+            .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
+        if !recent {
+            writes.put(&EXPLAIN_ANSWER_USES, &key, &now_ms)?;
+        }
         Ok(())
     })
 }
@@ -61,14 +75,17 @@ fn evict_repository_overflow(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     repository_id: &str,
+    written_key: &RecordKey,
 ) -> Result<()> {
     let prefix = repository_prefix(repository_id);
     let mut entries = snapshot.scan_prefix(&EXPLAIN_ANSWERS, &prefix)?;
-    if entries.len() <= EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET {
+    entries.retain(|(key, _)| key != written_key);
+    let settled_count = entries.len() + 1;
+    if settled_count <= EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET {
         return Ok(());
     }
     entries.sort_by_key(|(_, record)| record.value.set_at_ms);
-    let overflow = entries.len() - EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET;
+    let overflow = settled_count - EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET;
     for (key, _) in entries.into_iter().take(overflow) {
         writes.delete(&EXPLAIN_ANSWERS, &key)?;
     }

@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::iter::once;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::{CodeIndexReader, is_raw_path_identity};
 use shared_errors::{CommitSuggestionRefusal, Error, Result};
 use shared_types::ai_help::{AiHelpFunction, MaterialOmission};
 use shared_types::commit_suggestion::{
@@ -14,24 +12,21 @@ use shared_types::commit_suggestion::{
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
-    CommitMessageRule, CommitNode, DiffFile, DiffTarget, EMPTY_TREE_SHA, GraphPageRequest,
-    GraphSeedFilter, MessageInsights, RepositoryTrackerBinding,
+    CommitMessageRule, CommitNode, DiffTarget, EMPTY_TREE_SHA, GraphPageRequest, GraphSeedFilter,
+    MessageInsights, RepositoryTrackerBinding,
 };
 use store::SqlStore;
 use tokio::sync::watch;
-use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::code_index::is_secret_path;
 use workspace_runtime::message_insights;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, RepositoryClone,
+    everything_left_out, former_paths, leave_out_ignored_or_unreadable_blocking,
     material_from_diff, prepare_collected, send, text_candidate,
 };
 
-const LEAVE_OUT_IGNORED: &str = "leave_out_ignored_material";
-const RAW_PATH: &str = "its name is not UTF-8";
-const NOTE_MARK: char = '/';
 const EMPTY_AMEND: &str = "the amended commit would have no changes";
 const RARE_BODY_PERCENT: usize = 25;
 const PERCENT: usize = 100;
@@ -71,11 +66,6 @@ fn joined_message(title: &str, body: Option<&str>) -> String {
         Some(body) if !body.is_empty() => format!("{title}{PARAGRAPH_BREAK}{body}"),
         _ => title.to_owned(),
     }
-}
-
-fn former_path(file: &DiffFile) -> Option<(String, String)> {
-    let (old, new) = (file.old_path.clone()?, file.new_path.clone()?);
-    (old != new).then_some((new, old))
 }
 
 fn rule_candidate(rule: CommitMessageRule) -> MaterialCandidate {
@@ -286,52 +276,20 @@ pub fn parse_previous_suggestion(text: &str) -> Result<SuggestedCommitMessage> {
     clean_message(title, body, CommitSuggestionRefusal::PreviousSuggestionMalformed)
 }
 
-fn path_omission(reader: &CodeIndexReader, path: &str) -> Result<Option<MaterialOmission>> {
-    if is_raw_path_identity(path)? {
-        return Ok(Some(MaterialOmission::Unreadable { detail: RAW_PATH.to_owned() }));
-    }
-    Ok(reader.is_ignored(path)?.then_some(MaterialOmission::Ignored))
-}
-
-fn leave_out_ignored(
-    repository: &Path,
-    material: &mut [MaterialCandidate],
-    former_paths: &HashMap<String, String>,
-) -> Result<()> {
-    let repository =
-        repository.to_str().ok_or_else(|| Error::Validation { reason: RAW_PATH.to_owned() })?;
-    let reader = CodeIndexReader::open(repository)?;
-    for candidate in material {
-        if candidate.omission.is_some() || candidate.path.starts_with(NOTE_MARK) {
-            continue;
-        }
-        for path in once(&candidate.path).chain(former_paths.get(&candidate.path)) {
-            if let Some(omission) = path_omission(&reader, path)? {
-                candidate.omission = Some(omission);
-                break;
-            }
-        }
-    }
-    Ok(())
-}
-
 pub async fn prepare_commit_suggestion(
     store: Arc<SqlStore>,
     collected_from: RepositoryClone,
     suggestion: CommitSuggestionMaterial,
 ) -> Result<AiHelpPreparedRequest> {
-    let CommitSuggestionMaterial { basis, instruction, mut material, former_paths } = suggestion;
-    let path = basis.repository.clone();
-    let material = run_blocking(LEAVE_OUT_IGNORED, move || {
-        leave_out_ignored(&path, &mut material, &former_paths)?;
-        Ok(material)
-    })
-    .await?;
+    let CommitSuggestionMaterial { basis, instruction, material, former_paths } = suggestion;
+    let material =
+        leave_out_ignored_or_unreadable_blocking(basis.repository.clone(), material, former_paths)
+            .await?;
     let repository = RepositoryEndpoint::Local { path: basis.repository };
     let function = AiHelpFunction::Message;
     let request = AiHelpAskRequest { repository, function, instruction, material };
     let prepared = prepare_collected(store, request, collected_from).await?;
-    if prepared.details().included.iter().all(|path| path.starts_with(NOTE_MARK)) {
+    if everything_left_out(&prepared.details().included) {
         return Err(refused(CommitSuggestionRefusal::EverythingLeftOut));
     }
     Ok(prepared)
@@ -501,7 +459,7 @@ where
         .as_deref()
         .and_then(|branch| linked_issue(branch, &bindings, &insights.ticket_keys));
 
-    let former_paths = files.iter().filter_map(former_path).collect();
+    let former_paths = former_paths(&files);
     let mut material = material_from_diff(&files);
     material.extend(rules.into_iter().map(rule_candidate));
     material.extend(

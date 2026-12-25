@@ -1,7 +1,12 @@
 use gitvane_core::explain::ExplainBasis;
-use shared_errors::{AiHelpRefusal, Error, ExplainRefusal, Result};
+use shared_errors::{Error, ExplainRefusal, Result};
 use shared_types::ai_help::AiHelpConsentState;
 use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
+
+use super::ai_help_flow::{AskFlow, AskPhase, decide_step};
+
+pub type ExplainRun = super::ai_help_flow::AskRun;
+pub type ExplainStep = super::ai_help_flow::AskStep;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExplainTarget {
@@ -37,9 +42,8 @@ impl ExplainTarget {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplainPhase {
-    #[default]
     Idle,
     Preparing,
     Confirming,
@@ -48,14 +52,10 @@ pub enum ExplainPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ExplainRun(u64);
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ExplainStep {
-    Stale,
-    Confirm,
-    Send,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExplainTerminal {
+    Answered,
+    Failed,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,8 +66,8 @@ pub enum ExplainOutcome {
 
 #[derive(Debug, Default)]
 pub struct ExplainModel {
-    run: ExplainRun,
-    phase: ExplainPhase,
+    flow: AskFlow,
+    terminal: Option<ExplainTerminal>,
     target: Option<ExplainTarget>,
     basis: Option<ExplainBasis>,
     answer: Option<StoredExplainAnswer>,
@@ -76,11 +76,20 @@ pub struct ExplainModel {
 
 impl ExplainModel {
     pub fn phase(&self) -> ExplainPhase {
-        self.phase
+        match self.terminal {
+            Some(ExplainTerminal::Answered) => ExplainPhase::Answered,
+            Some(ExplainTerminal::Failed) => ExplainPhase::Failed,
+            None => match self.flow.phase() {
+                AskPhase::Idle => ExplainPhase::Idle,
+                AskPhase::Preparing => ExplainPhase::Preparing,
+                AskPhase::Confirming => ExplainPhase::Confirming,
+                AskPhase::Running => ExplainPhase::Running,
+            },
+        }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.phase != ExplainPhase::Idle
+    pub fn busy(&self) -> bool {
+        self.terminal.is_none() && self.flow.phase() != AskPhase::Idle
     }
 
     pub fn target(&self) -> Option<&ExplainTarget> {
@@ -95,25 +104,21 @@ impl ExplainModel {
         self.error.as_deref()
     }
 
-    fn at(&self, run: ExplainRun, phase: ExplainPhase) -> bool {
-        self.run == run && self.phase == phase
-    }
-
     pub fn start(&mut self, target: ExplainTarget) -> ExplainRun {
-        self.run.0 += 1;
-        self.phase = ExplainPhase::Preparing;
+        let run = self.flow.start();
+        self.terminal = None;
         self.target = Some(target);
         self.basis = None;
         self.answer = None;
         self.error = None;
-        self.run
+        run
     }
 
     pub fn show_cached(&mut self, run: ExplainRun, answer: StoredExplainAnswer) -> ExplainOutcome {
-        if !self.at(run, ExplainPhase::Preparing) {
+        if !self.flow.at(run, AskPhase::Preparing) {
             return ExplainOutcome::Stale;
         }
-        self.phase = ExplainPhase::Answered;
+        self.terminal = Some(ExplainTerminal::Answered);
         self.answer = Some(answer);
         ExplainOutcome::Answered
     }
@@ -125,34 +130,31 @@ impl ExplainModel {
         consent: AiHelpConsentState,
         size_must_be_shown: bool,
     ) -> Result<ExplainStep> {
-        if !self.at(run, ExplainPhase::Preparing) {
-            return Ok(ExplainStep::Stale);
-        }
-        if matches!(consent, AiHelpConsentState::Declined) {
-            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined });
+        if let Some(stale) = self.flow.stale_or_declined(run, consent)? {
+            return Ok(stale);
         }
         self.basis = Some(basis);
-        if size_must_be_shown || matches!(consent, AiHelpConsentState::NeedsConsent) {
-            self.phase = ExplainPhase::Confirming;
-            return Ok(ExplainStep::Confirm);
-        }
-        self.phase = ExplainPhase::Running;
-        Ok(ExplainStep::Send)
+        Ok(self.flow.apply_decision(decide_step(consent, size_must_be_shown)))
     }
 
     fn require_unmoved(&self, now: Result<ExplainBasis>) -> Result<()> {
-        if self.basis != Some(now?) {
+        let now = now?;
+        let unmoved = self.basis.as_ref().is_some_and(|basis| {
+            basis.repository_identity == now.repository_identity
+                && basis.scope == now.scope
+                && basis.path == now.path
+                && basis.merge == now.merge
+                && basis.commit_count == now.commit_count
+                && basis.truncated == now.truncated
+        });
+        if !unmoved {
             return Err(Error::Explain { reason: ExplainRefusal::SelectionChanged });
         }
         Ok(())
     }
 
     pub fn begin_send(&mut self, run: ExplainRun) -> bool {
-        if !self.at(run, ExplainPhase::Confirming) {
-            return false;
-        }
-        self.phase = ExplainPhase::Running;
-        true
+        self.flow.begin_send(run)
     }
 
     pub fn confirm_unmoved(
@@ -160,7 +162,7 @@ impl ExplainModel {
         run: ExplainRun,
         now: Result<ExplainBasis>,
     ) -> Result<ExplainStep> {
-        if !self.at(run, ExplainPhase::Running) {
+        if !self.flow.at(run, AskPhase::Running) {
             return Ok(ExplainStep::Stale);
         }
         self.require_unmoved(now)?;
@@ -168,7 +170,8 @@ impl ExplainModel {
     }
 
     pub fn cancel(&mut self) {
-        self.phase = ExplainPhase::Idle;
+        self.flow.cancel();
+        self.terminal = None;
         self.target = None;
         self.basis = None;
         self.answer = None;
@@ -176,9 +179,9 @@ impl ExplainModel {
     }
 
     pub fn fail(&mut self, run: ExplainRun, message: String) -> bool {
-        let current = self.run == run && self.is_open();
+        let current = self.flow.current_run() == run && !matches!(self.phase(), ExplainPhase::Idle);
         if current {
-            self.phase = ExplainPhase::Failed;
+            self.terminal = Some(ExplainTerminal::Failed);
             self.error = Some(message);
         }
         current
@@ -190,17 +193,17 @@ impl ExplainModel {
         now: Result<ExplainBasis>,
         answer: StoredExplainAnswer,
     ) -> Result<ExplainOutcome> {
-        if !self.at(run, ExplainPhase::Running) {
+        if !self.flow.at(run, AskPhase::Running) {
             return Ok(ExplainOutcome::Stale);
         }
         self.require_unmoved(now)?;
-        self.phase = ExplainPhase::Answered;
+        self.terminal = Some(ExplainTerminal::Answered);
         self.answer = Some(answer);
         Ok(ExplainOutcome::Answered)
     }
 
     pub fn current_run(&self) -> ExplainRun {
-        self.run
+        self.flow.current_run()
     }
 }
 

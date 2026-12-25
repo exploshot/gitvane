@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use git_engine::{CodeIndexReader, is_raw_path_identity};
 use providers::ai_help_client::{
     AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
 };
@@ -43,6 +45,9 @@ const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
 const GENERATED_MARKER_SCAN_LINES: usize = 5;
 const BINARY_MARKER: [u8; 1] = [0];
 const RENAME_ARROW: &str = " -> ";
+const UNREADABLE_PATH: &str = "its name is not UTF-8";
+const NOTE_MARK: char = '/';
+const LEAVE_OUT_IGNORED: &str = "leave_out_ignored_material";
 const LOCK_FILE_NAMES: [&str; 8] = [
     "Cargo.lock",
     "package-lock.json",
@@ -88,6 +93,65 @@ pub(crate) fn diff_candidate_path(file: &DiffFile) -> Option<String> {
 
 pub(crate) fn file_has_secret_path(file: &DiffFile) -> bool {
     [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_secret_path(path))
+}
+
+fn former_path(file: &DiffFile) -> Option<(String, String)> {
+    let (old, new) = (file.old_path.clone()?, file.new_path.clone()?);
+    (old != new).then_some((new, old))
+}
+
+pub fn former_paths(files: &[DiffFile]) -> HashMap<String, String> {
+    files.iter().filter_map(former_path).collect()
+}
+
+pub fn is_note_path(path: &str) -> bool {
+    path.starts_with(NOTE_MARK)
+}
+
+pub fn everything_left_out(included: &[String]) -> bool {
+    included.iter().all(|path| is_note_path(path))
+}
+
+fn path_omission(reader: &CodeIndexReader, path: &str) -> Result<Option<MaterialOmission>> {
+    if is_raw_path_identity(path)? {
+        return Ok(Some(MaterialOmission::Unreadable { detail: UNREADABLE_PATH.to_owned() }));
+    }
+    Ok(reader.is_ignored(path)?.then_some(MaterialOmission::Ignored))
+}
+
+fn leave_out_ignored_or_unreadable(
+    repository: &Path,
+    material: &mut [MaterialCandidate],
+    former_paths: &HashMap<String, String>,
+) -> Result<()> {
+    let repository = repository
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: UNREADABLE_PATH.to_owned() })?;
+    let reader = CodeIndexReader::open(repository)?;
+    for candidate in material {
+        if candidate.omission.is_some() || is_note_path(&candidate.path) {
+            continue;
+        }
+        for path in std::iter::once(&candidate.path).chain(former_paths.get(&candidate.path)) {
+            if let Some(omission) = path_omission(&reader, path)? {
+                candidate.omission = Some(omission);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn leave_out_ignored_or_unreadable_blocking(
+    repository: PathBuf,
+    mut material: Vec<MaterialCandidate>,
+    former_paths: HashMap<String, String>,
+) -> Result<Vec<MaterialCandidate>> {
+    run_blocking(LEAVE_OUT_IGNORED, move || {
+        leave_out_ignored_or_unreadable(&repository, &mut material, &former_paths)?;
+        Ok(material)
+    })
+    .await
 }
 
 fn rename_note(file: &DiffFile) -> Option<String> {

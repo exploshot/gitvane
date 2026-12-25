@@ -7,7 +7,7 @@ use gitvane_core::explain::{
     ExplainMaterialRequest, cached_explain_answer, gather_explain_material, link_spans,
     store_explain_answer,
 };
-use shared_errors::Error;
+use shared_errors::{Error, ExplainRefusal};
 use shared_types::ai_help::MaterialOmission;
 use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainAnswer, ExplainSpan};
 use shared_types::{
@@ -99,11 +99,13 @@ struct Repository {
     range_nodes: Vec<CommitNode>,
     files: Vec<DiffFile>,
     expected_target: Option<DiffTarget>,
+    not_ancestor: bool,
+    merge_base: Option<String>,
 }
 
 impl Repository {
-    fn read(&self, operation: ReadOperation) -> ReadResult {
-        match operation {
+    fn read(&self, operation: ReadOperation) -> Result<ReadResult, Error> {
+        Ok(match operation {
             ReadOperation::ResolveRevision { revision } => ReadResult::ResolveRevision(revision),
             ReadOperation::GraphPage { request } => {
                 let filter = request.seed_filter.expect("seed filter");
@@ -121,15 +123,20 @@ impl Repository {
                 }
                 ReadResult::Diff(self.files.clone())
             }
+            ReadOperation::IsAncestor { .. } => ReadResult::IsAncestor(!self.not_ancestor),
+            ReadOperation::ResolveMergeBase { .. } => match &self.merge_base {
+                Some(sha) => ReadResult::ResolveMergeBase(sha.clone()),
+                None => return Err(Error::RevisionNotFound { revision: "unrelated".to_owned() }),
+            },
             other => panic!("unexpected read: {other:?}"),
-        }
+        })
     }
 }
 
 fn read_fn(
     repo: Repository,
 ) -> impl Fn(PathBuf, ReadOperation) -> std::future::Ready<Result<ReadResult, Error>> {
-    move |_path, operation| ready(Ok(repo.read(operation)))
+    move |_path, operation| ready(repo.read(operation))
 }
 
 fn request(revision: &str) -> ExplainMaterialRequest {
@@ -225,6 +232,78 @@ async fn a_range_longer_than_the_bound_is_truncated_and_noted() {
     assert_eq!(gathered.basis.commit_count, 40);
     assert!(gathered.basis.truncated);
     assert!(gathered.material.iter().any(|candidate| candidate.path == "/explain/truncated"));
+}
+
+#[tokio::test]
+async fn a_range_from_the_root_commit_diffs_against_the_empty_tree() {
+    let repo = Repository {
+        commits: HashMap::from([("root-sha".to_owned(), commit_node("root-sha", vec![]))]),
+        range_nodes: vec![
+            commit_node("new-sha", vec!["root-sha"]),
+            commit_node("root-sha", vec![]),
+        ],
+        files: vec![diff_file(
+            None,
+            Some("a.rs"),
+            DiffFileStatus::Added,
+            false,
+            vec![hunk(vec![(DiffLineOrigin::Addition, "x")])],
+        )],
+        expected_target: Some(DiffTarget::EmptyTreeToTree { new_sha: "new-sha".to_owned() }),
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request_including_oldest("root-sha..new-sha"), read_fn(repo))
+            .await
+            .expect("material");
+    assert_eq!(gathered.basis.commit_count, 2);
+}
+
+#[tokio::test]
+async fn a_merge_inside_the_range_does_not_move_the_diff_base() {
+    let repo = Repository {
+        range_nodes: vec![
+            commit_node("head-sha", vec!["mainline-sha", "feature-sha"]),
+            commit_node("mainline-sha", vec!["base-sha"]),
+            commit_node("feature-sha", vec!["far-back-sha"]),
+        ],
+        files: vec![diff_file(
+            Some("a.rs"),
+            Some("a.rs"),
+            DiffFileStatus::Modified,
+            false,
+            vec![hunk(vec![(DiffLineOrigin::Addition, "x")])],
+        )],
+        expected_target: Some(DiffTarget::TreeToTree {
+            old_sha: "base-sha".to_owned(),
+            new_sha: "head-sha".to_owned(),
+        }),
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let gathered = gather_explain_material(path, request("base-sha..head-sha"), read_fn(repo))
+        .await
+        .expect("material");
+    assert_eq!(gathered.basis.commit_count, 3);
+}
+
+#[tokio::test]
+async fn a_range_between_unrelated_commits_is_refused() {
+    let repo = Repository {
+        range_nodes: vec![commit_node("to-sha", vec![])],
+        not_ancestor: true,
+        merge_base: None,
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let error = gather_explain_material(path, request("from-sha..to-sha"), read_fn(repo))
+        .await
+        .expect_err("refused");
+    match error {
+        Error::Explain { reason } => assert_eq!(reason, ExplainRefusal::RangeNotExpressible),
+        other => panic!("expected RangeNotExpressible, got {other:?}"),
+    }
 }
 
 #[test]

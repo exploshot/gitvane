@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::managed::ManagedBackend;
-use crate::model::{ExplainPhase, ExplainRun};
+use crate::model::ExplainRun;
 
 #[derive(Debug, Clone, Copy)]
 enum ExplainConsentAction {
@@ -78,7 +78,7 @@ impl RepositoryView {
     }
 
     fn start_explain(&mut self, target: ExplainTarget, force: bool, cx: &mut Context<Self>) {
-        if self.explain.is_open() {
+        if self.explain.busy() {
             return;
         }
         let Some(backend) = self.managed_backend() else {
@@ -146,8 +146,9 @@ impl RepositoryView {
                 };
                 if let Some(answer) = cached {
                     view.update(cx, |view, cx| {
-                        view.explain.show_cached(run, answer);
-                        view.explain_cancel = None;
+                        if view.explain.show_cached(run, answer) == ExplainOutcome::Answered {
+                            view.explain_cancel = None;
+                        }
                         cx.notify();
                     });
                     return;
@@ -187,8 +188,9 @@ impl RepositoryView {
     }
 
     fn fail_explain(&mut self, run: ExplainRun, error: &Error, cx: &mut Context<Self>) {
-        self.explain.fail(run, error.to_string());
-        self.explain_cancel = None;
+        if self.explain.fail(run, error.to_string()) {
+            self.explain_cancel = None;
+        }
         cx.notify();
     }
 

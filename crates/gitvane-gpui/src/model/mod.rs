@@ -37,6 +37,7 @@ mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod ai_help_flow;
 mod ai_help_form;
 mod automatic_review;
 mod bisect;

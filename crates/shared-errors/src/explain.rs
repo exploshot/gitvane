@@ -9,4 +9,8 @@ pub enum ExplainRefusal {
     NothingToExplain,
     #[error("the selected commit, range or repository changed since this was asked for; ask again")]
     SelectionChanged,
+    #[error("this range mixes unrelated history and cannot be explained as one change")]
+    RangeNotExpressible,
+    #[error("every change in this material was left out; there is nothing to send")]
+    EverythingLeftOut,
 }

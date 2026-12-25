@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,8 +20,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentQuestion, AiHelpPreparedRequest,
-    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, file_has_secret_path,
-    now_ms, prepare, repository_cache_identity, send, text_candidate,
+    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, everything_left_out,
+    file_has_secret_path, former_paths, leave_out_ignored_or_unreadable_blocking, now_ms, prepare,
+    repository_cache_identity, send, text_candidate,
 };
 
 const RANGE_SEPARATOR: &str = "..";
@@ -105,9 +107,8 @@ where
 pub fn explain_scope_key(scope: &ExplainScope, path: Option<&str>) -> String {
     let scope_part = match scope {
         ExplainScope::Commit { sha } => format!("commit:{sha}"),
-        ExplainScope::Range { from, to } => {
-            format!("range:{}..{to}", from.as_deref().unwrap_or(""))
-        }
+        ExplainScope::Range { from: Some(from), to } => format!("range:{from}..{to}"),
+        ExplainScope::Range { from: None, to } => format!("range:..{to}"),
     };
     match path {
         Some(path) => format!("{scope_part}|path:{path}"),
@@ -147,6 +148,7 @@ pub struct ExplainMaterial {
     pub material: Vec<MaterialCandidate>,
     pub known_commits: Vec<String>,
     pub known_paths: Vec<String>,
+    pub former_paths: HashMap<String, String>,
 }
 
 fn explain_material_from_diff(
@@ -238,14 +240,57 @@ fn bounded_diff_target(newest_sha: &str, oldest: &CommitNode) -> DiffTarget {
     }
 }
 
-fn diff_target(scope: &ExplainScope, commits: &[CommitNode]) -> Result<DiffTarget> {
-    let nothing_to_explain = || refused(ExplainRefusal::NothingToExplain);
+async fn range_diff_target<E, F, Fut>(
+    path: PathBuf,
+    from: &str,
+    to: &str,
+    read: &F,
+) -> std::result::Result<DiffTarget, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let ancestor = read(
+        path.clone(),
+        ReadOperation::IsAncestor { ancestor_sha: from.to_owned(), descendant_sha: to.to_owned() },
+    )
+    .await?
+    .into_is_ancestor()?;
+    if ancestor {
+        return Ok(DiffTarget::TreeToTree { old_sha: from.to_owned(), new_sha: to.to_owned() });
+    }
+    let merge_base = read(
+        path,
+        ReadOperation::ResolveMergeBase { base_sha: from.to_owned(), head_sha: to.to_owned() },
+    )
+    .await
+    .map_err(|_| refused(ExplainRefusal::RangeNotExpressible))?
+    .into_resolve_merge_base()?;
+    Ok(DiffTarget::TreeToTree { old_sha: merge_base, new_sha: to.to_owned() })
+}
+
+async fn diff_target<E, F, Fut>(
+    path: PathBuf,
+    scope: &ExplainScope,
+    commits: &[CommitNode],
+    read: &F,
+) -> std::result::Result<DiffTarget, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let nothing_to_explain = || refused(ExplainRefusal::NothingToExplain).into();
     match scope {
         ExplainScope::Commit { sha } => {
             Ok(bounded_diff_target(sha, commits.first().ok_or_else(nothing_to_explain)?))
         }
-        ExplainScope::Range { to, .. } => {
-            Ok(bounded_diff_target(to, commits.last().ok_or_else(nothing_to_explain)?))
+        ExplainScope::Range { from: Some(from), to } => {
+            range_diff_target(path, from, to, read).await
+        }
+        ExplainScope::Range { from: None, to } => {
+            Ok(DiffTarget::EmptyTreeToTree { new_sha: to.clone() })
         }
     }
 }
@@ -306,8 +351,7 @@ where
     Ok((scope, commits, truncated))
 }
 
-/// Resolves only the basis (scope, commit count, truncation) without
-/// reading the diff; used to detect a moved selection cheaply (NGG-4382).
+// Basis only, no diff: detects a moved selection cheaply (NGG-4382).
 pub async fn explain_basis<E, F, Fut>(
     path: PathBuf,
     request: ExplainMaterialRequest,
@@ -340,8 +384,9 @@ where
         resolve_scope_and_commits(path.clone(), &request, &read).await?;
     let merge = is_merge(&scope, &commits);
 
-    let target = diff_target(&scope, &commits)?;
+    let target = diff_target(path.clone(), &scope, &commits, &read).await?;
     let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
+    let renamed_from = former_paths(&files);
     let (mut material, known_paths) = explain_material_from_diff(&files, request.path.as_deref());
     if material.is_empty() {
         return Err(refused(ExplainRefusal::NothingToExplain).into());
@@ -389,6 +434,7 @@ where
         material,
         known_commits,
         known_paths,
+        former_paths: renamed_from,
     })
 }
 
@@ -419,13 +465,20 @@ pub async fn prepare_explain(
     store: Arc<SqlStore>,
     material: ExplainMaterial,
 ) -> Result<PreparedExplainRequest> {
-    let ExplainMaterial { basis, instruction, material, known_commits, known_paths } = material;
+    let ExplainMaterial { basis, instruction, material, known_commits, known_paths, former_paths } =
+        material;
+    let material =
+        leave_out_ignored_or_unreadable_blocking(basis.repository.clone(), material, former_paths)
+            .await?;
     let repository = RepositoryEndpoint::Local { path: basis.repository };
     let prepared = prepare(
         store,
         AiHelpAskRequest { repository, function: AiHelpFunction::Explain, instruction, material },
     )
     .await?;
+    if everything_left_out(&prepared.details().included) {
+        return Err(refused(ExplainRefusal::EverythingLeftOut));
+    }
     Ok(PreparedExplainRequest { prepared, known_commits, known_paths })
 }
 
@@ -510,7 +563,18 @@ pub async fn cached_explain_answer(
     language: String,
 ) -> Result<Option<StoredExplainAnswer>> {
     blocking(move || {
-        store::get_explain_answer(&cache, &repository_id, &service, &scope_key, &model, &language)
+        let answer = store::get_explain_answer(
+            &cache,
+            &repository_id,
+            &service,
+            &scope_key,
+            &model,
+            &language,
+        )?;
+        if answer.is_some() {
+            store::record_explain_answer_use(&cache, &repository_id, now_ms()?)?;
+        }
+        Ok(answer)
     })
     .await
 }

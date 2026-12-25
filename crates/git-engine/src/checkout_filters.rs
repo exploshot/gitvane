@@ -333,10 +333,16 @@ fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)]) -> Written {
         .chain(also_written.iter().cloned());
     let mut written = Written::new();
     for (path, id) in targets.filter(|(_, id)| !id.is_zero()) {
-        written.entry(encode(path.as_os_str().as_bytes())).or_default().push(id);
+        written.entry(folded(&encode(path.as_os_str().as_bytes()))).or_default().push(id);
     }
     written
 }
+
+fn folded(relative: &str) -> String {
+    relative.to_lowercase()
+}
+
+type Copies<'backup> = HashMap<String, Vec<&'backup Path>>;
 
 enum Found {
     Untouched,
@@ -369,21 +375,19 @@ fn content_of(path: &Path) -> std::io::Result<Option<Content>> {
 fn found_after_write(
     repo: &Repository,
     relative: &str,
-    before: &Before,
+    copies: &Copies<'_>,
     written: &Written,
     environment: GitEnvironmentPolicy,
 ) -> Result<Found, Error> {
     let current = content_of(&recovery_path(repo, relative)?).map_err(io_error)?;
     let Some(current) = current else {
-        return Ok(match before {
-            Before::Saved(_) => Found::Written,
-            _ => Found::Untouched,
-        });
-    };
-    if let Before::Saved(saved) = before
-        && content_of(saved).map_err(io_error)?.as_ref() == Some(&current)
-    {
         return Ok(Found::Untouched);
+    };
+    let name = folded(relative);
+    for copy in copies.get(&name).into_iter().flatten() {
+        if content_of(copy).map_err(io_error)?.as_ref() == Some(&current) {
+            return Ok(Found::Untouched);
+        }
     }
     let (bytes, is_link) = match current {
         Content::Link(bytes) => (bytes, true),
@@ -392,7 +396,7 @@ fn found_after_write(
     if bytes.is_empty() {
         return Ok(Found::Written);
     }
-    let Some(targets) = written.get(relative) else {
+    let Some(targets) = written.get(&name) else {
         return Ok(Found::Changed);
     };
     let is_target = |content: &[u8]| {
@@ -406,10 +410,10 @@ fn found_after_write(
     if is_link {
         return Ok(Found::Changed);
     }
-    let name = PathBuf::from(OsString::from_vec(decode(relative)?));
+    let path = PathBuf::from(OsString::from_vec(decode(relative)?));
     let stored = finishing(|| {
         with_clean_filters(repo, environment, || {
-            repo.filter_to_odb(&name, &bytes).map_err(|error| git_err(OPERATION, error))
+            repo.filter_to_odb(&path, &bytes).map_err(|error| git_err(OPERATION, error))
         })
     })?;
     Ok(if is_target(&stored)? { Found::Written } else { Found::Changed })
@@ -428,43 +432,53 @@ fn put_back(
     let mut failures = Vec::new();
     let mut note = |relative: &str, outcome: Result<(), Error>| {
         if let Err(error) = outcome {
-            failures.push(format!("{relative}: {error}"));
+            let copy = match backup.get(relative) {
+                Some(Before::Saved(saved)) => format!(" (copy: {})", saved.display()),
+                _ => String::new(),
+            };
+            failures.push(format!("{relative}: {error}{copy}"));
         }
     };
+    let mut copies = Copies::new();
+    for (relative, before) in backup {
+        if let Before::Saved(saved) = before {
+            copies.entry(folded(relative)).or_default().push(saved);
+        }
+    }
+    let mut decided = Vec::new();
+    for (relative, before) in backup {
+        match found_after_write(repo, relative, &copies, written, environment) {
+            Ok(Found::Changed) => note(relative, Err(kept())),
+            Ok(found) => decided.push((relative, before, found)),
+            Err(error) => note(relative, Err(error)),
+        }
+    }
     let remove = |relative: &str| {
         recovery_path(repo, relative)
             .and_then(|path| remove_written(&path).map_err(io_error).map(|()| path))
     };
-    for (relative, before) in backup.iter().rev() {
-        let removed = match before {
-            Before::Saved(_) => continue,
-            Before::OtherName => {
+    for (relative, before, found) in decided.iter().rev() {
+        let removed = match (before, found) {
+            (Before::OtherName, _) => {
                 remove(relative).and_then(|path| remove_empty_parents(&path).map_err(io_error))
             }
-            Before::Absent | Before::Directory => {
-                found_after_write(repo, relative, before, written, environment).and_then(|found| {
-                    match found {
-                        Found::Untouched => Ok(()),
-                        Found::Written => remove(relative).map(drop),
-                        Found::Changed => Err(kept()),
-                    }
-                })
-            }
+            (Before::Absent | Before::Directory, Found::Written) => remove(relative).map(drop),
+            _ => continue,
         };
         note(relative, removed);
     }
-    for (relative, before) in backup {
+    for (relative, before, found) in &decided {
         let restored = match before {
             Before::Absent | Before::OtherName => continue,
             Before::Directory => recovery_path(repo, relative)
                 .and_then(|path| fs::create_dir_all(path).map_err(io_error)),
-            Before::Saved(saved) => found_after_write(repo, relative, before, written, environment)
-                .and_then(|found| match found {
-                    Found::Untouched => Ok(()),
-                    Found::Written => recovery_path(repo, relative)
-                        .and_then(|path| replace_entry(saved, &path).map_err(io_error)),
-                    Found::Changed => Err(kept()),
-                }),
+            Before::Saved(saved) => recovery_path(repo, relative).and_then(|path| {
+                let is_missing = content_of(&path).map_err(io_error)?.is_none();
+                if is_missing || matches!(found, Found::Written) {
+                    replace_entry(saved, &path).map_err(io_error)?;
+                }
+                Ok(())
+            }),
         };
         note(relative, restored);
     }

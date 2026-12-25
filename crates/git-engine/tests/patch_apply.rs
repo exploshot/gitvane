@@ -542,3 +542,15 @@ fn a_failing_required_filter_leaves_every_file_of_a_patch_as_it_was() {
     assert_eq!(read_file(&scratch, ALPHA), "one\ntwo\n");
     assert_eq!(read_file(&scratch, BETA), "one\ntwo\n");
 }
+
+#[test]
+fn a_patch_without_a_mode_takes_the_mode_of_the_file_on_disk() {
+    let scratch = scratch("patch-without-mode", &[(ALPHA, ALPHA_BASE)]);
+    let patch = format!(
+        "diff --git a/{ALPHA} b/{ALPHA}\n--- a/{ALPHA}\n+++ b/{ALPHA}\n@@ -1,3 +1,3 @@\n alpha one\n-alpha two\n+alpha patched\n alpha three\n"
+    );
+
+    apply_patch(repo_argument(&scratch), request(&patch)).expect("the patch applies");
+
+    assert_eq!(read_file(&scratch, ALPHA), ALPHA_PATCHED);
+}

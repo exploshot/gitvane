@@ -1,15 +1,15 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntryFlag, ObjectType,
-    Repository, StashApplyOptions, StashFlags, Status, StatusOptions,
+    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntryFlag, MergeFileOptions,
+    ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -43,6 +43,12 @@ const LINK_MODE: u32 = 0o120000;
 const INDEX_MODE_MASK: u32 = 0o170000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
+const ANCESTOR_LABEL: &str = "ancestor";
+const OUR_LABEL: &str = "Updated upstream";
+const THEIR_LABEL: &str = "Stashed changes";
+const CONFLICT_STYLE_KEY: &str = "merge.conflictstyle";
+const DIFF3_STYLE: &str = "diff3";
+const ZDIFF3_STYLE: &str = "zdiff3";
 const APPLY_NOT_RUN: &str = "the stash apply did not run";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const FOLDER_END: &[u8] = b"/";
@@ -413,12 +419,12 @@ fn apply_without_conflict(
     reinstate_index: bool,
 ) -> Result<(), Error> {
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
-    let written = paths_written_by_apply(operation, filters, stash_oid)?;
+    let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
     let environment = GitEnvironmentPolicy::ScrubInherited;
     let mut applied = Ok(());
-    restoring_on_failure(filters, &written, environment, &[], || {
+    restoring_on_failure(filters, &written, environment, &marked, || {
         let mut result = None;
         let session = with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || {
             result = Some(repository.stash_apply(index, Some(&mut options)));
@@ -469,7 +475,7 @@ fn paths_written_by_apply<'repo>(
     operation: &'static str,
     repository: &'repo Repository,
     stash_oid: &str,
-) -> Result<Diff<'repo>, Error> {
+) -> Result<(Diff<'repo>, Vec<(PathBuf, Oid)>), Error> {
     let failed = |err| git_err(operation, err);
     let stash_oid =
         crate::validation::parse_repository_oid(repository, stash_oid).map_err(failed)?;
@@ -491,7 +497,51 @@ fn paths_written_by_apply<'repo>(
         let added = repository.diff_tree_to_tree(None, Some(&untracked), None).map_err(failed)?;
         written.merge(&added).map_err(failed)?;
     }
-    Ok(written)
+    Ok((written, conflict_marker_blobs(operation, repository, &merged)?))
+}
+
+fn conflict_marker_blobs(
+    operation: &'static str,
+    repository: &Repository,
+    merged: &Index,
+) -> Result<Vec<(PathBuf, Oid)>, Error> {
+    let failed = |err| git_err(operation, err);
+    let config = repository.config().map_err(failed)?;
+    let mut options = MergeFileOptions::new();
+    options.ancestor_label(ANCESTOR_LABEL).map_err(failed)?;
+    options.our_label(OUR_LABEL).map_err(failed)?;
+    options.their_label(THEIR_LABEL).map_err(failed)?;
+    match config.get_string(CONFLICT_STYLE_KEY) {
+        Ok(style) => {
+            options.style_diff3(style == DIFF3_STYLE).style_zdiff3(style == ZDIFF3_STYLE);
+        }
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => return Err(failed(err)),
+    }
+    let mut marked = Vec::new();
+    with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        for conflict in merged.conflicts().map_err(failed)? {
+            let conflict = conflict.map_err(failed)?;
+            let (Some(ancestor), Some(our), Some(their)) =
+                (conflict.ancestor, conflict.our, conflict.their)
+            else {
+                continue;
+            };
+            let result = repository
+                .merge_file_from_index(&ancestor, &our, &their, Some(&mut options))
+                .map_err(failed)?;
+            let path = PathBuf::from(OsString::from_vec(our.path));
+            let stored = repository.filter_to_odb(&path, result.content()).map_err(failed)?;
+            for content in [result.content(), stored.as_slice()] {
+                let id =
+                    Oid::hash_object_ext(ObjectType::Blob, content, repository.object_format())
+                        .map_err(failed)?;
+                marked.push((path.clone(), id));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(marked)
 }
 
 // Stock git refuses before mutating when the merge would

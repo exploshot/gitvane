@@ -111,7 +111,12 @@ const SUBMODULE_FOLDER_NOT_EMPTY: &str =
     "the submodule folder holds files and no repository; move them away first";
 const SUBMODULE_AGENT_GITDIR: &str =
     "an agent can write this submodule's git directory; update it in your own checkout";
-const MODULES_DIRECTORY: &str = "modules";
+const UNUSABLE_GIT_ENTRY_KINDS: [std::io::ErrorKind; 4] = [
+    std::io::ErrorKind::NotFound,
+    std::io::ErrorKind::NotADirectory,
+    std::io::ErrorKind::PermissionDenied,
+    std::io::ErrorKind::InvalidData,
+];
 const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
     "submodule Git directory is not owned by this repository";
 
@@ -527,19 +532,67 @@ fn without_checkout() -> CheckoutBuilder<'static> {
     checkout
 }
 
-fn require_empty_folder(folder: &Path) -> Result<(), Error> {
+fn holds_files(folder: &Path) -> Result<bool, Error> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(repository_directory_error(folder, error)),
     };
     for entry in entries {
         let entry = entry.map_err(|error| repository_directory_error(folder, error))?;
         if entry.file_name() != GIT_DIRECTORY {
-            return Err(Error::Validation { reason: SUBMODULE_FOLDER_NOT_EMPTY.to_owned() });
+            return Ok(true);
         }
     }
+    Ok(false)
+}
+
+fn require_empty_folder(folder: &Path) -> Result<(), Error> {
+    if holds_files(folder)? {
+        return Err(Error::Validation { reason: SUBMODULE_FOLDER_NOT_EMPTY.to_owned() });
+    }
     Ok(())
+}
+
+fn holds_agent_marker(outer: &Path) -> Result<bool, Error> {
+    let entry = outer.join(GIT_DIRECTORY);
+    let git_directory = match std::fs::read_to_string(&entry) {
+        Ok(text) => match text.trim_end().strip_prefix(GITDIR_PREFIX) {
+            Some(value) => outer.join(value.trim()),
+            None => return Ok(false),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => entry,
+        Err(error) if UNUSABLE_GIT_ENTRY_KINDS.contains(&error.kind()) => return Ok(false),
+        Err(error) => return Err(repository_directory_error(&entry, error)),
+    };
+    let marker = git_directory.join(crate::agent_worktrees::ADMIN_MARKER_FILE);
+    match marker.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if UNUSABLE_GIT_ENTRY_KINDS.contains(&error.kind()) => Ok(false),
+        Err(error) => Err(repository_directory_error(&marker, error)),
+    }
+}
+
+fn link_git_directory(folder: &Path, git_directory: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(folder).map_err(|error| repository_directory_error(folder, error))?;
+    let link = folder.join(GIT_DIRECTORY);
+    let canonical = git_directory
+        .canonicalize()
+        .map_err(|error| repository_directory_error(git_directory, error))?;
+    let target = canonical
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: canonical.clone() })?;
+    std::fs::write(&link, format!("{GITDIR_PREFIX} {target}\n"))
+        .map_err(|error| repository_directory_error(&link, error))
+}
+
+fn move_git_directory(folder: &Path, git_directory: &Path) -> Result<(), Error> {
+    let failed = |error| repository_directory_error(git_directory, error);
+    if let Some(parent) = git_directory.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    std::fs::rename(folder.join(GIT_DIRECTORY), git_directory).map_err(failed)?;
+    link_git_directory(folder, git_directory)
 }
 
 fn require_no_agent_git_directory(
@@ -550,10 +603,8 @@ fn require_no_agent_git_directory(
     let refused = || Error::Validation { reason: SUBMODULE_AGENT_GITDIR.to_owned() };
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     if !crate::agent_worktrees::is_managed_filter_worktree(repository)? {
-        for outer in workdir.ancestors().skip(1).filter(|outer| outer.join(GIT_DIRECTORY).exists())
-        {
-            let outer = Repository::open(outer).map_err(failed)?;
-            if crate::agent_worktrees::is_managed_filter_worktree(&outer)? {
+        for outer in workdir.ancestors().skip(1) {
+            if holds_agent_marker(outer)? {
                 return Err(refused());
             }
         }
@@ -566,7 +617,7 @@ fn require_no_agent_git_directory(
         Err(error) => return Err(repository_directory_error(&folder, error)),
     }
     let child = Repository::open(&folder).map_err(failed)?;
-    let modules = repository.path().join(MODULES_DIRECTORY);
+    let modules = repository.path().join(SUBMODULE_MODULES_DIR);
     let modules = match modules.canonicalize() {
         Ok(modules) => modules,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(refused()),
@@ -604,11 +655,12 @@ fn check_out_without_filters(child: &Repository, commit: &git2::Commit<'_>) -> R
             });
         }
     }
+    let folder = child
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    let recreate = child.index().map_err(failed)?.is_empty() || !holds_files(folder)?;
     let mut checkout = CheckoutBuilder::new();
-    checkout
-        .safe()
-        .overwrite_ignored(false)
-        .recreate_missing(child.index().map_err(failed)?.is_empty());
+    checkout.safe().overwrite_ignored(false).recreate_missing(recreate);
     child.checkout_tree(commit.as_object(), Some(&mut checkout)).map_err(failed)
 }
 
@@ -731,7 +783,14 @@ fn update_submodule_from_bound_source(
         return Err(Error::RemoteTransport { reason: SUBMODULE_SSH_SOURCE_UNSUPPORTED });
     }
     checkpoint()?;
-    if uninitialized {
+    let folder = workdir.join(path);
+    let module = repository.path().join(SUBMODULE_MODULES_DIR).join(path);
+    let relinked = isolated && uninitialized && module.is_dir();
+    if relinked {
+        require_empty_folder(&folder)?;
+        link_git_directory(&folder, &module)?;
+    }
+    if uninitialized && !relinked {
         require_parent_source_url(repository, source)?;
         let rewritten = Cell::new(false);
         let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
@@ -760,7 +819,7 @@ fn update_submodule_from_bound_source(
                 }
                 Ok(remote)
             });
-            builder.clone(source, &workdir.join(path))
+            builder.clone(source, &folder)
         };
         if rewritten.get() {
             return Err(source_rewritten());
@@ -769,6 +828,9 @@ fn update_submodule_from_bound_source(
             return Err(error);
         }
         cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        if isolated {
+            move_git_directory(&folder, &module)?;
+        }
         submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
         checkpoint()?;
         if Instant::now() >= deadline {

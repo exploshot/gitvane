@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -25,6 +26,7 @@ const MAX_PATCH_MEBIBYTES: usize = 4;
 pub const MAX_PATCH_BYTES: usize = MAX_PATCH_MEBIBYTES * BYTES_PER_MEBIBYTE;
 const MAX_PATCH_DELTAS: usize = 4096;
 
+const EXECUTE_BITS: u32 = 0o111;
 const DELTA_INDEX_OFFSET: usize = 1;
 const GIT_DIRECTORY_COMPONENT: &str = ".git";
 const EMPTY_PATCH: &str = "patch text is empty";
@@ -181,12 +183,12 @@ fn patched_blobs(
             let Some(path) = file.path() else {
                 return Err(Error::Validation { reason: MISSING_DELTA_PATH.to_owned() });
             };
-            let mode = u32::from(file.mode());
-            let Some(stored) = stored_form(repo, &workdir.join(path), path, file.mode())? else {
+            let Some((mode, stored)) = stored_form(repo, &workdir.join(path), path, file.mode())?
+            else {
                 continue;
             };
             let id = repo.blob(&stored).map_err(failed)?;
-            let entry = index_entry(path.as_os_str().as_bytes().to_vec(), id, mode);
+            let entry = index_entry(path.as_os_str().as_bytes().to_vec(), id, u32::from(mode));
             preimage.add(&entry).map_err(failed)?;
         }
         Ok(())
@@ -206,7 +208,22 @@ fn stored_form(
     file: &Path,
     relative: &Path,
     mode: FileMode,
-) -> Result<Option<Vec<u8>>, Error> {
+) -> Result<Option<(FileMode, Vec<u8>)>, Error> {
+    let failed = |error: std::io::Error| Error::Repo {
+        operation: PATCHED_BLOBS,
+        path: Some(relative.to_path_buf()),
+        detail: error.to_string(),
+    };
+    let mode = match mode {
+        FileMode::Unreadable => match std::fs::symlink_metadata(file) {
+            Ok(metadata) if metadata.is_symlink() => FileMode::Link,
+            Ok(metadata) if metadata.mode() & EXECUTE_BITS != 0 => FileMode::BlobExecutable,
+            Ok(_) => FileMode::Blob,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed(error)),
+        },
+        stated => stated,
+    };
     let read = match mode {
         FileMode::Link => std::fs::read_link(file).map(|target| target.into_os_string().into_vec()),
         FileMode::Blob | FileMode::BlobExecutable | FileMode::BlobGroupWritable => {
@@ -217,18 +234,14 @@ fn stored_form(
     let content = match read {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(Error::Repo {
-                operation: PATCHED_BLOBS,
-                path: Some(relative.to_path_buf()),
-                detail: error.to_string(),
-            });
-        }
+        Err(error) => return Err(failed(error)),
     };
     if mode == FileMode::Link {
-        return Ok(Some(content));
+        return Ok(Some((mode, content)));
     }
-    repo.filter_to_odb(relative, &content).map(Some).map_err(|error| git_err(PATCHED_BLOBS, error))
+    repo.filter_to_odb(relative, &content)
+        .map(|stored| Some((mode, stored)))
+        .map_err(|error| git_err(PATCHED_BLOBS, error))
 }
 
 fn apply_filtered(

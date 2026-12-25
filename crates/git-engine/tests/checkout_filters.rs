@@ -1207,6 +1207,7 @@ fn a_file_saved_while_a_stash_apply_fails_is_kept() {
 
     assert!(matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
     assert!(error.to_string().contains("a.txt"), "{error}");
+    assert!(error.to_string().contains("(copy: "), "{error}");
     assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"SAVED MEANWHILE\n");
     assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"B BASE\n");
 }
@@ -1234,4 +1235,124 @@ fn discarding_a_hunk_of_a_text_file_stored_with_crlf_writes_it_back() {
     git_engine::discard_hunk(root, &worktree_hunk(root, "lines.txt"), false).unwrap();
 
     assert_eq!(fs::read(&file).unwrap(), b"one\r\ntwo\r\nthree\r\n");
+}
+
+#[test]
+fn a_failed_switch_that_changes_attributes_puts_every_file_back() {
+    let target_attributes = (".gitattributes", "*.txt filter=half\n");
+    for base_attributes in [None, Some((".gitattributes", "*.txt filter=plain\n"))] {
+        test_support::isolate_ambient_git_config();
+        let (directory, repository) = test_support::repository();
+        let mut base = vec![("a.txt", "a base\n"), ("b.txt", "b base\n")];
+        base.extend(base_attributes);
+        let first = test_support::commit_blobs(&repository, Some("HEAD"), None, &base, "base");
+        let target = test_support::commit_blobs(
+            &repository,
+            None,
+            Some(first),
+            &[target_attributes, ("a.txt", "a target\n"), ("b.txt", "b target\n")],
+            "target",
+        );
+        repository.branch("topic", &repository.find_commit(target).unwrap(), false).unwrap();
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        repository.checkout_head(Some(&mut checkout)).unwrap();
+        let mut config = repository.config().unwrap();
+        config.set_str("filter.plain.smudge", "cat").unwrap();
+        config.set_str("filter.plain.clean", "cat").unwrap();
+        config
+            .set_str("filter.half.smudge", "case %f in b.txt) exit 1;; *) tr a-z A-Z;; esac")
+            .unwrap();
+        config.set_str("filter.half.clean", "tr A-Z a-z").unwrap();
+        config.set_bool("filter.half.required", true).unwrap();
+
+        let error = checkout_branch(
+            directory.path().to_str().unwrap(),
+            &CheckoutRequest { target: "topic".into() },
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err();
+
+        assert!(!matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
+        assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"a base\n");
+        assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"b base\n");
+        match base_attributes {
+            Some((name, content)) => {
+                assert_eq!(fs::read_to_string(directory.path().join(name)).unwrap(), content);
+            }
+            None => assert!(!directory.path().join(".gitattributes").exists()),
+        }
+    }
+}
+
+#[test]
+fn a_failed_stash_apply_puts_a_conflicted_file_back() {
+    let (directory, repository) =
+        filtered_repository(&[("a.txt", "A BASE\n"), ("b.txt", "B BASE\n")]);
+    let root = directory.path().to_str().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(directory.path().join(name), "STASHED\n").unwrap();
+    }
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    commit_change(&repository, "a.txt", "COMMITTED\n");
+    commit_change(&repository, "b.txt", "COMMITTED\n");
+    let smudge = format!("case %f in b.txt) exit 1;; *) {UPPER_SMUDGE};; esac");
+    repository.config().unwrap().set_str("filter.upper.smudge", &smudge).unwrap();
+
+    let error = git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap_err();
+
+    assert!(!matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
+    for name in ["a.txt", "b.txt"] {
+        assert_eq!(fs::read(directory.path().join(name)).unwrap(), b"COMMITTED\n");
+    }
+}
+
+#[test]
+fn a_submodule_cloned_in_an_agent_worktree_stays_updatable() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    submodule_source(&root.join("source"), "one\n");
+    let parent = Repository::init(root.join("parent")).unwrap();
+    add_submodule(&parent, root.join("source").to_str().unwrap());
+    let workdir = root.join("parent");
+    let module = workdir.join("module");
+    fs::remove_dir_all(&module).unwrap();
+    fs::remove_dir_all(parent.path().join("modules")).unwrap();
+    fs::write(parent.path().join("gitvane-agent-run"), "").unwrap();
+
+    for _ in 0..2 {
+        update_module(&workdir).unwrap();
+        assert!(module.join(".git").is_file());
+        assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"one\n");
+    }
+    fs::remove_dir_all(&module).unwrap();
+    update_module(&workdir).unwrap();
+
+    assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"one\n");
+}
+
+#[test]
+fn a_broken_git_entry_above_the_repository_does_not_stop_submodule_updates() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    submodule_source(&root.join("source"), "one\n");
+    let parent = Repository::init(root.join("parent")).unwrap();
+    add_submodule(&parent, root.join("source").to_str().unwrap());
+    fs::write(root.join(".git"), "not a repository").unwrap();
+
+    update_module(&root.join("parent")).unwrap();
 }

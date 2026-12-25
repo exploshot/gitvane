@@ -671,7 +671,7 @@ impl AgentRunner for MicroVmRunner {
                     &run,
                     &admission.effective,
                     &admission.activations,
-                    &admission.grant,
+                    &admission.guest_grant,
                 ) {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);

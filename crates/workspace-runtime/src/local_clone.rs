@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -125,9 +126,13 @@ fn next_local_clone_job_id() -> Result<RemoteCloneJobId> {
     RemoteCloneJobId::try_from(format!("{LOCAL_CLONE_JOB_ID_PREFIX}{suffix}"))
 }
 
-fn canonicalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
+pub fn canonicalize_clone_destination(destination: &CloneDestination) -> Result<PathBuf> {
+    let folder = destination.parent();
     let canonical_parent =
-        Path::new(destination.parent()).canonicalize().map_err(|_| invalid_destination())?;
+        Path::new(folder).canonicalize().map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Error::CloneFolderMissing { folder: folder.to_owned() },
+            _ => invalid_destination(),
+        })?;
     Ok(canonical_parent.join(destination.final_segment()))
 }
 
@@ -136,7 +141,7 @@ fn destination_overlaps_granted_checkout(
     destination: &CloneDestination,
 ) -> Result<bool> {
     let entries = scope.list()?;
-    let canonical_destination = canonicalize_destination(destination)?;
+    let canonical_destination = canonicalize_clone_destination(destination)?;
     Ok(entries.iter().any(|(_, entry)| {
         canonical_destination.starts_with(&entry.canonical)
             || entry.canonical.starts_with(&canonical_destination)
@@ -147,7 +152,7 @@ fn destination_overlaps_recorded_checkout(
     sql_store: &store::SqlStore,
     destination: &CloneDestination,
 ) -> Result<bool> {
-    let canonical_destination = canonicalize_destination(destination)?;
+    let canonical_destination = canonicalize_clone_destination(destination)?;
     for grantee in [store::DurableGrantee::Gui, store::DurableGrantee::Cli] {
         let load = store::load_authorized_repositories(sql_store, grantee)?;
         if let Some(recovery) = load.recoveries.into_iter().next() {

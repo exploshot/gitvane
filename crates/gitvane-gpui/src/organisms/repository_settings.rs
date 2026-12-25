@@ -6,6 +6,7 @@ use gitvane_core::agent_run_choice_copy::{
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::RepositoryAgentChoice;
+use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
@@ -16,7 +17,8 @@ use crate::element_ids::{
     AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM, AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
     AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER, AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION,
     REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
-    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
+    agent_tool_group_id, agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id,
+    repo_settings_tab_id,
 };
 use crate::model::{
     AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
@@ -24,8 +26,8 @@ use crate::model::{
     agent_choice_label,
 };
 use crate::molecules::{
-    SettingRowMeta, empty_state, radio_row, setting_row_frame, settings_group, settings_groups,
-    settings_row_frame,
+    Segment, SettingRowMeta, empty_state, radio_row, segmented_control, setting_row_frame,
+    settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::{
     SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
@@ -210,6 +212,60 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
     )
 }
 
+fn tool_row(
+    group: ToolGroup,
+    body: &AgentAccessSettingsBody,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
+    let (label, help) = copy::agent_tool_group(group);
+    let current = body
+        .tools
+        .as_ref()
+        .and_then(|tools| tools.iter().find(|(shown, _)| *shown == group))
+        .and_then(|(_, permission)| *permission);
+    let segments = ToolPermission::ALL
+        .into_iter()
+        .map(|permission| Segment {
+            id: agent_tool_permission_id(group.key(), permission.key()),
+            label: copy::agent_tool_permission(permission).into(),
+            active: current == Some(permission),
+            focus: None,
+            on_click: action_press_if(
+                body.tools.is_some() && !body.tools_saving,
+                on_action,
+                RepositorySettingsAction::SetToolPermission(group, permission),
+            ),
+        })
+        .collect();
+    setting_row_frame(
+        agent_tool_group_id(group.key()),
+        SettingRowMeta {
+            label: label.into(),
+            help: help.into(),
+            tag: (body.tools.is_some() && current.is_none()).then_some(copy::AGENT_TOOLS_MIXED),
+            modified: false,
+            stacked: false,
+        },
+        segmented_control(segments).into_any_element(),
+        None,
+    )
+}
+
+fn agent_tools(
+    body: &RepositorySettingsBody,
+    on_action: &RepositorySettingsHandler,
+) -> Option<Div> {
+    let RepositorySettingsBody::AgentAccess(body) = body else {
+        return None;
+    };
+    Some(settings_group(
+        copy::AGENT_TOOLS_GROUP,
+        Some(copy::AGENT_TOOLS_DESCRIPTION.into()),
+        None,
+        ToolGroup::ALL.map(|group| tool_row(group, body, on_action).into_any_element()),
+    ))
+}
+
 fn section(
     tab: RepositorySettingsTab,
     body: &RepositorySettingsBody,
@@ -257,6 +313,10 @@ pub fn repository_settings_panel(
             })
             .into_iter()
             .chain(body.map(|body| section(tab, body, on_action).into_any_element()))
+            .chain(
+                body.and_then(|body| agent_tools(body, on_action))
+                    .map(IntoElement::into_any_element),
+            )
             .chain(sections.map(IntoElement::into_any_element)),
     );
     let header = SettingsPageHeader {

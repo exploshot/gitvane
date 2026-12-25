@@ -27,6 +27,7 @@ const BYTE_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 pub enum JobStage {
     Queued,
     Running,
+    Waiting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,8 +130,12 @@ impl BackgroundJobs {
         self.active.len()
     }
 
+    pub fn waiting(&self) -> impl Iterator<Item = &ActiveJob> {
+        self.active.iter().filter(|job| job.stage == JobStage::Waiting)
+    }
+
     pub fn current(&self) -> Option<&ActiveJob> {
-        self.running().next().or_else(|| self.queued().next())
+        self.running().next().or_else(|| self.queued().next()).or_else(|| self.waiting().next())
     }
 
     pub fn others(&self) -> usize {
@@ -197,13 +202,13 @@ impl BackgroundJobs {
         id
     }
 
-    pub fn start_with_actions(
+    pub fn start_waiting(
         &mut self,
         label: impl Into<SharedString>,
         actions: Vec<JobAction>,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let id = self.start(label, cx);
+        let id = self.admit(label.into(), JobStage::Waiting, false, cx);
         self.actions.insert(id, actions);
         id
     }

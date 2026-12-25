@@ -4,6 +4,9 @@ use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repos
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
+use crate::tool_permissions::{
+    ToolPermission, effective_configuration, host_grant, tool_permission,
+};
 use agents::RepositoryLeaseFence;
 use git_engine::list_worktrees;
 use sha2::{Digest, Sha256};
@@ -15,9 +18,7 @@ use shared_types::agent_tooling::{
     ToolApproval, ToolApprovalScope, ToolCallRecord, ToolDecision, ToolDecisionSource,
     ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
-use shared_types::repository_configuration::{
-    EffectiveConfiguration, ResolutionContext, resolve_configuration,
-};
+use shared_types::repository_configuration::{EffectiveConfiguration, ResolutionContext};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
@@ -140,17 +141,16 @@ impl ToolConfigurationSource for StoreToolConfiguration {
                 .into_iter()
                 .find(|worktree| worktree.path == worktree_path)
                 .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
-            let identity = repository_identity_from_directory(admission.common())?;
-            let layers = self.store.list_repository_configurations(identity.as_str()).await?;
             let worktree_identity = repository_identity_from_directory(admission.canonical())?;
-            resolve_configuration(
-                &layers,
+            effective_configuration(
+                &self.store,
+                admission.common(),
                 &ResolutionContext {
                     branch_name: worktree.branch_name,
                     worktree_identity: Some(worktree_identity.as_str().to_owned()),
                 },
             )
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))
+            .await
         })
     }
 }
@@ -489,6 +489,7 @@ impl<S: ToolingSource> RunTooling<S> {
             approved,
             expires_at_ms,
         )?;
+        let grant = host_grant(&grant, context.role, &context.effective)?;
         let mut grants = self.grants.lock().await;
         grants.retain(|_, issued| issued.grant.expires_at_ms() > issued_at_ms);
         grants.insert(
@@ -543,15 +544,17 @@ impl<S: ToolingSource> RunTooling<S> {
         if !policy_permits {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
         }
-        let approvals = self
-            .source
-            .matching_approvals(
-                grant.run_id(),
-                &context.repository_identity,
-                grant.configuration_digest(),
-            )
-            .await?;
-        if !grant.approved_tools().contains(&tool) || !approvals.contains(&tool) {
+        let approved = tool_permission(&context.effective, tool) == ToolPermission::Allowed
+            || self
+                .source
+                .matching_approvals(
+                    grant.run_id(),
+                    &context.repository_identity,
+                    grant.configuration_digest(),
+                )
+                .await?
+                .contains(&tool);
+        if !grant.approved_tools().contains(&tool) || !approved {
             return Ok(ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
         }
         let live_context = self.source.context(grant.run_id()).await?;

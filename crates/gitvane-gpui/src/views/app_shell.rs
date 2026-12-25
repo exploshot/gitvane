@@ -63,7 +63,7 @@ use crate::pull_requests::blocked_credential;
 use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::index_ready::IndexSubscription;
-use crate::runtime::{RepositoryRuntime, is_remote_path, on_keychain_answer};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, is_remote_path, on_keychain_answer};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
@@ -937,20 +937,37 @@ impl AppShell {
                 shell.update(cx, |shell, cx| shell.ask_keychain_again(cx));
             }
         });
-        self.messages.update(cx, |messages, _| messages.offer_ask_again(ask_again));
+        let shell = cx.weak_entity();
+        let set_aside = ToastAction::new(copy::KEYCHAIN_SET_ASIDE, move |_, cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |shell, cx| shell.set_sign_ins_aside(cx));
+            }
+        });
+        self.messages
+            .update(cx, |messages, _| messages.offer_keychain_actions(ask_again, set_aside));
         on_keychain_answer(cx, Self::reread_accounts);
     }
 
     fn ask_keychain_again(&mut self, cx: &mut Context<Self>) {
-        let Some(runtime) = &self.repository_runtime else {
-            return;
-        };
-        let asking = runtime.ask_keychain_again();
+        if let Some(runtime) = &self.repository_runtime {
+            let asking = runtime.ask_keychain_again();
+            self.follow_keychain_retry(asking, cx);
+        }
+    }
+
+    fn set_sign_ins_aside(&mut self, cx: &mut Context<Self>) {
+        if let Some(runtime) = &self.repository_runtime {
+            let moving = runtime.set_sign_ins_aside();
+            self.follow_keychain_retry(moving, cx);
+        }
+    }
+
+    fn follow_keychain_retry(&mut self, retry: RuntimeFuture<()>, cx: &mut Context<Self>) {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let asked =
-                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, asking, cx).await;
+                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, retry, cx).await;
             if let Err(error) = asked {
                 messages.update(cx, |messages, cx| {
                     messages.push_error(copy::PR_RESTORE_FAILED, &error, cx)

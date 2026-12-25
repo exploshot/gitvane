@@ -46,6 +46,7 @@ use crate::stack_submission::SubmissionConnection;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_SETTLED_HEADS: usize = 4_096;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
+const SIGN_IN_ASIDE_TASK_FAILED: &str = "moving the saved sign-ins aside did not finish";
 const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
 const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
 const PROVIDER_RESTORE_MUTATIONS_MISSING: &str = "Provider restoration mutation log is missing";
@@ -260,6 +261,12 @@ pub use providers::credential_store::{
     answers as keychain_answers, ask_again as ask_keychain_again,
     still_waiting as keychain_still_waiting,
 };
+
+pub async fn set_unopened_sign_ins_aside() -> Result<(), Error> {
+    tokio::task::spawn_blocking(providers::credential_store::set_unopened_aside)
+        .await
+        .map_err(|_| invalid(SIGN_IN_ASIDE_TASK_FAILED))?
+}
 
 pub struct ProviderConnections {
     pub connections: HashMap<String, Arc<Connection>>,

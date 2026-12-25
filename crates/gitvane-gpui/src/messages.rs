@@ -444,6 +444,7 @@ pub struct MessageCentre {
     open_requested: bool,
     acknowledged: Vec<MessageKey>,
     ask_again: Option<ToastAction>,
+    set_aside: Option<ToastAction>,
 }
 
 impl MessageCentre {
@@ -454,6 +455,7 @@ impl MessageCentre {
             next_id: 0,
             open_requested: false,
             ask_again: None,
+            set_aside: None,
             acknowledged: Vec::new(),
         }
     }
@@ -608,8 +610,9 @@ impl MessageCentre {
         }
     }
 
-    pub fn offer_ask_again(&mut self, action: ToastAction) {
-        self.ask_again = Some(action);
+    pub fn offer_keychain_actions(&mut self, ask_again: ToastAction, set_aside: ToastAction) {
+        self.ask_again = Some(ask_again);
+        self.set_aside = Some(set_aside);
     }
 
     pub fn push_keychain(
@@ -631,6 +634,8 @@ impl MessageCentre {
         };
         let (severity, action) = if reason.is_waiting() {
             (MessageSeverity::Warning, None)
+        } else if reason == CredentialStoreUnavailableReason::Unopenable {
+            (MessageSeverity::Error, self.set_aside.clone())
         } else {
             (MessageSeverity::Error, self.ask_again.clone())
         };

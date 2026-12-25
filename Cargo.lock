@@ -7883,6 +7883,7 @@ dependencies = [
  "agents",
  "base64 0.22.1",
  "blake3",
+ "chacha20poly1305",
  "chrono",
  "dbus",
  "dbus-secret-service",
@@ -7920,6 +7921,7 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "uuid",
+ "zeroize",
  "zip",
 ]
 

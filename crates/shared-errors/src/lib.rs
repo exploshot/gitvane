@@ -292,6 +292,7 @@ pub enum CredentialStoreUnavailableReason {
     Slow,
     Denied,
     ServiceMissing,
+    Unopenable,
     Unrecognised,
     Unfinished,
 }
@@ -310,6 +311,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
             Self::Slow => "waiting for an answer",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
+            Self::Unopenable => "saved sign-ins cannot be opened",
             Self::Unfinished => "no answer in time, not finished",
             Self::Unrecognised => "unrecognised failure",
         })

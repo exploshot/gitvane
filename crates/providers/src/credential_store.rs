@@ -1,9 +1,15 @@
+mod sealed;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use CredentialStoreUnavailableReason::{Slow, Unrecognised};
+use CredentialStoreUnavailableReason::{Slow, Unopenable, Unrecognised};
+pub use sealed::{
+    DEVICE_KEY_SERVICE, LEGACY_DEVICE_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT, SIGN_IN_KEY_SERVICE,
+    SealedKeychain,
+};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use tokio::sync::watch;
 
@@ -65,9 +71,16 @@ pub trait Keychain: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error>;
 }
 
-pub struct SystemKeychain;
+static SYSTEM_KEYCHAIN: LazyLock<Arc<SealedKeychain>> =
+    LazyLock::new(|| Arc::new(SealedKeychain::in_user_data_dir(Arc::new(OsKeychain))));
 
-impl Keychain for SystemKeychain {
+pub fn system() -> Arc<dyn Keychain> {
+    SYSTEM_KEYCHAIN.clone()
+}
+
+struct OsKeychain;
+
+impl Keychain for OsKeychain {
     fn read(
         &self,
         service: &str,
@@ -130,6 +143,7 @@ pub fn ask_again() -> Result<()> {
     let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
     let now = Instant::now();
     state.values_mut().for_each(|gate| gate.retry_at = now);
+    sealed::ask_again();
     Ok(())
 }
 
@@ -143,7 +157,7 @@ fn unavailable(reason: CredentialStoreUnavailableReason) -> Error {
 
 fn cooldown(reason: CredentialStoreUnavailableReason) -> Duration {
     match reason {
-        Slow => Duration::ZERO,
+        Slow | Unopenable => Duration::ZERO,
         _ => CREDENTIAL_STORE_COOLDOWN,
     }
 }
@@ -175,7 +189,11 @@ fn finish_mutation(gate: &mut Gate, kind: AccessKind) -> Result<()> {
 fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     use CredentialStoreUnavailableReason::*;
 
-    match std::error::Error::source(error) {
+    let cause = std::error::Error::source(error);
+    if let Some(sealed) = cause.and_then(|cause| cause.downcast_ref::<sealed::SealedFailure>()) {
+        return sealed.0;
+    }
+    match cause {
         #[cfg(target_os = "macos")]
         Some(cause) => {
             const USER_CANCELED: i32 = -128;
@@ -206,11 +224,21 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
 }
 
 pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
-    read_kind(service, account, AccessKind::Read, Arc::new(SystemKeychain))
+    read_kind(service, account, AccessKind::Read, system())
+}
+
+pub fn set_unopened_aside() -> Result<()> {
+    let sealed = Arc::clone(&SYSTEM_KEYCHAIN);
+    access(SIGN_IN_KEY_SERVICE, "", AccessKind::Mutation, CREDENTIAL_STORE_DEADLINE, move || {
+        sealed.set_unopened_aside()?;
+        Ok(None)
+    })
+    .map_err(unfinished)?;
+    Ok(())
 }
 
 pub fn read_fresh(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
-    read_fresh_with(service, account, Arc::new(SystemKeychain))
+    read_fresh_with(service, account, system())
 }
 
 pub fn read_fresh_with(
@@ -237,7 +265,7 @@ fn read_kind(
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
-    write_with(service, account, bytes, Arc::new(SystemKeychain))
+    write_with(service, account, bytes, system())
 }
 
 pub fn write_with(
@@ -255,7 +283,7 @@ pub fn write_guarded(
     bytes: &[u8],
     guard: CredentialMutationGuard,
 ) -> Result<()> {
-    write_guarded_with(service, account, bytes, Arc::new(SystemKeychain), guard)
+    write_guarded_with(service, account, bytes, system(), guard)
 }
 
 pub fn write_guarded_with(
@@ -300,7 +328,7 @@ fn write_kind(
 }
 
 pub fn delete(service: &str, account: &str) -> Result<()> {
-    delete_with(service, account, Arc::new(SystemKeychain))
+    delete_with(service, account, system())
 }
 
 pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) -> Result<()> {
@@ -308,7 +336,7 @@ pub fn delete_with(service: &str, account: &str, keychain: Arc<dyn Keychain>) ->
 }
 
 pub fn delete_guarded(service: &str, account: &str, guard: CredentialMutationGuard) -> Result<()> {
-    delete_guarded_with(service, account, Arc::new(SystemKeychain), guard)
+    delete_guarded_with(service, account, system(), guard)
 }
 
 pub fn delete_guarded_with(

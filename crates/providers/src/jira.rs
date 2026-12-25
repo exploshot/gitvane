@@ -135,7 +135,7 @@ pub struct OsJiraCredentialStore {
 
 impl Default for OsJiraCredentialStore {
     fn default() -> Self {
-        Self::with_keychain(Arc::new(credential_store::SystemKeychain))
+        Self::with_keychain(credential_store::system())
     }
 }
 

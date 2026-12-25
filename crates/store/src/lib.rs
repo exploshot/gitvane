@@ -153,6 +153,10 @@ pub use review_marks::{
 pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;
+mod sign_in_file;
+pub use sign_in_file::{MAX_SIGN_IN_FILE_BYTES, SignInFile, SignInFileLock};
+mod user_data_dir;
+pub use user_data_dir::{APP_IDENTIFIER, user_data_dir};
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;

@@ -106,6 +106,9 @@ pub const ACCOUNT_CREDENTIAL_UNFINISHED: &str = "The system keychain did not ans
     so this was not finished. Answer its question, then do it again.";
 pub const KEYCHAIN_SUMMARY: &str = "Saved sign-in not read yet";
 pub const KEYCHAIN_ASK_AGAIN: &str = "Ask again";
+pub const KEYCHAIN_SET_ASIDE: &str = "Set old file aside";
+pub const ACCOUNT_CREDENTIAL_UNOPENABLE: &str = "The saved sign-ins cannot be opened. \
+    Set the old file aside, then sign in again. The old file is kept.";
 pub const ACCOUNT_CREDENTIAL_LOCKED: &str =
     "Keychain access is locked. Unlock the keychain and retry.";
 pub const ACCOUNT_CREDENTIAL_DENIED: &str = "Keychain access was denied. Ask again to allow it.";
@@ -204,6 +207,7 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
         CredentialStoreUnavailableReason::Locked => ACCOUNT_CREDENTIAL_LOCKED,
         CredentialStoreUnavailableReason::Denied => ACCOUNT_CREDENTIAL_DENIED,
         CredentialStoreUnavailableReason::ServiceMissing => ACCOUNT_CREDENTIAL_SERVICE_MISSING,
+        CredentialStoreUnavailableReason::Unopenable => ACCOUNT_CREDENTIAL_UNOPENABLE,
         CredentialStoreUnavailableReason::Unrecognised => ACCOUNT_CREDENTIAL_UNRECOGNISED,
         CredentialStoreUnavailableReason::Unfinished => ACCOUNT_CREDENTIAL_UNFINISHED,
     }

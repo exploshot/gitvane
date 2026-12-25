@@ -102,6 +102,8 @@ mod retry_after;
 mod review_capture;
 #[path = "../review_repository.rs"]
 mod review_repository;
+#[path = "../sealed_keychain.rs"]
+mod sealed_keychain;
 #[path = "../subscription_auth.rs"]
 mod subscription_auth;
 mod support;

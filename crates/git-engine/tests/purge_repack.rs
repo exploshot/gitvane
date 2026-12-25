@@ -1311,7 +1311,7 @@ fn a_bundle_of_all_references_leaves_out_the_backups_of_a_purge() {
         revisions: Vec::new(),
         all: true,
     };
-    git_engine::bundle_create(path.to_str().unwrap(), &request).unwrap();
+    git_engine::bundle_create(path.to_str().unwrap(), &request, ENV).unwrap();
     let heads = git(path, &["bundle", "list-heads", file.to_str().unwrap()]);
     assert!(heads.contains("refs/heads/"), "{heads}");
     assert!(!heads.contains("refs/gitvane/"), "{heads}");

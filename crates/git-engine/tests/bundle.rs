@@ -41,7 +41,7 @@ fn pair(name: &str) -> Pair {
     let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
     let source = source.to_str().unwrap().to_owned();
     let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
-    bundle_create(&source, &request).unwrap();
+    bundle_create(&source, &request, ENV).unwrap();
     Pair { target: target.to_str().unwrap().to_owned(), file }
 }
 
@@ -112,7 +112,7 @@ fn create_refuses_option_like_revisions() {
     for flag in ["--since=yesterday", "--all", "--branches"] {
         let file = file.clone();
         let request = BundleCreateRequest { file, revisions: vec![flag.to_owned()], all: false };
-        let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
+        let error = bundle_create(source.to_str().unwrap(), &request, ENV).unwrap_err();
         assert!(matches!(error, Error::Validation { .. }), "{flag}: {error}");
     }
 }
@@ -127,7 +127,7 @@ fn create_refuses_an_empty_bundle() {
     let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
     let request =
         BundleCreateRequest { file, revisions: vec!["main..main".to_owned()], all: false };
-    let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
+    let error = bundle_create(source.to_str().unwrap(), &request, ENV).unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
 }
 
@@ -172,7 +172,7 @@ fn create_symmetric_difference_excludes_the_merge_base_as_a_prerequisite() {
         revisions: vec![format!("{branch_short}...feature-side")],
         all: false,
     };
-    bundle_create(source.to_str().unwrap(), &request).unwrap();
+    bundle_create(source.to_str().unwrap(), &request, ENV).unwrap();
     let (prerequisites, heads) = read_bundle_header(Path::new(&file));
     assert_eq!(prerequisites, vec![base.to_string()]);
     let mut oids: Vec<String> = heads.iter().map(|(oid, _)| oid.clone()).collect();
@@ -264,7 +264,7 @@ fn mine_bundle_header(
 ) -> (Vec<String>, Vec<(String, String)>) {
     let path = dir.join(bundle_name);
     let request = BundleCreateRequest { file: path.to_str().unwrap().to_owned(), revisions, all };
-    bundle_create(repo_path, &request).unwrap();
+    bundle_create(repo_path, &request, ENV).unwrap();
     read_bundle_header(&path)
 }
 
@@ -412,7 +412,7 @@ fn create_matches_real_git_header_for_every_argument_form() {
         revisions: nothing_left.map(str::to_owned).to_vec(),
         all: false,
     };
-    let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
+    let error = bundle_create(source.to_str().unwrap(), &request, ENV).unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
 }
 
@@ -463,7 +463,7 @@ fn create_all_bundle_clones_and_passes_real_git_fsck() {
     commit_all(&repo, "base", None);
     let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
     let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
-    bundle_create(source.to_str().unwrap(), &request).unwrap();
+    bundle_create(source.to_str().unwrap(), &request, ENV).unwrap();
 
     let clone_dir: PathBuf = scratch_repo_path("bundle-real-git-fsck-clone");
     std::fs::remove_dir_all(&clone_dir).ok();
@@ -557,7 +557,7 @@ fn fetch_into_a_shallow_repository_succeeds() {
         revisions: vec![format!("^{second}")],
         all: true,
     };
-    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+    bundle_create(source_path.to_str().unwrap(), &request, ENV).unwrap();
 
     let fetch_request =
         BundleFetchRequest { file: bundle_path.to_str().unwrap().to_owned(), refspecs: Vec::new() };
@@ -591,7 +591,7 @@ fn incoming(name: &str) -> Incoming {
     commit_staged_to(&source, Some("refs/heads/other"), &[base], "other", &signature);
     let file = source_path.join(BUNDLE_FILE).to_str().unwrap().to_owned();
     let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
-    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+    bundle_create(source_path.to_str().unwrap(), &request, ENV).unwrap();
     let target_path = scratch_repo_path(name);
     let target = Repository::init(&target_path).unwrap();
     Incoming { source, target, target_path, file, base, tip }
@@ -725,7 +725,7 @@ fn verify_accepts_a_prerequisite_exactly_when_its_history_is_complete() {
         revisions: vec!["work".to_owned(), "^v1".to_owned()],
         all: false,
     };
-    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+    bundle_create(source_path.to_str().unwrap(), &request, ENV).unwrap();
     let (prerequisites, _) = read_bundle_header(Path::new(&file));
     assert_eq!(prerequisites, [incoming.base.to_string()]);
     let target = incoming.target_path.to_str().unwrap();

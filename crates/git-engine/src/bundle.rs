@@ -48,6 +48,7 @@ const NOT_A_FILE: &str = "bundle path is not a regular file";
 pub fn bundle_create(
     repo_path: &str,
     request: &BundleCreateRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
@@ -55,8 +56,8 @@ pub fn bundle_create(
     }
     require_arguments(&request.revisions)?;
     require_absent_file(&file, &request.file)?;
-    let repository = open_repository(repo_path)?;
-    let header = bundle_file::create(&repository, request, &file)?;
+    let repository = crate::caller_config::open(repo_path, environment)?;
+    let header = bundle_file::create(&repository, request, &file, environment)?;
     Ok(report(&request.file, header))
 }
 

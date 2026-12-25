@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
@@ -9,8 +9,10 @@ use git2::{Commit, Object, ObjectFormat, ObjectType, Oid, Reference, References,
 use shared_errors::Error;
 use shared_types::BundleCreateRequest;
 
+use crate::GitEnvironmentPolicy;
 use crate::atomic_write::sync_file;
 use crate::history_purge::PURGE_BACKUP_REF_PREFIX;
+use crate::promisor;
 use crate::purge_repack::{Walker, is_partial_clone, settle_pack};
 use crate::ref_ledger::is_recovery_ref_bytes;
 use crate::repository::git_err;
@@ -355,15 +357,24 @@ pub(crate) fn selected_commits(
     walk.map(|oid| oid.map_err(|error| git_err(OPERATION, error))).collect()
 }
 
-fn selected_objects(repo: &Repository, wanted: &Wanted) -> Result<(HashSet<Oid>, Vec<Oid>), Error> {
+fn selected_objects(
+    repo: &Repository,
+    wanted: &Wanted,
+    environment: GitEnvironmentPolicy,
+) -> Result<(HashSet<Oid>, Vec<Oid>), Error> {
     let commits = selected_commits(repo, &wanted.include, &wanted.exclude)?;
     let mut boundary = HashSet::new();
+    let mut roots = BTreeSet::new();
     let mut selected = Walker::new(repo, HashSet::new());
     let mut excluded = Walker::with_partial_clone(repo, HashSet::new(), true);
     for oid in &commits {
         let commit = repo.find_commit(*oid).map_err(|error| git_err(OPERATION, error))?;
-        selected.enqueue(commit.tree_id())?;
+        roots.insert(commit.tree_id());
         boundary.extend(commit.parent_ids().filter(|parent| !commits.contains(parent)));
+    }
+    promisor::complete_trees(repo, environment, roots.clone())?;
+    for root in roots {
+        selected.enqueue(root)?;
     }
     for oid in &boundary {
         let commit = repo.find_commit(*oid).map_err(|error| git_err(OPERATION, error))?;
@@ -514,6 +525,7 @@ pub(crate) fn create(
     repo: &Repository,
     request: &BundleCreateRequest,
     destination: &Path,
+    environment: GitEnvironmentPolicy,
 ) -> Result<BundleHeader, Error> {
     let file = &request.file;
     let mut wanted = Wanted::default();
@@ -522,7 +534,7 @@ pub(crate) fn create(
     }
     wanted.merge(resolve_revisions(repo, &request.revisions, file)?);
     let (pack_objects, prerequisites) =
-        selected_objects(repo, &wanted).map_err(|error| refusal(file, error))?;
+        selected_objects(repo, &wanted, environment).map_err(|error| refusal(file, error))?;
     let heads = ref_lines(wanted.named, &pack_objects, file)?;
     let header = encode_header(repo, &prerequisites, &heads, file)?;
     let mut write_error: Option<Error> = None;

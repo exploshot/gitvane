@@ -116,6 +116,7 @@ fn flagged_remote(config: &Config) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
+#[derive(Clone)]
 struct Promisor {
     git_directory: PathBuf,
     remote_name: String,
@@ -126,24 +127,63 @@ pub(crate) fn attach(repo: &Repository, environment: GitEnvironmentPolicy) -> Re
     attached(repo, environment).map(|_| ())
 }
 
+fn configured(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<Promisor>, Error> {
+    let git_directory = repo.path().to_path_buf();
+    Ok(promisor_remote(repo)?.map(|remote_name| Promisor {
+        git_directory,
+        remote_name,
+        environment,
+    }))
+}
+
+pub(crate) fn complete_trees(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    roots: BTreeSet<Oid>,
+) -> Result<(), Error> {
+    let Some(promisor) = configured(repo, environment)? else {
+        return Ok(());
+    };
+    let mut seen = roots.clone();
+    let mut level = roots;
+    let mut blobs = BTreeSet::new();
+    while !level.is_empty() {
+        promisor.fetch_absent(repo, level.clone())?;
+        let mut below = BTreeSet::new();
+        for oid in level {
+            for entry in repo.find_tree(oid).map_err(failed)?.iter() {
+                match entry.kind() {
+                    Some(ObjectType::Tree) if seen.insert(entry.id()) => {
+                        below.insert(entry.id());
+                    }
+                    Some(ObjectType::Blob) => {
+                        blobs.insert(entry.id());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        level = below;
+    }
+    promisor.fetch_absent(repo, blobs)
+}
+
 fn attached(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<Promisor>, Error> {
-    let Some(remote_name) = promisor_remote(repo)? else {
+    let Some(supplier) = configured(repo, environment)? else {
         return Ok(None);
     };
-    let promisor = |remote_name| Promisor {
-        git_directory: repo.path().to_path_buf(),
-        remote_name,
-        environment,
-    };
-    let supplier = promisor(remote_name.clone());
+    let promisor = supplier.clone();
     let refusals = Mutex::new(HashMap::new());
     repo.odb()
         .and_then(|odb| odb.set_missing_object_callback(move |oid| supplier.supply(&refusals, oid)))
         .map_err(failed)?;
-    Ok(Some(promisor(remote_name)))
+    Ok(Some(promisor))
 }
 
 pub(crate) fn prepare_checkout(
@@ -196,9 +236,11 @@ impl Promisor {
     fn fetch_absent(&self, repo: &Repository, wanted: BTreeSet<Oid>) -> Result<(), Error> {
         let odb = repo.odb().map_err(failed)?;
         odb.refresh().map_err(failed)?;
+        let empty_tree =
+            Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format()).map_err(failed)?;
         let absent: Vec<Oid> = wanted
             .into_iter()
-            .filter(|oid| !odb.exists_ext(*oid, OdbLookupFlags::NO_REFRESH))
+            .filter(|oid| *oid != empty_tree && !odb.exists_ext(*oid, OdbLookupFlags::NO_REFRESH))
             .collect();
         for batch in absent.chunks(MAX_WANTED_OBJECTS) {
             self.fetch(batch)?;

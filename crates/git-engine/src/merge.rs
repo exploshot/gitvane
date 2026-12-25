@@ -7,7 +7,6 @@ use std::os::unix::ffi::OsStrExt;
 
 use crate::StructuralPolicy;
 use crate::autostash::{self, AutostashFile};
-use crate::caller_config;
 use crate::commit_message::conflict_comment;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,

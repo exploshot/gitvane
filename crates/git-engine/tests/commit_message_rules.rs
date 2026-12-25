@@ -58,7 +58,7 @@ fn an_unusable_rule_is_named_with_its_reason_and_an_untracked_one_is_ignored() {
     config.set_str("commit.template", "absent.txt").unwrap();
     assert_eq!(reasons(), [template(MaterialOmission::Missing)]);
 
-    write_file(&directory, ".gitmessage", &"x".repeat(8 * 1024 + 1));
+    write_file(&directory, ".gitmessage", "x".repeat(8 * 1024 + 1));
     stage(&repo, ".gitmessage");
     assert_eq!(
         reasons(),

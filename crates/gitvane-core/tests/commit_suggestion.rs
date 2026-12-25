@@ -328,6 +328,7 @@ fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
         open_lanes: Default::default(),
         next_cursor: None,
         has_more: false,
+        truncation: None,
     }
 }
 

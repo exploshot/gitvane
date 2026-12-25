@@ -150,6 +150,13 @@ const TYPE_WORDS: [&str; 45] = [
     "value",
     "x25519",
 ];
+const WORD_SEPARATORS: [char; 7] = ['_', '-', '.', '/', ':', '[', ']'];
+const ORDINARY_WORD_MAX_LETTERS: usize = 24;
+const ORDINARY_WORD_MAX_DIGITS: usize = 5;
+const TYPE_SEPARATOR: char = ':';
+const TYPE_SCAN_BYTES: usize = 64;
+const TYPE_ENDS: [char; 7] = ['(', ')', '{', '}', ';', '"', '='];
+const LITERAL_MARKS: [char; 3] = ['b', 'r', '#'];
 const REFERENCE_STARTS: [char; 3] = ['$', '<', '{'];
 const PATH_JOINER: &str = "::";
 const DIFF_MARKS: [char; 3] = ['+', '-', ' '];
@@ -237,7 +244,10 @@ pub(crate) fn secret_hunk_lines(lines: &[&str], key_in_file: bool) -> Vec<bool> 
 fn holds_token(line: &str) -> bool {
     line.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))).any(|word| {
         word.len() >= TOKEN_MIN_BYTES
-            && TOKEN_PREFIXES.iter().any(|prefix| word.starts_with(prefix))
+            && TOKEN_PREFIXES
+                .iter()
+                .filter_map(|prefix| word.strip_prefix(prefix))
+                .any(|rest| !is_lowercase_name(rest))
     })
 }
 
@@ -254,6 +264,12 @@ fn holds_url_password(line: &str) -> bool {
 fn holds_assigned(line: &str) -> bool {
     line.match_indices(ASSIGNMENTS).any(|(at, operator)| {
         let before = &line[..at];
+        let rest = &line[at + operator.len()..];
+        if operator.starts_with(BARE_ASSIGNMENT)
+            && typed_name(before).is_some_and(|name| is_typed_secret(name, rest))
+        {
+            return true;
+        }
         let name = before.trim_end();
         let key = name.trim_end_matches(QUOTES);
         let password = ends_with_key(key, &PASSWORD_KEYS);
@@ -261,13 +277,63 @@ fn holds_assigned(line: &str) -> bool {
         if !password && !secret {
             return false;
         }
-        let rest = &line[at + operator.len()..];
         let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
         let value = scanned(rest.trim_start());
         (bare && is_bare_password(scanned(rest)))
             || (password && is_literal_password(value))
             || (secret && is_literal_secret(key, value))
     })
+}
+
+fn typed_name(before: &str) -> Option<&str> {
+    let start = before.floor_char_boundary(before.len().saturating_sub(TYPE_SCAN_BYTES));
+    let (at, _) = before[start..].rmatch_indices(TYPE_SEPARATOR).find(|(at, _)| {
+        !before[..start + at].ends_with(TYPE_SEPARATOR)
+            && !before[start + at + 1..].starts_with(TYPE_SEPARATOR)
+    })?;
+    let (name, annotation) = before.split_at(start + at);
+    (!annotation.contains(TYPE_ENDS)).then(|| name.trim_end())
+}
+
+fn is_typed_secret(name: &str, rest: &str) -> bool {
+    let password = ends_with_key(name, &PASSWORD_KEYS);
+    if !password && !ends_with_key(name, &SECRET_KEYS) {
+        return false;
+    }
+    let shortest = if password { PASSWORD_MIN_BYTES } else { SECRET_MIN_BYTES };
+    scanned(rest.trim_start())
+        .trim_start_matches(LITERAL_MARKS)
+        .strip_prefix(QUOTES)
+        .and_then(|quoted| quoted.split(QUOTES).next())
+        .is_some_and(|literal| {
+            literal.len() >= shortest
+                && !literal.contains(char::is_whitespace)
+                && !literal.starts_with(REFERENCE_STARTS)
+                && (!is_ordinary(literal) || (password && has_digit(literal)))
+        })
+}
+
+fn is_ordinary(literal: &str) -> bool {
+    is_plain_word(literal)
+        || !literal.contains(char::is_alphanumeric)
+        || literal.split(WORD_SEPARATORS).filter(|word| !word.is_empty()).all(|word| {
+            let parts = if is_mixed(word) { word_parts(word) } else { vec![word] };
+            parts.iter().all(|part| is_ordinary_word(part))
+                && (parts.len() == 1 || parts.len() * WORD_MIN_BYTES <= word.len())
+        })
+}
+
+fn is_ordinary_word(word: &str) -> bool {
+    let letters = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    letters.len() <= ORDINARY_WORD_MAX_LETTERS
+        && word.len() - letters.len() <= ORDINARY_WORD_MAX_DIGITS
+        && letters.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
+fn is_lowercase_name(text: &str) -> bool {
+    text.contains(NAME_JOINERS)
+        && !text.contains(|c: char| c.is_ascii_uppercase())
+        && is_ordinary(text)
 }
 
 fn ends_with_key(name: &str, keys: &[&str]) -> bool {

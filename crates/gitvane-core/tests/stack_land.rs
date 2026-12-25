@@ -263,6 +263,7 @@ impl StackLandProvider for FakeProvider {
     fn queue_standing(
         &self,
         binding: &StackProviderBinding,
+        _trunk_branch: &str,
     ) -> shared_errors::Result<MergeQueueStanding> {
         Ok(match self.queue.lock().unwrap().get(&binding.change_request_number) {
             Some(standing) => standing.clone(),
@@ -1006,4 +1007,32 @@ fn protection_removed_while_waiting_queues_nothing_further() {
     assert!(receipt.recoverable);
     assert!(receipt.failure.is_some());
     assert_eq!(provider.writes(), ["enqueue:11", "retarget:12"]);
+}
+
+#[test]
+fn pending_checks_and_conflicts_stop_with_their_own_reason() {
+    let (fixture, provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    for (standing, expected) in [
+        (
+            MergeQueueStanding::ChecksPending,
+            StackRejection::LandChecksPending {
+                branch_name: FIRST.to_owned(),
+                number: FIRST_NUMBER,
+            },
+        ),
+        (
+            MergeQueueStanding::Conflicting,
+            StackRejection::LandLayerConflicts {
+                branch_name: FIRST.to_owned(),
+                number: FIRST_NUMBER,
+                trunk_branch: TRUNK.to_owned(),
+            },
+        ),
+    ] {
+        provider.queue.lock().unwrap().insert(FIRST_NUMBER, standing);
+        let receipt = land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+        assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
+    }
+    assert!(provider.writes().is_empty());
 }

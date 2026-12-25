@@ -118,6 +118,8 @@ pub struct StackPullRequestRef {
 pub enum MergeQueueStanding {
     NotRequired,
     Absent,
+    ChecksPending,
+    Conflicting,
     Queued { position: i64 },
     Removed { reason: Option<String> },
 }

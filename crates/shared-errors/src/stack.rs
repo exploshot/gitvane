@@ -32,6 +32,14 @@ pub enum StackRejection {
     LandPreviewStale { stack_id: String },
     #[error("pull request {number} for '{branch_name}' has a different source repository")]
     LandSourceRepositoryMismatch { branch_name: String, number: u64 },
+    #[error(
+        "checks of pull request {number} for '{branch_name}' are still running; continue the land when they are done"
+    )]
+    LandChecksPending { branch_name: String, number: u64 },
+    #[error(
+        "pull request {number} for '{branch_name}' conflicts with '{trunk_branch}'; restack the stack, submit it and preview the land again"
+    )]
+    LandLayerConflicts { branch_name: String, number: u64, trunk_branch: String },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]

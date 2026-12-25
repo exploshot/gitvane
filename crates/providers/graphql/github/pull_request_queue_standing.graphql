@@ -1,10 +1,12 @@
-query PullRequestQueueStanding($owner: String!, $name: String!, $number: Int!) {
+query PullRequestQueueStanding($owner: String!, $name: String!, $number: Int!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     databaseId
+    mergeQueue(branch: $branch) { id }
     pullRequest(number: $number) {
       headRefOid
-      isMergeQueueEnabled
+      mergeable
       mergeQueueEntry { position }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
         nodes {
           __typename

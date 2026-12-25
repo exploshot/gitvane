@@ -95,7 +95,11 @@ pub trait StackLandProvider: Send + Sync {
         head_oid: &str,
         expected_base: &str,
     ) -> Result<WriteOutcome<ChangeRequest>>;
-    fn queue_standing(&self, binding: &StackProviderBinding) -> Result<MergeQueueStanding>;
+    fn queue_standing(
+        &self,
+        binding: &StackProviderBinding,
+        trunk_branch: &str,
+    ) -> Result<MergeQueueStanding>;
     fn retarget(
         &self,
         binding: &StackProviderBinding,
@@ -153,12 +157,17 @@ impl StackLandProvider for ConnectedStackLandProvider {
         ))
     }
 
-    fn queue_standing(&self, binding: &StackProviderBinding) -> Result<MergeQueueStanding> {
+    fn queue_standing(
+        &self,
+        binding: &StackProviderBinding,
+        trunk_branch: &str,
+    ) -> Result<MergeQueueStanding> {
         let bound = bound_for(&self.repositories, binding)?;
         block_on(bound.connection.adapter().github_merge_queue_standing(
             &bound.identity,
             binding.change_request_number,
             &binding.last_seen_head_oid,
+            trunk_branch,
         ))
     }
 
@@ -361,13 +370,14 @@ pub fn preview_with_provider(
             state,
         });
     }
-    let merge_queue = match requests_bottom_to_top
-        .iter()
-        .find(|plan| plan.current_base == stack.trunk_branch)
-    {
-        Some(plan) => provider.queue_standing(&plan.binding)? != MergeQueueStanding::NotRequired,
-        None => false,
-    };
+    let merge_queue =
+        match requests_bottom_to_top.iter().find(|plan| plan.current_base == stack.trunk_branch) {
+            Some(plan) => {
+                provider.queue_standing(&plan.binding, &stack.trunk_branch)?
+                    != MergeQueueStanding::NotRequired
+            }
+            None => false,
+        };
     let trunk_tip_oid = if merge_queue {
         repository.remote_trunk_tip(remote_name, &stack.trunk_branch)?
     } else {
@@ -561,7 +571,7 @@ fn queue_step(
         }
     }
     completed.retargeted = plan.current_base != preview.trunk_branch;
-    match provider.queue_standing(&plan.binding)? {
+    match provider.queue_standing(&plan.binding, &preview.trunk_branch)? {
         MergeQueueStanding::NotRequired => {
             return Err(Error::Validation { reason: QUEUE_NOT_REQUIRED.to_owned() });
         }
@@ -571,6 +581,19 @@ fn queue_step(
                 None => QUEUE_REMOVED.to_owned(),
             };
             return Err(Error::Validation { reason });
+        }
+        MergeQueueStanding::ChecksPending => {
+            return Err(rejection(StackRejection::LandChecksPending {
+                branch_name: plan.branch_name.clone(),
+                number: plan.binding.change_request_number,
+            }));
+        }
+        MergeQueueStanding::Conflicting => {
+            return Err(rejection(StackRejection::LandLayerConflicts {
+                branch_name: plan.branch_name.clone(),
+                number: plan.binding.change_request_number,
+                trunk_branch: preview.trunk_branch.clone(),
+            }));
         }
         MergeQueueStanding::Queued { position } => completed.queue_position = Some(position),
         MergeQueueStanding::Absent => {

@@ -499,6 +499,8 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     LandProviderUnsupported { .. },
     LandPreviewStale { .. },
     LandSourceRepositoryMismatch { .. },
+    LandChecksPending { .. },
+    LandLayerConflicts { .. },
     TooManyNodes { .. },
     TooManyEdges { .. },
     DuplicateBranchName { .. },

@@ -209,8 +209,10 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
+        base_branch: &str,
     ) -> Result<MergeQueueStanding> {
         use standing::PullRequestQueueStandingRepositoryPullRequestTimelineItemsNodes as Event;
+        use standing::{MergeableState as Mergeable, StatusState};
 
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
@@ -222,6 +224,7 @@ impl GithubAdapter {
                 owner: owner.to_owned(),
                 name: name.to_owned(),
                 number: i64::from(checked_pr_number(number)?),
+                branch: wire::ref_name(base_branch, "base_branch")?,
             })
             .await?;
         let repo = data.repository.ok_or_else(|| wire::rejected("repository"))?;
@@ -236,15 +239,23 @@ impl GithubAdapter {
         if let Some(entry) = pull.merge_queue_entry {
             return Ok(MergeQueueStanding::Queued { position: entry.position });
         }
-        if !pull.is_merge_queue_enabled {
+        if repo.merge_queue.is_none() {
             return Ok(MergeQueueStanding::NotRequired);
         }
         let events =
             pull.timeline_items.nodes.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
-        Ok(match events.into_iter().flatten().last() {
-            Some(Event::RemovedFromMergeQueueEvent(event)) => {
-                MergeQueueStanding::Removed { reason: event.reason }
-            }
+        if let Some(Event::RemovedFromMergeQueueEvent(event)) = events.into_iter().flatten().last()
+        {
+            return Ok(MergeQueueStanding::Removed { reason: event.reason });
+        }
+        if matches!(pull.mergeable, Mergeable::CONFLICTING) {
+            return Ok(MergeQueueStanding::Conflicting);
+        }
+        let commits = pull.commits.nodes.ok_or_else(|| wire::rejected("commits.nodes"))?;
+        let rollup =
+            commits.into_iter().flatten().last().and_then(|node| node.commit.status_check_rollup);
+        Ok(match rollup.map(|rollup| rollup.state) {
+            Some(StatusState::PENDING | StatusState::EXPECTED) => MergeQueueStanding::ChecksPending,
             _ => MergeQueueStanding::Absent,
         })
     }

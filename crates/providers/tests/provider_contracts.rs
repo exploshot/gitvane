@@ -1874,28 +1874,37 @@ mod github_merge_controls {
     #[tokio::test]
     async fn queue_standing_names_the_place_the_removal_and_a_missing_queue() {
         let database_id = probe()["data"]["repository"]["databaseId"].clone();
-        let reply = |enabled: bool, entry: Value, events: Value| {
-            json!({"data":{"repository":{"databaseId":database_id,"pullRequest":{
-                "headRefOid":HEAD,"isMergeQueueEnabled":enabled,"mergeQueueEntry":entry,
-                "timelineItems":{"nodes":events}}}}})
+        let reply = |queue: Value, entry: Value, events: Value, mergeable: &str, checks: &str| {
+            json!({"data":{"repository":{"databaseId":database_id,"mergeQueue":queue,
+                "pullRequest":{
+                    "headRefOid":HEAD,"mergeable":mergeable,"mergeQueueEntry":entry,
+                    "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":checks}}}]},
+                    "timelineItems":{"nodes":events}}}}})
         };
+        let queue = json!({"id":"MQ_test"});
         let removed =
             json!([{"__typename":"RemovedFromMergeQueueEvent","reason":"failing checks"}]);
         let added = json!([{"__typename":"AddedToMergeQueueEvent"}]);
+        let none = json!([]);
         let (github, repo, transport) = adapter(vec![
-            reply(true, json!({"position":3}), added.clone()),
-            reply(true, Value::Null, removed),
-            reply(true, Value::Null, added),
-            reply(false, Value::Null, json!([])),
+            reply(queue.clone(), json!({"position":3}), added.clone(), "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, removed, "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, added, "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, none.clone(), "MERGEABLE", "PENDING"),
+            reply(queue, Value::Null, none.clone(), "CONFLICTING", "SUCCESS"),
+            reply(Value::Null, Value::Null, none, "MERGEABLE", "SUCCESS"),
         ]);
         let expected = [
             MergeQueueStanding::Queued { position: 3 },
             MergeQueueStanding::Removed { reason: Some("failing checks".to_owned()) },
             MergeQueueStanding::Absent,
+            MergeQueueStanding::ChecksPending,
+            MergeQueueStanding::Conflicting,
             MergeQueueStanding::NotRequired,
         ];
         for standing in &expected {
-            assert_eq!(&github.merge_queue_standing(&repo, 7, HEAD).await.unwrap(), standing);
+            let observed = github.merge_queue_standing(&repo, 7, HEAD, "main").await.unwrap();
+            assert_eq!(&observed, standing);
         }
         transport.assert_exhausted(expected.len());
     }

@@ -31,6 +31,8 @@ const REFLOG_TAG: &str = "cherry-pick";
 const MERGE_MSG_FILE: &str = "MERGE_MSG";
 const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
 const NOT_REWINDING_NOTE: &str = "Not rewinding, check your HEAD!";
+const NO_COMMIT_CONTINUE_UNSUPPORTED: &str =
+    "cherry-pick --no-commit cannot continue past a conflict";
 
 fn no_checkpoint() -> Result<(), Error> {
     Ok(())
@@ -90,6 +92,13 @@ fn continue_with_resolution_commit(
     environment: GitEnvironmentPolicy,
     current: Oid,
 ) -> Result<CherryPickOutcome, Error> {
+    if crate::sequencer::read_sequencer_options(repo)?.no_commit {
+        // -n never commits, so nothing marks this step done; the next step
+        // would then need the index, not HEAD, as its base, which git
+        // itself gets wrong too and refuses (exp-join16/seq/t3, NGG-4248).
+        return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
+    }
+    let remaining = pending_remaining(repo)?;
     let message = read_merge_message(repo)?;
     let head = head_oid(repo)?;
     let draft = CommitRequestDraft {
@@ -113,7 +122,6 @@ fn continue_with_resolution_commit(
         allow_empty: false,
         reflog: Vec::new(),
     };
-    let remaining = pending_remaining(repo)?;
     let written = commit_index(repo, environment, draft)?;
     let outcome = run_sequence(repo, environment, remaining.clone(), !remaining.is_empty())?;
     Ok(with_hook_output(outcome, written.stderr))
@@ -156,11 +164,16 @@ pub fn abort_cherry_pick(
         Some(oid) => oid,
         None => head_oid(&repo)?,
     };
-    // An abort that never moved HEAD restores the index and worktree only;
-    // unlike --skip it writes no ORIG_HEAD and no reflog entry (NGG-4248).
-    let restore_tree =
-        repo.find_commit(restore_to).map_err(|error| git_err(OPERATION, error))?.tree_id();
-    crate::tree_switch::reset_merge(&repo, environment, restore_tree)?;
+    // git writes ORIG_HEAD and a "reset: moving to <oid>" reflog entry even
+    // when HEAD does not move (exp-join16/seq/t1, t2; NGG-4248).
+    crate::tree_switch::reset_to(
+        &repo,
+        environment,
+        crate::tree_switch::ResetKind::Merge,
+        restore_to,
+        &restore_to.to_string(),
+        None,
+    )?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     SequencerFiles::remove(&repo)?;
     let outcome = CommitOutcome { stderr: None, ..head_outcome(&repo)? };

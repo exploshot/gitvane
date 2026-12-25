@@ -182,7 +182,7 @@ fn a_blocked_checkout_reports_an_error_and_next_continues() {
     let error =
         git_engine::step_bisect(repo_path, &worktree_path, &current, BisectVerdict::Good, ENV)
             .unwrap_err();
-    assert!(matches!(error, Error::Bisect { reason: BisectRejection::Git { .. } }));
+    assert!(matches!(error, Error::Bisect { reason: BisectRejection::LocalChanges { .. } }));
 
     let states = git_engine::read_bisect_states(repo_path, ENV, &|| Ok(())).unwrap();
     let refreshed = states.into_iter().find(|entry| entry.worktree_path == worktree_path).unwrap();

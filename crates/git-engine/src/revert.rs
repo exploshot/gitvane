@@ -298,6 +298,9 @@ fn continue_revert_sequence(
             }
         }
     }
+    // git removes sequencer/ once the last queued step lands; a git-started
+    // sequence we finish must leave the same clean state (NGG-4248 join16).
+    crate::operation_state::SequencerFiles::remove(repo)?;
     head_outcome(repo)
 }
 
@@ -328,9 +331,16 @@ pub fn abort_revert(
             .map(|commit| commit.id())
             .map_err(|error| git_err(REVERT, error))?,
     };
-    let restore_tree =
-        repo.find_commit(restore_to).map_err(|error| git_err(REVERT, error))?.tree_id();
-    crate::tree_switch::reset_merge(&repo, environment, restore_tree)?;
+    // git writes ORIG_HEAD and a "reset: moving to <oid>" reflog entry even
+    // when HEAD does not move (exp-join16/seq/t1, t2; NGG-4248).
+    crate::tree_switch::reset_to(
+        &repo,
+        environment,
+        crate::tree_switch::ResetKind::Merge,
+        restore_to,
+        &restore_to.to_string(),
+        None,
+    )?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     crate::operation_state::SequencerFiles::remove(&repo)?;
     let outcome = CommitOutcome { stderr: None, ..head_outcome(&repo)? };

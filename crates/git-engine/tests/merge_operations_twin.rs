@@ -795,6 +795,19 @@ fn cherry_pick_sequence_options_match_stock_git() {
         fs::write(conflict_path.join("file"), "resolved\n").expect("resolve conflict");
         real_git(conflict_path, &["add", "file"]);
     }
+    if case == "no-commit" {
+        // -n leaves no commit to mark this step done, so continuing past a
+        // conflict would need the index, not HEAD, as the next step's
+        // base; real git gets this wrong too and refuses with "local
+        // changes would be overwritten" (exp-join16/seq/t3, NGG-4248). We
+        // only check that both sides refuse, not the exact state, for
+        // this one combination.
+        let control = real_git_output(&twin.git_path, &["cherry-pick", "--continue"]);
+        assert!(!control.status.success(), "{case}: git must also refuse");
+        let result = continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller);
+        assert!(result.is_err(), "{case}: gitvane must refuse like git: {result:?}");
+        return;
+    }
     real_git(&twin.git_path, &["cherry-pick", "--continue"]);
     continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
         .expect("continue a git-started pick honouring sequencer/opts");

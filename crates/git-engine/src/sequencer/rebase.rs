@@ -1207,6 +1207,9 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
+        // git removes REBASE_HEAD once the last step lands; only --abort
+        // cleared it before (NGG-4248 join16, exp-join16/seq/t7).
+        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
         self.clear_stop()
     }
 

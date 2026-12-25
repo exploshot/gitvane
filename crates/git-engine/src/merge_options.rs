@@ -121,7 +121,14 @@ pub(crate) fn parse_strategy_options(raw: &[u8]) -> Result<MergeOptions, Error> 
     let text = std::str::from_utf8(raw)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     let mut options = MergeOptions::default();
-    for token in tokenize(text)? {
+    for raw_token in tokenize(text)? {
+        // strategy_opts holds a quoted bare name on this engine's git and
+        // an unquoted "--option" token on another; both name one option
+        // (NGG-4248 join16, exp-join16/seq/t4).
+        let token = match raw_token.strip_prefix("--") {
+            Some(rest) => rest.to_owned(),
+            None => raw_token,
+        };
         match token.as_str() {
             "" => continue,
             "ours" => options.file_favor = FileFavor::Ours,

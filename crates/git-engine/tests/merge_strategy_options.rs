@@ -185,6 +185,12 @@ fn resolve(path: &Path, file: &str, content: &[u8]) {
     real_git(path, &["add", "--", file]);
 }
 
+// -X subtree=vendor/lib shifts our side under that prefix, so the real
+// conflict path is nested there too (exp-join16/seq/t6, NGG-4248).
+fn conflict_path(case: &str, file: &str) -> String {
+    if case.starts_with("subtree") { format!("vendor/lib/{file}") } else { file.to_owned() }
+}
+
 #[test]
 fn strategy_options_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
@@ -207,7 +213,7 @@ fn strategy_options_match_stock_git() {
     );
     assert!(twin.git.path().join("rebase-merge").is_dir(), "{case}: git rebase-merge state");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        resolve(path, "trigger.txt", RESOLVED_TRIGGER);
+        resolve(path, &conflict_path(&case, "trigger.txt"), RESOLVED_TRIGGER);
     }
     let control_first = real_git_output(&twin.git_path, &["rebase", "--continue"]);
     let gitvane_path = twin.gitvane_path.to_str().expect("gitvane path utf8");
@@ -226,7 +232,7 @@ fn strategy_options_match_stock_git() {
         );
         assert!(gitvane_first.is_err(), "{case}: gitvane must also re-pause");
         for path in [&twin.gitvane_path, &twin.git_path] {
-            resolve(path, "subject.txt", RESOLVED_SUBJECT);
+            resolve(path, &conflict_path(&case, "subject.txt"), RESOLVED_SUBJECT);
         }
         let control_second = real_git_output(&twin.git_path, &["rebase", "--continue"]);
         assert!(

@@ -130,12 +130,14 @@ fn subprocess_binding_child() {
         format!("gitdir: {}\n", target.join(".git").display()),
         "the checkout .git pointer must carry the hook's redirect"
     );
-    let reopened = git_engine::repository_metadata(checkout.to_str().unwrap());
+    let reopened = git_engine::with_repository_binding(checkout, &admitted, || {
+        git_engine::repository_metadata(checkout.to_str().unwrap())
+    });
     assert!(
         matches!(
             reopened,
             Err(shared_errors::Error::RepositoryMetadataChanged { role: "common directory", ref path })
-                if *path == checkout.join(".git")
+                if *path == target.join(".git")
         ),
         "{reopened:?}"
     );

@@ -355,10 +355,12 @@ fn process_one_rename(
                     path_text(old),
                     path_text(new),
                 ));
-                acc.conflicts.push(ConflictStages {
-                    path: new.to_vec(),
-                    entries: [stage_entry(Some(base_entry)), stage_entry(Some(moved_entry)), None],
-                });
+                let moved = stage_entry(Some(moved_entry));
+                let entries = match side {
+                    Side::Ours => [stage_entry(Some(base_entry)), moved, None],
+                    Side::Theirs => [stage_entry(Some(base_entry)), None, moved],
+                };
+                acc.conflicts.push(ConflictStages { path: new.to_vec(), entries });
             }
             acc.result.insert(new.to_vec(), moved_entry);
             Ok(())

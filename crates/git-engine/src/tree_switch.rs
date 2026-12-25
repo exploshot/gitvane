@@ -401,23 +401,49 @@ fn refuse_case_only_collisions(
     if !config_flag(repo, IGNORE_CASE_KEY)? {
         return Ok(());
     }
-    let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // A conflicted index can lose track of one of two case-colliding paths
+    // (libgit2 folds index lookups under core.ignorecase), so the touched
+    // path alone is not reliable: find its sibling in the target tree
+    // directly instead of only comparing within `touched` (NGG-4248).
+    let mut watched: BTreeSet<String> = BTreeSet::new();
     for path in touched {
-        if target.get_path(Path::new(OsStr::from_bytes(path))).is_err() {
-            continue;
+        if target.get_path(Path::new(OsStr::from_bytes(path))).is_ok() {
+            watched.insert(String::from_utf8_lossy(path).to_lowercase());
         }
-        let key = String::from_utf8_lossy(path).to_lowercase();
-        if let Some(first) = folded.get(&key)
-            && first.as_slice() != path.as_slice()
-        {
-            return Err(Error::CaseOnlyPathCollision {
-                first: String::from_utf8_lossy(first).into_owned(),
-                second: String::from_utf8_lossy(path).into_owned(),
-            });
-        }
-        folded.insert(key, path.clone());
     }
-    Ok(())
+    if watched.is_empty() {
+        return Ok(());
+    }
+    let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut collision: Option<(Vec<u8>, Vec<u8>)> = None;
+    target
+        .walk(TreeWalkMode::PreOrder, |root, entry| {
+            if collision.is_some() || entry.kind() == Some(ObjectType::Tree) {
+                return 0;
+            }
+            let mut full = root.as_bytes().to_vec();
+            full.extend_from_slice(entry.name_bytes());
+            let key = String::from_utf8_lossy(&full).to_lowercase();
+            if !watched.contains(&key) {
+                return 0;
+            }
+            if let Some(first) = folded.get(&key) {
+                if first.as_slice() != full.as_slice() {
+                    collision = Some((first.clone(), full));
+                }
+                return 0;
+            }
+            folded.insert(key, full);
+            0
+        })
+        .map_err(|error| git_err(OPERATION, error))?;
+    match collision {
+        Some((first, second)) => Err(Error::CaseOnlyPathCollision {
+            first: String::from_utf8_lossy(&first).into_owned(),
+            second: String::from_utf8_lossy(&second).into_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn refuse_index_divergence(
@@ -559,7 +585,42 @@ fn run_forced_checkout(
     let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
         .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
-    result.map_err(|error| git_err(OPERATION, error))
+    result.map_err(|error| git_err(OPERATION, error))?;
+    remove_case_folded_survivors(repo, target, paths)
+}
+
+// core.ignorecase folds checkout's own path comparison, so a touched path
+// absent from target that differs only by case from one being kept can
+// survive on disk untouched; remove it explicitly (NGG-4248).
+fn remove_case_folded_survivors(
+    repo: &Repository,
+    target: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<(), Error> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    for path in paths {
+        if target.get_path(Path::new(OsStr::from_bytes(path))).is_ok() {
+            continue;
+        }
+        let on_disk = workdir.join(OsStr::from_bytes(path));
+        if matches!(std::fs::symlink_metadata(&on_disk), Ok(metadata) if !metadata.is_file()) {
+            continue;
+        }
+        match std::fs::remove_file(&on_disk) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: OPERATION,
+                    path: Some(on_disk),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) type SparseEntry = (Vec<u8>, Oid, u32);

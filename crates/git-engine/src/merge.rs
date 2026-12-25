@@ -320,8 +320,12 @@ fn true_merge(
     }
     .write(repo)?;
     if still_conflicted {
-        let paths: Vec<Vec<u8>> =
+        // git lists "# Conflicts:" in pathname order regardless of how the
+        // merge discovered each path (rename handling appends out of
+        // order); see NGG-4248.
+        let mut paths: Vec<Vec<u8>> =
             merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+        paths.sort();
         let mut with_comment = full_message.clone();
         with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
         write_merge_msg(repo, &with_comment)?;

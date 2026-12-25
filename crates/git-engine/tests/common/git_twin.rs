@@ -325,6 +325,7 @@ fn snapshot(
                     .iter()
                     .any(|name| path == Path::new(name)))
                 || (admin && path.starts_with("refs/ngg"))
+                || (admin && path.starts_with("gitvane/discards"))
             {
                 continue;
             }

@@ -128,9 +128,10 @@ use shared_types::preview::{
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
-    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;

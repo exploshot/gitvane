@@ -42,8 +42,8 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
     ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, WizardStep,
-    default_clone_folder, local_listing_error, repository_display, unavailable_line,
+    SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
+    WizardStep, default_clone_folder, local_listing_error, repository_display, unavailable_line,
     unavailable_reason,
 };
 use crate::molecules::{
@@ -262,6 +262,7 @@ pub struct AppShell {
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
     tab_agents: Option<(PathBuf, usize)>,
+    run_states: Vec<(AgentRunId, &'static str)>,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -362,6 +363,7 @@ impl AppShell {
             agents: None,
             focus_agents: false,
             tab_agents: None,
+            run_states: Vec::new(),
             store: None,
             backend: None,
             account_watch: None,
@@ -706,6 +708,15 @@ impl AppShell {
                 cx.notify();
             }
             let runs = agents.read(cx).run_rows();
+            if let SourceState::Ready(rows) = &runs {
+                let states = rows.iter().map(|row| (row.id, row.state_label)).collect();
+                if this.run_states != states {
+                    this.run_states = states;
+                    for view in this.open_repository_views() {
+                        view.update(cx, |view, cx| view.agent_runs_changed(cx));
+                    }
+                }
+            }
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
         })
         .detach();

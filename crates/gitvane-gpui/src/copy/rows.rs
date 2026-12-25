@@ -33,6 +33,7 @@ pub const STATUS_UNAVAILABLE: &str = "Repository status is unavailable.";
 pub const NOT_CHECKED: &str = "Status not checked";
 pub const OPEN_TAB: &str = "From open tab";
 pub const OPENED_FORMAT: &str = "%b %-d, %Y";
+pub const DAY_FORMAT: &str = "%-d %B";
 pub const JOB_CHECKING_STATUS: &str = "Checking repository status";
 pub const JOB_REOPENING_REMOTE: &str = "Reopening remote repository";
 

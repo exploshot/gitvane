@@ -40,7 +40,7 @@ use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
-    ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
+    RunOpen, ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
     counted_input_field, flow_width_px, icon_button, icon_sized, jump_to_row, keep_top, muted_text,
     press, press_if, reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter,
     split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
@@ -78,6 +78,7 @@ use crate::messages::{
     report_syntax_failures,
 };
 use crate::model::times::{epoch_seconds, relative_bucket};
+use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
     CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
@@ -116,7 +117,6 @@ use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
     save_required_mutation,
 };
-use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::window_layer;
 use crate::molecules::{
@@ -403,6 +403,7 @@ pub struct RepositoryView {
     find: FindState,
     graph_insights: GraphInsights,
     graph_heat: GraphHeat,
+    agent_marks: AgentMarks,
     files_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
@@ -679,6 +680,7 @@ impl RepositoryView {
             find: FindState::default(),
             graph_insights: GraphInsights::default(),
             graph_heat: GraphHeat::default(),
+            agent_marks: AgentMarks::default(),
             files_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),

@@ -38,6 +38,14 @@ where
         .map(|at| at.with_timezone(zone).format(copy::OPENED_FORMAT).to_string())
 }
 
+pub fn day_label<Tz: TimeZone>(millis: i64, zone: &Tz) -> Option<String>
+where
+    Tz::Offset: Display,
+{
+    DateTime::<Utc>::from_timestamp_millis(millis)
+        .map(|at| at.with_timezone(zone).format(copy::DAY_FORMAT).to_string())
+}
+
 pub fn message_label<Tz: TimeZone>(at: SystemTime, zone: &Tz) -> String
 where
     Tz::Offset: Display,

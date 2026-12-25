@@ -122,6 +122,7 @@ pub struct Palette {
     pub row_divider: Tint,
     pub density: SurfaceDensity,
     pub hover_lineage: GraphHoverLineage,
+    pub mark_agent_commits: bool,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -222,6 +223,7 @@ const DARK: Palette = Palette {
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     density: SurfaceDensity::Comfortable,
     hover_lineage: GraphHoverLineage::Ancestors,
+    mark_agent_commits: false,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -372,6 +374,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
     Palette {
         density: appearance.density,
         hover_lineage: appearance.graph_hover_lineage,
+        mark_agent_commits: appearance.mark_agent_commits,
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
@@ -733,6 +736,7 @@ pub const WORKTREES_NAME_WIDTH_PX: f32 = 200.0;
 pub const WORKTREES_MARK_WIDTH_PX: f32 = 12.0;
 pub const WORKTREES_CHANGES_WIDTH_PX: f32 = 90.0;
 pub const WORKTREE_OVERLAP_MARK_WIDTH_PX: f32 = 20.0;
+pub const AGENT_MARK_SLOT_PX: f32 = 20.0;
 pub const WORKTREE_OVERLAP_HINT_MAX_FILES: usize = 8;
 pub const WORKTREE_OVERLAP_HINT_MAX_PARTNERS: usize = 4;
 pub const WORKTREE_OVERLAP_NAME_MAX_CHARS: usize = 80;

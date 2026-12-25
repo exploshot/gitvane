@@ -169,7 +169,7 @@ fn hold_lease_until_killed(path: PathBuf) {
 }
 
 fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
-    let mut child = test_support::test_process(&test_support::sibling_test(LEASE_CHILD_TEST))
+    let mut child = git_fixtures::test_process(&git_fixtures::sibling_test(LEASE_CHILD_TEST))
         .arg("--nocapture")
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())

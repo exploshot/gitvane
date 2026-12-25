@@ -115,13 +115,13 @@ fn a_later_registry_download_updates_the_same_revision() {
     const CHILD: &str = "GITVANE_LICENSE_REFRESH_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let home = tempfile::tempdir().expect("cargo home");
-        let output = test_support::test_process(&test_support::this_test())
+        let output = git_fixtures::test_process(&git_fixtures::this_test())
             .arg("--nocapture")
             .env(CHILD, "1")
             .env("CARGO_HOME", home.path())
             .output()
             .expect("isolated license test");
-        test_support::assert_one_test_ran(&output);
+        git_fixtures::assert_one_test_ran(&output);
         return;
     }
     let (_root, path) = repository_at("", "");

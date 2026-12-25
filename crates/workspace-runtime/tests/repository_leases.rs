@@ -97,7 +97,7 @@ fn linked_worktree(path: &std::path::Path, name: &str) -> PathBuf {
 }
 
 fn child(path: &std::path::Path) -> ChildGuard {
-    let child = test_support::test_process(&test_support::this_test())
+    let child = git_fixtures::test_process(&git_fixtures::this_test())
         .arg("--nocapture")
         .env(CHILD_PATH, path)
         .stdin(Stdio::piped())

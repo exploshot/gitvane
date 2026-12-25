@@ -270,7 +270,7 @@ fn repair_refuses_live_holder() {
         return;
     }
     let (_root, path) = repository();
-    let mut child = test_support::test_process(&test_support::this_test())
+    let mut child = git_fixtures::test_process(&git_fixtures::this_test())
         .arg("--nocapture")
         .env(CHILD_PATH, &path)
         .stdin(Stdio::piped())

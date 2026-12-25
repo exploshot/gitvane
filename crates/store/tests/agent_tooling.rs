@@ -18,7 +18,6 @@ use store::{
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
 const SERVER: &str = "gitvane";
 const TOOL: &str = "commit_diff";
-const ACCOUNT_ID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ALTERED_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECRET_PAYLOAD: &str = "super-secret-raw-payload";

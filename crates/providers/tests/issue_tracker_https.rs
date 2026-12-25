@@ -14,7 +14,6 @@ use providers::issue_tracker::{
     ValidatedTrackerConnection,
 };
 use serde_json::json;
-use shared_errors::Error;
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
 };

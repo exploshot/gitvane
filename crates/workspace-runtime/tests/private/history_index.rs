@@ -6,12 +6,12 @@ const CAPACITY_CHILD: &str = "GITVANE_HISTORY_CAPACITY_TEST_CHILD";
 #[tokio::test]
 async fn history_index_worker_leaves_capacity_for_foreground_reads() {
     if std::env::var_os(CAPACITY_CHILD).is_none() {
-        let output = test_support::test_process(&test_support::this_test())
+        let output = git_fixtures::test_process(&git_fixtures::this_test())
             .arg("--nocapture")
             .env(CAPACITY_CHILD, "1")
             .output()
             .expect("isolated capacity test");
-        test_support::assert_one_test_ran(&output);
+        git_fixtures::assert_one_test_ran(&output);
         return;
     }
     let root = tempfile::tempdir().expect("repo directory");

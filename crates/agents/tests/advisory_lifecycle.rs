@@ -330,7 +330,7 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
     let lock_path = advisory.join(PUBLICATION_LOCK_FILE);
     std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&lock_path).unwrap();
     let mut holder =
-        test_support::test_process(&test_support::sibling_test("advisory_lock_holder"))
+        git_fixtures::test_process(&git_fixtures::sibling_test("advisory_lock_holder"))
             .args(["--ignored", "--nocapture"])
             .env(LOCK_TEST_PATH, &lock_path)
             .stdin(Stdio::piped())

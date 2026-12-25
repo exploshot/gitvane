@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use providers::contract::identity;
 use shared_errors::{Error, Result, ReviewCaptureRejection};
 use shared_types::provider::ProviderChangedFile;
 use shared_types::{DiffFileStatus, WorkspaceReview};

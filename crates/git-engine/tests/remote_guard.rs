@@ -340,7 +340,7 @@ const ADDRESS_CASES: [(&str, bool); 8] = [
 ];
 
 fn refuse_ssh<'remote>(
-    _: &git2::Remote<'remote>,
+    _: &'remote git2::Remote<'_>,
 ) -> Result<git2::transport::Transport<'remote>, git2::Error> {
     Err(git2::Error::from_str(SSH_REACHED))
 }

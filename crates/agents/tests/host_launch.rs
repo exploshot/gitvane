@@ -50,11 +50,11 @@ fn spec_with_environment(environment: Vec<(String, String)>) -> GuestCommandSpec
 #[tokio::test]
 async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
     if std::env::var_os(REFUSED_NAME).as_deref() != Some(std::ffi::OsStr::new(REFUSED_VALUE)) {
-        let output = test_support::test_process(&test_support::this_test())
+        let output = git_fixtures::test_process(&git_fixtures::this_test())
             .env(REFUSED_NAME, REFUSED_VALUE)
             .output()
             .expect("isolated environment test");
-        test_support::assert_one_test_ran(&output);
+        git_fixtures::assert_one_test_ran(&output);
         return;
     }
     let (_root, repo) = git_fixtures::repository();

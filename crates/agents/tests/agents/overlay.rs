@@ -570,7 +570,7 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     let package_before =
         fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package");
     let ready = worktree.path().join("ready");
-    let mut child = test_support::test_process(&test_support::this_test())
+    let mut child = git_fixtures::test_process(&git_fixtures::this_test())
         .args(["--nocapture", "--ignored"])
         .env(CHILD, "1")
         .env(WORKTREE, worktree.path())

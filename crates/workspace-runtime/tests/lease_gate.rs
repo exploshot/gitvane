@@ -1036,12 +1036,12 @@ fn release_failure_child() -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let output = test_support::test_process(&test_support::this_test())
+    let output = git_fixtures::test_process(&git_fixtures::this_test())
         .arg("--nocapture")
         .env(CHILD, "1")
         .output()
         .unwrap();
-    test_support::assert_one_test_ran(&output);
+    git_fixtures::assert_one_test_ran(&output);
     false
 }
 

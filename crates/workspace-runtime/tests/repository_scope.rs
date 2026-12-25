@@ -175,13 +175,13 @@ fn retained_sequencer_is_admitted_with_a_fresh_process_registry() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
     let sequencer = conflicted_rebase(&source);
-    let output = test_support::test_process(&test_support::sibling_test(RESTART_WORKER_TEST))
+    let output = git_fixtures::test_process(&git_fixtures::sibling_test(RESTART_WORKER_TEST))
         .arg("--nocapture")
         .env(RESTART_SOURCE_ENV, &source)
         .env(RESTART_SEQUENCER_ENV, &sequencer)
         .output()
         .unwrap();
-    test_support::assert_one_test_ran(&output);
+    git_fixtures::assert_one_test_ran(&output);
     assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
 }
 
@@ -194,14 +194,14 @@ fn byte_identical_sequencer_copy_is_refused_with_a_fresh_process_registry() {
     let parked = root.path().join("original-sequencer");
     std::fs::rename(&sequencer, &parked).unwrap();
     copy_directory_contents(&parked, &sequencer);
-    let output = test_support::test_process(&test_support::sibling_test(RESTART_WORKER_TEST))
+    let output = git_fixtures::test_process(&git_fixtures::sibling_test(RESTART_WORKER_TEST))
         .arg("--nocapture")
         .env(RESTART_SOURCE_ENV, &source)
         .env(RESTART_SEQUENCER_ENV, &sequencer)
         .env(RESTART_REFUSE_ENV, "1")
         .output()
         .unwrap();
-    test_support::assert_one_test_ran(&output);
+    git_fixtures::assert_one_test_ran(&output);
     assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
 }
 

@@ -70,9 +70,7 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
     let mut paths = vec![bin];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let path = std::env::join_paths(paths).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("git_subprocess_binding::subprocess_binding_child")
+    let child = test_support::test_process(&test_support::sibling_test("subprocess_binding_child"))
         .env("PATH", path)
         .env(CHILD_CHECKOUT, &checkout)
         .env(CHILD_METADATA, &metadata)
@@ -80,7 +78,7 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
         .env(REAL_GIT, git_path)
         .output()
         .unwrap();
-    assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
+    test_support::assert_one_test_ran(&child);
     assert!(!metadata.join("MERGE_HEAD").exists());
     assert!(target.join(".git").exists());
 }

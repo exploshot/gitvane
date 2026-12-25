@@ -139,17 +139,16 @@ pub mod review_marks;
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 pub use local_checks::*;
 pub use local_merge::{
-    LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest,
 };
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, LocalCommitOid,
     LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome,
     LocalPullRequestCreateRefusal, LocalPullRequestDiff, LocalPullRequestDiffRefusal,
-    LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRecord,
-    LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState,
-    LocalRepositoryIdentity, LocalReviewUnreadableCause, ReadLocalPullRequestDiffOutcome,
-    ReadLocalPullRequestDiffRequest,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    LocalReviewUnreadableCause, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 pub use local_review_threads::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,

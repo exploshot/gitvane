@@ -75,6 +75,7 @@ extern size_t git_fs_path_basename_offset(git_str *buffer);
  * returns -1.
  */
 extern int git_fs_path_root(const char *path);
+extern bool git_fs_path_is_scp(const char *path);
 
 /**
  * Ensure path has a trailing '/'.

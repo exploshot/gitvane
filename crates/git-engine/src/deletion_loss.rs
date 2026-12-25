@@ -205,7 +205,9 @@ fn files(
         }
     }
     let unsaved = unsavable_count(repo, &changed, checkpoint)?;
-    preview.truncated = changed.len() > MAX_CONSEQUENCE_ENTRIES;
+    let (discarded_paths, paths_truncated) = bounded_diff_paths(&diff)?;
+    preview.discarded_paths = discarded_paths;
+    preview.truncated = paths_truncated || changed.len() > MAX_CONSEQUENCE_ENTRIES;
     preview.loss = Some(DeletionLoss::Files { files: changed.len(), bytes, unsaved });
     Ok(())
 }

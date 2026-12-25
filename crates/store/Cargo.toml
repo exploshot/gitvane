@@ -42,6 +42,7 @@ redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }
+test-support = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 
 [[bench]]

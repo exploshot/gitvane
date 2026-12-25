@@ -24,8 +24,6 @@ const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
 #[cfg(target_os = "linux")]
 const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
 #[cfg(target_os = "linux")]
-const READER_LEAK_TEST_NAME: &str =
-    "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
 const OWNER: &str = "ada";
 const TASK: &str = "proj-507";
 #[cfg(target_os = "linux")]
@@ -219,12 +217,12 @@ fn child_failure_has_one_json_reply_and_its_exit_status() {
 #[tokio::test]
 async fn json_child_output_readers_finish_when_descendant_keeps_pipes_open() {
     if std::env::var_os(READER_LEAK_CHILD_ENV).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", READER_LEAK_TEST_NAME, "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(READER_LEAK_CHILD_ENV, "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        test_support::assert_one_test_ran(&output);
         return;
     }
 

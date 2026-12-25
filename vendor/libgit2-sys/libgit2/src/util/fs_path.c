@@ -280,15 +280,28 @@ size_t git_fs_path_basename_offset(git_str *buffer)
 	return 0;
 }
 
+bool git_fs_path_is_scp(const char *path)
+{
+	const char *colon = strchr(path, ':');
+	const char *slash = strchr(path, '/');
+
+	if (git_fs_path_root(path) > 0)
+		return false;
+
+	return colon && (!slash || colon < slash);
+}
+
 int git_fs_path_root(const char *path)
 {
-	int offset = 0, prefix_len;
+	int offset = 0;
+
+#ifdef GIT_WIN32
+	int prefix_len;
 
 	/* Does the root of the path look like a windows drive ? */
 	if ((prefix_len = dos_drive_prefix_length(path)))
 		offset += prefix_len;
 
-#ifdef GIT_WIN32
 	/* Are we dealing with a windows network path? */
 	else if ((path[0] == '/' && path[1] == '/' && path[2] != '/') ||
 		(path[0] == '\\' && path[1] == '\\' && path[2] != '\\'))

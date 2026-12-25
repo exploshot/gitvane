@@ -28,7 +28,7 @@ use shared_types::{
 };
 use shared_types::{DiscardCaptureOutcome, DiscardRestoreOutcome};
 use shared_types::{
-    LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
+    LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalMergeStrategy,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
 use shared_types::{
@@ -2071,7 +2071,6 @@ fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalP
             MergeLocalPullRequestOutcome::Merged {
                 merge_oid: LocalCommitOid::new(merge_oid),
                 target_branch,
-                projection: LocalMergeProjection::RebuildPending,
             }
         }
         git_engine::MergeLocalPullRequestOutcome::Refused(reason) => {

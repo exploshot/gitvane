@@ -337,16 +337,14 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                 Some(admission) => admission,
                 None => return output_unavailable(ADVANCE_COMMAND, "advance"),
             };
-            let sql = sql()?;
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
                     context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(local_review_quality::advance(
+                    local_review_quality::advance(
                         &path,
-                        sql.as_ref(),
                         request,
                         git_engine::GitEnvironmentPolicy::HonourCaller,
-                    ))
+                    )
                 })
                 .await;
             output_admitted(local, &admission, ADVANCE_COMMAND, "advance", result)

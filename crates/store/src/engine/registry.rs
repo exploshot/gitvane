@@ -34,7 +34,6 @@ use crate::{
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
     lease_ledger::LeaseLedger,
-    local_pull_request_projection::StoredLocalPullRequestProjection,
     local_task_launch_profile::LocalTaskLaunchOverride,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
@@ -157,21 +156,6 @@ pub const PR_INBOX_LAST_USED_FILTER: Keyspace<StoredPrInboxLastUsedFilter> =
 pub const SAVED_PR_INBOX_FILTER_GENERATION: Keyspace<()> = Keyspace::new(
     "durable.saved_pr_inbox_filter_generation",
     &[0x31, 0x03],
-    1,
-    DurabilityClass::Synced,
-);
-
-pub const LOCAL_PULL_REQUEST_PROJECTIONS: Keyspace<StoredLocalPullRequestProjection> =
-    Keyspace::new(
-        "durable.local_pull_request_projections",
-        &[0x50, 0x01],
-        1,
-        DurabilityClass::Synced,
-    );
-
-pub const LOCAL_PULL_REQUEST_PROJECTION_GENERATION: Keyspace<i64> = Keyspace::new(
-    "durable.local_pull_request_projection_generation",
-    &[0x50, 0x02],
     1,
     DurabilityClass::Synced,
 );
@@ -891,8 +875,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
-        LOCAL_PULL_REQUEST_PROJECTIONS.descriptor(),
-        LOCAL_PULL_REQUEST_PROJECTION_GENERATION.descriptor(),
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
         PULL_REQUEST_DEFERRALS.descriptor(),
@@ -1118,8 +1100,6 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
-    LOCAL_PULL_REQUEST_PROJECTIONS.prefix(),
-    LOCAL_PULL_REQUEST_PROJECTION_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     PULL_REQUEST_DEFERRALS.prefix(),

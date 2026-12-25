@@ -7,12 +7,9 @@ use providers_remote::HostSshAgent;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::Command;
 
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const TEST_AGENT_VARIABLE: &str = "GITVANE_TEST_AGENT_SOCKET";
-const EXPOSED_SOCKET_TEST: &str =
-    "host_agent_rejects_exposed_socket_on_configuration_and_revalidation";
 const PRIVATE_SOCKET_MODE: u32 = 0o600;
 const EXPOSED_SOCKET_MODES: [u32; 2] = [0o660, 0o606];
 
@@ -80,15 +77,12 @@ fn host_agent_rejects_exposed_socket_on_configuration_and_revalidation() {
         std::fs::set_permissions(&canonical, std::fs::Permissions::from_mode(0o700)).unwrap();
         let socket = canonical.join("agent");
         let _listener = UnixListener::bind(&socket).unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(EXPOSED_SOCKET_TEST)
+        let output = test_support::test_process(&test_support::this_test())
             .env(TEST_AGENT_VARIABLE, &socket)
             .env(AGENT_VARIABLE, &socket)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        test_support::assert_one_test_ran(&output);
         return;
     };
     let request = CredentialRequest::for_remote_url(

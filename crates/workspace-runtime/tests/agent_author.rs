@@ -85,7 +85,7 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
 }
 
 #[tokio::test]
-async fn publishing_author_result_creates_once_advances_with_revision_and_projects() {
+async fn publishing_author_result_creates_once_and_advances_with_revision() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("repository");
     let repository = Repository::init(&path).expect("repository");
@@ -110,26 +110,16 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         base_oid: base.to_string(),
         head_oid: head.to_string(),
     };
-    let created = publish_author_artifact(
-        repository_path,
-        new.clone(),
-        &sql,
-        GitEnvironmentPolicy::ScrubInherited,
-    )
-    .await
-    .expect("publish new");
+    let created =
+        publish_author_artifact(repository_path, new.clone(), GitEnvironmentPolicy::ScrubInherited)
+            .expect("publish new");
     let AuthorPublishOutcome::Published { record } = created else {
         panic!("expected published result");
     };
     let revision = record.revision_oid.as_str().to_owned();
-    let repeated = publish_author_artifact(
-        repository_path,
-        new.clone(),
-        &sql,
-        GitEnvironmentPolicy::ScrubInherited,
-    )
-    .await
-    .expect("repeat publish");
+    let repeated =
+        publish_author_artifact(repository_path, new.clone(), GitEnvironmentPolicy::ScrubInherited)
+            .expect("repeat publish");
     assert!(matches!(repeated, AuthorPublishOutcome::Published { record: repeated }
         if repeated.revision_oid.as_str() == revision));
     let conflicting = AuthorArtifact::New {
@@ -139,13 +129,10 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         head_oid: revised.to_string(),
     };
     assert_eq!(
-        publish_author_artifact(
-            repository_path,
+        publish_author_artifact(repository_path,
             conflicting,
-            &sql,
             GitEnvironmentPolicy::ScrubInherited,
         )
-        .await
         .expect("conflict outcome"),
         AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::AlreadyExists },
     );
@@ -157,45 +144,23 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
     let advanced = publish_author_artifact(
         repository_path,
         revision_artifact.clone(),
-        &sql,
         GitEnvironmentPolicy::ScrubInherited,
     )
-    .await
     .expect("advance");
     let AuthorPublishOutcome::Published { record: advanced } = advanced else {
         panic!("expected advanced result");
     };
     assert_eq!(advanced.head_oid.as_str(), revised.to_string());
     assert_ne!(advanced.revision_oid.as_str(), revision);
-    assert!(
-        sql.delete_local_pull_request_projection(
-            shared_types::LocalRepositoryIdentity::new(repository_path),
-            shared_types::LocalPullRequestId::new(ID),
-        )
-        .await
-        .expect("remove projection")
-    );
     assert!(matches!(
-        publish_author_artifact(
-            repository_path,
+        publish_author_artifact(repository_path,
             revision_artifact,
-            &sql,
             GitEnvironmentPolicy::ScrubInherited,
         )
-        .await
         .expect("repeat revision"),
         AuthorPublishOutcome::Published { record: repeated }
             if repeated.revision_oid == advanced.revision_oid
     ));
-    let projection = sql
-        .get_local_pull_request_projection(
-            shared_types::LocalRepositoryIdentity::new(repository_path),
-            shared_types::LocalPullRequestId::new(ID),
-        )
-        .await
-        .expect("projection")
-        .expect("current projection");
-    assert_eq!(projection.record.revision_oid, advanced.revision_oid);
     assert_eq!(
         publish_author_artifact(
             repository_path,
@@ -204,10 +169,8 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
                 expected_revision_oid: revision,
                 head_oid: base.to_string(),
             },
-            &sql,
             GitEnvironmentPolicy::ScrubInherited,
         )
-        .await
         .expect("stale revision"),
         AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
     );
@@ -274,14 +237,5 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
         AuthorPublishOutcome::Unavailable {
             reason: AuthorArtifactUnavailableReason::WorktreeMissing,
         },
-    );
-    assert!(
-        sql.get_local_pull_request_projection(
-            shared_types::LocalRepositoryIdentity::new(repository_path),
-            shared_types::LocalPullRequestId::new(id),
-        )
-        .await
-        .expect("unrecorded projection")
-        .is_none()
     );
 }

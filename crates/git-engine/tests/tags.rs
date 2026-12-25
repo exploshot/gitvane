@@ -96,12 +96,8 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
     let system_config = directory.path().join("daemon-system.gitconfig");
     std::fs::write(&system_config, "[user]\n\tname = Daemon User\n\temail = daemon@example.test\n")
         .expect("daemon system config");
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args([
-            "--exact",
-            "tags::signed_tag_subprocess_ignores_daemon_identity_and_dates",
-            "--nocapture",
-        ])
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(SIGNED_ENV_CHILD, &marker)
         .env(SIGNED_ENV_MARKER, &marker)
         .env(REAL_GIT, real_git.trim())
@@ -122,12 +118,7 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("signed tag child");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
 }
 
 struct Fixture {

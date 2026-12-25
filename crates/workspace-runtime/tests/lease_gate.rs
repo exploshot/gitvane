@@ -1031,18 +1031,17 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
     assert!(backups >= MINIMUM_BACKUPS);
 }
 
-fn release_failure_child(test: &str) -> bool {
+fn release_failure_child() -> bool {
     const CHILD: &str = "GITVANE_RELEASE_FILE_LIMIT_CHILD";
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([test, "--exact", "--nocapture"])
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CHILD, "1")
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed; 0 failed"));
+    test_support::assert_one_test_ran(&output);
     false
 }
 
@@ -1071,9 +1070,7 @@ fn failing_file_writes<T>(operation: impl FnOnce() -> T) -> T {
 
 #[test]
 fn preframe_release_failure_allows_higher_fence_reacquisition() {
-    if !release_failure_child(
-        "lease_gate::preframe_release_failure_allows_higher_fence_reacquisition",
-    ) {
+    if !release_failure_child() {
         return;
     }
     let (root, _repo) = git_fixtures::repository();
@@ -1112,9 +1109,8 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
 
 #[test]
 fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fencing() {
-    const TEST: &str = "lease_gate::failed_release_write_restores_capacity_after_mutation_drain_without_losing_fencing";
     const TTL: Duration = Duration::from_secs(3600);
-    if !release_failure_child(TEST) {
+    if !release_failure_child() {
         return;
     }
     let root = tempfile::tempdir().unwrap();

@@ -409,12 +409,10 @@ impl PaletteTarget {
             Self::Action(action) => {
                 ACTIONS.iter().find(|spec| spec.action == *action).map(|spec| spec.key.to_owned())
             }
-            Self::Repository(_)
-            | Self::Ref(_)
-            | Self::PullRequest(_)
-            | Self::File(_)
-            | Self::Commit(_)
-            | Self::HistorySearch(_) => None,
+            Self::Repository(path) => path.to_str().map(str::to_owned),
+            Self::Ref(id) => Some(id.clone()),
+            Self::PullRequest(row) => Some(row.key.clone()),
+            Self::File(_) | Self::Commit(_) | Self::HistorySearch(_) => None,
         }
     }
 }
@@ -544,12 +542,16 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
 
 fn best<'a, T>(
     rows: impl Iterator<Item = &'a T>,
+    uses: &BTreeMap<String, u32>,
+    key: impl Fn(&'a T) -> &'a str,
     matched: impl Fn(&T, bool) -> Option<PaletteMatch>,
     build: impl Fn(&T, PaletteMatch) -> PaletteEntry,
 ) -> Vec<PaletteEntry>
 where
     T: 'a,
 {
+    let mut rows: Vec<_> = rows.collect();
+    rows.sort_by_key(|row| Reverse(uses.get(key(row))));
     let mut ranked = Ranked::default();
     for row in rows {
         if ranked.is_full() {
@@ -562,9 +564,15 @@ where
     ranked.values().map(|(row, found)| build(row, found.clone())).collect()
 }
 
-fn repositories(rows: &[RowView], needle: &Needle) -> Vec<PaletteEntry> {
+fn repositories(
+    rows: &[RowView],
+    needle: &Needle,
+    uses: &BTreeMap<String, u32>,
+) -> Vec<PaletteEntry> {
     best(
         rows.iter(),
+        uses,
+        |row| &row.path,
         |row, misspellings| {
             matched_any(needle, &row.title, &[&row.display_path, &row.path], misspellings)
         },
@@ -579,9 +587,11 @@ fn repositories(rows: &[RowView], needle: &Needle) -> Vec<PaletteEntry> {
     )
 }
 
-fn refs(rows: &[RefRowView], needle: &Needle) -> Vec<PaletteEntry> {
+fn refs(rows: &[RefRowView], needle: &Needle, uses: &BTreeMap<String, u32>) -> Vec<PaletteEntry> {
     best(
         rows.iter(),
+        uses,
+        |row| &row.id,
         |row, misspellings| needle.search(&row.label, misspellings),
         |row, matched| {
             let target = PaletteTarget::Ref(row.id.clone());
@@ -600,9 +610,15 @@ fn pull_request_label(row: &PullRequestRowView) -> String {
     format!("{} {}", row.reference, row.title)
 }
 
-fn pull_requests(rows: &[&PullRequestRowView], needle: &Needle) -> Vec<PaletteEntry> {
+fn pull_requests(
+    rows: &[&PullRequestRowView],
+    needle: &Needle,
+    uses: &BTreeMap<String, u32>,
+) -> Vec<PaletteEntry> {
     best(
         rows.iter().copied(),
+        uses,
+        |row| &row.key,
         |row, misspellings| {
             matched_any(needle, &pull_request_label(row), &[&row.repository], misspellings)
         },
@@ -627,6 +643,16 @@ fn history_search(term: &str) -> PaletteEntry {
     )
 }
 
+fn lead_with_most_used(entries: &mut [PaletteEntry], uses: &BTreeMap<String, u32>) {
+    let used = |entry: &PaletteEntry| {
+        uses.get(&entry.key).copied().filter(|_| entry.disabled_reason.is_none())
+    };
+    entries.sort_by_key(|entry| Reverse(used(entry)));
+    for entry in entries.iter_mut().take_while(|entry| used(entry).is_some()) {
+        entry.section = copy::PALETTE_SECTION_MOST_USED;
+    }
+}
+
 pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
     let (scope, term) = PaletteScope::split(query);
     let needle = Needle::new(term);
@@ -635,13 +661,13 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
         entries.extend(commands(sources, &needle));
     }
     if scope == PaletteScope::All {
-        entries.extend(repositories(sources.repositories, &needle));
+        entries.extend(repositories(sources.repositories, &needle, sources.uses));
     }
     if scope.admits(PaletteScope::Refs) {
-        entries.extend(refs(sources.refs, &needle));
+        entries.extend(refs(sources.refs, &needle, sources.uses));
     }
     if scope.admits(PaletteScope::PullRequests) {
-        entries.extend(pull_requests(sources.pull_requests, &needle));
+        entries.extend(pull_requests(sources.pull_requests, &needle, sources.uses));
     }
     if scope.searches_files(term) {
         entries.extend_from_slice(sources.files);
@@ -654,6 +680,9 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
     let exact = entries.partition_point(|entry| !entry.misspelled);
     for entry in &mut entries[exact..] {
         entry.section = copy::PALETTE_SECTION_SIMILAR;
+    }
+    if scope == PaletteScope::All && term.is_empty() {
+        lead_with_most_used(&mut entries, sources.uses);
     }
     if scope.searches_commits(term) && !term.is_empty() && ready {
         let mut search = history_search(term);

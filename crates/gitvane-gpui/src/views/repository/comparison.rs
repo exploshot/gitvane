@@ -170,6 +170,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
+        self.find.stop_awaiting();
         self.supersede_reveal();
         self.close_inspection();
         self.shown_stash = None;

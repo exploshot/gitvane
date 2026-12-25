@@ -25,6 +25,27 @@ impl RepositoryView {
         self.focus_find(cx);
     }
 
+    pub fn find_in_history(&mut self, term: String, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        self.show_subview(RepositorySubview::History, cx);
+        self.select_find_scope(FindScope::Commits, cx);
+        self.focus_find(cx);
+        self.find.set_query(term);
+        self.find.await_hit();
+        self.seek_awaited_hit(cx);
+    }
+
+    pub(super) fn seek_awaited_hit(&mut self, cx: &mut Context<Self>) {
+        if self.find.awaiting() {
+            self.step_find(true, cx);
+            if self.graph.history_ended() {
+                self.find.stop_awaiting();
+            }
+        }
+    }
+
     pub(super) fn stop_file_search(&mut self, cx: &mut Context<Self>) {
         self.file_search_debounce = None;
         self.cancel_flight(LoadKind::FileSearch, cx);
@@ -116,7 +137,7 @@ impl RepositoryView {
             push_note(&self.messages, copy::CODE_SEARCH_FILES_FAILED, None, cx);
             return;
         };
-        self.open_revision_file_at_line(head, found.path, found.line as usize, cx);
+        self.open_revision_file_at_line(head, found.path, Some(found.line as usize), cx);
         cx.notify();
     }
 
@@ -278,6 +299,35 @@ impl RepositoryView {
                 }
             },
         );
+    }
+
+    pub(super) fn view_run(entity: &Entity<Self>) -> RunOpen {
+        let entity = entity.clone();
+        Rc::new(move |run, cx| {
+            entity.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAgentRun(run)))
+        })
+    }
+
+    pub fn agent_runs_changed(&mut self, cx: &mut Context<Self>) {
+        if self.agent_marks.recheck() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn sync_agent_marks(&mut self, cx: &mut Context<Self>) {
+        let enabled = theme::palette().mark_agent_commits && self.remote_host.is_none();
+        let load = match self.agent_marks.plan(enabled, self.graph.snapshot()) {
+            MarkPlan::Idle => return,
+            MarkPlan::Cleared => return cx.notify(),
+            MarkPlan::Load(load) => load,
+        };
+        let loading = self.runtime.agent_commit_marks(self.path.clone(), load.known_clock);
+        self.spawn_loading(copy::AGENT_MARKS_JOB, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.agent_marks.apply(&load.snapshot, loaded),
+                Err(error) => view.report_read_error(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+            }
+        });
     }
 
     pub(super) fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {

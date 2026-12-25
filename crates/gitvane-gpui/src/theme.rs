@@ -122,6 +122,7 @@ pub struct Palette {
     pub row_divider: Tint,
     pub density: SurfaceDensity,
     pub hover_lineage: GraphHoverLineage,
+    pub mark_agent_commits: bool,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -222,6 +223,7 @@ const DARK: Palette = Palette {
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     density: SurfaceDensity::Comfortable,
     hover_lineage: GraphHoverLineage::Ancestors,
+    mark_agent_commits: false,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -372,6 +374,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
     Palette {
         density: appearance.density,
         hover_lineage: appearance.graph_hover_lineage,
+        mark_agent_commits: appearance.mark_agent_commits,
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
@@ -676,7 +679,8 @@ pub const ACCOUNT_AVATAR_PX: f32 = 28.0;
 pub const SEARCH_TRIGGER_WIDTH_PX: f32 = 220.0;
 
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
-pub const FORGE_DIALOG_WIDTH_PX: f32 = 880.0;
+pub const FORGE_DIALOG_WIDTH_PX: f32 = 720.0;
+pub const FORGE_DIALOG_HEIGHT_PX: f32 = 680.0;
 pub const FORGE_LIST_HEIGHT_PX: f32 = 400.0;
 pub const FORGE_ROW_STARS_WIDTH_PX: f32 = 72.0;
 pub const FORGE_ROW_DATE_WIDTH_PX: f32 = 96.0;
@@ -730,6 +734,7 @@ pub const WORKTREES_NAME_WIDTH_PX: f32 = 200.0;
 pub const WORKTREES_MARK_WIDTH_PX: f32 = 12.0;
 pub const WORKTREES_CHANGES_WIDTH_PX: f32 = 90.0;
 pub const WORKTREE_OVERLAP_MARK_WIDTH_PX: f32 = 20.0;
+pub const AGENT_MARK_SLOT_PX: f32 = 20.0;
 pub const WORKTREE_OVERLAP_HINT_MAX_FILES: usize = 8;
 pub const WORKTREE_OVERLAP_HINT_MAX_PARTNERS: usize = 4;
 pub const WORKTREE_OVERLAP_NAME_MAX_CHARS: usize = 80;
@@ -907,6 +912,13 @@ pub const MANAGEMENT_OVERLAY_WIDTH_PX: f32 = 520.0;
 pub const HEALTH_STATUS_WIDTH_PX: f32 = 136.0;
 pub const HEALTH_NUMBER_WIDTH_PX: f32 = 44.0;
 pub const PALETTE_WIDTH_PX: f32 = 520.0;
+pub const PALETTE_HEIGHT_PX: f32 = 460.0;
+pub const PALETTE_TYPO_MIN_CHARS: usize = 4;
+pub const PALETTE_TWO_TYPOS_MIN_CHARS: usize = 8;
+pub const PALETTE_HISTORY_MIN_CHARS: usize = 3;
+pub const PALETTE_COMMIT_PAGE: u32 = 2_000;
+pub const PALETTE_SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+pub const PALETTE_FILE_CHUNK: usize = 2_000;
 pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 pub const MODEL_MIN_CONCURRENCY: usize =

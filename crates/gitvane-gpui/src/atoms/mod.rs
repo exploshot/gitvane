@@ -1,3 +1,4 @@
+mod agent_mark;
 mod avatar;
 mod badge;
 mod button;
@@ -37,6 +38,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
+pub use agent_mark::{RunOpen, agent_mark};
 pub use avatar::{Avatar, AvatarSource, avatar};
 pub use badge::{
     BadgeTone, ChipSize, badge, badge_scaled, chord_badges, health_dot, icon_badge, label_badge,
@@ -63,7 +65,9 @@ pub use input_field::{
     CodeEditor, SearchInput, SearchKey, adorned_input_field, counted_input_field, input_field,
     name_input_field, search_counter, search_key, search_state,
 };
-pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
+pub use label::{
+    caps_title, heading, marked_text, meta_text, mono_text, muted_text, section_title,
+};
 pub use lane_canvas::{
     EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
     lane_tail,

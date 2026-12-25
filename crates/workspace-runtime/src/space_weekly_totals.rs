@@ -53,7 +53,7 @@ pub(crate) async fn local_totals(store: &SqlStore, space: SpaceId) -> Result<Opt
             continue;
         };
         let cli = record.input.as_ref().and_then(|input| input.selected_cli());
-        let tool = AgentRunTool { cli, provider: None };
+        let tool = AgentRunTool { cli, ..AgentRunTool::default() };
         let delivery = checkout.deliveries.get(&record.run.run_id.to_hex());
         let rows = rows.entry(checkout.root.clone()).or_default();
         let rows = rows.entry((week, checkout.remote.clone())).or_default();

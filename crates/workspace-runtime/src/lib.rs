@@ -1,5 +1,6 @@
 pub mod agent_author;
 pub mod agent_bus;
+pub mod agent_commit_marks;
 pub mod agent_deliveries;
 pub mod agent_environment;
 pub mod agent_history;
@@ -26,6 +27,7 @@ pub mod changelog;
 pub mod ci_insights;
 pub mod code_index;
 pub mod commit_diff;
+pub mod commit_query;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod daemon_runtime;

@@ -115,6 +115,8 @@ pub struct AppearanceSettings {
     pub scale_percent: u16,
     pub content_width: ContentWidth,
     pub graph_hover_lineage: GraphHoverLineage,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mark_agent_commits: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -129,6 +131,7 @@ impl Default for AppearanceSettings {
             scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: ContentWidth::default(),
             graph_hover_lineage: GraphHoverLineage::default(),
+            mark_agent_commits: false,
         }
     }
 }
@@ -654,6 +657,8 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub presence: PresenceSettings,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_offered: bool,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
@@ -784,6 +789,8 @@ pub struct WorkspaceTab {
 pub struct WorkspaceSession {
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub palette_uses: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -842,6 +842,10 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn request_accounts_settings(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AccountsSettingsRequested);
+    }
+
     pub fn has_review_targets(&self) -> bool {
         self.pull_requests.as_ref().is_some_and(has_review_targets)
     }
@@ -860,11 +864,12 @@ impl PullRequestPanel {
         match &self.state {
             PullRequestCardState::Loading => Some(PullRequestSummaryState::Loading),
             PullRequestCardState::Ready(card) => Some(PullRequestSummaryState::Ready(card.counts)),
-            PullRequestCardState::Hidden | PullRequestCardState::Unavailable => None,
+            PullRequestCardState::Hidden => Some(PullRequestSummaryState::NotConnected),
+            PullRequestCardState::Unavailable => None,
         }
     }
 
-    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+    pub fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
         let card = match &self.state {
             PullRequestCardState::Ready(card) => Some(card),
             _ => None,
@@ -1673,7 +1678,7 @@ impl Render for PullRequestPanel {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
             PullRequestCardState::Hidden if !self.local_selected && !self.multiplan.selected => {
                 Some(pull_request_no_account(Box::new(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
+                    cx.listener(|panel, _: &ClickEvent, _, cx| panel.request_accounts_settings(cx)),
                 )))
             }
             _ => pull_request_centre(&self.state, self.syncing, handlers),

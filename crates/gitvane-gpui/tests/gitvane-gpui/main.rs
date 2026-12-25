@@ -1,5 +1,7 @@
 #[path = "../account_watch.rs"]
 mod account_watch;
+#[path = "../agent_marks.rs"]
+mod agent_marks;
 #[path = "../agent_run_history.rs"]
 mod agent_run_history;
 #[path = "../agent_start_question.rs"]
@@ -16,6 +18,8 @@ mod blame_picture;
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../command_palette.rs"]
+mod command_palette;
 #[path = "../commit_composer_layout.rs"]
 mod commit_composer_layout;
 #[path = "../commit_detail.rs"]

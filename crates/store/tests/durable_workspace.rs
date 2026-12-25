@@ -41,6 +41,7 @@ fn session_payload(store: &SqlStore) -> Vec<u8> {
 
 fn session() -> WorkspaceSession {
     WorkspaceSession {
+        palette_uses: Default::default(),
         tabs: vec![WorkspaceTab {
             id: "repo".into(),
             title: "repository".into(),
@@ -80,6 +81,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
             scale_percent: shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: shared_types::ContentWidth::Readable,
             graph_hover_lineage: shared_types::GraphHoverLineage::Both,
+            mark_agent_commits: true,
             ..shared_types::AppearanceSettings::default()
         },
         review_order: shared_types::ReviewOrderRules::default(),

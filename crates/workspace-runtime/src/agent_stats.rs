@@ -74,7 +74,7 @@ pub(crate) fn tally(
     run: &AgentRun,
     delivery: Option<&StoredAgentRunDelivery>,
 ) -> Result<()> {
-    let AgentRunTool { cli: agent, provider } = tool;
+    let AgentRunTool { cli: agent, provider, .. } = tool;
     let known = rows.iter().position(|row| row.agent == agent && row.provider == provider);
     let index = match known {
         Some(index) => index,

@@ -1024,7 +1024,7 @@ impl RepositoryView {
     pub(super) fn finish_operation_job_on_release(&self, cx: &mut Context<Self>) {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         cx.on_release(move |view, cx| {
-            if let Some((id, _)) = view.operations.job
+            if let Some((id, ..)) = view.operations.job
                 && let Err(error) =
                     jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Cancelled, cx))
             {
@@ -1054,33 +1054,50 @@ impl RepositoryView {
     }
 
     pub(super) fn sync_operation_job(&mut self, cx: &mut Context<Self>) {
-        let current = match &self.state {
-            RepositoryState::Ready(data) => data.operation(),
+        let data = match &self.state {
+            RepositoryState::Ready(data) => Some(data),
             _ => None,
         };
+        let current = data.and_then(|data| {
+            let offered: Vec<_> = data.job_actions().collect();
+            data.operation().map(|kind| (kind, data.open_sequence, offered))
+        });
         let tracked = self.operations.job;
-        if tracked.map(|(_, kind)| kind) == current {
+        if tracked.map(|(_, kind, sequence)| (kind, sequence))
+            == current.as_ref().map(|(kind, sequence, _)| (*kind, *sequence))
+        {
             return;
         }
-        if let Some((id, _)) = self.operations.job.take()
+        let kept = tracked
+            .filter(|(_, kind, _)| current.as_ref().is_some_and(|(next, ..)| next == kind))
+            .map(|(id, ..)| id);
+        if let Some((id, ..)) = self.operations.job.take()
+            && kept.is_none()
             && let Err(error) =
                 self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx))
         {
             push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
         }
-        let Some(kind) = current else {
+        let Some((kind, sequence, offered)) = current else {
             return;
         };
-        let actions = [
-            (copy::OPS_CONTINUE, OperationAction::Continue),
-            (copy::OPS_ABORT, OperationAction::Abort),
-        ]
-        .map(|(label, action)| {
-            self.job_action(label, cx, move |view, cx| view.operation_action(action, cx))
-        });
+        let actions: Vec<_> = offered
+            .into_iter()
+            .map(|(label, action)| {
+                self.job_action(label, cx, move |view, cx| view.operation_action(action, cx))
+            })
+            .collect();
         let label = copy::operation_job_label(kind.job_label(), &self.repository_label);
-        let id = self.jobs.update(cx, |jobs, cx| jobs.start_waiting(label, actions.to_vec(), cx));
-        self.operations.job = Some((id, kind));
+        let id = self.jobs.update(cx, |jobs, cx| match kept {
+            Some(id) => jobs.revise(id, label, actions, cx).map(|()| id),
+            None => Ok(jobs.start_waiting(label, actions, cx)),
+        });
+        match id {
+            Ok(id) => self.operations.job = Some((id, kind, sequence)),
+            Err(error) => {
+                push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            }
+        }
     }
 
     pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {

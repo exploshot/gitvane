@@ -239,6 +239,7 @@ use workspace_runtime::pull_request_offline::{
     OfflineRelease, OfflineReport, stored_review_comments,
 };
 
+pub(crate) mod bisect;
 mod branch_review;
 pub mod companion;
 pub mod jira_media;

@@ -1,10 +1,14 @@
 use std::path::Path;
 
 use gitvane_gpui::element_ids::{
-    BISECT_BAR_SELECTOR, BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, GRAPH_LIST_SELECTOR,
+    BISECT_AUTOMATIC_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_RESULT_SELECTOR,
+    BISECT_RUN_ACCESS_HOST_ID, BISECT_RUN_COMMAND_INPUT_ID, BISECT_RUN_CONFIRM_ID,
+    BISECT_RUN_RUN_ID, BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, GRAPH_LIST_SELECTOR,
     commit_row_selector,
 };
+use gitvane_gpui::model::{BisectRunLocation, BisectRunModel, BisectRunStage};
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
+use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::BisectRequest;
 use tokio::runtime::Runtime;
 
@@ -118,4 +122,117 @@ fn stopping_a_bisect_with_a_dirty_worktree_asks_for_confirmation_before_removing
     repository_mount::wait_until(window, "the dirty bisect worktree was never removed", |_| {
         !worktree_path.exists()
     });
+}
+
+#[test]
+fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
+    let (root, repository) = fixture(2);
+    let bad = git(&repository, &["rev-parse", "HEAD"]);
+    let good = git(&repository, &["rev-parse", "HEAD~2"]);
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+
+    git(&repository, &["bisect", "start", &bad, &good]);
+    repository_mount::wait_until(window, "bisect bar never appeared", |window| {
+        support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
+    });
+
+    click_support::click(window, BISECT_AUTOMATIC_BUTTON_ID.to_owned());
+    repository_mount::wait_until(window, "the access choice was never offered", |window| {
+        support::bounds(window, BISECT_RUN_ACCESS_HOST_ID.to_owned()).is_some()
+    });
+    click_support::click(window, BISECT_RUN_ACCESS_HOST_ID.to_owned());
+    click_support::click(window, BISECT_RUN_CONFIRM_ID.to_owned());
+    repository_mount::wait_until(window, "the run form never appeared", |window| {
+        support::bounds(window, BISECT_RUN_COMMAND_INPUT_ID.to_owned()).is_some()
+    });
+
+    click_support::click(window, BISECT_RUN_COMMAND_INPUT_ID.to_owned());
+    window.simulate_input("exit 1");
+    support::redraw(window);
+    click_support::click(window, BISECT_RUN_RUN_ID.to_owned());
+
+    repository_mount::wait_until(window, "the automatic run never reached a result", |window| {
+        support::bounds(window, BISECT_RESULT_SELECTOR.to_owned()).is_some()
+    });
+}
+
+#[test]
+fn opening_the_run_form_resets_it_and_starts_resolving_access() {
+    let mut model = BisectRunModel::default();
+    assert!(!model.is_open());
+    let generation = model.open("/repo/.bisect-worktree".to_owned());
+    assert!(model.is_open());
+    assert_eq!(model.worktree_path(), "/repo/.bisect-worktree");
+    assert_eq!(model.stage(), Some(&BisectRunStage::Resolving));
+    assert!(model.command.is_empty());
+    assert!(model.picked_access().is_none());
+
+    model.resolve_access(generation, Ok(None));
+    assert_eq!(model.stage(), Some(&BisectRunStage::AskAccess));
+}
+
+#[test]
+fn resolving_an_existing_choice_goes_straight_to_the_form() {
+    let mut model = BisectRunModel::default();
+    let generation = model.open("/repo/.bisect-worktree".to_owned());
+    model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::OnThisComputer)));
+    assert_eq!(model.stage(), Some(&BisectRunStage::Ready(BisectRunLocation::Host)));
+}
+
+#[test]
+fn resolving_not_allowed_or_an_error_blocks_the_run() {
+    let mut model = BisectRunModel::default();
+    let generation = model.open("/repo/.bisect-worktree".to_owned());
+    model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::NotAllowed)));
+    assert!(matches!(model.stage(), Some(BisectRunStage::Blocked(_))));
+
+    let generation = model.open("/repo/.bisect-worktree".to_owned());
+    model.resolve_access(generation, Err("remote repository"));
+    assert_eq!(model.stage(), Some(&BisectRunStage::Blocked("remote repository")));
+}
+
+#[test]
+fn a_stale_resolution_generation_is_ignored() {
+    let mut model = BisectRunModel::default();
+    let first = model.open("/repo/.bisect-worktree".to_owned());
+    let second = model.begin_resolve();
+    model.resolve_access(first, Ok(Some(RepositoryAgentChoice::OnThisComputer)));
+    assert_eq!(
+        model.stage(),
+        Some(&BisectRunStage::Resolving),
+        "a stale generation must not change the stage"
+    );
+    model.resolve_access(second, Ok(None));
+    assert_eq!(model.stage(), Some(&BisectRunStage::AskAccess));
+}
+
+#[test]
+fn starting_needs_a_non_empty_command_and_a_valid_time_limit() {
+    let mut model = BisectRunModel::default();
+    model.open("/repo/.bisect-worktree".to_owned());
+    assert!(!model.can_start(), "an empty command must not be startable");
+    model.set_command("  ".to_owned());
+    assert!(!model.can_start());
+    model.set_command("exit 0".to_owned());
+    assert!(model.can_start(), "a freshly opened form already has a valid default time limit");
+    model.set_timeout_secs_text("not a number".to_owned());
+    assert!(!model.can_start());
+    model.set_timeout_secs_text("0".to_owned());
+    assert!(!model.can_start(), "zero seconds is not a valid time limit");
+    model.set_timeout_secs_text("30".to_owned());
+    assert!(model.can_start());
+}
+
+#[test]
+fn pausing_and_confirming_returns_to_running() {
+    let mut model = BisectRunModel::default();
+    let (sender, _receiver) = tokio::sync::watch::channel(false);
+    model.begin_running(sender);
+    assert_eq!(model.stage(), Some(&BisectRunStage::Running));
+    model.pause("deadbeef".to_owned());
+    assert_eq!(model.stage(), Some(&BisectRunStage::Paused { commit_oid: "deadbeef".to_owned() }));
+    model.retry_after_pause();
+    assert_eq!(model.stage(), Some(&BisectRunStage::Running));
 }

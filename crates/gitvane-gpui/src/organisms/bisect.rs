@@ -11,31 +11,37 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BISECT_BAD_BUTTON_ID, BISECT_BAD_INPUT_ID, BISECT_BAR_COMMIT_ID, BISECT_BAR_SELECTOR,
-    BISECT_CANCEL_ID, BISECT_FIRST_PARENT_TOGGLE_ID, BISECT_GOOD_BUTTON_ID, BISECT_GOOD_INPUT_ID,
-    BISECT_NEXT_BUTTON_ID, BISECT_OPEN_BUTTON_ID, BISECT_PATHS_INPUT_ID,
+    BISECT_AUTOMATIC_BUTTON_ID, BISECT_BAD_BUTTON_ID, BISECT_BAD_INPUT_ID, BISECT_BAR_COMMIT_ID,
+    BISECT_BAR_SELECTOR, BISECT_CANCEL_ID, BISECT_FIRST_PARENT_TOGGLE_ID, BISECT_GOOD_BUTTON_ID,
+    BISECT_GOOD_INPUT_ID, BISECT_NEXT_BUTTON_ID, BISECT_OPEN_BUTTON_ID, BISECT_PATHS_INPUT_ID,
     BISECT_PREVIEW_INFO_SCROLL_ID, BISECT_PREVIEW_SELECTOR, BISECT_RESULT_CANDIDATE_LIST_ID,
     BISECT_RESULT_CLOSE_ID, BISECT_RESULT_COPY_ID, BISECT_RESULT_OPEN_ID,
     BISECT_RESULT_PR_RETRY_ID, BISECT_RESULT_REVERT_ID, BISECT_RESULT_SELECTOR,
     BISECT_RESULT_STOP_ID, BISECT_RESULT_TESTED_LIST_ID, BISECT_REVERT_CANCEL_ID,
-    BISECT_REVERT_CONFIRM_ID, BISECT_SKIP_BUTTON_ID, BISECT_START_ID, BISECT_STOP_BUTTON_ID,
-    BISECT_SWAP_ID, BISECT_VIEW_RESULT_BUTTON_ID, bisect_candidate_id,
+    BISECT_REVERT_CONFIRM_ID, BISECT_RUN_ACCESS_HOST_ID, BISECT_RUN_ACCESS_MICRO_VM_ID,
+    BISECT_RUN_ACCESS_NOT_ALLOWED_ID, BISECT_RUN_CANCEL_ID, BISECT_RUN_COMMAND_INPUT_ID,
+    BISECT_RUN_CONFIRM_ID, BISECT_RUN_OUTPUT_SCROLL_ID, BISECT_RUN_RUN_ID, BISECT_RUN_SELECTOR,
+    BISECT_RUN_STOP_ID, BISECT_RUN_TIMEOUT_INPUT_ID, BISECT_SKIP_BUTTON_ID, BISECT_START_ID,
+    BISECT_STOP_BUTTON_ID, BISECT_SWAP_ID, BISECT_VIEW_RESULT_BUTTON_ID, bisect_candidate_id,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectPreviewAction, BisectPreviewForm,
-    BisectResultAction, BisectResultView, CommitPullRequestsOutcome, bisect_verdict_label,
-    short_oid,
+    BisectResultAction, BisectResultView, BisectRunAction, BisectRunLocation, BisectRunModel,
+    BisectRunStage, CommitPullRequestsOutcome, bisect_verdict_label, short_oid,
 };
 use crate::molecules::content_layout as layout;
+use crate::molecules::radio_row;
 use crate::theme;
+use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::BisectMark;
 
-const BAR_BUTTONS: [(BisectBarAction, &str, &str); 7] = [
+const BAR_BUTTONS: [(BisectBarAction, &str, &str); 8] = [
     (BisectBarAction::Good, BISECT_GOOD_BUTTON_ID, copy::BISECT_GOOD),
     (BisectBarAction::Bad, BISECT_BAD_BUTTON_ID, copy::BISECT_BAD),
     (BisectBarAction::Skip, BISECT_SKIP_BUTTON_ID, copy::BISECT_SKIP),
     (BisectBarAction::Next, BISECT_NEXT_BUTTON_ID, copy::BISECT_NEXT),
     (BisectBarAction::OpenWorktree, BISECT_OPEN_BUTTON_ID, copy::BISECT_OPEN),
+    (BisectBarAction::Automatic, BISECT_AUTOMATIC_BUTTON_ID, copy::BISECT_AUTOMATIC),
     (BisectBarAction::ViewResult, BISECT_VIEW_RESULT_BUTTON_ID, copy::BISECT_VIEW_RESULT),
     (BisectBarAction::Stop, BISECT_STOP_BUTTON_ID, copy::BISECT_STOP),
 ];
@@ -455,4 +461,238 @@ pub fn bisect_result_modal(
         ModalSections { header: div(), toolbar: div(), body, footer },
         move |_: &KeyDownEvent, _, cx| escape(BisectResultAction::Close, cx),
     )
+}
+
+pub fn bisect_run_modal(
+    model: &BisectRunModel,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<BisectRunAction>,
+) -> AnyElement {
+    let Some(stage) = model.stage() else {
+        return div().into_any_element();
+    };
+    let body = bisect_run_body(model, stage, on_action);
+    let footer = bisect_run_footer(stage, model, on_action);
+    let escape = Rc::clone(on_action);
+    modal_shell(
+        &ModalShell {
+            selector: BISECT_RUN_SELECTOR,
+            width_px: theme::FORM_DIALOG_WIDTH_PX,
+            height_px: theme::BISECT_RUN_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: div().p_3().child(section_title(copy::BISECT_RUN_TITLE)),
+            toolbar: div(),
+            body,
+            footer,
+        },
+        move |_: &KeyDownEvent, _, cx| escape(BisectRunAction::Dismiss, cx),
+    )
+}
+
+fn bisect_run_body(
+    model: &BisectRunModel,
+    stage: &BisectRunStage,
+    on_action: &ActionHandler<BisectRunAction>,
+) -> Div {
+    match stage {
+        BisectRunStage::Resolving => {
+            layout::column(layout::NORMAL).p_3().child(muted_text(copy::BISECT_RUN_RESOLVING))
+        }
+        BisectRunStage::Blocked(reason) => layout::column(layout::NORMAL)
+            .p_3()
+            .child(section_title(copy::BISECT_RUN_NOT_ALLOWED_TITLE))
+            .child(muted_text(SharedString::from(*reason))),
+        BisectRunStage::AskAccess => bisect_run_access_body(model, on_action),
+        BisectRunStage::Ready(location) => bisect_run_form_body(model, *location, on_action),
+        BisectRunStage::Paused { commit_oid } => layout::column(layout::NORMAL)
+            .p_3()
+            .child(section_title(copy::BISECT_RUN_PAUSED_TITLE))
+            .child(muted_text(SharedString::from(
+                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt(
+                    &short_oid(commit_oid),
+                ),
+            ))),
+        BisectRunStage::Running => bisect_run_progress_body(model),
+    }
+}
+
+fn bisect_run_access_body(
+    model: &BisectRunModel,
+    on_action: &ActionHandler<BisectRunAction>,
+) -> Div {
+    let picked = model.picked_access();
+    layout::column(layout::NORMAL)
+        .p_3()
+        .child(section_title(copy::BISECT_RUN_ACCESS_TITLE))
+        .child(radio_row(
+            BISECT_RUN_ACCESS_HOST_ID.into(),
+            copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+            None,
+            picked == Some(RepositoryAgentChoice::OnThisComputer),
+            Box::new(action_click(
+                on_action,
+                BisectRunAction::PickAccess(RepositoryAgentChoice::OnThisComputer),
+            )),
+        ))
+        .child(radio_row(
+            BISECT_RUN_ACCESS_MICRO_VM_ID.into(),
+            copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+            None,
+            picked == Some(RepositoryAgentChoice::InMicroVm),
+            Box::new(action_click(
+                on_action,
+                BisectRunAction::PickAccess(RepositoryAgentChoice::InMicroVm),
+            )),
+        ))
+        .child(radio_row(
+            BISECT_RUN_ACCESS_NOT_ALLOWED_ID.into(),
+            copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+            None,
+            picked == Some(RepositoryAgentChoice::NotAllowed),
+            Box::new(action_click(
+                on_action,
+                BisectRunAction::PickAccess(RepositoryAgentChoice::NotAllowed),
+            )),
+        ))
+}
+
+fn bisect_run_form_body(
+    model: &BisectRunModel,
+    location: BisectRunLocation,
+    on_action: &ActionHandler<BisectRunAction>,
+) -> Div {
+    let command_handler = Rc::clone(on_action);
+    let timeout_handler = Rc::clone(on_action);
+    let location_line = match location {
+        BisectRunLocation::Host => copy::BISECT_RUN_LOCATION_HOST,
+        BisectRunLocation::MicroVm => copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+    };
+    layout::column(layout::LOOSE)
+        .p_3()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .child(
+            layout::column(layout::COMPACT)
+                .child(section_title(copy::BISECT_RUN_COMMAND_LABEL))
+                .child(text_input(
+                    BISECT_RUN_COMMAND_INPUT_ID,
+                    &model.command,
+                    copy::BISECT_RUN_COMMAND_PLACEHOLDER,
+                    move |value, _, cx| command_handler(BisectRunAction::SetCommand(value), cx),
+                )),
+        )
+        .child(
+            layout::column(layout::COMPACT)
+                .child(section_title(copy::BISECT_RUN_TIMEOUT_LABEL))
+                .child(text_input(
+                    BISECT_RUN_TIMEOUT_INPUT_ID,
+                    &model.timeout_secs_text,
+                    copy::BISECT_RUN_TIMEOUT_PLACEHOLDER,
+                    move |value, _, cx| timeout_handler(BisectRunAction::SetTimeoutSecs(value), cx),
+                )),
+        )
+        .child(muted_text(location_line))
+}
+
+fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
+    let progress = &model.progress;
+    let testing_line = match &progress.current_commit {
+        Some(commit_oid) => copy::bisect_run_testing_line(&short_oid(commit_oid)),
+        None => copy::BISECT_RUN_RESOLVING.to_owned(),
+    };
+    layout::column(layout::NORMAL)
+        .p_3()
+        .flex_1()
+        .min_h_0()
+        .child(muted_text(SharedString::from(testing_line)))
+        .child(muted_text(SharedString::from(format!(
+            "{}{}",
+            copy::BISECT_RUN_TESTED_PREFIX,
+            progress.tested
+        ))))
+        .children(progress.steps_left.map(|steps_left| {
+            muted_text(SharedString::from(format!(
+                "{}{}",
+                copy::BISECT_RUN_STEPS_LEFT_PREFIX,
+                steps_left
+            )))
+        }))
+        .child(
+            div()
+                .h(px(theme::BISECT_RUN_OUTPUT_HEIGHT_PX))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(muted_text(SharedString::from(progress.output_tail.clone())))
+                .scroll_y(BISECT_RUN_OUTPUT_SCROLL_ID),
+        )
+}
+
+fn bisect_run_footer(
+    stage: &BisectRunStage,
+    model: &BisectRunModel,
+    on_action: &ActionHandler<BisectRunAction>,
+) -> Div {
+    match stage {
+        BisectRunStage::Resolving => modal_footer().child(text_action(
+            BISECT_RUN_CANCEL_ID,
+            copy::BISECT_CANCEL,
+            press(action_click(on_action, BisectRunAction::Dismiss)),
+        )),
+        BisectRunStage::Blocked(_) => modal_footer().child(text_action(
+            BISECT_RUN_CANCEL_ID,
+            copy::BISECT_RESULT_CLOSE,
+            press(action_click(on_action, BisectRunAction::Dismiss)),
+        )),
+        BisectRunStage::AskAccess => {
+            let can_confirm = model.picked_access().is_some();
+            modal_footer()
+                .child(button(
+                    ButtonKind::Primary,
+                    BISECT_RUN_CONFIRM_ID,
+                    copy::BISECT_RUN_CONFIRM,
+                    action_press_if(can_confirm, on_action, BisectRunAction::ConfirmAccess),
+                ))
+                .child(text_action(
+                    BISECT_RUN_CANCEL_ID,
+                    copy::BISECT_CANCEL,
+                    press(action_click(on_action, BisectRunAction::Dismiss)),
+                ))
+        }
+        BisectRunStage::Ready(_) => {
+            let can_start = model.can_start();
+            modal_footer()
+                .child(button(
+                    ButtonKind::Primary,
+                    BISECT_RUN_RUN_ID,
+                    copy::BISECT_RUN_RUN,
+                    action_press_if(can_start, on_action, BisectRunAction::Start),
+                ))
+                .child(text_action(
+                    BISECT_RUN_CANCEL_ID,
+                    copy::BISECT_CANCEL,
+                    press(action_click(on_action, BisectRunAction::Dismiss)),
+                ))
+        }
+        BisectRunStage::Paused { .. } => modal_footer()
+            .child(button(
+                ButtonKind::Primary,
+                BISECT_RUN_CONFIRM_ID,
+                copy::BISECT_RUN_CONFIRM,
+                action_press(on_action, BisectRunAction::ConfirmPause),
+            ))
+            .child(text_action(
+                BISECT_RUN_CANCEL_ID,
+                copy::BISECT_CANCEL,
+                press(action_click(on_action, BisectRunAction::Dismiss)),
+            )),
+        BisectRunStage::Running => modal_footer().child(button(
+            ButtonKind::Danger,
+            BISECT_RUN_STOP_ID,
+            copy::BISECT_RUN_STOP,
+            action_press(on_action, BisectRunAction::Stop),
+        )),
+    }
 }

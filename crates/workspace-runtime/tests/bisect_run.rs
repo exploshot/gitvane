@@ -1,17 +1,35 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use shared_errors::{AgentRunError, Error};
 use shared_types::RepositoryAgentChoice;
-use shared_types::bisect::{BisectRequest, BisectVerdict};
+use shared_types::bisect::{BisectPhase, BisectRequest, BisectVerdict};
 use tokio::sync::watch;
 use workspace_runtime::agent_runs::set_repository_choice;
 use workspace_runtime::bisect_run::{
-    self, BisectRunClassification, BisectRunStepResult, BisectRunStop,
+    self, BisectRunCancellation, BisectRunClassification, BisectRunEnd, BisectRunOutcome,
+    BisectRunProgress, BisectRunSetup, BisectRunStepResult, BisectRunStop,
 };
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::repository_check_guest;
+
+#[derive(Default)]
+struct RecordingProgress {
+    started: AtomicUsize,
+    finished: AtomicUsize,
+}
+
+impl BisectRunProgress for RecordingProgress {
+    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) {
+        self.started.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn step_finished(&self, _outcome: &BisectRunOutcome) {
+        self.finished.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
 const TRACKED_FILE: &str = "tracked";
@@ -358,4 +376,211 @@ async fn cancel_and_a_time_limit_return_their_outcomes() {
     assert!(matches!(cancelled, BisectRunStepResult::Cancelled));
 
     stop_bisect(repo_path, &state.worktree_path);
+}
+
+#[tokio::test]
+async fn automatic_run_finishes_and_reports_progress_once_per_step() {
+    let scratch = tempfile::tempdir().expect("store scratch");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let (_directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let signature = git_fixtures::test_signature();
+    let good = git_fixtures::commit_blob_tree(
+        &repository,
+        Some("HEAD"),
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        &signature,
+    );
+    let middle = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        good,
+        &[(TRACKED_FILE, "1")],
+        "middle",
+        &signature,
+    );
+    let bad = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        middle,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        &signature,
+    );
+    let state = git_engine::start_bisect(
+        &path,
+        &BisectRequest {
+            good: good.to_string(),
+            bad: bad.to_string(),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("owned bisect");
+    let guest = host_guest(&store, &common);
+    let (_cancel, cancellation) = BisectRunCancellation::channel();
+    let setup = BisectRunSetup {
+        guest: guest.as_ref(),
+        repository_path: &path,
+        command: "exit 1",
+        timeout_secs: RUN_TIMEOUT_SECS,
+        cancellation: cancellation as Arc<dyn FlowProgress>,
+    };
+    let progress = RecordingProgress::default();
+    let repo_path = path.clone();
+    let end = bisect_run::run(&setup, state, &progress, move |worktree_path, expected, verdict| {
+        let repo_path = repo_path.clone();
+        async move { git_engine::step_bisect(&repo_path, &worktree_path, &expected, verdict, ENV) }
+    })
+    .await
+    .expect("the automatic run completes");
+    let BisectRunEnd::Finished(final_state) = end else {
+        panic!("expected the run to finish, got {end:?}");
+    };
+    assert!(
+        matches!(&final_state.phase, BisectPhase::Found { commit } if *commit == middle.to_string())
+    );
+    assert_eq!(progress.started.load(Ordering::SeqCst), 1);
+    assert_eq!(progress.finished.load(Ordering::SeqCst), 1);
+    stop_bisect(&path, &final_state.worktree_path);
+}
+
+#[tokio::test]
+async fn a_pre_cancelled_automatic_run_marks_nothing() {
+    let scratch = tempfile::tempdir().expect("store scratch");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let (_directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let signature = git_fixtures::test_signature();
+    let good = git_fixtures::commit_blob_tree(
+        &repository,
+        Some("HEAD"),
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        &signature,
+    );
+    let middle = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        good,
+        &[(TRACKED_FILE, "1")],
+        "middle",
+        &signature,
+    );
+    let bad = git_fixtures::commit_child_tree(
+        &repository,
+        Some("HEAD"),
+        middle,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        &signature,
+    );
+    let state = git_engine::start_bisect(
+        &path,
+        &BisectRequest {
+            good: good.to_string(),
+            bad: bad.to_string(),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("owned bisect");
+    let worktree_path = state.worktree_path.clone();
+    let guest = host_guest(&store, &common);
+    let (cancel, cancellation) = BisectRunCancellation::channel();
+    cancel.send_replace(true);
+    let setup = BisectRunSetup {
+        guest: guest.as_ref(),
+        repository_path: &path,
+        command: "exit 1",
+        timeout_secs: RUN_TIMEOUT_SECS,
+        cancellation: cancellation as Arc<dyn FlowProgress>,
+    };
+    let progress = RecordingProgress::default();
+    let end = bisect_run::run(&setup, state, &progress, |_, _, _| async move {
+        panic!("a cancelled run must never mark a commit")
+    })
+    .await
+    .expect("a pre-cancelled run resolves cleanly");
+    assert!(matches!(end, BisectRunEnd::Cancelled(_)), "{end:?}");
+    assert_eq!(progress.started.load(Ordering::SeqCst), 0);
+    stop_bisect(&path, &worktree_path);
+}
+
+#[tokio::test]
+async fn automatic_run_pauses_for_an_unconfirmed_foreign_commit() {
+    let scratch = tempfile::tempdir().expect("store scratch");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let (_directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let signature = git_fixtures::test_signature();
+    let published = git_fixtures::commit_blob_tree(
+        &repository,
+        None,
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        &signature,
+    );
+    let foreign = git_fixtures::commit_blob_tree(
+        &repository,
+        None,
+        &[published],
+        &[(TRACKED_FILE, "1")],
+        "foreign",
+        &signature,
+    );
+    repository.remote("origin", "https://example.invalid/repository.git").expect("remote");
+    repository
+        .reference("refs/remotes/origin/main", published, true, "fixture")
+        .expect("own branch");
+    repository.reference("refs/remotes/fork/main", foreign, true, "fixture").expect("fork branch");
+    let bad = git_fixtures::commit_child_tree(
+        &repository,
+        None,
+        foreign,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        &signature,
+    );
+    repository.reference("refs/remotes/fork/main", bad, true, "fork branch").expect("fork tip");
+    repository.set_head_detached(bad).expect("main checkout head");
+    let state = git_engine::start_bisect(
+        &path,
+        &BisectRequest {
+            good: published.to_string(),
+            bad: bad.to_string(),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("owned bisect");
+    assert_eq!(state.current.as_deref(), Some(foreign.to_string().as_str()));
+    let worktree_path = state.worktree_path.clone();
+    let guest = host_guest(&store, &common);
+    let (_cancel, cancellation) = BisectRunCancellation::channel();
+    let setup = BisectRunSetup {
+        guest: guest.as_ref(),
+        repository_path: &path,
+        command: "exit 0",
+        timeout_secs: RUN_TIMEOUT_SECS,
+        cancellation: cancellation as Arc<dyn FlowProgress>,
+    };
+    let progress = RecordingProgress::default();
+    let end = bisect_run::run(&setup, state, &progress, |_, _, _| async move {
+        panic!("a paused run must never mark a commit")
+    })
+    .await
+    .expect("a pause resolves cleanly");
+    assert!(matches!(end, BisectRunEnd::Paused(_)), "{end:?}");
+    stop_bisect(&path, &worktree_path);
 }

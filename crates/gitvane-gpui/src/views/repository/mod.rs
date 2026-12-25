@@ -503,6 +503,7 @@ pub struct RepositoryView {
     bisect_result_modal: modal_focus::ModalFocus,
     bisect_tested_scroll: ScrollHandle,
     bisect_stop_modal: modal_focus::ModalFocus,
+    bisect_run_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
     host: RemoteHostState,
@@ -596,6 +597,7 @@ impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
         self.close_inspection();
+        self.bisect.run.request_stop();
     }
 }
 
@@ -777,6 +779,7 @@ impl RepositoryView {
             bisect_result_modal: modal_focus::ModalFocus::new(cx),
             bisect_tested_scroll: ScrollHandle::new(),
             bisect_stop_modal: modal_focus::ModalFocus::new(cx),
+            bisect_run_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             remote_host: header.location,
             host: RemoteHostState::NoSession,

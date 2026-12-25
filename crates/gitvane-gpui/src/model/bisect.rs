@@ -2,12 +2,14 @@ use std::collections::HashMap;
 
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::{CommitPullRequest, CommitPullRequests};
+use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
 };
 
 use super::LoadGate;
 use crate::copy;
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BisectMarkKind {
@@ -95,6 +97,7 @@ pub enum BisectBarAction {
     OpenWorktree,
     ViewResult,
     Stop,
+    Automatic,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +150,14 @@ const TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::OpenWorktree,
     BisectBarAction::Stop,
 ];
+const ACTIVE_TESTING_ACTIONS: &[BisectBarAction] = &[
+    BisectBarAction::Good,
+    BisectBarAction::Bad,
+    BisectBarAction::Skip,
+    BisectBarAction::OpenWorktree,
+    BisectBarAction::Automatic,
+    BisectBarAction::Stop,
+];
 const OFF_COMMIT_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::Next, BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const OPEN_ONLY_ACTIONS: &[BisectBarAction] =
@@ -177,7 +188,7 @@ pub fn bisect_bar<'a>(
         BisectPhase::Unreadable { .. } => {
             (copy::BISECT_BAR_UNREADABLE.to_owned(), STOP_ONLY_ACTIONS)
         }
-        BisectPhase::Testing => (copy::BISECT_BAR_TESTING.to_owned(), TESTING_ACTIONS),
+        BisectPhase::Testing => (copy::BISECT_BAR_TESTING.to_owned(), ACTIVE_TESTING_ACTIONS),
     };
     BisectBarView {
         worktree_path: &state.worktree_path,
@@ -321,6 +332,7 @@ pub struct BisectModel {
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,
+    pub run: BisectRunModel,
 }
 
 impl BisectModel {
@@ -406,5 +418,170 @@ impl BisectModel {
         {
             self.pull_requests = Some(outcome);
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BisectRunLocation {
+    Host,
+    MicroVm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BisectRunStage {
+    Resolving,
+    Blocked(&'static str),
+    AskAccess,
+    Ready(BisectRunLocation),
+    Paused { commit_oid: String },
+    Running,
+}
+
+#[derive(Debug, Clone)]
+pub enum BisectRunAction {
+    PickAccess(RepositoryAgentChoice),
+    ConfirmAccess,
+    SetCommand(String),
+    SetTimeoutSecs(String),
+    Start,
+    Stop,
+    ConfirmPause,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BisectRunProgressView {
+    pub current_commit: Option<String>,
+    pub steps_left: Option<u32>,
+    pub tested: u32,
+    pub output_tail: String,
+}
+
+#[derive(Default)]
+pub struct BisectRunModel {
+    worktree_path: String,
+    stage: Option<BisectRunStage>,
+    pub command: String,
+    pub timeout_secs_text: String,
+    picked_access: Option<RepositoryAgentChoice>,
+    access_loads: LoadGate,
+    pub progress: BisectRunProgressView,
+    cancel: Option<tokio::sync::watch::Sender<bool>>,
+}
+
+impl BisectRunModel {
+    pub fn is_open(&self) -> bool {
+        self.stage.is_some()
+    }
+
+    pub fn stage(&self) -> Option<&BisectRunStage> {
+        self.stage.as_ref()
+    }
+
+    pub fn worktree_path(&self) -> &str {
+        &self.worktree_path
+    }
+
+    pub fn picked_access(&self) -> Option<RepositoryAgentChoice> {
+        self.picked_access
+    }
+
+    pub fn open(&mut self, worktree_path: String) -> u64 {
+        *self = Self::default();
+        self.worktree_path = worktree_path;
+        self.timeout_secs_text = theme::BISECT_RUN_DEFAULT_TIMEOUT_SECS.to_string();
+        self.begin_resolve()
+    }
+
+    pub fn begin_resolve(&mut self) -> u64 {
+        self.stage = Some(BisectRunStage::Resolving);
+        self.access_loads.begin()
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn resolve_access(
+        &mut self,
+        generation: u64,
+        resolved: Result<Option<RepositoryAgentChoice>, &'static str>,
+    ) {
+        if !self.access_loads.admits(generation) {
+            return;
+        }
+        self.stage = Some(match resolved {
+            Ok(Some(RepositoryAgentChoice::OnThisComputer)) => {
+                BisectRunStage::Ready(BisectRunLocation::Host)
+            }
+            Ok(Some(RepositoryAgentChoice::InMicroVm)) => {
+                BisectRunStage::Ready(BisectRunLocation::MicroVm)
+            }
+            Ok(Some(RepositoryAgentChoice::NotAllowed)) => {
+                BisectRunStage::Blocked(copy::AGENT_SETUP_NOT_ALLOWED_LINE)
+            }
+            Ok(None) => BisectRunStage::AskAccess,
+            Err(reason) => BisectRunStage::Blocked(reason),
+        });
+    }
+
+    pub fn pick_access(&mut self, choice: RepositoryAgentChoice) {
+        self.picked_access = Some(choice);
+    }
+
+    pub fn set_command(&mut self, command: String) {
+        self.command = command;
+    }
+
+    pub fn set_timeout_secs_text(&mut self, text: String) {
+        self.timeout_secs_text = text;
+    }
+
+    pub fn timeout_secs(&self) -> Option<u64> {
+        let seconds = self.timeout_secs_text.trim().parse::<u64>().ok()?;
+        (seconds >= 1 && seconds <= shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS).then_some(seconds)
+    }
+
+    pub fn command(&self) -> Option<&str> {
+        let trimmed = self.command.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    }
+
+    pub fn can_start(&self) -> bool {
+        self.command().is_some() && self.timeout_secs().is_some()
+    }
+
+    pub fn begin_running(&mut self, cancel: tokio::sync::watch::Sender<bool>) {
+        self.stage = Some(BisectRunStage::Running);
+        self.progress = BisectRunProgressView::default();
+        self.cancel = Some(cancel);
+    }
+
+    pub fn request_stop(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.send_replace(true);
+        }
+    }
+
+    pub fn apply_progress(&mut self, current_commit: Option<String>, steps_left: Option<u32>) {
+        if current_commit.is_some() {
+            self.progress.current_commit = current_commit;
+        }
+        self.progress.steps_left = steps_left;
+    }
+
+    pub fn record_step_finished(&mut self, output_excerpt: &str) {
+        self.progress.tested += 1;
+        if !output_excerpt.is_empty() {
+            self.progress.output_tail = output_excerpt.to_owned();
+        }
+    }
+
+    pub fn pause(&mut self, commit_oid: String) {
+        self.stage = Some(BisectRunStage::Paused { commit_oid });
+    }
+
+    pub fn retry_after_pause(&mut self) {
+        self.stage = Some(BisectRunStage::Running);
     }
 }

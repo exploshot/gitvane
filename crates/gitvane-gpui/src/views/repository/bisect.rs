@@ -1,9 +1,11 @@
 use shared_types::RevertRequest;
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
+use workspace_runtime::bisect_run::{BisectRunEnd, BisectRunStop};
 
 use crate::element_ids::BISECT_STOP_CONFIRMATION;
-use crate::model::{OperationPlan, OperationRefusal};
+use crate::model::{BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal};
 use crate::organisms::discard_confirmation;
+use crate::runtime::bisect::BisectRunEvent;
 
 use super::*;
 
@@ -130,6 +132,7 @@ impl RepositoryView {
                 cx.notify();
             }
             BisectBarAction::Stop => self.begin_bisect_stop(worktree_path, cx),
+            BisectBarAction::Automatic => self.open_bisect_run(worktree_path, cx),
         }
     }
 
@@ -569,5 +572,203 @@ impl RepositoryView {
             view.bisect.resolve_pull_requests(generation, &commit_oid, outcome);
             cx.notify();
         });
+    }
+
+    pub(super) fn open_bisect_run(&mut self, worktree_path: String, cx: &mut Context<Self>) {
+        let generation = self.bisect.run.open(worktree_path);
+        self.bisect_run_modal.open();
+        self.resolve_bisect_run_access(generation, cx);
+        cx.notify();
+    }
+
+    fn resolve_bisect_run_access(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let loading = self.runtime.repository_agent_choice(path);
+        self.spawn_restore(loading, cx, move |view, outcome, cx| {
+            let resolved = outcome.map_err(|_| copy::BISECT_RUN_NOT_ALLOWED_REMOTE);
+            view.bisect.run.resolve_access(generation, resolved);
+            cx.notify();
+        });
+    }
+
+    fn bisect_run_handler(&self, cx: &mut Context<Self>) -> ActionHandler<BisectRunAction> {
+        Self::bind(&cx.entity(), Self::bisect_run_action)
+    }
+
+    pub(super) fn bisect_run_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.bisect.run.is_open() {
+            return None;
+        }
+        let handler = self.bisect_run_handler(cx);
+        Some(crate::organisms::bisect_run_modal(
+            &self.bisect.run,
+            &self.bisect_run_modal.focus,
+            &handler,
+        ))
+    }
+
+    fn bisect_run_action(&mut self, action: BisectRunAction, cx: &mut Context<Self>) {
+        match action {
+            BisectRunAction::PickAccess(choice) => self.bisect.run.pick_access(choice),
+            BisectRunAction::ConfirmAccess => {
+                self.save_bisect_run_access(cx);
+                return;
+            }
+            BisectRunAction::SetCommand(value) => self.bisect.run.set_command(value),
+            BisectRunAction::SetTimeoutSecs(value) => self.bisect.run.set_timeout_secs_text(value),
+            BisectRunAction::Start => {
+                self.start_bisect_run(cx);
+                return;
+            }
+            BisectRunAction::Stop => self.bisect.run.request_stop(),
+            BisectRunAction::ConfirmPause => {
+                self.confirm_bisect_run_pause(cx);
+                return;
+            }
+            BisectRunAction::Dismiss => {
+                if matches!(self.bisect.run.stage(), Some(BisectRunStage::Running)) {
+                    self.bisect.run.request_stop();
+                } else {
+                    self.bisect.run.close();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_bisect_run_access(&mut self, cx: &mut Context<Self>) {
+        let Some(choice) = self.bisect.run.picked_access() else {
+            return;
+        };
+        let path = self.path.clone();
+        let future = self.runtime.set_repository_agent_choice(path, choice);
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, future, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(()) => {
+                    let generation = view.bisect.run.begin_resolve();
+                    view.resolve_bisect_run_access(generation, cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn start_bisect_run(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = self.bisect.run.command().map(str::to_owned) else {
+            return;
+        };
+        let Some(timeout_secs) = self.bisect.run.timeout_secs() else {
+            return;
+        };
+        let Some((state, _)) = self.primary_bisect_state() else {
+            return;
+        };
+        let state = state.clone();
+        let path = self.path.clone();
+        let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let (cancel, future) =
+            self.runtime.run_bisect_automatic(path, state, command, timeout_secs, sender);
+        self.bisect.run.begin_running(cancel);
+        self.follow_bisect_run_progress(progress, cx);
+        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
+            view.finish_bisect_run(outcome, cx);
+        });
+        cx.notify();
+    }
+
+    fn follow_bisect_run_progress(
+        &mut self,
+        mut progress: tokio::sync::mpsc::UnboundedReceiver<BisectRunEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = progress.recv().await {
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                view.update(cx, |view, cx| {
+                    match event {
+                        BisectRunEvent::StepStarted { commit_oid, steps_left } => {
+                            view.bisect.run.apply_progress(Some(commit_oid), steps_left)
+                        }
+                        BisectRunEvent::StepFinished { output_excerpt } => {
+                            view.bisect.run.record_step_finished(&output_excerpt)
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn confirm_bisect_run_pause(&mut self, cx: &mut Context<Self>) {
+        let Some(BisectRunStage::Paused { commit_oid }) = self.bisect.run.stage().cloned() else {
+            return;
+        };
+        let path = self.path.clone();
+        let future = self.runtime.confirm_fork_run(path, commit_oid);
+        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(()) => {
+                    view.bisect.run.retry_after_pause();
+                    view.start_bisect_run(cx);
+                    return;
+                }
+                Err(error) => {
+                    view.bisect.run.close();
+                    view.report_operation_error(copy::BISECT_RUN_START_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn finish_bisect_run(&mut self, outcome: Result<BisectRunEnd>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(BisectRunEnd::Finished(_)) => {
+                self.bisect.run.close();
+                self.bisect.open_result();
+                self.bisect_result_modal.open();
+                self.reload(cx);
+            }
+            Ok(BisectRunEnd::Paused(state)) => match state.current {
+                Some(commit_oid) => self.bisect.run.pause(commit_oid),
+                None => {
+                    self.bisect.run.close();
+                    self.reload(cx);
+                }
+            },
+            Ok(BisectRunEnd::Cancelled(_)) => {
+                self.bisect.run.close();
+                self.announce(copy::BISECT_RUN_CANCELLED, cx);
+            }
+            Ok(BisectRunEnd::Stopped { reason, .. }) => {
+                self.bisect.run.close();
+                let line = copy::bisect_run_stopped_line(&bisect_run_stop_reason_text(&reason));
+                self.announce(line, cx);
+                self.reload(cx);
+            }
+            Err(error) => {
+                self.bisect.run.close();
+                self.report_operation_error(copy::BISECT_RUN_START_FAILED, &error, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn bisect_run_stop_reason_text(reason: &BisectRunStop) -> String {
+    match reason {
+        BisectRunStop::CommandNotRunnable { exit_code } => {
+            copy::bisect_run_stop_not_runnable(*exit_code)
+        }
+        BisectRunStop::ExitCode { exit_code } => copy::bisect_run_stop_exit_code(*exit_code),
+        BisectRunStop::Signal { signal } => copy::bisect_run_stop_signal(*signal),
+        BisectRunStop::TimedOut => copy::BISECT_RUN_STOP_TIMED_OUT.to_owned(),
+        BisectRunStop::StartFailed { reason } => copy::bisect_run_stop_start_failed(reason),
     }
 }

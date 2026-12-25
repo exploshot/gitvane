@@ -68,6 +68,7 @@ pub fn bisect_commit_detail_line(author: &str, date: &str) -> String {
 pub const JOB_BISECT_START: &str = "Starting the bisect";
 pub const JOB_BISECT_STEP: &str = "Recording the answer";
 pub const JOB_BISECT_STOP: &str = "Stopping the bisect";
+pub const JOB_BISECT_RUN: &str = "Running the automatic bisect";
 
 pub fn bisect_bar_steps_left(steps: u32) -> String {
     if steps == 0 {
@@ -154,3 +155,53 @@ pub const BISECT_MARK_BAD: &str = "Marked bad";
 pub const BISECT_MARK_SKIPPED: &str = "Skipped";
 
 pub const WORKTREE_REMOVE_BISECT: &str = "This worktree is running a bisect; stop it first";
+
+pub const BISECT_AUTOMATIC: &str = "Automatic\u{2026}";
+pub const BISECT_RUN_TITLE: &str = "Run a command for each tested commit";
+pub const BISECT_RUN_COMMAND_LABEL: &str = "Command";
+pub const BISECT_RUN_COMMAND_PLACEHOLDER: &str = "Typed each time; never saved";
+pub const BISECT_RUN_TIMEOUT_LABEL: &str = "Time limit per run, in seconds";
+pub const BISECT_RUN_TIMEOUT_PLACEHOLDER: &str = "60";
+pub const BISECT_RUN_COMMAND_REQUIRED: &str = "Type a command to run";
+pub const BISECT_RUN_LOCATION_HOST: &str = "On this computer, with your rights";
+pub const BISECT_RUN_RESOLVING: &str = "Checking where this can run\u{2026}";
+pub const BISECT_RUN_NOT_ALLOWED_TITLE: &str = "Not allowed";
+pub const BISECT_RUN_NOT_ALLOWED_REMOTE: &str =
+    "Automatic runs only work on a repository open on this computer.";
+pub const BISECT_RUN_ACCESS_TITLE: &str = "Where should this run?";
+pub const BISECT_RUN_CONFIRM: &str = "Confirm";
+pub const BISECT_RUN_RUN: &str = "Run";
+pub const BISECT_RUN_STOP: &str = "Stop";
+pub const BISECT_RUN_PAUSED_TITLE: &str = "Confirm this commit";
+pub const BISECT_RUN_TESTED_PREFIX: &str = "Tested: ";
+pub const BISECT_RUN_STEPS_LEFT_PREFIX: &str = "Steps left: ";
+pub const BISECT_RUN_CANCELLED: &str = "Automatic run cancelled; nothing further was marked.";
+pub const BISECT_RUN_START_FAILED: &str = "Could not run the automatic bisect";
+pub const BISECT_RUN_ACCESS_FAILED: &str = "Could not check where this can run";
+pub const BISECT_RUN_GUEST_UNAVAILABLE: &str = "the repository's run method is unavailable";
+
+pub fn bisect_run_testing_line(short_oid: &str) -> String {
+    format!("Testing {short_oid}")
+}
+
+pub fn bisect_run_stopped_line(reason: &str) -> String {
+    format!("Stopped: {reason}; nothing was marked.")
+}
+
+pub const BISECT_RUN_STOP_TIMED_OUT: &str = "the command timed out";
+
+pub fn bisect_run_stop_not_runnable(exit_code: i32) -> String {
+    format!("the command cannot be run (exit {exit_code})")
+}
+
+pub fn bisect_run_stop_exit_code(exit_code: i32) -> String {
+    format!("the command exited {exit_code}")
+}
+
+pub fn bisect_run_stop_signal(signal: i32) -> String {
+    format!("the command was killed by signal {signal}")
+}
+
+pub fn bisect_run_stop_start_failed(reason: &str) -> String {
+    format!("the command could not start: {reason}")
+}

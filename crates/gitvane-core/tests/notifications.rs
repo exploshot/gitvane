@@ -361,7 +361,7 @@ async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
             provider_kind: store::StoredProviderKind::GitHub,
             deployment: store::StoredDeployment::Cloud,
             host: store::ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com".to_owned(),
+            origin: "https://github.com:443".to_owned(),
             remote_account_id: "1".to_owned(),
             credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
             login: Some("me".to_owned()),

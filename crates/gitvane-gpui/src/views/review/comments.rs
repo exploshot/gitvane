@@ -572,16 +572,13 @@ impl ReviewView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok((bridge, reason)) => {
-                    let text = match (bridge.duplicate, bridge.receiving_run, bridge.held) {
-                        (true, Some(_), true) => copy::REVIEW_AGENT_BRIDGE_ALREADY_HELD,
-                        (true, Some(_), false) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SENT,
-                        (true, None, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SAVED,
-                        (false, Some(_), true) => copy::REVIEW_AGENT_BRIDGE_HELD,
-                        (false, Some(_), false) => copy::REVIEW_AGENT_BRIDGE_SENT,
-                        (false, None, _) => match reason.as_deref() {
-                            Some(reason) => reason,
-                            None => copy::REVIEW_AGENT_BRIDGE_SAVED,
-                        },
+                    use workspace_runtime::agent_bus::ReviewBridgeOutcome;
+                    let status = ReviewBridgeOutcome::from_bridge(&bridge);
+                    let text = match status {
+                        ReviewBridgeOutcome::SavedOnly => {
+                            reason.as_deref().map_or(status.text(), |reason| reason)
+                        }
+                        status => status.text(),
                     };
                     if view.model.target().key() == key {
                         view.model.diff_mut().bridge_comment(comment_id, bridge);

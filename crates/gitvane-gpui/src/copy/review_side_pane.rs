@@ -307,8 +307,6 @@ pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
 pub const THREAD_SEND_TO_AGENT: &str = "Add to agent messages";
 pub const JOB_BRIDGING_REVIEW_COMMENT: &str = "Adding the comment to the agent messages";
 pub const REVIEW_AGENT_BRIDGE_FAILED: &str = "Could not add the comment to the agent messages";
-pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Sent to the agent and saved in your messages";
-pub const REVIEW_AGENT_BRIDGE_SAVED: &str = "Saved in your messages; no agent can receive it";
 pub const REVIEW_OPEN_AGENT_THREAD: &str = "Open agent thread";
 
 pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
@@ -399,16 +397,6 @@ pub fn full_size_zoom(percent: f32) -> String {
 
 pub const FULL_SIZE_IMAGE: &str = "Image";
 
-pub const REVIEW_AGENT_BRIDGE_HELD: &str =
-    "Saved in your messages; the agent message waits until you release it";
-pub const REVIEW_AGENT_BRIDGE_ALREADY_HELD: &str =
-    "Already saved; the agent message waits until you release it";
-pub const REVIEW_AGENT_BRIDGE_ALREADY_SENT: &str =
-    "Already sent to the agent and saved in your messages";
-pub const REVIEW_AGENT_BRIDGE_ALREADY_SAVED: &str =
-    "Previously saved in your messages only; no new message was sent";
-pub const REVIEW_AGENT_BRIDGE_OTHER: &str =
-    "Comment ownership or edit authorship is unverified; saved in your messages only";
 pub const REVIEW_AGENT_THREAD_UNAVAILABLE: &str =
     "The agent thread requires a receiving run and a linked repository";
 

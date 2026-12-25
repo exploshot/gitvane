@@ -1349,41 +1349,18 @@ impl RepositoryRuntime {
                     return Ok(Vec::new());
                 };
                 let accounts = providers?.environment.provider().accounts().await?;
-                if !workspace_runtime::agent_bus::review_comment_is_own(
-                    &accounts.accounts,
-                    &review.0,
-                    review.2,
-                    &author,
-                    edited,
-                ) {
-                    reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_OTHER.to_owned());
-                    return Ok(Vec::new());
-                }
-                let account = accounts
-                    .accounts
-                    .iter()
-                    .find(|account| {
-                        account.connection_id == review.0 && Some(account.kind) == review.2
-                    })
-                    .ok_or_else(agent_bus_unavailable)?;
-                workspace_runtime::agent_bus::review_comment_runs(
+                workspace_runtime::agent_bus::lookup_review_comment_runs(
                     &store,
                     repository_text(&repository)?.to_owned(),
-                    workspace_runtime::pull_request_offline::OfflineSelection {
-                        provider_account_id: account.provider_account_id.clone(),
-                        repository_remote_id: review.1,
-                        pull_request:
-                            workspace_runtime::pull_request_offline::OfflinePullRequestRef::Number(
-                                review.3,
-                            ),
-                    },
+                    &accounts.accounts,
+                    review,
+                    Some((&author, edited)),
                 )
                 .await
             }
             .await;
-            let (bridge, failure) = bus
-                .bridge_review_comment_after_lookup(review_ref, comment_id, body, lookup)
-                .await?;
+            let (bridge, failure) =
+                bus.bridge_review_comment(review_ref, comment_id, body, lookup).await?;
             if let Some(error) = failure {
                 reason = Some(crate::copy::review_agent_bridge_lookup_failed(&error));
             }

@@ -29,6 +29,15 @@ impl ReadQuery for PullRequestInboxProbe {}
 impl ReadQuery for PullRequestReviewThreads {}
 impl ReadQuery for ReviewThreadComments {}
 
+impl ReadQuery for ReviewSummaryEdits {}
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/review_summary_edits.graphql"
+)]
+pub(crate) struct ReviewSummaryEdits;
+
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",

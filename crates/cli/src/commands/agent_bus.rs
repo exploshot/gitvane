@@ -6,8 +6,7 @@ use serde::de::DeserializeOwned;
 use shared_errors::{AgentBusRejection, AgentRunError, Error};
 use shared_types::agent_bus::{
     BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage, BusPage,
-    BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, MailboxMode,
-    SendBusMessageRequest,
+    BusPageRequest, BusPrincipalId, BusReceipt, MailboxMode, SendBusMessageRequest,
 };
 use shared_types::agent_runtime::AgentRunId;
 use std::path::Path;
@@ -72,12 +71,6 @@ const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
 const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
 const BRIDGE_LOOKUP_FAILED: &str = "Saved in your messages only; agent lookup failed";
-const BRIDGE_HUMAN_ONLY: &str = "Saved in your messages only";
-const BRIDGE_HELD: &str = "Saved in your messages; the agent message waits until you release it";
-const BRIDGE_ALREADY_HELD: &str = "Already saved; the agent message waits until you release it";
-const BRIDGE_ALREADY_SENT: &str = "Already sent to the agent and saved in your messages";
-const BRIDGE_ALREADY_SAVED: &str =
-    "Previously saved in your messages only; no new message was sent";
 
 crate::value_enum! {
     pub enum BusMode => MailboxMode {
@@ -224,12 +217,10 @@ pub async fn run_scoped(
             let providers = crate::commands::pr::provider_service(&store)?;
             providers.restore().await?;
             let accounts = providers.accounts().await?;
-            let account = accounts
-                .accounts
-                .iter()
-                .find(|account| account.connection_id == repository.connection_id)
-                .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
-            workspace_runtime::agent_bus::review_comment_runs(
+            let identity = providers
+                .connected_account_identity_from_connection(&repository.connection_id)
+                .await?;
+            workspace_runtime::agent_bus::lookup_review_comment_runs(
                 &store,
                 local
                     .path()
@@ -238,22 +229,23 @@ pub async fn run_scoped(
                         path: local.path().to_path_buf(),
                     })?
                     .to_owned(),
-                workspace_runtime::pull_request_offline::OfflineSelection {
-                    provider_account_id: account.provider_account_id.clone(),
-                    repository_remote_id: repository.remote_id,
-                    pull_request:
-                        workspace_runtime::pull_request_offline::OfflinePullRequestRef::Number(
-                            number,
-                        ),
-                },
+                &accounts.accounts,
+                (
+                    repository.connection_id,
+                    repository.remote_id,
+                    Some(gitvane_core::stack_convert::stored_provider_kind_to_dto(
+                        identity.provider_kind,
+                    )),
+                    number,
+                ),
+                None,
             )
             .await
         }
         .await;
-        let (bridge, failure) = service
-            .bridge_review_comment_after_lookup(review_ref, comment_id, body, lookup)
-            .await?;
-        let mut text = bridge_text(&bridge);
+        let (bridge, failure) =
+            service.bridge_review_comment(review_ref, comment_id, body, lookup).await?;
+        let mut text = views::review_bridge(&bridge);
         if !bridge.duplicate
             && let Some(error) = failure
         {
@@ -338,9 +330,9 @@ async fn run_with_services(
             )
         }
         BusCommand::Bridge { review_ref, comment_id, body, .. } => {
-            let bridge =
-                service.bridge_review_comment(review_ref, comment_id, body, Vec::new()).await?;
-            Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge))
+            let (bridge, _) =
+                service.bridge_review_comment(review_ref, comment_id, body, Ok(Vec::new())).await?;
+            Output::new(BRIDGE_COMMAND, &bridge, views::review_bridge(&bridge))
         }
         BusCommand::Mailboxes { run_id } => {
             let runs = run_services(runs)?;
@@ -441,7 +433,7 @@ fn parse_request<T: DeserializeOwned>(payload: &str) -> Result<T, Failure> {
     .map_err(Failure::from)
 }
 
-fn field(value: &str) -> String {
+pub(crate) fn field(value: &str) -> String {
     views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
 }
 
@@ -513,29 +505,4 @@ fn delivery_text(delivery: &BusDelivery) -> String {
 
 fn receipt_text(receipt: &BusReceipt) -> String {
     format!("{}\t{:?}", field(&receipt.delivery_id.0), receipt.state)
-}
-
-fn bridge_text(bridge: &BusReviewBridge) -> String {
-    let text = format!(
-        "{}\t{}\t{}",
-        field(&bridge.principal_id.0),
-        field(&bridge.thread_id.0),
-        field(&bridge.review_ref)
-    );
-    let status = match (bridge.duplicate, bridge.receiving_run, bridge.held) {
-        (true, Some(_), true) => Some(BRIDGE_ALREADY_HELD),
-        (true, Some(_), false) => Some(BRIDGE_ALREADY_SENT),
-        (true, None, _) => Some(BRIDGE_ALREADY_SAVED),
-        (false, Some(_), true) => Some(BRIDGE_HELD),
-        (false, Some(_), false) => None,
-        (false, None, _) => Some(BRIDGE_HUMAN_ONLY),
-    };
-    let text = match bridge.receiving_run {
-        Some(run) => format!("{text}\trun={run}"),
-        None => text,
-    };
-    match status {
-        Some(status) => format!("{text}\t{status}"),
-        None => text,
-    }
 }

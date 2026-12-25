@@ -629,10 +629,11 @@ async fn bridge(
             "https://example.test/owner/repo/pull/7".to_owned(),
             "comment-7".to_owned(),
             "Please change this".to_owned(),
-            runs,
+            Ok(runs),
         )
         .await
         .expect("bridge review comment")
+        .0
 }
 
 #[tokio::test]
@@ -710,7 +711,7 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     use shared_types::provider::{
         ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderKind,
     };
-    use workspace_runtime::agent_bus::{review_comment_is_own, review_comment_runs};
+    use workspace_runtime::agent_bus::{lookup_review_comment_runs, review_comment_runs};
     use workspace_runtime::pull_request_offline::{OfflinePullRequestRef, OfflineSelection};
 
     let fixture = fixture();
@@ -790,20 +791,40 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         },
         cache.account.id.as_str().to_owned(),
     )];
-    let own = |connection, kind, author, edited| {
-        review_comment_is_own(&accounts, connection, kind, author, edited)
-    };
-    assert!(own("github-own", Some(ProviderKind::GitHub), "me", false));
-    assert!(!own("github-own", Some(ProviderKind::GitHub), "me", true));
-    assert!(!own("github-own", Some(ProviderKind::GitHub), "other", false));
-    assert!(!own("github-own", Some(ProviderKind::GitLab), "me", false));
-    assert!(!own("github-other", Some(ProviderKind::GitHub), "me", false));
-    assert!(!own("github-own", None, "me", false));
-    assert!(!review_comment_is_own(&[], "github-own", Some(ProviderKind::GitHub), "me", false));
-    let older = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
-    let newer = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
+    for (connection, kind, author, edited, allowed) in [
+        ("github-own", Some(ProviderKind::GitHub), "me", false, true),
+        ("github-own", Some(ProviderKind::GitHub), "me", true, false),
+        ("github-own", Some(ProviderKind::GitHub), "other", false, false),
+        ("github-own", Some(ProviderKind::GitLab), "me", false, false),
+        ("github-other", Some(ProviderKind::GitHub), "me", false, false),
+        ("github-own", None, "me", false, false),
+    ] {
+        let lookup = lookup_review_comment_runs(
+            &fixture.store,
+            repository_path.clone(),
+            &accounts,
+            (connection.to_owned(), cache.repository.remote_repository_id.clone(), kind, 12),
+            Some((author, edited)),
+        )
+        .await;
+        assert_eq!(lookup.is_ok(), allowed);
+    }
+    assert!(
+        lookup_review_comment_runs(
+            &fixture.store,
+            repository_path.clone(),
+            &[],
+            ("github-own".to_owned(), "origin".to_owned(), Some(ProviderKind::GitHub), 12),
+            None
+        )
+        .await
+        .is_err()
+    );
+    let older = review_run(&fixture, "running", Some(("hold", 50)));
+    let newer = review_run(&fixture, "completed", Some(("hold", 50)));
     for (run_id, created) in [(older, BASE_TIME), (newer, BASE_TIME + 1)] {
-        let mut run = stored_run(&run_id.to_hex(), GROUP_ONE, RUN_QUEUED, false, None);
+        let state = if run_id == older { "running" } else { "completed" };
+        let mut run = stored_run(&run_id.to_hex(), GROUP_ONE, state, false, None);
         run.kind = "author".to_owned();
         run.task_ref = format!("author:{base}:Published");
         run.repository_id = common.to_str().expect("common path").to_owned();
@@ -864,9 +885,9 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     let found = review_comment_runs(&fixture.store, repository_path.clone(), selection(12))
         .await
         .expect("published lookup");
-    assert_eq!(found, vec![newer]);
+    assert_eq!(found, vec![newer, older]);
     let sent = bridge(&fixture, found).await;
-    assert_eq!(sent.receiving_run, Some(newer));
+    assert_eq!(sent.receiving_run, Some(older));
     assert!(sent.held);
     let found = review_comment_runs(&fixture.store, repository_path.clone(), selection(40))
         .await
@@ -874,7 +895,7 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     assert!(found.is_empty());
     let (fork, failure) = fixture
         .service
-        .bridge_review_comment_after_lookup(
+        .bridge_review_comment(
             "fork-pr-40".to_owned(),
             "fork-comment".to_owned(),
             "Fork feedback".to_owned(),
@@ -898,13 +919,18 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         review_comment_runs(&fixture.store, repository_path.clone(), selection(12))
             .await
             .expect("unrelated corruption ignored"),
-        vec![newer]
+        vec![newer, older]
     );
-    let lookup = review_comment_runs(&fixture.store, repository_path.clone(), selection(40)).await;
+    corrupt.created_at_ms = BASE_TIME + 2;
+    fixture.connection.put_run(&corrupt).expect("newer unreadable run");
+    let mut delivery = deliveries[0].clone();
+    delivery.run_id = unrelated.to_hex();
+    fixture.store.record_agent_run_delivery(delivery).await.expect("matching unreadable delivery");
+    let lookup = review_comment_runs(&fixture.store, repository_path.clone(), selection(12)).await;
     assert!(lookup.is_err());
     let (saved, failure) = fixture
         .service
-        .bridge_review_comment_after_lookup(
+        .bridge_review_comment(
             "fork-pr-40".to_owned(),
             "corrupt-comment".to_owned(),
             "Saved despite unreadable run".to_owned(),
@@ -927,7 +953,7 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     ));
     let (saved, failure) = fixture
         .service
-        .bridge_review_comment_after_lookup(
+        .bridge_review_comment(
             sent.review_ref,
             "refused-comment".to_owned(),
             "Saved despite refusal".to_owned(),
@@ -942,10 +968,10 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     assert_eq!(receipts.iter().filter(|delivery| delivery.recipient_id == human.0).count(), 4);
     assert_eq!(
         receipts.iter().filter(|delivery| delivery.recipient_id == newer.to_hex()).count(),
-        1
+        0
     );
     assert_eq!(
         receipts.iter().filter(|delivery| delivery.recipient_id == older.to_hex()).count(),
-        0
+        1
     );
 }

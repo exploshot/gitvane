@@ -15,6 +15,9 @@ use gpui::prelude::*;
 use gpui::{App, Context, ListAlignment, ListState, TestAppContext, Window, div, px};
 use shared_types::DiffSide;
 
+#[path = "../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+
 const LONG_REVIEW: usize = 200;
 
 fn block(slot: Option<ThreadSlot>) -> ThreadBlock {
@@ -191,51 +194,68 @@ fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
     }
 }
 
+#[derive(Clone)]
+struct ReviewNavigation {
+    shell: gpui::Entity<gitvane_gpui::views::AppShell>,
+    review: gpui::Entity<gitvane_gpui::views::ReviewView>,
+    common: std::path::PathBuf,
+}
+
 struct AgentThreadHost {
     block: ThreadBlock,
     opened: Rc<std::cell::RefCell<Vec<gitvane_gpui::organisms::ThreadIntent>>>,
+    navigation: Option<ReviewNavigation>,
 }
 
 impl Render for AgentThreadHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.opened.borrow().is_empty()
+            && let Some(navigation) = &self.navigation
+        {
+            return div().size_full().child(navigation.shell.clone());
+        }
+        let destination = self
+            .block
+            .thread
+            .comments
+            .first()
+            .and_then(|comment| comment.node_id.as_ref())
+            .and_then(|id| self.block.view.agent_threads.get(id))
+            .and_then(|bridge| Some((bridge.receiving_run?, bridge.thread_id.clone())));
         let opened = self.opened.clone();
-        let action: gitvane_gpui::organisms::ThreadAction = Rc::new(move |intent, _| {
+        let navigation = self.navigation.clone();
+        let host = cx.entity();
+        let action: gitvane_gpui::organisms::ThreadAction = Rc::new(move |intent, cx| {
             opened.borrow_mut().push(intent);
+            if matches!(intent, gitvane_gpui::organisms::ThreadIntent::OpenAgentThread(_))
+                && let (Some(navigation), Some((run, thread))) = (&navigation, &destination)
+            {
+                navigation.review.update(cx, |_, cx| {
+                    cx.emit(gitvane_gpui::views::ReviewEvent::OpenAgentRun {
+                        common: navigation.common.clone(),
+                        run: *run,
+                        thread: Some(thread.clone()),
+                    })
+                });
+            }
+            host.update(cx, |_, cx| cx.notify());
         });
-        div().w_full().child(gitvane_gpui::organisms::inline_thread(
-            &self.block,
-            Some(&action),
-            None,
-        ))
+        div()
+            .w(px(theme::REVIEW_SIDE_MIN_WIDTH_PX))
+            .debug_selector(|| "agent-comment-column".to_owned())
+            .child(gitvane_gpui::organisms::inline_thread(&self.block, Some(&action), None))
     }
 }
 
 #[gpui::test]
 fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &mut TestAppContext) {
     use gitvane_gpui::element_ids::{ThreadControl, thread_control_id};
-    use gitvane_gpui::model::{CommentRef, ReviewThreadComment};
+    use gitvane_gpui::model::CommentRef;
     use gitvane_gpui::organisms::ThreadIntent;
     use shared_types::agent_bus::{BusPrincipalId, BusReviewBridge, BusThreadId};
     cx.update(gpui_component::init);
     support::install_shortcuts(cx);
-    let mut thread = (*block(line(DiffSide::New)).thread).clone();
-    thread.comments.push(ReviewThreadComment {
-        node_id: Some("comment-7".to_owned()),
-        kind: None,
-        author: "You".into(),
-        picture: None,
-        bot: false,
-        association: None,
-        created_at: "now".into(),
-        edited: false,
-        body: "Please change this".into(),
-        segments: Vec::new(),
-        reactions: Vec::new(),
-        minimized: None,
-        permissions: None,
-        review_state: None,
-        viewer_can_dismiss: false,
-    });
+    let thread = own_thread();
     let threads = vec![Arc::new(thread)];
     let mut ui = ThreadUi::default();
     let mut bridge = BusReviewBridge {
@@ -252,7 +272,8 @@ fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &m
     row.view = ui.view(0, &threads[0]);
     let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = opened.clone();
-    let (host, window) = cx.add_window_view(move |_, _| AgentThreadHost { block: row, opened });
+    let (host, window) =
+        cx.add_window_view(move |_, _| AgentThreadHost { block: row, opened, navigation: None });
     support::redraw(window);
     let button = thread_control_id(false, 0, 0, ThreadControl::OpenAgentThread).to_string();
     assert!(support::bounds(window, button.clone()).is_none());
@@ -267,9 +288,208 @@ fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &m
     });
     support::redraw(window);
     assert_eq!(support::bounds(window, send).expect("send button after outcome"), send_bounds);
+    let column = support::bounds(window, "agent-comment-column".to_owned()).expect("300px column");
+    assert_eq!(column.size.width, px(theme::REVIEW_SIDE_MIN_WIDTH_PX));
+    let controls = [
+        ThreadControl::Edit,
+        ThreadControl::Apply,
+        ThreadControl::Minimize,
+        ThreadControl::Delete,
+        ThreadControl::OpenAgentThread,
+        ThreadControl::SendToAgent,
+    ];
+    let rendered: Vec<_> = controls
+        .into_iter()
+        .map(|control| {
+            support::bounds(window, thread_control_id(false, 0, 0, control).to_string())
+                .expect("reachable action")
+        })
+        .collect();
+    assert!(rendered.len() >= threads[0].comments.len());
+    for control in &rendered {
+        assert!(control.origin.x >= column.origin.x);
+        assert!(control.right() <= column.right());
+        assert_eq!(control.origin.y, rendered[0].origin.y);
+        assert!(control.size.height <= px(theme::ROW_H_DENSE_PX));
+    }
     crate::click_support::click(window, button);
     assert_eq!(
         *recorded.borrow(),
         vec![ThreadIntent::OpenAgentThread(CommentRef { thread: 0, comment: 0 })]
     );
+}
+
+fn own_thread() -> ReviewThread {
+    use gitvane_gpui::model::ReviewThreadComment;
+    let mut thread = (*block(line(DiffSide::New)).thread).clone();
+    thread.comments.push(ReviewThreadComment {
+        node_id: Some("comment-7".to_owned()),
+        kind: Some(shared_types::provider::ProviderCommentKind::ReviewThreadComment),
+        author: "You".into(),
+        picture: None,
+        bot: false,
+        association: None,
+        created_at: "now".into(),
+        edited: false,
+        body: "Please change this".into(),
+        segments: vec![gitvane_gpui::model::BodySegment::Suggestion {
+            original: vec!["old".to_owned()],
+            suggested: vec!["new".to_owned()],
+            original_emphases: Vec::new(),
+            suggested_emphases: Vec::new(),
+        }],
+        reactions: Vec::new(),
+        minimized: None,
+        permissions: Some(shared_types::provider::ProviderCommentPermissions {
+            update: true,
+            delete: true,
+            react: true,
+            minimize: true,
+            unminimize: false,
+            did_author: true,
+        }),
+        review_state: None,
+        viewer_can_dismiss: false,
+    });
+    thread.raw_original = Some(vec!["old".to_owned()]);
+    thread
+}
+
+#[gpui::test]
+fn open_agent_thread_shows_agents_on_the_filtered_bus_panel(cx: &mut TestAppContext) {
+    use gitvane_core::provider_environment::ProviderEnvironment;
+    use gitvane_gpui::element_ids::{
+        AGENT_BUS_ALL_THREADS_ID, AGENT_BUS_PANEL_SELECTOR, AGENTS_VIEW_SELECTOR, ThreadControl,
+        thread_control_id,
+    };
+    use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+    use gitvane_gpui::managed::ManagedBackend;
+    use gitvane_gpui::messages::MessageCentre;
+    use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+    use gitvane_gpui::views::{AgentsView, AppShell, DashboardEvent, DashboardView, ReviewView};
+    use gpui::AppContext;
+    use providers::transport::SpendCaller;
+    use workspace_runtime::agent_bus::BusService;
+    cx.update(gpui_component::init);
+    support::install_shortcuts(cx);
+    let tokio = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
+    let directory = tempfile::tempdir().expect("directory");
+    crate::git_fixture::git(directory.path(), &["init", "--quiet", "repository"]);
+    let data = directory.path().join("data");
+    let store = Arc::new(store::open_app_sql_store(&data).expect("store"));
+    let session = support::open_session(&tokio, store.clone());
+    let repository = tokio
+        .block_on(session.open_repository(directory.path().join("repository")))
+        .expect("repository");
+    let common =
+        git_engine::repository_identity(repository.to_str().expect("path")).expect("common");
+    let run = shared_types::AgentRunId::generate().expect("run");
+    let seed = bus_seed::BusSeed::open(&data).expect("seed");
+    let mut record = bus_seed::StoredAgentRun::running(&run.to_hex(), "owner", 1, None);
+    record.repository_id = common.to_str().expect("common path").to_owned();
+    record.lease_id = None;
+    record.lease_fence = None;
+    record.owner_instance_id = None;
+    seed.put_run(&record).expect("run");
+    seed.put_principal(&bus_seed::StoredBusPrincipal::agent_run(&run.to_hex(), None, 1))
+        .expect("principal");
+    seed.put_accepting_mailbox(&run.to_hex(), 1).expect("mailbox");
+    let bus = BusService::new(store.bus().expect("bus"));
+    tokio.block_on(bus.register_gui_human()).expect("human");
+    let (bridge, failure) = tokio
+        .block_on(bus.bridge_review_comment(
+            "review-7".to_owned(),
+            "comment-7".to_owned(),
+            "Please change this".to_owned(),
+            Ok(vec![run]),
+        ))
+        .expect("bridge");
+    assert!(failure.is_none());
+    assert_eq!(bridge.receiving_run, Some(run));
+    let conversation = tokio.block_on(bus.gui_run_conversation(run, None)).expect("conversation");
+    assert_eq!(conversation.rows.len(), 1);
+    assert_eq!(conversation.rows[0].message.thread_id, bridge.thread_id);
+    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session.clone());
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session).with_bus(bus);
+    let environment = ProviderEnvironment::from_store(store.clone(), SpendCaller::ManualRefresh)
+        .expect("environment");
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        store.clone(),
+        environment.provider().clone(),
+        data,
+    )
+    .with_engine(runtime.clone());
+    let messages = cx.new(|_| MessageCentre::new());
+    let dashboard = cx.new(|cx| {
+        DashboardView::new(
+            dashboard_runtime,
+            messages.clone(),
+            FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {})),
+            cx,
+        )
+    });
+    let agents_slot = Rc::new(std::cell::RefCell::new(None));
+    let captured = agents_slot.clone();
+    let _agents_observer = cx.update(|cx| {
+        cx.observe_new::<AgentsView>(move |_, _, cx| {
+            *captured.borrow_mut() = Some(cx.entity());
+        })
+    });
+    let review_slot = Rc::new(std::cell::RefCell::new(None));
+    let captured = review_slot.clone();
+    let _review_observer = cx.update(|cx| {
+        cx.observe_new::<ReviewView>(move |_, _, cx| {
+            *captured.borrow_mut() = Some(cx.entity());
+        })
+    });
+    let shell = cx.new(|cx| {
+        AppShell::new(dashboard.clone(), messages, cx)
+            .with_repository(runtime, cx)
+            .with_settings(store, backend, cx)
+    });
+    let loaded = agents_slot.borrow_mut().take().expect("agents view");
+    let thread = Arc::new(own_thread());
+    let mut ui = ThreadUi::default();
+    ui.bridge_comment("comment-7".to_owned(), bridge);
+    let mut row = block(line(DiffSide::New));
+    row.view = ui.view(0, &thread);
+    row.thread = thread;
+    let (host, window) = cx.add_window_view(move |_, _| AgentThreadHost {
+        block: row,
+        opened: Rc::new(std::cell::RefCell::new(Vec::new())),
+        navigation: None,
+    });
+    dashboard.update(window, |_, cx| cx.emit(DashboardEvent::Opened(repository)));
+    crate::repository_mount::wait_until(window, "repository tab did not open", |window| {
+        shell.read_with(&*window, |shell, _| shell.repository_view().is_some())
+    });
+    dashboard.update(window, |_, cx| {
+        cx.emit(DashboardEvent::ShowReview(Box::new(crate::review_verdict_before_status::target())))
+    });
+    crate::repository_mount::wait_until(window, "review view did not open", |_| {
+        review_slot.borrow().is_some()
+    });
+    let review = review_slot.borrow_mut().take().expect("review view");
+    let inspected = shell.clone();
+    host.update(window, |host, cx| {
+        host.navigation = Some(ReviewNavigation { shell, review, common });
+        cx.notify();
+    });
+    crate::repository_mount::wait_until(window, "agent runs did not load", |window| {
+        loaded.read_with(&*window, |view, _| matches!(view.run_rows(), gitvane_gpui::model::SourceState::Ready(rows) if !rows.is_empty()))
+    });
+    support::redraw(window);
+    crate::click_support::click(
+        window,
+        thread_control_id(false, 0, 0, ThreadControl::OpenAgentThread).to_string(),
+    );
+    crate::repository_mount::wait_until(window, "agent bus did not open", |window| {
+        support::bounds(window, AGENT_BUS_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, AGENTS_VIEW_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, AGENT_BUS_ALL_THREADS_ID.to_owned()).is_some());
+    inspected.read_with(&*window, |shell, _| {
+        assert_eq!(shell.qa_snapshot(true).page, gitvane_gpui::qa_bridge::protocol::Page::Agents)
+    });
 }

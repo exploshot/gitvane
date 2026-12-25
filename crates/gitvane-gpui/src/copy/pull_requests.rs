@@ -178,6 +178,11 @@ pub fn saved_view_unrenderable(name: &str) -> String {
 pub const SAVED_INVALID: &str = "The saved filter or view is not valid";
 pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
 pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";
+
+pub fn saved_unsupported_condition(field: &str) -> String {
+    format!("The condition \"{field}\" is not supported.")
+}
+
 pub const SAVED_PREVIEW_REQUIRED: &str = "Preview the matches before saving.";
 pub const SAVED_REPAIR_INVALID: &str = "Repair";
 pub const SAVED_INVALID_CLAUSES_PENDING: &str = "Remove the unsupported conditions first.";

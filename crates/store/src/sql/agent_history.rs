@@ -27,7 +27,7 @@ use crate::agent_records::{
 };
 use crate::engine::{
     AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED, AGENT_EGRESS_ALLOWED_OVERFLOW,
-    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_DELIVERIES,
+    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_COMMITS, AGENT_RUN_DELIVERIES,
     AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
     AGENT_RUN_SPENDING, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT,
     AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, Keyspace,
@@ -37,6 +37,7 @@ use crate::engine::{
 };
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_run_metrics::run_metrics;
+use crate::sql::agent_runs::stage_event_clock;
 use crate::sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, TransitionOutputPolicy, all_runs, encode, get_record,
     is_terminal_state, load_run, run_error, run_key, run_state_of, stage_transition, steps_since,
@@ -547,6 +548,8 @@ fn stage_run_removal(
     if let Some(held) = snapshot.get(&AGENT_RUNS, &run)? {
         let delivery = RecordKey::new().text(&held.value.repository_id).text(run_id);
         writes.delete(&AGENT_RUN_DELIVERIES, &delivery)?;
+        writes.delete(&AGENT_RUN_COMMITS, &delivery)?;
+        stage_event_clock(snapshot, writes)?;
     }
     writes.delete(&AGENT_RUN_USAGE, &run)?;
     writes.delete(&AGENT_RUN_PROVENANCE, &run)?;

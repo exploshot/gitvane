@@ -935,6 +935,7 @@ impl RepositoryView {
             on_metric: &on_heat_metric,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
+        let on_agent_run: RunOpen = Self::view_run(&entity);
         let branch_target = self.management.branch_form_sha();
         let history = commit_graph(
             &CommitGraph {
@@ -972,6 +973,7 @@ impl RepositoryView {
                     (sha, draft)
                 }),
                 bisect: self.bisect_marks(),
+                agent_marks: &self.agent_marks,
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
@@ -990,6 +992,7 @@ impl RepositoryView {
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,
                 branch_drop: &branch_drop,
+                on_agent_run: &on_agent_run,
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)
@@ -1026,6 +1029,7 @@ impl RepositoryView {
             self.load_before(cx);
         }
         self.sync_graph_heat(window, cx);
+        self.sync_agent_marks(cx);
     }
 
     pub(super) fn issues_scope(

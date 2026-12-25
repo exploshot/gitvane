@@ -1848,6 +1848,11 @@ impl DiffModel {
         self.reflow();
     }
 
+    pub fn set_viewer(&mut self, login: Option<String>) {
+        self.thread_ui.set_viewer(login);
+        self.reflow();
+    }
+
     pub fn list_threads(&mut self, intent: ThreadListIntent) {
         self.thread_ui.apply(intent, &self.threads);
         self.reflow();

@@ -400,6 +400,7 @@ impl ReviewView {
             view.attach_repository(repository, cx);
         }
         view.load(cx);
+        view.load_viewer(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
         view
@@ -529,6 +530,17 @@ impl ReviewView {
                     cx,
                 );
             }
+        });
+    }
+
+    fn load_viewer(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.provider_accounts();
+        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.model.set_viewer(&loaded.accounts),
+                Err(error) => view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
         });
     }
 

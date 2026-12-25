@@ -421,15 +421,19 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
 
 fn thread_toolbar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
     let chips = ThreadFilter::ORDERED.iter().enumerate().map(|(position, filter)| {
-        let count = props.threads.iter().filter(|thread| filter.keeps(thread)).count();
+        let count =
+            props.threads.iter().filter(|thread| props.thread_ui.matches(*filter, thread)).count();
         let pressed = props.thread_ui.filtered_by(*filter);
-        toggle_chip(
+        let unexplained =
+            *filter == ThreadFilter::Mine && count == 0 && !props.thread_ui.viewer_known();
+        let chip = toggle_chip(
             review_thread_filter_id(position),
             copy::counted_filter_chip(copy::thread_filter_title(*filter), count),
             pressed,
             count > 0,
             action_click(on_action, ReviewAction::ThreadList(ThreadListIntent::Filter(*filter))),
-        )
+        );
+        if unexplained { chip.hint(copy::REVIEW_THREADS_MINE_UNKNOWN) } else { chip }
     });
     let folds = [
         (REVIEW_THREADS_EXPAND_ID, copy::REVIEW_EXPAND_ALL, true),

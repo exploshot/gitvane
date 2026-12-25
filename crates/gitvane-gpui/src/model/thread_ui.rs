@@ -45,16 +45,17 @@ impl ThreadFilter {
     pub const ORDERED: [Self; 5] =
         [Self::Open, Self::Outdated, Self::Resolved, Self::Mine, Self::Bots];
 
-    pub fn keeps(self, thread: &ReviewThread) -> bool {
+    fn keeps(self, thread: &ReviewThread, viewer: Option<&str>) -> bool {
         match self {
             Self::Open => thread.state == ReviewThreadState::Unresolved,
             Self::Outdated => thread.outdated,
             Self::Resolved => thread.state == ReviewThreadState::Resolved,
-            Self::Mine => thread
-                .comments
-                .first()
-                .and_then(|comment| comment.permissions.as_ref())
-                .is_some_and(|permissions| permissions.did_author),
+            Self::Mine => {
+                thread.comments.first().is_some_and(|comment| match comment.permissions {
+                    Some(permissions) => permissions.did_author,
+                    None => viewer.is_some_and(|login| login.eq_ignore_ascii_case(&comment.author)),
+                })
+            }
             Self::Bots => thread.started_by_bot(),
         }
     }
@@ -100,6 +101,7 @@ pub struct ThreadUi {
     expanded: BTreeSet<(usize, usize)>,
     prompt: Option<(usize, CommentPrompt)>,
     filters: BTreeSet<ThreadFilter>,
+    viewer: Option<String>,
 }
 
 impl ThreadDisplay {
@@ -195,6 +197,7 @@ impl ThreadUi {
             prompt,
             agent_threads: self.agent_threads.clone(),
             filters: self.filters.clone(),
+            viewer: self.viewer.clone(),
         }
     }
 
@@ -214,8 +217,20 @@ impl ThreadUi {
         self.filters.contains(&filter)
     }
 
+    pub fn set_viewer(&mut self, login: Option<String>) {
+        self.viewer = login;
+    }
+
+    pub fn viewer_known(&self) -> bool {
+        self.viewer.is_some()
+    }
+
+    pub fn matches(&self, filter: ThreadFilter, thread: &ReviewThread) -> bool {
+        filter.keeps(thread, self.viewer.as_deref())
+    }
+
     pub fn shows(&self, thread: &ReviewThread) -> bool {
-        self.filters.iter().all(|filter| filter.keeps(thread))
+        self.filters.iter().all(|filter| self.matches(*filter, thread))
     }
 
     pub fn apply(&mut self, intent: ThreadListIntent, threads: &[Arc<ReviewThread>]) {

@@ -13,16 +13,16 @@ use shared_errors::{Error, Result};
 use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
-    ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
-    ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
-    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
-    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeRequest,
-    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
-    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
-    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
-    ProviderReviewState, ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread,
-    ProviderSubmitPendingRequest,
+    ProviderAccount, ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest,
+    ProviderChangedFile, ProviderCheck, ProviderCommentKind, ProviderCommentPage,
+    ProviderCommentPermissions, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
+    ProviderEditCommentRequest, ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange,
+    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderNewThreadRequest,
+    ProviderPendingReview, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
+    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnostic,
+    ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -1289,6 +1289,14 @@ impl ProviderReviewModel {
 
     pub fn diff(&self) -> &DiffModel {
         &self.diff
+    }
+
+    pub fn set_viewer(&mut self, accounts: &[ProviderAccount]) {
+        let login = accounts
+            .iter()
+            .find(|account| account.connection_id == self.target.connection_id)
+            .map(|account| account.login.clone());
+        self.diff.set_viewer(login);
     }
 
     pub fn diff_mut(&mut self) -> &mut DiffModel {

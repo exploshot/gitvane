@@ -10,6 +10,7 @@ use crate::model::{ReviewThreadState, ThreadFilter};
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
+pub const REVIEW_THREADS_MINE_UNKNOWN: &str = "The signed-in account of this connection is unknown";
 pub const REVIEW_THREADS_NO_MATCH: &str = "No threads match";
 pub fn thread_filter_title(filter: ThreadFilter) -> &'static str {
     match filter {

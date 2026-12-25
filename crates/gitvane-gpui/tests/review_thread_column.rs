@@ -6,9 +6,9 @@ use crate::support;
 use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
     AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
-    ReviewSideTab, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadAnchor, ThreadBlock,
-    ThreadColumn, ThreadDisplay, ThreadFilter, ThreadListIntent, ThreadSlot, ThreadUi,
-    grouped_threads, thread_slot,
+    ReviewSideTab, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
+    ThreadAnchor, ThreadBlock, ThreadColumn, ThreadDisplay, ThreadFilter, ThreadListIntent,
+    ThreadSlot, ThreadUi, grouped_threads, thread_slot,
 };
 use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
@@ -97,6 +97,35 @@ fn thread_filters_combine_and_expand_all_reaches_only_listed_threads() {
 
     assert_eq!(listed(&threads, &ui), [0, 1, 2]);
     assert!(threads.iter().enumerate().all(|(index, thread)| !ui.is_open(thread, index)));
+}
+
+#[test]
+fn mine_compares_the_author_with_the_account_when_the_host_sends_no_authorship() {
+    let mut thread = Arc::unwrap_or_clone(listed_thread(ReviewThreadState::Unresolved, false));
+    thread.comments = vec![ReviewThreadComment {
+        node_id: None,
+        kind: None,
+        author: "Ada".into(),
+        picture: None,
+        bot: false,
+        association: None,
+        created_at: "".into(),
+        edited: false,
+        body: "".into(),
+        segments: Vec::new(),
+        reactions: Vec::new(),
+        minimized: None,
+        permissions: None,
+        review_state: None,
+        viewer_can_dismiss: false,
+    }];
+    let mut ui = ThreadUi::default();
+
+    assert!(!ui.matches(ThreadFilter::Mine, &thread));
+    ui.set_viewer(Some("ada".to_owned()));
+    assert!(ui.matches(ThreadFilter::Mine, &thread));
+    ui.set_viewer(Some("grace".to_owned()));
+    assert!(!ui.matches(ThreadFilter::Mine, &thread));
 }
 
 struct ThreadsHost {

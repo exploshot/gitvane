@@ -11,8 +11,8 @@ use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
     action_click, action_press, action_press_if, back_action, badge, button, control_button,
-    heading, icon, meta_text, muted_text, press, press_if, scrolled_rows, skeleton_line, surface,
-    text_action, virtual_list,
+    heading, icon, meta_text, muted_text, press, press_if, scroll_column, scrolled_rows,
+    skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -784,11 +784,7 @@ fn signed_out_body(
         )
     });
     let drafts = props.side.pending.iter().enumerate();
-    let column = v_flex()
-        .id(REVIEW_UNAVAILABLE_SELECTOR)
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
+    let column = scroll_column(REVIEW_UNAVAILABLE_SELECTOR)
         .p_3()
         .gap_2()
         .child(empty_state(copy::credential_note(reason), None, REVIEW_UNAVAILABLE_SELECTOR))

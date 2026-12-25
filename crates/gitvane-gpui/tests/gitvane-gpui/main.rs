@@ -125,6 +125,8 @@ mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../operations.rs"]
 mod operations;
+#[path = "../paste_wrap.rs"]
+mod paste_wrap;
 #[path = "../preview_page.rs"]
 mod preview_page;
 #[path = "../provider_card.rs"]

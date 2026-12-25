@@ -44,6 +44,7 @@ pub const SPACE_MARK_SEEN: &str = "Mark as seen";
 pub const SPACE_BADGE_YOURS: &str = "Yours";
 pub const SPACE_LINK_GROUP: &str = "Team space";
 pub const SPACE_LINK: &str = "Link to a space";
+pub const SPACE_LINK_OPEN: &str = "Link the open repository to a space";
 pub const SPACE_UNLINK: &str = "Unlink";
 pub const SPACE_ALLOW_GIT: &str = "Publish through Git again";
 pub const SPACE_NOT_LINKED: &str = "Reviews and programmes of this repository stay on this device.";

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use serde::Serialize;
 use shared_errors::{Error, LocalReviewRefusal, RelaySpaceError, Result};
@@ -37,6 +38,9 @@ pub fn link(
     let root = git_engine::first_parent_root(path, HEAD)?;
     let mut outcome = LinkOutcome::default();
     for clone in known_repositories(store)? {
+        if matches!(Path::new(&clone).try_exists(), Ok(false)) {
+            continue;
+        }
         match shares_root(store, &clone, &repository, &root) {
             Ok(true) => outcome.same_root.push(clone),
             Ok(false) | Err(Error::RepositoryNotFound { .. }) => {}

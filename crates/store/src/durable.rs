@@ -3,6 +3,7 @@ use redb::{ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
+use shared_types::app_update::AppUpdatePreferences;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
 use shared_types::settings_schema::SettingScope;
@@ -32,6 +33,7 @@ const PULL_REQUEST_PANES_KEY: &str = "pull_request_panes";
 const REVIEW_PANES_KEY: &str = "review_panes";
 const PASSWORD_VAULT_KEY_PREFIX: &str = "password_vault/";
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
+const APP_UPDATES_KEY: &str = "app_updates";
 const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
 const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
 
@@ -49,6 +51,17 @@ pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, 
 
 pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
     write_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY, bounds)
+}
+
+pub fn get_app_update_preferences(store: &SqlStore) -> Result<Option<AppUpdatePreferences>, Error> {
+    read_record(store, &APP_SETTINGS, APP_UPDATES_KEY)
+}
+
+pub fn put_app_update_preferences(
+    store: &SqlStore,
+    preferences: &AppUpdatePreferences,
+) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, APP_UPDATES_KEY, preferences)
 }
 
 pub fn get_password_vault(store: &SqlStore, account: &str) -> Result<Option<String>, Error> {

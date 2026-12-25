@@ -11,7 +11,9 @@ use git2::{
     ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
     RemoteUpdateFlags, Repository,
 };
-use shared_errors::{AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection};
+use shared_errors::{
+    AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
+};
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::{
@@ -63,7 +65,7 @@ const BRANCH_REMOTE_PATTERN: &str = "^branch\\..*\\.remote$";
 const HEAD_REF_BYTES: &[u8] = b"HEAD";
 const MIRROR_SUFFIX: &str = ".mirror";
 const SCHEME_SEPARATOR: &str = "://";
-const FILE_SCHEME_PREFIX: &str = "file://";
+pub(crate) const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const PLAIN_REFSPEC_PREFIX: &str = "";
 const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
@@ -613,6 +615,16 @@ pub(crate) struct RemoteSession<'a> {
     ssh: Option<SshSession<'a>>,
 }
 
+fn access_refusal(allowed: git2::CredentialType) -> Option<AccessRefusal> {
+    if allowed.contains(git2::CredentialType::ACCESS_DENIED) {
+        Some(AccessRefusal::Denied)
+    } else if allowed.contains(git2::CredentialType::ACCESS_NOT_FOUND) {
+        Some(AccessRefusal::NotFound)
+    } else {
+        None
+    }
+}
+
 impl<'a> RemoteSession<'a> {
     pub(crate) fn credential_attempted(&self) -> bool {
         self.ssh.is_some() || !self.attempts.is_empty()
@@ -738,12 +750,18 @@ impl<'a> RemoteSession<'a> {
                 self.attempts.record(identity.host(), username_from_url.map(str::to_owned))?;
                 let request =
                     credential_request(identity, url, username_from_url, allowed_types, intent)?;
-                into_cred(request.allowed(), self.source.credential(&request)?)
+                let credential = match access_refusal(allowed_types) {
+                    Some(refusal) => self.source.credential_after_refusal(&request, refusal)?,
+                    None => Some(self.source.credential(&request)?),
+                };
+                credential.map(|credential| into_cred(request.allowed(), credential)).transpose()
             })();
-            requested.map_err(|error| {
-                self.failure.record(error);
-                git2::Error::from_str(CREDENTIAL_CALLBACK_FAILED)
-            })
+            match requested {
+                Ok(Some(credential)) => return Ok(credential),
+                Ok(None) => {}
+                Err(error) => self.failure.record(error),
+            }
+            Err(git2::Error::from_str(CREDENTIAL_CALLBACK_FAILED))
         });
         callbacks
     }

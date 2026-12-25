@@ -19,6 +19,8 @@
 #define GIT_HTTP_TEMPORARY_REDIRECT                   307
 #define GIT_HTTP_PERMANENT_REDIRECT                   308
 #define GIT_HTTP_STATUS_UNAUTHORIZED                  401
+#define GIT_HTTP_STATUS_FORBIDDEN                     403
+#define GIT_HTTP_STATUS_NOT_FOUND                     404
 #define GIT_HTTP_STATUS_PROXY_AUTHENTICATION_REQUIRED 407
 
 typedef struct git_http_client git_http_client;

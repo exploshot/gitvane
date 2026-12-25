@@ -14,6 +14,9 @@ and `publish` fetches both bundles by digest. Signing secrets reach only that jo
 `GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` the `macos` target builds everything in
 one call.
 
+A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
+only such a build asks for newer releases (NGG-4404).
+
 - linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
   AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks
   files and `ldd`, and requires a headless launch to survive 15 s (timeout exit 124) without a panic.

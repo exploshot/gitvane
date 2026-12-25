@@ -91,6 +91,9 @@ const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
+const RELEASE_TAG_VARIABLE = 'GITVANE_RELEASE_TAG'
+const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+(-(beta|rc)\.[1-9]\d*)?$/
+const RELEASE_TAG_INVALID = 'release tag must be vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N'
 const ACCOUNT_RELAY_URL_BUILD_VARIABLE = 'GITVANE_ACCOUNT_RELAY_URL_BUILD'
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
@@ -319,6 +322,11 @@ const MACOS_PART_REVISION_MISMATCH = 'gpui-macos-bundle: a part was built from a
 function withBuildCommit(commit: string): (container: Container) => Container {
   if (commit !== '' && !SOURCE_REVISION_PATTERN.test(commit)) throw new Error(SOURCE_REVISION_INVALID)
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
+}
+
+function withReleaseTag(tag: string): (container: Container) => Container {
+  if (tag !== '' && !RELEASE_TAG_PATTERN.test(tag)) throw new Error(RELEASE_TAG_INVALID)
+  return container => tag === '' ? container : container.withEnvVariable(RELEASE_TAG_VARIABLE, tag)
 }
 
 function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
@@ -1806,9 +1814,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
+    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
   }
 
   private async gpuiMacosReleaseBinaryBody(
@@ -1816,8 +1825,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string,
+    releaseTag: string,
   ): Promise<Directory> {
-    const app = await this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl)
+    const app = await this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
     const daemons = await this.gpuiMacosDaemonsBody(source, sourceRevision)
     return this.gpuiMacosJoined(source, app, daemons, sourceRevision)
   }
@@ -1828,9 +1838,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl)
+    return this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
   }
 
   private async gpuiMacosAppBody(
@@ -1838,6 +1849,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string,
+    releaseTag: string,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
@@ -1848,6 +1860,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withReleaseTag(releaseTag))
       .with(withInstalledGpuiBinaries(
         `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p git-engine -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
@@ -1930,6 +1943,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     this.requireSourceRevision(sourceRevision)
@@ -1939,6 +1953,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withReleaseTag(releaseTag))
       .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
@@ -1956,8 +1971,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
-    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl)
+    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag)
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
     const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
@@ -2010,6 +2026,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     accountRelayUrl: string = '',
     app?: Directory,
     daemons?: Directory,
+    releaseTag: string = '',
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
@@ -2023,7 +2040,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     } else {
       if (macosSdk === undefined) throw new Error(MACOS_SDK_REQUIRED)
       await this.fetchCargoRegistry(source)
-      binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
+      binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
     }
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`

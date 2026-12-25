@@ -25,6 +25,7 @@ const CASE_WORKTREE_BYTES: [u8; 16] = [55; 16];
 const CASE_INDEX_STAGE: i32 = 0;
 const GUEST_WORKTREE_ROOT: &str = "/worktree";
 const INDEX_FILE: &str = "index";
+const CHECKSUM: [u8; 20] = [0; 20];
 
 fn case_insensitive_worktree() -> (TempDir, PathBuf, Vec<Vec<u8>>) {
     let root = tempfile::tempdir().expect("temporary root");
@@ -115,6 +116,20 @@ fn case_insensitive_host_index_change_is_refused_after_staging() {
     let error = discard_unstarted_microvm_worktree_gitdir(&worktree)
         .expect_err("changed index discard refused");
     assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }));
+}
+
+#[test]
+fn a_guest_index_that_needs_another_file_or_tree_is_refused() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    stage_microvm_worktree_gitdir(&worktree).expect("stage guest");
+    let file = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY).join(INDEX_FILE);
+    let index = fs::read(&file).expect("guest index");
+    let entries = &index[..index.len() - CHECKSUM.len()];
+    fs::write(&file, [entries, b"sdir\0\0\0\0", &CHECKSUM].concat()).expect("sparse guest index");
+    let error = discard_unstarted_microvm_worktree_gitdir(&worktree).expect_err("sparse refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }));
+    fs::write(&file, index).expect("plain guest index");
+    discard_unstarted_microvm_worktree_gitdir(&worktree).expect("discard guest");
 }
 
 fn committed(repo: &Repository, parent: git2::Oid, author: &str, seconds: i64) -> git2::Oid {

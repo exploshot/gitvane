@@ -1749,6 +1749,13 @@ int git_repository_index__weakptr(git_index **out, git_repository *repo)
 		if (!error) {
 			GIT_REFCOUNT_OWN(index, repo);
 
+			if ((error = git_index__expand_sparse_directories(index)) < 0) {
+				GIT_REFCOUNT_OWN(index, NULL);
+				git_index_free(index);
+				git_str_dispose(&index_path);
+				return error;
+			}
+
 			if (git_atomic_compare_and_swap(&repo->_index, NULL, index) != NULL) {
 				GIT_REFCOUNT_OWN(index, NULL);
 				git_index_free(index);
@@ -1778,7 +1785,7 @@ int git_repository_set_index(git_repository *repo, git_index *index)
 {
 	GIT_ASSERT_ARG(repo);
 	set_index(repo, index);
-	return 0;
+	return index ? git_index__expand_sparse_directories(index) : 0;
 }
 
 int git_repository_grafts__weakptr(git_grafts **out, git_repository *repo)

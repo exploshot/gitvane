@@ -5,7 +5,6 @@ use std::time::Duration;
 use git_engine::{
     BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, TagTarget,
 };
-use providers::git_config_credentials::GitConfigCredentialSource;
 use shared_errors::{
     CompanionRejection, DiscardRejection, Error, RebaseCause, Result, StackRejection,
 };
@@ -38,6 +37,7 @@ use crate::stack_commands::{
     preview_stack_subtree_restack_impl,
 };
 use crate::stack_panel::{abort_restack, read_stack_listing};
+use crate::stack_submission_session::session_credentials;
 
 const MAX_SHOWN_FILES: usize = 100;
 const MAX_SHOWN_COMMITS: usize = 20;
@@ -569,8 +569,7 @@ impl Source {
             ..target
         };
         let mut services = self.session.read_services();
-        services.remote_credentials =
-            Some(Arc::new(GitConfigCredentialSource::unattended(self.path.clone())));
+        services.remote_credentials = Some(session_credentials(&self.session, &self.path, true)?);
         let operation = ReadOperation::RejectedPush {
             request: request.clone(),
             list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,

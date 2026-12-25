@@ -15,7 +15,7 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 115),
     'crates/providers': ('providers', 63),
     'crates/shared-types': ('shared-types', 60),
-    'crates/workspace-runtime': ('workspace-runtime', 132),
+    'crates/workspace-runtime': ('workspace-runtime', 133),
     'crates/cli': ('cli', 104),
     'crates/gitvane-gpui': ('gitvane-gpui', 108),
 }

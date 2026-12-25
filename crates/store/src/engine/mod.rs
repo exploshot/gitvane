@@ -12,6 +12,7 @@ mod inspect;
 mod issue_cache_migration;
 mod jira_progress_window_migration;
 mod keyspace;
+mod late_review_delivery_migration;
 mod mcp_approval_time_migration;
 mod metrics;
 mod multiplan_goal_migration;

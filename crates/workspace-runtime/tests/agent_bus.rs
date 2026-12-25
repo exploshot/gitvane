@@ -681,7 +681,7 @@ async fn review_comment_stays_with_human_when_no_run_can_receive() {
 }
 
 #[tokio::test]
-async fn review_comment_retry_keeps_first_recipients() {
+async fn review_comment_retry_keeps_an_existing_run_or_delivers_a_saved_comment() {
     for initially_receiving in [false, true] {
         let fixture = fixture();
         fixture.service.register_gui_human().await.expect("human");
@@ -695,14 +695,21 @@ async fn review_comment_retry_keeps_first_recipients() {
             .await
             .expect("mailbox changed");
         let second = bridge(&fixture, vec![newer, original]).await;
-        assert!(second.duplicate);
+        assert_eq!(second.duplicate, initially_receiving);
         assert!(!first.duplicate);
-        assert_eq!(second.receiving_run, first.receiving_run);
+        assert_eq!(second.receiving_run, Some(if initially_receiving { original } else { newer }));
         assert_eq!(second.thread_id, first.thread_id);
         assert_eq!(fixture.connection.messages().expect("messages").len(), 1);
         let deliveries = fixture.connection.deliveries().expect("deliveries");
-        assert_eq!(deliveries.len(), if initially_receiving { 2 } else { 1 });
-        assert!(!deliveries.iter().any(|delivery| delivery.recipient_id == newer.to_hex()));
+        assert_eq!(deliveries.len(), 2);
+        assert_eq!(
+            deliveries.iter().any(|delivery| delivery.recipient_id == newer.to_hex()),
+            !initially_receiving
+        );
+        let third = bridge(&fixture, vec![newer, original]).await;
+        assert!(third.duplicate);
+        assert_eq!(third.receiving_run, second.receiving_run);
+        assert_eq!(fixture.connection.deliveries().expect("unchanged deliveries").len(), 2);
     }
 }
 
@@ -989,4 +996,223 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         receipts.iter().filter(|delivery| delivery.recipient_id == older.to_hex()).count(),
         1
     );
+}
+
+#[tokio::test]
+async fn concurrent_late_review_sends_preserve_the_message_and_human_receipt() {
+    for mode in ["accept", "hold"] {
+        let fixture = fixture();
+        let human = fixture.service.register_gui_human().await.expect("human");
+        let first = bridge(&fixture, Vec::new()).await;
+        assert!(first.receiving_run.is_none());
+        let messages = fixture.connection.messages().expect("saved messages");
+        assert_eq!(messages.len(), 1);
+        let saved = &messages[0];
+        let deliveries = fixture.connection.deliveries().expect("saved delivery");
+        assert_eq!(deliveries.len(), 1);
+        let human_id = shared_types::agent_bus::BusDeliveryId(deliveries[0].id.clone());
+        fixture.service.ack_gui_delivery(human_id, 0).await.expect("human receipt");
+        let before = fixture.connection.deliveries().expect("acknowledged delivery").remove(0);
+        let later = fixture
+            .service
+            .send(principal(SENDER), request(RECIPIENT, "later"))
+            .await
+            .expect("later message");
+        assert!(later.seq > saved.seq);
+        let (_, human_changes, _) = fixture
+            .service
+            .subscribe_recipient(human.clone(), later.seq)
+            .expect("human subscription");
+        let run = review_run(&fixture, RUN_QUEUED, Some((mode, 50)));
+        let (_, run_changes, _) = fixture
+            .service
+            .subscribe_recipient(principal(&run.to_hex()), later.seq)
+            .expect("run subscription");
+        let newer = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+        let send = || {
+            fixture.service.bridge_review_comment(
+                "https://example.test/owner/repo/pull/7".to_owned(),
+                "comment-7".to_owned(),
+                "A later edited body must not replace the saved body".to_owned(),
+                Ok(vec![run, newer]),
+            )
+        };
+        let (left, right) = tokio::join!(send(), send());
+        let (left, _) = left.expect("first send");
+        let (right, _) = right.expect("second send");
+        assert_ne!(left.duplicate, right.duplicate);
+        assert_eq!(left.receiving_run, Some(run));
+        assert_eq!(right.receiving_run, Some(run));
+        assert_eq!(left.held, mode == "hold");
+        assert_eq!(right.held, mode == "hold");
+        let sent = if left.duplicate { &right } else { &left };
+        let expected = if mode == "hold" {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::Held
+        } else {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::Sent
+        };
+        assert_eq!(workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(sent), expected);
+        assert!(!human_changes.has_changed().expect("human signal"));
+        assert!(run_changes.has_changed().expect("run signal"));
+        let messages = fixture.connection.messages().expect("unchanged messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(&messages[0], saved);
+        let deliveries = fixture.connection.deliveries().expect("three deliveries");
+        assert_eq!(deliveries.len(), 3);
+        let after = deliveries.iter().find(|row| row.recipient_id == human.0).expect("human");
+        assert_eq!(after, &before);
+        let run_delivery =
+            deliveries.iter().find(|row| row.recipient_id == run.to_hex()).expect("run delivery");
+        assert!(run_delivery.message_seq > later.seq);
+        let human_page = fixture
+            .service
+            .gui_conversation_page(BusPageRequest {
+                recipient: human.clone(),
+                after_seq: later.seq,
+                limit: 50,
+            })
+            .await
+            .expect("human conversation after later message");
+        assert_eq!(human_page.rows.len(), 0);
+        let human_page = fixture
+            .service
+            .page(
+                human.clone(),
+                BusPageRequest { recipient: human.clone(), after_seq: later.seq, limit: 50 },
+            )
+            .await
+            .expect("human delivery page after later message");
+        assert_eq!(human_page.rows.len(), 0);
+        let conversation = fixture
+            .service
+            .gui_run_conversation(run, None)
+            .await
+            .expect("run conversation uses original message sequence");
+        assert_eq!(conversation.rows.len(), 1);
+        assert_eq!(conversation.rows[0].message.seq, saved.seq);
+        if mode == "accept" {
+            let recipient = principal(&run.to_hex());
+            let page = fixture
+                .service
+                .page(
+                    recipient.clone(),
+                    BusPageRequest { recipient, after_seq: later.seq, limit: 50 },
+                )
+                .await
+                .expect("delivery after old cursor");
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.next_seq, run_delivery.message_seq);
+            assert_eq!(
+                fixture
+                    .service
+                    .pending_delivery_sequences(&principal(&run.to_hex()))
+                    .await
+                    .expect("late pending sequence"),
+                vec![run_delivery.message_seq]
+            );
+        } else {
+            let recipient = principal(&run.to_hex());
+            let page = fixture
+                .service
+                .held_run_page(run, BusPageRequest { recipient, after_seq: later.seq, limit: 50 })
+                .await
+                .expect("held delivery after later cursor");
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.next_seq, run_delivery.message_seq);
+        }
+        let third = bridge(&fixture, vec![newer]).await;
+        assert!(third.duplicate);
+        assert_eq!(third.receiving_run, Some(run));
+        let expected = if mode == "hold" {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::AlreadyHeld
+        } else {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::AlreadySent
+        };
+        assert_eq!(
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(&third),
+            expected
+        );
+        assert_eq!(fixture.connection.deliveries().expect("no second delivery").len(), 3);
+        let bus = fixture.store.bus().expect("bus");
+        let read = bus
+            .read_bus_delivery(run.to_hex(), run_delivery.id.clone())
+            .await
+            .expect("late delivery resolves original message")
+            .0;
+        assert_eq!(read.message_id.0, saved.id);
+        assert_eq!(read.body, saved.body);
+        assert_eq!(read.seq, run_delivery.message_seq);
+        assert_eq!(
+            fixture
+                .service
+                .delivery_body_bytes(
+                    principal(&run.to_hex()),
+                    shared_types::agent_bus::BusDeliveryId(run_delivery.id.clone()),
+                )
+                .await
+                .expect("late delivery body bytes"),
+            saved.body.len()
+        );
+        if mode == "hold" {
+            assert!(
+                fixture
+                    .service
+                    .release_held_run_delivery(
+                        run,
+                        principal(&run.to_hex()),
+                        shared_types::agent_bus::BusDeliveryId(run_delivery.id.clone()),
+                    )
+                    .await
+                    .expect("release late delivery")
+            );
+        }
+        fixture
+            .connection
+            .put_run(&stored_run(&run.to_hex(), GROUP_ONE, "running", true, None))
+            .expect("running recipient");
+        fixture
+            .connection
+            .put_principal(&stored_principal(
+                &run.to_hex(),
+                AGENT_RUN_KIND,
+                Some(&run.to_hex()),
+                None,
+                Some(OWNER),
+                FENCE as i64,
+            ))
+            .expect("owned run principal");
+        let claimed = fixture
+            .service
+            .claim(
+                principal(&run.to_hex()),
+                OWNER.to_owned(),
+                FENCE,
+                Some(shared_types::agent_bus::BusDeliveryId(run_delivery.id.clone())),
+            )
+            .await
+            .expect("claim late delivery")
+            .expect("claimed");
+        assert_eq!(claimed.seq, run_delivery.message_seq);
+        assert_eq!(claimed.body, saved.body);
+        let cutoff = before.acked_at_ms.expect("human ack time") + BUS_RETENTION_MS;
+        assert_eq!(
+            bus.sweep_bus_retention(cutoff).await.expect("unread late delivery retained").deleted,
+            0
+        );
+        assert_eq!(fixture.connection.messages().expect("retained messages").len(), 2);
+        let mut acked = run_delivery.clone();
+        acked.state = ACKED_STATE.to_owned();
+        acked.acked_at_ms = Some(cutoff);
+        fixture.connection.put_delivery(acked).expect("fresh run receipt");
+        assert_eq!(
+            bus.sweep_bus_retention(cutoff).await.expect("fresh late receipt retained").deleted,
+            0
+        );
+        assert_eq!(fixture.connection.messages().expect("retained messages").len(), 2);
+        assert_eq!(
+            bus.sweep_bus_retention(cutoff + 1).await.expect("old late receipt deleted").deleted,
+            1
+        );
+        assert_eq!(fixture.connection.messages().expect("remaining later message").len(), 1);
+    }
 }

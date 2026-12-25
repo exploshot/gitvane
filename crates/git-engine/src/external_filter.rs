@@ -107,6 +107,17 @@ pub(crate) enum FilterUse {
     Compare,
     Add,
     Checkout,
+    Stash,
+}
+
+impl FilterUse {
+    fn smudges(self) -> bool {
+        matches!(self, Self::Checkout | Self::Stash)
+    }
+
+    fn stores(self) -> bool {
+        matches!(self, Self::Add | Self::Stash)
+    }
 }
 
 pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
@@ -222,7 +233,7 @@ pub(crate) fn with_filter_session<T>(
         progress: Arc::default(),
         idle: match filter_use {
             FilterUse::Compare => COMPARE_IDLE_LIMIT,
-            FilterUse::Add | FilterUse::Checkout => WRITE_IDLE_LIMIT,
+            FilterUse::Add | FilterUse::Checkout | FilterUse::Stash => WRITE_IDLE_LIMIT,
         },
     };
     let session = FilterSession(RefCell::new(Filters {
@@ -424,7 +435,7 @@ impl Filters<'_> {
             git2::Error::from_str(&format!("{}: '{label}': {WRONG_ENCODING}", path.display()))
         };
         if direction == FilterDirection::Smudge {
-            if self.filter_use != FilterUse::Checkout {
+            if !self.filter_use.smudges() {
                 return Ok(None);
             }
             let encoded = encoding
@@ -453,7 +464,7 @@ impl Filters<'_> {
         };
         match decode(label, content) {
             Some(decoded) => Ok(Some(decoded)),
-            None if self.filter_use == FilterUse::Add => Err(wrong_encoding(label)),
+            None if self.filter_use.stores() => Err(wrong_encoding(label)),
             None => Ok(cleaned),
         }
     }
@@ -598,9 +609,7 @@ impl Filters<'_> {
         input: &[u8],
     ) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match direction {
-            FilterDirection::Clean => {
-                Some(pointer_of(self.repo, input, self.filter_use == FilterUse::Add)?)
-            }
+            FilterDirection::Clean => Some(pointer_of(self.repo, input, self.filter_use.stores())?),
             FilterDirection::Smudge => stored_content(self.repo, input)?,
         })
     }

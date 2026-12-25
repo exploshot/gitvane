@@ -38,7 +38,7 @@ pub fn settings_row_frame(
                 .min_w_0()
                 .children(details),
         )
-        .child(layout::inline(layout::LOOSE).children(controls))
+        .child(layout::inline(layout::LOOSE).ml_auto().children(controls))
 }
 
 pub fn compact_toggle_row(
@@ -81,13 +81,7 @@ pub fn setting_row_frame(
     if meta.stacked {
         details.push(column.w_full().min_w_0().justify_start().into_any_element());
     } else {
-        controls.push(
-            column
-                .flex_shrink_0()
-                .justify_end()
-                .min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-                .into_any_element(),
-        );
+        controls.push(column.flex_shrink_0().into_any_element());
     }
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
@@ -168,21 +162,10 @@ pub fn select_row<A: Clone + 'static>(
     choices: Vec<(impl Into<SharedString>, A)>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [select_control(
-            selector,
-            value,
-            state,
-            set_open,
-            choices,
-            DropdownAlign::Start,
-            on_action,
-        )
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .into_any_element()],
-    )
+    let control =
+        select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
+            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+    labeled_input(label, control).debug_selector(move || selector.to_owned())
 }
 
 pub fn select_control<A: Clone + 'static>(

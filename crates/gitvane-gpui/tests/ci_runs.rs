@@ -1,4 +1,5 @@
 use gitvane_core::ci_runs::{CiRunRead, ci_action_support};
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{CiConfirm, CiDialog, CiRunsModel, job_scene};
 use providers::contract::identity::ProviderKind;
 use providers::transport::conditional::ConditionalFetch;
@@ -31,6 +32,13 @@ fn a_graph_of_sixty_jobs_places_every_job_once() {
     places.sort_unstable();
     places.dedup();
     assert_eq!(places.len(), 60);
+}
+
+#[test]
+fn a_failed_load_is_not_shown_as_an_empty_result() {
+    let mut model = CiRunsModel::default();
+    assert!(model.fail_page(model.generation()));
+    assert_eq!(model.empty_lines().0, copy::CI_LOAD_FAILED);
 }
 
 #[test]

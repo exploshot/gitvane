@@ -519,3 +519,25 @@ fn reverting_a_file_below_a_submodule_is_refused() {
     assert_revert_refused(outcome, shared_errors::RevertFileRefusal::InsideRepository);
     assert!(!module.exists());
 }
+
+#[test]
+fn a_failing_required_filter_leaves_every_file_of_a_patch_as_it_was() {
+    let scratch = scratch(
+        "patch-failing-filter",
+        &[(ALPHA, "one\ntwo\n"), (BETA, "one\ntwo\n"), (".gitattributes", "*.txt filter=half\n")],
+    );
+    write_file(&scratch.path, ALPHA, "ONE\ntwo\n");
+    write_file(&scratch.path, BETA, "ONE\ntwo\n");
+    let patch = patch_from_workdir(&scratch);
+    write_file(&scratch.path, ALPHA, "one\ntwo\n");
+    write_file(&scratch.path, BETA, "one\ntwo\n");
+    let mut config = Repository::open(&scratch.path).unwrap().config().unwrap();
+    config.set_str("filter.half.clean", "cat").unwrap();
+    config.set_str("filter.half.smudge", "test %f != beta.txt && cat").unwrap();
+    config.set_bool("filter.half.required", true).unwrap();
+
+    apply_patch(repo_argument(&scratch), request(&patch)).expect_err("the smudge filter fails");
+
+    assert_eq!(read_file(&scratch, ALPHA), "one\ntwo\n");
+    assert_eq!(read_file(&scratch, BETA), "one\ntwo\n");
+}

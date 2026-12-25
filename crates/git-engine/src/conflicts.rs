@@ -28,6 +28,9 @@ use shared_types::{
 };
 
 use crate::{
+    GitEnvironmentPolicy,
+    external_filter::{FilterUse, commit_index, with_filters},
+    open_change::IndexLock,
     repository::{
         LinkedWorktreeWriteGuard, core_symlinks_enabled, git_err, open_repository,
         with_admitted_worktree,
@@ -133,6 +136,7 @@ pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
 const CONFLICT_CHANGED_ON_DISK: &str = "the conflicted file changed on disk since it was listed; list the conflicts again before resolving";
+const CONFLICT_CHANGED_IN_INDEX: &str = "the conflict changed in the index during the resolution";
 const CONFLICT_NOT_EDITABLE: &str = "conflict has no plain-text markers to compose both sides from";
 const CONFLICT_MARKERS_LEFT: &str = "the merged text still contains conflict markers";
 const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
@@ -247,14 +251,7 @@ fn resolve_merge_conflicts_bound(
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
     index.read(true).map_err(|err| git_err("index_read", err))?;
-    let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
-    let mut conflicts_by_path = HashMap::new();
-
-    for conflict in conflicts {
-        let conflict = conflict.map_err(|err| git_err("index_conflict_next", err))?;
-        let path = conflict_path(&conflict)?;
-        conflicts_by_path.insert(path, conflict);
-    }
+    let conflicts_by_path = conflicts_by_path(&index)?;
 
     let mut prepared = Vec::with_capacity(resolutions.len());
 
@@ -266,15 +263,26 @@ fn resolve_merge_conflicts_bound(
         verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
         prepared.push(prepare_resolution(&repo, conflict, resolution)?);
     }
+    let prepared = filtered_resolutions(&repo, prepared)?;
 
-    let _change = crate::open_change::OpenChange::begin(RESOLVE_OPERATION)?;
+    let (mut index, lock) = IndexLock::take(&repo, RESOLVE_OPERATION)?;
+    let locked_conflicts = self::conflicts_by_path(&index)?;
+    for resolution in resolutions {
+        let stages = |conflicts: &HashMap<String, IndexConflict>| {
+            conflicts.get(&resolution.path).map(conflict_stages)
+        };
+        if stages(&conflicts_by_path) != stages(&locked_conflicts) {
+            return Err(conflict_error(&resolution.path, CONFLICT_CHANGED_IN_INDEX));
+        }
+        verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
+    }
     for resolution in &prepared {
         guard.verify()?;
         index
             .remove_path(Path::new(&resolution.path))
             .map_err(|err| conflict_err(&resolution.path, "index_remove_path", err.message()))?;
-        if let Some((entry, content)) = &resolution.content {
-            index.add_frombuffer(entry, content).map_err(|err| {
+        if let Some(file) = &resolution.content {
+            index.add_frombuffer(&file.entry, &file.stored).map_err(|err| {
                 conflict_err(&resolution.path, "index_add_frombuffer", err.message())
             })?;
         }
@@ -296,12 +304,18 @@ fn resolve_merge_conflicts_bound(
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
         guard.confirm_checkout_path(&root)?;
         for resolution in &prepared {
-            if let Some((_, content)) = &resolution.content {
+            if let Some(file) = &resolution.content {
                 guard.verify()?;
                 let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
                     conflict_error(&resolution.path, "resolved index entry is missing")
                 })?;
-                stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
+                stage_worktree_content(
+                    &repo,
+                    &checkout_root,
+                    &resolution.path,
+                    staged.mode,
+                    &file.worktree,
+                )?;
                 guard.verify()?;
             }
         }
@@ -323,8 +337,23 @@ fn resolve_merge_conflicts_bound(
     }
 
     guard.verify()?;
-    index.write().map_err(|err| git_err("index_write", err))?;
+    commit_index(&repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     guard.verify()
+}
+
+fn conflicts_by_path(index: &Index) -> Result<HashMap<String, IndexConflict>, Error> {
+    let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
+    conflicts
+        .map(|conflict| {
+            let conflict = conflict.map_err(|err| git_err("index_conflict_next", err))?;
+            Ok((conflict_path(&conflict)?, conflict))
+        })
+        .collect()
+}
+
+fn conflict_stages(conflict: &IndexConflict) -> [Option<(Oid, u32)>; 3] {
+    [&conflict.ancestor, &conflict.our, &conflict.their]
+        .map(|stage| stage.as_ref().map(|entry| (entry.id, entry.mode)))
 }
 
 fn verify_unchanged_conflict(
@@ -432,6 +461,67 @@ pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Resu
 struct PreparedResolution {
     path: String,
     content: Option<(IndexEntry, Vec<u8>)>,
+    is_worktree_form: bool,
+}
+
+struct FilteredResolution {
+    path: String,
+    content: Option<FilteredFile>,
+}
+
+struct FilteredFile {
+    entry: IndexEntry,
+    worktree: Vec<u8>,
+    stored: Vec<u8>,
+}
+
+fn filtered_resolutions(
+    repo: &Repository,
+    prepared: Vec<PreparedResolution>,
+) -> Result<Vec<FilteredResolution>, Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let smudged = with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        prepared
+            .into_iter()
+            .map(|PreparedResolution { path, content, is_worktree_form }| {
+                let content = match content {
+                    Some((entry, content)) if !is_worktree_form => {
+                        let worktree = worktree_blob_content(repo, &path, &entry, &content)?;
+                        Some((entry, worktree))
+                    }
+                    content => content,
+                };
+                Ok((path, content))
+            })
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
+    with_filters(repo, environment, FilterUse::Add, &|| Ok(()), || {
+        smudged
+            .into_iter()
+            .map(|(path, content)| {
+                let content = content
+                    .map(|(entry, worktree)| {
+                        let stored = stored_blob_content(repo, &path, entry.mode, &worktree)?;
+                        Ok::<_, Error>(FilteredFile { entry, worktree, stored })
+                    })
+                    .transpose()?;
+                Ok(FilteredResolution { path, content })
+            })
+            .collect()
+    })
+}
+
+fn stored_blob_content(
+    repo: &Repository,
+    path: &str,
+    mode: u32,
+    worktree: &[u8],
+) -> Result<Vec<u8>, Error> {
+    if mode == SYMLINK_MODE {
+        return Ok(worktree.to_vec());
+    }
+    repo.filter_to_odb(&validated_path(path)?, worktree)
+        .map_err(|err| conflict_err(path, "filter_conflict", err.message()))
 }
 
 fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
@@ -729,7 +819,8 @@ fn prepare_resolution(
         (_, None) => None,
     };
 
-    Ok(PreparedResolution { path: resolution.path.clone(), content })
+    let is_worktree_form = matches!(resolution.choice, ConflictResolutionChoice::Merged { .. });
+    Ok(PreparedResolution { path: resolution.path.clone(), content, is_worktree_form })
 }
 
 fn selected_entry<'a>(
@@ -895,17 +986,6 @@ fn conflict_workdir_content(
         });
     }
     read_bounded_workdir_file(path, file).map(|bytes| Some(WorkdirContent::File(bytes)))
-}
-
-fn stage_conflict_path(
-    repo: &Repository,
-    checkout_root: &OwnedFd,
-    path: &str,
-    entry: &IndexEntry,
-    content: &[u8],
-) -> Result<(), Error> {
-    let bytes = worktree_blob_content(repo, path, entry, content)?;
-    stage_worktree_content(repo, checkout_root, path, entry.mode, &bytes)
 }
 
 pub(crate) fn worktree_blob_content(

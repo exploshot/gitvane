@@ -1104,3 +1104,33 @@ fn checkout_submodule_commit_rejects_invalid_targets_and_preserves_dirty_work() 
     );
     assert_eq!(git_directory_bytes(&external_gitdir), before);
 }
+
+#[test]
+fn a_relative_submodule_url_resolves_against_the_parent_remote() {
+    let fixture = Fixture::new();
+    let root = fixture.root().canonicalize().unwrap();
+    let recorded = init_child(&root, "elsewhere/lib.git", CHILD_BODY);
+    init_child(&root, "lib.git", CHILD_BODY_LONGER);
+    let origin = root.join("elsewhere/app.git");
+    fixture.parent.remote("origin", origin.to_str().unwrap()).unwrap();
+    write_gitmodules(
+        &fixture.parent_path(),
+        &[declaration(UPDATED_PATH, UPDATED_PATH, "../lib.git")],
+    );
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(UPDATED_PATH, recorded);
+    fixture.commit_parent();
+
+    git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+    let source = root.join("elsewhere/lib.git");
+    assert_eq!(child.find_remote("origin").unwrap().url().unwrap(), source.to_str().unwrap());
+}

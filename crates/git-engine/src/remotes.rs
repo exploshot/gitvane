@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -338,7 +339,7 @@ pub fn show_remote(
         ..SshContext::new(&repo, environment)
     };
     let url = fetch_url(&remote)?;
-    if let Err(error) = filesystem_remote_path(url) {
+    if let Err(error) = filesystem_remote_path(url, Some(remote_base(&repo))) {
         return Ok(unavailable(format!("{error}\n")));
     }
     let session = RemoteSession::open(url, source, RemoteIntent::Fetch, context)?;
@@ -636,7 +637,7 @@ impl<'a> RemoteSession<'a> {
         intent: RemoteIntent,
         context: SshContext<'_, 'a>,
     ) -> Result<Self, Error> {
-        let mut session = Self::classifier(url, source)?;
+        let mut session = Self::classifier(url, source, context.repo.map(remote_base))?;
         session.ssh = match &session.endpoint {
             RemoteEndpoint::Anonymous if intent == RemoteIntent::Push => {
                 return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
@@ -649,7 +650,11 @@ impl<'a> RemoteSession<'a> {
         Ok(session)
     }
 
-    pub(crate) fn classifier(url: &str, source: &'a dyn CredentialSource) -> Result<Self, Error> {
+    pub(crate) fn classifier(
+        url: &str,
+        source: &'a dyn CredentialSource,
+        base: Option<&Path>,
+    ) -> Result<Self, Error> {
         let endpoint = if url.starts_with(HTTP_PREFIX) || url.starts_with(GIT_PREFIX) {
             let parsed = url::Url::parse(url).map_err(|_| Error::Validation {
                 reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
@@ -662,7 +667,7 @@ impl<'a> RemoteSession<'a> {
             }
             RemoteEndpoint::Anonymous
         } else {
-            classify_remote_url(url)?
+            classify_remote_url(url, base)?
         };
         Ok(Self {
             endpoint,
@@ -2424,8 +2429,18 @@ pub(crate) fn local_branch_oid(repo: &Repository, branch_ref: &str) -> Result<Oi
         .ok_or_else(|| Error::Validation { reason: BRANCH_WITHOUT_TARGET.to_string() })
 }
 
-pub(crate) fn filesystem_push_path(remote: &Remote<'_>) -> Result<Option<PathBuf>, Error> {
-    filesystem_remote_path(push_url(remote)?)
+pub(crate) fn filesystem_push_path(
+    repo: &Repository,
+    remote: &Remote<'_>,
+) -> Result<Option<PathBuf>, Error> {
+    filesystem_remote_path(push_url(remote)?, Some(remote_base(repo)))
+}
+
+pub(crate) fn remote_base(repo: &Repository) -> &Path {
+    match repo.workdir() {
+        Some(workdir) => workdir,
+        None => repo.path(),
+    }
 }
 
 fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result<bool, Error> {
@@ -2441,18 +2456,18 @@ fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result
     }
 }
 
-pub(crate) fn classify_remote_url(url: &str) -> Result<RemoteEndpoint, Error> {
-    match filesystem_remote_path(url)? {
+pub(crate) fn classify_remote_url(url: &str, base: Option<&Path>) -> Result<RemoteEndpoint, Error> {
+    match filesystem_remote_path(url, base)? {
         Some(_) => Ok(RemoteEndpoint::Local),
         None => Ok(RemoteEndpoint::Network(RemoteIdentity::parse(url)?)),
     }
 }
 
 pub fn remote_credential_identity(url: &str) -> Result<Option<RemoteIdentity>, Error> {
-    match classify_remote_url(url)? {
-        RemoteEndpoint::Network(identity) => Ok(Some(identity)),
-        RemoteEndpoint::Local | RemoteEndpoint::Anonymous => Ok(None),
+    if is_filesystem_url(url) {
+        return Ok(None);
     }
+    Ok(Some(RemoteIdentity::parse(url)?))
 }
 
 pub fn configured_remote_credential_identity(
@@ -2478,13 +2493,16 @@ pub fn configured_remote_credential_identity(
     remote_credential_identity(&url)
 }
 
-pub(crate) fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
+pub(crate) fn filesystem_remote_path(
+    url: &str,
+    base: Option<&Path>,
+) -> Result<Option<PathBuf>, Error> {
     if !is_filesystem_url(url) {
         return Ok(None);
     }
     match url.strip_prefix(FILE_SCHEME_PREFIX) {
-        Some(path) => local_path(path, url),
-        None => local_path(url, url),
+        Some(path) => local_path(path, url, None),
+        None => local_path(url, url, base),
     }
     .map(Some)
 }
@@ -2494,8 +2512,15 @@ pub(crate) fn is_filesystem_url(url: &str) -> bool {
         || !(url.contains(SCHEME_SEPARATOR) || is_scp_like_remote_url(url))
 }
 
-fn local_path(path: &str, url: &str) -> Result<PathBuf, Error> {
-    canonical_input_path(path).map_err(|_| Error::Validation {
+fn local_path(path: &str, url: &str, base: Option<&Path>) -> Result<PathBuf, Error> {
+    let resolved = match base {
+        Some(base) if !path.is_empty() => Cow::Owned(base.join(path)),
+        _ => Cow::Borrowed(Path::new(path)),
+    };
+    let resolved = resolved
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?;
+    canonical_input_path(resolved).map_err(|_| Error::Validation {
         reason: format!("{LOCAL_REMOTE_UNRESOLVABLE}: '{}'", url_without_userinfo(url)),
     })
 }

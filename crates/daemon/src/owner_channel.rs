@@ -20,7 +20,8 @@ impl OwnerChannel {
         let flags = fcntl_getfl(&input).map_err(|error| io("owner_flags", error.into()))?;
         fcntl_setfl(&input, flags | OFlags::NONBLOCK)
             .map_err(|error| io("owner_nonblocking", error.into()))?;
-        Ok(Self(AsyncFd::new(input).map_err(|error| io("watch_owner", error))?))
+        let watched = unsafe { AsyncFd::register(input) };
+        Ok(Self(watched.map_err(|error| io("watch_owner", error.into()))?))
     }
     pub fn ended_now(&self) -> Result<bool> {
         loop {

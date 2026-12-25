@@ -218,7 +218,7 @@ pub struct PullRequestPanel {
 enum PreviewHint {
     Looking,
     NotLocal,
-    Failed(String),
+    Failed,
 }
 
 impl PreviewHint {
@@ -226,7 +226,7 @@ impl PreviewHint {
         match self {
             Self::Looking => copy::PREVIEW_LOOKING,
             Self::NotLocal => copy::PREVIEW_NOT_LOCAL,
-            Self::Failed(failure) => failure,
+            Self::Failed => copy::PREVIEW_UNAVAILABLE,
         }
     }
 }
@@ -1005,6 +1005,11 @@ impl PullRequestPanel {
         self.load_ci(cx);
     }
 
+    fn preview_failed(&mut self, error: &Error, cx: &mut Context<Self>) {
+        self.preview_hint = PreviewHint::Failed;
+        self.report_error(copy::PREVIEW_FAILED, error, cx);
+    }
+
     fn load_selected_previews(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else {
             self.clear_previews();
@@ -1029,7 +1034,7 @@ impl PullRequestPanel {
                         host.sync_inputs(Some(inputs), Some(row.number));
                         host.settle_previews(cx);
                     }),
-                    Err(error) => self.preview_hint = PreviewHint::Failed(error.to_string()),
+                    Err(error) => self.preview_failed(&error, cx),
                 }
             }
             return;
@@ -1046,7 +1051,7 @@ impl PullRequestPanel {
         let (runtime, model) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.preview_hint = PreviewHint::Failed(error.to_string());
+                self.preview_failed(&error, cx);
                 return;
             }
         };
@@ -1079,7 +1084,7 @@ impl PullRequestPanel {
                     cx.notify();
                 }
                 Ok(None) => {}
-                Err(error) => panel.preview_hint = PreviewHint::Failed(error.to_string()),
+                Err(error) => panel.preview_failed(&error, cx),
             }
         });
     }

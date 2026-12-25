@@ -386,8 +386,8 @@ static int local_push(
 	int error;
 	size_t j;
 
-	/* 'push->remote->url' may be a url or path; convert to a path */
-	if ((error = git_fs_path_from_url_or_path(&buf, push->remote->url)) < 0) {
+	/* the connected url: resolved, and the push url when one is set */
+	if ((error = git_fs_path_from_url_or_path(&buf, t->url)) < 0) {
 		git_str_dispose(&buf);
 		return error;
 	}

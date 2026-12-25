@@ -367,6 +367,13 @@ impl InvalidClause {
         Self { label, json: member.to_string() }
     }
 
+    fn refusal(&self) -> Error {
+        match &self.label {
+            InvalidLabel::Field(name) => invalid(&copy::saved_unsupported_condition(name)),
+            InvalidLabel::Unnamed => invalid(copy::SAVED_INVALID_CLAUSE),
+        }
+    }
+
     fn unnamed(json: &str) -> Self {
         Self { label: InvalidLabel::Unnamed, json: json.to_owned() }
     }
@@ -566,7 +573,7 @@ impl ViewEditor {
                 Ok(query) => match Clause::from_query(&query) {
                     Some(clause) => editor.clauses.push(clause),
                     None => {
-                        reasons.push(invalid(copy::SAVED_INVALID_CLAUSE));
+                        reasons.push(entry.refusal());
                         editor.invalid.push(entry);
                     }
                 },
@@ -591,8 +598,7 @@ impl ViewEditor {
         let entry = self.invalid.get(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))?;
         let query = serde_json::from_str::<PrQuery>(&entry.json)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        let clause =
-            Clause::from_query(&query).ok_or_else(|| invalid(copy::SAVED_INVALID_CLAUSE))?;
+        let clause = Clause::from_query(&query).ok_or_else(|| entry.refusal())?;
         self.invalid.remove(index);
         self.clauses.push(clause);
         Ok(())

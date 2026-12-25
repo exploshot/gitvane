@@ -34,15 +34,23 @@ pub fn query_hint<A: Clone + 'static>(
     let suggestion = hint.fix.as_ref().map(|fix| {
         layout::inline(px(theme::SPACE_6_PX))
             .child(hint_text(copy::PR_QUERY_HINT_DID_YOU_MEAN))
-            .child(text_action(
-                REPO_PR_QUERY_FIX_ID,
-                fix.replacement.clone(),
-                press(action_click(
-                    on_action,
-                    replace(fix.span.clone(), fix.original.clone(), fix.replacement.clone()),
-                )),
-            ))
-            .child(hint_text(copy::PR_QUERY_HINT_QUESTION))
+            .child(
+                h_flex()
+                    .items_center()
+                    .child(text_action(
+                        REPO_PR_QUERY_FIX_ID,
+                        fix.replacement.clone(),
+                        press(action_click(
+                            on_action,
+                            replace(
+                                fix.span.clone(),
+                                fix.original.clone(),
+                                fix.replacement.clone(),
+                            ),
+                        )),
+                    ))
+                    .child(hint_text(copy::PR_QUERY_HINT_QUESTION)),
+            )
     });
     h_flex()
         .size_full()

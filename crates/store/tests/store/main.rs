@@ -75,6 +75,8 @@ mod jira_progress_window_migration;
 mod jira_triage;
 #[path = "../job_sequence_ledger.rs"]
 mod job_sequence_ledger;
+#[path = "../late_review_delivery_migration.rs"]
+mod late_review_delivery_migration;
 #[path = "../lease_ledger.rs"]
 mod lease_ledger;
 #[path = "../support/legacy_records.rs"]

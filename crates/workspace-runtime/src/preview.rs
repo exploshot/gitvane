@@ -31,6 +31,7 @@ use crate::blocking::run_blocking;
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
+use crate::preview_routes::PreviewFileRoute;
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const INVALID_REQUEST: &str = "invalid preview request";
@@ -999,6 +1000,25 @@ impl PreviewService {
         let prior = self.settings(target.clone())?.map(|settings| settings.proposal_sha256);
         let layer = PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal };
         self.save_proposals(target, vec![layer], ResolutionContext::default(), prior).map(|_| ())
+    }
+
+    pub async fn file_routes(
+        &self,
+        repository_path: &str,
+        revision: String,
+        source_prefix: String,
+        path: String,
+    ) -> Result<Vec<PreviewFileRoute>> {
+        let repository = repository_path.to_owned();
+        self.scheduled_repository(repository_path, move || {
+            crate::preview_routes::preview_file_routes(
+                &repository,
+                &revision,
+                &source_prefix,
+                &path,
+            )
+        })
+        .await
     }
 
     pub async fn configuration_context(

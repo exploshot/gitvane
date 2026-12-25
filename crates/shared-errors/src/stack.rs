@@ -40,6 +40,14 @@ pub enum StackRejection {
         "pull request {number} for '{branch_name}' conflicts with '{trunk_branch}'; restack the stack, submit it and preview the land again"
     )]
     LandLayerConflicts { branch_name: String, number: u64, trunk_branch: String },
+    #[error(
+        "pull request {number} for '{branch_name}' is merged, but neither its head nor its merge commit is on '{trunk_branch}'; run `gv fetch` and preview the land again, or bring the change to the trunk if it was merged into another branch"
+    )]
+    LandLayerNotOnTrunk { branch_name: String, number: u64, trunk_branch: String },
+    #[error(
+        "'{branch_name}' still carries commits of '{lower_branch}' that are not on the trunk; update the local trunk, run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, `gv stack submit`, then `gv stack land-preview {stack_id}`"
+    )]
+    LandLayerCarriesLower { stack_id: String, branch_name: String, lower_branch: String },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]

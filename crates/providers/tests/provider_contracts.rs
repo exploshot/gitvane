@@ -1878,6 +1878,7 @@ mod github_merge_controls {
             json!({"data":{"repository":{"databaseId":database_id,"mergeQueue":queue,
                 "pullRequest":{
                     "headRefOid":HEAD,"mergeable":mergeable,"mergeQueueEntry":entry,
+                    "mergeCommit":null,
                     "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":checks}}}]},
                     "timelineItems":{"nodes":events}}}}})
         };
@@ -1906,6 +1907,11 @@ mod github_merge_controls {
             let observed = github.merge_queue_standing(&repo, 7, HEAD, "main").await.unwrap();
             assert_eq!(&observed, standing);
         }
+        let sent =
+            transport.requests.lock().unwrap()[0].body().unwrap().as_bytes().unwrap().to_vec();
+        let query = String::from_utf8(sent).unwrap();
+        assert!(query.contains("HEAD_REF_FORCE_PUSHED_EVENT"));
+        assert!(query.contains("PULL_REQUEST_COMMIT"));
         transport.assert_exhausted(expected.len());
     }
 

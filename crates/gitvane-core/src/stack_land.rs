@@ -540,7 +540,86 @@ fn land_step(
     Ok(())
 }
 
+fn open_request(
+    plan: &StackLandRequest,
+    provider: &dyn StackLandProvider,
+) -> Result<ChangeRequest> {
+    let request = provider.request(&plan.binding)?;
+    if !request_matches(plan, &request) || request.state != ChangeRequestState::Open {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    Ok(request)
+}
+
+fn on_trunk(
+    repository: &git_engine::StackRepository,
+    commit_oid: &str,
+    trunk_tip_oid: &str,
+) -> Result<bool> {
+    Ok(repository.merge_base(commit_oid, trunk_tip_oid)?.as_deref() == Some(commit_oid))
+}
+
+fn ensure_nothing_carried(
+    repository: &git_engine::StackRepository,
+    preview: &StackLandPreview,
+    plan: &StackLandRequest,
+    trunk_tip_oid: &str,
+) -> Result<()> {
+    for lower in preview
+        .requests_bottom_to_top
+        .iter()
+        .take_while(|lower| lower.branch_name != plan.branch_name)
+    {
+        let shared = repository
+            .merge_base(&lower.binding.last_seen_head_oid, &plan.binding.last_seen_head_oid)?;
+        if let Some(shared) = shared
+            && !on_trunk(repository, &shared, trunk_tip_oid)?
+        {
+            return Err(rejection(StackRejection::LandLayerCarriesLower {
+                stack_id: preview.stack_id.as_str().to_owned(),
+                branch_name: plan.branch_name.clone(),
+                lower_branch: lower.branch_name.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn move_onto_trunk(
+    preview: &StackLandPreview,
+    plan: &StackLandRequest,
+    provider: &dyn StackLandProvider,
+    completed: &mut StackLandResult,
+) -> Result<()> {
+    let request = open_request(plan, provider)?;
+    if let Some(native) = &request.native_stack {
+        if plan.native_stack_number != Some(native.number) {
+            return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        }
+        if let Some(error) = write_failure(provider.unstack(&plan.binding, native.number)) {
+            return Err(error);
+        }
+        completed.unstacked = true;
+    }
+    let request = open_request(plan, provider)?;
+    if request.target.ref_name != preview.trunk_branch {
+        if request.target.ref_name != plan.current_base {
+            return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        }
+        if let Some(error) = write_failure(provider.retarget(&plan.binding, &preview.trunk_branch))
+        {
+            return Err(error);
+        }
+    }
+    if open_request(plan, provider)?.target.ref_name != preview.trunk_branch {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    completed.retargeted = plan.current_base != preview.trunk_branch;
+    Ok(())
+}
+
 fn queue_step(
+    repo_path: &str,
     preview: &StackLandPreview,
     plan: &StackLandRequest,
     provider: &dyn StackLandProvider,
@@ -551,8 +630,27 @@ fn queue_step(
     if !request_matches(plan, &request) {
         return Err(changed());
     }
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
+    let trunk_tip = provider.trunk_tip(&plan.binding, &preview.trunk_branch)?;
+    let mut standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
     match request.state {
         ChangeRequestState::Merged => {
+            let landed = on_trunk(&repository, &plan.binding.last_seen_head_oid, &trunk_tip)?
+                || match standing {
+                    MergeQueueStanding::Merged { commit } => {
+                        on_trunk(&repository, &commit, &trunk_tip)?
+                    }
+                    _ => false,
+                };
+            if !landed {
+                return Err(rejection(StackRejection::LandLayerNotOnTrunk {
+                    branch_name: plan.branch_name.clone(),
+                    number: plan.binding.change_request_number,
+                    trunk_branch: preview.trunk_branch.clone(),
+                }));
+            }
             completed.state = StackLandState::Merged;
             return Ok(());
         }
@@ -561,26 +659,37 @@ fn queue_step(
             return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
         }
     }
-    if request.target.ref_name != preview.trunk_branch {
-        if request.target.ref_name != plan.current_base {
-            return Err(changed());
-        }
-        if let Some(error) = write_failure(provider.retarget(&plan.binding, &preview.trunk_branch))
-        {
-            return Err(error);
+    completed.retargeted = plan.current_base != preview.trunk_branch
+        && request.target.ref_name == preview.trunk_branch;
+    let movable = !matches!(
+        standing,
+        MergeQueueStanding::NotRequired
+            | MergeQueueStanding::Removed { .. }
+            | MergeQueueStanding::Queued { .. }
+    );
+    if movable {
+        ensure_nothing_carried(&repository, preview, plan, &trunk_tip)?;
+        if request.native_stack.is_some() || request.target.ref_name != preview.trunk_branch {
+            move_onto_trunk(preview, plan, provider, completed)?;
+            standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
         }
     }
-    completed.retargeted = plan.current_base != preview.trunk_branch;
-    match provider.queue_standing(&plan.binding, &preview.trunk_branch)? {
+    match standing {
         MergeQueueStanding::NotRequired => {
             return Err(Error::Validation { reason: QUEUE_NOT_REQUIRED.to_owned() });
         }
         MergeQueueStanding::Removed { reason } => {
+            let number = plan.binding.change_request_number;
             let reason = match reason {
                 Some(reason) => format!("{QUEUE_REMOVED}: {reason}"),
                 None => QUEUE_REMOVED.to_owned(),
             };
-            return Err(Error::Validation { reason });
+            return Err(Error::Validation {
+                reason: format!(
+                    "{reason}; push a fix and preview the land again, or add pull request \
+                     {number} back with `gv pr enqueue`"
+                ),
+            });
         }
         MergeQueueStanding::ChecksPending => {
             return Err(rejection(StackRejection::LandChecksPending {
@@ -595,6 +704,7 @@ fn queue_step(
                 trunk_branch: preview.trunk_branch.clone(),
             }));
         }
+        MergeQueueStanding::Merged { .. } => return Err(changed()),
         MergeQueueStanding::Queued { position } => completed.queue_position = Some(position),
         MergeQueueStanding::Absent => {
             if let Some(error) = write_failure(provider.enqueue(&plan.binding)) {
@@ -623,13 +733,13 @@ fn run_land(
     let mut recoverable = false;
     let mut failure = None;
     for plan in &preview.requests_bottom_to_top {
-        if !recovering && plan.state == ProviderRequestState::Merged {
+        if !preview.merge_queue && !recovering && plan.state == ProviderRequestState::Merged {
             results_bottom_to_top.push(result(plan, StackLandState::Merged));
             continue;
         }
         let mut completed = result(plan, StackLandState::Uncertain);
         let step = if preview.merge_queue {
-            queue_step(preview, plan, provider, &mut completed)
+            queue_step(repo_path, preview, plan, provider, &mut completed)
         } else {
             land_step(repo_path, preview, plan, provider, recovering, &mut completed)
         };
@@ -817,8 +927,32 @@ pub fn recover_with_store(
         return Ok(landed_receipt(preview));
     }
     let expected = landing_store_snapshot(store, preview, false)?;
+    if preview.merge_queue {
+        let stack = stack_with_import_to_dto(expected.clone())?;
+        let current = preview_with_provider(repo_path, &stack, &preview.remote_name, provider)?;
+        if !same_queue_plan(preview, &current) {
+            return Err(preview_stale(preview));
+        }
+    }
     let receipt = recover_with_provider(repo_path, preview, provider)?;
     Ok(persist_or_receipt(store, preview, receipt, expected))
+}
+
+fn same_queue_plan(preview: &StackLandPreview, current: &StackLandPreview) -> bool {
+    current.merge_queue
+        && current.trunk_branch == preview.trunk_branch
+        && current.requests_bottom_to_top.len() == preview.requests_bottom_to_top.len()
+        && preview.requests_bottom_to_top.iter().zip(&current.requests_bottom_to_top).all(
+            |(seen, fresh)| {
+                seen.branch_name == fresh.branch_name
+                    && seen.source_repository_id == fresh.source_repository_id
+                    && same_binding_identity(&seen.binding, &fresh.binding)
+                    && (fresh.current_base == seen.current_base
+                        || fresh.current_base == preview.trunk_branch)
+                    && (fresh.native_stack_number.is_none()
+                        || fresh.native_stack_number == seen.native_stack_number)
+            },
+        )
 }
 
 fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
@@ -849,6 +983,18 @@ fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Resul
         return Err(preview_stale(preview));
     }
     validate_preview_nodes(stack, preview)?;
+    let mut below = BTreeSet::from([preview.trunk_branch.as_str()]);
+    for plan in &preview.requests_bottom_to_top {
+        let parent_is_below = stack.edges.iter().any(|edge| {
+            edge.primary
+                && edge.child_branch == plan.branch_name
+                && below.contains(edge.parent_branch.as_str())
+        });
+        if !parent_is_below {
+            return Err(preview_stale(preview));
+        }
+        below.insert(plan.branch_name.as_str());
+    }
     if preview.requests_bottom_to_top.iter().any(|plan| {
         !stack.nodes.iter().any(|node| {
             node.branch_name == plan.branch_name

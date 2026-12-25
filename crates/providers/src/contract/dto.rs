@@ -121,6 +121,7 @@ pub enum MergeQueueStanding {
     ChecksPending,
     Conflicting,
     Queued { position: i64 },
+    Merged { commit: String },
     Removed { reason: Option<String> },
 }
 

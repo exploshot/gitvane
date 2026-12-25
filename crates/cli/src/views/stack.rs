@@ -506,6 +506,9 @@ pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
 
 const LAND_TITLE: &str = "Stack land preview";
 const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
+const LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. Confirming, and each later \
+    land-recover, handles one layer from the bottom: it leaves the native stack, moves the pull \
+    request's base onto the trunk and adds it to the queue, which merges it.";
 const LAND_RESULT_TITLE: &str = "Stack land result";
 const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
 
@@ -524,11 +527,11 @@ pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
             ]
         })
         .collect();
-    format!(
-        "{}\n{CONFIRMATION_PREFIX}{}\n",
-        render_table(LAND_TITLE, LAND_HEADERS, rows),
-        sanitize(token)
-    )
+    let mut text = render_table(LAND_TITLE, LAND_HEADERS, rows);
+    if preview.merge_queue {
+        text.push_str(&format!("\n{LAND_QUEUE_NOTE}"));
+    }
+    format!("{text}\n{CONFIRMATION_PREFIX}{}\n", sanitize(token))
 }
 
 pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) -> String {
@@ -554,7 +557,7 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
     if let Some(failure) = &receipt.failure {
         text.push_str(&format!("Recover with land-recover: {}\n", sanitize(failure)));
     } else if receipt.recoverable {
-        text.push_str("Some pull requests are not merged; use land-recover to read them back.\n");
+        text.push_str("Some pull requests are not merged; land-recover reads them again and, with a merge queue, queues the next layer.\n");
     }
     if let Some(token) = recovery_token {
         text.push_str(&format!("Recovery token: {}\n", sanitize(token)));

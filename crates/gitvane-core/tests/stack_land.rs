@@ -917,7 +917,8 @@ fn queued_stack() -> (Fixture, FakeProvider) {
         fork_oid: second_oid.to_string(),
         primary: true,
     });
-    let provider = FakeProvider::new(&fixture.stack, None);
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    provider.live_trunk_tip = root_oid.to_string();
     {
         let mut requests = provider.requests.lock().unwrap();
         requests.insert(THIRD_NUMBER, request(THIRD_NUMBER, THIRD, &third_oid.to_string(), SECOND));
@@ -933,14 +934,19 @@ fn queued_stack() -> (Fixture, FakeProvider) {
     (fixture, provider)
 }
 
-fn merged_by_queue(provider: &FakeProvider, number: u64) {
-    provider.requests.lock().unwrap().get_mut(&number).unwrap().state = ChangeRequestState::Merged;
+fn merged_by_queue(provider: &mut FakeProvider, number: u64) {
+    {
+        let mut requests = provider.requests.lock().unwrap();
+        let request = requests.get_mut(&number).unwrap();
+        request.state = ChangeRequestState::Merged;
+        provider.live_trunk_tip = request.head_oid.clone();
+    }
     provider.queue.lock().unwrap().insert(number, MergeQueueStanding::Absent);
 }
 
 #[test]
 fn queued_layers_land_one_after_another() {
-    let (fixture, provider) = queued_stack();
+    let (fixture, mut provider) = queued_stack();
     let plan = preview(&fixture, &provider);
     assert!(plan.merge_queue);
     assert_eq!(plan.requests_bottom_to_top.len(), 3);
@@ -948,10 +954,10 @@ fn queued_layers_land_one_after_another() {
     recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     assert_eq!(provider.writes(), ["enqueue:11"]);
     for number in [FIRST_NUMBER, SECOND_NUMBER] {
-        merged_by_queue(&provider, number);
+        merged_by_queue(&mut provider, number);
         recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     }
-    merged_by_queue(&provider, THIRD_NUMBER);
+    merged_by_queue(&mut provider, THIRD_NUMBER);
     let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     assert!(!receipt.recoverable);
     assert!(
@@ -965,17 +971,19 @@ fn queued_layers_land_one_after_another() {
 
 #[test]
 fn layer_thrown_out_of_the_queue_stops_the_rest() {
-    let (fixture, provider) = queued_stack();
+    let (fixture, mut provider) = queued_stack();
     let plan = preview(&fixture, &provider);
     land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
-    merged_by_queue(&provider, FIRST_NUMBER);
+    merged_by_queue(&mut provider, FIRST_NUMBER);
     recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     provider.queue.lock().unwrap().insert(
         SECOND_NUMBER,
         MergeQueueStanding::Removed { reason: Some(REMOVAL_REASON.to_owned()) },
     );
     let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
-    assert!(receipt.failure.unwrap().contains(REMOVAL_REASON));
+    let failure = receipt.failure.unwrap();
+    assert!(failure.contains(REMOVAL_REASON));
+    assert!(failure.contains("gv pr enqueue"));
     assert_eq!(receipt.results_bottom_to_top[2].state, StackLandState::Pending);
     assert_eq!(provider.writes(), ["enqueue:11", "retarget:12", "enqueue:12"]);
 }
@@ -998,15 +1006,15 @@ fn foreign_pull_request_ahead_only_changes_the_reported_place() {
 
 #[test]
 fn protection_removed_while_waiting_queues_nothing_further() {
-    let (fixture, provider) = queued_stack();
+    let (fixture, mut provider) = queued_stack();
     let plan = preview(&fixture, &provider);
     land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
-    merged_by_queue(&provider, FIRST_NUMBER);
+    merged_by_queue(&mut provider, FIRST_NUMBER);
     provider.queue.lock().unwrap().insert(SECOND_NUMBER, MergeQueueStanding::NotRequired);
     let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     assert!(receipt.recoverable);
     assert!(receipt.failure.is_some());
-    assert_eq!(provider.writes(), ["enqueue:11", "retarget:12"]);
+    assert_eq!(provider.writes(), ["enqueue:11"]);
 }
 
 #[test]
@@ -1035,4 +1043,118 @@ fn pending_checks_and_conflicts_stop_with_their_own_reason() {
         assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
     }
     assert!(provider.writes().is_empty());
+}
+
+async fn queued_store(
+    fixture: &Fixture,
+    provider: &FakeProvider,
+) -> (Arc<store::SqlStore>, gitvane_core::stack_land::StackLandPreview) {
+    let store = stored_fixture(fixture).await;
+    let plan = stored_preview(fixture, provider, &store).await;
+    (store, plan)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stored_queue_land_continues_after_the_persisted_retarget() {
+    let (fixture, mut provider) = queued_stack();
+    let (store, plan) = queued_store(&fixture, &provider).await;
+    let path = plan.repository_identity.clone();
+    confirm_with_provider(&path, &store, &plan, &provider).unwrap();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    recover_with_store(&path, &store, &plan, &provider).unwrap();
+    merged_by_queue(&mut provider, SECOND_NUMBER);
+    recover_with_store(&path, &store, &plan, &provider).unwrap();
+    assert_eq!(
+        provider.writes(),
+        ["enqueue:11", "retarget:12", "enqueue:12", "retarget:13", "enqueue:13"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_refuses_a_base_the_preview_did_not_show() {
+    let (fixture, provider) = queued_stack();
+    let (store, plan) = queued_store(&fixture, &provider).await;
+    provider.requests.lock().unwrap().get_mut(&SECOND_NUMBER).unwrap().target.ref_name =
+        FIRST_BASE.to_owned();
+    let outcome = recover_with_store(&plan.repository_identity, &store, &plan, &provider);
+    assert!(matches!(
+        outcome,
+        Err(Error::Stack { reason: StackRejection::LandPreviewStale { .. } })
+    ));
+    assert!(provider.writes().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_refuses_a_reordered_token() {
+    let (fixture, provider) = queued_stack();
+    let (store, mut plan) = queued_store(&fixture, &provider).await;
+    plan.requests_bottom_to_top.reverse();
+    let outcome = recover_with_store(&plan.repository_identity, &store, &plan, &provider);
+    assert!(matches!(
+        outcome,
+        Err(Error::Stack { reason: StackRejection::LandPreviewStale { .. } })
+    ));
+    assert!(provider.writes().is_empty());
+}
+
+#[test]
+fn layer_merged_into_a_branch_does_not_count_as_landed() {
+    let (fixture, mut provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    provider.requests.lock().unwrap().get_mut(&SECOND_NUMBER).unwrap().state =
+        ChangeRequestState::Merged;
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    let expected = StackRejection::LandLayerNotOnTrunk {
+        branch_name: SECOND.to_owned(),
+        number: SECOND_NUMBER,
+        trunk_branch: TRUNK.to_owned(),
+    };
+    assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[test]
+fn squashed_lower_layer_stops_before_the_next_one_is_queued() {
+    let (fixture, mut provider) = queued_stack();
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let root_oid = fixture.repository.refname_to_id("refs/heads/main").unwrap();
+    let squashed = commit_blob_tree(
+        &fixture.repository,
+        Some("refs/heads/squashed"),
+        &[root_oid],
+        &[],
+        "squashed",
+        &signature,
+    );
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    provider.live_trunk_tip = squashed.to_string();
+    provider
+        .queue
+        .lock()
+        .unwrap()
+        .insert(FIRST_NUMBER, MergeQueueStanding::Merged { commit: squashed.to_string() });
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Merged);
+    let expected = StackRejection::LandLayerCarriesLower {
+        stack_id: plan.stack_id.as_str().to_owned(),
+        branch_name: SECOND.to_owned(),
+        lower_branch: FIRST.to_owned(),
+    };
+    assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[test]
+fn native_layer_leaves_its_stack_before_it_is_queued() {
+    let (fixture, provider) = queued_stack();
+    provider.requests.lock().unwrap().get_mut(&FIRST_NUMBER).unwrap().native_stack =
+        request(FIRST_NUMBER, FIRST, &fixture.stack.nodes[0].tip_oid, TRUNK).native_stack;
+    let plan = preview(&fixture, &provider);
+    let receipt = land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert!(receipt.results_bottom_to_top[0].unstacked);
+    assert_eq!(provider.writes(), ["unstack:11", "enqueue:11"]);
 }

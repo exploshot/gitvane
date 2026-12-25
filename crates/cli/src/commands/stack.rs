@@ -58,9 +58,11 @@ const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
 const SUBMIT_PREVIEW_ABOUT: &str = "Preview provider pull requests for a stack";
 const SUBMIT_ABOUT: &str = "Submit a stack using a preview confirmation token";
 const SUBMIT_RECOVER_ABOUT: &str = "Recover an uncertain stack submission";
-const LAND_PREVIEW_ABOUT: &str = "Preview pull requests to land on the remote-tracking trunk";
+const LAND_PREVIEW_ABOUT: &str =
+    "Preview landing a stack on the trunk, directly or through its merge queue";
 const LAND_ABOUT: &str = "Land a stack using a preview confirmation token";
-const LAND_RECOVER_ABOUT: &str = "Read back or continue a stack land";
+const LAND_RECOVER_ABOUT: &str =
+    "Read a stack land again and queue the next layer where the trunk has a merge queue";
 const BIND_PROVIDER_PREVIEW_ABOUT: &str = "Preview provider pull request bindings for a stack";
 const BIND_PROVIDER_ABOUT: &str = "Bind provider pull requests using a preview confirmation token";
 const CONFIRM_HELP: &str = "Confirmation token from stack submit-preview";

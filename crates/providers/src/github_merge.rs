@@ -242,6 +242,9 @@ impl GithubAdapter {
         if repo.merge_queue.is_none() {
             return Ok(MergeQueueStanding::NotRequired);
         }
+        if let Some(merge_commit) = pull.merge_commit {
+            return Ok(MergeQueueStanding::Merged { commit: merge_commit.oid });
+        }
         let events =
             pull.timeline_items.nodes.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
         if let Some(Event::RemovedFromMergeQueueEvent(event)) = events.into_iter().flatten().last()

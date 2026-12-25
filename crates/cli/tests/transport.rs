@@ -852,6 +852,7 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     advance(first, &[("advance.txt", "advanced\n")]);
     std::fs::write(repository.path.join("advance.txt"), "local change\n").unwrap();
     let reply = call(&fixture, true, &pull).await;
-    let stash = repository.repo.refname_to_id("refs/stash").expect("stash stays").to_string();
+    let stash = repository.repo.refname_to_id("refs/stash");
+    let stash = stash.unwrap_or_else(|error| panic!("{error}: {reply}")).to_string();
     assert!(reply.to_string().contains(&stash), "{reply}");
 }

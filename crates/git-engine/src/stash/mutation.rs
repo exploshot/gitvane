@@ -9,8 +9,8 @@ use std::time::UNIX_EPOCH;
 use git2::build::CheckoutBuilder;
 use git2::{
     CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryFlag,
-    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status,
-    StatusOptions,
+    MergeFileOptions, ObjectType, Oid, Repository, Signature, StashApplyOptions, StashFlags,
+    Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -35,6 +35,8 @@ const SAVE_OPERATION: &str = "save_stash";
 const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
+const FALLBACK_STASHER_NAME: &str = "git stash";
+const FALLBACK_STASHER_EMAIL: &str = "git@stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
 const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
@@ -100,9 +102,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths: encoded(&paths) };
         return Err(refused(SAVE_OPERATION, refusal));
     }
-    let signature = repository
-        .signature()
-        .map_err(|_| refused(SAVE_OPERATION, StashMutationRefusal::MissingIdentity))?;
+    let signature = stash_signature(&repository)?;
 
     let mut flags = StashFlags::DEFAULT;
     if request.include_untracked {
@@ -136,6 +136,17 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         operation: SAVE_OPERATION,
         detail: format!("stash {oid}: {error}; changes may be in the stash list"),
     })
+}
+
+fn stash_signature(repository: &Repository) -> Result<Signature<'static>, Error> {
+    match repository.signature() {
+        Ok(signature) => Ok(signature),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Signature::now(FALLBACK_STASHER_NAME, FALLBACK_STASHER_EMAIL)
+                .map_err(|error| git_err(SAVE_OPERATION, error))
+        }
+        Err(error) => Err(git_err(SAVE_OPERATION, error)),
+    }
 }
 
 fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Result<(), Error> {

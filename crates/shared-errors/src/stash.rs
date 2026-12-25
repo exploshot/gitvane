@@ -62,8 +62,6 @@ pub enum StashMutationRefusal {
         render_conflict_paths(paths)
     )]
     UntrackedFilesAlreadyTracked { paths: Vec<String> },
-    #[error("commit identity is not configured")]
-    MissingIdentity,
     // The stash at `index` was resolved by the caller against
     // an oid that no longer matches, e.g. another tab or the CLI prepended
     // a new stash entry between listing and acting.

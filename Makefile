@@ -102,6 +102,7 @@ override GATE_VERIFY_MINUTES := $(if $(filter command line,$(origin GATE_VERIFY_
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
 override ACCOUNT_RELAY_URL := $(or $(GITVANE_ACCOUNT_RELAY_URL_BUILD),$(call read-dagger-var,GITVANE_ACCOUNT_RELAY_URL_BUILD))
 override ACCOUNT_RELAY_URL_ARG := $(if $(ACCOUNT_RELAY_URL),--account-relay-url=$(call shell-quote,$(ACCOUNT_RELAY_URL)),)
+override RELEASE_TAG_ARG := $(if $(GITVANE_RELEASE_TAG),--release-tag=$(call shell-quote,$(GITVANE_RELEASE_TAG)),)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",) $(if $(GATE_VERIFY_MINUTES),--verify-minutes=$(call shell-quote,$(GATE_VERIFY_MINUTES)),)
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL) $(ACCOUNT_RELAY_URL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
@@ -616,11 +617,11 @@ endef
 
 .PHONY: gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg
 gpui-macos-binary:
-	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; \
+	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/binary"; \
 	app="$$temporary/binary/GitVane.app/Contents/MacOS"; ln "$$app/gitvane-gpui" "$$temporary/binary/"; ln "$$app/gv" "$$app/gitvane-structural-helper" "$$temporary/binary/cli/"; $(call GPUI_BINARY_END,macos)
 
 gpui-linux-binary:
-	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
+	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
 
 GPUI_BUNDLE_TARGET ?= linux
 
@@ -636,12 +637,12 @@ gpui-bundle:
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-bundle.XXXXXX); \
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
 	if [ "$(GPUI_BUNDLE_TARGET)" = linux ]; then \
-		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle"; \
 	else \
 		$(GPUI_MACOS_PREPARE) secrets=''; \
 		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \
 			if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ]; then secrets="$$secrets --app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY"; fi; fi; \
-		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $$secrets export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) $$secrets export --path="$$temporary/bundle"; \
 	fi; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \

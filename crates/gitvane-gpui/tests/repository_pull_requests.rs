@@ -7,7 +7,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::model::{
     AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
-    ReviewVerdict, SavedField, SavedPullRequests, Suggestion, qualifier_names,
+    ReviewVerdict, SavedField, SavedKind, SavedPullRequests, Suggestion, qualifier_names,
 };
 use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
@@ -1201,4 +1201,25 @@ fn crowded_local_section_opens_create_modal_without_hiding_remote_rows() {
             .expect("local modal");
     let create = support::bounds(window, REPO_PR_LOCAL_CREATE_ID.into()).expect("create action");
     assert!(create.top() >= form.top() && create.bottom() <= form.bottom());
+}
+
+#[test]
+fn only_one_saved_dialog_is_open_and_the_name_prompt_closes_with_its_repository() {
+    let mut saved = SavedPullRequests::default();
+    saved.begin_naming();
+    saved.ask_delete(SavedKind::View, OWN_VIEW.to_owned());
+    assert!(saved.naming().is_none() && saved.confirming().is_some());
+    saved.begin_naming();
+    assert!(saved.naming().is_some() && saved.confirming().is_none());
+    saved.cancel_naming();
+    assert!(!saved.dialog_open());
+
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.begin_view_naming().expect("the name prompt opens");
+    model.edit_view_name("drafts".to_owned());
+    model.begin_load();
+    assert_eq!(model.view_naming(), Some("drafts"));
+    model.close();
+    assert_eq!(model.view_naming(), None);
 }

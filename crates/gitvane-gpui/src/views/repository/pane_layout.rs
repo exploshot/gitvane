@@ -390,6 +390,7 @@ impl RepositoryView {
             return;
         }
         self.close_subviews();
+        self.repository_pull_requests.cancel_view_naming();
         self.issues.clear_request();
         self.refresh_coupling(cx);
         self.dependencies_mut(DiffSlot::History).dismiss_detail();

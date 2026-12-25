@@ -63,6 +63,8 @@ pub const JOB_LOADING_AI_HELP: &str = "Reading AI help settings";
 
 pub const AI_HELP_SAVE: &str = "Save";
 pub const AI_HELP_UNSAVED: &str = "Unsaved changes";
+pub const AI_HELP_SAVED_CHANGED: &str =
+    "Changed in another window. Save will overwrite those settings.";
 
 pub const AI_HELP_DESTINATION_OFF: &str = "AI help is off; nothing is sent anywhere.";
 pub const AI_HELP_ACCOUNT_UNCHOSEN: &str = "No account chosen";

@@ -1,6 +1,6 @@
 use gitvane_core::ai_help::AiHelpConsentRecord;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, Stateful, div};
 use shared_types::account_registry::AccountProfile;
 
 use crate::atoms::{
@@ -160,6 +160,9 @@ fn model_field(
     )
     .selector(id)
     .on_enter_action(on_action, AiHelpAction::Save);
+    if form.choice != AiHelpServiceChoice::Local {
+        return field_row(id.into(), field.label(), input);
+    }
     let menu_id = match field {
         AiHelpFormField::SharedModel => AI_HELP_SHARED_MODEL_MENU_ID,
         AiHelpFormField::MessageModel => AI_HELP_MESSAGE_MODEL_MENU_ID,
@@ -283,8 +286,19 @@ fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
         .child(muted_text(placeholder.to_owned()))
 }
 
+pub fn ai_help_consent_revoke(
+    directory: &str,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Stateful<Div> {
+    text_action(
+        ai_help_consent_revoke_id(directory),
+        copy::AI_HELP_REVOKE_CONFIRM,
+        action_press(on_action, AiHelpAction::BeginRevoke(directory.to_owned())),
+    )
+    .aria_label(copy::ai_help_consent_action(directory))
+}
+
 fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    let revoke_id = ai_help_consent_revoke_id(&record.repository_directory);
     div()
         .flex()
         .items_center()
@@ -297,17 +311,7 @@ fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAct
         } else {
             copy::AI_HELP_CONSENT_DECLINED
         }))
-        .child(
-            text_action(
-                revoke_id,
-                copy::AI_HELP_REVOKE_CONFIRM,
-                action_press(
-                    on_action,
-                    AiHelpAction::BeginRevoke(record.repository_directory.clone()),
-                ),
-            )
-            .aria_label(copy::ai_help_consent_action(&record.repository_directory)),
-        )
+        .child(ai_help_consent_revoke(&record.repository_directory, on_action))
 }
 
 fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -341,6 +345,12 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
             column.child(model_rows(view, on_action))
         })
         .child(muted_text(destination_line(view)))
+        .child(
+            muted_text(if form.saved_changed { copy::AI_HELP_SAVED_CHANGED } else { "" })
+                .h_5()
+                .flex_shrink_0()
+                .truncate(),
+        )
         .child(save_row(view, on_action))
         .child(test_row(view, on_action));
     settings_groups([

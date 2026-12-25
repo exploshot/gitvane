@@ -17,6 +17,7 @@ use crate::organisms::{AiHelpView, ai_help_section};
 use gitvane_core::ai_help::AiHelpConsentRecord;
 
 const AI_HELP_CHANGE_WAIT: Duration = Duration::from_secs(30);
+const AI_HELP_WATCH_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(super) struct AiHelpState {
@@ -61,19 +62,27 @@ impl SettingsView {
                             }
                         }
                         Err(error) => {
-                            let reported = this.update(cx, |view, cx| {
-                                report_to(
-                                    &view.messages,
-                                    copy::AI_HELP_LOAD_GROUP,
-                                    MessageKind::SettingsFailed,
-                                    None,
-                                    copy::AI_HELP_LOAD_FAILED,
-                                    error.to_string(),
-                                    cx,
-                                )
-                            });
-                            drop(reported);
-                            return;
+                            if this
+                                .update(cx, |view, cx| {
+                                    report_to(
+                                        &view.messages,
+                                        copy::AI_HELP_LOAD_GROUP,
+                                        MessageKind::SettingsFailed,
+                                        None,
+                                        copy::AI_HELP_LOAD_FAILED,
+                                        error.to_string(),
+                                        cx,
+                                    )
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                            cx.background_executor().timer(AI_HELP_WATCH_RETRY).await;
+                            changes = backend.profile_changes();
+                            if this.update(cx, |view, cx| view.refresh_ai_help(cx)).is_err() {
+                                return;
+                            }
                         }
                     }
                 }
@@ -104,15 +113,16 @@ impl SettingsView {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::AI_HELP_LOAD_GROUP, cx)
                     });
-                    if view.ai_help.saved.service != overview.status.settings.service {
+                    let discovery_address = view.ai_help.form.address.trim().to_owned();
+                    let discovery_choice = view.ai_help.form.choice;
+                    view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
+                    if discovery_choice != view.ai_help.form.choice
+                        || discovery_address != view.ai_help.form.address.trim()
+                    {
                         view.ai_help.discovered_models.clear();
                         view.ai_help.form.set_model_menu(None);
                     }
-                    view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
                     view.ai_help.saved = overview.status.settings;
-                    if view.ai_help.accounts != overview.accounts {
-                        view.ai_help.form.invalidate_test();
-                    }
                     view.ai_help.accounts = overview.accounts;
                     view.ai_help.accounts_loaded = true;
                     view.ai_help.consents = overview.consents;
@@ -135,7 +145,7 @@ impl SettingsView {
     }
 
     pub(super) fn ai_help_saved(&mut self, settings: &AiHelpSettings) {
-        self.ai_help.form.reload(settings, settings);
+        self.ai_help.form.mark_saved();
         self.ai_help.saved = settings.clone();
     }
 
@@ -188,13 +198,7 @@ impl SettingsView {
                 self.ai_help.form.set_text(field, model);
                 self.ai_help.form.set_model_menu(None);
             }
-            AiHelpAction::CheckAddress => {
-                if self.ai_help.form.address.trim().is_empty() {
-                    return;
-                }
-                return self.find_local_ai_help(cx);
-            }
-            AiHelpAction::Find => return self.find_local_ai_help(cx),
+            AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),
             AiHelpAction::Save => return self.save_ai_help(cx),
             AiHelpAction::BeginRevoke(directory) => {
@@ -240,9 +244,9 @@ impl SettingsView {
         {
             return;
         }
-        let revision = self.ai_help.form.revision();
-        let address = self.ai_help.form.address.trim().to_owned();
-        let address = if address.is_empty() { None } else { Some(address) };
+        let requested_address = self.ai_help.form.address.trim().to_owned();
+        let address =
+            if requested_address.is_empty() { None } else { Some(requested_address.clone()) };
         self.ai_help.finding = true;
         let (sender, receiver) = watch::channel(false);
         let cancelled = receiver.clone();
@@ -260,7 +264,11 @@ impl SettingsView {
             cx,
             move |view, outcome, cx| {
                 view.ai_help.finding = false;
-                match view.ai_help.form.complete_discovery(revision, *cancelled.borrow(), outcome) {
+                match view.ai_help.form.complete_discovery(
+                    &requested_address,
+                    *cancelled.borrow(),
+                    outcome,
+                ) {
                     Ok(AiHelpDiscovery::Ignored) => {}
                     Ok(AiHelpDiscovery::Found(models)) => {
                         view.messages.update(cx, |messages, cx| {
@@ -301,13 +309,13 @@ impl SettingsView {
         }
         self.ai_help.testing = true;
         self.ai_help.form.invalidate_test();
-        let revision = self.ai_help.form.revision();
+        let settings = self.ai_help.saved.clone();
         let (sender, receiver) = watch::channel(false);
         let cancelled = receiver.clone();
         let canceller: JobCanceller = Rc::new(move |_, _| {
             sender.send_replace(true);
         });
-        let testing = backend.ai_help_test(self.ai_help.saved.clone(), receiver);
+        let testing = backend.ai_help_test(settings.clone(), receiver);
         let messages = self.messages.clone();
         spawn_tracked_with(
             self.jobs.clone(),
@@ -318,16 +326,13 @@ impl SettingsView {
             cx,
             move |view, outcome, cx| {
                 view.ai_help.testing = false;
-                if *cancelled.borrow() || view.ai_help.form.revision() != revision {
+                if *cancelled.borrow() {
                     return;
                 }
                 match outcome {
                     Ok(answer) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::AI_HELP_TEST_GROUP, cx)
-                        });
-                        view.ai_help.form.accept_test(
-                            revision,
+                        if view.ai_help.form.accept_test(
+                            &settings,
                             Some(copy::ai_help_test_result(
                                 &answer.model,
                                 answer.elapsed_ms,
@@ -335,20 +340,25 @@ impl SettingsView {
                                 answer.local,
                             )),
                             false,
-                        );
+                        ) {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.dismiss_group(copy::AI_HELP_TEST_GROUP, cx)
+                            });
+                        }
                     }
                     Err(error) if is_cancelled(&error) => {}
                     Err(error) => {
-                        view.ai_help.form.accept_test(revision, None, true);
-                        report_to(
-                            &messages,
-                            copy::AI_HELP_TEST_GROUP,
-                            MessageKind::SettingsFailed,
-                            None,
-                            copy::AI_HELP_TEST_FAILED,
-                            error.to_string(),
-                            cx,
-                        );
+                        if view.ai_help.form.accept_test(&settings, None, true) {
+                            report_to(
+                                &messages,
+                                copy::AI_HELP_TEST_GROUP,
+                                MessageKind::SettingsFailed,
+                                None,
+                                copy::AI_HELP_TEST_FAILED,
+                                error.to_string(),
+                                cx,
+                            );
+                        }
                     }
                 }
             },

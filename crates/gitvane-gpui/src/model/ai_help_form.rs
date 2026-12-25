@@ -103,7 +103,7 @@ pub struct AiHelpForm {
     account_menu: bool,
     assignment_menu: bool,
     model_menu: Option<AiHelpFormField>,
-    revision: u64,
+    pub saved_changed: bool,
     pub test_line: Option<String>,
     pub test_failed: bool,
 }
@@ -168,18 +168,18 @@ impl AiHelpForm {
         self.submit()
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
     pub fn invalidate_test(&mut self) {
-        self.revision += 1;
         self.test_line = None;
         self.test_failed = false;
     }
 
-    pub fn accept_test(&mut self, revision: u64, line: Option<String>, failed: bool) -> bool {
-        if revision != self.revision {
+    pub fn accept_test(
+        &mut self,
+        settings: &AiHelpSettings,
+        line: Option<String>,
+        failed: bool,
+    ) -> bool {
+        if !self.matches_settings(settings) {
             return false;
         }
         self.test_line = line;
@@ -188,14 +188,18 @@ impl AiHelpForm {
     }
 
     pub fn reload(&mut self, previous: &AiHelpSettings, next: &AiHelpSettings) {
+        if previous == next {
+            return;
+        }
         if self.matches_settings(previous) {
-            let revision = self.revision;
             *self = Self::from_settings(next);
-            self.revision = revision;
+        } else {
+            self.saved_changed = !self.matches_settings(next);
         }
-        if previous != next {
-            self.invalidate_test();
-        }
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_changed = false;
     }
 
     pub fn model_menu(&self) -> Option<AiHelpFormField> {
@@ -238,30 +242,33 @@ impl AiHelpForm {
     }
 
     pub fn set_choice(&mut self, choice: AiHelpServiceChoice) {
-        self.invalidate_test();
+        let previous = self.submit();
         self.choice = choice;
+        self.invalidate_changed_test(previous);
         self.service_menu = false;
     }
 
     pub fn set_account(&mut self, account: AccountId) {
-        self.invalidate_test();
+        let previous = self.submit();
         self.account = Some(account);
+        self.invalidate_changed_test(previous);
         self.account_menu = false;
     }
 
     pub fn set_per_function(&mut self, per_function: bool) {
-        self.invalidate_test();
+        let previous = self.submit();
         self.per_function = per_function;
+        self.invalidate_changed_test(previous);
         self.assignment_menu = false;
     }
 
     pub fn complete_discovery(
         &mut self,
-        revision: u64,
+        address: &str,
         cancelled: bool,
         outcome: shared_errors::Result<Option<gitvane_core::ai_help::LocalAiHelpService>>,
     ) -> shared_errors::Result<AiHelpDiscovery> {
-        if cancelled || self.revision != revision {
+        if cancelled || !self.matches_discovery(address) {
             return Ok(AiHelpDiscovery::Ignored);
         }
         match outcome {
@@ -271,7 +278,7 @@ impl AiHelpForm {
             Err(error) => Err(error),
             Ok(None) => Ok(AiHelpDiscovery::NotFound),
             Ok(Some(found)) => {
-                if self.apply_local_discovery(revision, found.address) {
+                if self.apply_local_discovery(address, found.address) {
                     Ok(AiHelpDiscovery::Found(found.models))
                 } else {
                     Ok(AiHelpDiscovery::Ignored)
@@ -280,8 +287,12 @@ impl AiHelpForm {
         }
     }
 
-    pub fn apply_local_discovery(&mut self, revision: u64, address: String) -> bool {
-        if self.revision != revision || self.choice != AiHelpServiceChoice::Local {
+    fn matches_discovery(&self, address: &str) -> bool {
+        self.choice == AiHelpServiceChoice::Local && self.address.trim() == address
+    }
+
+    pub fn apply_local_discovery(&mut self, requested_address: &str, address: String) -> bool {
+        if !self.matches_discovery(requested_address) {
             return false;
         }
         self.set_text(AiHelpFormField::Address, address);
@@ -312,13 +323,20 @@ impl AiHelpForm {
     }
 
     pub fn set_text(&mut self, field: AiHelpFormField, value: String) {
-        self.invalidate_test();
+        let previous = self.submit();
         match field {
             AiHelpFormField::Address => self.address = value,
             AiHelpFormField::SharedModel => self.shared_model = value,
             AiHelpFormField::MessageModel => self.message_model = value,
             AiHelpFormField::ExplainModel => self.explain_model = value,
             AiHelpFormField::SplitModel => self.split_model = value,
+        }
+        self.invalidate_changed_test(previous);
+    }
+
+    fn invalidate_changed_test(&mut self, previous: Result<ManagedCommand, AiHelpFormRefusal>) {
+        if previous != self.submit() {
+            self.invalidate_test();
         }
     }
 

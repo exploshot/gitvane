@@ -531,10 +531,7 @@ impl RunServices {
                     continue;
                 }
                 Err(error) => {
-                    self.settle_dispatch_error(record.run.run_id, &error).await?;
-                    if submitted_run == Some(record.run.run_id) {
-                        return Err(error);
-                    }
+                    self.settle_queued(record.run.run_id, submitted_run, error).await?;
                     continue;
                 }
             }
@@ -549,10 +546,7 @@ impl RunServices {
                     continue;
                 }
                 Err(error) => {
-                    self.settle_dispatch_error(record.run.run_id, &error).await?;
-                    if submitted_run == Some(record.run.run_id) {
-                        return Err(error);
-                    }
+                    self.settle_queued(record.run.run_id, submitted_run, error).await?;
                     continue;
                 }
             }
@@ -563,10 +557,7 @@ impl RunServices {
             let cli = match self.cli_for_run(record.run.kind, record.input.as_ref()) {
                 Ok(cli) => cli,
                 Err(error) => {
-                    self.settle_dispatch_error(record.run.run_id, &error).await?;
-                    if submitted_run == Some(record.run.run_id) {
-                        return Err(error);
-                    }
+                    self.settle_queued(record.run.run_id, submitted_run, error).await?;
                     continue;
                 }
             };
@@ -580,10 +571,7 @@ impl RunServices {
                     continue;
                 }
                 Err(error) => {
-                    self.settle_dispatch_error(record.run.run_id, &error).await?;
-                    if submitted_run == Some(record.run.run_id) {
-                        return Err(error);
-                    }
+                    self.settle_queued(record.run.run_id, submitted_run, error).await?;
                     continue;
                 }
             };
@@ -642,67 +630,9 @@ impl RunServices {
                     self.settle_dispatch_error(run_id, &error).await?;
                     pending = true;
                 }
-                Err(
-                    error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
-                ) => {
-                    self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(error @ Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
-                    self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
-                    self.fail_queued(run_id, RunFailure::ModelRequired).await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest { site } }) => {
-                    self.fail_queued(run_id, RunFailure::InvalidRequestAt(site)).await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {
-                    self.fail_queued(
-                        run_id,
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::RunInputUnavailable),
-                    )
-                    .await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(error @ Error::AgentRun { reason: AgentRunError::OutputUnread { .. } }) => {
-                    self.fail_queued(run_id, RunFailure::OutputUnread).await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
-                Err(
-                    error @ Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
-                        ..
-                    },
-                ) => {
-                    self.fail_queued(
-                        run_id,
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
-                    )
-                    .await?;
-                    if submitted_run == Some(run_id) {
-                        return Err(error);
-                    }
-                }
                 Err(error) => {
-                    if let Some(reason) = error.validation_reason() {
-                        let reason = reason.to_owned();
-                        self.fail_queued(run_id, RunFailure::Validation { reason }).await?;
+                    if let Some(failure) = queued_failure(&error) {
+                        self.fail_queued(run_id, failure).await?;
                         if submitted_run == Some(run_id) {
                             return Err(error);
                         }
@@ -824,4 +754,27 @@ impl RunServices {
             .acquire_run_lease(admission, &owner, &record.task_ref, &worktree_path)
             .map_err(map_lease_conflict)
     }
+}
+
+fn queued_failure(error: &Error) -> Option<RunFailure> {
+    Some(match error {
+        Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => {
+            RunFailure::IsolationUnavailable
+        }
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
+            RunFailure::WorktreeChanged
+        }
+        Error::AgentRun { reason: AgentRunError::ModelRequired } => RunFailure::ModelRequired,
+        Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } => {
+            RunFailure::InvalidRequestAt(*site)
+        }
+        Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } } => {
+            RunFailure::InvalidRequestAt(InvalidRequestSite::RunInputUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::OutputUnread { .. } } => RunFailure::OutputUnread,
+        Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskInputTooLarge { .. }, .. } => {
+            RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge)
+        }
+        _ => RunFailure::Validation { reason: error.validation_reason()?.to_owned() },
+    })
 }

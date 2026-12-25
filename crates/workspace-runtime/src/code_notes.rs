@@ -9,8 +9,8 @@ use shared_types::text_safety::revealed;
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
-    CodeNote, CodeNotesDocument, DeviceId, DeviceKey, DocumentIdentity, SpaceIdentity,
-    TeamDocumentKind, ThreadAnchor, rejected,
+    CodeNote, CodeNotesDocument, DeviceId, DeviceKey, DocumentIdentity, MAX_AGENT_BYTES,
+    SpaceIdentity, TeamDocumentKind, ThreadAnchor, rejected,
 };
 
 pub use team_docs::{AuthoredCodeNote, KeyVault};
@@ -29,6 +29,8 @@ const NOTE_ID_BYTES: usize = 16;
 const MAX_STORED_BYTES: usize = 2 * MAX_TEAM_DOCUMENT_BYTES;
 const CARRIAGE_LINE_END: &str = "\r\n";
 const LINE_END: &str = "\n";
+const AGENT_LINE: &str = "Written by an agent:";
+pub(crate) const PERSON_EDIT: &str = ", edited by a person";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +96,41 @@ fn shown(mut held: AuthoredCodeNote) -> AuthoredCodeNote {
 
 fn normalized(text: &str) -> String {
     text.replace(CARRIAGE_LINE_END, LINE_END)
+}
+
+fn agent_line(agent: &str) -> String {
+    format!("{AGENT_LINE} {agent}{LINE_END}")
+}
+
+fn stored_text(agent: Option<&str>, body: &str) -> String {
+    match agent {
+        Some(agent) => format!("{}{}", agent_line(agent), normalized(body)),
+        None => normalized(body),
+    }
+}
+
+fn unmarked(mut held: AuthoredCodeNote) -> AuthoredCodeNote {
+    if let Some(agent) = &held.note.agent
+        && let Some(body) = held.note.text.strip_prefix(&agent_line(agent))
+    {
+        held.note.text = body.to_owned();
+    }
+    held
+}
+
+pub(crate) fn cut(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+fn edited_by_person(agent: &str) -> String {
+    match agent.ends_with(PERSON_EDIT) {
+        true => agent.to_owned(),
+        false => format!("{}{PERSON_EDIT}", cut(agent, MAX_AGENT_BYTES - PERSON_EDIT.len())),
+    }
 }
 
 impl<'a> CodeNotes<'a> {
@@ -224,7 +261,7 @@ impl<'a> CodeNotes<'a> {
         let note = CodeNote {
             id,
             anchor: ThreadAnchor::kept(anchor),
-            text: normalized(&draft.text),
+            text: stored_text(draft.agent.as_deref(), &draft.text),
             agent: draft.agent,
             created_at: now,
             edited_at: now,
@@ -241,7 +278,9 @@ impl<'a> CodeNotes<'a> {
         self.state(vault, |document, author| {
             let held = own_note(document, author, id)?;
             let edited_at = now.max(held.created_at);
-            Ok(CodeNote { text: normalized(&text), edited_at, ..held })
+            let agent = held.agent.as_deref().map(edited_by_person);
+            let text = stored_text(agent.as_deref(), &text);
+            Ok(CodeNote { text, agent, edited_at, ..held })
         })
     }
 
@@ -252,6 +291,57 @@ impl<'a> CodeNotes<'a> {
             let edited_at = now.max(held.created_at);
             Ok(CodeNote { text: String::new(), edited_at, removed: true, ..held })
         })
+    }
+
+    pub(crate) fn change_of_agent(
+        &self,
+        vault: &dyn KeyVault,
+        id: &str,
+        agent: &str,
+        text: Option<String>,
+    ) -> Result<AuthoredCodeNote> {
+        let now = timestamp()?;
+        self.state(vault, |document, author| {
+            let held = own_note(document, author, id)?;
+            if held.agent.as_deref() != Some(agent) {
+                return Err(rejected(TeamDocumentRejection::UnknownNote));
+            }
+            let edited_at = now.max(held.created_at);
+            let removed = text.is_none();
+            let text = match text {
+                Some(text) => stored_text(Some(agent), &text),
+                None => String::new(),
+            };
+            Ok(CodeNote { text, edited_at, removed, ..held })
+        })
+    }
+
+    pub(crate) fn count_of_agent(&self, agent: &str) -> Result<usize> {
+        let repository = trust_scope_at(self.store, self.path)?;
+        let edited = edited_by_person(agent);
+        let mut count = 0;
+        for name in store::list_team_documents_of(self.store, &repository)? {
+            if TeamDocumentKind::for_document(&name) != Some(TeamDocumentKind::CodeNotes) {
+                continue;
+            }
+            count += self
+                .load(&name)?
+                .notes()?
+                .iter()
+                .filter_map(|held| held.note.agent.as_deref())
+                .filter(|mark| *mark == agent || *mark == edited)
+                .count();
+        }
+        Ok(count)
+    }
+
+    pub(crate) fn require_person_key(&self, vault: &dyn KeyVault) -> Result<()> {
+        let repository = trust_scope_at(self.store, self.path)?;
+        let trusted = trusted_device_set(self.store, &repository)?;
+        match DeviceKey::load_existing(vault)? {
+            Some(key) if trusted.contains(&key.device_id()) => Ok(()),
+            _ => Err(rejected(TeamDocumentRejection::NoNoteAuthor)),
+        }
     }
 
     pub fn document(&self) -> Result<Option<String>> {
@@ -299,7 +389,7 @@ impl<'a> CodeNotes<'a> {
     fn visible(&self, document: &str, within: Option<&str>) -> Result<Vec<AuthoredCodeNote>> {
         let trust_scope = trust_scope_at(self.store, self.path)?;
         require_claimable_document(self.store, document, &trust_scope, false)?;
-        let mut notes = self.load(document)?.notes()?;
+        let mut notes: Vec<_> = self.load(document)?.notes()?.into_iter().map(unmarked).collect();
         notes.retain(|held| {
             !held.note.removed
                 && within.is_none_or(|path| is_within(&held.note.anchor.anchor.file_path, path))
@@ -349,7 +439,7 @@ impl<'a> CodeNotes<'a> {
             }
             document.snapshot()
         })?;
-        Ok(AuthoredCodeNote { device_id, note })
+        Ok(unmarked(AuthoredCodeNote { device_id, note }))
     }
 }
 

@@ -20,7 +20,8 @@ pub use code_notes::{
     MAX_CODE_NOTES, MAX_CODE_NOTES_BYTES,
 };
 pub use identity::{
-    Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, device_hex, devices_hex, encode_hex,
+    Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, MAX_AGENT_BYTES, device_hex, devices_hex,
+    encode_hex,
 };
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};

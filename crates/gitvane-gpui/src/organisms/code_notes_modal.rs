@@ -169,6 +169,10 @@ fn list_body(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotes
 
 fn author(model: &CodeNotesModel, entry: &CodeNoteEntry) -> SharedString {
     let device = &entry.held.device_id;
+    if let Some(agent) = &entry.held.note.agent {
+        let unknown = entry.unknown_device.then_some(device.as_str());
+        return SharedString::from(copy::code_note_agent(&shown_text(agent), unknown));
+    }
     match (model.is_own(entry), entry.unknown_device) {
         (true, _) => SharedString::from(copy::CODE_NOTES_OWN),
         (false, true) => SharedString::from(copy::code_note_unknown_device(device)),

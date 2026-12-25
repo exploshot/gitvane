@@ -177,7 +177,7 @@ pub use repository_activity::{
 };
 mod remote_consent;
 mod repository_configuration;
-pub use repository_configuration::update_repository_configuration;
+pub use repository_configuration::{repository_configuration, update_repository_configuration};
 mod schema;
 mod secure_fs;
 mod store_busy;

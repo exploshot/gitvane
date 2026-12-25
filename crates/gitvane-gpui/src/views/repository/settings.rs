@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 use shared_errors::Result;
 use shared_types::RepositoryAgentChoice;
-use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
+use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView};
@@ -104,6 +104,7 @@ impl RepositoryView {
             RepositorySettingsAction::SetToolPermission(group, permission) => {
                 self.set_tool_permission(group, permission, cx);
             }
+            RepositorySettingsAction::SetAgentNotes(allowed) => self.set_agent_notes(allowed, cx),
         }
         cx.notify();
     }
@@ -220,7 +221,7 @@ impl RepositoryView {
 
     fn load_tool_permissions(&mut self, cx: &mut Context<Self>) {
         let revision = self.settings.tool_permissions_revision();
-        let reading = self.runtime.repository_tool_permissions(self.path.clone());
+        let reading = self.runtime.repository_tool_settings(self.path.clone());
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(permissions) => view.settings.load_tool_permissions(revision, permissions),
@@ -244,6 +245,22 @@ impl RepositoryView {
         }
         let saving =
             self.runtime.set_repository_tool_permission(self.path.clone(), group, permission);
+        self.save_tool_settings(saving, cx);
+    }
+
+    fn set_agent_notes(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        if !self.settings.begin_tool_permission_save() {
+            return;
+        }
+        let saving = self.runtime.set_repository_agent_notes(self.path.clone(), allowed);
+        self.save_tool_settings(saving, cx);
+    }
+
+    fn save_tool_settings(
+        &mut self,
+        saving: RuntimeFuture<AgentToolSettings>,
+        cx: &mut Context<Self>,
+    ) {
         self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, |view, outcome, cx| {
             match outcome {
                 Ok(permissions) => view.settings.finish_tool_permission_save(Some(permissions)),

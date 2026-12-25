@@ -331,6 +331,13 @@ impl Adapter {
             => change_request_commit_oids;
     }
 
+    fn github(&self) -> Result<&GithubAdapter, Error> {
+        match self {
+            Self::GitHub(adapter) => Ok(adapter),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
+        }
+    }
+
     pub async fn github_email_logins(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -350,12 +357,7 @@ impl Adapter {
         expected_head: &str,
         base_branch: &str,
     ) -> Result<domain::MergeQueueStanding, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter.merge_queue_standing(repository, number, expected_head, base_branch).await
-            }
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.merge_queue_standing(repository, number, expected_head, base_branch).await
     }
 
     pub async fn github_branch_tip(
@@ -363,10 +365,7 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         branch_name: &str,
     ) -> Result<String, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.branch_tip(repository, branch_name).await,
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.branch_tip(repository, branch_name).await
     }
 
     pub async fn close_github_change_request(
@@ -376,12 +375,7 @@ impl Adapter {
         expected_head: &str,
         expected_base: &str,
     ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter.close_change_request(repository, number, expected_head, expected_base).await
-            }
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.close_change_request(repository, number, expected_head, expected_base).await
     }
 
     pub async fn reference_issue(
@@ -503,10 +497,7 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         numbers: &[u64],
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.create_stack(repository, numbers).await,
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.create_stack(repository, numbers).await
     }
 
     pub async fn add_to_native_stack(
@@ -515,10 +506,7 @@ impl Adapter {
         stack_number: u64,
         number: u64,
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.add_to_stack(repository, stack_number, number).await,
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.add_to_stack(repository, stack_number, number).await
     }
 
     pub async fn unstack_pull_request(
@@ -527,10 +515,7 @@ impl Adapter {
         stack_number: u64,
         number: u64,
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.unstack(repository, stack_number, number).await,
-            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
-        }
+        self.github()?.unstack(repository, stack_number, number).await
     }
 
     pub fn scope(&self) -> &identity::AccountScope {

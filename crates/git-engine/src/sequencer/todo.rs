@@ -1,0 +1,122 @@
+use shared_errors::Error;
+
+const OPERATION: &str = "rebase_todo";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Command {
+    Pick(String),
+    Reword(String),
+    Edit(String),
+    Squash(String),
+    Fixup { revision: String, replace_message: bool },
+    Drop,
+    Exec(String),
+    Break,
+    Noop,
+    UpdateRef(String),
+    Label(String),
+    Reset(String),
+    Merge { original: Option<String>, heads: Vec<String> },
+}
+
+pub(crate) struct Line {
+    pub raw: Vec<u8>,
+    pub command: Option<Command>,
+}
+
+pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<Line>, Error> {
+    let mut lines = Vec::new();
+    for raw in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let text = std::str::from_utf8(raw).map_err(|error| invalid(error.to_string()))?;
+        let text = text.trim();
+        let command = if text.is_empty() || text.starts_with('#') {
+            None
+        } else {
+            Some(parse_command(text)?)
+        };
+        lines.push(Line { raw: raw.to_vec(), command });
+    }
+    Ok(lines)
+}
+
+fn parse_command(text: &str) -> Result<Command, Error> {
+    let (name, rest) = match text.split_once(char::is_whitespace) {
+        Some((name, rest)) => (name, rest.trim_start()),
+        None => (text, ""),
+    };
+    let revision = || -> Result<String, Error> {
+        let value = rest.split_whitespace().next().ok_or_else(|| invalid(text.to_owned()))?;
+        if value.starts_with('-') || value.contains('\0') {
+            return Err(invalid(text.to_owned()));
+        }
+        Ok(value.to_owned())
+    };
+    Ok(match name {
+        "pick" | "p" => Command::Pick(revision()?),
+        "reword" | "r" => Command::Reword(revision()?),
+        "edit" | "e" => Command::Edit(revision()?),
+        "squash" | "s" => Command::Squash(revision()?),
+        "fixup" | "f" => {
+            let (rest, replace_message) =
+                match rest.strip_prefix("-C ").or_else(|| rest.strip_prefix("-c ")) {
+                    Some(rest) => (rest, true),
+                    None => (rest, false),
+                };
+            let revision =
+                rest.split_whitespace().next().ok_or_else(|| invalid(text.to_owned()))?;
+            if revision.starts_with('-') || revision.contains('\0') {
+                return Err(invalid(text.to_owned()));
+            }
+            Command::Fixup { revision: revision.to_owned(), replace_message }
+        }
+        "drop" | "d" => {
+            revision()?;
+            Command::Drop
+        }
+        "exec" | "x" if !rest.is_empty() && !rest.contains('\0') => Command::Exec(rest.to_owned()),
+        "break" | "b" if rest.is_empty() => Command::Break,
+        "noop" if rest.is_empty() => Command::Noop,
+        "update-ref" | "u" => Command::UpdateRef(one_argument(rest)?),
+        "label" | "l" => Command::Label(one_argument(rest)?),
+        "reset" | "t" => {
+            Command::Reset(if rest == "[new root]" { rest.to_owned() } else { one_argument(rest)? })
+        }
+        "merge" | "m" => parse_merge(rest)?,
+        _ => return Err(invalid(text.to_owned())),
+    })
+}
+
+fn parse_merge(rest: &str) -> Result<Command, Error> {
+    let mut words = rest.split_whitespace();
+    let first = words.next().ok_or_else(|| invalid(rest.to_owned()))?;
+    let mut heads = Vec::new();
+    let original = if matches!(first, "-C" | "-c") {
+        Some(words.next().ok_or_else(|| invalid(rest.to_owned()))?.to_owned())
+    } else {
+        heads.push(first.to_owned());
+        None
+    };
+    for word in words {
+        if word.starts_with('#') {
+            break;
+        }
+        heads.push(word.to_owned());
+    }
+    if heads.is_empty() || heads.iter().any(|head| head.starts_with('-') || head.contains('\0')) {
+        return Err(invalid(rest.to_owned()));
+    }
+    Ok(Command::Merge { original, heads })
+}
+
+fn one_argument(rest: &str) -> Result<String, Error> {
+    let mut words = rest.split_whitespace();
+    let word = words.next().ok_or_else(|| invalid(rest.to_owned()))?;
+    if words.next().is_some() || word.is_empty() || word.contains('\0') {
+        return Err(invalid(rest.to_owned()));
+    }
+    Ok(word.to_owned())
+}
+
+fn invalid(detail: String) -> Error {
+    Error::Git { operation: OPERATION, detail: format!("invalid rebase todo: {detail}") }
+}

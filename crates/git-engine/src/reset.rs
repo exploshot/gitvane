@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::process::{Output, Stdio};
 
 use git2::{
     Commit, Delta, Diff, ErrorCode, Index, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
@@ -15,17 +14,16 @@ use shared_types::{
 
 use crate::{
     branch_integration::{DirtyScope, blocking_dirty_paths},
+    caller_config,
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
     discard::{DiscardRequest, Files, capture_around, marked_changes, standing},
-    git_environment::{
-        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
-    },
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    git_environment::GitEnvironmentPolicy,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     validation::{is_absent, local_branch_name_is_valid, validated_oid},
+    worktree_update::{self, ResetKind},
     worktrees::list_worktrees,
 };
 
@@ -39,21 +37,12 @@ const NOT_CHECKED_OUT: &str =
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; pass --expected-oid <current tip> to reset it there";
 const AMBIGUOUS_HOLDER: &str = "branch is checked out in more than one worktree";
 const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
-const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
-const GIT_RESET: &str = "reset";
-const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
-const GIT_SOFT: &str = "--soft";
-const GIT_MIXED: &str = "--mixed";
-const GIT_HARD: &str = "--hard";
 const RESET_TARGET_CHANGED: &str = "reset target no longer resolves to the requested commit";
-const GIT_RESET_FAILED: &str = "git reset failed without diagnostic output";
 const HEAD_REF: &str = "HEAD";
-const MISSING_RESET_REFLOG_ENTRY: &str = "missing reset reflog entry";
-const MAX_ERROR_CHARS: usize = 4096;
 
 pub fn reset_branch(
     repo_path: &str,
@@ -66,7 +55,7 @@ pub fn reset_branch(
         Some(path) => path.as_str(),
         None => repo_path,
     };
-    let repo = open_repository(repo_path)?;
+    let repo = caller_config::open(repo_path, environment)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, &request.branch_name, &request.target_oid)?;
     let expected = require_expected_tip_and_clean_tree(&repo, repo_path, request)?;
@@ -144,30 +133,13 @@ fn reset_and_land(
     target: Oid,
     expression: &str,
 ) -> Result<CommitOutcome, Error> {
-    if let Some(expected) = expected {
-        swap_tip(repo, request, expected, target)?;
-    }
-    let mut command = worktree_git_command();
-    select_repository_location(&mut command, repo, environment)?;
-    let reset = command
-        .args([GIT_RESET, reset_flag(request.mode), GIT_NO_RECURSE_SUBMODULES])
-        .arg(expression)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err| spawn_error(RESET, &err))
-        .and_then(|output| require_reset_success(&output));
-    if let Err(err) = reset {
-        if let Some(expected) = expected {
-            swap_tip(repo, request, target, expected)?;
-        }
-        return Err(err);
-    }
-    let reflog = repo.reflog(HEAD_REF).map_err(|err| git_err(RESET, err))?;
-    let entry = reflog.get(0).ok_or_else(|| Error::Git {
-        operation: RESET,
-        detail: MISSING_RESET_REFLOG_ENTRY.to_string(),
-    })?;
-    Ok(CommitOutcome { commit_oid: entry.id_new().to_string(), stdout: None, stderr: None })
+    let kind = match request.mode {
+        ResetMode::Soft => ResetKind::Soft,
+        ResetMode::Mixed => ResetKind::Mixed,
+        ResetMode::Hard => ResetKind::Hard,
+    };
+    worktree_update::reset_to(repo, environment, kind, target, expression, expected)?;
+    Ok(CommitOutcome { commit_oid: target.to_string(), stdout: None, stderr: None })
 }
 
 pub fn reset_holder(repo_path: &str, request: &ResetRequest) -> Result<Option<String>, Error> {
@@ -194,23 +166,6 @@ pub fn reset_holder(repo_path: &str, request: &ResetRequest) -> Result<Option<St
         return Err(refused(&request.branch_name, &request.target_oid, LOCKED_HOLDER.to_string()));
     }
     Ok(Some(holder.path))
-}
-
-fn swap_tip(
-    repo: &Repository,
-    request: &ResetRequest,
-    expected: Oid,
-    target: Oid,
-) -> Result<(), Error> {
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
-    repo.reference_matching(&branch_ref, target, true, expected, RESET_REFLOG).map_err(|err| {
-        if matches!(err.code(), ErrorCode::Modified | ErrorCode::Locked) {
-            refused(&request.branch_name, &request.target_oid, STALE_TIP.to_string())
-        } else {
-            git_err(RESET, err)
-        }
-    })?;
-    Ok(())
 }
 
 fn require_expected_tip_and_clean_tree(
@@ -252,18 +207,6 @@ fn require_dropped_commits_unpushed(
         return Ok(());
     }
     Err(refused(&request.branch_name, &request.target_oid, PUSHED_COMMIT.to_string()))
-}
-
-fn require_reset_success(output: &Output) -> Result<(), Error> {
-    if output.status.success() {
-        return Ok(());
-    }
-    let detail: String =
-        String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
-    Err(Error::Git {
-        operation: RESET,
-        detail: if detail.is_empty() { GIT_RESET_FAILED.to_string() } else { detail },
-    })
 }
 
 pub fn reset_hard_consequence(
@@ -403,15 +346,7 @@ pub(crate) fn resolve_commit<'repo>(
     repo.find_commit(oid).map_err(|err| git_err(operation, err))
 }
 
-const fn reset_flag(mode: ResetMode) -> &'static str {
-    match mode {
-        ResetMode::Soft => GIT_SOFT,
-        ResetMode::Mixed => GIT_MIXED,
-        ResetMode::Hard => GIT_HARD,
-    }
-}
-
-fn dropped_walk<'r>(
+const fn dropped_walk<'r>(
     repo: &'r Repository,
     target: Oid,
     operation: &'static str,

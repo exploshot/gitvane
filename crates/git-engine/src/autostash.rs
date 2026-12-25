@@ -1,0 +1,174 @@
+use std::{fs, io::ErrorKind, path::PathBuf};
+
+use git2::{Oid, Repository};
+use shared_errors::Error;
+
+use crate::{
+    GitEnvironmentPolicy, atomic_write, caller_config,
+    commit_writer::{CommitDraft, identity, write_commit_object},
+    external_filter::with_clean_filters,
+    ref_transaction::transaction,
+    repository::git_err,
+    tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees},
+    worktree_update::{self, IgnoredFiles},
+};
+
+const OPERATION: &str = "autostash";
+const STASH_REF: &str = "refs/stash";
+const MESSAGE: &str = "autostash";
+const MAX_REF_BYTES: u64 = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutostashFile {
+    Merge,
+    Rebase,
+    ApplyRebase,
+}
+
+impl AutostashFile {
+    fn path(self, repo: &Repository) -> PathBuf {
+        repo.path().join(match self {
+            Self::Merge => "MERGE_AUTOSTASH",
+            Self::Rebase => "rebase-merge/autostash",
+            Self::ApplyRebase => "rebase-apply/autostash",
+        })
+    }
+
+    fn read(self, repo: &Repository) -> Result<Option<Oid>, Error> {
+        let path = self.path(repo);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_REF_BYTES => {}
+            Ok(_) => return Err(failure("invalid autostash state file")),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failure(&error.to_string())),
+        };
+        let bytes = fs::read(&path).map_err(|error| failure(&error.to_string()))?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| failure(&error.to_string()))?;
+        Oid::from_str(text.trim()).map(Some).map_err(|error| git_err(OPERATION, error))
+    }
+
+    fn remove(self, repo: &Repository) -> Result<(), Error> {
+        fs::remove_file(self.path(repo)).map_err(|error| failure(&error.to_string()))
+    }
+}
+
+pub(crate) enum AutostashEnd {
+    None,
+    Applied,
+    KeptInStash(Oid),
+}
+
+pub(crate) fn create_autostash(
+    repo: &mut Repository,
+    policy: GitEnvironmentPolicy,
+    to: AutostashFile,
+) -> Result<Option<Oid>, Error> {
+    if to.read(repo)?.is_some() {
+        return Err(failure("an autostash already exists; recover it before starting another"));
+    }
+    let head = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    if index.has_conflicts() {
+        return Err(failure("resolve index conflicts before creating an autostash"));
+    }
+    let index_tree = index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))?;
+    let worktree = with_clean_filters(repo, policy, || {
+        index.update_all(["*"], None).map_err(|error| git_err(OPERATION, error))?;
+        index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))
+    })?;
+    if index_tree == head.tree_id() && worktree == head.tree_id() {
+        return Ok(None);
+    }
+    let who = identity(repo, policy, false, None)?;
+    let branch = head_name(repo)?;
+    let summary = match head.summary_bytes() {
+        Some(summary) => summary,
+        None => b"",
+    };
+    let short = head.as_object().short_id().map_err(|error| git_err(OPERATION, error))?;
+    let short = std::str::from_utf8(&short).map_err(|error| failure(&error.to_string()))?;
+    let description = format!("{short} {}", String::from_utf8_lossy(summary));
+    let mut draft = CommitDraft {
+        tree: index_tree,
+        parents: vec![head.id()],
+        author: who.clone(),
+        committer: who,
+        message: format!("index on {branch}: {description}\n").into_bytes(),
+        encoding: None,
+        extra_headers: Vec::new(),
+        sign: false,
+    };
+    let index_commit = write_commit_object(repo, policy, &draft, None)?;
+    draft.tree = worktree;
+    draft.parents.push(index_commit);
+    draft.message = format!("On {branch}: {MESSAGE}\n").into_bytes();
+    let stash = write_commit_object(repo, policy, &draft, None)?;
+    atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
+        .map_err(|error| failure(&error.to_string()))?;
+    worktree_update::reset_worktree_to(repo, policy, head.tree_id())?;
+    worktree_update::reset_index_to(repo, policy, head.tree_id())?;
+    Ok(Some(stash))
+}
+
+pub(crate) fn apply_autostash(
+    repo: &mut Repository,
+    policy: GitEnvironmentPolicy,
+    from: AutostashFile,
+) -> Result<AutostashEnd, Error> {
+    let Some(stash) = from.read(repo)? else { return Ok(AutostashEnd::None) };
+    let saved = repo.find_commit(stash).map_err(|error| git_err(OPERATION, error))?;
+    let base = saved.parent(0).map_err(|error| git_err(OPERATION, error))?;
+    let head = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|error| git_err(OPERATION, error))?;
+    let request = MergeRequest {
+        base: MergeBase::Tree { tree: base.tree_id(), label: "Stash base".to_owned() },
+        ours: MergeSide { tree: head.tree_id(), label: "Updated upstream".to_owned() },
+        theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".to_owned() },
+    };
+    let merged = merge_trees(repo, policy, &request, &|| Ok(()))?;
+    if let Err(error) = apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep) {
+        keep_in_stash(repo, policy, stash)?;
+        return Err(error);
+    }
+    if !merged.conflicts.is_empty() {
+        keep_in_stash(repo, policy, stash)?;
+        from.remove(repo)?;
+        return Ok(AutostashEnd::KeptInStash(stash));
+    }
+    worktree_update::reset_index_to(repo, policy, head.tree_id())?;
+    from.remove(repo)?;
+    Ok(AutostashEnd::Applied)
+}
+
+fn keep_in_stash(repo: &Repository, policy: GitEnvironmentPolicy, oid: Oid) -> Result<(), Error> {
+    let signature =
+        caller_config::signature(repo, policy, false).map_err(|error| git_err(OPERATION, error))?;
+    let mut update = transaction(repo, policy, OPERATION)?;
+    update.lock_ref(STASH_REF)?;
+    let mut log = repo.reflog(STASH_REF).map_err(|error| git_err(OPERATION, error))?;
+    if log.iter().any(|entry| entry.id_new() == oid) {
+        return Ok(());
+    }
+    log.append(oid, &signature, Some(MESSAGE)).map_err(|error| git_err(OPERATION, error))?;
+    update.set_target(STASH_REF, oid, Some(&signature), MESSAGE)?;
+    update.set_reflog(STASH_REF, log)?;
+    update.finish()
+}
+
+fn head_name(repo: &Repository) -> Result<String, Error> {
+    let head = repo.head().map_err(|error| git_err(OPERATION, error))?;
+    if repo.head_detached().map_err(|error| git_err(OPERATION, error))? {
+        return Ok("(no branch)".to_owned());
+    }
+    head.shorthand().map(str::to_owned).map_err(|error| git_err(OPERATION, error))
+}
+
+fn failure(detail: &str) -> Error {
+    Error::Git { operation: OPERATION, detail: detail.to_owned() }
+}

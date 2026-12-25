@@ -214,66 +214,58 @@ impl ThreadFace<'_> {
     }
 
     fn actions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
+        use IconName::{Bot, Check, EyeOff, MessageSquare, Minimize2, Pencil, Trash, X};
+        use ThreadControl::{
+            Apply, Delete, DismissReview, Edit, Hide, Minimize, OpenAgentThread, SendToAgent,
+        };
+        use copy::{
+            THREAD_APPLY_SUGGESTION as APPLY, THREAD_DELETE as DELETE,
+            THREAD_DISMISS_REVIEW as DISMISS, THREAD_EDIT as EDIT, THREAD_HIDE_COMMENT as HIDE,
+            THREAD_MINIMIZE as MINIMIZE,
+        };
         let at = self.reference(index);
+        let ask = |kind| ThreadIntent::Ask(at, kind);
+        let icon =
+            |name, glyph, label, intent| self.icon_control(index, name, glyph, label, intent);
+        let apply = self.thread.suggestion_range(comment).is_some();
+        let controls = [
+            (comment.can_edit(), Edit, Pencil, EDIT, ThreadIntent::Edit(at)),
+            (apply, Apply, Check, APPLY, ThreadIntent::ApplySuggestion(at)),
+            (
+                comment.can_minimize(),
+                Minimize,
+                Minimize2,
+                MINIMIZE,
+                ask(CommentPromptKind::Minimize),
+            ),
+            (comment.can_delete(), Delete, Trash, DELETE, ask(CommentPromptKind::Delete)),
+            (comment.can_dismiss(), DismissReview, X, DISMISS, ThreadIntent::DismissReview(at)),
+            (comment.is_minimized(), Hide, EyeOff, HIDE, ThreadIntent::Expand(at)),
+        ];
+        let bridge = comment.node_id.as_ref().and_then(|id| self.display.agent_threads.get(id));
+        let open = bridge.and_then(|bridge| bridge.receiving_run).map(|_| {
+            icon(
+                OpenAgentThread,
+                MessageSquare,
+                copy::REVIEW_OPEN_AGENT_THREAD,
+                ThreadIntent::OpenAgentThread(at),
+            )
+        });
         row()
-            .children(comment.can_edit().then(|| {
-                self.icon_control(
-                    index,
-                    ThreadControl::Edit,
-                    IconName::Pencil,
-                    copy::THREAD_EDIT,
-                    ThreadIntent::Edit(at),
-                )
-            }))
-            .children(self.thread.suggestion_range(comment).map(|_| {
-                self.control(
-                    index,
-                    ThreadControl::Apply,
-                    copy::THREAD_APPLY_SUGGESTION,
-                    ThreadIntent::ApplySuggestion(at),
-                )
-            }))
-            .children(comment.can_minimize().then(|| {
-                self.control(
-                    index,
-                    ThreadControl::Minimize,
-                    copy::THREAD_MINIMIZE,
-                    ThreadIntent::Ask(at, CommentPromptKind::Minimize),
-                )
-            }))
-            .children(comment.can_delete().then(|| {
-                self.icon_control(
-                    index,
-                    ThreadControl::Delete,
-                    IconName::Trash,
-                    copy::THREAD_DELETE,
-                    ThreadIntent::Ask(at, CommentPromptKind::Delete),
-                )
-            }))
-            .children(comment.can_dismiss().then(|| {
-                self.control(
-                    index,
-                    ThreadControl::DismissReview,
-                    copy::THREAD_DISMISS_REVIEW,
-                    ThreadIntent::DismissReview(at),
-                )
-            }))
-            .children(comment.is_minimized().then(|| {
-                self.control(
-                    index,
-                    ThreadControl::Hide,
-                    copy::THREAD_HIDE_COMMENT,
-                    ThreadIntent::Expand(at),
-                )
-            }))
+            .min_w_0()
+            .children(
+                controls
+                    .into_iter()
+                    .filter(|(visible, ..)| *visible)
+                    .map(|(_, name, glyph, label, intent)| icon(name, glyph, label, intent)),
+            )
+            .children(
+                comment
+                    .can_bridge()
+                    .then(|| div().size(px(theme::ROW_H_DENSE_PX)).flex_shrink_0().children(open)),
+            )
             .children(comment.can_bridge().then(|| {
-                self.icon_control(
-                    index,
-                    ThreadControl::SendToAgent,
-                    IconName::Bot,
-                    copy::THREAD_SEND_TO_AGENT,
-                    ThreadIntent::SendToAgent(at),
-                )
+                icon(SendToAgent, Bot, copy::THREAD_SEND_TO_AGENT, ThreadIntent::SendToAgent(at))
             }))
     }
 

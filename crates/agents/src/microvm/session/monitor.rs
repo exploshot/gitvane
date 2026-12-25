@@ -199,7 +199,9 @@ pub(super) async fn monitor(
     inner: Arc<SessionInner>,
     mut egress_decision_slots: Vec<mpsc::OwnedPermit<SessionEvent>>,
 ) {
-    let deadline = inner.services.clock.now() + inner.limits.runtime;
+    let started = tokio::time::Instant::from_std(inner.services.clock.now());
+    let out_of_time = inner.run_clock.expired(started, inner.limits.runtime);
+    tokio::pin!(out_of_time);
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
     let mut refusals = tokio::task::JoinSet::new();
@@ -224,7 +226,7 @@ pub(super) async fn monitor(
                 if changed.is_ok() && *stopped.borrow() { return; }
                 break Err(failed(MicroVmStage::Stop, &inner.description.session_id));
             }
-            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+            () = &mut out_of_time => {
                 break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
             }
             result = requests.join_next(), if !requests.is_empty() => {

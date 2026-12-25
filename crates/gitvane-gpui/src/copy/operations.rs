@@ -262,5 +262,11 @@ pub const REMOTE_CHECK_PENDING: &str = "Checking whether these commits are alrea
 pub const REMOTE_CHECK_UNKNOWN: &str =
     "Could not tell whether these commits are already on a remote. You can still go on.";
 
+pub const AMEND_NOTE_FETCH_UNKNOWN: &str = "Last fetch unknown.";
+
+pub fn amend_note_fetched(relative: &str) -> String {
+    format!("Fetched {relative}.")
+}
+
 pub const REBASE_EDITED_ESCAPE_HINT: &str =
     "Plan has edits. Use Cancel to discard them; Escape keeps the editor open.";

@@ -1828,6 +1828,11 @@ impl DiffModel {
         &self.thread_ui
     }
 
+    pub fn bridge_comment(&mut self, id: String, bridge: shared_types::agent_bus::BusReviewBridge) {
+        self.thread_ui.bridge_comment(id, bridge);
+        self.reflow();
+    }
+
     pub fn expand_thread(&mut self, thread: usize) {
         let open = self
             .threads

@@ -44,6 +44,7 @@ async fn gui_bus(data: &Path) -> (Arc<SqlStore>, BusService, BusPrincipalId) {
             REVIEW_REF.to_owned(),
             format!("{COMMENT_PREFIX}-{comment}"),
             COMMENT_BODY.to_owned(),
+            Ok(Vec::new()),
         )
         .await
         .expect("review comment delivered");

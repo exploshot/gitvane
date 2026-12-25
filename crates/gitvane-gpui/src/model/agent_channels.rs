@@ -71,11 +71,13 @@ pub enum ChannelAction {
     ConfirmPending,
     DismissPending,
     Refresh,
+    AllThreads,
 }
 
 #[derive(Default)]
 pub struct AgentChannelsModel {
     pub run: Option<AgentRunId>,
+    selected_thread: Option<BusThreadId>,
     pub bus: PanelGate<Option<RunBusSnapshot>>,
     pub tooling: PanelGate<RunToolingSnapshot>,
     pub saved: PanelGate<Vec<SavedToolApproval>, ()>,
@@ -103,10 +105,16 @@ fn labelled(label: &str, value: &str) -> SharedString {
 
 impl AgentChannelsModel {
     pub fn open(&mut self, run: AgentRunId) {
+        self.ensure_run(run);
+        self.select_thread(None);
+    }
+
+    pub fn ensure_run(&mut self, run: AgentRunId) {
         let previous = self.run.replace(run);
         if previous == Some(run) {
             return;
         }
+        self.selected_thread = None;
         self.bus.reset();
         self.tooling.reset();
         self.saved.reset();
@@ -118,6 +126,32 @@ impl AgentChannelsModel {
         if previous.is_some() {
             self.draft.clear();
         }
+    }
+
+    pub fn show_thread(&mut self, run: AgentRunId, thread: BusThreadId) {
+        self.ensure_run(run);
+        self.select_thread(Some(thread));
+    }
+
+    pub fn select_thread(&mut self, thread: Option<BusThreadId>) {
+        self.selected_thread = thread;
+    }
+
+    pub fn thread_selected(&self) -> bool {
+        self.selected_thread.is_some()
+    }
+
+    pub fn seek_thread(&mut self) -> bool {
+        let missing = self.selected_thread.as_ref().is_some_and(|thread| {
+            self.bus_snapshot().is_some_and(|snapshot| {
+                snapshot.more_conversation
+                    && !snapshot.conversation.iter().any(|entry| &entry.message.thread_id == thread)
+            })
+        });
+        if missing {
+            self.load_more(BusList::Conversation);
+        }
+        missing
     }
 
     pub fn extra_pages(&self) -> ExtraBusPages {
@@ -204,6 +238,9 @@ impl AgentChannelsModel {
         let mut threads: Vec<ConversationThread<'_>> = Vec::new();
         for entry in self.bus_snapshot().into_iter().flat_map(|snapshot| &snapshot.conversation) {
             let id = &entry.message.thread_id;
+            if self.selected_thread.as_ref().is_some_and(|selected| selected != id) {
+                continue;
+            }
             if let Some(thread) = threads.iter_mut().find(|thread| thread.id == id) {
                 thread.entries.push(entry);
                 continue;

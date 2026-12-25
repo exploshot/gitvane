@@ -1212,7 +1212,7 @@ impl RunServices {
         if approved_tools.is_empty() && self.mcp_host.is_none() {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
-        let runtime_ms = i64::try_from(max_runtime.as_millis())
+        let runtime_ms = i64::try_from(agents::longest_run(max_runtime).as_millis())
             .map_err(|_| Error::invalid_agent_run(InvalidRequestSite::GuestMcpRuntimeOverflow))?;
         let expires_at_ms = now_ms()?.checked_add(runtime_ms).ok_or_else(|| {
             Error::invalid_agent_run(InvalidRequestSite::GuestMcpGrantExpiryOverflow)

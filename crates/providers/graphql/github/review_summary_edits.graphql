@@ -1,0 +1,7 @@
+query ReviewSummaryEdits($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequestReview { id lastEditedAt }
+  }
+  rateLimit { cost }
+}

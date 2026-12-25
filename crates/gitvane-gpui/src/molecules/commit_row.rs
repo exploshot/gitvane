@@ -16,9 +16,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_BRANCH_NAME_ID, commit_bisect_mark_id, commit_issue_id, commit_overflow_id,
-    commit_overflow_selector, commit_ref_chip_id, commit_ref_chip_selector, commit_row_id,
-    commit_row_selector, commit_worktree_marker_id,
+    GRAPH_BRANCH_NAME_ID, commit_bisect_mark_id, commit_bisect_mark_selector, commit_issue_id,
+    commit_overflow_id, commit_overflow_selector, commit_ref_chip_id, commit_ref_chip_selector,
+    commit_row_id, commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
@@ -198,10 +198,12 @@ fn bisect_stripe(sha: &str, kind: BisectMarkKind) -> Stateful<Div> {
         BisectMarkKind::Bad => palette.danger,
         BisectMarkKind::Skipped => palette.warning,
     };
+    let selector = commit_bisect_mark_selector(sha);
     edge_bar(theme::GRAPH_HEAT_STRIPE_PX)
         .left_0()
         .bg(rgb(color))
         .id(commit_bisect_mark_id(sha))
+        .debug_selector(move || selector)
         .hint(kind.hint())
 }
 

@@ -253,10 +253,10 @@ pub use agent_task_draft::{
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
-    BisectPreviewAction, BisectPreviewForm, BisectResultAction, BisectResultView, BisectRunAction,
-    BisectRunLocation, BisectRunModel, BisectRunProgressView, BisectRunStage, BisectStopStage,
-    CommitPullRequestsOutcome, bisect_bar, bisect_marks, bisect_result, bisect_verdict_label,
-    own_bisect_worktree_paths, primary_bisect,
+    BisectPossibleRange, BisectPreviewAction, BisectPreviewForm, BisectResultAction,
+    BisectResultView, BisectRunAction, BisectRunLocation, BisectRunModel, BisectRunProgressView,
+    BisectRunStage, BisectStopStage, CommitPullRequestsOutcome, PossibleBisectQuery, bisect_bar,
+    bisect_marks, bisect_result, bisect_verdict_label, own_bisect_worktree_paths, primary_bisect,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};

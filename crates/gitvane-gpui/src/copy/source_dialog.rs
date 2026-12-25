@@ -108,6 +108,10 @@ pub fn clone_failure(failure: CloneFailure) -> &'static str {
         CloneFailure::DestinationConflict => "Something already exists at that destination.",
         CloneFailure::AuthenticationRejected => "The clone credentials were rejected.",
         CloneFailure::HostUnreachable => "The repository could not be reached during the clone.",
+        CloneFailure::LocalNetworkUnreachable => {
+            "The repository could not be reached during the clone. macOS may be blocking GitVane, \
+             see System Settings > Privacy & Security > Local Network."
+        }
         CloneFailure::GitFailed => "The git clone process failed.",
         CloneFailure::DaemonRefused => "The local clone request was refused.",
     }

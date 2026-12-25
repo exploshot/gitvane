@@ -81,6 +81,10 @@ pub const OPERATION_REBASE: &str = "Rebase in progress";
 pub const OPERATION_CHERRY_PICK: &str = "Cherry-pick in progress";
 pub const OPERATION_REVERT: &str = "Revert in progress";
 
+pub fn operation_job_label(operation: &str, repository: &str) -> String {
+    format!("{operation} · {repository}")
+}
+
 pub fn back_to_parent(label: &str) -> String {
     format!("Back to {label}")
 }

@@ -371,14 +371,14 @@ fn change_counts_classify_each_path_once_with_conflicts_winning() {
 }
 
 #[test]
-fn section_position_counts_rows_within_their_own_section() {
+fn list_position_counts_the_headings_above_a_row() {
     let model = loaded(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
         entry("d.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
     ]);
     let second_unstaged = index_of(&model, WorkingGroup::Unstaged, "d.rs");
-    assert_eq!(model.section_position(second_unstaged), Some((1, 1)));
+    assert_eq!(model.list_position(second_unstaged), Some(4));
 }
 
 #[test]

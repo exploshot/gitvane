@@ -997,10 +997,8 @@ fn ensure_clone_destination_outside_grants(
     scope: &RepositoryScope,
     destination: &shared_types::remote_clone::CloneDestination,
 ) -> Result<()> {
-    let canonical_parent = Path::new(destination.parent()).canonicalize().map_err(|_| {
-        Error::RemoteClone { reason: shared_errors::RemoteCloneRefusal::InvalidDestination }
-    })?;
-    let canonical_destination = canonical_parent.join(destination.final_segment());
+    let canonical_destination =
+        workspace_runtime::local_clone::canonicalize_clone_destination(destination)?;
     if scope.list()?.iter().any(|(_, entry)| {
         canonical_destination.starts_with(&entry.canonical)
             || entry.canonical.starts_with(&canonical_destination)

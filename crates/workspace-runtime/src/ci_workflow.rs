@@ -55,7 +55,6 @@ fn document<T: serde::de::DeserializeOwned>(yaml: &str) -> Result<T> {
         nodes: MAX_YAML_NODES,
         anchors: MAX_YAML_ANCHORS,
         aliases: MAX_YAML_ALIASES,
-        ..YamlLimits::strict(MAX_WORKFLOW_BYTES)
     };
     serde_saphyr::from_str_with_options(yaml, bounded_options(limits))
         .map_err(|error| Error::Validation { reason: format!("{WORKFLOW_UNREADABLE}: {error}") })

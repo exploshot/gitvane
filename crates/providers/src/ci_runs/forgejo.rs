@@ -88,9 +88,10 @@ fn parse_step(value: &Value) -> Result<CiStep> {
     })
 }
 
-type TaskTimes = BTreeMap<u64, (Option<i64>, Option<i64>)>;
+type TimeSpan = (Option<i64>, Option<i64>);
+type TaskTimes = BTreeMap<u64, TimeSpan>;
 
-fn parse_task(value: &Value) -> Result<(u64, (Option<i64>, Option<i64>))> {
+fn parse_task(value: &Value) -> Result<(u64, TimeSpan)> {
     let started = seconds(value, "run_started_at")?;
     let finished = finished_at(value, "updated_at", state_of(value)?)?;
     Ok((wire::count(value, "id")?, (started, finished)))

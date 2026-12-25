@@ -759,6 +759,7 @@ const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
 formatted_id!(working_row_selector => working_row_id(index: usize), "{WORKING_ROW_PREFIX}{index}");
 formatted_id!(working_action_selector => working_action_id(index: usize), "{WORKING_ACTION_PREFIX}{index}");
+formatted_id!(working_group_selector(group: &str) -> String, "{WORKING_GROUP_PREFIX}{group}");
 prefixed_id!(working_group_id, WORKING_GROUP_PREFIX = "working-group-", &str);
 prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX = "working-bulk-", &str);
 formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_STAGE_PREFIX}{file}-{hunk}");
@@ -2239,6 +2240,7 @@ pub const RELEASE_SLUG_TO: &str = "to";
 const RELEASE_PICK_PREFIX: &str = "release-pick-";
 formatted_id!(release_pick_id(end_slug: &str, index: usize) -> SharedString, "{RELEASE_PICK_PREFIX}{end_slug}-{index}");
 pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
+pub const PURGE_PANEL_SCROLL_ID: &str = "history-purge-scroll";
 pub const PURGE_CLOSE_ID: &str = "history-purge-close";
 pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";
 pub const PURGE_BACK_ID: &str = "history-purge-back";

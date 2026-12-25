@@ -14,7 +14,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKING_LIST_ID, WORKING_TITLE_SELECTOR, working_action_id, working_bulk_id, working_group_id,
-    working_row_id, working_row_selector,
+    working_group_selector, working_row_id, working_row_selector,
 };
 use crate::model::{
     OwnershipGapsModel, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus, WorkingTreeModel,
@@ -92,6 +92,7 @@ fn header_row(
         .px(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
+        .debug_selector(move || working_group_selector(group.label()))
         .child(pressable(
             layout::inline(px(theme::SPACE_4_PX))
                 .flex_1()

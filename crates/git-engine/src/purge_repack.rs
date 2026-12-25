@@ -193,7 +193,7 @@ fn lock_owner_lives(path: &Path) -> Result<Option<bool>, Error> {
     if host != local_hostname()? {
         return Ok(Some(true));
     }
-    let Some(process) = Pid::from_raw(process) else {
+    let Some(process) = (process > 0).then(|| Pid::from_raw(process)).flatten() else {
         return Ok(None);
     };
     Ok(Some(test_kill_process(process) != Err(Errno::SRCH)))
@@ -656,7 +656,9 @@ fn reflog_file_oids(repo: &Repository, path: &Path) -> Result<Vec<Oid>, Error> {
     file_oids(repo, path, |line| line.split(|byte| *byte == b' ').take(REFLOG_OID_FIELDS).collect())
 }
 
-fn reflogs(repo: &Repository) -> Result<Vec<(Vec<u8>, Vec<Oid>)>, Error> {
+type ReflogObjects = (Vec<u8>, Vec<Oid>);
+
+fn reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
     if uses_reftable(repo)? {
         return reftable_reflogs(repo);
     }
@@ -670,7 +672,7 @@ fn reflogs(repo: &Repository) -> Result<Vec<(Vec<u8>, Vec<Oid>)>, Error> {
         .collect()
 }
 
-fn reftable_reflogs(repo: &Repository) -> Result<Vec<(Vec<u8>, Vec<Oid>)>, Error> {
+fn reftable_reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
     let mut names = vec![HEAD.to_owned()];
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;

@@ -102,17 +102,19 @@ fn fetch_refuses_option_like_and_forced_refspecs_before_running_git() {
 }
 
 #[test]
-fn create_refuses_an_unknown_dash_prefixed_revision() {
+fn create_refuses_an_option_like_revisions() {
     let source = scratch_repo_path("bundle-unknown-flag");
     let repo = Repository::init(&source).unwrap();
     write_file(&source, FILE, CONTENT);
     stage_all(&repo);
     commit_all(&repo, "initial", None);
     let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
-    let request =
-        BundleCreateRequest { file, revisions: vec!["--since=yesterday".to_owned()], all: false };
-    let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
-    assert!(matches!(error, Error::Validation { .. }), "{error}");
+    for flag in ["--since=yesterday", "--all", "--branches"] {
+        let file = file.clone();
+        let request = BundleCreateRequest { file, revisions: vec![flag.to_owned()], all: false };
+        let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
+        assert!(matches!(error, Error::Validation { .. }), "{flag}: {error}");
+    }
 }
 
 #[test]
@@ -127,29 +129,6 @@ fn create_refuses_an_empty_bundle() {
         BundleCreateRequest { file, revisions: vec!["main..main".to_owned()], all: false };
     let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
-}
-
-#[test]
-fn create_selects_refs_named_by_branches_flag_only() {
-    let source = scratch_repo_path("bundle-branches-flag");
-    let repo = Repository::init(&source).unwrap();
-    write_file(&source, FILE, CONTENT);
-    stage_all(&repo);
-    let base = commit_all(&repo, "initial", None);
-    repo.branch("feature", &repo.find_commit(base).unwrap(), false).unwrap();
-    repo.tag_lightweight("v1", repo.find_commit(base).unwrap().as_object(), false).unwrap();
-    let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
-    let request = BundleCreateRequest {
-        file: file.clone(),
-        revisions: vec!["--branches".to_owned()],
-        all: false,
-    };
-    bundle_create(source.to_str().unwrap(), &request).unwrap();
-    let (_, heads) = read_bundle_header(Path::new(&file));
-    let names: Vec<&str> = heads.iter().map(|(_, name)| name.as_str()).collect();
-    assert!(names.contains(&"refs/heads/main") || names.contains(&"refs/heads/master"));
-    assert!(names.contains(&"refs/heads/feature"));
-    assert!(!names.iter().any(|name| name.starts_with("refs/tags/")));
 }
 
 #[test]
@@ -342,36 +321,6 @@ fn create_matches_real_git_header_for_every_argument_form() {
             git_args: vec!["--all".to_owned()],
         },
         ArgumentFormCase {
-            label: "branches",
-            revisions: vec!["--branches".to_owned()],
-            all: false,
-            git_args: vec!["--branches".to_owned()],
-        },
-        ArgumentFormCase {
-            label: "branches_prefix",
-            revisions: vec!["--branches=feat".to_owned()],
-            all: false,
-            git_args: vec!["--branches=feat".to_owned()],
-        },
-        ArgumentFormCase {
-            label: "branches_glob",
-            revisions: vec!["--branches=feat*".to_owned()],
-            all: false,
-            git_args: vec!["--branches=feat*".to_owned()],
-        },
-        ArgumentFormCase {
-            label: "tags",
-            revisions: vec!["--tags".to_owned()],
-            all: false,
-            git_args: vec!["--tags".to_owned()],
-        },
-        ArgumentFormCase {
-            label: "remotes",
-            revisions: vec!["--remotes".to_owned()],
-            all: false,
-            git_args: vec!["--remotes".to_owned()],
-        },
-        ArgumentFormCase {
             label: "double_dot_range",
             revisions: vec![format!("{main_short}..ahead")],
             all: false,
@@ -403,9 +352,9 @@ fn create_matches_real_git_header_for_every_argument_form() {
         },
         ArgumentFormCase {
             label: "caret_at_merge_parents",
-            revisions: vec!["merged^@".to_owned()],
+            revisions: vec!["feature".to_owned(), "merged^@".to_owned()],
             all: false,
-            git_args: vec!["merged^@".to_owned()],
+            git_args: vec!["feature".to_owned(), "merged^@".to_owned()],
         },
         ArgumentFormCase {
             label: "all_without_an_annotated_tag",
@@ -432,7 +381,7 @@ fn create_matches_real_git_header_for_every_argument_form() {
             git_args: vec!["blob".to_owned(), "ahead".to_owned(), "HEAD".to_owned()],
         },
     ];
-    assert_eq!(cases.len(), 16, "argument-form table must cover every case under review");
+    assert_eq!(cases.len(), 11, "argument-form table must cover every case under review");
 
     for case in cases {
         let mine = mine_bundle_header(
@@ -721,7 +670,6 @@ fn fetch_expands_short_sources_and_refuses_a_missing_one() {
         &["missing"],
         &["work:refs/remotes/bundle/one", "other:refs/remotes/bundle/one"],
         &["refs/heads/*:refs/remotes/bundle/one"],
-        &["refs/heads/*"],
     ] {
         let error = incoming.fetch(refspecs).unwrap_err();
         assert!(matches!(error, Error::BundleRefused { .. }), "{refspecs:?}: {error}");

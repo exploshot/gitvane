@@ -23,12 +23,8 @@ const LINE_FEED: u8 = b'\n';
 const FIELD_SPACE: u8 = b' ';
 const MAX_SUBJECT_BYTES: usize = 1024;
 const HEAD_REVISION: &str = "HEAD";
-const ALL_FLAG: &str = "--all";
-const REF_FLAGS: [(&str, &str); 3] =
-    [("--branches", "refs/heads/"), ("--tags", "refs/tags/"), ("--remotes", "refs/remotes/")];
 const TRIPLE_DOT: &str = "...";
 const DOUBLE_DOT: &str = "..";
-const CURRENT_DIRECTORY: &str = ".";
 #[cfg(unix)]
 const NEW_BUNDLE_MODE: u32 = 0o666;
 const PACKBUILDER_AUTO_THREADS: u32 = 0;
@@ -37,10 +33,7 @@ fn publish_new(
     path: &Path,
     write: impl FnOnce(&mut File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let parent = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new(CURRENT_DIRECTORY),
-    };
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(std::fs::Permissions::from_mode(NEW_BUNDLE_MODE));
@@ -114,8 +107,8 @@ pub(crate) fn read_header(path: &Path, file: &str) -> Result<BundleHeader, Error
         BufReader::new(File::open(path).map_err(|error| refused(file, error.to_string()))?);
     let mut cursor = 0;
     let magic = read_header_line(&mut reader, &mut cursor, file)?;
-    let v3 = magic == &V3_MAGIC[..V3_MAGIC.len() - 1];
-    if !v3 && magic != &V2_MAGIC[..V2_MAGIC.len() - 1] {
+    let v3 = magic == V3_MAGIC[..V3_MAGIC.len() - 1];
+    if !v3 && magic != V2_MAGIC[..V2_MAGIC.len() - 1] {
         return Err(refused(file, NOT_A_BUNDLE));
     }
     let mut sha256 = false;
@@ -188,7 +181,6 @@ impl Wanted {
 
 struct ListedRef {
     name: Vec<u8>,
-    resolved_name: Vec<u8>,
     tip: Oid,
 }
 
@@ -201,11 +193,9 @@ fn listed_refs(references: References<'_>) -> Result<Vec<ListedRef>, Error> {
             Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        listed.extend(resolved.target().map(|tip| ListedRef {
-            name: reference.name_bytes().to_vec(),
-            resolved_name: resolved.name_bytes().to_vec(),
-            tip,
-        }));
+        listed.extend(
+            resolved.target().map(|tip| ListedRef { name: reference.name_bytes().to_vec(), tip }),
+        );
     }
     listed.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(listed)
@@ -237,21 +227,6 @@ fn resolve_all(repo: &Repository) -> Result<Wanted, Error> {
         wanted.add(Some(HEAD_REVISION.as_bytes().to_vec()), tip);
     }
     Ok(wanted)
-}
-
-fn glob_pattern(namespace: &str, pattern: Option<&str>) -> String {
-    match pattern {
-        Some(pattern) if pattern.contains(['?', '*', '[']) => format!("{namespace}{pattern}"),
-        Some(pattern) => format!("{namespace}{}/*", pattern.trim_end_matches('/')),
-        None => format!("{namespace}*"),
-    }
-}
-
-fn split_flag_argument<'a>(argument: &'a str, flag: &str) -> Option<Option<&'a str>> {
-    if argument == flag {
-        return Some(None);
-    }
-    argument.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')).map(Some)
 }
 
 struct Endpoint {
@@ -289,21 +264,6 @@ fn non_empty_side(side: &str) -> &str {
 
 fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wanted, Error> {
     let mut wanted = Wanted::default();
-    if argument == ALL_FLAG {
-        return resolve_all(repo);
-    }
-    for (flag, namespace) in REF_FLAGS {
-        if let Some(pattern) = split_flag_argument(argument, flag) {
-            let glob = glob_pattern(namespace, pattern);
-            let references = repo
-                .references_glob(&glob)
-                .map_err(|_| refused(file, format!("unreadable ref pattern {glob}")))?;
-            for listed in listed_refs(references)? {
-                wanted.add(Some(listed.resolved_name), listed.tip);
-            }
-            return Ok(wanted);
-        }
-    }
     if let Some(base) = argument.strip_suffix("^!") {
         let endpoint = resolve_endpoint(repo, base, file)?;
         wanted.exclude.extend(commit_of(repo, &endpoint, base, file)?.parent_ids());
@@ -320,9 +280,6 @@ fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wan
     if let Some(rest) = argument.strip_prefix('^') {
         wanted.exclude.push(resolve_endpoint(repo, rest, file)?.tip);
         return Ok(wanted);
-    }
-    if argument.starts_with('-') {
-        return Err(refused(file, format!("unsupported bundle revision argument {argument}")));
     }
     if let Some((left, right)) = argument.split_once(TRIPLE_DOT) {
         let (left_text, right_text) = (non_empty_side(left), non_empty_side(right));

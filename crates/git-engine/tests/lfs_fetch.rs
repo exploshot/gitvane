@@ -469,9 +469,9 @@ fn an_unreadable_tracked_configuration_stops_the_download() {
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     };
     let directory = |path: &Path| fs::create_dir(path).unwrap();
-    let places: [(&str, &dyn Fn(&Path)); 3] =
-        [("link", &link), ("pipe", &pipe), ("directory", &directory)];
-    for (case, create) in places {
+    type Create<'a> = &'a dyn Fn(&Path);
+    let places: [Create; 3] = [&link, &pipe, &directory];
+    for (case, create) in ["link", "pipe", "directory"].into_iter().zip(places) {
         let fixture = Fixture::new();
         create(&fixture.root().join(".lfsconfig"));
         fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
@@ -495,12 +495,14 @@ fn chosen_agents(settings: &[(&str, &str)]) -> (Option<String>, Vec<String>) {
 // see NGG-4248
 #[test]
 fn transfer_programs_are_chosen_like_git_lfs_chooses_them() {
-    const OWN: (&str, &str) = ("lfs.customtransfer.own.path", "own-program");
-    const OTHER: (&str, &str) = ("lfs.customtransfer.Other.path", "other-program");
-    const UPLOADS: (&str, &str) = ("lfs.customtransfer.own.direction", "upload");
-    const ALONE: (&str, &str) = ("lfs.standalonetransferagent", "own");
+    type Setting<'a> = (&'a str, &'a str);
+    type Case<'a> = (&'a [Setting<'a>], Option<&'a str>, &'a [&'a str]);
+    const OWN: Setting = ("lfs.customtransfer.own.path", "own-program");
+    const OTHER: Setting = ("lfs.customtransfer.Other.path", "other-program");
+    const UPLOADS: Setting = ("lfs.customtransfer.own.direction", "upload");
+    const ALONE: Setting = ("lfs.standalonetransferagent", "own");
     let full = format!("lfs.{SERVER}.standalonetransferagent");
-    let cases: [(&[(&str, &str)], Option<&str>, &[&str]); 10] = [
+    let cases: [Case; 10] = [
         (&[OWN], None, &["own"]),
         (&[OTHER, OWN], None, &["Other", "own"]),
         (&[OWN, UPLOADS], None, &[]),
@@ -649,6 +651,13 @@ fn a_filter_that_skips_the_download_leaves_even_stored_objects_as_pointers() {
     test_support::write_file(fixture.root(), "stored.bin", CONTENT);
     stage_file(root, ".gitattributes").unwrap();
     stage_file(root, "stored.bin").unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    index.clear().unwrap();
+    index.write().unwrap();
+    for name in [".gitattributes", "stored.bin"] {
+        fs::remove_file(fixture.root().join(name)).unwrap();
+    }
     fixture.configure("lfs.fetchexclude", "a.bin");
     let pointer = pointer_to(CONTENT);
     fixture.checkout(&[

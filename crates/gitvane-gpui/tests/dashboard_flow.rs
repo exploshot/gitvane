@@ -40,6 +40,10 @@ use gpui::{
 };
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
+    CloneUrl, RemoteCloneRequest,
+};
 use shared_types::{BranchRef, RepositoryStatus, WorkspaceSession, WorkspaceTab as SessionTab};
 use shell_support::RepositoryParts;
 use store::SqlStore;
@@ -540,6 +544,40 @@ fn the_dashboard_of_an_app_start_lists_a_repository_recorded_afterwards() {
     mounted.wait_until("the recorded repository", |mounted| {
         mounted.row_paths() == vec![PRESENT.to_owned(), THIRD_PATH.to_owned()]
     });
+}
+
+#[test]
+fn an_app_clone_creates_the_missing_destination_folder() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let root = tempfile::tempdir().expect("root directory");
+    let base = root.path().canonicalize().expect("canonical root");
+    let source = base.join("source");
+    let data = base.join("data");
+    std::fs::create_dir(&source).expect("source directory");
+    std::fs::create_dir(&data).expect("data directory");
+    seed_repository(&source);
+    let store = Arc::new(store::open_app_sql_store(&data).expect("app store"));
+    let session = crate::support::open_session(&tokio, store);
+    let runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let destination = base.join("Development/clone");
+    let request = RemoteCloneRequest::new(
+        CloneUrl::try_from(source.display().to_string()).expect("source url"),
+        CloneDestination::try_from(destination.display().to_string()).expect("destination"),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+    .expect("clone request");
+    let (_, mut updates) = tokio.block_on(runtime.start_clone(request, None)).expect("clone start");
+    let completion = tokio.block_on(async {
+        loop {
+            match updates.recv().await.expect("clone update") {
+                CloneJobUpdate::Finished(completion) => break completion,
+                CloneJobUpdate::Progress(_) => {}
+            }
+        }
+    });
+    assert!(matches!(completion, CloneCompletion::Succeeded { .. }), "{completion:?}");
+    assert!(destination.join("file.txt").is_file());
 }
 
 #[test]

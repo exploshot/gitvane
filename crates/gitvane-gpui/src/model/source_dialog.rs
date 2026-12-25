@@ -15,6 +15,7 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
+use workspace_runtime::local_clone::clone_folder_is_missing;
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 
 use crate::copy;
@@ -581,6 +582,11 @@ impl SourceForm {
 
     pub fn browsed(&mut self, parent: &Path) {
         self.set_text(SourceField::Destination, parent.to_string_lossy().into_owned());
+    }
+
+    pub fn creates_folder(&self) -> bool {
+        self.target == CloneTarget::Local
+            && clone_folder_is_missing(self.text(SourceField::Destination).trim())
     }
 
     pub fn clone_request(&self) -> Result<RemoteCloneRequest> {

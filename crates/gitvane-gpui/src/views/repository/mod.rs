@@ -5,7 +5,6 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -23,9 +22,8 @@ use gpui_component::input::{MoveDown, MoveEnd, MoveHome, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, LfsDownloadRequest, LfsPreviewUse, MessageInsights, RefKind, RepositoryStatus,
-    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
-    WorktreeStateRead, WorktreeUnavailableReason,
+    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -71,7 +69,7 @@ use crate::instrumentation::{
 };
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled,
-    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_lfs_download, track_read,
+    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -93,8 +91,8 @@ use crate::model::{
     Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
     ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
     OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PictureId, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary,
-    RebaseDraft, RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
+    PageRequest, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft,
+    RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
     RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SavedRow, SectionStates,
@@ -152,7 +150,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::BlameHost;
-use crate::views::diff_images::{load_diff_images, load_diff_uassets};
+use crate::views::diff_images::DiffMediaHost;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WatchSignal, WorkingTarget};

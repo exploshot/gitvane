@@ -159,7 +159,7 @@ impl Render for ReviewView {
         let on_lfs_download: LfsDownloadAction = {
             let entity = entity.clone();
             Rc::new(move |target: LfsDownloadTarget, cx: &mut App| {
-                entity.update(cx, |view, cx| view.start_lfs_download(target, cx));
+                entity.update(cx, |view, cx| view.start_lfs_download((), target, cx));
             })
         };
         let picture_of = |email: &str| self.model.picture_of(email);

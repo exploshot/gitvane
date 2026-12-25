@@ -151,6 +151,14 @@ pub(crate) fn reset_to(
 ) -> Result<(), Error> {
     let head_ref_name = head_reference_name(repo)?;
     let old = resolve_old_tip(repo, &head_ref_name)?;
+    match kind {
+        ResetKind::Soft => {}
+        ResetKind::Mixed => reset_index_to(repo, policy, target)?,
+        ResetKind::Hard => {
+            reset_worktree_to(repo, policy, target)?;
+            reset_index_to(repo, policy, target)?;
+        }
+    }
     crate::operation_state::write_worktree_ref(
         repo,
         policy,
@@ -162,16 +170,7 @@ pub(crate) fn reset_to(
         Some(oid) => oid,
         None => old,
     };
-    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)?;
-    match kind {
-        ResetKind::Soft => {}
-        ResetKind::Mixed => reset_index_to(repo, policy, target)?,
-        ResetKind::Hard => {
-            reset_worktree_to(repo, policy, target)?;
-            reset_index_to(repo, policy, target)?;
-        }
-    }
-    Ok(())
+    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)
 }
 
 pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), Error> {
@@ -411,17 +410,16 @@ const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
 fn head_reference_name(repo: &Repository) -> Result<String, Error> {
     match repo.head() {
-        Ok(head) => head
-            .name()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD_UNSUPPORTED.to_owned() }),
+        Ok(head) => head.name().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error)),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch) => {
             match repo.find_reference(DETACHED_HEAD_NAME) {
-                Ok(reference) => {
-                    reference.symbolic_target().map(ToOwned::to_owned).ok_or_else(|| {
-                        Error::Validation { reason: UNBORN_HEAD_UNSUPPORTED.to_owned() }
-                    })
-                }
+                Ok(reference) => reference
+                    .symbolic_target()
+                    .map_err(|error| git_err(OPERATION, error))?
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| Error::Validation {
+                        reason: UNBORN_HEAD_UNSUPPORTED.to_owned(),
+                    }),
                 Err(error) => Err(git_err(OPERATION, error)),
             }
         }

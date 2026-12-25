@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_identity::clone_identity;
-use workspace_runtime::code_index::{is_secret_path, secret_lines};
+use workspace_runtime::code_index::{holds_config_secret, is_secret_path, secret_lines};
 
 const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
 const MATERIAL_BOUNDARY_BYTES: usize = 32;
@@ -632,7 +632,8 @@ pub fn collect_material(
         }
         let text = String::from_utf8(candidate.content)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        if secret_lines(&text.lines().collect::<Vec<_>>()).into_iter().any(|secret| secret) {
+        let lines: Vec<&str> = text.lines().collect();
+        if secret_lines(&lines).contains(&true) || holds_config_secret(&candidate.path, &lines) {
             omitted.push(OmittedMaterial {
                 path: candidate.path,
                 reason: MaterialOmission::SecretLooking,

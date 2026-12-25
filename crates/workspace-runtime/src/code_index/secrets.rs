@@ -99,6 +99,9 @@ const SECRET_KEYS: [&str; 15] = [
 ];
 const ENVIRONMENT_KEYS: [&str; 4] = ["PASS", "PASSPHRASE", "PWD", "TOKEN"];
 const ENVIRONMENT_JOINER: char = '_';
+const CONFIG_FILE_SUFFIXES: [&str; 8] =
+    [".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties"];
+const LOCATION_STARTS: [char; 2] = ['/', '.'];
 const SECRET_MIN_BYTES: usize = 8;
 const GENERATED_MIN_BYTES: usize = 20;
 const VALUE_SCAN_BYTES: usize = 256;
@@ -274,10 +277,10 @@ fn holds_assigned(line: &str) -> bool {
         }
         let name = before.trim_end();
         let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
-        if holds_environment_secret(name, bare, rest) {
+        let key = name.trim_end_matches(QUOTES);
+        if holds_environment_secret(key, bare, rest) {
             return true;
         }
-        let key = name.trim_end_matches(QUOTES);
         let password = ends_with_key(key, &PASSWORD_KEYS);
         let secret = ends_with_key(key, &SECRET_KEYS);
         if !password && !secret {
@@ -290,24 +293,62 @@ fn holds_assigned(line: &str) -> bool {
     })
 }
 
-fn holds_environment_secret(name: &str, bare: bool, rest: &str) -> bool {
-    let word = name
-        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != ENVIRONMENT_JOINER)
-        .next()
-        .filter(|word| {
-            ENVIRONMENT_KEYS.iter().filter_map(|key| word.strip_suffix(key)).any(|before| {
-                (before.is_empty() || before.ends_with(ENVIRONMENT_JOINER))
-                    && !before.contains(|c: char| c.is_ascii_lowercase())
-            })
-        });
+fn environment_word(key: &str) -> Option<&str> {
+    let word =
+        key.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != ENVIRONMENT_JOINER).next()?;
+    ENVIRONMENT_KEYS
+        .iter()
+        .filter(|key| ends_with_key(word, &[**key]))
+        .map(|key| &word[..word.len() - key.len()])
+        .any(|before| before.is_empty() || before.ends_with(ENVIRONMENT_JOINER))
+        .then_some(word)
+}
+
+fn assigned_literal(value: &str) -> Option<&str> {
+    let literal = match value.strip_prefix(QUOTES) {
+        Some(quoted) => quoted.split(QUOTES).next(),
+        None => value.split_whitespace().next(),
+    };
+    literal.filter(|literal| !literal.starts_with(REFERENCE_STARTS))
+}
+
+fn holds_environment_secret(key: &str, bare: bool, rest: &str) -> bool {
     let value = scanned(rest.trim_start());
-    word.is_some_and(|word| {
-        if bare {
-            is_bare_password(scanned(rest)) || is_literal_password(value)
-        } else {
-            word.contains(ENVIRONMENT_JOINER) && is_literal_password(value) && has_digit(value)
-        }
-    })
+    let word =
+        environment_word(key).filter(|word| !word.contains(|c: char| c.is_ascii_lowercase()));
+    let (Some(word), Some(literal)) = (word, assigned_literal(value)) else { return false };
+    if bare {
+        is_bare_password(scanned(rest)) || is_literal_password(value)
+    } else {
+        word.contains(ENVIRONMENT_JOINER) && is_literal_password(value) && has_digit(literal)
+    }
+}
+
+fn is_config_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    CONFIG_FILE_SUFFIXES.iter().any(|suffix| path.ends_with(suffix))
+        || path
+            .rsplit(PATH_SEPARATOR)
+            .next()
+            .is_some_and(|name| name.starts_with(ENVIRONMENT_FILE_PREFIX))
+}
+
+pub fn holds_config_secret(path: &str, lines: &[&str]) -> bool {
+    is_config_path(path)
+        && lines.iter().any(|line| {
+            line.match_indices(ASSIGNMENTS).any(|(at, operator)| {
+                let key = line[..at].trim_end().trim_end_matches(QUOTES);
+                let value = scanned(line[at + operator.len()..].trim_start());
+                environment_word(key).is_some()
+                    && is_literal_password(value)
+                    && assigned_literal(value).is_some_and(|literal| {
+                        has_digit(literal)
+                            && literal.contains(char::is_alphabetic)
+                            && !literal.starts_with(LOCATION_STARTS)
+                            && !literal.contains(URL_SCHEME_END)
+                    })
+            })
+        })
 }
 
 fn typed_name(before: &str) -> Option<&str> {

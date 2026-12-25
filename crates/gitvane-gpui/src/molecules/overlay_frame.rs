@@ -97,25 +97,30 @@ pub struct DialogFocus {
     pub trap: FocusHandle,
     pub openers: FocusRing,
     returning: Option<FocusHandle>,
+    is_open: bool,
 }
 
 impl DialogFocus {
     pub fn new(cx: &mut App) -> Self {
-        Self { trap: cx.focus_handle(), openers: FocusRing::default(), returning: None }
-    }
-
-    pub fn follow(&mut self, open: bool, window: &mut Window, cx: &mut App) {
-        if open {
-            if self.returning.is_none() {
-                self.returning = window.focused(cx);
-            }
-        } else if let Some(previous) = self.returning.take() {
-            window.focus(&previous, cx);
+        Self {
+            trap: cx.focus_handle(),
+            openers: FocusRing::default(),
+            returning: None,
+            is_open: false,
         }
     }
 
+    pub fn follow(&mut self, open: bool, window: &mut Window, cx: &mut App) {
+        if open && !self.is_open {
+            self.returning = window.focused(cx);
+        } else if !open && let Some(previous) = self.returning.take() {
+            window.focus(&previous, cx);
+        }
+        self.is_open = open;
+    }
+
     pub fn follow_inside(&mut self, open: bool, window: &mut Window, cx: &mut App) {
-        let opening = open && self.returning.is_none();
+        let opening = open && !self.is_open;
         self.follow(open, window, cx);
         if opening {
             window.focus(&self.trap, cx);

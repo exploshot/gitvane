@@ -19,10 +19,10 @@ impl Render for AppShell {
             });
         }
         window.set_rem_size(px(palette.rem_size_px));
-        self.follow_terminal_questions(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
+        self.follow_terminal_questions(window, cx);
         self.sync_footer_review(cx);
         self.sync_terminal_footer(cx);
         self.sync_terminal_sessions_tracker();

@@ -472,7 +472,8 @@ mod lifecycle {
             modifiers: crate::keys::KeyModifiers { control: true, ..Default::default() },
         };
         let capture = |label: &str, path: &std::path::Path| {
-            fixture.command(&format!("cat > {} ; echo {label}", path.display()));
+            session.send_text(&format!("cat > {} ; echo {label}", path.display()), false).unwrap();
+            session.send_key(enter()).unwrap();
         };
 
         let typed_path = fixture.directory.path().join("typed4378.bin");

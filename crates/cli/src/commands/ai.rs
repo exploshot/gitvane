@@ -2,24 +2,33 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpStatus, ai_help_status, list_ai_help_models, set_ai_help_consent, set_ai_help_settings,
-    test_ai_help_connection,
+    AiHelpStatus, AiHelpTestReport, ai_help_service, ai_help_status, list_ai_help_models,
+    set_ai_help_consent, set_ai_help_settings, test_ai_help_connection,
 };
+use serde::Serialize;
 use shared_errors::Error;
 use shared_types::account_registry::AccountId;
-use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
+use shared_types::ai_help::{
+    AiHelpModelAssignment, AiHelpProblem, AiHelpService, AiHelpServiceIdentity, AiHelpSettings,
+};
+use shared_types::endpoint::{RepositoryEndpoint, is_remote_endpoint, parse_repository_endpoint};
 
+use super::{companion, history};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::views;
 
 const PAID_SERVICE_NOTE: &str = "may cost money\n";
-const LOCAL_COST_NOTE: &str = "costs nothing\n";
+const LOCAL_SERVICE_NOTE: &str = "goes to a service on this computer\n";
 const UNKNOWN_COST_NOTE: &str = "cost not known\n";
 const KEY_STORED_YES: &str = "yes";
 const KEY_STORED_NO: &str = "no";
+const KEY_STORED_UNKNOWN: &str = "not known";
+const NO_ACCOUNT: &str = "none, a service on this computer";
 const INVALID_CONFIGURATION: &str = "choose --service local --address or --service account --account, and --model or all three function models";
 const AI_DISABLED: &str = "AI help is off\n";
-const CONSENT_SAVED: &str = "AI help consent saved for this repository and its configured models\n";
+const CONSENT_NEEDS_TERMINAL: &str = "without a terminal, pass --allow or --decline";
+const CONSENT_PROMPT: &str = "Anything but y declines it [y/N] ";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -37,12 +46,104 @@ fn service_label(service: &AiHelpService) -> &'static str {
     }
 }
 
+fn problem_text(problem: AiHelpProblem) -> &'static str {
+    match problem {
+        AiHelpProblem::AccountUnavailable => {
+            "the saved account is missing, disabled or incompatible"
+        }
+        AiHelpProblem::AddressNotAllowed => "the saved address is not allowed",
+        AiHelpProblem::KeychainUnavailable => {
+            "the system keychain did not open, so the key cannot be read"
+        }
+        AiHelpProblem::KeyMissing => "no key is stored for the saved account",
+        AiHelpProblem::OpenAiKeysDisabled => "OpenAI API keys are switched off",
+    }
+}
+
 fn status_text(status: &AiHelpStatus) -> String {
+    let service = status.service.as_ref().map(service_text);
+    let problem = status.problem.map(|problem| format!("problem: {}\n", problem_text(problem)));
     format!(
-        "AI help: {}\nkey stored: {}\n",
+        "AI help: {}\n{}key stored: {}\n{}",
         service_label(&status.settings.service),
-        if status.key_present { KEY_STORED_YES } else { KEY_STORED_NO }
+        String::from_iter(service),
+        match status.key_present {
+            Some(true) => KEY_STORED_YES,
+            Some(false) => KEY_STORED_NO,
+            None => KEY_STORED_UNKNOWN,
+        },
+        String::from_iter(problem)
     )
+}
+
+fn service_text(service: &AiHelpServiceIdentity) -> String {
+    let account = match &service.account {
+        Some(account) => format!("{} ({})", views::sanitize(&account.label), account.id),
+        None => NO_ACCOUNT.to_owned(),
+    };
+    format!(
+        "address: {}\nmodel: {}\naccount: {account}\n",
+        views::sanitize(&service.address),
+        views::sanitize(&service.models.distinct_models().join(", "))
+    )
+}
+
+fn consent_text(repository: &str, service: &AiHelpServiceIdentity, allowed: bool) -> String {
+    let answer = if allowed { "allowed" } else { "declined" };
+    format!("AI help {answer} for {repository}\n{}", service_text(service))
+}
+
+fn test_text(report: &AiHelpTestReport) -> String {
+    let answers = report
+        .answers
+        .iter()
+        .map(|answer| {
+            format!("model: {}\ntime: {:.1}s\n", answer.model, answer.elapsed_ms as f64 / 1000.0)
+        })
+        .collect::<String>();
+    let note = if report.local {
+        LOCAL_SERVICE_NOTE
+    } else if report.paid {
+        PAID_SERVICE_NOTE
+    } else {
+        UNKNOWN_COST_NOTE
+    };
+    format!("{answers}{note}")
+}
+
+#[derive(Serialize)]
+struct SavedConsent<'a> {
+    repository: &'a str,
+    service: &'a AiHelpServiceIdentity,
+    allowed: bool,
+}
+
+async fn asked_consent(repository: &str, service: &AiHelpServiceIdentity) -> Result<bool, Failure> {
+    history::require_terminal(CONSENT_NEEDS_TERMINAL)?;
+    eprint!(
+        "Allow AI help to send content of {repository} to this service?\n{}{CONSENT_PROMPT}",
+        service_text(service)
+    );
+    let answer = companion::read_answer().await?;
+    Ok(answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM))
+}
+
+async fn consent(store: Arc<store::SqlStore>, args: ConsentArgs) -> Result<Output, Failure> {
+    let ConsentArgs { repository, allow, decline } = args;
+    let endpoint = if is_remote_endpoint(&repository) {
+        parse_repository_endpoint(&repository)?
+    } else {
+        RepositoryEndpoint::Local { path: repository.as_str().into() }
+    };
+    let service = ai_help_service(Arc::clone(&store)).await?;
+    let allowed = if allow || decline || service.account.is_none() {
+        allow
+    } else {
+        asked_consent(&repository, &service).await?
+    };
+    set_ai_help_consent(store, endpoint, service.clone(), allowed).await?;
+    let saved = SavedConsent { repository: &repository, service: &service, allowed };
+    Output::new("ai.consent", &saved, consent_text(&repository, &service, allowed))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -97,7 +198,7 @@ impl SetArgs {
 pub struct ConsentArgs {
     #[arg(value_name = "REPOSITORY")]
     pub repository: String,
-    #[arg(long, required_unless_present = "decline", conflicts_with = "decline")]
+    #[arg(long, conflicts_with = "decline")]
     pub allow: bool,
     #[arg(long)]
     pub decline: bool,
@@ -109,7 +210,9 @@ pub enum AiCommand {
     Status,
     #[command(about = "Configure AI help for this computer")]
     Set(SetArgs),
-    #[command(about = "Allow or decline repository material for the configured service and models")]
+    #[command(
+        about = "Allow or decline repository material for the configured service and models; asks when neither is given"
+    )]
     Consent(ConsentArgs),
     #[command(about = "List models using the configured service and its key")]
     Models,
@@ -128,10 +231,7 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
             let status = ai_help_status(store).await?;
             Output::new("ai.set", &status, status_text(&status))
         }
-        AiCommand::Consent(args) => {
-            set_ai_help_consent(store, args.repository, args.allow).await?;
-            Output::new("ai.consent", &args.allow, CONSENT_SAVED.to_owned())
-        }
+        AiCommand::Consent(args) => consent(store, args).await,
         AiCommand::Off => {
             set_ai_help_settings(store, AiHelpSettings::default()).await?;
             Output::new("ai.off", &AiHelpSettings::default(), AI_DISABLED.to_owned())
@@ -148,20 +248,9 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
         }
         AiCommand::Test => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);
-            let answer = test_ai_help_connection(store, cancel).await?;
-            let text = format!(
-                "model: {}\ntime: {:.1}s\n{}",
-                answer.model,
-                answer.elapsed_ms as f64 / 1000.0,
-                if answer.local {
-                    LOCAL_COST_NOTE
-                } else if answer.paid {
-                    PAID_SERVICE_NOTE
-                } else {
-                    UNKNOWN_COST_NOTE
-                }
-            );
-            Output::new("ai.test", &answer, text)
+            let report = test_ai_help_connection(store, cancel).await?;
+            let text = test_text(&report);
+            Output::new("ai.test", &report, text)
         }
     }
 }

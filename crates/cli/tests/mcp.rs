@@ -989,7 +989,7 @@ fn initialize_and_list_match_the_clap_tree() {
     Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
     Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow"]).expect("allow");
     Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
-    assert!(Cli::try_parse_from(["gv", "ai", "consent", "."]).is_err());
+    Cli::try_parse_from(["gv", "ai", "consent", "."]).expect("ask");
     assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", "--decline"]).is_err());
     assert!(
         Cli::try_parse_from([

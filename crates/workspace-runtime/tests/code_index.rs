@@ -93,6 +93,7 @@ async fn secret_ignored_vendored_and_generated_files_are_never_found() {
         "var key = []byte(`-----BEGIN RSA PRIVATE KEY-----\n{}walnut\n-----END RSA PRIVATE KEY-----`)\n",
         "QUJD\n".repeat(120)
     );
+    let key_hunk = format!("+{}\n walnut\n", "MIIEvQIBADANBg9q".repeat(4));
     let files = [
         (".gitignore", "private/\n"),
         (".env", "WALNUT=1\n"),
@@ -101,6 +102,11 @@ async fn secret_ignored_vendored_and_generated_files_are_never_found() {
         ("token.rs", token.as_str()),
         ("key.go", key.as_str()),
         ("app.properties", "walnut.password=correcthorse\n"),
+        ("cloud.sh", "export API_KEY=correcthorse # walnut\n"),
+        ("cloud.ini", "aws_secret_access_key = aK7MDENG9x ; walnut\n"),
+        ("cloud.yaml", "secret: \"correcthorse\" # walnut\n"),
+        ("key.diff", key_hunk.as_str()),
+        ("types.rs", "struct A { secret: SecretKey, api_key: Option<String> } // walnut\n"),
         ("open.txt", "walnut tree\n"),
         ("private/open.txt", "walnut tree\n"),
         ("vendor/theirs.txt", "vendored walnut\n"),
@@ -115,7 +121,7 @@ async fn secret_ignored_vendored_and_generated_files_are_never_found() {
     assert!(report.complete);
     let mut paths: Vec<&str> = report.hits.iter().map(|hit| hit.path.as_str()).collect();
     paths.sort_unstable();
-    assert_eq!(paths, ["open.txt", "vendor/ours.txt"]);
+    assert_eq!(paths, ["open.txt", "types.rs", "vendor/ours.txt"]);
 }
 
 #[tokio::test]

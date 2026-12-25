@@ -126,7 +126,7 @@ pub enum ManagedCommand {
     Fetch(String),
     Push(String),
     SetAiHelpSettings(AiHelpSettings),
-    RevokeAiHelpConsent(String),
+    RevokeAiHelpConsent { directory: String, service_identity: String },
 }
 
 impl ManagedCommand {
@@ -149,7 +149,7 @@ impl ManagedCommand {
             Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
             Self::PairCompanion => copy::JOB_PAIRING_COMPANION,
             Self::SetAiHelpSettings(_) => copy::JOB_SAVING_AI_HELP_SETTINGS,
-            Self::RevokeAiHelpConsent(_) => copy::JOB_REVOKING_AI_HELP_CONSENT,
+            Self::RevokeAiHelpConsent { .. } => copy::JOB_REVOKING_AI_HELP_CONSENT,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -201,7 +201,7 @@ impl ManagedCommand {
             }
             _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT,
             Self::SetAiHelpSettings(_) => copy::AI_HELP_SAVE_FAILED,
-            Self::RevokeAiHelpConsent(_) => copy::AI_HELP_REVOKE_FAILED,
+            Self::RevokeAiHelpConsent { .. } => copy::AI_HELP_REVOKE_FAILED,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }

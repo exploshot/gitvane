@@ -1396,7 +1396,7 @@ pub const AI_HELP_SPLIT_MODEL_ID: &str = "ai-help-split-model";
 pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
 pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
-prefixed_id!(ai_help_consent_revoke_id, AI_HELP_CONSENT_PREFIX = "ai-help-consent-", &str);
+formatted_id!(ai_help_consent_revoke_id(directory: &str, service_identity: &str) -> SharedString, "ai-help-consent-{directory}-{service_identity}");
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 

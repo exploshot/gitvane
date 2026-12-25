@@ -2,8 +2,9 @@ use std::fs;
 
 use shared_types::{AiHelpModelAssignment, AiHelpService, AiHelpSettings, RepositoryIdentity};
 use store::{
-    delete_ai_help_consent, get_ai_help_consent, get_ai_help_settings, list_ai_help_consents,
-    open_app_sql_store, set_ai_help_consent, set_ai_help_settings,
+    ai_help_paid_use_recorded, delete_ai_help_consent, get_ai_help_consent, get_ai_help_settings,
+    list_ai_help_consents, open_app_sql_store, record_ai_help_paid_use, set_ai_help_consent,
+    set_ai_help_settings,
 };
 
 const SET_AT_MS: i64 = 10_000;
@@ -44,19 +45,19 @@ fn consent_is_scoped_to_repository_and_service() {
     let directory = canonical(&repo);
 
     assert_eq!(
-        get_ai_help_consent(&store, &directory, &identity, SERVICE_IDENTITY).expect("get"),
+        get_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY).expect("get"),
         None
     );
 
-    set_ai_help_consent(&store, &directory, &identity, SERVICE_IDENTITY, true, SET_AT_MS)
+    set_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY, true, SET_AT_MS)
         .expect("set consent");
 
     assert_eq!(
-        get_ai_help_consent(&store, &directory, &identity, SERVICE_IDENTITY).expect("get"),
+        get_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY).expect("get"),
         Some(true)
     );
     assert_eq!(
-        get_ai_help_consent(&store, &directory, &identity, "https://openrouter.ai/api/v1")
+        get_ai_help_consent(&store, &directory, identity.as_str(), "https://openrouter.ai/api/v1")
             .expect("get other service"),
         None
     );
@@ -70,7 +71,7 @@ fn a_replaced_repository_loses_its_consent() {
     let directory = canonical(&repo);
     let identity = RepositoryIdentity::from_directory(&repo).expect("identity");
 
-    set_ai_help_consent(&store, &directory, &identity, SERVICE_IDENTITY, true, SET_AT_MS)
+    set_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY, true, SET_AT_MS)
         .expect("set consent");
 
     fs::rename(&repo, scratch.path().join("moved")).expect("move repository away");
@@ -79,7 +80,8 @@ fn a_replaced_repository_loses_its_consent() {
     assert_ne!(replaced_identity, identity);
 
     assert_eq!(
-        get_ai_help_consent(&store, &directory, &replaced_identity, SERVICE_IDENTITY).expect("get"),
+        get_ai_help_consent(&store, &directory, replaced_identity.as_str(), SERVICE_IDENTITY)
+            .expect("get"),
         None
     );
 }
@@ -94,7 +96,7 @@ fn consents_list_and_delete_by_repository_and_service() {
 
     assert_eq!(list_ai_help_consents(&store).expect("list before set"), Vec::new());
 
-    set_ai_help_consent(&store, &directory, &identity, SERVICE_IDENTITY, true, SET_AT_MS)
+    set_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY, true, SET_AT_MS)
         .expect("set consent");
 
     let listed = list_ai_help_consents(&store).expect("list after set");
@@ -109,4 +111,22 @@ fn consents_list_and_delete_by_repository_and_service() {
     );
     assert!(delete_ai_help_consent(&store, &directory, SERVICE_IDENTITY).expect("delete present"));
     assert_eq!(list_ai_help_consents(&store).expect("list after delete"), Vec::new());
+}
+
+#[test]
+fn a_paid_use_belongs_to_one_clone_and_is_forgotten_with_the_consent() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(scratch.path()).expect("store");
+    let recorded = |clone: &str, service: &str| {
+        ai_help_paid_use_recorded(&store, "/code/project", clone, service).expect("paid use")
+    };
+
+    assert!(!recorded("clone", SERVICE_IDENTITY));
+    record_ai_help_paid_use(&store, "/code/project", "clone", SERVICE_IDENTITY).expect("record");
+    assert!(recorded("clone", SERVICE_IDENTITY));
+    assert!(!recorded("other clone", SERVICE_IDENTITY));
+    assert!(!recorded("clone", "https://openrouter.ai/api/v1"));
+
+    delete_ai_help_consent(&store, "/code/project", SERVICE_IDENTITY).expect("forget");
+    assert!(!recorded("clone", SERVICE_IDENTITY));
 }

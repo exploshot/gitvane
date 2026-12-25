@@ -1,7 +1,8 @@
 use gitvane_core::ai_help::AiHelpConsentRecord;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Stateful, div};
+use gpui::{AnyElement, Div, Stateful, div, px};
 use shared_types::account_registry::AccountProfile;
+use shared_types::ai_help::AiHelpProblem;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
@@ -17,34 +18,37 @@ use crate::element_ids::{
     ai_help_consent_revoke_id,
 };
 use crate::model::{
-    AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpServiceChoice,
+    AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
 };
 use crate::molecules::{
     DropdownAlign, SelectState, field_row, muted_row, select_control, select_row, settings_group,
     settings_groups,
 };
 use crate::organisms::skeleton_rows;
+use crate::theme;
 
 pub struct AiHelpView<'a> {
     pub form: &'a AiHelpForm,
     pub accounts: &'a [AccountProfile],
-    pub accounts_loaded: bool,
+    pub load: AiHelpLoad,
+    pub problem: Option<AiHelpProblem>,
     pub discovered_models: &'a [String],
     pub finding: bool,
     pub testing: bool,
     pub test_line: Option<&'a str>,
     pub test_failed: bool,
     pub consents: &'a [AiHelpConsentRecord],
-    pub consents_loaded: bool,
     pub dirty: bool,
 }
 
-fn service_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) -> Div {
+fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let form = view.form;
+    let loading = view.load == AiHelpLoad::Loading;
     select_row(
         AI_HELP_SERVICE_MENU_ID,
         copy::AI_HELP_SERVICE_LABEL,
-        form.choice.label(),
-        SelectState { open: form.service_menu(), enabled: true },
+        if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
+        SelectState { open: form.service_menu(), enabled: !loading },
         AiHelpAction::SetServiceMenu,
         AiHelpServiceChoice::ALL
             .into_iter()
@@ -93,20 +97,16 @@ fn account_row(
     form: &AiHelpForm,
     on_action: &ActionHandler<AiHelpAction>,
 ) -> Div {
-    let selected = match (view.accounts_loaded, form.account_state(view.accounts)) {
-        (false, _) => copy::JOB_LOADING_AI_HELP.to_owned(),
-        (true, AiHelpAccountState::Unchosen) => copy::AI_HELP_ACCOUNT_UNCHOSEN.to_owned(),
-        (true, AiHelpAccountState::Unavailable) => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
-        (true, AiHelpAccountState::Available(account)) => copy::run_account_name(account, None),
+    let selected = match form.account_state(view.accounts) {
+        AiHelpAccountState::Unchosen => copy::AI_HELP_ACCOUNT_UNCHOSEN.to_owned(),
+        AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
+        AiHelpAccountState::Available(account) => copy::run_account_name(account, None),
     };
     let row = select_row(
         AI_HELP_ACCOUNT_MENU_ID,
         copy::AI_HELP_ACCOUNT_LABEL,
         selected,
-        SelectState {
-            open: form.account_menu(),
-            enabled: view.accounts_loaded && !view.accounts.is_empty(),
-        },
+        SelectState { open: form.account_menu(), enabled: !view.accounts.is_empty() },
         AiHelpAction::SetAccountMenu,
         view.accounts
             .iter()
@@ -226,6 +226,14 @@ fn model_rows(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div
 
 fn destination_line(view: &AiHelpView) -> String {
     let form = view.form;
+    if view.load == AiHelpLoad::Failed {
+        return copy::AI_HELP_LOAD_FAILED_LINE.to_owned();
+    }
+    if !view.dirty
+        && let Some(problem) = view.problem
+    {
+        return copy::ai_help_problem(problem).to_owned();
+    }
     match form.choice {
         AiHelpServiceChoice::Off => copy::AI_HELP_DESTINATION_OFF.to_owned(),
         AiHelpServiceChoice::Local => {
@@ -286,16 +294,23 @@ fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
         .child(muted_text(placeholder.to_owned()))
 }
 
+fn consent_service(record: &AiHelpConsentRecord) -> String {
+    copy::ai_help_consent_service(&record.address, &record.model, record.account_label.as_deref())
+}
+
 pub fn ai_help_consent_revoke(
-    directory: &str,
+    record: &AiHelpConsentRecord,
     on_action: &ActionHandler<AiHelpAction>,
 ) -> Stateful<Div> {
     text_action(
-        ai_help_consent_revoke_id(directory),
+        ai_help_consent_revoke_id(&record.repository_directory, &record.service_identity),
         copy::AI_HELP_REVOKE_CONFIRM,
-        action_press(on_action, AiHelpAction::BeginRevoke(directory.to_owned())),
+        action_press(on_action, AiHelpAction::BeginRevoke(record.clone())),
     )
-    .aria_label(copy::ai_help_consent_action(directory))
+    .aria_label(copy::ai_help_consent_action(
+        &record.repository_directory,
+        &consent_service(record),
+    ))
 }
 
 fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -305,18 +320,24 @@ fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAct
         .justify_between()
         .gap_3()
         .py_1()
-        .child(div().min_w_0().truncate().child(record.repository_directory.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(record.repository_directory.clone()))
+                .child(muted_text(consent_service(record)).truncate()),
+        )
         .child(muted_text(if record.granted {
             copy::AI_HELP_CONSENT_ALLOWED
         } else {
             copy::AI_HELP_CONSENT_DECLINED
         }))
-        .child(ai_help_consent_revoke(&record.repository_directory, on_action))
+        .child(ai_help_consent_revoke(record, on_action))
 }
 
 fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    let rows: Vec<AnyElement> = if !view.consents_loaded {
-        vec![skeleton_rows(1).into_any_element()]
+    let rows: Vec<AnyElement> = if view.load == AiHelpLoad::Failed {
+        vec![muted_row(copy::AI_HELP_CONSENT_UNREAD).into_any_element()]
     } else if view.consents.is_empty() {
         vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()]
     } else {
@@ -330,11 +351,27 @@ fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> 
 
 pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let form = view.form;
+    if view.load == AiHelpLoad::Loading {
+        let loading = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .min_h(px(theme::AI_HELP_LOADING_HEIGHT_PX))
+            .child(service_row(view, on_action))
+            .child(skeleton_rows(theme::AI_HELP_LOADING_ROWS));
+        return settings_groups([settings_group(
+            copy::AI_HELP_SERVICE_LABEL,
+            None,
+            None,
+            [loading.into_any_element()],
+        )
+        .into_any_element()]);
+    }
     let service = div()
         .flex()
         .flex_col()
         .gap_3()
-        .child(service_row(form, on_action))
+        .child(service_row(view, on_action))
         .when(form.choice == AiHelpServiceChoice::Local, |column| {
             column.child(local_rows(form, view, on_action))
         })

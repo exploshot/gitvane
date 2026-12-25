@@ -8,7 +8,7 @@ use providers::ai_help_client::{
 };
 use providers::model_keys::ModelSecret;
 use shared_errors::{AiHelpRefusal, Error};
-use shared_types::ai_help::AI_HELP_MAX_ANSWER_BYTES;
+use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, AI_HELP_TEST_QUESTION};
 use tokio::sync::watch;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -165,9 +165,10 @@ async fn a_missing_model_is_reported_on_not_found() {
     let mut checked = 0;
     for (status, body, message) in cases {
         let (address, server) = serve_once(Duration::ZERO, move || http_response(status, body));
-        let error = ask_question(&address, None, "model", "hello", &mut always_open())
-            .await
-            .expect_err("service failure");
+        let error =
+            ask_question(&address, None, "model", AI_HELP_TEST_QUESTION, &mut always_open())
+                .await
+                .expect_err("service failure");
         assert!(error.to_string().contains(status.split_whitespace().next().expect("status")));
         assert!(error.to_string().contains(message));
         server.join().expect("server");
@@ -192,9 +193,10 @@ async fn a_wrong_key_is_reported_and_never_leaks_the_key() {
     let body = serde_json::json!({"error": {"message": format!("\n\u{2028}\u{2029}{}\u{200b}{}\u{202e}{}", &FAKE_KEY[..3], &FAKE_KEY[3..], "x".repeat(2000))}}).to_string();
     let (address, server) =
         serve_once(Duration::ZERO, move || http_response("429 Too Many Requests", &body));
-    let error = ask_question(&address, Some(&key), "model", "hello", &mut always_open())
-        .await
-        .expect_err("rate limited");
+    let error =
+        ask_question(&address, Some(&key), "model", AI_HELP_TEST_QUESTION, &mut always_open())
+            .await
+            .expect_err("rate limited");
     let message = error.to_string();
     assert!(message.contains("429"));
     assert!(!message.contains(FAKE_KEY));
@@ -284,5 +286,67 @@ async fn the_answer_has_its_control_characters_stripped() {
     assert_eq!(answer.text, "界".repeat(AI_HELP_MAX_ANSWER_BYTES / "界".len()));
     assert!(answer.text.len() <= AI_HELP_MAX_ANSWER_BYTES);
     assert!(answer.cut_off);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn a_service_error_never_repeats_sent_content() {
+    let cases = [
+        ("context_length_exceeded", Some("context_length_exceeded")),
+        ("fn private_code() {}", None),
+    ];
+    for (code, shown) in cases {
+        let body = serde_json::json!({"error": {"code": code, "message": "bad input: fn private_code() {}"}})
+            .to_string();
+        let (address, server) =
+            serve_once(Duration::ZERO, move || http_response("400 Bad Request", &body));
+        let message =
+            ask_question(&address, None, "model", "fn private_code() {}", &mut always_open())
+                .await
+                .expect_err("refused by the service")
+                .to_string();
+        assert!(message.contains("400"));
+        assert!(!message.contains("private_code"), "{message}");
+        assert_eq!(message.contains("context_length_exceeded"), shown.is_some());
+        server.join().expect("server");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_without_text_is_told_apart_from_an_unknown_format() {
+    for content in ["null", "\"  \""] {
+        let body = format!(
+            "{{\"choices\":[{{\"message\":{{\"content\":{content}}},\"finish_reason\":\"stop\"}}]}}"
+        );
+        let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", &body));
+        let error = ask_question(&address, None, "model", "hello", &mut always_open())
+            .await
+            .expect_err("no text");
+        expect_refusal(error, AiHelpRefusal::EmptyAnswer);
+        server.join().expect("server");
+    }
+}
+
+#[tokio::test]
+async fn a_long_model_list_is_read_and_an_endless_one_is_refused() {
+    let list = |count: usize, description: &str| {
+        let data = (0..count)
+            .map(|index| serde_json::json!({"id": format!("model-{index}"), "description": description}))
+            .chain([serde_json::json!({"id": "x".repeat(300)})])
+            .collect::<Vec<_>>();
+        serde_json::json!({ "data": data }).to_string()
+    };
+    let long = list(500, &"d".repeat(2_000));
+    assert!(long.len() > 983_211);
+    let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", &long));
+    let models = list_models(&address, None, &mut always_open()).await.expect("long list");
+    assert_eq!(models.len(), 500);
+    assert_eq!(models[499], "model-499");
+    server.join().expect("server");
+
+    let endless = list(2_001, "");
+    let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", &endless));
+    let error = list_models(&address, None, &mut always_open()).await.expect_err("too many");
+    expect_refusal(error, AiHelpRefusal::ModelListTooLarge);
     server.join().expect("server");
 }

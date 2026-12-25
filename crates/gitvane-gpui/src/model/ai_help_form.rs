@@ -1,3 +1,4 @@
+use gitvane_core::ai_help::AiHelpConsentRecord;
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
@@ -52,7 +53,7 @@ pub enum AiHelpAction {
     Find,
     Test,
     Save,
-    BeginRevoke(String),
+    BeginRevoke(AiHelpConsentRecord),
     OpenModelProviders,
 }
 
@@ -87,6 +88,14 @@ pub enum AiHelpAccountState<'a> {
     Unchosen,
     Unavailable,
     Available(&'a AccountProfile),
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AiHelpLoad {
+    #[default]
+    Loading,
+    Failed,
+    Loaded,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

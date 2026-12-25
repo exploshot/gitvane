@@ -489,6 +489,12 @@ pub enum Error {
     ModelKeyRefused { reason: ModelKeyRefusal },
     #[error("{reason}")]
     AiHelp { reason: AiHelpRefusal },
+    #[error("model {model}: {source}")]
+    AiHelpModel {
+        model: String,
+        #[source]
+        source: Box<Error>,
+    },
     #[error(
         "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
     )]

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gitvane_core::ai_help::{self, AiHelpAskResponse, AiHelpOverview, LocalAiHelpService};
+use gitvane_core::ai_help::{self, AiHelpOverview, AiHelpTestReport, LocalAiHelpService};
 use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -383,7 +383,7 @@ impl ManagedBackend {
         &self,
         settings: shared_types::ai_help::AiHelpSettings,
         cancel: watch::Receiver<bool>,
-    ) -> RuntimeFuture<AiHelpAskResponse> {
+    ) -> RuntimeFuture<AiHelpTestReport> {
         run_on(
             &self.handle,
             ai_help::test_ai_help_connection_with_settings(
@@ -1012,8 +1012,10 @@ impl ManagedBackend {
                 ManagedCommand::SetAiHelpSettings(settings) => {
                     ai_help::set_ai_help_settings(store, settings).await.map(|()| None)
                 }
-                ManagedCommand::RevokeAiHelpConsent(directory) => {
-                    ai_help::revoke_ai_help_consent(store, directory).await.map(|()| None)
+                ManagedCommand::RevokeAiHelpConsent { directory, service_identity } => {
+                    ai_help::revoke_ai_help_consent(store, directory, service_identity)
+                        .await
+                        .map(|()| None)
                 }
             }
         })

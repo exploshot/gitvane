@@ -76,6 +76,26 @@ const CODE_PUNCTUATION: [char; 5] = ['(', ')', '{', '}', ';'];
 const URL_SCHEME_END: &str = "://";
 const PASSWORD_KEYS: [&str; 2] = ["password", "passwd"];
 const PASSWORD_MIN_BYTES: usize = 6;
+const SECRET_KEYS: [&str; 13] = [
+    "api_key",
+    "api-key",
+    "apikey",
+    "secret",
+    "secret_key",
+    "secret_key_base",
+    "access_key",
+    "accesskey",
+    "private_key",
+    "privatekey",
+    "access_token",
+    "auth_token",
+    "api_token",
+];
+const SECRET_MIN_BYTES: usize = 8;
+const REFERENCE_STARTS: [char; 3] = ['$', '<', '{'];
+const PATH_JOINER: &str = "::";
+const DIFF_MARKS: [char; 3] = ['+', '-', ' '];
+const KEY_BODY_WIDTHS: [usize; 2] = [64, 70];
 const QUOTES: [char; 2] = ['"', '\''];
 const BARE_ASSIGNMENT: char = '=';
 const QUERY_SEPARATOR: char = '&';
@@ -105,7 +125,10 @@ pub fn secret_lines(lines: &[&str]) -> Vec<bool> {
             let secret = in_key_block
                 || holds_token(line)
                 || holds_url_password(line)
-                || holds_assigned_password(line);
+                || holds_assigned_password(line)
+                || holds_assigned_secret(line)
+                || (labelled && line.contains(KEY_BLOCK_END))
+                || is_key_body(line);
             in_key_block &= !(labelled && line.contains(KEY_BLOCK_END))
                 && (begins || !line.contains(CODE_PUNCTUATION));
             secret
@@ -131,15 +154,54 @@ fn holds_url_password(line: &str) -> bool {
 }
 
 fn holds_assigned_password(line: &str) -> bool {
+    holds_assigned(line, &PASSWORD_KEYS, is_literal_password)
+}
+
+fn holds_assigned_secret(line: &str) -> bool {
+    holds_assigned(line, &SECRET_KEYS, is_literal_secret)
+}
+
+fn holds_assigned(line: &str, keys: &[&str], is_literal: fn(&str) -> bool) -> bool {
     let line = line.to_ascii_lowercase();
-    PASSWORD_KEYS.iter().flat_map(|key| line.split(*key).skip(1)).any(|rest| {
+    keys.iter().flat_map(|key| line.split(*key).skip(1)).any(|rest| {
         let rest = rest.trim_start_matches(QUOTES);
         rest.strip_prefix(BARE_ASSIGNMENT).is_some_and(is_bare_password)
             || rest
                 .trim_start()
                 .strip_prefix(ASSIGNMENTS)
-                .is_some_and(|value| is_literal_password(value.trim_start()))
+                .is_some_and(|value| is_literal(value.trim_start()))
     })
+}
+
+fn is_key_body(line: &str) -> bool {
+    holds_key_width(line.trim())
+        || line.strip_prefix(DIFF_MARKS).is_some_and(|line| holds_key_width(line.trim()))
+}
+
+fn holds_key_width(line: &str) -> bool {
+    KEY_BODY_WIDTHS.contains(&line.len())
+        && line.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        && line.contains(|c: char| c.is_ascii_uppercase())
+        && line.contains(|c: char| c.is_ascii_lowercase())
+        && line.contains(|c: char| c.is_ascii_digit())
+}
+
+fn is_literal_secret(value: &str) -> bool {
+    match value.strip_prefix(QUOTES) {
+        Some(quoted) => quoted.split(QUOTES).next().is_some_and(|literal| {
+            literal.len() >= SECRET_MIN_BYTES
+                && !literal.contains(char::is_whitespace)
+                && !literal.starts_with(REFERENCE_STARTS)
+        }),
+        None => {
+            is_literal_password(value)
+                && value.split_whitespace().next().is_some_and(|word| {
+                    word.len() >= SECRET_MIN_BYTES
+                        && !word.contains(PATH_JOINER)
+                        && !word.ends_with(LIST_SEPARATOR)
+                })
+        }
+    }
 }
 
 fn is_bare_password(value: &str) -> bool {

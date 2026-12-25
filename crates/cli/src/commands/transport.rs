@@ -187,9 +187,20 @@ fn refused_by_daemon(failure: &Failure) -> bool {
     matches!(failure, Failure::Remote { code: SWITCH_REFUSED_CODE, .. })
 }
 
-fn carry_ruled_out(failure: &Failure, choice: SwitchChangesChoice) -> bool {
-    choice == SwitchChangesChoice::Carry
-        && SwitchMutationRefusal::text_rules_out_carry(&failure.message())
+fn choice_ruled_out(
+    failure: &Failure,
+    choice: SwitchChangesChoice,
+    include_untracked: bool,
+) -> bool {
+    let message = failure.message();
+    match choice {
+        SwitchChangesChoice::Carry => SwitchMutationRefusal::text_rules_out_carry(&message),
+        SwitchChangesChoice::StashAndSwitch
+        | SwitchChangesChoice::StashAndReturn
+        | SwitchChangesChoice::Unspecified => {
+            SwitchMutationRefusal::text_rules_out_stash(&message, include_untracked)
+        }
+    }
 }
 
 fn stash_goes_back(pulled: &Result<TransportResponse, Failure>, carry: bool) -> bool {
@@ -283,7 +294,9 @@ pub async fn pull(
                 let operation = TransportOperation::PullWithChanges { request, changes };
                 target.transport(operation, token).await?
             }
-            None if refused_by_daemon(&failure) && carry_ruled_out(&failure, choice) => {
+            None if refused_by_daemon(&failure)
+                && choice_ruled_out(&failure, choice, changes.include_untracked) =>
+            {
                 return Err(with_files_in_the_way_hint(failure));
             }
             None if refused_by_daemon(&failure) => {

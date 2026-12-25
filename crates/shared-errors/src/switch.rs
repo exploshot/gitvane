@@ -47,19 +47,26 @@ pub enum SwitchMutationRefusal {
 }
 
 const CARRY_RULED_OUT: &str = "carry possible: false";
+const IGNORED_IN_THE_WAY_ADVICE: &str = "Move the ignored files before retrying.";
+const UNTRACKED_IN_THE_WAY_ADVICE: &str = "Untracked files cannot be carried along: stash them with \
+     the other changes and leave them stashed, or cancel.";
 
 impl SwitchMutationRefusal {
     pub fn text_rules_out_carry(message: &str) -> bool {
         message.contains(CARRY_RULED_OUT)
     }
+
+    pub fn text_rules_out_stash(message: &str, include_untracked: bool) -> bool {
+        message.contains(IGNORED_IN_THE_WAY_ADVICE)
+            || (!include_untracked && message.contains(UNTRACKED_IN_THE_WAY_ADVICE))
+    }
 }
 
 fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
-        "Move the ignored files before retrying."
+        IGNORED_IN_THE_WAY_ADVICE
     } else if !untracked.is_empty() {
-        "Untracked files cannot be carried along: stash them with the other changes and \
-         leave them stashed, or cancel."
+        UNTRACKED_IN_THE_WAY_ADVICE
     } else {
         "Commit or stash the changes, then retry, or cancel."
     }

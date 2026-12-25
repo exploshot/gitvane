@@ -999,13 +999,8 @@ fn another_version_held_by_a_protected_root_is_refused_with_its_name() {
     }
 }
 
-#[test]
-fn another_version_in_a_kept_pack_is_refused_even_when_only_fetch_head_names_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = &directory.path().join("own");
-    let (id, _) = purged_fixture(path);
-    let (_, blob) = fetched_other_version(directory.path(), path);
-    let list = directory.path().join("objects");
+fn keep_in_a_pack(directory: &Path, path: &Path, blob: &str) -> String {
+    let list = directory.join("objects");
     fs::write(&list, format!("{blob}\n")).unwrap();
     let packed = test_support::git_command(path)
         .args(["pack-objects", "-q", ".git/objects/pack/pack"])
@@ -1015,6 +1010,16 @@ fn another_version_in_a_kept_pack_is_refused_even_when_only_fetch_head_names_it(
     assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
     let name = format!("pack-{}", String::from_utf8(packed.stdout).unwrap().trim());
     fs::write(path.join(format!(".git/objects/pack/{name}.keep")), b"").unwrap();
+    name
+}
+
+#[test]
+fn another_version_in_a_kept_pack_is_refused_even_when_only_fetch_head_names_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (id, _) = purged_fixture(path);
+    let (_, blob) = fetched_other_version(directory.path(), path);
+    let name = keep_in_a_pack(directory.path(), path, &blob);
     assert_refused_untouched(path, path, &id, &name);
 }
 
@@ -1113,10 +1118,12 @@ fn a_leftover_reflog_keeps_its_commits_unless_they_hold_purged_content() {
         let purged_log = leftover_reflog(path, "purged", &old);
         if resumes {
             let marker = path.join(format!(".git/gitvane/purges/{id}.finalizing"));
-            fs::write(marker, format!("{id}\n{blob}\n")).unwrap();
+            let earlier = path.join(".git/logs/refs/heads/earlier");
+            fs::write(marker, format!("{id}\n{blob}\n\"{}\"\n", earlier.display())).unwrap();
         }
         let removed = finalize_history_purge(path, &id, ENV).unwrap().removed_reflogs;
-        assert_eq!(removed.len(), 1, "{removed:?}");
+        assert_eq!(removed.len(), if resumes { 2 } else { 1 }, "{removed:?}");
+        assert_eq!(removed.iter().any(|name| name.ends_with("heads/earlier")), resumes);
         assert!(removed[0].ends_with("logs/refs/heads/purged"), "{removed:?}");
         assert!(kept_log.exists() && !purged_log.exists());
         assert_eq!(git(path, &["show", &format!("{kept}:extra")]), "work of a deleted branch");
@@ -1137,9 +1144,88 @@ fn a_leftover_reflog_a_text_purge_cannot_check_is_named_and_its_commits_stay() {
     let commit = commit_of_a_deleted_branch(path);
     leftover_reflog(path, "deleted", &commit);
     assert_refused_untouched(path, path, &id, "logs/refs/heads/deleted");
+    let manifest = path.join(format!(".git/gitvane/purges/{id}.json"));
+    let recorded = fs::read_to_string(&manifest).unwrap();
+    let older = recorded.replace(",\"replacesText\":true", "");
+    assert_ne!(older, recorded);
+    fs::write(&manifest, older).unwrap();
+    assert_refused_untouched(path, path, &id, "an older version made this purge");
+    fs::write(&manifest, recorded).unwrap();
     git(path, &["branch", "rescued", &commit]);
     finalize_history_purge(path, &id, ENV).unwrap();
     assert!(object_exists(path, &commit));
+    assert_strict_fsck_is_clean(path);
+}
+
+fn text_purged_fixture(path: &Path) -> (String, String) {
+    init_repo(path);
+    add_base_commit(path);
+    add_scratch_commit(path);
+    let blob = git(path, &["rev-parse", "HEAD:scratch.txt"]);
+    let request = text_request(SecretPattern::Literal { bytes: b"scrub".to_vec() });
+    (purge_history(path, &request, ENV).unwrap().purge_id, blob)
+}
+
+#[test]
+fn unchecked_content_of_an_alternate_store_is_named_once_and_does_not_stop_finalize() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (id, blob) = text_purged_fixture(path);
+    let store = directory.path().join("other/.git/objects");
+    fs::write(path.join(".git/objects/info/alternates"), format!("{}\n", store.display())).unwrap();
+    let (commit, unchecked) = fetched_other_version(directory.path(), path);
+    fs::write(path.join(".git/ORIG_HEAD"), format!("{commit}\n")).unwrap();
+    let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    for named in ["FETCH_HEAD", "ORIG_HEAD", store.to_str().unwrap()] {
+        assert!(kept[0].contains(named), "{kept:?}");
+    }
+    assert!(!object_exists(path, &blob));
+    assert!(object_exists(&directory.path().join("other"), &unchecked));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn unchecked_content_from_the_remote_of_a_partial_clone_is_named_and_does_not_stop_finalize() {
+    let directory = tempfile::tempdir().unwrap();
+    let (server, path) = (&directory.path().join("server"), &directory.path().join("own"));
+    init_repo(server);
+    add_base_commit(server);
+    fs::write(server.join("readme"), b"server").unwrap();
+    git(server, &["commit", "-qam", "server"]);
+    git(server, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", server.display());
+    let clone = ["clone", "-q", "--filter=blob:limit=1m", &url, path.to_str().unwrap()];
+    git(directory.path(), &clone);
+    let (id, blob) = text_purged_fixture(path);
+    let fetched = commit_of_a_deleted_branch(server);
+    git(server, &["update-ref", "refs/pull/5/head", &fetched]);
+    git(path, &["fetch", "-q", "origin", "refs/pull/5/head"]);
+    let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with("FETCH_HEAD: "), "{kept:?}");
+    assert!(kept[0].contains("partial clone"), "{kept:?}");
+    let objects = git(path, &["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]);
+    assert!(objects.lines().any(|oid| oid == git(server, &["rev-parse", "HEAD:readme"])));
+    assert!(!objects.lines().any(|oid| oid == blob));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn a_kept_pack_stops_a_text_purge_only_for_content_known_to_be_purged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (id, blob) = text_purged_fixture(path);
+    let purged = keep_in_a_pack(directory.path(), path, &blob);
+    assert_refused_untouched(path, path, &id, &purged);
+    fs::remove_file(path.join(format!(".git/objects/pack/{purged}.keep"))).unwrap();
+    let (_, unchecked) = fetched_other_version(directory.path(), path);
+    let name = keep_in_a_pack(directory.path(), path, &unchecked);
+    let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with("FETCH_HEAD: ") && kept[0].contains(&name), "{kept:?}");
+    assert!(!object_exists(path, &blob));
+    assert!(object_exists(path, &unchecked));
     assert_strict_fsck_is_clean(path);
 }
 

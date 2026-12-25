@@ -83,6 +83,9 @@ pub fn finalized(purge_id: &str, finalized: &PurgeFinalized) -> String {
     for reflog in &finalized.removed_reflogs {
         text.push_str(&format!("{REMOVED_REFLOG_NOTICE}: {}\n", sanitize(reflog)));
     }
+    for kept in &finalized.kept_unchecked {
+        text.push_str(&format!("{}\n", sanitize(kept)));
+    }
     text
 }
 

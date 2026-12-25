@@ -104,4 +104,5 @@ pub struct PurgeManifest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeFinalized {
     pub removed_reflogs: Vec<String>,
+    pub kept_unchecked: Vec<String>,
 }

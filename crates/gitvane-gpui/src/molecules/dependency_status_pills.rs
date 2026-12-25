@@ -4,6 +4,7 @@ use gpui::{Div, SharedString};
 
 use crate::atoms::{BadgeTone, ChipSize, meta_text, outline_badge, outline_chip, tinted_badge};
 use crate::copy;
+use crate::element_ids::DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR;
 use crate::model::{DependencyStatus, SeverityBand, StatusNote, severity_style};
 use crate::theme;
 
@@ -42,6 +43,7 @@ pub fn dependency_status_pills(
             outline_chip(SharedString::from(text.clone()), tone, ChipSize::Compact)
                 .flex_shrink_1()
                 .min_w_0()
+                .debug_selector(|| DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR.to_owned())
         }))
         .children(update)
 }

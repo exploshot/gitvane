@@ -4,6 +4,7 @@ use gpui::{Div, ElementId, FontWeight, Stateful};
 
 use crate::atoms::{ClickHandler, badge, meta_text, muted_text, pressable};
 use crate::copy;
+use crate::element_ids::stack_layer_row_selector;
 use crate::model::ReviewStackLayer;
 use crate::model::StackGrid;
 use crate::theme::ThemeStyle;
@@ -43,6 +44,7 @@ pub fn stack_layer_row(
         .truncate()
         .when(layer.is_current(), |title| title.font_weight(FontWeight::SEMIBOLD))
         .child(layer.branch.clone());
+    let branch = layer.branch.clone();
     let row = layout::inline(layout::NORMAL)
         .child(title)
         .children(layer.relation.map(|relation| meta_text(relation.label())))
@@ -50,7 +52,8 @@ pub fn stack_layer_row(
         .child(match layer.number {
             Some(number) => meta_text(copy::pr_number(number)),
             None => meta_text(copy::REVIEW_STACK_UNBOUND),
-        });
+        })
+        .debug_selector(move || stack_layer_row_selector(&branch));
     match on_click {
         Some(on_click) => pressable(row, id, Some(on_click)),
         None => row.id(id),

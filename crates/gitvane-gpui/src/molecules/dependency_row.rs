@@ -15,7 +15,7 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
     DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
-    dependencies_part_id, dependencies_row_id,
+    DEPENDENCY_STATUS_COLUMN_SELECTOR, dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
@@ -195,9 +195,9 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
         DependencyColumn::Status if row.status_unreported => {
             frame.child(div().text_color(rgb(palette.text_faint)).child(row.status.label))
         }
-        DependencyColumn::Status => {
-            frame.child(dependency_status_pills(row.status, &row.status_note, None))
-        }
+        DependencyColumn::Status => frame
+            .debug_selector(|| DEPENDENCY_STATUS_COLUMN_SELECTOR.to_owned())
+            .child(dependency_status_pills(row.status, &row.status_note, None)),
     }
 }
 

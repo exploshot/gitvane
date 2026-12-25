@@ -15,20 +15,25 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, RAIL_DASHBOARD_ID, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
-    repository_action_selector, tab_close_id, tab_local_selector, tab_remote_host_selector,
-    tab_repository_id, tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
+    MESSAGE_TOAST_SELECTOR, PR_NAV_SELECTOR, QUEUE_FOOTER_ID, RAIL_DASHBOARD_ID,
+    TAB_UNAVAILABLE_BODY_ID, message_entry_selector, repository_action_selector, tab_close_id,
+    tab_local_selector, tab_remote_host_selector, tab_repository_id, tab_unavailable_selector,
+    toast_action_selector, unavailable_state_selector,
 };
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RemoteHealth, TabStatus};
 use gitvane_gpui::molecules::{TabRepository, WorkspaceTab, workspace_tab};
+use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{
     DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
 };
 use gitvane_gpui::theme;
-use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
+use gitvane_gpui::views::{
+    AppShell, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView, PullRequestPanel,
+};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, div,
@@ -705,4 +710,40 @@ impl Render for TabHost {
             |_, _, _| {},
         ))
     }
+}
+
+#[test]
+fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
+    let fixture = fixture(Vec::new());
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let session = dashboard_session(&fixture, &store);
+    let repository_runtime = RepositoryRuntime::new(fixture._tokio.handle().clone(), session);
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(store, SpendCaller::ManualRefresh).expect("environment"),
+    );
+    let pr_runtime =
+        Arc::new(PullRequestRuntime::new(fixture._tokio.handle().clone(), environment));
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let messages = cx.new(|_| MessageCentre::new());
+    let panel = cx.new(|cx| PullRequestPanel::new(pr_runtime, messages.clone(), cx));
+    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
+    let dashboard = cx.new(|cx| {
+        DashboardView::new(fixture.runtime.clone(), messages.clone(), probe, cx)
+            .with_pull_requests(panel, cx)
+    });
+    let shell_dashboard = dashboard.clone();
+    let shell_messages = messages.clone();
+    let (_shell, window) = cx.add_window_view(move |_, cx| {
+        AppShell::new(shell_dashboard, shell_messages, cx).with_repository(repository_runtime, cx)
+    });
+    support::redraw(window);
+    click_support::click(window, QUEUE_FOOTER_ID.to_owned());
+    support::redraw(window);
+    assert!(
+        support::bounds(window, PR_NAV_SELECTOR.to_owned()).is_some(),
+        "the pull requests view never showed after the queue link was clicked"
+    );
 }

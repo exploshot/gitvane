@@ -1,8 +1,10 @@
 use std::path::Path;
 
 use gitvane_gpui::element_ids::{
-    CONFLICT_OURS_ID, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, operation_button_id,
+    CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, conflict_pick_lines_selector,
+    operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
@@ -10,7 +12,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
 use gitvane_gpui::views::AppShell;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
     MergeConflict,
@@ -152,18 +154,27 @@ fn mount_with_a_choice<'a>(
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, &'a mut VisualTestContext) {
+    mount_with_a_named_branch(cx, tokio, root, "topic")
+}
+
+fn mount_with_a_named_branch<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+    branch: &str,
+) -> (Entity<AppShell>, &'a mut VisualTestContext) {
     let repository = repository_mount::init_repository(root);
     let write = |body: &str| {
         let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n{}", "same\n".repeat(200)))];
         repository_mount::commit_files(&repository, &files, body);
     };
     write("base");
-    git_fixture::git(&repository, &["checkout", "--quiet", "-b", "topic"]);
+    git_fixture::git(&repository, &["checkout", "--quiet", "-b", branch]);
     write("theirs");
     git_fixture::git(&repository, &["checkout", "--quiet", "-"]);
     write("ours");
     let merge = test_support::isolated_git_command(&repository)
-        .args(["merge", "topic"])
+        .args(["merge", branch])
         .output()
         .expect("merge");
     assert!(!merge.status.success(), "the merge must stop on the conflict");
@@ -232,4 +243,32 @@ fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
         reread.selected().unwrap().editor.as_ref().unwrap().text(),
         "BORDER_AND_FIRST\nbetween\nTHEIRS_SECOND\nafter\n"
     );
+}
+
+#[test]
+fn the_pick_lines_box_stays_inside_its_column_in_a_narrow_window() {
+    const NARROW_WINDOW_WIDTH_PX: f32 = 900.0;
+    const NARROW_WINDOW_HEIGHT_PX: f32 = 900.0;
+    const LONG_BRANCH_NAME: &str = "a-very-long-topic-branch-name-that-does-not-fit-the-column";
+
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, window) =
+        mount_with_a_named_branch(&mut cx, &tokio, root.path(), LONG_BRANCH_NAME);
+    window.simulate_resize(size(px(NARROW_WINDOW_WIDTH_PX), px(NARROW_WINDOW_HEIGHT_PX)));
+    support::redraw(window);
+
+    let section = support::bounds(window, CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
+        .expect("line picker section never rendered");
+    for slug in [CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_THEIRS_SLUG] {
+        let selector = conflict_pick_lines_selector(slug);
+        let pick_lines = support::bounds(window, selector).expect("pick lines box");
+        assert!(
+            pick_lines.right() <= section.right(),
+            "{slug} box right edge {:?} escapes its column right edge {:?}",
+            pick_lines.right(),
+            section.right()
+        );
+    }
 }

@@ -23,6 +23,7 @@ const DEPENDENCY_MANIFESTS_MORE_ID: &str = "dependencies-manifests-more";
 
 pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let palette = theme::palette();
+    let selector = title.to_owned();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
     layout::column(layout::NORMAL)
@@ -30,6 +31,7 @@ pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static
         .pt(px(theme::SPACE_12_PX))
         .border_t_1()
         .border_color(rgb(palette.panel_border))
+        .debug_selector(move || selector)
         .child(caps_title(title).text_color(rgb(palette.text_faint)))
         .child(layout::column(layout::COMPACT).children(body).children(fallback))
 }

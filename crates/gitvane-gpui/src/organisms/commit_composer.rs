@@ -12,14 +12,14 @@ use crate::element_ids::{
     COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SELECTOR,
     COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
-use crate::model::AmendState;
+use crate::model::{AmendState, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct CommitComposer {
     pub amend: bool,
-    pub remote_warning: Option<SharedString>,
+    pub remote_warning: Option<RemoteRewriteNote>,
     pub amend_state: AmendState,
     pub staged: usize,
     pub committing: bool,
@@ -184,14 +184,14 @@ pub fn commit_composer(
             }));
         layout::column(px(theme::SPACE_8_PX))
             .children(props.amend.then(|| {
-                div().h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX)).flex_shrink_0().children(
-                    props.remote_warning.clone().map(|text| {
+                div().h(px(theme::COMPOSER_AMEND_NOTE_HEIGHT_PX)).flex_shrink_0().children(
+                    props.remote_warning.clone().map(|note| {
                         div()
                             .id(COMPOSER_AMEND_WARNING_ID)
                             .min_w_0()
-                            .truncate()
-                            .hint(text.clone())
-                            .child(muted_text(text))
+                            .line_clamp(theme::COMPOSER_AMEND_NOTE_LINES)
+                            .hint(note.full)
+                            .child(muted_text(note.summary))
                     }),
                 )
             }))

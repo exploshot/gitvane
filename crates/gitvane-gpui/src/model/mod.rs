@@ -300,7 +300,7 @@ pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,
     HunkState, LineSelection, PaneLine, PaneText, ResultEditor,
 };
-pub use consequence::{ConsequenceRead, ConsequenceView};
+pub use consequence::{ConsequenceRead, ConsequenceView, RemoteRewriteNote};
 pub use constellation::{
     AnalysisState, CARD_GUTTERS, CardHunk, CardNote, CardRows, CardThread, Constellation,
     ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,

@@ -7,9 +7,9 @@ use shared_types::{
 };
 use workspace_runtime::graph_rows::RailLevel;
 
-const TRUNK: &str = "main";
+pub(crate) const TRUNK: &str = "main";
 
-fn node(branch: &str) -> StackNode {
+pub(crate) fn node(branch: &str) -> StackNode {
     StackNode {
         branch_name: branch.to_owned(),
         tip_oid: format!("{branch}-oid"),
@@ -17,7 +17,7 @@ fn node(branch: &str) -> StackNode {
     }
 }
 
-fn edge(child: &str, parent: &str) -> StackEdge {
+pub(crate) fn edge(child: &str, parent: &str) -> StackEdge {
     StackEdge {
         child_branch: child.to_owned(),
         parent_branch: parent.to_owned(),
@@ -26,7 +26,7 @@ fn edge(child: &str, parent: &str) -> StackEdge {
     }
 }
 
-fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
+pub(crate) fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
     Stack {
         id: StackId::new("stack".to_owned()),
         repository_identity: "repository".to_owned(),

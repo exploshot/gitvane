@@ -744,11 +744,8 @@ impl RepositoryView {
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
         let commit_blocked = self.shown().mutating() || refusal.is_some();
-        let remote_warning = self
-            .noticed
-            .remote_rewrite
-            .as_ref()
-            .and_then(|read| crate::model::ConsequenceView::of(read).lines.into_iter().next());
+        let remote_warning =
+            self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
         let docked = commit_composer(
             summary,
             description,

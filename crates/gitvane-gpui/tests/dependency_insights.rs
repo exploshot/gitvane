@@ -1,12 +1,27 @@
+use std::rc::Rc;
+
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
     FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus,
 };
+use gpui::{App, Context, IntoElement, Render, TestAppContext, Window, div, px};
+
+use gitvane_gpui::atoms::{ActionHandler, BadgeTone, FocusRing, IconName};
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{
-    DependencyInsightsModel, DependencyInventoryBody, DependencyLineView, ExploreData, FacetGroup,
-    PackageId, RefSide,
+use gitvane_gpui::element_ids::{
+    DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR,
 };
+use gitvane_gpui::model::{
+    DependencyAction, DependencyDetailView, DependencyInsightsModel, DependencyInventoryBody,
+    DependencyInventoryRowView, DependencyLineView, DependencyStatus, ExploreData, ExploreView,
+    FacetGroup, PackageFactsView, PackageId, RefSide, StatusNote,
+};
+use gitvane_gpui::molecules::inventory_row;
+use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
+use gitvane_gpui::theme;
+
+use crate::support;
+
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryIdentifier, AdvisoryProvenance,
     AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison, DependencyIdentity,
@@ -966,4 +981,151 @@ fn inventory_tree_reference_target_stays_fixed_when_an_earlier_branch_opens() {
     read.direct.clear();
     model.apply_inventory(reload.generation, inventory);
     assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoManifests);
+}
+
+const INVENTORY_ROW_HOST_WIDTH_PX: f32 = 1280.0;
+
+fn vulnerable_cooldown_bypassed_row() -> DependencyInventoryRowView {
+    DependencyInventoryRowView {
+        key: PackageId::of(&root_identity()),
+        name: "demo-package".to_owned(),
+        version: "1.0.0".to_owned(),
+        ecosystem: Ecosystem::CratesIo.name(),
+        manifest: MANIFEST.to_owned(),
+        direct: true,
+        wanted: None,
+        latest: None,
+        age_days: None,
+        update: None,
+        advisories: 0,
+        severity: None,
+        stay_allowed: true,
+        status: DependencyStatus {
+            text: copy::DEPENDENCY_FILTER_VULNERABLE,
+            label: copy::DEPENDENCY_FILTER_VULNERABLE,
+            tone: BadgeTone::Critical,
+            icon: IconName::TriangleAlert,
+        },
+        advisories_unchecked: false,
+        status_unreported: false,
+        ecosystem_tone: BadgeTone::Neutral,
+        status_note: StatusNote::Marker(
+            copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED.to_owned(),
+            BadgeTone::Warning,
+        ),
+        selected: false,
+        menu_open: false,
+    }
+}
+
+struct InventoryRowHost {
+    row: DependencyInventoryRowView,
+}
+
+impl Render for InventoryRowHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let on_action: ActionHandler<DependencyAction> = Rc::new(|_, _| {});
+        div().w(px(INVENTORY_ROW_HOST_WIDTH_PX)).child(inventory_row(&self.row, None, &on_action))
+    }
+}
+
+#[test]
+fn the_cooldown_bypassed_chip_fits_inside_the_status_column() {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let row = vulnerable_cooldown_bypassed_row();
+    let (_, window) = cx.add_window_view(move |_, _| InventoryRowHost { row });
+    support::redraw(window);
+
+    let column = support::bounds(window, DEPENDENCY_STATUS_COLUMN_SELECTOR.to_owned())
+        .expect("status column never rendered");
+    let chip = support::bounds(window, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR.to_owned())
+        .expect("cooldown bypassed chip never rendered");
+    assert!(
+        chip.origin.x >= column.origin.x && chip.right() <= column.right(),
+        "cooldown bypassed chip {chip:?} escapes the status column {column:?}"
+    );
+}
+
+const PACKAGE_FACTS_HOST_FOCUS_ID: &str = "package-facts-host-focus";
+
+fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
+    PackageFactsView {
+        manifests: Vec::new(),
+        hidden_manifests: 0,
+        versions: Vec::new(),
+        advisories: Vec::new(),
+        why,
+        cards: Vec::new(),
+        timeline: Vec::new(),
+        changelog: Vec::new(),
+        can_set: false,
+        stay_enabled: false,
+        form: None,
+        explore: ExploreView::default(),
+    }
+}
+
+fn detail_view_with_facts(facts: PackageFactsView) -> DependencyDetailView {
+    DependencyDetailView {
+        name: "demo-package".to_owned(),
+        row: None,
+        origin: None,
+        status: DependencyStatus {
+            text: copy::DEPENDENCY_FILTER_VULNERABLE,
+            label: copy::DEPENDENCY_FILTER_VULNERABLE,
+            tone: BadgeTone::Critical,
+            icon: IconName::TriangleAlert,
+        },
+        rows: Vec::new(),
+        comparison: Vec::new(),
+        evidence: Vec::new(),
+        corpus: Vec::new(),
+        facts: Some(facts),
+    }
+}
+
+struct PackageFactsHost {
+    view: DependencyDetailView,
+    focus: FocusRing,
+}
+
+impl Render for PackageFactsHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app: &App = cx;
+        let typed: PolicyTyped = Rc::new(|_, _, _, _| {});
+        let host = PolicyHost {
+            element: div().id(PACKAGE_FACTS_HOST_FOCUS_ID),
+            focus: (&self.focus, app),
+            typed,
+        };
+        let on_action: ActionHandler<DependencyAction> = Rc::new(|_, _| {});
+        div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).child(dependency_detail_pane(
+            &self.view,
+            Some(host),
+            &on_action,
+        ))
+    }
+}
+
+#[test]
+fn the_package_detail_draws_the_why_and_update_policy_sections() {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let facts = minimal_package_facts(vec![copy::dependency_why_direct(MANIFEST)]);
+    let view = detail_view_with_facts(facts);
+    let (_, window) =
+        cx.add_window_view(move |_, _| PackageFactsHost { view, focus: FocusRing::default() });
+    support::redraw(window);
+
+    assert!(
+        support::bounds(window, copy::DEPENDENCY_WHY_TITLE.to_owned()).is_some(),
+        "the Why it is here section never drew"
+    );
+    assert!(
+        support::bounds(window, copy::DEPENDENCY_POLICY_CARDS_TITLE.to_owned()).is_some(),
+        "the Update policy section never drew"
+    );
 }

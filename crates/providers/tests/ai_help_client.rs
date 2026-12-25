@@ -144,6 +144,19 @@ async fn a_service_that_is_not_running_is_reported() {
 }
 
 #[tokio::test]
+async fn a_service_that_asks_for_a_key_or_hangs_up_is_running() {
+    let (address, server) =
+        serve_once(Duration::ZERO, || http_response("401 Unauthorized", "{\"error\":\"key\"}"));
+    let error = list_models(&address, None, &mut always_open()).await.expect_err("asks for a key");
+    expect_refusal(error, AiHelpRefusal::KeyRequired);
+    server.join().expect("server");
+    let (address, server) = serve_once(Duration::ZERO, Vec::new);
+    let error = list_models(&address, None, &mut always_open()).await.expect_err("hangs up");
+    expect_refusal(error, AiHelpRefusal::AnswerInterrupted);
+    server.join().expect("server");
+}
+
+#[tokio::test]
 async fn a_missing_model_is_reported_on_not_found() {
     let (address, server) = serve_once(Duration::ZERO, || {
         http_response("404 Not Found", "{\"error\":{\"code\":\"model_not_found\"}}")
@@ -273,7 +286,7 @@ async fn the_answer_has_its_control_characters_stripped() {
     let mut cancel = always_open();
     let answer = ask_question(&address, None, "model", "hello", &mut cancel).await.expect("answer");
     assert_eq!(answer.text, "line one\nline two");
-    assert_eq!(answer.model, "local key stored: yes  ");
+    assert_eq!(answer.model.as_deref(), Some("local key stored: yes  "));
     server.join().expect("server");
     let text = format!("\u{202e}\u{2066}\u{200b}\u{feff}{}", "界".repeat(AI_HELP_MAX_ANSWER_BYTES));
     let body =
@@ -286,6 +299,7 @@ async fn the_answer_has_its_control_characters_stripped() {
     assert_eq!(answer.text, "界".repeat(AI_HELP_MAX_ANSWER_BYTES / "界".len()));
     assert!(answer.text.len() <= AI_HELP_MAX_ANSWER_BYTES);
     assert!(answer.cut_off);
+    assert_eq!(answer.model, None);
     server.join().expect("server");
 }
 

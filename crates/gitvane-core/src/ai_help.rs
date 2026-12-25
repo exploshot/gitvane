@@ -143,32 +143,50 @@ pub struct LocalAiHelpService {
     pub models: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalAiHelpProblem {
+    pub address: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LocalAiHelpSearch {
+    pub service: Option<LocalAiHelpService>,
+    pub silent: Vec<String>,
+    pub problems: Vec<LocalAiHelpProblem>,
+}
+
 pub async fn find_local_ai_help_service(
     address: Option<String>,
-    cancel: watch::Receiver<bool>,
-) -> Result<Option<LocalAiHelpService>> {
+    mut cancel: watch::Receiver<bool>,
+) -> Result<LocalAiHelpSearch> {
     if *cancel.borrow() {
         return Err(refused(AiHelpRefusal::Cancelled));
     }
-    if let Some(address) = address {
-        validate_ai_help_local_address(&address)?;
-        let mut cancel = cancel;
-        let models = list_models(&address, None, &mut cancel).await?;
-        return Ok(Some(LocalAiHelpService { address, models }));
-    }
-    for address in LOCAL_SERVICE_CANDIDATES {
-        let mut probe = cancel.clone();
-        match list_models(address, None, &mut probe).await {
+    let addresses = match address {
+        Some(address) => {
+            validate_ai_help_local_address(&address)?;
+            vec![address]
+        }
+        None => LOCAL_SERVICE_CANDIDATES.map(str::to_owned).to_vec(),
+    };
+    let mut search = LocalAiHelpSearch::default();
+    for address in addresses {
+        match list_models(&address, None, &mut cancel).await {
             Ok(models) => {
-                return Ok(Some(LocalAiHelpService { address: address.to_owned(), models }));
+                search.service = Some(LocalAiHelpService { address, models });
+                break;
             }
-            Err(Error::AiHelp { reason: AiHelpRefusal::Cancelled }) => {
-                return Err(refused(AiHelpRefusal::Cancelled));
+            Err(error @ Error::AiHelp { reason: AiHelpRefusal::Cancelled }) => return Err(error),
+            Err(Error::AiHelp { reason: AiHelpRefusal::ServiceNotRunning }) => {
+                search.silent.push(address);
             }
-            Err(_) => continue,
+            Err(error) => {
+                search.problems.push(LocalAiHelpProblem { address, reason: error.to_string() });
+            }
         }
     }
-    Ok(None)
+    Ok(search)
 }
 
 fn stored_key(handle: Option<&str>) -> Result<Option<ModelSecret>> {
@@ -264,14 +282,6 @@ pub async fn ai_help_status(store: Arc<SqlStore>) -> Result<AiHelpStatus> {
     .await
 }
 
-pub async fn ai_help_service(store: Arc<SqlStore>) -> Result<AiHelpServiceIdentity> {
-    blocking(move || {
-        let settings = store::get_ai_help_settings(&store)?;
-        Ok(connection(&store, &settings)?.service)
-    })
-    .await
-}
-
 pub async fn list_ai_help_models(
     store: Arc<SqlStore>,
     cancel: watch::Receiver<bool>,
@@ -321,6 +331,27 @@ fn consent_state(
     }
 }
 
+fn consent_service(store: &SqlStore) -> Result<AiHelpServiceIdentity> {
+    let service = connection(store, &store::get_ai_help_settings(store)?)?.service;
+    if service.account.is_none() {
+        return Err(refused(AiHelpRefusal::ConsentNotNeeded));
+    }
+    Ok(service)
+}
+
+pub async fn ai_help_consent_service(
+    store: Arc<SqlStore>,
+    repository: RepositoryEndpoint,
+) -> Result<AiHelpServiceIdentity> {
+    blocking(move || {
+        let directory = repository_directory(&repository)?;
+        let service = consent_service(&store)?;
+        repository_clone(directory)?;
+        Ok(service)
+    })
+    .await
+}
+
 pub async fn set_ai_help_consent(
     store: Arc<SqlStore>,
     repository: RepositoryEndpoint,
@@ -328,12 +359,8 @@ pub async fn set_ai_help_consent(
     granted: bool,
 ) -> Result<()> {
     blocking(move || {
-        let settings = store::get_ai_help_settings(&store)?;
-        if connection(&store, &settings)?.service != shown {
+        if consent_service(&store)? != shown {
             return Err(refused(AiHelpRefusal::ServiceChanged));
-        }
-        if shown.account.is_none() {
-            return Err(refused(AiHelpRefusal::ConsentNotNeeded));
         }
         let clone = repository_clone(repository_directory(&repository)?)?;
         for model in shown.models.distinct_models() {
@@ -351,6 +378,22 @@ pub async fn set_ai_help_consent(
     .await
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiHelpConsentClone {
+    Current,
+    Earlier,
+    Unreadable,
+}
+
+fn consent_clone(directory: &str, recorded: &str) -> AiHelpConsentClone {
+    match clone_identity(Path::new(directory)) {
+        Ok(Some(identity)) if identity == recorded => AiHelpConsentClone::Current,
+        Ok(_) => AiHelpConsentClone::Earlier,
+        Err(_) => AiHelpConsentClone::Unreadable,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AiHelpConsentRecord {
     pub repository_directory: String,
@@ -360,6 +403,7 @@ pub struct AiHelpConsentRecord {
     pub service_identity: String,
     pub set_at_ms: i64,
     pub granted: bool,
+    pub made_for: AiHelpConsentClone,
 }
 
 pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<Vec<AiHelpConsentRecord>> {
@@ -377,6 +421,7 @@ pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<Vec<AiHelpCon
                     .find(|profile| Some(&profile.id) == account.as_ref())
                     .map(|profile| profile.label.clone());
                 Ok(AiHelpConsentRecord {
+                    made_for: consent_clone(&repository_directory, &record.directory_identity),
                     repository_directory,
                     address,
                     model,
@@ -627,9 +672,17 @@ pub struct AiHelpRequestDetails {
 #[serde(transparent)]
 pub struct AiHelpPreparedRequest {
     details: AiHelpRequestDetails,
+    #[serde(skip)]
+    size_shown: bool,
 }
 
 impl AiHelpPreparedRequest {
+    #[must_use]
+    pub fn size_shown(mut self) -> Self {
+        self.size_shown = true;
+        self
+    }
+
     pub fn details(&self) -> &AiHelpRequestDetails {
         &self.details
     }
@@ -638,9 +691,10 @@ impl AiHelpPreparedRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct AiHelpAskResponse {
     pub text: String,
-    pub model: String,
+    pub model: Option<String>,
     pub elapsed_ms: u64,
     pub cut_off: bool,
+    pub paid_use_unsaved: Option<String>,
 }
 
 pub async fn prepare(
@@ -690,16 +744,25 @@ fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPrepare
             size_must_be_shown,
             consent,
         },
+        size_shown: false,
     })
 }
 
-fn release_key(store: &SqlStore, details: &AiHelpRequestDetails) -> Result<Option<ModelSecret>> {
+struct PaidUse {
+    clone: RepositoryClone,
+    consent_key: String,
+}
+
+fn release_key(
+    store: &SqlStore,
+    details: &AiHelpRequestDetails,
+) -> Result<(Option<ModelSecret>, Option<PaidUse>)> {
     let connection = connection(store, &store::get_ai_help_settings(store)?)?;
     if connection.service != details.service {
         return Err(refused(AiHelpRefusal::ServiceChanged));
     }
     if details.service.account.is_none() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let clone = repository_clone(details.repository_directory.clone())?;
     let consent_key = consent_key(&details.service, &details.model)?;
@@ -709,10 +772,27 @@ fn release_key(store: &SqlStore, details: &AiHelpRequestDetails) -> Result<Optio
         AiHelpConsentState::NeedsConsent => return Err(refused(AiHelpRefusal::ConsentRequired)),
     }
     let key = stored_key(connection.handle.as_deref())?;
-    if details.may_cost_money {
-        store::record_ai_help_paid_use(store, &clone.directory, &clone.identity, &consent_key)?;
-    }
-    Ok(key)
+    Ok((key, details.may_cost_money.then_some(PaidUse { clone, consent_key })))
+}
+
+fn answered(outcome: &Result<AiHelpAnswer>) -> bool {
+    matches!(
+        outcome,
+        Ok(_)
+            | Err(Error::AiHelp {
+                reason: AiHelpRefusal::AnswerCutOff
+                    | AiHelpRefusal::EmptyAnswer
+                    | AiHelpRefusal::FormatNotUnderstood
+            })
+    )
+}
+
+async fn record_paid_use(store: Arc<SqlStore>, paid: Option<PaidUse>) -> Result<()> {
+    let Some(PaidUse { clone, consent_key }) = paid else { return Ok(()) };
+    blocking(move || {
+        store::record_ai_help_paid_use(&store, &clone.directory, &clone.identity, &consent_key)
+    })
+    .await
 }
 
 pub async fn send(
@@ -723,21 +803,34 @@ pub async fn send(
     if *cancel.borrow() {
         return Err(refused(AiHelpRefusal::Cancelled));
     }
-    let details = prepared.details;
-    let (details, key) = blocking(move || {
-        let key = release_key(&store, &details)?;
-        Ok((details, key))
+    let AiHelpPreparedRequest { details, size_shown } = prepared;
+    if details.size_must_be_shown && !size_shown {
+        return Err(refused(AiHelpRefusal::SizeNotShown));
+    }
+    let releasing = Arc::clone(&store);
+    let (details, key, paid) = blocking(move || {
+        let (key, paid) = release_key(&releasing, &details)?;
+        Ok((details, key, paid))
     })
     .await?;
-    let answer: AiHelpAnswer = ask_question(
+    let outcome = ask_question(
         &details.service.address,
         key.as_ref(),
         &details.model,
         &details.prompt,
         &mut cancel,
     )
-    .await?;
+    .await;
+    let recorded = if answered(&outcome) { record_paid_use(store, paid).await } else { Ok(()) };
+    let answer = match outcome {
+        Ok(answer) => answer,
+        Err(error) => {
+            recorded?;
+            return Err(error);
+        }
+    };
     Ok(AiHelpAskResponse {
+        paid_use_unsaved: recorded.err().map(|error| error.to_string()),
         text: answer.text,
         model: answer.model,
         elapsed_ms: millis_of(answer.elapsed),
@@ -747,7 +840,8 @@ pub async fn send(
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AiHelpTestAnswer {
-    pub model: String,
+    pub asked: String,
+    pub model: Option<String>,
     pub elapsed_ms: u64,
 }
 
@@ -785,8 +879,11 @@ pub async fn test_ai_help_connection_with_settings(
                         Error::AiHelpModel { model: (*model).to_owned(), source: Box::new(error) }
                     }
                 })?;
-        answers
-            .push(AiHelpTestAnswer { model: answer.model, elapsed_ms: millis_of(answer.elapsed) });
+        answers.push(AiHelpTestAnswer {
+            asked: (*model).to_owned(),
+            model: answer.model,
+            elapsed_ms: millis_of(answer.elapsed),
+        });
     }
     Ok(AiHelpTestReport {
         answers,

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpStatus, AiHelpTestReport, ai_help_service, ai_help_status, list_ai_help_models,
+    AiHelpStatus, AiHelpTestReport, ai_help_consent_service, ai_help_status, list_ai_help_models,
     set_ai_help_consent, set_ai_help_settings, test_ai_help_connection,
 };
 use serde::Serialize;
@@ -27,7 +27,9 @@ const KEY_STORED_UNKNOWN: &str = "not known";
 const NO_ACCOUNT: &str = "none, a service on this computer";
 const INVALID_CONFIGURATION: &str = "choose --service local --address or --service account --account, and --model or all three function models";
 const AI_DISABLED: &str = "AI help is off\n";
-const CONSENT_NEEDS_TERMINAL: &str = "without a terminal, pass --allow or --decline";
+const MODEL_NOT_NAMED: &str = "the service did not name its model";
+const CONSENT_NEEDS_TERMINAL: &str =
+    "without a terminal, pass --allow with the address of the service, or --decline";
 const CONSENT_PROMPT: &str = "Anything but y declines it [y/N] ";
 
 fn invalid(reason: &str) -> Error {
@@ -98,7 +100,11 @@ fn test_text(report: &AiHelpTestReport) -> String {
         .answers
         .iter()
         .map(|answer| {
-            format!("model: {}\ntime: {:.1}s\n", answer.model, answer.elapsed_ms as f64 / 1000.0)
+            let model = match &answer.model {
+                Some(model) => format!("model: {model}"),
+                None => format!("asked for: {}\n{MODEL_NOT_NAMED}", views::sanitize(&answer.asked)),
+            };
+            format!("{model}\ntime: {:.1}s\n", answer.elapsed_ms as f64 / 1000.0)
         })
         .collect::<String>();
     let note = if report.local {
@@ -118,6 +124,19 @@ struct SavedConsent<'a> {
     allowed: bool,
 }
 
+fn named_service(address: &str, service: &AiHelpServiceIdentity) -> Result<(), Failure> {
+    eprint!("{}", service_text(service));
+    if address.trim_end_matches('/') == service.address.trim_end_matches('/') {
+        return Ok(());
+    }
+    let reason = format!(
+        "--allow names {}, but the saved service is {}; nothing was allowed",
+        views::sanitize(address),
+        views::sanitize(&service.address)
+    );
+    Err(Error::Validation { reason }.into())
+}
+
 async fn asked_consent(repository: &str, service: &AiHelpServiceIdentity) -> Result<bool, Failure> {
     history::require_terminal(CONSENT_NEEDS_TERMINAL)?;
     eprint!(
@@ -135,11 +154,14 @@ async fn consent(store: Arc<store::SqlStore>, args: ConsentArgs) -> Result<Outpu
     } else {
         RepositoryEndpoint::Local { path: repository.as_str().into() }
     };
-    let service = ai_help_service(Arc::clone(&store)).await?;
-    let allowed = if allow || decline || service.account.is_none() {
-        allow
-    } else {
-        asked_consent(&repository, &service).await?
+    let service = ai_help_consent_service(Arc::clone(&store), endpoint.clone()).await?;
+    let allowed = match (allow, decline) {
+        (Some(address), _) => {
+            named_service(&address, &service)?;
+            true
+        }
+        (None, true) => false,
+        (None, false) => asked_consent(&repository, &service).await?,
     };
     set_ai_help_consent(store, endpoint, service.clone(), allowed).await?;
     let saved = SavedConsent { repository: &repository, service: &service, allowed };
@@ -198,8 +220,13 @@ impl SetArgs {
 pub struct ConsentArgs {
     #[arg(value_name = "REPOSITORY")]
     pub repository: String,
-    #[arg(long, conflicts_with = "decline")]
-    pub allow: bool,
+    #[arg(
+        long,
+        value_name = "SERVICE_ADDRESS",
+        conflicts_with = "decline",
+        help = "Allow the saved service, named by its address as gv ai status shows it"
+    )]
+    pub allow: Option<String>,
     #[arg(long)]
     pub decline: bool,
 }

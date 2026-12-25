@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, Div, Task, WeakEntity};
+use gpui::{App, AsyncApp, Context, Div, Entity, Task, WeakEntity};
 use shared_types::account_registry::AccountProfile;
 use shared_types::ai_help::{AiHelpProblem, AiHelpSettings};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use super::{SettingsView, report_to};
 use crate::copy;
 use crate::jobs::{JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
-use crate::messages::MessageKind;
+use crate::messages::{MessageCentre, MessageKind};
 use crate::model::{
     AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpLoad, ManagedCommand, ManagedPage,
     ManagementConfirmation,
@@ -30,10 +30,27 @@ pub(super) struct AiHelpState {
     reload_pending: bool,
     watch: Option<Task<()>>,
     accounts: Vec<AccountProfile>,
-    consents: Vec<AiHelpConsentRecord>,
+    consents: Option<Vec<AiHelpConsentRecord>>,
     discovered_models: Vec<String>,
     finding: bool,
     testing: bool,
+}
+
+fn report_search(
+    messages: &Entity<MessageCentre>,
+    summary: &'static str,
+    detail: String,
+    cx: &mut App,
+) {
+    report_to(
+        messages,
+        copy::AI_HELP_FIND_GROUP,
+        MessageKind::SettingsFailed,
+        None,
+        summary,
+        detail,
+        cx,
+    );
 }
 
 impl SettingsView {
@@ -125,7 +142,7 @@ impl SettingsView {
                     }
                     view.ai_help.saved = overview.status.settings;
                     view.ai_help.accounts = overview.accounts;
-                    view.ai_help.consents = overview.consents;
+                    view.ai_help.consents = Some(overview.consents);
                     view.ai_help.problem = overview.status.problem;
                     view.ai_help.load = AiHelpLoad::Loaded;
                 }
@@ -154,6 +171,7 @@ impl SettingsView {
         self.ai_help.form.mark_saved();
         self.ai_help.saved = settings.clone();
         self.ai_help.problem = None;
+        self.ai_help.load = AiHelpLoad::Loaded;
     }
 
     pub(super) fn ai_help_body(&self, cx: &mut Context<Self>) -> Div {
@@ -168,7 +186,7 @@ impl SettingsView {
             testing: state.testing,
             test_line: state.form.test_line.as_deref(),
             test_failed: state.form.test_failed,
-            consents: &state.consents,
+            consents: state.consents.as_deref(),
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         };
         ai_help_section(&view, &Self::ai_help_handler(cx))
@@ -288,31 +306,30 @@ impl SettingsView {
                     outcome,
                 ) {
                     Ok(AiHelpDiscovery::Ignored) => {}
-                    Ok(AiHelpDiscovery::Found(models)) => {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(copy::AI_HELP_FIND_GROUP, cx)
-                        });
+                    Ok(AiHelpDiscovery::Found { models, problems }) => {
                         view.ai_help.discovered_models = models;
+                        if problems.is_empty() {
+                            messages.update(cx, |messages, cx| {
+                                messages.dismiss_group(copy::AI_HELP_FIND_GROUP, cx)
+                            });
+                        } else {
+                            let lines = copy::ai_help_search_lines(&[], &problems);
+                            report_search(&messages, copy::AI_HELP_FIND_FAILED, lines, cx);
+                        }
                     }
-                    Ok(AiHelpDiscovery::NotFound) => report_to(
-                        &messages,
-                        copy::AI_HELP_FIND_GROUP,
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::AI_HELP_FIND_FAILED,
-                        copy::AI_HELP_FIND_NONE_FOUND.to_owned(),
-                        cx,
-                    ),
+                    Ok(AiHelpDiscovery::NotFound { silent, problems }) => {
+                        let summary = if problems.is_empty() {
+                            copy::AI_HELP_FIND_NONE_FOUND
+                        } else {
+                            copy::AI_HELP_FIND_FAILED
+                        };
+                        let lines = copy::ai_help_search_lines(&silent, &problems);
+                        report_search(&messages, summary, lines, cx);
+                    }
                     Err(error) if is_cancelled(&error) => {}
-                    Err(error) => report_to(
-                        &messages,
-                        copy::AI_HELP_FIND_GROUP,
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::AI_HELP_FIND_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
+                    Err(error) => {
+                        report_search(&messages, copy::AI_HELP_FIND_FAILED, error.to_string(), cx)
+                    }
                 }
             },
         );

@@ -165,7 +165,7 @@ fn test_results_depend_on_the_service_and_models_used() {
 
 #[test]
 fn discovery_survives_model_edits_and_rejects_another_address() {
-    use gitvane_core::ai_help::LocalAiHelpService;
+    use gitvane_core::ai_help::{LocalAiHelpProblem, LocalAiHelpSearch, LocalAiHelpService};
     use gitvane_gpui::model::AiHelpDiscovery;
     let mut form = AiHelpForm::default();
     form.set_choice(AiHelpServiceChoice::Local);
@@ -175,14 +175,21 @@ fn discovery_survives_model_edits_and_rejects_another_address() {
         address: "http://localhost:8080/v1".to_owned(),
         models: vec!["discovered model".to_owned()],
     };
+    let problems = vec![LocalAiHelpProblem {
+        address: "http://localhost:11434/v1".to_owned(),
+        reason: "the service asks for a key".to_owned(),
+    }];
+    let search =
+        LocalAiHelpSearch { service: Some(found), silent: Vec::new(), problems: problems.clone() };
     assert_eq!(
-        form.complete_discovery(&address, false, Ok(Some(found))).expect("discovery"),
-        AiHelpDiscovery::Found(vec!["discovered model".to_owned()])
+        form.complete_discovery(&address, false, Ok(search)).expect("discovery"),
+        AiHelpDiscovery::Found { models: vec!["discovered model".to_owned()], problems }
     );
     assert_eq!(form.text(AiHelpFormField::SharedModel), "typed while finding");
     assert_eq!(form.address, "http://localhost:8080/v1");
     assert_eq!(
-        form.complete_discovery(&address, false, Ok(None)).expect("stale discovery"),
+        form.complete_discovery(&address, false, Ok(LocalAiHelpSearch::default()))
+            .expect("stale discovery"),
         AiHelpDiscovery::Ignored
     );
 }
@@ -239,6 +246,7 @@ fn missing_saved_account_has_a_distinct_state_and_blocks_save() {
 
 #[test]
 fn cancelled_ai_search_does_not_produce_a_missing_service_report() {
+    use gitvane_core::ai_help::LocalAiHelpSearch;
     use gitvane_gpui::jobs::{JobOutcome, failure_outcome};
     use gitvane_gpui::model::AiHelpDiscovery;
     use shared_errors::{AiHelpRefusal, Error};
@@ -251,12 +259,15 @@ fn cancelled_ai_search_does_not_produce_a_missing_service_report() {
         AiHelpDiscovery::Ignored
     );
     assert_eq!(
-        form.complete_discovery("", true, Ok(None)).expect("cancelled empty result"),
+        form.complete_discovery("", true, Ok(LocalAiHelpSearch::default()))
+            .expect("cancelled empty result"),
         AiHelpDiscovery::Ignored
     );
+    let silent = vec!["http://localhost:1234/v1".to_owned()];
+    let search = LocalAiHelpSearch { silent: silent.clone(), ..LocalAiHelpSearch::default() };
     assert_eq!(
-        form.complete_discovery("", false, Ok(None)).expect("completed search"),
-        AiHelpDiscovery::NotFound
+        form.complete_discovery("", false, Ok(search)).expect("completed search"),
+        AiHelpDiscovery::NotFound { silent, problems: Vec::new() }
     );
 }
 

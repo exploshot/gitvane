@@ -1,3 +1,5 @@
+use std::error::Error as _;
+use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -79,7 +81,7 @@ pub fn is_loopback_address(address: &str) -> Result<bool> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiHelpAnswer {
     pub text: String,
-    pub model: String,
+    pub model: Option<String>,
     pub elapsed: Duration,
     pub cut_off: bool,
 }
@@ -144,7 +146,10 @@ fn status_error(
     if status.is_redirection() {
         return Some(refused(AiHelpRefusal::RedirectRefused));
     }
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+    if status == StatusCode::UNAUTHORIZED && key.is_none() {
+        return Some(refused(AiHelpRefusal::KeyRequired));
+    }
+    if key.is_some() && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Some(refused(AiHelpRefusal::WrongKey));
     }
     let parsed = serde_json::from_slice::<serde_json::Value>(body);
@@ -188,7 +193,7 @@ async fn collect_bounded_body(
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
+        let chunk = chunk.map_err(|_| refused(AiHelpRefusal::AnswerInterrupted))?;
         let remaining = limit - bytes.len();
         if chunk.len() > remaining {
             if success {
@@ -242,7 +247,25 @@ fn client() -> Result<reqwest::Client> {
         .redirect(Policy::none())
         .https_only(false)
         .build()
-        .map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))
+        .map_err(|_| refused(AiHelpRefusal::ServiceUnreachable))
+}
+
+fn nobody_listens(error: &reqwest::Error) -> bool {
+    std::iter::successors(error.source(), |error| error.source())
+        .filter_map(|error| error.downcast_ref::<std::io::Error>())
+        .any(|error| {
+            matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::AddrNotAvailable)
+        })
+}
+
+fn send_refusal(error: &reqwest::Error) -> AiHelpRefusal {
+    if !error.is_connect() {
+        AiHelpRefusal::AnswerInterrupted
+    } else if nobody_listens(error) {
+        AiHelpRefusal::ServiceNotRunning
+    } else {
+        AiHelpRefusal::ServiceUnreachable
+    }
 }
 
 pub async fn list_models(
@@ -261,8 +284,7 @@ pub async fn list_models(
         if let Some(header) = authorization {
             builder = builder.header(reqwest::header::AUTHORIZATION, header);
         }
-        let response =
-            builder.send().await.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
+        let response = builder.send().await.map_err(|error| refused(send_refusal(&error)))?;
         let status = response.status();
         let body =
             collect_bounded_body(response, MAX_MODEL_LIST_BYTES, AiHelpRefusal::ModelListTooLarge)
@@ -358,8 +380,7 @@ pub async fn ask_question(
         if let Some(header) = authorization {
             builder = builder.header(reqwest::header::AUTHORIZATION, header);
         }
-        let response =
-            builder.send().await.map_err(|_| refused(AiHelpRefusal::ServiceNotRunning))?;
+        let response = builder.send().await.map_err(|error| refused(send_refusal(&error)))?;
         let status = response.status();
         let raw =
             collect_bounded_body(response, MAX_ANSWER_RESPONSE_BYTES, AiHelpRefusal::AnswerCutOff)
@@ -387,15 +408,14 @@ pub async fn ask_question(
             .content
             .filter(|content| !content.trim().is_empty())
             .ok_or_else(|| refused(AiHelpRefusal::EmptyAnswer))?;
-        let answered_model = match parsed.model {
-            Some(served) if !served.is_empty() => served,
-            _ => model.to_owned(),
-        };
+        let answered_model = parsed
+            .model
+            .map(|served| truncate_bytes(&clean_line(&served, key), MAX_MODEL_NAME_BYTES))
+            .filter(|served| !served.trim().is_empty());
         let text = clean_text(&content, key);
         let cut_off = text.len() > AI_HELP_MAX_ANSWER_BYTES;
         let text = if cut_off { truncate_bytes(&text, AI_HELP_MAX_ANSWER_BYTES) } else { text };
-        let answered_model = clean_line(&answered_model, key);
-        Ok((truncate_bytes(&answered_model, MAX_MODEL_NAME_BYTES), text, cut_off))
+        Ok((answered_model, text, cut_off))
     })
     .await?;
     Ok(AiHelpAnswer { text, model: answered_model, elapsed: started.elapsed(), cut_off })

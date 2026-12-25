@@ -1,8 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gitvane_core::ai_help::AiHelpConsentRecord;
+use gitvane_core::ai_help::{
+    AiHelpConsentClone, AiHelpConsentRecord, AiHelpTestAnswer, AiHelpTestReport, LocalAiHelpProblem,
+};
 use gitvane_gpui::atoms::ActionHandler;
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     AI_HELP_ADDRESS_ID, AI_HELP_FIND_ID, AI_HELP_SAVE_ID, AI_HELP_SERVICE_MENU_ID,
     AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID, ai_help_consent_revoke_id,
@@ -54,6 +57,7 @@ fn consent(model: &str, granted: bool) -> AiHelpConsentRecord {
         service_identity: model.to_owned(),
         set_at_ms: 1,
         granted,
+        made_for: AiHelpConsentClone::Current,
     }
 }
 
@@ -72,7 +76,7 @@ impl Render for AiHelpHost {
             testing: false,
             test_line: None,
             test_failed: false,
-            consents: &self.consents,
+            consents: Some(&self.consents),
             dirty: self.dirty,
         };
         div().w(px(AI_HELP_HOST_WIDTH_PX)).child(ai_help_section(&view, &on_action))
@@ -156,7 +160,9 @@ fn clicking_revoke_dispatches_begin_revoke_for_that_service() {
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let (mut host, actions) = AiHelpHost::new(AiHelpForm::default(), false);
-    let (allowed, declined) = (consent("model-a", true), consent("model-b", false));
+    let allowed = consent("model-a", true);
+    let mut declined = consent("model-b", false);
+    declined.made_for = AiHelpConsentClone::Earlier;
     host.consents = vec![allowed.clone(), declined.clone()];
     let (_, window) = cx.add_window_view(|_, _| host);
     support::redraw(window);
@@ -169,6 +175,29 @@ fn clicking_revoke_dispatches_begin_revoke_for_that_service() {
     assert_eq!(
         actions.borrow().as_slice(),
         &[AiHelpAction::BeginRevoke(declined), AiHelpAction::BeginRevoke(allowed)]
+    );
+}
+
+#[test]
+fn an_unnamed_model_and_an_unusable_address_are_said_as_they_are() {
+    let report = |model: Option<&str>| AiHelpTestReport {
+        answers: vec![AiHelpTestAnswer {
+            asked: "asked".to_owned(),
+            model: model.map(str::to_owned),
+            elapsed_ms: 7,
+        }],
+        paid: false,
+        local: false,
+    };
+    assert_eq!(copy::ai_help_test_result(&report(Some("served"))), "served answered in 7 ms.");
+    assert_eq!(
+        copy::ai_help_test_result(&report(None)),
+        "Asked for asked: an answer came in 7 ms, but the service did not name its model."
+    );
+    let problem = LocalAiHelpProblem { address: "one".to_owned(), reason: "refused".to_owned() };
+    assert_eq!(
+        copy::ai_help_search_lines(&["two".to_owned()], &[problem]),
+        "one: refused.\ntwo: nothing is running there."
     );
 }
 

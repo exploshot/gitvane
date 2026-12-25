@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gitvane_core::ai_help::{
-    AiHelpAskRequest, AiHelpAskResponse, MaterialCandidate, ai_help_overview, ai_help_service,
-    collect_material, list_ai_help_accounts, list_ai_help_consents, prepare,
-    revoke_ai_help_consent, send, set_ai_help_consent, set_ai_help_settings,
-    test_ai_help_connection,
+    AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentClone, MaterialCandidate,
+    ai_help_consent_service, ai_help_overview, collect_material, list_ai_help_accounts,
+    list_ai_help_consents, prepare, revoke_ai_help_consent, send, set_ai_help_consent,
+    set_ai_help_settings, test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
@@ -31,7 +31,7 @@ async fn ask(
     cancel: watch::Receiver<bool>,
 ) -> shared_errors::Result<AiHelpAskResponse> {
     let prepared = prepare(Arc::clone(&store), request).await?;
-    send(store, prepared, cancel).await
+    send(store, prepared.size_shown(), cancel).await
 }
 
 async fn consent(
@@ -39,7 +39,7 @@ async fn consent(
     directory: &str,
     granted: bool,
 ) -> shared_errors::Result<()> {
-    let shown = ai_help_service(Arc::clone(store)).await?;
+    let shown = ai_help_consent_service(Arc::clone(store), local(directory)).await?;
     set_ai_help_consent(Arc::clone(store), local(directory), shown, granted).await
 }
 
@@ -490,6 +490,7 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
     );
     let declined = listed.iter().filter(|record| !record.granted).collect::<Vec<_>>();
     assert_eq!(declined.len(), 1);
+    assert_eq!(declined[0].made_for, AiHelpConsentClone::Current);
     assert_eq!(declined[0].address, "https://other.example.test/v1");
     assert_eq!(declined[0].account_label.as_deref(), Some("AI help account"));
 
@@ -514,7 +515,9 @@ async fn consent_is_refused_when_another_service_was_saved_after_it_was_shown() 
         models: AiHelpModelAssignment::Shared { model: "shown".to_owned() },
     };
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
-    let shown = ai_help_service(Arc::clone(&store)).await.expect("shown service");
+    let shown = ai_help_consent_service(Arc::clone(&store), local(&directory))
+        .await
+        .expect("shown service");
     let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
     settings.models = AiHelpModelAssignment::Shared { model: "saved meanwhile".to_owned() };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("change");
@@ -525,7 +528,8 @@ async fn consent_is_refused_when_another_service_was_saved_after_it_was_shown() 
     expect_refusal(error, AiHelpRefusal::ServiceChanged);
     assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list"), Vec::new());
     consent(&store, &directory, true).await.expect("allow the new service");
-    let error = send(store, prepared, never_cancelled()).await.expect_err("changed service");
+    let error =
+        send(store, prepared.size_shown(), never_cancelled()).await.expect_err("changed service");
     expect_refusal(error, AiHelpRefusal::ServiceChanged);
 }
 
@@ -555,6 +559,7 @@ async fn a_new_clone_in_the_same_folder_and_a_record_without_a_creation_time_ask
 
     let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
     assert_eq!(records.len(), 1);
+    assert_eq!(records[0].made_for, AiHelpConsentClone::Earlier);
     store::set_ai_help_consent(
         &store,
         &directory,
@@ -596,6 +601,8 @@ async fn a_paid_request_shows_what_would_be_sent_before_the_first_use() {
     consent(&store, &directory, true).await.expect("allow");
     let allowed = prepare(Arc::clone(&store), request.clone()).await.expect("prepared");
     assert!(allowed.details().size_must_be_shown);
+    let error = send(Arc::clone(&store), allowed, never_cancelled()).await.expect_err("not shown");
+    expect_refusal(error, AiHelpRefusal::SizeNotShown);
     let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
     store::record_ai_help_paid_use(
         &store,
@@ -650,6 +657,10 @@ async fn a_remote_repository_is_refused_even_when_its_path_exists_here() {
     consent(&store, &directory, true).await.expect("allow");
     let remote =
         RepositoryEndpoint::Remote { host: "server".to_owned(), port: None, path: directory };
+    let error = ai_help_consent_service(Arc::clone(&store), remote.clone())
+        .await
+        .expect_err("remote consent");
+    expect_refusal(error, AiHelpRefusal::RemoteRepository);
     let error = prepare(store, AiHelpAskRequest { repository: remote, ..request("") })
         .await
         .expect_err("remote");
@@ -691,6 +702,7 @@ async fn finding_a_typed_local_address_lists_models_at_that_exact_address() {
     .await
     .expect("search completes")
     .expect("find")
+    .service
     .expect("typed service");
     assert_eq!(found.address, address);
     assert_eq!(found.models, vec!["typed-model".to_owned()]);
@@ -698,6 +710,38 @@ async fn finding_a_typed_local_address_lists_models_at_that_exact_address() {
         .await
         .expect("server finishes")
         .expect("server task");
+}
+
+#[tokio::test]
+async fn a_search_tells_a_silent_address_from_one_that_answers_wrongly() {
+    use gitvane_core::ai_help::find_local_ai_help_service;
+    use std::io::{BufRead, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        let mut lines = std::io::BufReader::new(socket.try_clone().expect("reader")).lines();
+        while !lines.next().expect("header").expect("line").is_empty() {}
+        socket
+            .write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .expect("response");
+    });
+    let search =
+        find_local_ai_help_service(Some(address.clone()), never_cancelled()).await.expect("search");
+    server.join().expect("server");
+    assert_eq!(search.service, None);
+    assert!(search.silent.is_empty());
+    assert_eq!(search.problems.len(), 1);
+    assert_eq!(search.problems[0].address, address);
+    assert_eq!(search.problems[0].reason, AiHelpRefusal::KeyRequired.to_string());
+
+    let search =
+        find_local_ai_help_service(Some(address.clone()), never_cancelled()).await.expect("search");
+    assert_eq!(search.silent, [address]);
+    assert!(search.problems.is_empty());
 }
 
 #[tokio::test]

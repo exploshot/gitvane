@@ -37,7 +37,7 @@ pub struct AiHelpView<'a> {
     pub testing: bool,
     pub test_line: Option<&'a str>,
     pub test_failed: bool,
-    pub consents: &'a [AiHelpConsentRecord],
+    pub consents: Option<&'a [AiHelpConsentRecord]>,
     pub dirty: bool,
 }
 
@@ -235,6 +235,7 @@ fn destination_line(view: &AiHelpView) -> String {
         return copy::ai_help_problem(problem).to_owned();
     }
     match form.choice {
+        AiHelpServiceChoice::Off if view.dirty => copy::AI_HELP_DESTINATION_OFF_UNSAVED.to_owned(),
         AiHelpServiceChoice::Off => copy::AI_HELP_DESTINATION_OFF.to_owned(),
         AiHelpServiceChoice::Local => {
             match gitvane_core::ai_help::validate_ai_help_local_address(form.address.trim()) {
@@ -314,6 +315,9 @@ pub fn ai_help_consent_revoke(
 }
 
 fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let unused = copy::ai_help_consent_unused(record.made_for);
+    let answer =
+        if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
     div()
         .flex()
         .items_center()
@@ -325,26 +329,21 @@ fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAct
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().child(record.repository_directory.clone()))
-                .child(muted_text(consent_service(record)).truncate()),
+                .child(muted_text(consent_service(record)).truncate())
+                .children(unused.map(|unused| muted_text(unused).truncate())),
         )
-        .child(muted_text(if record.granted {
-            copy::AI_HELP_CONSENT_ALLOWED
-        } else {
-            copy::AI_HELP_CONSENT_DECLINED
-        }))
+        .when(unused.is_none(), |row| row.child(muted_text(answer)))
         .child(ai_help_consent_revoke(record, on_action))
 }
 
 fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    let rows: Vec<AnyElement> = if view.load == AiHelpLoad::Failed {
-        vec![muted_row(copy::AI_HELP_CONSENT_UNREAD).into_any_element()]
-    } else if view.consents.is_empty() {
-        vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()]
-    } else {
-        view.consents
+    let rows: Vec<AnyElement> = match view.consents {
+        None => vec![muted_row(copy::AI_HELP_CONSENT_UNREAD).into_any_element()],
+        Some([]) => vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()],
+        Some(consents) => consents
             .iter()
             .map(|record| consent_row(record, on_action).into_any_element())
-            .collect()
+            .collect(),
     };
     settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, None, rows)
 }

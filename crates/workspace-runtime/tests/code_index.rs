@@ -3,7 +3,9 @@ use git_fixtures::{commit_files, commit_index, test_signature};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
-use workspace_runtime::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
+use workspace_runtime::code_index::{
+    CodeIndexReport, CodeIndexService, CodeSearchReport, secret_lines,
+};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
@@ -122,6 +124,63 @@ async fn secret_ignored_vendored_and_generated_files_are_never_found() {
     let mut paths: Vec<&str> = report.hits.iter().map(|hit| hit.path.as_str()).collect();
     paths.sort_unstable();
     assert_eq!(paths, ["open.txt", "types.rs", "vendor/ours.txt"]);
+}
+
+#[test]
+fn named_secret_shapes_are_kept_back() {
+    let account = format!("{}Ab9==", "aK7MDENG".repeat(10));
+    let connection = format!(
+        "x = \"DefaultEndpointsProtocol=https;AccountName=a;AccountKey={account};EndpointSuffix=b\""
+    );
+    let lines = [
+        "client_secret: AbcdefGhijkLmnop",
+        "client_secret: AbcdefGhijkLmnop # rotated",
+        "refresh_token=correcthorsebattery",
+        "grant=x&refresh_token=correcthorsebattery&next=1",
+        connection.as_str(),
+        "secret: \"correcthorse\"",
+        "password: Secret123",
+    ];
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+}
+
+#[test]
+fn types_and_translations_are_no_secrets() {
+    let lines = [
+        "  privateKey: Uint8Array",
+        "  secret: Uint8Array",
+        "  secret: Uint8Array | undefined",
+        "  password: Uint8Array,",
+        "  clientSecret: SessionHandle",
+        "client_secret: SecretStr",
+        "\"secret\": \"Geheimnis\"",
+        "\"secret\": \"\u{421}\u{435}\u{43a}\u{440}\u{435}\u{442}\u{43d}\u{44b}\u{439}\"",
+        "Secret: JavaScript is used here",
+    ];
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
+fn the_short_last_line_of_a_key_is_kept_back_without_its_first_line() {
+    let body = "MIIEvQIBADANBg9q".repeat(4);
+    let added = format!("+{body}");
+    assert_eq!(secret_lines(&[&body, "q8Zx==", "end"]), [true, true, false]);
+    assert_eq!(secret_lines(&[&added, "+q8Zx==", "+fn main() {}"]), [true, true, false]);
+    assert_eq!(secret_lines(&["q8Zx=="]), [false]);
+}
+
+#[test]
+fn a_long_line_without_spaces_is_scanned_once() {
+    let line = "secret=(password:(".repeat(100_000);
+    let started = std::time::Instant::now();
+    assert_eq!(secret_lines(&[&line]), [false]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
 
 #[tokio::test]

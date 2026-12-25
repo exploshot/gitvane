@@ -35,7 +35,7 @@ fn created_at(directory: &Path) -> Result<Option<String>> {
         Err(rustix::io::Errno::NOSYS) => return Ok(None),
         stat => stat.map_err(|error| unreadable(directory, error.to_string()))?,
     };
-    let recorded = stat.stx_mask & StatxFlags::BTIME.bits() != 0 && stat.stx_btime.tv_sec != 0;
+    let recorded = stat.stx_mask & StatxFlags::BTIME.bits() != 0 && stat.stx_btime.tv_sec > 0;
     Ok(recorded.then(|| format!("{}.{}", stat.stx_btime.tv_sec, stat.stx_btime.tv_nsec)))
 }
 
@@ -45,8 +45,9 @@ fn created_at(directory: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::Unsupported => return Ok(None),
         created => created.map_err(|error| unreadable(directory, error.to_string()))?,
     };
-    let since_epoch = created
+    Ok(created
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| unreadable(directory, error.to_string()))?;
-    Ok(Some(since_epoch.as_nanos().to_string()))
+        .ok()
+        .filter(|since_epoch| since_epoch.as_secs() > 0)
+        .map(|since_epoch| since_epoch.as_nanos().to_string()))
 }

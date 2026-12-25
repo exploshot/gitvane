@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gitvane_core::ai_help::{self, AiHelpOverview, AiHelpTestReport, LocalAiHelpService};
+use gitvane_core::ai_help::{self, AiHelpOverview, AiHelpTestReport, LocalAiHelpSearch};
 use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -375,7 +375,7 @@ impl ManagedBackend {
         &self,
         address: Option<String>,
         cancel: watch::Receiver<bool>,
-    ) -> RuntimeFuture<Option<LocalAiHelpService>> {
+    ) -> RuntimeFuture<LocalAiHelpSearch> {
         run_on(&self.handle, ai_help::find_local_ai_help_service(address, cancel))
     }
 

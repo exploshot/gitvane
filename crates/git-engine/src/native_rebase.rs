@@ -303,7 +303,10 @@ pub(crate) fn added_path_collision(
     targets: &[Oid],
 ) -> Result<Option<PathBuf>, Error> {
     let failed = |error: git2::Error| git_err(OPERATION, error);
-    let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
+    let tree = |oid| match repo.find_object(oid, None).and_then(|object| object.peel_to_tree()) {
+        Ok(tree) => Ok(tree),
+        Err(error) => Err(crate::promisor::object_lookup_error(repo, oid, OPERATION, error)?),
+    };
     let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
     let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
         Ok(folded) => folded,

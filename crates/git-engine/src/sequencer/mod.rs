@@ -4,7 +4,7 @@ pub(crate) mod rebase;
 pub(crate) mod todo;
 
 pub(crate) use messages::{pick_todo_line, revert_message, short_oid};
-pub(crate) use pick::{SequencerOptions, read_sequencer_options, run_step};
+pub(crate) use pick::{read_sequencer_options, run_step};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;

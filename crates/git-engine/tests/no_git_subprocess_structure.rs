@@ -7,6 +7,7 @@ use syn::visit::Visit;
 
 const MIN_SOURCE_FILES: usize = 1000;
 const TEST_CRATE: &str = "test-support";
+const REBASE_TODO_FILE: &str = "git-rebase-todo";
 const UNRESOLVED: char = '\u{FFFD}';
 const PROCESS_TYPE: &str = "Command";
 const PROCESS_BUILDER: [&str; 2] = ["child_environment", "command"];
@@ -60,7 +61,7 @@ fn names_git(program: &str) -> bool {
     Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "git" || name.starts_with("git-"))
+        .is_some_and(|name| name == "git" || name.starts_with("git-") && name != REBASE_TODO_FILE)
 }
 
 fn script_starts_git(script: &str) -> bool {

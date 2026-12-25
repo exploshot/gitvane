@@ -179,7 +179,7 @@ fn merge_trees_at_depth(
         };
         classify_path(&ctx, path, entries, &mut acc)?;
     }
-    resolve_type_clashes(&ctx, &ours_entries, &theirs_entries, &mut acc);
+    resolve_type_clashes(&ctx, &ours_entries, &mut acc);
     let tree = build_tree(repo, &result)?;
     Ok(TreeMerge { tree, conflicts, messages })
 }
@@ -842,7 +842,6 @@ fn path_text(path: &[u8]) -> String {
 fn resolve_type_clashes(
     ctx: &MergeContext<'_>,
     ours_entries: &FlatEntries,
-    theirs_entries: &FlatEntries,
     acc: &mut MergeAccumulator<'_>,
 ) {
     let mut directory_paths: BTreeSet<Vec<u8>> = BTreeSet::new();

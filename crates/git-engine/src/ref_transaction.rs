@@ -74,24 +74,6 @@ impl<'repo> RefTransaction<'repo> {
         Ok((!locked.is_zero()).then_some(locked))
     }
 
-    pub(crate) fn set_target_checked(
-        &mut self,
-        name: &str,
-        target: Oid,
-        expected: Option<Oid>,
-        signature: Option<&Signature<'_>>,
-        message: impl AsRef<[u8]>,
-    ) -> Result<(), SharedError> {
-        if self.locked_target(name)? != expected {
-            return Err(SharedError::RefOldValueMismatch {
-                ref_name: name.to_owned(),
-                expected: expected.map_or_else(|| self.zero.to_string(), |oid| oid.to_string()),
-                actual: self.locked_target(name)?.map(|oid| oid.to_string()),
-            });
-        }
-        self.set_target(name, target, signature, message)
-    }
-
     pub(crate) fn set_symbolic_target(
         &mut self,
         name: &str,

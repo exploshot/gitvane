@@ -214,6 +214,7 @@ fn run_in_child(case: &str, home: &Path) {
         .env(CHILD, home)
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GIT_ASKPASS")

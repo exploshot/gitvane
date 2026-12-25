@@ -150,7 +150,7 @@ const TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::OpenWorktree,
     BisectBarAction::Stop,
 ];
-const ACTIVE_TESTING_ACTIONS: &[BisectBarAction] = &[
+const OWN_TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::Good,
     BisectBarAction::Bad,
     BisectBarAction::Skip,
@@ -188,7 +188,13 @@ pub fn bisect_bar<'a>(
         BisectPhase::Unreadable { .. } => {
             (copy::BISECT_BAR_UNREADABLE.to_owned(), STOP_ONLY_ACTIONS)
         }
-        BisectPhase::Testing => (copy::BISECT_BAR_TESTING.to_owned(), ACTIVE_TESTING_ACTIONS),
+        BisectPhase::Testing => (
+            copy::BISECT_BAR_TESTING.to_owned(),
+            match state.origin {
+                BisectOrigin::Own => OWN_TESTING_ACTIONS,
+                BisectOrigin::Other | BisectOrigin::Unknown => TESTING_ACTIONS,
+            },
+        ),
     };
     BisectBarView {
         worktree_path: &state.worktree_path,

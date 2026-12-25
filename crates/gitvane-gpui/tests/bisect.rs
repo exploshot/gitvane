@@ -65,6 +65,10 @@ fn bisect_bar_appearing_and_disappearing_keeps_the_graph_in_place() {
     repository_mount::wait_until(window, "bisect bar never appeared", |window| {
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
+    assert!(
+        support::bounds(window, BISECT_AUTOMATIC_BUTTON_ID.to_owned()).is_none(),
+        "a bisect started outside GitVane cannot run automatically"
+    );
     let during = row_y(window, &anchor);
     assert!(
         (during - before).abs() < SCROLL_TOLERANCE_PIXELS,
@@ -130,11 +134,13 @@ fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
     let (root, repository) = fixture(2);
     let bad = git(&repository, &["rev-parse", "HEAD"]);
     let good = git(&repository, &["rev-parse", "HEAD~2"]);
+    let repository_text = repository.to_str().expect("repository path").to_owned();
+    let request = BisectRequest { good, bad, first_parent: false, paths: Vec::new() };
+    git_engine::start_bisect(&repository_text, &request, ENV).expect("start bisect");
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    git(&repository, &["bisect", "start", &bad, &good]);
     repository_mount::wait_until(window, "bisect bar never appeared", |window| {
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
@@ -144,6 +150,7 @@ fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
         support::bounds(window, BISECT_RUN_ACCESS_HOST_ID.to_owned()).is_some()
     });
     click_support::click(window, BISECT_RUN_ACCESS_HOST_ID.to_owned());
+    support::redraw(window);
     click_support::click(window, BISECT_RUN_CONFIRM_ID.to_owned());
     repository_mount::wait_until(window, "the run form never appeared", |window| {
         support::bounds(window, BISECT_RUN_COMMAND_INPUT_ID.to_owned()).is_some()

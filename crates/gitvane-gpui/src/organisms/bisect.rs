@@ -567,12 +567,17 @@ fn bisect_run_form_body(
         .child(
             layout::column(layout::COMPACT)
                 .child(section_title(copy::BISECT_RUN_COMMAND_LABEL))
-                .child(text_input(
-                    BISECT_RUN_COMMAND_INPUT_ID,
-                    &model.command,
-                    copy::BISECT_RUN_COMMAND_PLACEHOLDER,
-                    move |value, _, cx| command_handler(BisectRunAction::SetCommand(value), cx),
-                )),
+                .child(
+                    text_input(
+                        BISECT_RUN_COMMAND_INPUT_ID,
+                        &model.command,
+                        copy::BISECT_RUN_COMMAND_PLACEHOLDER,
+                        move |value, _, cx| command_handler(BisectRunAction::SetCommand(value), cx),
+                    )
+                    .selector(BISECT_RUN_COMMAND_INPUT_ID)
+                    .autofocus(true)
+                    .on_enter_action(on_action, BisectRunAction::Start),
+                ),
         )
         .child(
             layout::column(layout::COMPACT)

@@ -83,7 +83,7 @@ pub fn consequence_confirmation(
         ids,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL),
+        (ButtonKind::Secondary, copy::CANCEL, None),
         true,
         on_confirm,
         on_cancel,
@@ -102,7 +102,7 @@ pub fn consequence_confirmation_without_shortcut(
         ids,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL),
+        (ButtonKind::Secondary, copy::CANCEL, None),
         false,
         on_confirm,
         on_cancel,
@@ -113,7 +113,7 @@ pub fn labelled_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
-    (confirm_kind, cancel_label): (ButtonKind, &'static str),
+    (confirm_kind, cancel_label, alternative): (ButtonKind, &'static str, Option<AnyElement>),
     shortcut_enabled: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
@@ -174,7 +174,9 @@ pub fn labelled_confirmation(
                             on_cancel(event, window, cx)
                         }),
                         focus,
-                    )),
+                    ))
+                    .child(div().flex_1())
+                    .children(alternative),
             )
             .into_any_element()
     }))

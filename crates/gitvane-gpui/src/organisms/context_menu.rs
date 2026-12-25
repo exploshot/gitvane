@@ -23,7 +23,7 @@ use crate::model::{
     HighlightStep, ManagementConfirmation, Picker,
 };
 use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
-use crate::organisms::{consequence_confirmation, modal_frame};
+use crate::organisms::{labelled_confirmation, modal_frame};
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
 use gpui_base::v_flex;
@@ -254,6 +254,7 @@ pub fn reword_modal(
     );
     let actions = prompt_actions(on_action)
         .h(px(theme::BUTTON_H_PX))
+        .items_center()
         .child(div().flex_1())
         .children(consequence.prefer_revert.then(|| revert_action(on_action)));
     let form = layout::column(layout::NORMAL)
@@ -276,26 +277,19 @@ pub fn confirmation_modal(
     let confirm = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
     let escape = Rc::clone(on_action);
-    let panel = consequence_confirmation(
+    let alternative = (may_prefer_revert && consequence.prefer_revert)
+        .then(|| revert_action(on_action).into_any_element());
+    let panel = labelled_confirmation(
         CONTEXT_CONFIRMATION,
         text,
         consequence,
+        (ButtonKind::Secondary, copy::CANCEL, alternative),
+        true,
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    let frame = if may_prefer_revert {
-        div()
-            .child(
-                div()
-                    .h(px(theme::BUTTON_H_PX))
-                    .children(consequence.prefer_revert.then(|| revert_action(on_action))),
-            )
-            .child(panel)
-    } else {
-        div().child(panel)
-    };
     deferred(
-        modal_frame(frame)
+        modal_frame(panel)
             .trap_focus(focus)
             .key_context(DIALOG_CONTEXT)
             .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),

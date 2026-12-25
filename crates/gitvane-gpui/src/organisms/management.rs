@@ -337,7 +337,7 @@ pub fn confirmation_card(
         DISCARD_CONFIRMATION,
         text,
         consequence,
-        (ButtonKind::Danger, copy::CANCEL),
+        (ButtonKind::Danger, copy::CANCEL, None),
         true,
         on_confirm,
         on_cancel,

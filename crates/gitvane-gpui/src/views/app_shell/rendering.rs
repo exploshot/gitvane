@@ -1,5 +1,13 @@
 use super::*;
 
+fn cached_while_terminal_open<V: Render>(view: &Entity<V>, cache: bool) -> AnyElement {
+    if cache {
+        view.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+    } else {
+        view.clone().into_any_element()
+    }
+}
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
@@ -16,6 +24,7 @@ impl Render for AppShell {
         }
         self.sync_footer_review(cx);
         self.sync_terminal_footer(cx);
+        self.sync_terminal_sessions_tracker();
         let content: AnyElement =
             match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
                 (ShellPage::Settings, Some(settings), _, _) => settings.clone().into_any_element(),
@@ -31,9 +40,11 @@ impl Render for AppShell {
                     }
                 }
                 (ShellPage::Workspace, _, _, Some(open)) => match &open.body {
-                    TabBody::Review { view, .. } => view.clone().into_any_element(),
+                    TabBody::Review { view, .. } => {
+                        cached_while_terminal_open(view, self.terminal_panel_open())
+                    }
                     TabBody::Repository { content: TabContent::Open(view), .. } => {
-                        view.clone().into_any_element()
+                        cached_while_terminal_open(view, self.terminal_panel_open())
                     }
                     TabBody::Repository { content: TabContent::Restoring, .. } => div()
                         .size_full()

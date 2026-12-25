@@ -17,7 +17,7 @@ use std::sync::Arc;
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::remote_repository_events::RepositoryEvents;
-use gitvane_terminal::{FindDirection, GridSize, TerminalLinkKind, TerminalPalette};
+use gitvane_terminal::{FindDirection, GridSize, Session, TerminalLinkKind, TerminalPalette};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,

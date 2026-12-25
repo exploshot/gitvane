@@ -3,7 +3,7 @@ use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, MutexGuard};
 use rustix::io::retry_on_intr;
@@ -100,6 +100,7 @@ struct SharedState {
     handles: std::sync::atomic::AtomicUsize,
     pending_bell: AtomicBool,
     directory: PathBuf,
+    force_close: AtomicBool,
 }
 
 fn io_error(operation: &'static str, error: std::io::Error) -> Error {
@@ -218,6 +219,12 @@ fn signal_groups(
     }
 }
 
+fn log_failure<E: std::fmt::Display>(step: &'static str, outcome: Result<(), E>) {
+    if let Err(error) = outcome {
+        tracing::warn!(%error, step, "a step of ending a terminal failed");
+    }
+}
+
 struct IoLifetime {
     shared: Arc<SharedState>,
     controller: Arc<std::os::fd::OwnedFd>,
@@ -226,15 +233,18 @@ struct IoLifetime {
 
 impl Drop for IoLifetime {
     fn drop(&mut self) {
-        let _ = self.shared.poller.delete(self.controller.as_fd());
+        log_failure("poller", self.shared.poller.delete(self.controller.as_fd()));
         self.shared.controller.lock().take();
         self.shared.closing.store(true, Ordering::Release);
         *self.shared.input.lock() = crate::input::InputQueue::default();
-        let _ = signal_groups(&self.shared, &self.controller, Signal::HUP);
-        let _ = signal_groups(&self.shared, &self.controller, Signal::CONT);
+        if let Some(size) = self.shared.resize.lock().take() {
+            self.shared.screen.lock().resize(size);
+        }
+        log_failure("signal", signal_groups(&self.shared, &self.controller, Signal::HUP));
+        log_failure("signal", signal_groups(&self.shared, &self.controller, Signal::CONT));
         if !self.escalated && self.shared.child.lock().ended.is_none() {
             std::thread::sleep(TERMINAL_CLOSE_GRACE);
-            let _ = signal_groups(&self.shared, &self.controller, Signal::KILL);
+            log_failure("signal", signal_groups(&self.shared, &self.controller, Signal::KILL));
         }
         self.shared.child.lock().io_finished = true;
         self.shared.io_finished.notify_all();
@@ -253,12 +263,17 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
     let mut last_resize: Option<Instant> = None;
     loop {
         if shared.closing.load(Ordering::Acquire) && close_deadline.is_none() {
-            signal_groups(shared, &lifetime.controller, Signal::HUP)?;
-            signal_groups(shared, &lifetime.controller, Signal::CONT)?;
-            close_deadline = Some(Instant::now() + TERMINAL_CLOSE_GRACE);
+            log_failure("signal", signal_groups(shared, &lifetime.controller, Signal::HUP));
+            log_failure("signal", signal_groups(shared, &lifetime.controller, Signal::CONT));
+            let grace = if shared.force_close.load(Ordering::Acquire) {
+                Duration::ZERO
+            } else {
+                TERMINAL_CLOSE_GRACE
+            };
+            close_deadline = Some(Instant::now() + grace);
         }
         if close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            signal_groups(shared, &lifetime.controller, Signal::KILL)?;
+            log_failure("signal", signal_groups(shared, &lifetime.controller, Signal::KILL));
             lifetime.escalated = true;
             return Ok(());
         }
@@ -351,7 +366,7 @@ fn waiter_loop(shared: &SharedState) {
     });
     drop(child);
     notify(shared);
-    let _ = shared.poller.notify();
+    log_failure("poller", shared.poller.notify());
     let mut child = shared.child.lock();
     while !child.io_finished {
         shared.io_finished.wait(&mut child);
@@ -444,6 +459,7 @@ impl Session {
             handles: std::sync::atomic::AtomicUsize::new(1),
             pending_bell: AtomicBool::new(false),
             directory,
+            force_close: AtomicBool::new(false),
         });
         let reader = std::thread::Builder::new().spawn({
             let shared = Arc::clone(&shared);
@@ -459,7 +475,13 @@ impl Session {
         let reader = match reader {
             Ok(reader) => reader,
             Err(error) => {
-                drop(IoLifetime { shared: Arc::clone(&shared), controller, escalated: false });
+                let lifetime =
+                    IoLifetime { shared: Arc::clone(&shared), controller, escalated: true };
+                log_failure(
+                    "signal",
+                    signal_groups(&lifetime.shared, &lifetime.controller, Signal::KILL),
+                );
+                drop(lifetime);
                 waiter_loop(&shared);
                 return Err(Error::Terminal {
                     reason: TerminalError::Spawn { operation: "reader_thread", kind: error.kind() },
@@ -470,9 +492,12 @@ impl Session {
             let shared = Arc::clone(&shared);
             move || waiter_loop(&shared)
         }) {
+            shared.force_close.store(true, Ordering::Release);
             shared.closing.store(true, Ordering::Release);
-            let _ = shared.poller.notify();
-            let _ = reader.join();
+            log_failure("poller", shared.poller.notify());
+            if reader.join().is_err() {
+                tracing::warn!("the terminal reader thread ended with a panic");
+            }
             waiter_loop(&shared);
             return Err(Error::Terminal {
                 reason: TerminalError::Spawn { operation: "waiter_thread", kind: error.kind() },
@@ -520,8 +545,11 @@ impl Session {
         let Some(controller) = controller else {
             return Ok(None);
         };
-        let child = self.shared.child.lock();
-        if child.ended.is_some() || self.shared.closing.load(Ordering::Acquire) {
+        let ended_or_closing = {
+            let child = self.shared.child.lock();
+            child.ended.is_some() || self.shared.closing.load(Ordering::Acquire)
+        };
+        if ended_or_closing {
             return Ok(None);
         }
         let group = foreground::foreground_group(controller.as_fd())?;
@@ -539,8 +567,11 @@ impl Session {
         let Some(_controller) = controller else {
             return Ok(self.shared.directory.clone());
         };
-        let child = self.shared.child.lock();
-        if child.reaped {
+        let unavailable = {
+            let child = self.shared.child.lock();
+            child.ended.is_some() || child.reaped
+        };
+        if unavailable {
             return Ok(self.shared.directory.clone());
         }
         foreground::process_working_directory(self.shared.child_pid)
@@ -696,7 +727,7 @@ impl Session {
 
     pub fn close(&self) -> ClosingSession {
         if !self.shared.closing.swap(true, Ordering::SeqCst) {
-            let _ = self.shared.poller.notify();
+            log_failure("poller", self.shared.poller.notify());
         }
         ClosingSession { shared: Arc::clone(&self.shared) }
     }

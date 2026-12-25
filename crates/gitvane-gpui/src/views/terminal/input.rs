@@ -1,16 +1,16 @@
 use std::ops::Range;
 
 use gitvane_terminal::{
-    KeyCode, KeyModifiers, KeyPress, MouseButton as TerminalMouseButton, MouseEventKind,
+    KeyCode, KeyModifiers, KeyPress, KeypadKey, MouseButton as TerminalMouseButton, MouseEventKind,
     MouseReport, PastePreview, ScrollBy, SelectionChange, SelectionKind,
 };
 use gpui::{
     Bounds, ClipboardItem, Context, EntityInputHandler, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, UTF16Selection, Window,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, UTF16Selection, Window,
 };
 
-use super::{TerminalView, TerminalViewEvent};
+use super::{ArmedLink, TerminalView, TerminalViewEvent};
 use crate::atoms::cell_bounds;
 use crate::model::{TerminalPanelAction, terminal_line_for_row, terminal_send_text};
 
@@ -37,6 +37,7 @@ fn single_char(text: &str) -> Option<char> {
 
 fn named_key_code(key: &str) -> Option<KeyCode> {
     match key {
+        "space" => Some(KeyCode::Char(' ')),
         "tab" => Some(KeyCode::Tab),
         "enter" => Some(KeyCode::Enter),
         "backspace" => Some(KeyCode::Backspace),
@@ -51,6 +52,13 @@ fn named_key_code(key: &str) -> Option<KeyCode> {
         "insert" => Some(KeyCode::Insert),
         "home" => Some(KeyCode::Home),
         "end" => Some(KeyCode::End),
+        "add" => Some(KeyCode::Keypad(KeypadKey::Add)),
+        "subtract" => Some(KeyCode::Keypad(KeypadKey::Subtract)),
+        "multiply" => Some(KeyCode::Keypad(KeypadKey::Multiply)),
+        "divide" => Some(KeyCode::Keypad(KeypadKey::Divide)),
+        "decimal" => Some(KeyCode::Keypad(KeypadKey::Decimal)),
+        "separator" => Some(KeyCode::Keypad(KeypadKey::Separator)),
+        "equal" => Some(KeyCode::Keypad(KeypadKey::Equal)),
         _ => key
             .strip_prefix('f')
             .and_then(|digits| digits.parse::<u8>().ok())
@@ -102,6 +110,34 @@ fn is_search_shortcut(keystroke: &Keystroke) -> bool {
     }
 }
 
+fn is_next_tab_shortcut(keystroke: &Keystroke) -> bool {
+    keystroke.modifiers.control && !keystroke.modifiers.shift && keystroke.key == "tab"
+}
+
+fn is_previous_tab_shortcut(keystroke: &Keystroke) -> bool {
+    keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "tab"
+}
+
+fn page_scroll(keystroke: &Keystroke) -> Option<ScrollBy> {
+    if !keystroke.modifiers.shift {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "pageup" => Some(ScrollBy::PageUp),
+        "pagedown" => Some(ScrollBy::PageDown),
+        _ => None,
+    }
+}
+
+fn terminal_mouse_button(button: MouseButton) -> TerminalMouseButton {
+    match button {
+        MouseButton::Left => TerminalMouseButton::Left,
+        MouseButton::Right => TerminalMouseButton::Right,
+        MouseButton::Middle => TerminalMouseButton::Middle,
+        MouseButton::Navigate(_) => TerminalMouseButton::None,
+    }
+}
+
 impl TerminalView {
     fn cell_width_px(&self) -> f32 {
         f32::from(self.size.cell_width).max(1.0)
@@ -123,8 +159,37 @@ impl TerminalView {
         terminal_line_for_row(self.snapshot.display_offset, row)
     }
 
+    fn link_at(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<ArmedLink> {
+        if !bounds.contains(&position) {
+            return None;
+        }
+        let (column, row) = self.cell_at(position, bounds);
+        let line = self.line_for(row);
+        self.session()
+            .links_in_line(line)
+            .into_iter()
+            .find(|link| (link.start_column..link.end_column).contains(&column))
+            .map(|link| ArmedLink { line, link })
+    }
+
     fn send(&mut self, key: KeyPress, cx: &mut Context<Self>) {
         if let Err(error) = self.session().send_key(key) {
+            cx.emit(TerminalViewEvent::InputRejected(error));
+        }
+    }
+
+    fn report_mouse(
+        &mut self,
+        kind: MouseEventKind,
+        button: TerminalMouseButton,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let bounds = self.bounds_handle.bounds();
+        let (column, row) = self.cell_at(position, bounds);
+        let report = MouseReport { kind, button, column, row, modifiers: modifiers_of(modifiers) };
+        if let Err(error) = self.session().send_mouse(report) {
             cx.emit(TerminalViewEvent::InputRejected(error));
         }
     }
@@ -160,6 +225,21 @@ impl TerminalView {
         }
     }
 
+    fn update_hover(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let bounds = self.bounds_handle.bounds();
+        let hovered = primary_modifier_held(&modifiers).then(|| self.link_at(position, bounds));
+        let hovered = hovered.flatten();
+        if hovered != self.hovered_link {
+            self.hovered_link = hovered;
+            cx.notify();
+        }
+    }
+
     pub(super) fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -189,6 +269,23 @@ impl TerminalView {
         }
         if is_search_shortcut(keystroke) {
             cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::ToggleSearch));
+            cx.stop_propagation();
+            return;
+        }
+        if is_next_tab_shortcut(keystroke) {
+            cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::SelectNextTab));
+            cx.stop_propagation();
+            return;
+        }
+        if is_previous_tab_shortcut(keystroke) {
+            cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::SelectPreviousTab));
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(scroll) = page_scroll(keystroke) {
+            if let Err(error) = self.session().scroll(scroll) {
+                cx.emit(TerminalViewEvent::InputRejected(error));
+            }
             cx.stop_propagation();
             return;
         }
@@ -228,6 +325,15 @@ impl TerminalView {
         }
     }
 
+    pub(super) fn handle_modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_hover(window.mouse_position(), event.modifiers, cx);
+    }
+
     pub(super) fn handle_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
@@ -239,6 +345,12 @@ impl TerminalView {
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / self.cell_height_px(),
         };
         if lines == 0.0 {
+            return;
+        }
+        if self.snapshot.modes.mouse_reporting && !event.modifiers.shift {
+            let kind =
+                if lines > 0.0 { MouseEventKind::ScrollUp } else { MouseEventKind::ScrollDown };
+            self.report_mouse(kind, TerminalMouseButton::None, event.position, event.modifiers, cx);
             return;
         }
         if let Err(error) = self.session().scroll(ScrollBy::Lines(-(lines.round() as i32))) {
@@ -264,20 +376,22 @@ impl TerminalView {
             return;
         }
         let bounds = self.bounds_handle.bounds();
-        let (column, row) = self.cell_at(event.position, bounds);
-        if self.snapshot.modes.mouse_reporting && !event.modifiers.shift {
-            let report = MouseReport {
-                kind: MouseEventKind::Down,
-                button: TerminalMouseButton::Left,
-                column,
-                row,
-                modifiers: modifiers_of(event.modifiers),
-            };
-            if let Err(error) = self.session().send_mouse(report) {
-                cx.emit(TerminalViewEvent::InputRejected(error));
-            }
+        if primary_modifier_held(&event.modifiers) {
+            self.armed_link = self.link_at(event.position, bounds);
             return;
         }
+        self.armed_link = None;
+        self.report_mouse(
+            MouseEventKind::Down,
+            TerminalMouseButton::Left,
+            event.position,
+            event.modifiers,
+            cx,
+        );
+        if self.snapshot.modes.mouse_reporting && !event.modifiers.shift {
+            return;
+        }
+        let (column, row) = self.cell_at(event.position, bounds);
         let kind = match event.click_count {
             1 => SelectionKind::Simple,
             2 => SelectionKind::Word,
@@ -299,16 +413,40 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.selecting || !event.dragging() {
+        if self.selecting {
+            if event.dragging() {
+                let bounds = self.bounds_handle.bounds();
+                let (column, row) = self.cell_at(event.position, bounds);
+                let line = self.line_for(row);
+                if let Err(error) =
+                    self.session().select(SelectionChange::Extend { column, row: line })
+                {
+                    cx.emit(TerminalViewEvent::InputRejected(error));
+                }
+                cx.notify();
+            }
             return;
         }
-        let bounds = self.bounds_handle.bounds();
-        let (column, row) = self.cell_at(event.position, bounds);
-        let line = self.line_for(row);
-        if let Err(error) = self.session().select(SelectionChange::Extend { column, row: line }) {
-            cx.emit(TerminalViewEvent::InputRejected(error));
+        if self.armed_link.is_some() {
+            return;
         }
-        cx.notify();
+        match event.pressed_button {
+            Some(button) => self.report_mouse(
+                MouseEventKind::Drag,
+                terminal_mouse_button(button),
+                event.position,
+                event.modifiers,
+                cx,
+            ),
+            None => self.report_mouse(
+                MouseEventKind::Move,
+                TerminalMouseButton::None,
+                event.position,
+                event.modifiers,
+                cx,
+            ),
+        }
+        self.update_hover(event.position, event.modifiers, cx);
     }
 
     pub(super) fn handle_mouse_up(
@@ -317,6 +455,16 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(armed) = self.armed_link.take() {
+            if event.button == MouseButton::Left && primary_modifier_held(&event.modifiers) {
+                let bounds = self.bounds_handle.bounds();
+                if self.link_at(event.position, bounds).as_ref() == Some(&armed) {
+                    let directory = self.shell_directory();
+                    cx.emit(TerminalViewEvent::LinkActivated(armed.link.kind, directory));
+                }
+            }
+            return;
+        }
         if self.selecting {
             self.selecting = false;
             if cfg!(target_os = "linux")
@@ -326,21 +474,15 @@ impl TerminalView {
             }
             return;
         }
-        if event.button != MouseButton::Left || !primary_modifier_held(&event.modifiers) {
-            return;
+        if event.button == MouseButton::Left {
+            self.report_mouse(
+                MouseEventKind::Up,
+                TerminalMouseButton::Left,
+                event.position,
+                event.modifiers,
+                cx,
+            );
         }
-        let bounds = self.bounds_handle.bounds();
-        let (column, row) = self.cell_at(event.position, bounds);
-        let line = self.line_for(row);
-        let Some(link) = self
-            .session()
-            .links_in_line(line)
-            .into_iter()
-            .find(|link| (link.start_column..link.end_column).contains(&column))
-        else {
-            return;
-        };
-        cx.emit(TerminalViewEvent::LinkActivated(link.kind));
     }
 }
 

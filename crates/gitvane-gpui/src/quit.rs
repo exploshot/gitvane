@@ -45,6 +45,13 @@ pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>)
         .map_err(|_| Error::OperationTimedOut { operation: QUIT_DRAIN_OPERATION, budget })?
 }
 
+pub async fn close_terminal_sessions(sessions: Vec<gitvane_terminal::Session>) {
+    let closing: Vec<_> = sessions.iter().map(gitvane_terminal::Session::close).collect();
+    for session in &closing {
+        session.wait().await;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuitStage {
     Idle,
@@ -176,10 +183,12 @@ pub fn drain(
     scheduler: GitScheduler,
     cache: CacheSettler,
     budget: Duration,
+    terminal_sessions: Vec<gitvane_terminal::Session>,
 ) -> RuntimeFuture<()> {
     let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
         let drained = bounded(budget, async move {
+            close_terminal_sessions(terminal_sessions).await;
             scheduler.mutations_finished().await;
             remote.shutdown().await?;
             dashboard.deactivate().await.map_err(|error| Error::Ipc {

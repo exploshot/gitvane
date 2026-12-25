@@ -1,6 +1,6 @@
 use unicode_width::UnicodeWidthChar;
 
-use crate::limits::{MAX_OSC_BYTES, MAX_REPEAT};
+use crate::limits::{MAX_OSC_BYTES, MAX_REPEAT, MAX_SCROLL_LINES};
 
 const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
@@ -198,6 +198,15 @@ impl Guard {
         if final_byte == b'b'
             && (self.last_was_mark || repeat.is_some_and(|count| count > u32::from(MAX_REPEAT)))
         {
+            return;
+        }
+        if matches!(final_byte, b'S' | b'T' | b'L' | b'M')
+            && !self.body.contains(&b';')
+            && repeat.is_some_and(|count| count > MAX_SCROLL_LINES)
+        {
+            current.extend_from_slice(b"\x1b[");
+            current.extend_from_slice(MAX_SCROLL_LINES.to_string().as_bytes());
+            current.push(final_byte);
             return;
         }
         if matches!(final_byte, b'h' | b'l') && self.body.first() == Some(&b'?') {

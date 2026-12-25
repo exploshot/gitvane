@@ -3,36 +3,59 @@ use gitvane_terminal::TerminalLinkKind;
 use super::*;
 
 impl RepositoryView {
-    pub fn open_terminal_link(&mut self, link: TerminalLinkKind, cx: &mut Context<Self>) {
+    pub fn open_terminal_link(
+        &mut self,
+        link: TerminalLinkKind,
+        shell_directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
         match link {
             TerminalLinkKind::CommitId(sha) => self.reveal_commit(&sha, cx),
             TerminalLinkKind::FilePath { path, line, .. } => {
-                self.open_terminal_file_link(path, line, cx)
+                self.open_terminal_file_link(path, line, shell_directory, cx)
             }
             TerminalLinkKind::WebAddress(_) => {}
         }
     }
 
-    fn open_terminal_file_link(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
-        let absolute = Path::new(&path);
-        let relative = match absolute.strip_prefix(&self.path) {
-            Ok(relative) => relative.to_string_lossy().into_owned(),
-            Err(_) => path.clone(),
-        };
+    fn open_terminal_file_link(
+        &mut self,
+        path: String,
+        line: Option<u32>,
+        shell_directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let requested = Path::new(&path);
         let head = match &self.state {
             RepositoryState::Ready(data) => data.head_oid(&self.path),
             _ => None,
         };
         let Some(repo_path) = self.path.to_str() else {
-            cx.reveal_path(absolute);
+            cx.reveal_path(requested);
             return;
         };
-        match (head, git_engine::resolve_workdir_file(repo_path, &relative)) {
-            (Some(head), Ok(_)) => {
-                self.open_revision_file_at_line(head, relative, line.map(|line| line as usize), cx)
-            }
-            _ => cx.reveal_path(absolute),
+        let primary = if requested.is_absolute() {
+            requested.to_path_buf()
+        } else {
+            shell_directory.join(requested)
+        };
+        let mut candidates = vec![primary.clone()];
+        if !requested.is_absolute() && shell_directory != self.path.as_path() {
+            candidates.push(self.path.join(requested));
         }
+        for candidate in &candidates {
+            let Ok(relative) = candidate.strip_prefix(&self.path) else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().into_owned();
+            if let (Some(head), Ok(_)) =
+                (head, git_engine::resolve_workdir_file(repo_path, &relative))
+            {
+                self.open_revision_file_at_line(head, relative, line.map(|line| line as usize), cx);
+                return;
+            }
+        }
+        cx.reveal_path(&primary);
     }
     pub(super) fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         if self.code_search.scope() == scope {

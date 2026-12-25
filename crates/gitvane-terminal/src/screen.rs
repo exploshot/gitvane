@@ -5,12 +5,15 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::{Config as TermConfig, Term};
+use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor as AnsiProcessor, Timeout};
 
 use crate::guard::{FilteredPiece, Guard};
 use crate::keys::{SelectionChange, SelectionKind};
-use crate::limits::{MAX_COMBINING_MARKS, MAX_REPLY_BYTES, REPLY_QUEUE_BYTES, SCROLLBACK_LINES};
+use crate::limits::{
+    MAX_COMBINING_MARKS, MAX_REPLY_BYTES, REPLY_QUEUE_BYTES, SCROLLBACK_HISTORY_CAPACITY,
+    SCROLLBACK_LINES, SCROLLBACK_TRIM_THRESHOLD,
+};
 use crate::links::{self, ColumnText, TerminalLink};
 use crate::session::GridSize;
 use crate::snapshot::{self, ScreenSnapshot};
@@ -59,7 +62,9 @@ pub(crate) struct EventProxy {
 
 impl EventListener for EventProxy {
     fn send_event(&self, event: Event) {
-        let _ = self.sender.send(event);
+        if self.sender.send(event).is_err() {
+            tracing::debug!("a terminal event arrived after its screen was gone");
+        }
     }
 }
 
@@ -180,6 +185,7 @@ pub(crate) struct Screen {
     palette: TerminalPalette,
     scroll_generation: u64,
     last_history_size: usize,
+    last_alt_screen: bool,
 }
 
 impl Screen {
@@ -187,7 +193,7 @@ impl Screen {
         let (sender, events) = mpsc::channel();
         let proxy = EventProxy { sender };
         let config = TermConfig {
-            scrolling_history: SCROLLBACK_LINES,
+            scrolling_history: SCROLLBACK_HISTORY_CAPACITY,
             kitty_keyboard: false,
             osc52: alacritty_terminal::term::Osc52::Disabled,
             ..TermConfig::default()
@@ -210,15 +216,22 @@ impl Screen {
             palette: TerminalPalette::default(),
             scroll_generation: 0,
             last_history_size: 0,
+            last_alt_screen: false,
         }
     }
 
     fn track_scroll(&mut self) {
+        let alt_screen = self.term.mode().contains(TermMode::ALT_SCREEN);
         let history_size = self.term.grid().history_size();
-        if history_size > self.last_history_size {
+        if alt_screen == self.last_alt_screen && history_size > self.last_history_size {
             self.scroll_generation += (history_size - self.last_history_size) as u64;
         }
+        self.last_alt_screen = alt_screen;
         self.last_history_size = history_size;
+        if history_size > SCROLLBACK_TRIM_THRESHOLD {
+            self.term.grid_mut().update_history(SCROLLBACK_LINES);
+            self.last_history_size = self.term.grid().history_size();
+        }
     }
 
     pub(crate) fn scroll_generation(&self) -> u64 {
@@ -383,10 +396,10 @@ impl Screen {
     }
 
     pub(crate) fn row_chars(&self, line: i32) -> Vec<char> {
-        let grid = self.term.grid();
-        if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
+        if line < self.topmost_line() || line > self.bottommost_line() {
             return Vec::new();
         }
+        let grid = self.term.grid();
         let row = &grid[Line(line)];
         (0..self.grid_size.columns)
             .map(|column| {
@@ -404,7 +417,7 @@ impl Screen {
     }
 
     pub(crate) fn topmost_line(&self) -> i32 {
-        self.term.grid().topmost_line().0
+        self.term.grid().topmost_line().0.max(-(SCROLLBACK_LINES as i32))
     }
 
     pub(crate) fn bottommost_line(&self) -> i32 {
@@ -449,5 +462,10 @@ impl Screen {
             ScrollBy::Bottom => Scroll::Bottom,
         };
         self.term.scroll_display(scroll);
+        let offset = self.term.renderable_content().display_offset;
+        if offset > SCROLLBACK_LINES {
+            let excess = (offset - SCROLLBACK_LINES).min(i32::MAX as usize) as i32;
+            self.term.scroll_display(Scroll::Delta(-excess));
+        }
     }
 }

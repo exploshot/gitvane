@@ -71,29 +71,38 @@ fn group_candidates(_group: Pid) -> Result<Vec<Pid>, Error> {
 
 #[cfg(target_os = "macos")]
 fn group_candidates(group: Pid) -> Result<Vec<Pid>, Error> {
-    let count = unsafe { libc::proc_listpgrppids(group.as_raw_pid(), std::ptr::null_mut(), 0) };
-    if count < 0 {
+    let pid_size = std::mem::size_of::<libc::pid_t>();
+    let size_bytes =
+        unsafe { libc::proc_listpgrppids(group.as_raw_pid(), std::ptr::null_mut(), 0) };
+    if size_bytes < 0 {
         return Err(inspection_error("process_list", std::io::Error::last_os_error()));
     }
-    if count == 0 {
+    if size_bytes == 0 {
         return Ok(Vec::new());
     }
-    let buffer_size = usize::try_from(count)
+    let capacity = usize::try_from(size_bytes)
         .ok()
-        .and_then(|count| count.checked_mul(std::mem::size_of::<libc::pid_t>()))
+        .map(|bytes| bytes.div_ceil(pid_size))
+        .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
+    let buffer_size = capacity
+        .checked_mul(pid_size)
         .and_then(|bytes| libc::c_int::try_from(bytes).ok())
         .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
-    let mut pids = vec![0; count as usize];
+    let mut pids = vec![0; capacity];
     let written = unsafe {
         libc::proc_listpgrppids(group.as_raw_pid(), pids.as_mut_ptr().cast(), buffer_size)
     };
     if written < 0 {
         return Err(inspection_error("process_list", std::io::Error::last_os_error()));
     }
-    if written as usize > pids.len() {
+    let written_pids = usize::try_from(written)
+        .ok()
+        .map(|bytes| bytes.div_ceil(pid_size))
+        .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
+    if written_pids > pids.len() {
         return Err(inspection_error("process_list", std::io::ErrorKind::InvalidData.into()));
     }
-    pids.truncate(written as usize);
+    pids.truncate(written_pids);
     Ok(pids.into_iter().filter_map(Pid::from_raw).collect())
 }
 

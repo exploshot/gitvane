@@ -14,7 +14,7 @@ use gitvane_gpui::shortcuts::{
     ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID,
     capture_component_bindings, rebind_keys,
 };
-use gpui::{App, KeyContext, Keystroke, TestAppContext};
+use gpui::{App, KeyContext, Keystroke, OperatingSystem, TestAppContext};
 use pull_request_support::pull_request;
 use shared_types::durable::KeyboardSettings;
 
@@ -237,10 +237,8 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
 }
 
 fn bound_in_context(cx: &App, keystroke: &str, stack: &[KeyContext]) -> bool {
-    let (bindings, _) = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_input(&[Keystroke::parse(keystroke).expect("keystroke")], stack);
+    let parsed = Keystroke::parse_with_os(keystroke, OperatingSystem::Linux).expect("keystroke");
+    let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(&[parsed], stack);
     !bindings.is_empty()
 }
 

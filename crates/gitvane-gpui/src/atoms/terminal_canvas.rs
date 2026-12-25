@@ -1,10 +1,13 @@
+use std::rc::Rc;
+
 use gitvane_terminal::{
     CursorShapeKind, FindHit, ScreenSnapshot, TerminalCell, UnderlineStyle as TermUnderline,
 };
 use gpui::prelude::*;
 use gpui::{
-    App, BorderStyle, Bounds, Canvas, Font, Hsla, Pixels, StrikethroughStyle, TextAlign, TextRun,
-    UnderlineStyle, Window, canvas, fill, outline, point, px, size,
+    App, BorderStyle, Bounds, Canvas, CursorStyle, Font, HitboxBehavior, Hsla, Pixels,
+    StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, canvas, fill, outline, point,
+    px, size,
 };
 
 use crate::model::{terminal_color_hsla, terminal_line_for_row};
@@ -18,6 +21,13 @@ pub struct TerminalCanvasStyle {
     pub background: Hsla,
     pub cursor_color: Hsla,
     pub focused: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalLinkHover {
+    pub row: u16,
+    pub start_column: u16,
+    pub end_column: u16,
 }
 
 pub fn cell_bounds(
@@ -298,15 +308,95 @@ fn paint_cursor(
     }
 }
 
+fn composing_cells(composing: &str, available_columns: usize) -> Vec<TerminalCell> {
+    composing
+        .chars()
+        .take(available_columns)
+        .map(|glyph| TerminalCell {
+            glyph,
+            underline: TermUnderline::Single,
+            ..TerminalCell::default()
+        })
+        .collect()
+}
+
+fn paint_composing(
+    composing: &str,
+    snapshot: &ScreenSnapshot,
+    palette: &Palette,
+    area: Bounds<Pixels>,
+    style: &TerminalCanvasStyle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if composing.is_empty() || !snapshot.cursor.visible {
+        return;
+    }
+    let start_column = usize::from(snapshot.cursor.column);
+    let available = usize::from(snapshot.columns).saturating_sub(start_column);
+    let cells = composing_cells(composing, available);
+    if cells.is_empty() {
+        return;
+    }
+    let background = cell_bounds(
+        area,
+        start_column,
+        snapshot.cursor.row,
+        style.cell_width_px * cells.len() as f32,
+        style.cell_height_px,
+    );
+    window.paint_quad(fill(background, style.background));
+    paint_glyph_run(
+        &cells,
+        snapshot.cursor.row,
+        start_column,
+        1.0,
+        palette,
+        area,
+        style,
+        window,
+        cx,
+    );
+}
+
+fn paint_link_hover(
+    hover: TerminalLinkHover,
+    palette: &Palette,
+    area: Bounds<Pixels>,
+    style: &TerminalCanvasStyle,
+    window: &mut Window,
+    hitbox: &gpui::Hitbox,
+) {
+    let columns = hover.end_column.saturating_sub(hover.start_column);
+    if columns == 0 {
+        return;
+    }
+    let bounds = cell_bounds(
+        area,
+        usize::from(hover.start_column),
+        hover.row,
+        style.cell_width_px * f32::from(columns),
+        style.cell_height_px,
+    );
+    let underline = Bounds::new(
+        point(bounds.origin.x, bounds.origin.y + bounds.size.height - px(theme::SPLIT_LINE_PX)),
+        size(bounds.size.width, px(theme::SPLIT_LINE_PX)),
+    );
+    window.paint_quad(fill(underline, Hsla::from(gpui::rgb(palette.text))));
+    window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+}
+
 pub fn terminal_canvas(
-    snapshot: ScreenSnapshot,
+    snapshot: Rc<ScreenSnapshot>,
     palette: Palette,
     style: TerminalCanvasStyle,
     search_hit: Option<FindHit>,
-) -> Canvas<()> {
+    link_hover: Option<TerminalLinkHover>,
+    composing: Option<String>,
+) -> Canvas<gpui::Hitbox> {
     canvas(
-        |_, _, _| (),
-        move |area, (), window, cx| {
+        |area, window, _cx| window.insert_hitbox(area, HitboxBehavior::Normal),
+        move |area, hitbox, window, cx| {
             window.paint_quad(fill(area, style.background));
             for row in 0..snapshot.rows {
                 paint_row_backgrounds(
@@ -320,10 +410,16 @@ pub fn terminal_canvas(
                     window,
                 );
             }
+            paint_cursor(&snapshot, &style, area, window);
             for row in 0..snapshot.rows {
                 paint_row_text(snapshot.row(row), row, &palette, area, &style, window, cx);
             }
-            paint_cursor(&snapshot, &style, area, window);
+            if let Some(composing) = &composing {
+                paint_composing(composing, &snapshot, &palette, area, &style, window, cx);
+            }
+            if let Some(hover) = link_hover {
+                paint_link_hover(hover, &palette, area, &style, window, &hitbox);
+            }
         },
     )
     .absolute()

@@ -540,7 +540,10 @@ mod lifecycle {
     #[test]
     fn search_continues_wraps_and_finishes_while_output_arrives() {
         let fixture = Fixture::new();
-        super::feed(&fixture.session.shared, b"history\r\n".repeat(64).as_slice());
+        super::feed(
+            &fixture.session.shared,
+            b"history\r\n".repeat(crate::limits::SCROLLBACK_LINES).as_slice(),
+        );
         super::feed(&fixture.session.shared, b"\x1b[1;1Hneedle4378 needle4378\r\n");
         let shared = Arc::clone(&fixture.session.shared);
         let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));

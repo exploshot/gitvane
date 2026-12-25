@@ -27,6 +27,7 @@ pub(super) struct TerminalPanelState {
     descriptor_limit: Option<u64>,
     modal_focus: FocusHandle,
     redacted: bool,
+    sessions_tracker: Option<Rc<RefCell<Vec<Session>>>>,
 }
 
 impl TerminalPanelState {
@@ -47,6 +48,7 @@ impl TerminalPanelState {
             descriptor_limit: None,
             modal_focus: cx.focus_handle(),
             redacted: false,
+            sessions_tracker: None,
         }
     }
 }
@@ -55,6 +57,19 @@ impl AppShell {
     pub fn with_terminal_descriptor_limit(mut self, limit: Option<u64>) -> Self {
         self.terminal.descriptor_limit = limit;
         self
+    }
+
+    pub fn with_terminal_sessions_tracker(mut self, tracker: Rc<RefCell<Vec<Session>>>) -> Self {
+        self.terminal.sessions_tracker = Some(tracker);
+        self
+    }
+
+    pub(super) fn sync_terminal_sessions_tracker(&self) {
+        let Some(tracker) = &self.terminal.sessions_tracker else {
+            return;
+        };
+        *tracker.borrow_mut() =
+            self.terminal.tabs.iter().filter_map(TerminalTab::session).cloned().collect();
     }
 
     pub(super) fn load_terminal_panel_height(&mut self, cx: &mut Context<Self>) {
@@ -122,6 +137,10 @@ impl AppShell {
         None
     }
 
+    pub(super) fn terminal_panel_open(&self) -> bool {
+        self.terminal.open
+    }
+
     pub(super) fn terminal_busy(&self) -> bool {
         self.terminal.tabs.iter().any(TerminalTab::is_busy)
     }
@@ -134,11 +153,11 @@ impl AppShell {
     pub(super) fn sync_terminal_footer(&self, cx: &mut Context<Self>) {
         let has_tabs = !self.terminal.tabs.is_empty();
         let unavailable = self.terminal_unavailable_reason();
-        let summary = (has_tabs || unavailable.is_none()).then(|| TerminalFooterSummary {
+        let summary = TerminalFooterSummary {
             tab_count: self.terminal.tabs.len(),
             disabled_reason: if has_tabs { None } else { unavailable },
-        });
-        self.footer.update(cx, |footer, cx| footer.set_terminal_summary(summary, cx));
+        };
+        self.footer.update(cx, |footer, cx| footer.set_terminal_summary(Some(summary), cx));
     }
 
     pub(super) fn set_terminal_redacted(&mut self, redacted: bool, cx: &mut Context<Self>) {
@@ -237,20 +256,30 @@ impl AppShell {
     }
 
     fn create_terminal_view(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {
-        let Some(session) = self.terminal.tabs.tab(id).and_then(TerminalTab::session).cloned()
-        else {
+        let Some(tab) = self.terminal.tabs.tab(id) else {
             return;
         };
+        let Some(session) = tab.session().cloned() else {
+            return;
+        };
+        let directory = tab.directory().to_path_buf();
         let font_size_px = theme::palette().font_size_px;
-        let view = cx.new(|cx| TerminalView::new(id, session, font_size_px, cx));
+        let view = cx.new(|cx| TerminalView::new(id, session, directory, font_size_px, cx));
         self.apply_terminal_palette(&view, cx);
         cx.subscribe(&view, move |this, _, event: &TerminalViewEvent, cx| {
             this.handle_terminal_event(id, event, cx)
         })
         .detach();
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
         self.terminal.views.insert(id, view);
+        self.sync_terminal_visibility(cx);
         cx.notify();
+    }
+
+    fn sync_terminal_visibility(&self, cx: &mut Context<Self>) {
+        let active = self.terminal.tabs.active_id();
+        for (&id, view) in self.terminal.views.iter() {
+            view.update(cx, |view, cx| view.set_visible(Some(id) == active, cx));
+        }
     }
 
     fn close_terminal_tab(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {
@@ -261,6 +290,7 @@ impl AppShell {
         if self.terminal.tabs.is_empty() {
             self.terminal.open = false;
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -311,7 +341,11 @@ impl AppShell {
         )
     }
 
-    pub(super) fn close_terminal_tabs_for_repository(&mut self, path: &Path) {
+    pub(super) fn close_terminal_tabs_for_repository(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
         let closing = self.repository_terminal_tab_ids(path);
         for id in closing {
             self.terminal.tabs.close(id);
@@ -321,6 +355,7 @@ impl AppShell {
         if self.terminal.tabs.is_empty() {
             self.terminal.open = false;
         }
+        self.sync_terminal_visibility(cx);
     }
 
     fn handle_terminal_event(
@@ -331,10 +366,10 @@ impl AppShell {
     ) {
         match event {
             TerminalViewEvent::Bell => {
-                if !self.terminal.bell.contains(&id) {
+                if self.terminal.tabs.active_id() != Some(id) && !self.terminal.bell.contains(&id) {
                     self.terminal.bell.push(id);
+                    cx.notify();
                 }
-                cx.notify();
             }
             TerminalViewEvent::Ended(reason) => {
                 self.terminal.tabs.poll(id);
@@ -344,7 +379,9 @@ impl AppShell {
                     cx.notify();
                 }
             }
-            TerminalViewEvent::LinkActivated(link) => self.open_terminal_link(link.clone(), cx),
+            TerminalViewEvent::LinkActivated(link, directory) => {
+                self.open_terminal_link(link.clone(), directory, cx)
+            }
             TerminalViewEvent::PasteNeedsConfirmation(request) => {
                 self.terminal.pending_paste = Some((id, request.clone()));
                 cx.notify();
@@ -356,7 +393,12 @@ impl AppShell {
         }
     }
 
-    fn open_terminal_link(&mut self, link: TerminalLinkKind, cx: &mut Context<Self>) {
+    fn open_terminal_link(
+        &mut self,
+        link: TerminalLinkKind,
+        directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
         match link {
             TerminalLinkKind::WebAddress(url) => {
                 if is_browsable(&url) {
@@ -374,7 +416,8 @@ impl AppShell {
                     );
                     return;
                 };
-                view.update(cx, |view, cx| view.open_terminal_link(other, cx));
+                let directory = directory.to_path_buf();
+                view.update(cx, |view, cx| view.open_terminal_link(other, &directory, cx));
             }
         }
     }
@@ -385,6 +428,18 @@ impl AppShell {
             TerminalPanelAction::SelectTab(id) => {
                 self.terminal.tabs.activate(id);
                 self.terminal.bell.retain(|bell_id| *bell_id != id);
+            }
+            TerminalPanelAction::SelectNextTab => {
+                self.terminal.tabs.next();
+                if let Some(id) = self.terminal.tabs.active_id() {
+                    self.terminal.bell.retain(|bell_id| *bell_id != id);
+                }
+            }
+            TerminalPanelAction::SelectPreviousTab => {
+                self.terminal.tabs.previous();
+                if let Some(id) = self.terminal.tabs.active_id() {
+                    self.terminal.bell.retain(|bell_id| *bell_id != id);
+                }
             }
             TerminalPanelAction::CloseTab(id) => {
                 if !self.request_busy_confirmation(TerminalBusyAction::CloseTab(id), &[id], cx) {
@@ -448,6 +503,7 @@ impl AppShell {
             }
             TerminalPanelAction::CancelPaste => self.terminal.pending_paste = None,
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -477,7 +533,7 @@ impl AppShell {
         match action {
             TerminalBusyAction::CloseTab(id) => self.close_terminal_tab(id, cx),
             TerminalBusyAction::CloseRepositoryTabs(path) => {
-                self.close_terminal_tabs_for_repository(&path);
+                self.close_terminal_tabs_for_repository(&path, cx);
                 if let Some(index) = self.tabs.index_of_path(&path) {
                     self.close_tab_confirmed(index, cx);
                 }
@@ -604,8 +660,11 @@ impl AppShell {
             .active()
             .and_then(|tab| terminal_end_message(tab, &on_action))
             .map(|element| element.into_any_element());
+        let has_match = self.terminal.search_query.is_empty()
+            || active_view.as_ref().is_some_and(|view| view.read(cx).search_hit().is_some());
         let search_bar = self.terminal.search_open.then(|| {
-            terminal_search_bar(&self.terminal.search_query, true, &on_action).into_any_element()
+            terminal_search_bar(&self.terminal.search_query, has_match, &on_action)
+                .into_any_element()
         });
         let body = match active_view {
             Some(view) => view.into_any_element(),
@@ -622,12 +681,12 @@ impl AppShell {
             };
             let subject = match &prompt.action {
                 TerminalBusyAction::CloseTab(id) | TerminalBusyAction::RestartTab(id) => {
-                    self.terminal.tabs.tab(*id).map(TerminalTab::name).unwrap_or_default()
+                    self.terminal.tabs.tab(*id).map_or_else(String::new, TerminalTab::name)
                 }
-                TerminalBusyAction::CloseRepositoryTabs(path) => path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string()),
+                TerminalBusyAction::CloseRepositoryTabs(path) => path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
             };
             terminal_busy_confirmation(
                 title,

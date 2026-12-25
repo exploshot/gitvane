@@ -282,8 +282,9 @@ impl StatusFooter {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_4_PX))
+            .w(px(theme::TERMINAL_FOOTER_BUTTON_WIDTH_PX))
             .child(icon_sized(IconName::Terminal, IconSize::Status, theme::palette().text_muted))
-            .child(label);
+            .child(div().min_w_0().truncate().child(label));
         let on_click: Option<ClickHandler> = summary.disabled_reason.is_none().then(|| {
             Box::new(cx.listener(|_, _: &ClickEvent, window, cx| {
                 window.dispatch_action(Box::new(ToggleTerminal), cx)

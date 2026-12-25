@@ -714,6 +714,7 @@ pub use terminal_colors::{
 pub use terminal_tabs::{
     TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
     TerminalTabStatus, TerminalTabs, send_text as terminal_send_text, terminal_line_for_row,
+    terminal_row_for_line,
 };
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
 pub use thread_anchor::{

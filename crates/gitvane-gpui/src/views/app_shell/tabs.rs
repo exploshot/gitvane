@@ -47,7 +47,7 @@ impl AppShell {
         self.review_origins.remove(&closed.key());
         self.foreign_active = None;
         if let Some(path) = closed.path() {
-            self.close_terminal_tabs_for_repository(path);
+            self.close_terminal_tabs_for_repository(path, cx);
         }
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);

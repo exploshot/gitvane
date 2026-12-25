@@ -1,8 +1,11 @@
 mod input;
 
+use std::path::PathBuf;
+use std::rc::Rc;
+
 use gitvane_terminal::{
     FindHit, GridSize, MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_ROWS, ScrollBy, Session,
-    TerminalLinkKind,
+    TerminalLink, TerminalLinkKind,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -11,19 +14,25 @@ use gpui::{
 };
 use shared_errors::Error;
 
-use crate::atoms::{TerminalCanvasStyle, terminal_canvas};
+use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, terminal_canvas};
 use crate::copy;
 use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_id};
-use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId};
+use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line};
 use crate::theme;
 
 pub use input::TerminalPasteRequest;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ArmedLink {
+    line: i32,
+    link: TerminalLink,
+}
 
 #[derive(Clone)]
 pub enum TerminalViewEvent {
     Bell,
     Ended(TerminalEndReason),
-    LinkActivated(TerminalLinkKind),
+    LinkActivated(TerminalLinkKind, PathBuf),
     PasteNeedsConfirmation(TerminalPasteRequest),
     InputRejected(Error),
     PanelAction(TerminalPanelAction),
@@ -32,7 +41,8 @@ pub enum TerminalViewEvent {
 pub struct TerminalView {
     id: TerminalTabId,
     session: Session,
-    snapshot: gitvane_terminal::ScreenSnapshot,
+    directory: PathBuf,
+    snapshot: Rc<gitvane_terminal::ScreenSnapshot>,
     size: GridSize,
     focus: FocusHandle,
     bounds_handle: ScrollHandle,
@@ -41,6 +51,9 @@ pub struct TerminalView {
     search_hit: Option<FindHit>,
     font_size_px: f32,
     redacted: bool,
+    visible: bool,
+    hovered_link: Option<ArmedLink>,
+    armed_link: Option<ArmedLink>,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -72,6 +85,7 @@ impl TerminalView {
     pub fn new(
         id: TerminalTabId,
         session: Session,
+        directory: PathBuf,
         font_size_px: f32,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -89,7 +103,8 @@ impl TerminalView {
         Self {
             id,
             session,
-            snapshot: gitvane_terminal::ScreenSnapshot::default(),
+            directory,
+            snapshot: Rc::new(gitvane_terminal::ScreenSnapshot::default()),
             size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
             focus: cx.focus_handle(),
             bounds_handle: ScrollHandle::new(),
@@ -98,6 +113,9 @@ impl TerminalView {
             search_hit: None,
             font_size_px,
             redacted: false,
+            visible: false,
+            hovered_link: None,
+            armed_link: None,
         }
     }
 
@@ -108,12 +126,34 @@ impl TerminalView {
         }
     }
 
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.session.snapshot(Rc::make_mut(&mut self.snapshot));
+            cx.notify();
+        }
+    }
+
     pub fn id(&self) -> TerminalTabId {
         self.id
     }
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    pub fn search_hit(&self) -> Option<FindHit> {
+        self.search_hit
+    }
+
+    fn shell_directory(&self) -> PathBuf {
+        match self.session.working_directory() {
+            Ok(directory) => directory,
+            Err(_) => self.directory.clone(),
+        }
     }
 
     pub fn set_search_hit(&mut self, hit: Option<FindHit>, cx: &mut Context<Self>) {
@@ -140,15 +180,26 @@ impl TerminalView {
         direction: gitvane_terminal::FindDirection,
         cx: &mut Context<Self>,
     ) {
-        match self.session.find(query, direction, self.search_hit) {
-            Ok(hit) => self.set_search_hit(hit, cx),
-            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
-        }
+        let session = self.session.clone();
+        let query = query.to_owned();
+        let from = self.search_hit;
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+            let outcome =
+                cx.background_spawn(async move { session.find(&query, direction, from) }).await;
+            let Some(view) = this.upgrade() else { return };
+            view.update(cx, |view, cx| match outcome {
+                Ok(hit) => view.set_search_hit(hit, cx),
+                Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+            });
+        })
+        .detach();
     }
 
     fn pull_change(&mut self, cx: &mut Context<Self>) -> bool {
         let change = self.session.change();
-        self.session.snapshot(&mut self.snapshot);
+        if self.visible {
+            self.session.snapshot(Rc::make_mut(&mut self.snapshot));
+        }
         if change.bell {
             cx.emit(TerminalViewEvent::Bell);
         }
@@ -156,7 +207,9 @@ impl TerminalView {
         if let Some(reason) = change.ended {
             cx.emit(TerminalViewEvent::Ended(reason.into()));
         }
-        cx.notify();
+        if self.visible {
+            cx.notify();
+        }
         still_running
     }
 
@@ -206,8 +259,18 @@ impl Render for TerminalView {
             cursor_color: Hsla::from(rgb(palette.accent)),
             focused: self.focus.is_focused(window),
         };
-        let snapshot = self.snapshot.clone();
+        let snapshot = Rc::clone(&self.snapshot);
         let search_hit = self.search_hit;
+        let link_hover = self.hovered_link.clone().and_then(|armed| {
+            terminal_row_for_line(snapshot.display_offset, armed.line).map(|row| {
+                TerminalLinkHover {
+                    row,
+                    start_column: armed.link.start_column,
+                    end_column: armed.link.end_column,
+                }
+            })
+        });
+        let composing = (!self.composing.is_empty()).then(|| self.composing.clone());
         let entity = cx.entity();
         let selector_id = self.id;
         let redacted = self.redacted;
@@ -222,6 +285,7 @@ impl Render for TerminalView {
             .key_context(TERMINAL_KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_modifiers_changed(cx.listener(Self::handle_modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::handle_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
@@ -229,7 +293,9 @@ impl Render for TerminalView {
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
             .when(!redacted, |element| {
                 element
-                    .child(terminal_canvas(snapshot, palette, style, search_hit))
+                    .child(terminal_canvas(
+                        snapshot, palette, style, search_hit, link_hover, composing,
+                    ))
                     .child(input_overlay(entity))
             })
     }

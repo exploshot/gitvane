@@ -12,6 +12,10 @@ pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
     i32::from(row) - display_offset as i32
 }
 
+pub fn terminal_row_for_line(display_offset: usize, line: i32) -> Option<u16> {
+    u16::try_from(line + display_offset as i32).ok()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TerminalTabId(u64);
 
@@ -145,16 +149,11 @@ impl TerminalTab {
     }
 }
 
+#[derive(Default)]
 pub struct TerminalTabs {
     tabs: Vec<TerminalTab>,
     active: Option<TerminalTabId>,
     next_id: u64,
-}
-
-impl Default for TerminalTabs {
-    fn default() -> Self {
-        Self { tabs: Vec::new(), active: None, next_id: 0 }
-    }
 }
 
 impl TerminalTabs {
@@ -241,12 +240,9 @@ impl TerminalTabs {
     }
 
     fn step(&mut self, delta: isize) {
-        if self.tabs.is_empty() {
+        let Some(current) = self.active.and_then(|id| self.position(id)) else {
+            self.active = self.tabs.first().map(|tab| tab.id);
             return;
-        }
-        let current = match self.active.and_then(|id| self.position(id)) {
-            Some(index) => index,
-            None => 0,
         };
         let length = self.tabs.len() as isize;
         let next = (current as isize + delta).rem_euclid(length) as usize;
@@ -266,6 +262,8 @@ impl TerminalTabs {
 pub enum TerminalPanelAction {
     NewTab,
     SelectTab(TerminalTabId),
+    SelectNextTab,
+    SelectPreviousTab,
     CloseTab(TerminalTabId),
     ConfirmCloseTab,
     CancelCloseTab,

@@ -3455,6 +3455,7 @@ dependencies = [
  "tempfile",
  "test-support",
  "tokio",
+ "tracing",
  "unicode-width 0.2.2",
 ]
 

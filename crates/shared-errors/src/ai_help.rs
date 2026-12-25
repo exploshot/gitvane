@@ -9,9 +9,7 @@ pub enum AiHelpRefusal {
     ServiceNotRunning,
     #[error("the configured model is not offered by this service")]
     ModelMissing,
-    #[error(
-        "the service did not accept the key; replace it with gv account model replace-key <account>"
-    )]
+    #[error("the service did not accept the key; check the key of the chosen account")]
     WrongKey,
     #[error("the answer was cut off before it finished; shorten the material or try again")]
     AnswerCutOff,

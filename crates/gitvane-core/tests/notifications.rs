@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gitvane_core::check_watch::{HeadKey, HeadState, HeadWatches, PushedHead};
+use gitvane_core::check_watch::{HeadKey, HeadState, HeadWatches, PushedHead, pushed_head};
 use gitvane_core::notifications::{
     AgentRunWatch, FrontView, NightBuildTally, NotificationEvent, NotificationKind,
     NotificationQueue, NotificationTarget, NotifierLock, PullRequestFact, PullRequestScan,
@@ -21,7 +21,7 @@ use workspace_runtime::build_window::{DueBuildFailure, DueBuildReport};
 const KINDS: [NotificationKind; 9] = [
     NotificationKind::ChecksPassed,
     NotificationKind::ChecksFailed,
-    NotificationKind::AgentWaiting,
+    NotificationKind::AgentWaiting { hosted_here: false },
     NotificationKind::AgentFinished,
     NotificationKind::AgentFailed,
     NotificationKind::NightBuild { started: 1, failed: 0 },
@@ -258,40 +258,58 @@ fn an_account_that_syncs_later_starts_without_a_burst() {
     assert_eq!(kinds(&events), vec![NotificationKind::ReviewRequested]);
 }
 
+fn pushed(branch: &str, head_oid: &str) -> PushedHead {
+    PushedHead {
+        key: HeadKey {
+            provider_account_id: "account".to_owned(),
+            repository_remote_id: "remote".to_owned(),
+            full_path: "owner/project".to_owned(),
+            head_oid: head_oid.to_owned(),
+        },
+        branch: branch.to_owned(),
+        common_directory: REPOSITORY.to_owned(),
+    }
+}
+
 #[test]
 fn a_pushed_branch_reports_its_final_checks_once() {
-    let key = HeadKey {
-        provider_account_id: "account".to_owned(),
-        repository_remote_id: "remote".to_owned(),
-        full_path: "owner/project".to_owned(),
-        head_oid: "pushed".to_owned(),
-    };
-    let pushed = PushedHead {
-        key: key.clone(),
-        branch: "other".to_owned(),
-        common_directory: REPOSITORY.to_owned(),
-    };
+    let head = pushed("other", "pushed");
+    let key = head.key.clone();
     let mut watches = HeadWatches::default();
-    watches.push(pushed.clone(), 0);
+    watches.push(head.clone(), 0);
     assert_eq!(watches.due_pushed(1).len(), 1);
     assert_eq!(watches.settle_pushed(&key, Default::default(), HeadState::Open), None);
     let event = watches.settle_pushed(&key, Default::default(), HeadState::Failed).unwrap();
     assert_eq!(event.kind, NotificationKind::ChecksFailed);
     assert!(event.known_only_here());
     assert!(watches.due_pushed(2).is_empty());
-    watches.push(pushed, 0);
+    watches.push(head, 0);
     assert!(watches.due_pushed(2 * 60 * 60).is_empty());
 }
 
 #[test]
-fn agent_runs_and_questions_open_their_run() {
-    let mut watch = AgentRunWatch::default();
-    assert!(watch.observe_runs(watched(RunState::Running)).is_empty());
-    assert!(watch.observe_calls(&[]).is_empty());
-    let run_id = run(RunState::Running).run_id;
-    assert_eq!(watch.open_runs(), vec![run_id]);
-    let call = WaitingToolCall {
-        call_id: "call".to_owned(),
+fn a_second_push_of_a_branch_replaces_the_watched_head() {
+    let mut watches = HeadWatches::default();
+    watches.push(pushed("topic", "first"), 0);
+    watches.push(pushed("other", "kept"), 0);
+    watches.push(pushed("topic", "second"), 1);
+    let due: Vec<_> = watches.due_pushed(2).into_iter().map(|(key, _)| key.head_oid).collect();
+    assert_eq!(due, vec!["kept".to_owned(), "second".to_owned()]);
+}
+
+#[test]
+fn a_pushed_head_with_a_listed_pull_request_is_not_read() {
+    let mut watches = HeadWatches::default();
+    watches.push(pushed("topic", "pushed"), 0);
+    watches.push(pushed("other", "kept"), 0);
+    watches.follow_pull_requests(scan(&["account"], vec![fact(1, true)]));
+    let due: Vec<_> = watches.due_pushed(1).into_iter().map(|(key, _)| key.head_oid).collect();
+    assert_eq!(due, vec!["kept".to_owned()]);
+}
+
+fn call(run_id: AgentRunId, call_id: &str) -> WaitingToolCall {
+    WaitingToolCall {
+        call_id: call_id.to_owned(),
         run_id,
         fence: 1,
         sequence: 1,
@@ -301,15 +319,87 @@ fn agent_runs_and_questions_open_their_run() {
         hidden_characters: 0,
         asked_at_ms: 1,
         deadline_ms: 2,
-    };
-    let asked = watch.observe_calls(std::slice::from_ref(&call));
-    let failed = watch.observe_runs(watched(RunState::Failed));
+    }
+}
+
+#[test]
+fn agent_runs_and_questions_open_their_run() {
+    let mut watch = AgentRunWatch::default();
+    assert!(watch.observe_runs(watched(RunState::Running), 1).is_empty());
+    assert!(watch.observe_calls(&[], &[]).is_empty());
+    let run_id = run(RunState::Running).run_id;
+    let asked = watch.observe_calls(&[call(run_id, "here")], &[call(run_id, "there")]);
+    let failed = watch.observe_runs(watched(RunState::Failed), 2);
     let target = NotificationTarget::AgentRun { repository: REPOSITORY.to_owned(), run_id };
-    assert_eq!(kinds(&asked), vec![NotificationKind::AgentWaiting]);
+    assert_eq!(
+        kinds(&asked),
+        vec![
+            NotificationKind::AgentWaiting { hosted_here: true },
+            NotificationKind::AgentWaiting { hosted_here: false }
+        ]
+    );
+    assert_eq!(
+        asked.iter().map(NotificationEvent::known_only_here).collect::<Vec<_>>(),
+        vec![true, false]
+    );
     assert_eq!(kinds(&failed), vec![NotificationKind::AgentFailed]);
     assert_eq!((&asked[0].target, &failed[0].target), (&target, &target));
-    assert!(watch.observe_calls(&[call]).is_empty());
-    assert!(watch.open_runs().is_empty());
+    assert!(watch.observe_calls(&[call(run_id, "here")], &[]).is_empty());
+}
+
+#[tokio::test]
+async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(directory.path().join("clone")).unwrap();
+    repository.remote("origin", "https://github.com/owner/project.git").unwrap();
+    repository.remote("fork", "https://github.com/me/project.git").unwrap();
+    let store = store::open_app_sql_store(&directory.path().join("app")).unwrap();
+    let account = store::RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
+            login: Some("me".to_owned()),
+        })
+        .await
+        .unwrap();
+    for (remote_id, full_path) in [("10", "owner/project"), ("20", "me/project")] {
+        store
+            .cache_provider_repository(account.clone(), remote_id.to_owned(), full_path.to_owned())
+            .await
+            .unwrap();
+    }
+    let head =
+        pushed_head(&store, repository.path(), "fork", "pushed".to_owned(), "topic".to_owned())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        (head.key.repository_remote_id.as_str(), head.key.full_path.as_str()),
+        ("20", "me/project")
+    );
+}
+
+#[test]
+fn a_run_is_reported_when_it_started_and_ended_between_two_scans() {
+    let mut watch = AgentRunWatch::default();
+    assert_eq!(watch.ended_since_ms(), None);
+    assert!(watch.observe_runs(Vec::new(), 100_000).is_empty());
+    assert_eq!(watch.ended_since_ms(), Some(100_000));
+    let ended = watch.observe_runs(watched(RunState::Completed), 200_000);
+    assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
+    assert_eq!(watch.ended_since_ms(), Some(140_000));
+    let mut sign_in = watched(RunState::Failed);
+    for watched in &mut sign_in {
+        watched.run.run_id = AgentRunId::from_bytes([8; 16]);
+        watched.run.kind = RunKind::AccountSignIn;
+    }
+    assert!(watch.observe_runs(sign_in, 300_000).is_empty());
 }
 
 #[test]

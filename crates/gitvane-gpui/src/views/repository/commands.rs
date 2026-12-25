@@ -361,16 +361,20 @@ impl RepositoryView {
                     if pull.refusal_reason == Some(shared_types::PullRefusalReason::RemoteChanged));
                 let pushed = match &outcome {
                     Ok(TransportResult::PushRefspec(push)) => {
-                        Some((push.remote_oid.clone(), push.branch_name.clone()))
+                        Some((
+                            push.remote_name.clone(),
+                            push.remote_oid.clone(),
+                            push.branch_name.clone(),
+                        ))
                     }
                     Ok(_) | Err(_) => None,
                 };
                 let outcome = outcome.and_then(|result| plan.report(result));
                 if outcome.is_ok()
-                    && let Some((head_oid, branch)) = pushed
+                    && let Some(pushed) = pushed
                     && let Some(view) = this.upgrade()
                 {
-                    view.update(cx, |view, cx| view.announce_push(head_oid, branch, cx));
+                    view.update(cx, |view, cx| view.announce_push(pushed, cx));
                 }
                 let stop = stop || (plan.kind == CommandKind::Pull && outcome.is_err());
                 if let Some(view) = this.upgrade() {
@@ -390,11 +394,15 @@ impl RepositoryView {
         .detach();
     }
 
-    fn announce_push(&mut self, head_oid: String, branch: String, cx: &mut Context<Self>) {
+    fn announce_push(
+        &mut self,
+        (remote_name, head_oid, branch): (String, String, String),
+        cx: &mut Context<Self>,
+    ) {
         if let RepositoryState::Ready(data) = &self.state
             && let Some(common_directory) = data.common_directory.clone()
         {
-            let pushed = PushedRef { common_directory, head_oid, branch };
+            let pushed = PushedRef { common_directory, remote_name, head_oid, branch };
             cx.emit(RepositoryEvent::Pushed(pushed));
         }
     }

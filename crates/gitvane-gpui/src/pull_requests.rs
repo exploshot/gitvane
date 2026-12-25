@@ -545,12 +545,14 @@ impl PullRequestRuntime {
     pub fn pushed_head(
         &self,
         common_directory: PathBuf,
+        remote_name: String,
         head_oid: String,
         branch: String,
     ) -> RuntimeFuture<Option<PushedHead>> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            pushed_head(environment.store(), &common_directory, head_oid, branch).await
+            pushed_head(environment.store(), &common_directory, &remote_name, head_oid, branch)
+                .await
         })
     }
 

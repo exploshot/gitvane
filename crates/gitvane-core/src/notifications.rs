@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, NotificationRejection, Result};
-use shared_types::agent_runtime::{AgentRun, AgentRunId, RunAttempt, RunState};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunAttempt, RunKind, RunState};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::ProviderPrIdentity;
@@ -15,13 +15,14 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 use workspace_runtime::build_window::DueBuildReport;
 
 const MAX_HELD_EVENTS: usize = 100;
+const ENDED_OVERLAP_MS: i64 = 60 * 1000;
 const LOCK_FILE: &str = "notifier.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationKind {
     ChecksPassed,
     ChecksFailed,
-    AgentWaiting,
+    AgentWaiting { hosted_here: bool },
     AgentFinished,
     AgentFailed,
     NightBuild { started: usize, failed: usize },
@@ -77,8 +78,11 @@ pub struct NotificationEvent {
 
 impl NotificationEvent {
     pub fn known_only_here(&self) -> bool {
-        matches!(self.kind, NotificationKind::NightBuild { .. })
-            || matches!(self.target, NotificationTarget::Repository { .. })
+        matches!(
+            self.kind,
+            NotificationKind::NightBuild { .. }
+                | NotificationKind::AgentWaiting { hosted_here: true }
+        ) || matches!(self.target, NotificationTarget::Repository { .. })
     }
 }
 
@@ -149,7 +153,7 @@ pub fn wanted(kind: NotificationKind, settings: &NotificationSettings) -> bool {
     match kind {
         NotificationKind::ChecksPassed => settings.checks == CheckNotices::All,
         NotificationKind::ChecksFailed => settings.checks != CheckNotices::Off,
-        NotificationKind::AgentWaiting => settings.agent_waiting,
+        NotificationKind::AgentWaiting { .. } => settings.agent_waiting,
         NotificationKind::AgentFinished => settings.agent_finished,
         NotificationKind::AgentFailed => settings.agent_failed,
         NotificationKind::NightBuild { .. } => settings.night_build,
@@ -350,7 +354,8 @@ struct KnownRun {
 
 #[derive(Debug, Default)]
 pub struct AgentRunWatch {
-    listed: bool,
+    first_scan_ms: Option<i64>,
+    last_scan_ms: Option<i64>,
     asked: bool,
     runs: HashMap<AgentRunId, KnownRun>,
     calls: HashSet<(AgentRunId, String)>,
@@ -374,23 +379,25 @@ pub fn folder_name(repository: &str) -> Option<String> {
     Path::new(repository).file_name().map(|name| name.to_string_lossy().into_owned())
 }
 
-const fn run_ended(state: RunState) -> bool {
-    matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled)
-}
-
 impl AgentRunWatch {
-    pub fn open_runs(&self) -> Vec<AgentRunId> {
-        self.runs
-            .iter()
-            .filter(|(_, run)| !run_ended(run.state))
-            .map(|(run_id, _)| *run_id)
-            .collect()
+    pub fn ended_since_ms(&self) -> Option<i64> {
+        let first = self.first_scan_ms?;
+        self.last_scan_ms.map(|last| last.saturating_sub(ENDED_OVERLAP_MS).max(first))
     }
 
-    pub fn observe_runs(&mut self, runs: Vec<WatchedRun>) -> Vec<NotificationEvent> {
-        let baseline = !std::mem::replace(&mut self.listed, true);
+    pub fn observe_runs(
+        &mut self,
+        runs: Vec<WatchedRun>,
+        scanned_at_ms: i64,
+    ) -> Vec<NotificationEvent> {
+        let baseline = self.first_scan_ms.is_none();
+        self.first_scan_ms.get_or_insert(scanned_at_ms);
+        self.last_scan_ms = Some(scanned_at_ms);
         let mut events = Vec::new();
         for WatchedRun { run, repository } in runs {
+            if matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
+                continue;
+            }
             let known = KnownRun {
                 state: run.state,
                 attempt: run.attempt,
@@ -422,15 +429,24 @@ impl AgentRunWatch {
         events
     }
 
-    pub fn observe_calls(&mut self, calls: &[WaitingToolCall]) -> Vec<NotificationEvent> {
+    pub fn observe_calls(
+        &mut self,
+        hosted_here: &[WaitingToolCall],
+        hosted_elsewhere: &[WaitingToolCall],
+    ) -> Vec<NotificationEvent> {
         let baseline = !std::mem::replace(&mut self.asked, true);
         let mut events = Vec::new();
-        for call in calls {
+        let calls = hosted_here
+            .iter()
+            .map(|call| (call, true))
+            .chain(hosted_elsewhere.iter().map(|call| (call, false)));
+        for (call, hosted_here) in calls {
             let Some(run) = self.runs.get(&call.run_id) else {
                 continue;
             };
             if self.calls.insert((call.run_id, call.call_id.clone())) && !baseline {
-                events.push(run_event(NotificationKind::AgentWaiting, run, call.run_id));
+                let kind = NotificationKind::AgentWaiting { hosted_here };
+                events.push(run_event(kind, run, call.run_id));
             }
         }
         events

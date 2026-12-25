@@ -21,6 +21,10 @@ impl HostedToolCall {
         Self { call, host: ToolCallHost::Elsewhere(host) }
     }
 
+    pub fn hosted_here(&self) -> bool {
+        matches!(self.host, ToolCallHost::Here(_))
+    }
+
     pub async fn answer(self, approve: bool, by: ToolCallAnswerer) -> Result<()> {
         let WaitingToolCall { call_id, argument_sha256, .. } = self.call;
         let answer = ToolCallAnswer { call_id, argument_sha256, approve, by };

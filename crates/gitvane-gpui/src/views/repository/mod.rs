@@ -279,6 +279,7 @@ pub enum RepositoryEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushedRef {
     pub common_directory: PathBuf,
+    pub remote_name: String,
     pub head_oid: String,
     pub branch: String,
 }

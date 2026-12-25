@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gitvane_core::check_watch::HeadWatches;
+use gitvane_core::check_watch::{HeadCache, HeadKey, HeadState, HeadWatches};
 use gitvane_core::notifications::{
     AgentRunWatch, FrontView, NightBuildTally, NotificationEvent, NotificationQueue,
     NotificationTarget, NotifierLock, PullRequestWatch,
@@ -30,9 +31,25 @@ use crate::views::PushedRef;
 
 const CLOCK_FORMAT: &str = "%H:%M";
 const DATE_FORMAT: &str = "%Y-%m-%d";
-const SWEEP_TICKS: u64 =
-    PR_INBOX_FALLBACK_SWEEP_SECONDS.unsigned_abs() / theme::NOTIFICATION_TICK.as_secs();
-const HEAD_TICKS: u64 = MIN_PR_INBOX_POLL_SECONDS as u64 / theme::NOTIFICATION_TICK.as_secs();
+const SWEEP_INTERVAL: Duration =
+    Duration::from_secs(PR_INBOX_FALLBACK_SWEEP_SECONDS.unsigned_abs());
+const HEAD_INTERVAL: Duration = Duration::from_secs(MIN_PR_INBOX_POLL_SECONDS as u64);
+
+#[derive(Default)]
+struct Cadence {
+    last: Option<Instant>,
+}
+
+impl Cadence {
+    fn due(&mut self, every: Duration) -> bool {
+        let now = Instant::now();
+        let due = self.last.is_none_or(|last| now.duration_since(last) >= every);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
 
 #[derive(Default)]
 pub(super) struct NoticeState {
@@ -40,6 +57,11 @@ pub(super) struct NoticeState {
     pull_requests: PullRequestWatch,
     agent_runs: AgentRunWatch,
     heads: HeadWatches,
+    sweeps: Cadence,
+    pull_request_scans: Cadence,
+    run_scans: Cadence,
+    head_reads: Cadence,
+    reading_heads: bool,
     owners: HashMap<PathBuf, Arc<RunOwner>>,
     night_builds: Option<Entity<NightBuildTally>>,
     lock: Option<NotifierLock>,
@@ -54,6 +76,9 @@ impl NoticeState {
     }
 
     fn forget_sources(&mut self, settings: &NotificationSettings, cx: &mut App) {
+        if !settings.any_enabled() {
+            self.queue = NotificationQueue::default();
+        }
         if !settings.watches_pull_requests() {
             self.pull_requests = PullRequestWatch::default();
         }
@@ -99,14 +124,12 @@ impl AppShell {
             }
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut tick: u64 = 0;
             loop {
                 cx.background_executor().timer(theme::NOTIFICATION_TICK).await;
                 let Some(shell) = this.upgrade() else {
                     return;
                 };
-                notification_tick(shell, tick, cx).await;
-                tick = tick.wrapping_add(1);
+                notification_tick(shell, cx).await;
             }
         })
         .detach();
@@ -121,8 +144,12 @@ impl AppShell {
         let Some(runtime) = self.pull_request_runtime(cx) else {
             return;
         };
-        let resolving =
-            runtime.pushed_head(pushed.common_directory, pushed.head_oid, pushed.branch);
+        let resolving = runtime.pushed_head(
+            pushed.common_directory,
+            pushed.remote_name,
+            pushed.head_oid,
+            pushed.branch,
+        );
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let resolved = resolving.await;
             let Some(shell) = this.upgrade() else {
@@ -288,7 +315,7 @@ impl AppShell {
     }
 }
 
-async fn notification_tick(shell: Entity<AppShell>, tick: u64, cx: &mut AsyncApp) {
+async fn notification_tick(shell: Entity<AppShell>, cx: &mut AsyncApp) {
     let store = shell.read_with(cx, |shell, _| shell.store.clone());
     let Some(store) = store else {
         return;
@@ -305,9 +332,12 @@ async fn notification_tick(shell: Entity<AppShell>, tick: u64, cx: &mut AsyncApp
     }
     let holds_lock = shell.update(cx, |shell, cx| shell.holds_notifier_lock(cx));
     if settings.watches_pull_requests() {
-        watch_pull_requests(&shell, &settings, tick, holds_lock, cx).await;
+        watch_pull_requests(&shell, &settings, holds_lock, cx).await;
     }
-    if settings.watches_agent_runs() && tick.is_multiple_of(theme::NOTIFICATION_RUN_TICKS) {
+    if settings.watches_agent_runs()
+        && shell
+            .update(cx, |shell, _| shell.notices.run_scans.due(theme::NOTIFICATION_RUN_INTERVAL))
+    {
         scan_agent_runs(&shell, &settings, cx).await;
     }
     let released = shell.update(cx, |shell, cx| {
@@ -320,31 +350,36 @@ async fn notification_tick(shell: Entity<AppShell>, tick: u64, cx: &mut AsyncApp
         }
     });
     if !released.is_empty() {
-        deliver(&shell, &released, settings.titles, cx).await;
+        deliver(&shell, released, settings.titles, cx);
     }
 }
 
-async fn deliver(
+fn deliver(
     shell: &Entity<AppShell>,
-    events: &[NotificationEvent],
+    events: Vec<NotificationEvent>,
     titles: bool,
     cx: &mut AsyncApp,
 ) {
-    let available = cx.update(|cx| system_notifications::check(cx)).await;
-    if available.is_err() {
-        return;
-    }
-    let sequence = jiff::Timestamp::now().as_millisecond();
-    match system_notifications::compose(events, titles, sequence) {
-        Ok(notification) => cx.update(|cx| cx.show_system_notification(notification)),
-        Err(error) => shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx)),
-    }
+    let shell = shell.clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let available = cx.update(|cx| system_notifications::check(cx)).await;
+        let sequence = jiff::Timestamp::now().as_millisecond();
+        let composed = available
+            .map_err(|reason| Error::Notification { reason })
+            .and_then(|()| system_notifications::compose(&events, titles, sequence));
+        match composed {
+            Ok(notification) => cx.update(|cx| cx.show_system_notification(notification)),
+            Err(error) => {
+                shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx));
+            }
+        }
+    })
+    .detach();
 }
 
 async fn watch_pull_requests(
     shell: &Entity<AppShell>,
     settings: &NotificationSettings,
-    tick: u64,
     holds_lock: bool,
     cx: &mut AsyncApp,
 ) {
@@ -353,14 +388,9 @@ async fn watch_pull_requests(
         return;
     };
     let checks = settings.checks != CheckNotices::Off;
-    let sweeping = checks && holds_lock && tick.is_multiple_of(SWEEP_TICKS);
-    if sweeping {
-        let swept = runtime.revalidate_pull_requests().await;
-        if let Err(error) = swept {
-            shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx));
-        }
-    }
-    if tick.is_multiple_of(theme::NOTIFICATION_PULL_TICKS) {
+    if shell.update(cx, |shell, _| {
+        shell.notices.pull_request_scans.due(theme::NOTIFICATION_PULL_INTERVAL)
+    }) {
         let loaded = runtime.notification_scan().await;
         shell.update(cx, |shell, cx| match loaded {
             Ok(scan) => {
@@ -376,32 +406,74 @@ async fn watch_pull_requests(
     if !checks {
         return;
     }
-    if sweeping {
-        let due = shell.read_with(cx, |shell, _| shell.notices.heads.due_pull_requests());
-        for (key, cache) in due {
-            let read = runtime.head_checks(key.clone(), cache).await;
-            shell.update(cx, |shell, cx| match read {
-                Ok((cache, state)) => {
-                    let event = shell.notices.heads.settle_pull_request(&key, cache, state);
-                    shell.admit_notifications(event.into_iter().collect(), settings, cx);
-                }
-                Err(error) => shell.report_notification_source(&error, cx),
-            });
+    let round = shell.update(cx, |shell, _| {
+        let notices = &mut shell.notices;
+        if notices.reading_heads {
+            return None;
         }
+        let sweep = holds_lock && notices.sweeps.due(SWEEP_INTERVAL);
+        let pushed = notices.head_reads.due(HEAD_INTERVAL);
+        notices.reading_heads = sweep || pushed;
+        notices.reading_heads.then_some((sweep, pushed))
+    });
+    if let Some((sweep, pushed)) = round {
+        let (shell, settings) = (shell.clone(), settings.clone());
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if sweep {
+                sweep_checks(&shell, &runtime, &settings, cx).await;
+            }
+            if pushed {
+                let now = jiff::Timestamp::now().as_second();
+                let due = shell.update(cx, |shell, _| shell.notices.heads.due_pushed(now));
+                read_heads(&shell, &runtime, due, HeadWatches::settle_pushed, &settings, cx).await;
+            }
+            shell.update(cx, |shell, _| shell.notices.reading_heads = false);
+        })
+        .detach();
     }
-    if tick.is_multiple_of(HEAD_TICKS) {
+}
+
+async fn sweep_checks(
+    shell: &Entity<AppShell>,
+    runtime: &PullRequestRuntime,
+    settings: &NotificationSettings,
+    cx: &mut AsyncApp,
+) {
+    if let Err(error) = runtime.revalidate_pull_requests().await {
+        shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx));
+    }
+    let now = jiff::Timestamp::now().as_second();
+    let due = shell.read_with(cx, |shell, _| shell.notices.heads.due_pull_requests(now));
+    read_heads(shell, runtime, due, HeadWatches::settle_pull_request, settings, cx).await;
+}
+
+type Settle = fn(&mut HeadWatches, &HeadKey, HeadCache, HeadState) -> Option<NotificationEvent>;
+
+async fn read_heads(
+    shell: &Entity<AppShell>,
+    runtime: &PullRequestRuntime,
+    due: Vec<(HeadKey, HeadCache)>,
+    settle: Settle,
+    settings: &NotificationSettings,
+    cx: &mut AsyncApp,
+) {
+    for (key, cache) in due {
         let now = jiff::Timestamp::now().as_second();
-        let due = shell.update(cx, |shell, _| shell.notices.heads.due_pushed(now));
-        for (key, cache) in due {
-            let read = runtime.head_checks(key.clone(), cache).await;
-            shell.update(cx, |shell, cx| match read {
-                Ok((cache, state)) => {
-                    let event = shell.notices.heads.settle_pushed(&key, cache, state);
-                    shell.admit_notifications(event.into_iter().collect(), settings, cx);
-                }
-                Err(error) => shell.report_notification_source(&error, cx),
-            });
+        if shell.read_with(cx, |shell, _| shell.notices.heads.is_limited(&key, now)) {
+            continue;
         }
+        let read = runtime.head_checks(key.clone(), cache).await;
+        shell.update(cx, |shell, cx| match read {
+            Ok((cache, state)) => {
+                let event = settle(&mut shell.notices.heads, &key, cache, state);
+                shell.admit_notifications(event.into_iter().collect(), settings, cx);
+            }
+            Err(error) => {
+                let now = jiff::Timestamp::now().as_second();
+                shell.notices.heads.fail(&key, &error, now);
+                shell.report_notification_source(&error, cx);
+            }
+        });
     }
 }
 
@@ -410,17 +482,18 @@ async fn scan_agent_runs(
     settings: &NotificationSettings,
     cx: &mut AsyncApp,
 ) {
-    let (backend, known, tabs) = shell.read_with(cx, |shell, _| {
+    let (backend, since, tabs) = shell.read_with(cx, |shell, _| {
         let backend = shell.backend.as_ref().map(|backend| backend.agent_run_backend());
-        (backend, shell.notices.agent_runs.open_runs(), shell.open_local_tabs())
+        (backend, shell.notices.agent_runs.ended_since_ms(), shell.open_local_tabs())
     });
     let Some(backend) = backend else {
         return;
     };
-    let runs = backend.watched_runs(known).await;
+    let scanned_at_ms = jiff::Timestamp::now().as_millisecond();
+    let runs = backend.watched_runs(since).await;
     shell.update(cx, |shell, cx| match runs {
         Ok(runs) => {
-            let events = shell.notices.agent_runs.observe_runs(runs);
+            let events = shell.notices.agent_runs.observe_runs(runs, scanned_at_ms);
             shell.admit_notifications(events, settings, cx);
         }
         Err(error) => shell.report_notification_source(&error, cx),
@@ -437,17 +510,24 @@ async fn scan_waiting_calls(
     settings: &NotificationSettings,
     cx: &mut AsyncApp,
 ) {
-    let mut calls = match backend.local_waiting_calls().await {
+    let mut here = match backend.local_waiting_calls().await {
         Ok(calls) => calls,
         Err(error) => {
             return shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx));
         }
     };
+    let mut elsewhere = Vec::new();
     for repository in tabs {
         let owner = shell.read_with(cx, |shell, _| shell.notices.owners.get(&repository).cloned());
         match backend.waiting_tool_calls(repository.clone(), owner).await {
             Ok((owner, waiting)) => {
-                calls.extend(waiting.into_iter().map(|held| held.call));
+                for held in waiting {
+                    if held.hosted_here() {
+                        here.push(held.call);
+                    } else {
+                        elsewhere.push(held.call);
+                    }
+                }
                 shell.update(cx, |shell, _| shell.notices.owners.insert(repository, owner));
             }
             Err(error) => {
@@ -456,7 +536,7 @@ async fn scan_waiting_calls(
         }
     }
     shell.update(cx, |shell, cx| {
-        let events = shell.notices.agent_runs.observe_calls(&calls);
+        let events = shell.notices.agent_runs.observe_calls(&here, &elsewhere);
         shell.admit_notifications(events, settings, cx);
     });
 }

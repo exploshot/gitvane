@@ -37,7 +37,7 @@ fn state_text(kind: NotificationKind) -> String {
     match kind {
         NotificationKind::ChecksPassed => "checks passed".to_owned(),
         NotificationKind::ChecksFailed => "checks failed".to_owned(),
-        NotificationKind::AgentWaiting => "an agent waits for your answer".to_owned(),
+        NotificationKind::AgentWaiting { .. } => "an agent waits for your answer".to_owned(),
         NotificationKind::AgentFinished => "an agent run finished".to_owned(),
         NotificationKind::AgentFailed => "an agent run failed".to_owned(),
         NotificationKind::NightBuild { started, failed } => {

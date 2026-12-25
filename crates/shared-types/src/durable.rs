@@ -654,6 +654,8 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub presence: PresenceSettings,
+    #[serde(default)]
+    pub notifications: crate::notifications::NotificationSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
@@ -722,6 +724,7 @@ impl AppSettings {
         self.performance.validate()?;
         self.keyboard.validate()?;
         self.worktrees.validate()?;
+        self.notifications.validated()?;
         if !self.presence.relay_url.is_empty() && !team_relay_url_valid(&self.presence.relay_url) {
             return Err(invalid(INVALID_TEAM_RELAY_URL.to_owned()));
         }

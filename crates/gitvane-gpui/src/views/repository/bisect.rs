@@ -667,7 +667,7 @@ impl RepositoryView {
         let path = self.path.clone();
         let future = self.runtime.set_repository_agent_choice(path, choice);
         cx.notify();
-        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, future, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, future, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(()) if view.bisect.run.awaits(generation) => {
                     view.resolve_bisect_run_access(generation, cx);
@@ -752,7 +752,7 @@ impl RepositoryView {
         let path = self.path.clone();
         let future = self.runtime.confirm_fork_run(path, commit_oid);
         cx.notify();
-        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(()) if view.bisect.run.awaits(generation) => {
                     view.start_bisect_run(cx);

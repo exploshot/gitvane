@@ -47,6 +47,10 @@ impl SignInFile {
         Ok(Self::new(user_data_dir()?.join(SIGN_IN_FILE_NAME)))
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn read(&self) -> Result<Option<Vec<u8>>> {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
         let file = match rustix::fs::open(&self.path, flags, Mode::empty()) {

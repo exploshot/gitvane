@@ -1,6 +1,9 @@
 mod sealed;
 
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -107,7 +110,7 @@ impl Keychain for OsKeychain {
 
     #[cfg(target_os = "macos")]
     fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
-        match security_framework::passwords::delete_generic_password(service, account) {
+        match delete_from_user_keychain(service, account) {
             Ok(()) => Ok(()),
             Err(error) if error.code() == MACOS_ITEM_NOT_FOUND => Ok(()),
             Err(error) => Err(keyring::Error::PlatformFailure(Box::new(error))),
@@ -121,6 +124,23 @@ impl Keychain for OsKeychain {
             Err(error) => Err(error),
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn delete_from_user_keychain(
+    service: &str,
+    account: &str,
+) -> std::result::Result<(), security_framework::base::Error> {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
+
+    let keychain = SecKeychain::default_for_domain(SecPreferencesDomain::User)?;
+    ItemSearchOptions::new()
+        .keychains(&[keychain])
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(account)
+        .delete()
 }
 
 static ANSWERS: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::new(0));
@@ -209,11 +229,12 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
         #[cfg(target_os = "macos")]
         Some(cause) => {
             const USER_CANCELED: i32 = -128;
+            const AUTHORIZATION_FAILED: i32 = -25293;
             const INTERACTION_NOT_ALLOWED: i32 = -25308;
             const INTERACTION_REQUIRED: i32 = -25315;
             match cause.downcast_ref::<security_framework::base::Error>().map(|error| error.code())
             {
-                Some(USER_CANCELED) => Denied,
+                Some(USER_CANCELED | AUTHORIZATION_FAILED) => Denied,
                 Some(INTERACTION_NOT_ALLOWED) => Locked,
                 Some(INTERACTION_REQUIRED) => PromptPending,
                 _ => Unrecognised,
@@ -239,14 +260,18 @@ pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
     read_kind(service, account, AccessKind::Read, system())
 }
 
-pub fn set_unopened_aside() -> Result<()> {
+pub fn sign_in_file_path() -> Result<PathBuf> {
+    Ok(store::SignInFile::in_user_data_dir()?.path().to_path_buf())
+}
+
+pub fn set_unopened_aside() -> Result<Option<PathBuf>> {
     let sealed = Arc::clone(&SYSTEM_KEYCHAIN);
-    access(SIGN_IN_KEY_SERVICE, "", AccessKind::Mutation, CREDENTIAL_STORE_DEADLINE, move || {
-        sealed.set_unopened_aside()?;
-        Ok(None)
+    let kind = AccessKind::Mutation;
+    let moved = access(SIGN_IN_KEY_SERVICE, "", kind, CREDENTIAL_STORE_DEADLINE, move || {
+        Ok(sealed.set_unopened_aside()?.map(|path| path.into_os_string().into_vec()))
     })
     .map_err(unfinished)?;
-    Ok(())
+    Ok(moved.map(|bytes| PathBuf::from(OsString::from_vec(bytes))))
 }
 
 pub fn read_fresh(service: &str, account: &str) -> Result<Option<Vec<u8>>> {

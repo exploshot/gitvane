@@ -262,7 +262,7 @@ pub use providers::credential_store::{
     still_waiting as keychain_still_waiting,
 };
 
-pub async fn set_unopened_sign_ins_aside() -> Result<(), Error> {
+pub async fn set_unopened_sign_ins_aside() -> Result<Option<std::path::PathBuf>, Error> {
     tokio::task::spawn_blocking(providers::credential_store::set_unopened_aside)
         .await
         .map_err(|_| invalid(SIGN_IN_ASIDE_TASK_FAILED))?

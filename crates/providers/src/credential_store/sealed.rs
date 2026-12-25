@@ -110,6 +110,7 @@ impl Refusal {
 struct State {
     key: Option<Key>,
     unopened: Option<(blake3::Hash, u64)>,
+    moved_to: Option<PathBuf>,
 }
 
 pub struct SealedKeychain {
@@ -128,9 +129,11 @@ impl SealedKeychain {
         Self { inner, path: None, state: Mutex::default(), refused: Mutex::default() }
     }
 
-    pub fn set_unopened_aside(&self) -> Result<(), keyring::Error> {
+    pub fn set_unopened_aside(&self) -> Result<Option<PathBuf>, keyring::Error> {
         match self.establish(&self.file()?, Purpose::SetAside)? {
-            Established::Open(..) => Ok(()),
+            Established::Open(..) => {
+                Ok(self.state.lock().map_err(|_| failure(Unrecognised))?.moved_to.take())
+            }
             Established::Unstorable(error) => Err(error),
         }
     }
@@ -429,7 +432,7 @@ fn unopenable(
     }
     let lock = file.lock().map_err(storage)?;
     if lock.read().map_err(storage)?.as_deref() == Some(seen) {
-        lock.move_aside().map_err(storage)?;
+        state.moved_to = Some(lock.move_aside().map_err(storage)?);
     }
     Ok(None)
 }

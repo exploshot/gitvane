@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use clap::Subcommand;
@@ -74,6 +74,13 @@ const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const SET_ASIDE_OPERATION: &str = "account.set-aside-sign-ins";
+const SET_ASIDE_PROMPT_OPERATION: &str = "write_set_aside_confirmation";
+const SET_ASIDE_CONFIRM_REQUIRED: &str = "setting the saved sign-ins aside requires --yes";
+const SET_ASIDE_PROMPT: &str = "If the saved sign-ins cannot be opened, the file is moved aside \
+    and you sign in again. Type yes to continue: ";
+const SET_ASIDE_NOTHING: &str = "The saved sign-ins can be opened; nothing was moved\n";
+const SET_ASIDE_MOVED: &str = "The saved sign-ins were moved to";
 const GITVANE_CONNECT_OPERATION: &str = "account.gitvane.connect";
 const GITVANE_STATUS_OPERATION: &str = "account.gitvane.status";
 const GITVANE_DISCONNECT_OPERATION: &str = "account.gitvane.disconnect";
@@ -107,6 +114,11 @@ pub enum AccountCommand {
     Provider {
         #[command(subcommand)]
         command: ProviderAccountCommand,
+    },
+    #[command(about = "Set aside the saved sign-ins that cannot be opened; the file is kept")]
+    SetAsideSignIns {
+        #[arg(long, help = "Do not ask for confirmation")]
+        yes: bool,
     },
 }
 
@@ -476,6 +488,29 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     Ok(())
 }
 
+fn confirm_set_aside() -> Result<(), Failure> {
+    super::history::require_terminal(SET_ASIDE_CONFIRM_REQUIRED)?;
+    let file = providers::credential_store::sign_in_file_path()?;
+    let mut stderr = io::stderr().lock();
+    write!(stderr, "{}\n{SET_ASIDE_PROMPT}", file.display())
+        .and_then(|()| stderr.flush())
+        .map_err(|error| Error::Ipc { detail: format!("{SET_ASIDE_PROMPT_OPERATION}: {error}") })?;
+    drop(stderr);
+    super::history::read_confirmation(io::stdin().lock())
+}
+
+async fn set_aside_sign_ins(yes: bool) -> Result<Output, Failure> {
+    if !yes {
+        confirm_set_aside()?;
+    }
+    let moved = gitvane_core::provider_service::set_unopened_sign_ins_aside().await?;
+    let text = match &moved {
+        Some(path) => format!("{SET_ASIDE_MOVED} {}\n", path.display()),
+        None => SET_ASIDE_NOTHING.to_owned(),
+    };
+    Output::new(SET_ASIDE_OPERATION, &moved, text)
+}
+
 async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> {
     let service = gitvane_core::gitvane_account::account_service(crate::BUILD_ACCOUNT_RELAY_URL)?;
     match command {
@@ -839,6 +874,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
         AccountCommand::Model { command } => return run_model(command).await,
         AccountCommand::Gitvane { command } => return run_gitvane(command).await,
         AccountCommand::Provider { command } => command,
+        AccountCommand::SetAsideSignIns { yes } => return set_aside_sign_ins(yes).await,
     };
     match command {
         ProviderAccountCommand::Oauth { command: OAuthCommand::Availability } => {
@@ -892,7 +928,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
         ProviderAccountCommand::List => {
             let store = provider_store()?;
             let listing = gitvane_core::provider_accounts::list(&store)?;
-            let text = listing
+            let mut text = listing
                 .accounts
                 .iter()
                 .map(|entry| {
@@ -909,6 +945,14 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 }))
                 .collect::<Vec<_>>()
                 .join("");
+            let unopenable = listing.unavailable.iter().any(|entry| {
+                entry.credential_store_reason
+                    == Some(shared_errors::CredentialStoreUnavailableReason::Unopenable)
+            });
+            if unopenable {
+                text.push_str(crate::reply::sign_in_file_hint().trim_start_matches("; "));
+                text.push('\n');
+            }
             Output::new("account.provider.list", &listing, text)
         }
         ProviderAccountCommand::Connect {

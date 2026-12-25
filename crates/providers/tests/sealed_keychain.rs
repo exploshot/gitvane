@@ -289,8 +289,9 @@ fn a_missing_key_leaves_the_file_until_it_is_set_aside() {
     assert_eq!(reason(fixture.program(), "orphan"), CredentialStoreUnavailableReason::Unopenable);
     assert_eq!(fixture.file(), sealed);
     let program = fixture.program();
-    program.set_unopened_aside().expect("set aside");
+    let moved = program.set_unopened_aside().expect("set aside");
     let aside = fixture.directory.path().join(format!("{FILE_NAME}.aside-1"));
+    assert_eq!(moved, Some(aside.clone()));
     assert_eq!(std::fs::read(aside).expect("old file"), sealed);
     assert_eq!(value(&program, "orphan"), None);
 }

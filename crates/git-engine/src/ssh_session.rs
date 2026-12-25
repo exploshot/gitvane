@@ -259,11 +259,11 @@ impl<'a> SshSession<'a> {
         let mut command = if self.command_is_shell {
             let mut script = line.to_os_string();
             script.push(SHELL_ARGUMENTS);
-            let mut command = Command::new(SHELL);
+            let mut command = shared_types::child_environment::command(SHELL);
             command.arg(SHELL_COMMAND_FLAG).arg(script).arg(SSH);
             command
         } else {
-            Command::new(line)
+            shared_types::child_environment::command(line)
         };
         if let (_, Some(port)) = ssh_url_options(url) {
             command.arg(PORT_FLAG).arg(port);

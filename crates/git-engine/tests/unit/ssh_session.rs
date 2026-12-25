@@ -11,6 +11,8 @@ fn the_destination_keeps_an_ipv6_address_whole() {
         ("forge.example.test:team/files@2.git", "forge.example.test", None),
         ("[::1]:files.git", "::1", None),
         ("git@[fd00::5]:files.git", "git@fd00::5", None),
+        ("git@[0:0::5]:files.git", "git@0:0::5", None),
+        ("team@corp@forge.example.test:files.git", "team@corp@forge.example.test", None),
     ];
     for (url, expected, port) in addresses {
         assert_eq!(destination(url), expected, "{url}");

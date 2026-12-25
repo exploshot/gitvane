@@ -51,7 +51,7 @@ pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)
 }
 
-pub(super) fn effective_fetch_url(
+pub(crate) fn effective_fetch_url(
     repo_path: &str,
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,

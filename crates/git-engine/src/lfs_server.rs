@@ -13,8 +13,7 @@ use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::filter_command;
 use crate::credential_config::{Specificity, specificity};
 use crate::credentials::{
-    CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, SecretBytes, split_scp_address,
-    up_to,
+    CredentialSource, RemoteIdentity, RemoteScheme, SecretBytes, split_scp_address, up_to,
 };
 use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
@@ -22,9 +21,9 @@ use crate::http_settings::{Audience, HttpConfig, HttpSettings};
 use crate::lfs_endpoint::{https_url_of_ssh_remote, lfs_info_url, remote_lfs_url_key};
 use crate::lfs_pointer::lfs_temporary_directory;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::remotes::remote_urls::effective_fetch_url;
 use crate::remotes::{
-    SshContext, effective_remote_url, fetch_url, is_filesystem_url, rewritten_configured_url,
-    run_over_ssh, ssh_host_name,
+    SshContext, fetch_url, is_filesystem_url, rewritten_configured_url, run_over_ssh, ssh_host_name,
 };
 use crate::repository::git_err;
 
@@ -622,13 +621,7 @@ fn remote_url(
     let remote = repo.find_remote(remote_name).map_err(failed)?;
     let configured = fetch_url(&remote)?;
     if environment == GitEnvironmentPolicy::HonourCaller || is_ssh_remote(configured) {
-        return effective_remote_url(
-            repo,
-            repo_path,
-            remote_name,
-            environment,
-            RemoteIntent::Fetch,
-        );
+        return effective_fetch_url(repo_path, remote_name, environment);
     }
     Ok(configured.to_owned())
 }

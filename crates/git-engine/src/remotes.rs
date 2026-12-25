@@ -38,7 +38,7 @@ use crate::{
 };
 
 #[path = "remote_urls.rs"]
-mod remote_urls;
+pub(crate) mod remote_urls;
 #[path = "ssh_identity.rs"]
 mod ssh_identity;
 #[path = "ssh_session.rs"]

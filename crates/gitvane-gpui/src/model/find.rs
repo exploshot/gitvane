@@ -2,6 +2,7 @@
 pub struct FindState {
     query: String,
     current: Option<String>,
+    awaiting: bool,
 }
 
 impl FindState {
@@ -16,6 +17,19 @@ impl FindState {
     pub fn set_query(&mut self, query: String) {
         self.query = query;
         self.current = None;
+        self.awaiting = false;
+    }
+
+    pub fn await_hit(&mut self) {
+        self.awaiting = true;
+    }
+
+    pub fn stop_awaiting(&mut self) {
+        self.awaiting = false;
+    }
+
+    pub fn awaiting(&self) -> bool {
+        self.awaiting
     }
 
     pub fn current(&self) -> Option<&str> {
@@ -24,6 +38,7 @@ impl FindState {
 
     pub fn set_current(&mut self, sha: String) {
         self.current = Some(sha);
+        self.awaiting = false;
     }
 }
 

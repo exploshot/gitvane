@@ -11,6 +11,7 @@ use super::pull_requests::row_view;
 
 #[derive(Clone, Copy)]
 pub enum PullRequestSummaryState {
+    NotConnected,
     Loading,
     Ready(DashboardPullRequestCounts),
 }

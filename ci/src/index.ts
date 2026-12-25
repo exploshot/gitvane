@@ -40,7 +40,7 @@ const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
-const MACOS_DEPLOYMENT_TARGET = '11.0'
+const MACOS_DEPLOYMENT_TARGET = '13.0'
 const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
@@ -69,6 +69,8 @@ const MACOS_CODESIGN_BUILDS: Record<string, { triple: string, sha256: string }> 
 }
 const MACOS_CODESIGN_PLATFORM_UNSUPPORTED = 'gpui-macos-bundle needs a linux/arm64 or linux/amd64 engine: no sha256 is pinned for other rcodesign builds'
 const MACOS_CODESIGN_VERSION = '0.29.0'
+const XORRISO_PACKAGE = 'xorriso=1.5.6-1.2+b1'
+const DISK_IMAGE_TOOLS = ['gpui_macos_dmg.py', 'dmg_read.py']
 const GPUI_METADATA_FILE = 'build-metadata.json'
 const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
@@ -1651,7 +1653,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
       .withEnvVariable('SDKROOT', '/opt/macos-sdk')
-      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', '11.0')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
@@ -1926,6 +1928,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     macosSdk: Directory,
     sourceRevision: string,
+    sourceDateEpoch: string,
     certificate?: Secret,
     certificatePassword?: Secret,
     appStoreConnectApiKey?: Secret,
@@ -1939,15 +1942,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
-    let signer = dag.container().from(PYTHON_IMAGE)
+    let signer = this.diskImageContainer(source, sourceDateEpoch, ['ca-certificates', 'curl'])
       .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, binary.directory(MACOS_APP_BUNDLE))
       .withFile('/tools/gpui_macos_sign.sh', source.file('tools/ci/gpui_macos_sign.sh'))
       .withFile('/tools/gpui_macos_validate.py', source.file('tools/ci/gpui_macos_validate.py'))
       .withFile('/tools/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
       .withFile('/tools/Cargo.toml', source.file('Cargo.toml'))
       .withFile('/tools/macos-entitlements.plist', source.file('tools/macos-entitlements.plist'))
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'zip'])
       .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${codesign.sha256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
     if (certificate !== undefined && certificatePassword !== undefined) {
       signer = signer
@@ -1957,6 +1958,28 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (appStoreConnectApiKey !== undefined) signer = signer.withMountedSecret('/run/secrets/app-store-connect-api-key', appStoreConnectApiKey)
     const signed = signer.withExec(['sh', '/tools/gpui_macos_sign.sh', `/bundle/${MACOS_APP_BUNDLE}`, '/out', MACOS_APP_BUNDLE])
     return signed.directory('/out').withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  @func()
+  async gpuiMacosDiskImage(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    app: Directory,
+    sourceDateEpoch: string,
+  ): Promise<Directory> {
+    return this.diskImageContainer(source, sourceDateEpoch, [])
+      .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, app)
+      .withExec(['sh', '-ec', `mkdir /out && cd /out && python3 /tools/gpui_macos_dmg.py /bundle/${MACOS_APP_BUNDLE} GitVane.dmg && sha256sum -- *.dmg > SHA256SUMS`])
+      .directory('/out')
+  }
+
+  private diskImageContainer(source: Directory, sourceDateEpoch: string, packages: string[]): Container {
+    return DISK_IMAGE_TOOLS.reduce(
+      (container, tool) => container.withFile(`/tools/${tool}`, source.file(`tools/ci/${tool}`)),
+      dag.container().from(PYTHON_IMAGE),
+    )
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', XORRISO_PACKAGE, ...packages])
+      .withEnvVariable('SOURCE_DATE_EPOCH', sourceDateEpoch)
   }
 
   private gpuiReleaseOutput(builder: Container, output: string, metadata: object, sourceRevision: string, assemble: string[], bundle: string): Directory {

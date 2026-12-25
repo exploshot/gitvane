@@ -124,7 +124,12 @@ pub enum RemoteConnectError {
     },
     #[error("remote staging cleanup at {path} failed: {source}")]
     StagingCleanup { path: String, source: Box<RemoteConnectError> },
-    #[error("{source} (host {}, elapsed {} ms)", .diagnostics.host, .diagnostics.elapsed.as_millis())]
+    #[error(
+        "{source} (host {}, elapsed {} ms){}",
+        .diagnostics.host,
+        .diagnostics.elapsed.as_millis(),
+        .source.local_network_hint(&.diagnostics.host)
+    )]
     Diagnosed { diagnostics: Box<RemoteConnectDiagnostics>, source: Box<RemoteConnectError> },
 }
 
@@ -141,6 +146,14 @@ impl RemoteConnectError {
         match self {
             Self::Diagnosed { source, .. } => source.without_diagnostics(),
             other => other,
+        }
+    }
+    fn local_network_hint(&self, host: &str) -> &'static str {
+        match self.without_diagnostics() {
+            Self::HostUnreachable { .. } => {
+                crate::local_network_hint(host, crate::TransportCause::Unreachable)
+            }
+            _ => "",
         }
     }
     pub fn into_undiagnosed(self) -> Self {

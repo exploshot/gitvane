@@ -192,11 +192,9 @@ fn explain_material_from_diff(
 }
 
 fn commit_message_entry(commit: &CommitNode) -> String {
-    let body = commit.body.as_deref().unwrap_or("");
-    if body.is_empty() {
-        format!("{}: {}", commit.sha, commit.summary)
-    } else {
-        format!("{}: {}\n{body}", commit.sha, commit.summary)
+    match commit.body.as_deref() {
+        Some(body) if !body.is_empty() => format!("{}: {}\n{body}", commit.sha, commit.summary),
+        _ => format!("{}: {}", commit.sha, commit.summary),
     }
 }
 
@@ -297,7 +295,7 @@ where
         });
     }
 
-    let known_commits = commits.into_iter().map(|commit| commit.sha).collect();
+    let known_commits: Vec<String> = commits.into_iter().map(|commit| commit.sha).collect();
     let commit_count = known_commits.len();
     let basis = ExplainBasis {
         repository: path,
@@ -391,10 +389,8 @@ pub fn link_spans(
     while let Some(start) = rest.find(is_token_char) {
         plain.push_str(&rest[..start]);
         let token_rest = &rest[start..];
-        let end = token_rest
-            .find(|character: char| !is_token_char(character))
-            .unwrap_or(token_rest.len());
-        let token = &token_rest[..end];
+        let after = token_rest.trim_start_matches(is_token_char);
+        let token = &token_rest[..token_rest.len() - after.len()];
         let (core, trailing) = split_trailing(token);
         match classify(core, known_commits, known_paths) {
             Some(span) => {
@@ -406,7 +402,7 @@ pub fn link_spans(
             }
             None => plain.push_str(token),
         }
-        rest = &token_rest[end..];
+        rest = after;
     }
     plain.push_str(rest);
     if !plain.is_empty() {

@@ -8,8 +8,8 @@ use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, mono_text, muted_text, press_if, section_title,
-    text_action,
+    ActionHandler, BadgeTone, action_click, badge, mono_text, muted_text, press, press_if,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::space_control_id;

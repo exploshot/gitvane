@@ -23,7 +23,6 @@ const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
 #[cfg(target_os = "linux")]
 const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
-#[cfg(target_os = "linux")]
 const OWNER: &str = "ada";
 const TASK: &str = "proj-507";
 #[cfg(target_os = "linux")]

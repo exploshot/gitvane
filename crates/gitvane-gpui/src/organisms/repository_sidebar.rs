@@ -49,7 +49,7 @@ fn leaf_row(
     depth: usize,
     selected: Option<&str>,
     indented: bool,
-    confirming: bool,
+    confirming: Option<&StashDropPrompt>,
     actions: &SidebarActions,
 ) -> Div {
     let stash = stash_index(&row.id).filter(|_| row.kind == RefRowKind::Stash);

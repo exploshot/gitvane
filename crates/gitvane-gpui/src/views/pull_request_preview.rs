@@ -157,10 +157,6 @@ impl PullRequestPreviewHost {
         self.preview.panel(self.selected)
     }
 
-    pub fn comparison_view(&self) -> Option<ComparisonView> {
-        self.comparison_view_for(self.selected?)
-    }
-
     pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
         let view = self.comparison.view(number, self.preview.target(number)?)?;
         let can_start = view.can_close && self.pair_identities().is_some();

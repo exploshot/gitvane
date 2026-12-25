@@ -106,6 +106,9 @@ impl PullRequestPanel {
         self.local_selected = false;
         self.saved.set_applied(None);
         self.multiplan.load = MultiplanLoad::Loading;
+        if let Some(spaces) = &self.spaces {
+            spaces.update(cx, |spaces, cx| spaces.load_open_link(cx));
+        }
         self.multiplan_generation += 1;
         let generation = self.multiplan_generation;
         let loading = self.runtime.multiplans();

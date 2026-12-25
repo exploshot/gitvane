@@ -180,6 +180,7 @@ impl AppShell {
         self.report_host_lookups(cx);
         self.build_active_view(cx);
         self.refresh_settings_target(cx);
+        self.sync_space_repository(cx);
         self.show_page(cx);
     }
 
@@ -199,6 +200,16 @@ impl AppShell {
         let last = self.last_repository.as_deref();
         let active = self.tabs.active().and_then(|open| open.path().map(|path| (open, path)));
         active.or_else(|| self.repository_tabs().find(|(_, path)| Some(*path) == last))
+    }
+
+    pub(super) fn sync_space_repository(&mut self, cx: &mut Context<Self>) {
+        let Some(spaces) = &self.spaces else {
+            return;
+        };
+        let viewed = self.shown_repository().filter(|(open, _)| open.view().is_some());
+        let open = viewed.and_then(|(_, path)| path.to_str());
+        let open = open.filter(|path| !is_remote_endpoint(path)).map(str::to_owned);
+        spaces.update(cx, |spaces, cx| spaces.set_open_repository(open, cx));
     }
 
     pub(super) fn sync_agent_repositories(&mut self, cx: &mut Context<Self>) {

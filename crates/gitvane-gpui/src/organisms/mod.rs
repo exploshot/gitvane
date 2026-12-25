@@ -303,7 +303,7 @@ pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use space_dialog::space_dialog;
-pub use space_settings::{space_link_group, space_page};
+pub use space_settings::{space_link_group, space_link_offer, space_page};
 pub use stack::{
     PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
     stack_panel,

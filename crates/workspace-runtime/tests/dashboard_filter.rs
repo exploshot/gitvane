@@ -85,3 +85,16 @@ fn query_matches_the_remote_display_path_not_the_raw_path() {
     let by_raw_path = RecentFilter { query: REMOTE_RAW_PATH.to_owned(), ..RecentFilter::default() };
     assert_eq!(select_recents(&snapshot, &by_raw_path).empty, Some(EmptyReason::NoMatches));
 }
+
+#[test]
+fn an_open_repository_beyond_the_preview_stays_listed() {
+    let snapshot = all_ready();
+    let last = entry(ROW_COUNT - 1).path;
+    let filter = RecentFilter { open: vec![last.clone().into()], ..RecentFilter::default() };
+
+    let selection = select_recents(&snapshot, &filter);
+
+    assert_eq!(selection.rows.len(), RECENT_PREVIEW_LIMIT + 1);
+    assert!(selection.rows.iter().any(|row| row.entry.path == last));
+    assert!(selection.preview_truncated);
+}

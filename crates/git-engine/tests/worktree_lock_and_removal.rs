@@ -800,6 +800,57 @@ fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_o
     assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
 }
 
+fn relative_path(from: &Path, to: &Path) -> String {
+    let ascent = "../".repeat(from.canonicalize().unwrap().components().count() - 1);
+    let target = to.canonicalize().unwrap();
+    format!("{ascent}{}", path_string(target.strip_prefix("/").unwrap()))
+}
+
+#[test]
+fn remove_worktree_allows_a_relative_submodule_origin_that_holds_the_commits() {
+    let (fixture, origin) = fixture_with_submodule("relative-origin-removal");
+    let path =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = Path::new(&path).join(SUBMODULE_PATH);
+    git(&module, &["remote", "set-url", "origin", &relative_path(&module, &origin.path)]);
+    crate::common::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect("a relative origin that holds the commits is a second copy");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn remove_worktree_refuses_relative_submodule_origins_that_prove_nothing() {
+    let mut refused = 0;
+    for (name, inside) in
+        [("relative-origin-without-commits", false), ("relative-origin-inside-worktree", true)]
+    {
+        let (fixture, origin) = fixture_with_submodule(name);
+        let path =
+            add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+        let module = Path::new(&path).join(SUBMODULE_PATH);
+        git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+        git(&module, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
+        let target = if inside {
+            std::fs::write(fixture.path.join(".git/info/exclude"), "doomed.git/\n").unwrap();
+            git(Path::new(&path), &["init", "--bare", "doomed.git"]);
+            let doomed = Path::new(&path).join("doomed.git");
+            git(&module, &["push", &path_string(&doomed), "HEAD:refs/heads/work"]);
+            doomed
+        } else {
+            origin.path.clone()
+        };
+        git(&module, &["remote", "set-url", "origin", &relative_path(&module, &target)]);
+        git(&module, &["checkout", "--detach", "HEAD~1"]);
+        let error = crate::common::remove_worktree(repo_path(&fixture), &path, 0)
+            .expect_err("the commits have no second copy outside the worktree");
+        assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+            if detail.contains("unpushed commits")));
+        assert!(module.join(README_FILE).is_file());
+        refused += 1;
+    }
+    assert_eq!(refused, 2);
+}
+
 #[test]
 fn remove_worktree_allows_submodule_with_release_tags_outside_every_branch() {
     let (fixture, origin) = fixture_with_submodule("release-tag-submodule-removal");

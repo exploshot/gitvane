@@ -125,7 +125,7 @@ fn unavailable_linked_repository(error: &Error) -> bool {
         )
 }
 
-fn admitted_linked_repository(
+pub(crate) fn admitted_linked_repository(
     scope: &RepositoryScope,
     common: &Path,
 ) -> Result<Option<RepositoryAdmission>, Error> {

@@ -27,7 +27,7 @@ use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
     WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
-use crate::molecules::{fixed_column, worktree_overlap_mark};
+use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
 use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
     modal_shell,
@@ -112,24 +112,13 @@ fn header(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         ))
 }
 
-fn chip(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    pressed: bool,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let kind = if pressed { ButtonKind::Pressed } else { ButtonKind::Secondary };
-    button(kind, id, label, press_if(enabled || pressed, on_click))
-}
-
 fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     let filter = props.model.filter();
     let chips = WorktreeGroup::ALL.into_iter().map(|group| {
         let count = count_in(props.entries, group);
-        chip(
+        toggle_chip(
             worktrees_filter_id(group.slug()),
-            copy::worktrees_filter_chip(group.label(), count),
+            copy::counted_filter_chip(group.label(), count),
             filter == Some(group),
             count > 0,
             action_click(on_action, WorktreeModalAction::Filter(Some(group))),
@@ -173,7 +162,7 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(
             modal_bar()
                 .flex_wrap()
-                .child(chip(
+                .child(toggle_chip(
                     WORKTREES_FILTER_ALL_ID,
                     copy::WORKTREES_FILTER_ALL.to_owned(),
                     filter.is_none(),
@@ -206,14 +195,14 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     let branch = draft.map_or("", |draft| draft.branch.as_str());
     let from = draft.map_or("", |draft| draft.from.as_str());
     modal_bar()
-        .child(chip(
+        .child(toggle_chip(
             WORKTREES_CREATE_MODE_NEW_ID,
             copy::WORKTREES_CREATE_NEW_BRANCH.to_owned(),
             !existing,
             true,
             action_click(on_action, WorktreeModalAction::CreateExisting(false)),
         ))
-        .child(chip(
+        .child(toggle_chip(
             WORKTREES_CREATE_MODE_EXISTING_ID,
             copy::WORKTREES_CREATE_EXISTING_BRANCH.to_owned(),
             existing,

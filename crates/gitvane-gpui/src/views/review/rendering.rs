@@ -178,6 +178,26 @@ impl Render for ReviewView {
         let ticket_card = ticketed.as_ref().and_then(|(repository, _, _, on_open, _)| {
             repository.read(cx).issue_card_host(repository, on_open)
         });
+        let shown_review = self.notes.as_ref().filter(|notes| notes.shown());
+        let note_rows = match shown_review.and_then(|notes| notes.review.as_ref()) {
+            Some(review) => note_markers(review, self.model.head_oid()),
+            None => Vec::new(),
+        };
+        let on_open_notes: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.model.set_side_tab(ReviewSideTab::Analysis);
+                    cx.notify();
+                })
+            })
+        };
+        let on_note: ActionHandler<NoteAction> = {
+            let entity = entity.clone();
+            Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.note_action(action, cx))
+            })
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 tickets,
@@ -210,7 +230,11 @@ impl Render for ReviewView {
                     model: &self.dependencies,
                     on_token: &on_dependency_token,
                 }),
-                agent_markers: None,
+                agent_markers: (!note_rows.is_empty()).then_some(AgentMarkers {
+                    suggestions: &note_rows,
+                    on_open: &on_open_notes,
+                    label: None,
+                }),
                 on_thread: Some(&on_thread),
                 review_mark: self.model.selected().map(|_| ReviewMarkControl {
                     on: self.model.selected_reviewed() == Some(true),
@@ -606,6 +630,12 @@ impl Render for ReviewView {
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
                     runs: &self.agent_runs,
+                    notes: shown_review.map(|notes| ReviewNotes {
+                        review: notes.review.as_ref(),
+                        shown_head: self.model.head_oid(),
+                        on_note: &on_note,
+                        review_again: notes.can_review_again(),
+                    }),
                 },
             },
             diff,

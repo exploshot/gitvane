@@ -28,6 +28,7 @@ mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod bundle;
+mod bundle_file;
 mod caller_config;
 mod capped_output;
 mod code_index;
@@ -80,6 +81,7 @@ pub use open_change::{completed_while_ending, finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
 mod patch;
+mod purge_repack;
 mod revert_file;
 pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
@@ -103,6 +105,7 @@ mod repository_instance;
 mod repository_unavailable;
 mod reset;
 mod revert;
+mod review_branches;
 mod review_diff;
 mod revision;
 mod scan_checkpoint;
@@ -345,7 +348,7 @@ pub use rebase::{
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
     parse_rebase_plan, rebase_availability,
 };
-pub use ref_write::{delete_ref, set_ref};
+pub use ref_write::{delete_ref, review_branches, set_ref};
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
@@ -382,6 +385,7 @@ pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
     revert_commit_consequence, revert_no_commit,
 };
+pub use review_branches::review_branch_ref;
 pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT, ReviewDiffCompatibleFile,

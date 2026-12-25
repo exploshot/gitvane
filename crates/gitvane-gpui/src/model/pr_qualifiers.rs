@@ -93,7 +93,6 @@ const OR_SEPARATOR: &str = " OR ";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Fact {
     Stack(String),
-    TeamReviewRequested(String),
 }
 
 impl Fact {
@@ -101,12 +100,6 @@ impl Fact {
         match self {
             Self::Stack(name) => {
                 row.facts.stack.as_deref().is_some_and(|held| held.eq_ignore_ascii_case(name))
-            }
-            Self::TeamReviewRequested(team) if team == VIEWER_ALIAS => {
-                row.viewer.team_review_requested
-            }
-            Self::TeamReviewRequested(team) => {
-                reviewer_matches(&row.facts, true, team, is_requested)
             }
         }
     }
@@ -448,8 +441,9 @@ static QUALIFIERS: &[Qualifier] = &[
         copy::PR_QUERY_DESC_REVIEW_REQUESTED,
         ReviewRequested
     ),
-    fact_row!(
+    text_row!(
         KEY_TEAM_REVIEW_REQUESTED,
+        &[],
         TermKey::TeamReviewRequested,
         copy::PR_QUERY_DESC_TEAM_REVIEW_REQUESTED,
         TeamReviewRequested
@@ -611,6 +605,8 @@ pub(super) fn admits(query: &PrQuery, row: &PullRequestRowView) -> bool {
         PrQuery::Assignee(login) => listed(&facts.assignees, login),
         PrQuery::ReviewRequested(login) if is_viewer(login) => viewer.review_requested,
         PrQuery::ReviewRequested(login) => reviewer_matches(facts, false, login, is_requested),
+        PrQuery::TeamReviewRequested(team) if is_viewer(team) => viewer.team_review_requested,
+        PrQuery::TeamReviewRequested(team) => reviewer_matches(facts, true, team, is_requested),
         PrQuery::ReviewedBy(login) if is_viewer(login) => viewer.reviewed,
         PrQuery::ReviewedBy(login) => reviewer_matches(facts, false, login, has_reviewed),
         PrQuery::ApprovedBy(login) if is_viewer(login) => viewer.approved,

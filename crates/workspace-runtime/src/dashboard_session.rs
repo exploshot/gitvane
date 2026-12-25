@@ -894,6 +894,9 @@ impl DashboardSession {
     }
 
     pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
+        if let Some(row) = self.service.snapshot().unrecorded(path) {
+            return Ok(row.entry.clone());
+        }
         let removed = {
             let _recents = self.recents.lock().await;
             self.store.remove_recent_repository(self.profile, path.to_owned()).await?
@@ -916,6 +919,14 @@ impl DashboardSession {
     }
 
     pub async fn set_pinned(&self, path: &str, pinned: bool) -> Result<HashSet<String>> {
+        let unrecorded = self.service.snapshot().unrecorded(path).map(|row| row.entry.clone());
+        if let Some(entry) = unrecorded.filter(|_| pinned) {
+            {
+                let _recents = self.recents.lock().await;
+                self.record_front(entry).await?;
+            }
+            self.service.refresh().await;
+        }
         self.store.set_pinned_repository(self.profile, path.to_owned(), pinned).await?;
         self.pinned().await
     }

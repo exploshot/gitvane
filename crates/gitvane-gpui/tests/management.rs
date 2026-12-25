@@ -478,6 +478,7 @@ fn purge_manifest(id: &str) -> PurgeManifest {
         request: HistoryPurgeModel::default().request(true),
         timestamp_unix_seconds: 0,
         signed_commit_count: 0,
+        replaces_text: Some(false),
     }
 }
 

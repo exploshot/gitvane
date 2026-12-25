@@ -45,6 +45,7 @@ pub enum JobOutcome {
 pub struct ActiveJob {
     pub id: u64,
     pub label: SharedString,
+    pub subject: Option<SharedString>,
     pub stage: JobStage,
     pub completed: u32,
     pub total: Option<u32>,
@@ -79,6 +80,7 @@ impl ActiveJob {
 pub struct FinishedJob {
     pub id: u64,
     pub label: SharedString,
+    pub subject: Option<SharedString>,
     pub outcome: JobOutcome,
     pub elapsed: Duration,
     pub openable: Option<PathBuf>,
@@ -254,6 +256,7 @@ impl BackgroundJobs {
         self.active.push(ActiveJob {
             id,
             label,
+            subject: None,
             stage,
             completed: 0,
             total: None,
@@ -271,6 +274,17 @@ impl BackgroundJobs {
 
     fn job_mut(&mut self, id: u64) -> Result<&mut ActiveJob> {
         self.active.iter_mut().find(|job| job.id == id).ok_or_else(Self::untracked)
+    }
+
+    pub fn describe(
+        &mut self,
+        id: u64,
+        subject: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.job_mut(id)?.subject = Some(subject.into());
+        cx.notify();
+        Ok(())
     }
 
     pub fn report(
@@ -328,6 +342,7 @@ impl BackgroundJobs {
         self.finished.push(FinishedJob {
             id: job.id,
             label: job.label,
+            subject: job.subject,
             outcome,
             elapsed,
             openable,
@@ -365,6 +380,17 @@ pub fn mark_started(
     let reported =
         jobs.update(cx, |jobs, cx| jobs.report(id, theme::JOB_STARTED_COMPLETED_UNITS, None, cx));
     report_untracked(messages, reported, cx);
+}
+
+pub fn describe(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    subject: String,
+    cx: &mut AsyncApp,
+) {
+    let described = jobs.update(cx, |jobs, cx| jobs.describe(id, subject, cx));
+    report_untracked(messages, described, cx);
 }
 
 pub fn discard(

@@ -88,6 +88,13 @@ pub fn jobs_trigger(
     )
 }
 
+fn row_label(label: &SharedString, subject: Option<&SharedString>) -> SharedString {
+    match subject {
+        Some(subject) => copy::job_on_subject(label, subject).into(),
+        None => label.clone(),
+    }
+}
+
 fn job_row(
     id: u64,
     mark: Svg,
@@ -159,7 +166,7 @@ fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) 
     job_row(
         job.id,
         icon(stage_icon(job.stage), theme::palette().text_muted),
-        job.label.clone(),
+        row_label(&job.label, job.subject.as_ref()),
         job_bar(job),
         status,
         (job.stage == JobStage::Running).then(|| job.elapsed(Instant::now())),
@@ -189,7 +196,7 @@ fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
     job_row(
         job.id,
         icon(mark, color),
-        job.label.clone(),
+        row_label(&job.label, job.subject.as_ref()),
         None,
         Some(SharedString::from(text)),
         Some(job.elapsed),

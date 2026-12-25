@@ -8,7 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::history_purge::{PurgeReport, PurgeRequest};
+use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
     BranchRemovalOutcome, BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
@@ -513,7 +513,7 @@ pub enum MutationResult {
     HistoryEdit(RebaseExecution),
     PurgeHistory(PurgeReport),
     UndoHistoryPurge(PurgeReport),
-    FinalizeHistoryPurge(()),
+    FinalizeHistoryPurge(PurgeFinalized),
 
     StageFile(()),
     UnstageFile(()),
@@ -792,7 +792,7 @@ impl MutationResult {
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_purge_history => PurgeHistory: PurgeReport,
         into_undo_history_purge => UndoHistoryPurge: PurgeReport,
-        into_finalize_history_purge => FinalizeHistoryPurge: (),
+        into_finalize_history_purge => FinalizeHistoryPurge: PurgeFinalized,
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),
@@ -1121,7 +1121,10 @@ where
         )?)?,
     });
     let common = admission.common().to_path_buf();
-    let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
+    let interruption = if matches!(
+        &operation,
+        MutationOperation::PurgeHistory { .. } | MutationOperation::FinalizeHistoryPurge { .. }
+    ) {
         MutationInterruption::ResumableAtSafePoint
     } else {
         MutationInterruption::Unsupported
@@ -1729,7 +1732,7 @@ fn dispatch_mutation(
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
         }
         MutationOperation::BundleCreate { request } => {
-            git_engine::bundle_create(path, &request, environment).map(MutationResult::BundleCreate)
+            git_engine::bundle_create(path, &request).map(MutationResult::BundleCreate)
         }
         MutationOperation::BundleFetch { request } => {
             git_engine::bundle_fetch(path, &request, environment).map(MutationResult::BundleFetch)
@@ -1800,10 +1803,12 @@ fn dispatch_mutation(
                 .map(MutationResult::UndoHistoryPurge)
         }
         MutationOperation::FinalizeHistoryPurge { purge_id } => {
-            git_engine::history_purge::finalize_history_purge(
+            git_engine::history_purge::finalize_history_purge_with_publication(
                 Path::new(path),
                 &purge_id,
                 environment,
+                progress,
+                begin_publication,
             )
             .map(MutationResult::FinalizeHistoryPurge)
         }

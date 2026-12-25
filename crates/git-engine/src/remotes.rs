@@ -32,6 +32,7 @@ use crate::{
         validated_fetch_refspec, validated_push_refspec,
     },
     repository::{git_err, open_repository},
+    review_branches::PRIVATE_REF_PREFIX,
     validation::canonical_input_path,
     watch_paths::WORKTREE_METADATA_DIRECTORY,
 };
@@ -1249,15 +1250,23 @@ fn fetch_remote_inner(
     {
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
+    let private = fetches_private_refs(&refspecs);
+    let proxied = match &configured_remote {
+        Some(_) if private => {
+            Some(repo.find_remote(&remote_name).map_err(|error| git_err(OP_FIND_REMOTE, error))?)
+        }
+        _ => None,
+    };
     let mut remote = match configured_remote {
         Some(remote)
-            if environment == GitEnvironmentPolicy::ScrubInherited
+            if !private
+                && environment == GitEnvironmentPolicy::ScrubInherited
                 && fetch_url(&remote)? == effective_url =>
         {
             remote
         }
         _ => repo
-            .remote_anonymous(&effective_url)
+            .remote_anonymous_effective(&effective_url)
             .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     let context = SshContext {
@@ -1281,7 +1290,11 @@ fn fetch_remote_inner(
         true
     };
     {
-        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
+        let named = match &proxied {
+            Some(configured) => configured,
+            None => &remote,
+        };
+        let (mut callbacks, proxy) = session.connection_options(named, RemoteIntent::Fetch)?;
         callbacks.transfer_progress(|_| continue_transfer());
         callbacks.sideband_progress(|_| continue_transfer());
         let mut options = FetchOptions::new();
@@ -1338,8 +1351,10 @@ fn fetch_remote_inner(
         AutotagOption::Auto => AutotagOption::None,
         policy => policy,
     };
+    let flags =
+        if private { RemoteUpdateFlags::empty() } else { RemoteUpdateFlags::UPDATE_FETCHHEAD };
     remote
-        .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tip_tag_policy, None)
+        .update_tips(Some(&mut observer), flags, tip_tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
     if prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
@@ -1357,6 +1372,13 @@ fn fetch_remote_inner(
         });
     }
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
+}
+
+fn fetches_private_refs(refspecs: &[String]) -> bool {
+    refspecs.iter().all(|spec| {
+        spec.split_once(REFSPEC_DESTINATION_SEPARATOR)
+            .is_some_and(|(_, destination)| destination.starts_with(PRIVATE_REF_PREFIX))
+    })
 }
 
 fn followed_tags(
@@ -1427,7 +1449,7 @@ fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
     matched
 }
 
-fn excluded_by_refspecs(refspecs: &[String], name: &str) -> bool {
+pub(crate) fn excluded_by_refspecs(refspecs: &[String], name: &str) -> bool {
     refspecs
         .iter()
         .filter_map(|spec| spec.strip_prefix(REFSPEC_NEGATIVE_PREFIX))
@@ -2202,10 +2224,9 @@ pub fn delete_remote_branch_with_checkpoint(
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
-    let branch_name = validated_branch_name(&request.branch_name)?;
+    let (branch_ref, branch_name) = deletion_target(&request.branch_name)?;
     let expected_oid = expected_remote_oid(request.expected_remote_oid.as_deref())?;
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
+    let refspec = format!(":{branch_ref}");
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context = SshContext {
@@ -2306,6 +2327,19 @@ pub fn delete_remote_branch_with_checkpoint(
     })
 }
 
+fn deletion_target(name: &str) -> Result<(String, String), Error> {
+    if let Some(tag) = name.strip_prefix(LOCAL_TAG_REF_PREFIX) {
+        validated_tag_name(tag)?;
+        return Ok((name.to_owned(), name.to_owned()));
+    }
+    let short_name = match name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(short_name) => short_name,
+        None => name,
+    };
+    let branch_name = validated_branch_name(short_name)?;
+    Ok((format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"), branch_name))
+}
+
 fn advertise<'repo, 'source>(
     repo: &'repo Repository,
     effective_url: &str,
@@ -2315,7 +2349,7 @@ fn advertise<'repo, 'source>(
     context: SshContext<'_, 'source>,
 ) -> Result<(Remote<'repo>, RemoteSession<'source>, Option<Oid>), Error> {
     let mut remote = repo
-        .remote_anonymous(effective_url)
+        .remote_anonymous_effective(effective_url)
         .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source, intent, context)?;
     let advertised_oid = advertised_branch_oid(&mut remote, ref_name, &session, intent)?;

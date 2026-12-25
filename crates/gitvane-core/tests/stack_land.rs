@@ -150,6 +150,7 @@ fn request(number: u64, branch: &str, oid: &str, base: &str) -> ChangeRequest {
         web_url: format!("https://example.invalid/pull/{number}"),
         created_at: timestamp.clone(),
         updated_at: timestamp,
+        display: Default::default(),
         native_stack: Some(NativeStackMembership {
             id: NATIVE_STACK_NUMBER,
             number: NATIVE_STACK_NUMBER,

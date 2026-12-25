@@ -13,6 +13,8 @@ const WORKTREE_NOTE_PUSHED: &str = "pushed local ref";
 const WORKTREE_NOTE_ON: &str = "; this worktree is on";
 const WORKTREE_HINT: &str = "hint: gv push";
 const DELETE_TITLE: &str = "Deleted remote branch";
+const DELETE_TAG_TITLE: &str = "Deleted remote tag";
+const TAG_REF_PREFIX: &str = "refs/tags/";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 const TRACKING_REF_STALE_WARNING: &str =
     "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
@@ -122,8 +124,13 @@ pub fn push_worktree_note(
 }
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
+    let title = if outcome.branch_name.starts_with(TAG_REF_PREFIX) {
+        DELETE_TAG_TITLE
+    } else {
+        DELETE_TITLE
+    };
     format!(
-        "{DELETE_TITLE}\n{}/{} was at {}\n{}",
+        "{title}\n{}/{} was at {}\n{}",
         sanitize(&outcome.remote_name),
         sanitize(&outcome.branch_name),
         sanitize(&outcome.deleted_remote_oid),

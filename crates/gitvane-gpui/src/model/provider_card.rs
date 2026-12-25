@@ -277,7 +277,7 @@ fn checks_line(
         return Some(copy::PR_ACTION_CHECKS_FORK.to_owned());
     }
     let (mut passed, mut failed, mut cancelled, mut neutral, mut pending) = (0, 0, 0, 0, 0);
-    for check in checks.items.iter().chain(&statuses.items) {
+    for check in checks.items.iter().chain(&statuses.items).filter(|check| !check.superseded) {
         match CheckOutcome::of_check(check) {
             CheckOutcome::Passed => passed += 1,
             CheckOutcome::Failed => failed += 1,

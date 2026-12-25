@@ -14,7 +14,7 @@ use shared_errors::{
     AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{AccountId, AccountToolKind};
-use shared_types::agent_runtime::AgentRunInput;
+use shared_types::agent_runtime::{AgentRunInput, IsolationClass};
 use shared_types::agent_tooling::{
     AGENT_CLI_TOOL_TIMEOUT, AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField,
     ResetTime, ToolIdentifier,
@@ -34,6 +34,7 @@ pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 pub(crate) const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CLAUDE_TOOLS_FLAG: &str = "--tools";
 const CLAUDE_BUNDLE_TOOL: &str = "mcp__gitvane_conflict_bundle__read_chunk";
 pub(crate) const CONFLICT_BUNDLE_SERVER: &str = "gitvane_conflict_bundle";
 const GUEST_BUNDLE_READER: &str = "/etc/gitvane/conflict-bundle-reader.py";
@@ -55,6 +56,8 @@ const ANTIGRAVITY_STEP_DONE: &str = "DONE";
 const NO_PRINT_TIMEOUT: &str = "0";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
 const CODEX_WEB_SEARCH_DISABLED: &str = "web_search=\"disabled\"";
+const CODEX_SANDBOX_FLAG: &str = "--sandbox";
+const CODEX_READ_ONLY: &str = "read-only";
 const CODEX_HTTP_PROVIDER: &str = "gitvane_http";
 const CODEX_KEY_PROVIDER: &str = "gitvane_key";
 const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
@@ -1101,6 +1104,28 @@ impl GuestCommandSpec {
             .cloned()
             .collect()
     }
+
+    pub fn restricted_to_reading(mut self, isolation: IsolationClass) -> Result<Self> {
+        let without_tools = self
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == CLAUDE_TOOLS_FLAG && pair[1].is_empty());
+        match (self.program, isolation) {
+            (CLAUDE_PROGRAM, _) if without_tools => return Ok(self),
+            (ANTIGRAVITY_PROGRAM, IsolationClass::MicroVm) => return Ok(self),
+            (CODEX_PROGRAM, IsolationClass::MicroVm) => {}
+            _ => return Err(rejected(AgentToolingRejection::Denied)),
+        }
+        let sandbox = self
+            .arguments
+            .iter()
+            .position(|argument| argument == CODEX_SANDBOX_FLAG)
+            .and_then(|flag| self.arguments.get_mut(flag + 1))
+            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+        CODEX_READ_ONLY.clone_into(sandbox);
+        self.arguments.splice(0..0, ["-c".to_owned(), CODEX_WEB_SEARCH_DISABLED.to_owned()]);
+        Ok(self)
+    }
 }
 
 pub trait AgentCliDriver: Send + Sync {
@@ -1308,7 +1333,7 @@ impl AgentCliDriver for ClaudeCodeDriver {
             arguments.push(CLAUDE_BUNDLE_TOOL.to_owned());
         }
         arguments.extend([
-            "--tools".to_owned(),
+            CLAUDE_TOOLS_FLAG.to_owned(),
             String::new(),
             "--permission-mode".to_owned(),
             "dontAsk".to_owned(),
@@ -1385,7 +1410,7 @@ impl AgentCliDriver for CodexDriver {
             "--json".to_owned(),
             "--model".to_owned(),
             self.model_id.as_str().to_owned(),
-            "--sandbox".to_owned(),
+            CODEX_SANDBOX_FLAG.to_owned(),
             "workspace-write".to_owned(),
         ]);
         if let Some(account) = &egress_account

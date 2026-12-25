@@ -873,10 +873,11 @@ impl Adapter {
                             cursor,
                         )
                         .await?;
-                    return Ok(ProviderCheckPage {
-                        diagnostics: read.uncounted,
-                        ..check_page(read.page, Vec::new())
-                    });
+                    let mut page = check_page(read.page, Vec::new());
+                    for pipeline in &mut page.items {
+                        pipeline.superseded = read.superseded.contains(&pipeline.id);
+                    }
+                    return Ok(ProviderCheckPage { diagnostics: read.uncounted, ..page });
                 }
             }
         };
@@ -1111,6 +1112,7 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
         run_number: value.run_number,
         attempt: value.attempt,
         failure_excerpt: value.failure_excerpt,
+        superseded: false,
     }
 }
 

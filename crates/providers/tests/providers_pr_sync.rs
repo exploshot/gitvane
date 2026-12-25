@@ -135,7 +135,11 @@ fn make_pr_node(
     decision: Option<&str>,
     labels: &[&str],
 ) -> Value {
-    let author_val = author.map(|login| json!({ "__typename": "User", "login": login }));
+    let author_val = author.map(|login| {
+        json!({
+            "__typename": "User", "login": login, "avatarUrl": "https://example.com/a.png"
+        })
+    });
     let label_nodes: Vec<Value> =
         labels.iter().map(|name| json!({ "name": name, "color": "ededed" })).collect();
     json!({
@@ -1090,7 +1094,11 @@ async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
         github_node_with(|node| node["number"] = json!(0), 4, 4),
         github_node_with(|node| node["fullDatabaseId"] = json!("0"), 5, 5),
         github_node_with(
-            |node| node["author"] = json!({ "__typename": "User", "login": "" }),
+            |node| {
+                node["author"] = json!({
+                    "__typename": "User", "login": "", "avatarUrl": "https://example.com/a.png"
+                })
+            },
             6,
             6,
         ),
@@ -1126,4 +1134,69 @@ async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
             SkippedPullRequest { number: Some(8), reason: SkipReason::DuplicateId },
         ]
     );
+}
+
+#[tokio::test]
+async fn a_github_bot_author_is_marked_and_keeps_its_own_picture() {
+    const PICTURE: &str = "https://avatars.githubusercontent.com/in/29110";
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let bot = github_node_with(
+        |node| {
+            node["author"] =
+                json!({ "__typename": "Bot", "login": "dependabot", "avatarUrl": PICTURE })
+        },
+        1,
+        1,
+    );
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [bot],
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert!(page.items[0].display.author_is_bot);
+    assert_eq!(page.items[0].display.author_avatar_url.as_deref(), Some(PICTURE));
+}
+
+#[tokio::test]
+async fn an_unusable_github_picture_address_drops_the_picture_only() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let node = github_node_with(
+        |node| {
+            node["author"] = json!({
+                "__typename": "User", "login": "octocat", "avatarUrl": "javascript:alert(1)"
+            })
+        },
+        1,
+        1,
+    );
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [node],
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].display.author_avatar_url, None);
 }

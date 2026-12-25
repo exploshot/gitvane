@@ -225,6 +225,7 @@ impl RunServices {
                     RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                 )
                 .await?;
+            cancelled = self.remove_ended_review_worktree(cancelled).await?;
         }
         self.queue_notify.notify_one();
         Ok(cancelled)

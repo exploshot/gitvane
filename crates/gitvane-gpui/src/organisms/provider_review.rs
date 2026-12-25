@@ -31,7 +31,7 @@ use crate::element_ids::{
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
     ReviewHeader, ReviewMode, ReviewRow, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewVerdict,
+    ReviewVerdict, ThreadListIntent,
 };
 use crate::molecules::{
     DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
@@ -84,6 +84,7 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
+    ThreadList(ThreadListIntent),
     OpenCheck(Box<ReviewCheck>),
     JumpToCheckError(String),
     OpenCheckUrl(Option<String>),
@@ -282,7 +283,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
                 false,
                 action_press(on_action, action),
             );
-            menu_highlight(row, entry.linked).into_any_element()
+            menu_highlight(row, entry.linked).tab_stop(true).into_any_element()
         });
         v_flex()
             .child(preview)

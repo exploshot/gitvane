@@ -1,4 +1,5 @@
 pub mod account_registry;
+pub mod advisory_severity;
 pub mod ai_help;
 pub mod automatic_fetch;
 pub use ai_help::{
@@ -8,6 +9,7 @@ pub use ai_help::{
     AiHelpProblem, AiHelpService, AiHelpServiceIdentity, AiHelpSettings, MaterialOmission,
     MaterialShortenReason, OmittedMaterial, ShortenedMaterial, StoredAiHelpConsent,
 };
+pub mod automatic_review;
 mod merge_recovery;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 

@@ -421,7 +421,7 @@ impl RepositoryView {
 
     fn remove_remaining(&mut self, cx: &mut Context<Self>) {
         let (Some(tracker), Some(backend)) =
-            (self.integrations.remaining.take(), self.integrations.backend.clone())
+            (self.integrations.remaining.clone(), self.integrations.backend.clone())
         else {
             return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
         };

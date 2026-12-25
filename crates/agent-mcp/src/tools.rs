@@ -8,14 +8,14 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
-    AgentProposalDraftRef, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput,
-    ToolPatch, ToolResult,
+    AgentProposalDraftRef, RunToolGrant, ToolCallInput, ToolCallOutput, ToolPatch, ToolResult,
 };
-use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin, DiffTarget, RepositoryStatus};
+use shared_types::{DiffTarget, RepositoryStatus};
 use std::sync::Arc;
 use store::StoredBusRunPrincipal;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::tool_patch::file_patch;
 use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 const NO_HEAD: &str = "repository has no HEAD commit";
@@ -23,59 +23,6 @@ const STALE_BASE: &str = "proposal base differs from HEAD";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
-}
-
-fn add_patch_text(patch: &mut String, text: &str) -> Result<()> {
-    let total = patch
-        .len()
-        .checked_add(text.len())
-        .ok_or_else(|| rejected(AgentToolingRejection::RejectedResult))?;
-    if total > MAX_TOOL_PATCH_BYTES {
-        return Err(rejected(AgentToolingRejection::RejectedResult));
-    }
-    patch.push_str(text);
-    Ok(())
-}
-
-fn patch_for_file(path: &str, file: DiffFile) -> Result<ToolPatch> {
-    if file.binary
-        || file.hunks.is_empty()
-        || matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied)
-    {
-        return Err(rejected(AgentToolingRejection::RejectedResult));
-    }
-    let mut patch = String::new();
-    add_patch_text(&mut patch, &format!("diff --git a/{path} b/{path}\n"))?;
-    let old_header = if file.status == DiffFileStatus::Added {
-        "--- /dev/null\n".to_owned()
-    } else {
-        format!("--- a/{path}\n")
-    };
-    let new_header = if file.status == DiffFileStatus::Deleted {
-        "+++ /dev/null\n".to_owned()
-    } else {
-        format!("+++ b/{path}\n")
-    };
-    add_patch_text(&mut patch, &old_header)?;
-    add_patch_text(&mut patch, &new_header)?;
-    for hunk in file.hunks {
-        add_patch_text(&mut patch, &hunk.header)?;
-        for line in hunk.lines {
-            let raw = std::str::from_utf8(&line.raw_content)
-                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-            if !raw.ends_with('\n') {
-                return Err(rejected(AgentToolingRejection::RejectedResult));
-            }
-            let prefix = match line.origin {
-                DiffLineOrigin::Context => " ",
-                DiffLineOrigin::Addition => "+",
-                DiffLineOrigin::Deletion => "-",
-            };
-            add_patch_text(&mut patch, prefix)?;
-            add_patch_text(&mut patch, raw)?;
-        }
-    }
-    ToolPatch::new(patch)
 }
 
 fn head_oid(status: &RepositoryStatus) -> Result<&str> {
@@ -116,8 +63,17 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             ToolResult::RepositoryStatus { clean: current.entries.is_empty() }
         }
         ToolCallInput::CommitDiff(request) => {
-            let current = status(source, grant, checkpoint.clone()).await?;
-            let target = DiffTarget::TreeToWorkdir { sha: head_oid(&current)?.to_owned() };
+            let range = source.review_range(grant).await?;
+            let reviewing = range.is_some();
+            let target = match range {
+                Some(range) => {
+                    DiffTarget::TreeToTree { old_sha: range.base_oid, new_sha: range.head_oid }
+                }
+                None => {
+                    let current = status(source, grant, checkpoint.clone()).await?;
+                    DiffTarget::TreeToWorkdir { sha: head_oid(&current)?.to_owned() }
+                }
+            };
             let path = request.path.as_str();
             let file = source
                 .read(
@@ -127,7 +83,14 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 )
                 .await?
                 .into_diff_file()?;
-            ToolResult::CommitDiff { patch: patch_for_file(path, file)? }
+            let patch = match file_patch(path, &file) {
+                Ok(shown) => shown.patch,
+                Err(missing) if reviewing => {
+                    ToolPatch::new(format!("No diff for {path}: {}.\n", missing.reason()))?
+                }
+                Err(_) => return Err(rejected(AgentToolingRejection::RejectedResult)),
+            };
+            ToolResult::CommitDiff { patch }
         }
         ToolCallInput::ReviewSuggestionDraft(request) => {
             let current = status(source, grant, checkpoint.clone()).await?;

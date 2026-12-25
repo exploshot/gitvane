@@ -1,0 +1,531 @@
+mod content;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use git2::{ErrorCode, FileFavor, ObjectType, Oid, Repository, Tree, TreeWalkMode};
+use shared_errors::Error;
+
+use content::{
+    ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_EXECUTABLE, MODE_TREE,
+    MergeAttribute, blob_bytes, conflict_style_from_config, driver_command, is_binary,
+    marker_size_for, merge_attribute_for, merge_blob_content,
+};
+
+use crate::GitEnvironmentPolicy;
+use crate::discard::index_entry;
+use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
+use crate::programs::merge_driver::{DriverOutcome, DriverRequest, run_driver};
+use crate::repository::git_err;
+use crate::worktree_update::{self, IgnoredFiles};
+
+const OPERATION: &str = "tree_merge";
+const NO_WORKDIR: &str = "repository has no working directory";
+const STAGE_SHIFT: u16 = 12;
+const INDEX_STAGE_MASK: u16 = 0x3000;
+const EMPTY_BASE_LABEL: &str = "merged common ancestors";
+const NO_MERGE_BASE_COMMITS: &str = "merge base commit list is empty";
+const SHORT_LABEL_LEN: usize = 7;
+
+pub(crate) struct MergeSide {
+    pub(crate) tree: Oid,
+    pub(crate) label: String,
+}
+
+pub(crate) enum MergeBase {
+    Tree { tree: Oid, label: String },
+    Commits(Vec<Oid>),
+}
+
+pub(crate) struct MergeRequest {
+    pub(crate) base: MergeBase,
+    pub(crate) ours: MergeSide,
+    pub(crate) theirs: MergeSide,
+}
+
+pub(crate) struct ConflictStages {
+    pub(crate) path: Vec<u8>,
+    pub(crate) entries: [Option<(u32, Oid)>; 3],
+}
+
+pub(crate) struct TreeMerge {
+    pub(crate) tree: Oid,
+    pub(crate) conflicts: Vec<ConflictStages>,
+    pub(crate) messages: Vec<String>,
+}
+
+type FlatEntries = BTreeMap<Vec<u8>, (Oid, i32)>;
+
+struct MergeContext<'a> {
+    repo: &'a Repository,
+    policy: GitEnvironmentPolicy,
+    style: ConflictStyle,
+    our_label: &'a str,
+    their_label: &'a str,
+    base_label: &'a str,
+    checkpoint: &'a dyn Fn() -> Result<(), Error>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PathEntries {
+    base: Option<(Oid, i32)>,
+    ours: Option<(Oid, i32)>,
+    theirs: Option<(Oid, i32)>,
+}
+
+struct MergeAccumulator<'a> {
+    result: &'a mut FlatEntries,
+    conflicts: &'a mut Vec<ConflictStages>,
+    messages: &'a mut Vec<String>,
+}
+
+pub(crate) fn merge_trees(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    request: &MergeRequest,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<TreeMerge, Error> {
+    let (base_tree, base_label) = resolve_base(repo, policy, &request.base, checkpoint)?;
+    let ours_tree = find_tree(repo, request.ours.tree)?;
+    let theirs_tree = find_tree(repo, request.theirs.tree)?;
+    let style = conflict_style_from_config(repo)?;
+    let base_entries = flatten_tree(&base_tree)?;
+    let ours_entries = flatten_tree(&ours_tree)?;
+    let theirs_entries = flatten_tree(&theirs_tree)?;
+    let mut paths: BTreeSet<Vec<u8>> = BTreeSet::new();
+    paths.extend(base_entries.keys().cloned());
+    paths.extend(ours_entries.keys().cloned());
+    paths.extend(theirs_entries.keys().cloned());
+    let mut result: FlatEntries = BTreeMap::new();
+    let mut conflicts = Vec::new();
+    let mut messages = Vec::new();
+    let ctx = MergeContext {
+        repo,
+        policy,
+        style,
+        our_label: &request.ours.label,
+        their_label: &request.theirs.label,
+        base_label: &base_label,
+        checkpoint,
+    };
+    let mut acc = MergeAccumulator {
+        result: &mut result,
+        conflicts: &mut conflicts,
+        messages: &mut messages,
+    };
+    for path in &paths {
+        checkpoint()?;
+        let entries = PathEntries {
+            base: base_entries.get(path).copied(),
+            ours: ours_entries.get(path).copied(),
+            theirs: theirs_entries.get(path).copied(),
+        };
+        classify_path(&ctx, path, entries, &mut acc)?;
+    }
+    let tree = build_tree(repo, &result)?;
+    Ok(TreeMerge { tree, conflicts, messages })
+}
+
+pub(crate) fn apply_merge(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    head: Oid,
+    merge: &TreeMerge,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    worktree_update::switch_tree(repo, policy, Some(head), merge.tree, ignored)?;
+    if merge.conflicts.is_empty() {
+        return Ok(());
+    }
+    let repo_path = workdir_path(repo)?;
+    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
+        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        for conflict in &merge.conflicts {
+            let native = Path::new(OsStr::from_bytes(&conflict.path));
+            for stage in 0..=3 {
+                match index.remove(native, stage) {
+                    Ok(()) => {}
+                    Err(error) if error.code() == ErrorCode::NotFound => {}
+                    Err(error) => return Err(git_err(OPERATION, error)),
+                }
+            }
+            for (slot, entry) in conflict.entries.iter().enumerate() {
+                if let Some((mode, oid)) = entry {
+                    let stage_bits = (slot as u16 + 1) << STAGE_SHIFT;
+                    let mut owned = index_entry(conflict.path.clone(), *oid, *mode);
+                    owned.flags = (owned.flags & !INDEX_STAGE_MASK) | stage_bits;
+                    index.add(&owned).map_err(|error| git_err(OPERATION, error))?;
+                }
+            }
+        }
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
+    })?;
+    worktree_update::notify_index_changed(repo, policy, true, false)?;
+    Ok(())
+}
+
+fn resolve_base<'repo>(
+    repo: &'repo Repository,
+    policy: GitEnvironmentPolicy,
+    base: &MergeBase,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(Tree<'repo>, String), Error> {
+    match base {
+        MergeBase::Tree { tree, label } => Ok((find_tree(repo, *tree)?, label.clone())),
+        MergeBase::Commits(commits) => resolve_commit_base(repo, policy, commits, checkpoint),
+    }
+}
+
+fn resolve_commit_base<'repo>(
+    repo: &'repo Repository,
+    policy: GitEnvironmentPolicy,
+    commits: &[Oid],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(Tree<'repo>, String), Error> {
+    let mut remaining = commits.iter();
+    let Some(&first) = remaining.next() else {
+        return Err(Error::Validation { reason: NO_MERGE_BASE_COMMITS.to_owned() });
+    };
+    let mut tree_oid = commit_tree_oid(repo, first)?;
+    let mut label = short_label(first);
+    for &next in remaining {
+        checkpoint()?;
+        let next_tree_oid = commit_tree_oid(repo, next)?;
+        if next_tree_oid == tree_oid {
+            continue;
+        }
+        let empty_tree_oid = write_empty_tree(repo)?;
+        let request = MergeRequest {
+            base: MergeBase::Tree { tree: empty_tree_oid, label: String::new() },
+            ours: MergeSide { tree: tree_oid, label: label.clone() },
+            theirs: MergeSide { tree: next_tree_oid, label: short_label(next) },
+        };
+        let synthesized = merge_trees(repo, policy, &request, checkpoint)?;
+        tree_oid = synthesized.tree;
+        label = EMPTY_BASE_LABEL.to_owned();
+    }
+    Ok((find_tree(repo, tree_oid)?, label))
+}
+
+fn commit_tree_oid(repo: &Repository, commit: Oid) -> Result<Oid, Error> {
+    repo.find_commit(commit)
+        .map(|commit| commit.tree_id())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn write_empty_tree(repo: &Repository) -> Result<Oid, Error> {
+    repo.treebuilder(None)
+        .and_then(|builder| builder.write())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn short_label(oid: Oid) -> String {
+    oid.to_string().chars().take(SHORT_LABEL_LEN).collect()
+}
+
+fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
+    repo.find_object(oid, None)
+        .and_then(|object| object.peel_to_tree())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn workdir_path(repo: &Repository) -> Result<String, Error> {
+    let workdir =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    workdir
+        .to_str()
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
+}
+
+fn flatten_tree(tree: &Tree<'_>) -> Result<FlatEntries, Error> {
+    let mut entries = FlatEntries::new();
+    tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(ObjectType::Tree) {
+            return 0;
+        }
+        let mut full = root.as_bytes().to_vec();
+        full.extend_from_slice(entry.name_bytes());
+        entries.insert(full, (entry.id(), entry.filemode()));
+        0
+    })
+    .map_err(|error| git_err(OPERATION, error))?;
+    Ok(entries)
+}
+
+fn classify_path(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    let PathEntries { base, ours, theirs } = entries;
+    if ours == theirs {
+        if let Some(entry) = ours {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        return Ok(());
+    }
+    if ours != base && theirs == base {
+        if let Some(entry) = ours {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        return Ok(());
+    }
+    if theirs != base && ours == base {
+        if let Some(entry) = theirs {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        return Ok(());
+    }
+    handle_conflict(ctx, path, entries, acc)
+}
+
+fn handle_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    let PathEntries { ours, theirs, .. } = entries;
+    if let Some(theirs_entry) = theirs {
+        if ours.is_none() {
+            acc.messages.push(format!(
+                "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
+                path_text(path), ctx.our_label, ctx.their_label, ctx.their_label, path_text(path),
+            ));
+            push_conflict(path, entries, Some(theirs_entry), acc);
+            return Ok(());
+        }
+    }
+    if let Some(ours_entry) = ours {
+        if theirs.is_none() {
+            acc.messages.push(format!(
+                "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
+                path_text(path), ctx.their_label, ctx.our_label, ctx.our_label, path_text(path),
+            ));
+            push_conflict(path, entries, Some(ours_entry), acc);
+            return Ok(());
+        }
+    }
+    let (Some((ours_oid, ours_mode)), Some((theirs_oid, theirs_mode))) = (ours, theirs) else {
+        return Ok(());
+    };
+    if ours_mode != theirs_mode || !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
+        acc.messages.push(format!("CONFLICT (file mode or type): {}", path_text(path)));
+        push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
+        return Ok(());
+    }
+    let attribute = merge_attribute_for(ctx.repo, path)?;
+    let (driver_name, favor) = match attribute {
+        MergeAttribute::Binary => {
+            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
+            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
+            return Ok(());
+        }
+        MergeAttribute::Driver(name) => (Some(name), FileFavor::Normal),
+        MergeAttribute::Text => (None, FileFavor::Normal),
+        MergeAttribute::Union => (None, FileFavor::Union),
+        MergeAttribute::Default => (None, FileFavor::Normal),
+    };
+    if let Some(name) = driver_name {
+        return handle_driver_conflict(ctx, path, entries, &name, acc);
+    }
+    if favor == FileFavor::Normal {
+        let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
+        let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
+        if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
+            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
+            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
+            return Ok(());
+        }
+    }
+    content_merge_and_record(ctx, path, entries, favor, acc)
+}
+
+fn handle_driver_conflict(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    driver_name: &str,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    let (Some((ours_oid, ours_mode)), Some((theirs_oid, _))) = (entries.ours, entries.theirs)
+    else {
+        return Ok(());
+    };
+    let Some(command) = driver_command(ctx.repo, driver_name)? else {
+        let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
+        let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
+        if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
+            acc.messages.push(format!("CONFLICT (binary): Merge conflict in {}", path_text(path)));
+            push_conflict(path, entries, Some((ours_oid, ours_mode)), acc);
+            return Ok(());
+        }
+        return content_merge_and_record(ctx, path, entries, FileFavor::Normal, acc);
+    };
+    let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
+    let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
+    let base_bytes = match entries.base {
+        Some((oid, _)) => blob_bytes(ctx.repo, oid)?,
+        None => Vec::new(),
+    };
+    let marker_size = marker_size_for(ctx.repo, path)?;
+    let request = DriverRequest {
+        name: driver_name,
+        command: &command,
+        path,
+        ancestor: &base_bytes,
+        ours: &ours_bytes,
+        theirs: &theirs_bytes,
+        marker_size,
+        labels: [ctx.base_label, ctx.our_label, ctx.their_label],
+        recursive: false,
+    };
+    let outcome = run_driver(ctx.repo, ctx.policy, request, Some(ctx.checkpoint))?;
+    match outcome {
+        DriverOutcome::Clean(content) => {
+            let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
+            acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
+            acc.messages.push(format!("Auto-merging {}", path_text(path)));
+            Ok(())
+        }
+        DriverOutcome::Conflict(content) => {
+            let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
+            acc.messages.push(format!("CONFLICT (content): Merge conflict in {}", path_text(path)));
+            push_conflict(path, entries, Some((blob_oid, ours_mode)), acc);
+            Ok(())
+        }
+    }
+}
+
+fn content_merge_and_record(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    favor: FileFavor,
+    acc: &mut MergeAccumulator<'_>,
+) -> Result<(), Error> {
+    let (Some((ours_oid, ours_mode)), Some((theirs_oid, _))) = (entries.ours, entries.theirs)
+    else {
+        return Ok(());
+    };
+    let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
+    let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
+    let base_bytes = match entries.base {
+        Some((oid, _)) => Some(blob_bytes(ctx.repo, oid)?),
+        None => None,
+    };
+    let marker_size = marker_size_for(ctx.repo, path)?;
+    let merged = merge_blob_content(&ContentMergeRequest {
+        path,
+        base: ContentSide { bytes: base_bytes.as_deref(), label: ctx.base_label },
+        ours: ContentSide { bytes: Some(&ours_bytes), label: ctx.our_label },
+        theirs: ContentSide { bytes: Some(&theirs_bytes), label: ctx.their_label },
+        style: ctx.style,
+        marker_size,
+        favor,
+    })?;
+    let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
+    if merged.clean {
+        acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
+        acc.messages.push(format!("Auto-merging {}", path_text(path)));
+    } else {
+        acc.messages.push(format!("CONFLICT (content): Merge conflict in {}", path_text(path)));
+        push_conflict(path, entries, Some((blob_oid, ours_mode)), acc);
+    }
+    Ok(())
+}
+
+fn push_conflict(
+    path: &[u8],
+    entries: PathEntries,
+    kept: Option<(Oid, i32)>,
+    acc: &mut MergeAccumulator<'_>,
+) {
+    acc.conflicts.push(ConflictStages {
+        path: path.to_vec(),
+        entries: [
+            stage_entry(entries.base),
+            stage_entry(entries.ours),
+            stage_entry(entries.theirs),
+        ],
+    });
+    match kept {
+        Some(entry) => {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        None => {
+            acc.result.remove(path);
+        }
+    }
+}
+
+fn stage_entry(entry: Option<(Oid, i32)>) -> Option<(u32, Oid)> {
+    entry.map(|(oid, mode)| (mode as u32, oid))
+}
+
+fn is_regular_mode(mode: i32) -> bool {
+    mode == MODE_BLOB || mode == MODE_EXECUTABLE
+}
+
+fn path_text(path: &[u8]) -> String {
+    String::from_utf8_lossy(path).into_owned()
+}
+
+fn build_tree(repo: &Repository, entries: &FlatEntries) -> Result<Oid, Error> {
+    let flat: Vec<(Vec<u8>, Oid, i32)> =
+        entries.iter().map(|(path, (oid, mode))| (path.clone(), *oid, *mode)).collect();
+    build_level(repo, &flat)
+}
+
+fn build_level(repo: &Repository, entries: &[(Vec<u8>, Oid, i32)]) -> Result<Oid, Error> {
+    let mut builder = repo.treebuilder(None).map_err(|error| git_err(OPERATION, error))?;
+    let mut index = 0;
+    while index < entries.len() {
+        let (path, oid, mode) = &entries[index];
+        match split_first_segment(path) {
+            None => {
+                builder
+                    .insert(path.as_slice(), *oid, *mode)
+                    .map_err(|error| git_err(OPERATION, error))?;
+                index += 1;
+            }
+            Some((segment, _)) => {
+                let mut end = index + 1;
+                while end < entries.len() {
+                    let next_segment =
+                        split_first_segment(&entries[end].0).map(|(segment, _)| segment);
+                    if next_segment != Some(segment) {
+                        break;
+                    }
+                    end += 1;
+                }
+                let children: Vec<(Vec<u8>, Oid, i32)> = entries[index..end]
+                    .iter()
+                    .filter_map(|(path, oid, mode)| {
+                        split_first_segment(path).map(|(_, rest)| (rest, *oid, *mode))
+                    })
+                    .collect();
+                let subtree = build_level(repo, &children)?;
+                builder
+                    .insert(segment, subtree, MODE_TREE)
+                    .map_err(|error| git_err(OPERATION, error))?;
+                index = end;
+            }
+        }
+    }
+    builder.write().map_err(|error| git_err(OPERATION, error))
+}
+
+fn split_first_segment(path: &[u8]) -> Option<(&[u8], Vec<u8>)> {
+    let separator = path.iter().position(|&byte| byte == b'/')?;
+    Some((&path[..separator], path[separator + 1..].to_vec()))
+}

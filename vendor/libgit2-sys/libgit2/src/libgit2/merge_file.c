@@ -141,6 +141,9 @@ static int merge_file__xdiff(
 	if (options.flags & GIT_MERGE_FILE_DIFF_MINIMAL)
 		xmparam.xpp.flags |= XDF_NEED_MINIMAL;
 
+	if (options.flags & GIT_MERGE_FILE_DIFF_HISTOGRAM)
+		xmparam.xpp.flags |= XDF_HISTOGRAM_DIFF;
+
 	xmparam.marker_size = options.marker_size;
 
 	if ((xdl_result = xdl_merge(&ancestor_mmfile, &our_mmfile,

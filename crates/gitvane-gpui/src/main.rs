@@ -36,6 +36,7 @@ use store::open_app_sql_store;
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
@@ -89,6 +90,10 @@ fn main() {
         Err(error) => fail(STAGE_RUNTIME, error),
     };
     let entered = tokio_runtime.enter();
+    match Signals::listen() {
+        Ok(signals) => drop(tokio_runtime.spawn(signals.exit_when_received())),
+        Err(error) => fail(STAGE_RUNTIME, error),
+    }
     let data_dir = match app_data_dir() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),
@@ -228,7 +233,9 @@ fn main() {
                     tracing::warn!(%error, "running changes did not finish before the quit");
                 }
             }
-            std::thread::spawn(quit::exit_if_still_running);
+            quit::exit_if_still_running_after(quit::LAST_RESORT_EXIT_BUDGET);
+            git_engine::finish_open_changes();
+            quit::exit_if_still_running_after(quit::EXIT_BUDGET);
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {
                 (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().seal()))
@@ -437,6 +444,7 @@ fn main() {
                     .with_terminal_descriptor_limit(descriptor_limit_previous);
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
+                shell.watch_updates(cx);
                 shell
             })
         });

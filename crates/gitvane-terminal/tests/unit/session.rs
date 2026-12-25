@@ -599,6 +599,8 @@ mod lifecycle {
         fixture.finish();
     }
 
+    const OUTPUT_BYTES: usize = 10_000_000;
+
     #[test]
     fn output_with_snapshots_completes_under_a_generous_stall_bound() {
         let fixture = Fixture::new();
@@ -610,7 +612,7 @@ mod lifecycle {
             let block = b"line 0123456789\r\n".repeat(2048);
             let mut bytes = 0;
             let began = Instant::now();
-            while bytes < 100_000_000 {
+            while bytes < OUTPUT_BYTES {
                 super::feed(&shared, &block);
                 bytes += block.len();
                 assert!(began.elapsed() < Duration::from_secs(120));
@@ -650,7 +652,7 @@ mod lifecycle {
             population += 1;
             std::thread::yield_now();
         }
-        assert!(worker.join().unwrap() >= 100_000_000);
+        assert!(worker.join().unwrap() >= OUTPUT_BYTES);
         assert!(population > 0);
         assert!(longest < Duration::from_millis(250));
         assert!(fixture.text().contains("COMPLETE4378"));

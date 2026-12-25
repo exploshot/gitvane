@@ -69,7 +69,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::system_notifications;
 use crate::theme;
-use crate::views::SpacesView;
+use crate::views::{AppUpdates, SpacesView};
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
@@ -178,6 +178,7 @@ pub struct SettingsView {
     watch_task: Option<Task<()>>,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
+    updates: Option<Entity<AppUpdates>>,
     managed: Option<(ManagedPage, ManagedState)>,
     repository: Option<PathBuf>,
     signing_generation: u64,
@@ -237,6 +238,7 @@ impl SettingsView {
             watch_task: None,
             watch: None,
             backend: None,
+            updates: None,
             managed: None,
             repository: None,
             signing_generation: 0,
@@ -1633,6 +1635,11 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, typed, hover, commit, shortcut, syntax }
     }
 
+    pub fn attach_updates(&mut self, updates: Entity<AppUpdates>, cx: &mut Context<Self>) {
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        self.updates = Some(updates);
+    }
+
     fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {
         let entity = cx.entity();
         Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)))
@@ -1702,12 +1709,18 @@ impl SettingsView {
             (_, Some(title)) => settings_group(title, None, None, entries),
             (_, None) => div().children(entries),
         };
+        let updates = self
+            .updates
+            .as_ref()
+            .filter(|_| page == ManagedPage::About)
+            .map(|updates| updates.update(cx, |updates, cx| updates.settings_section(cx)));
         div()
             .debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
             .flex()
             .flex_col()
             .children(section)
             .child(body)
+            .children(updates)
     }
 
     fn empty_line(&self) -> &'static str {

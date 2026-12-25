@@ -46,6 +46,7 @@ struct git_index {
 	unsigned int distrust_filemode:1;
 	unsigned int no_symlinks:1;
 	unsigned int dirty:1;	/* whether we have unsaved changes */
+	unsigned int is_shared:1;	/* the shared part of a split index */
 
 	git_tree_cache *tree;
 	git_pool tree_pool;
@@ -192,6 +193,12 @@ extern int git_indexwriter_init_for_operation(
 	git_indexwriter *writer,
 	git_repository *repo,
 	unsigned int *checkout_strategy);
+
+/*
+ * Replaces the directory entries of a sparse index by the files that they
+ * stand for. Without an owner the trees cannot be read and nothing changes.
+ */
+extern int git_index__expand_sparse_directories(git_index *index);
 
 /*
  * Whether optional index locks (and therefore opportunistic writes, like

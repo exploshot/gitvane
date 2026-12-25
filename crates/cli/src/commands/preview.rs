@@ -20,6 +20,7 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
     PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PREVIEW_LIVENESS_UNKNOWN, PreviewPairStart,
@@ -87,14 +88,9 @@ const RUNNING_EVENT: &str = "running";
 const LOG_EVENT: &str = "log";
 const SESSION_ID_MISSING: &str = "preview VM session id is unavailable";
 const LOG_POSITION_UNAVAILABLE: &str = "preview log position is unavailable";
-const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
 const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
-const EXIT_INTERRUPTED: i32 = 130;
-const EXIT_TERMINATED: i32 = 143;
-
-type PreviewSignals = (tokio::signal::unix::Signal, tokio::signal::unix::Signal);
 
 struct ComparisonSource {
     repository_path: String,
@@ -186,24 +182,17 @@ fn emitted(
     Ok(code)
 }
 
-async fn signalled((interrupt, terminate): &mut PreviewSignals) -> i32 {
-    tokio::select! {
-        _ = interrupt.recv() => EXIT_INTERRUPTED,
-        _ = terminate.recv() => EXIT_TERMINATED,
-    }
-}
-
 async fn start_or_cancel<T>(
     service: &PreviewService,
     start: impl Future<Output = shared_errors::Result<T>>,
-    signals: &mut PreviewSignals,
+    signals: &mut Signals,
 ) -> (shared_errors::Result<T>, bool) {
     let mut start = std::pin::pin!(start);
     let mut cancelled = false;
     loop {
         let exit_status = tokio::select! {
             outcome = &mut start => return (outcome, cancelled),
-            exit_status = signalled(signals) => exit_status,
+            exit_status = signals.received() => exit_status,
         };
         match service.stop_every() {
             Ok(true) => {}
@@ -244,7 +233,7 @@ pub async fn run_foreground_start(
     if resource_dir().is_none() {
         return emitted(unavailable_for(START, PreviewUnavailable::Sidecars)?, &mut emit);
     }
-    let mut signals = preview_signals()?;
+    let mut signals = Signals::listen()?;
     let service = local_service(&store, &directory)?
         .with_repository_scope(scoped_repository(&repository_path)?);
     let request = StartPreviewRequest { repository_path, identity: identity.clone() };
@@ -289,7 +278,7 @@ pub async fn run_foreground_start(
         let mut stop_cause: Option<String> = None;
         let outcome = tokio::select! {
             _ = interval.tick() => service.session(identity.clone())?,
-            _ = signalled(&mut signals) => {
+            _ = signals.received() => {
                 let (outcome, recovered) = recover_preview(
                     service.stop(identity.clone(), generation),
                     PreviewSessionOutcome::Unavailable,
@@ -1492,7 +1481,7 @@ pub async fn run_foreground_compare(
         return emitted(comparison_output(&source.comparison, &source.causes)?, &mut emit);
     }
     let service = comparison_service(&source)?;
-    let mut signals = preview_signals()?;
+    let mut signals = Signals::listen()?;
     let identities: Vec<_> = launches.iter().map(|(_, identity)| identity.clone()).collect();
     let start = service.start_pair(&source.repository_path, identities.clone(), capacity);
     let (started, cancelled) = start_or_cancel(&service, start, &mut signals).await;
@@ -1537,7 +1526,7 @@ struct LiveComparison<'a> {
 async fn follow_comparison(
     LiveComparison { service, sessions, pull_request_id }: LiveComparison<'_>,
     source: ComparisonSource,
-    signals: &mut PreviewSignals,
+    signals: &mut Signals,
     emit: &mut impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
     let ComparisonSource { store, common, mut comparison, causes, .. } = source;
@@ -1547,7 +1536,7 @@ async fn follow_comparison(
     loop {
         tokio::select! {
             _ = interval.tick() => {}
-            _ = signalled(signals) => {
+            _ = signals.received() => {
                 service.stop_every()?;
             }
         }
@@ -1592,14 +1581,6 @@ fn comparison_service(source: &ComparisonSource) -> Result<PreviewService, Failu
     let store = &source.store;
     Ok(local_service(store, &source.directory)?
         .with_repository_scope(scoped_repository(&source.repository_path)?))
-}
-
-pub fn preview_signals() -> Result<PreviewSignals, Error> {
-    let interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
-    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
-    Ok((interrupt, terminate))
 }
 
 pub fn comparison_is_stale(

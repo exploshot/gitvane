@@ -121,8 +121,8 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{
         GitEnvironmentPolicy, capture_drained_output, select_repository_location_without_selection,
-        spawn_error, worktree_git_command,
     },
+    open_change::OpenChange,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
         git_err, open_admitted_linked_worktree, open_repository, open_repository_directory,
@@ -230,14 +230,7 @@ const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent com
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const CHECKOUT_INDEX: &str = "checkout-index";
-const READ_TREE: &str = "read-tree";
-const HEAD_REVISION: &str = "HEAD";
-const CHECKOUT_ALL: &str = "--all";
-const CHECKOUT_FORCE: &str = "--force";
-const CHECKOUT_UPDATE_INDEX: &str = "--index";
-const POST_CHECKOUT_HOOK: &str = "post-checkout";
+pub(crate) const POST_CHECKOUT_HOOK: &str = "post-checkout";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";

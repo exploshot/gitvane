@@ -1,25 +1,94 @@
 # GitVane
 
-GitVane is a native desktop Git client with pull request review built in. It is written in Rust on GPUI, works on your local repositories, and comes with `gv`, a command-line client on the same core.
+GitVane is a native desktop Git client with pull request review built in. It runs on your computer, works on your local repositories and comes with `gv`, a command-line client on the same core.
 
-GitVane is in early development. The build targets macOS on Apple silicon and Linux on x86_64. Packaging produces a Debian package and a macOS disk image, with optional signing and notarization. Test versions may come without Apple's signature; macOS then asks before the first start. See the [tester guide](docs/install-testers.md) for build and installation steps.
+## Status
 
-## What it does
+GitVane is pre-release (version `0.1.0`). Test builds are for trying the app, not for work on code you cannot afford to lose. Expect changes to settings, file formats and commands before 1.0.
 
-- **Git client:** commit graph and history search, file, hunk and line staging, branches, tags, stashes, remotes, submodules, worktrees, interactive rebase, conflict resolution and recovery after an interrupted operation.
-- **Pull request review:** GitHub, GitLab and Forgejo pull requests with diffs, threads, checks and local review drafts. Connect an account to use a host. Available actions depend on the host and server version.
-- **Stacks:** build, restack, submit and merge stacked branches, and import stacks made with other tools.
-- **Team spaces:** share branch reviews, local pull request reviews and, with your approval, programmes through an end-to-end encrypted space. Create or join a space, link repositories, admit or remove members and devices, and recover access with a recovery code. Spaces need a GitVane account and a configured relay. New devices can read the space's history; removing a device cannot erase what it already received.
-- **Issue trackers:** connect YouTrack or Jira Cloud, browse issues and previews, add comments and change issue state. Repository issues also come from GitHub, GitLab and Forgejo.
-- **Dependency insights:** inspect Cargo and npm dependencies, compare revisions and see dependency changes in diffs. Online release and advisory lookups require enabling online scans.
-- **Remote repositories:** work on a repository on another machine through SSH and the `gitvane-daemon` service.
-- **Agents (experimental):** run coding agents in their own worktree, on this computer or inside a virtual machine, and review what they did. You choose [where agents may run](docs/agents.md) for each repository. This part changes often.
+**Works now:** local Git workflows (commit graph, history search, staging of files, hunks and lines, branches, tags, stashes, remotes, submodules, worktrees, interactive rebase, conflict resolution, recovery after an interrupted operation), pull request review on GitHub, GitLab and Forgejo, stacks, dependency insights and `gv`.
 
-Provider tokens are stored in the keychain of the operating system.
+**Not there yet:**
+
+- Windows: no build.
+- macOS: Apple silicon only. Test builds may not be notarised, so the first start needs a manual step (see below).
+- Linux: x86_64 only. The package is a Debian `.deb`; there is no AppImage.
+- Hosted sign-in and remote repositories over SSH are not yet checked against every host in a release test.
+- GitLab browser sign-in on macOS needs an app link handler that the macOS bundle does not declare yet. Use a token there.
+- Agents are experimental and change often. A microVM needs hardware virtualization.
+- The iPhone companion in `companion/ios` is source code. It is not part of the packages.
+
+## Install
+
+Packages are on the [releases page](https://github.com/exploshot/gitvane/releases). To build them from source, see [`docs/install-testers.md`](docs/install-testers.md).
+
+Every package comes with a `SHA256SUMS` file. Check the download before you open it, in the folder where you saved it:
+
+```sh
+sha256sum -c SHA256SUMS      # Linux
+shasum -a 256 -c SHA256SUMS  # macOS
+```
+
+### macOS
+
+Requires Apple silicon and macOS 13.0 or later.
+
+1. Open `GitVane.dmg` and drag `GitVane.app` to `Applications`.
+2. Start GitVane once. macOS 15 and later block an app that is not notarised at its first start.
+3. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** for GitVane. Confirm, then start it again.
+
+Do this only for a download you have checked with `SHA256SUMS`.
+
+### Linux
+
+Requires x86_64, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. Tested on Ubuntu 24.04.
+
+```sh
+sudo apt install ./gitvane_*_amd64.deb
+```
+
+Add `--reinstall` if `apt` says that the same version is already installed.
+
+### NixOS and Nix
+
+The flake in this repository defines the desktop app as a package on Linux:
+
+```sh
+nix run github:exploshot/gitvane#gitvane-gpui
+```
+
+The first build takes a long time and a lot of disk space.
+
+### Updates
+
+A release build asks GitHub once a day whether a newer version exists and shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer, and you can switch it off in the settings. GitVane never installs anything by itself: install the new package over the old one. Test versions may ask for keychain access again after an update.
+
+## Privacy
+
+- GitVane sends no telemetry, usage data or crash reports. It has no analytics code.
+- Repositories, caches and settings stay on your computer.
+- Provider tokens are stored in the keychain of your operating system.
+- GitVane contacts only the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), the model account you connect for agents, github.com for the daily version check, and, if you use a shared space, its relay. Advisory lookups for dependencies go online only when you set them to online.
+- Feedback is sent only when you send it, to our help desk. You choose the fields and attachments. Logs are redacted and previewed before they leave your computer.
+
+## Shared spaces (optional)
+
+A shared space lets people share branch reviews, local pull request reviews and programmes, end to end encrypted. Shared spaces are invitation only at present. The app works fully without one: no space, no account and no service from us is needed for the features above. New devices can read a space's history. Removing a device does not erase what that device already received.
+
+## Report a problem
+
+- **Bugs and ideas:** open a [GitHub issue](https://github.com/exploshot/gitvane/issues), or choose **Send feedback** in the app. Feedback goes to our help desk and can include a screenshot and redacted logs. Anonymous reports reply to feedback@gitvane.dev.
+- **Security problems:** do not open a public issue. Follow [`SECURITY.md`](SECURITY.md) and use private vulnerability reporting.
+
+Before 1.0, only the newest version gets fixes.
+
+## Contribute
+
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md). Every commit needs a `Signed-off-by` line (`git commit -s`) under the [Developer Certificate of Origin](https://developercertificate.org/). A maintainer starts the first check of an outside pull request by hand, so it can take a while.
 
 ## Getting started
 
-To install the app for testing, follow [`docs/install-testers.md`](docs/install-testers.md). The rest of this section is for developers.
+To build the test packages, follow [`docs/install-testers.md`](docs/install-testers.md). The rest of this section is for developers.
 
 Enter the Nix development shell with `nix develop`, or run `direnv allow` once. It provides the pinned Rust toolchain and Dagger. Builds and tests run in Dagger, so Docker must be running; copy `.env.dagger.example` to `.env.dagger` to use another engine.
 
@@ -51,7 +120,7 @@ Desktop and daemon exports require a clean working tree to record their source c
 | `crates/shared-types`, `crates/shared-errors`, `crates/test-support` | Shared types, errors and test helpers |
 | `ci`, `tools`, `nix`, `packaging` | Build, checks and packaging |
 
-More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [contributing](CONTRIBUTING.md), [working on the code](AGENTS.md), [maintaining](docs/maintaining.md), [security](SECURITY.md).
+More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md), [working on the code](AGENTS.md), [maintaining](docs/maintaining.md), [agents](docs/agents.md), [security](SECURITY.md).
 
 ## License
 

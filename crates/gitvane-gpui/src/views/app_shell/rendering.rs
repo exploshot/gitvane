@@ -473,6 +473,7 @@ impl Render for AppShell {
             .children(source_overlay)
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
+            .children(self.updates.clone())
             .child(self.feedback.clone())
             .children(self.terminal_quit_overlay(cx))
             .children(window_resize_edges(window))

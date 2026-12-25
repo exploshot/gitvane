@@ -27,7 +27,8 @@ pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
 pub const PREVIEW_STOP_BUDGET: Duration = Duration::from_secs(8);
 const PREVIEWS_NOT_STOPPED: &str =
     "a running preview was not stopped before the quit; the next start cleans it up";
-const EXIT_BUDGET: Duration = Duration::from_secs(3);
+pub const EXIT_BUDGET: Duration = Duration::from_secs(3);
+pub const LAST_RESORT_EXIT_BUDGET: Duration = Duration::from_secs(60);
 const EXIT_QUIT: i32 = 0;
 const CACHE_SEAL_BUDGET: Duration = Duration::from_secs(1);
 const CACHE_SEAL_OPERATION: &str = "cache_seal";
@@ -162,9 +163,11 @@ impl CacheSettler {
     }
 }
 
-pub fn exit_if_still_running() {
-    std::thread::sleep(EXIT_BUDGET);
-    std::process::exit(EXIT_QUIT)
+pub fn exit_if_still_running_after(budget: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(budget);
+        std::process::exit(EXIT_QUIT)
+    });
 }
 
 pub fn drain(

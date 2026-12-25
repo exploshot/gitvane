@@ -1596,9 +1596,10 @@ fn download_after_advertisement<T>(
 fn managed_fetch_error(error: Error) -> Error {
     match error {
         Error::ReviewRepository { .. } => error,
-        Error::Authentication { .. } | Error::MissingCredential { .. } => {
-            refused(Rejection::CredentialUnavailable)
-        }
+        Error::Authentication { .. }
+        | Error::MissingCredential { .. }
+        | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. } => refused(Rejection::CredentialUnavailable),
         Error::Transport { .. } => refused(Rejection::Offline),
         _ => refused(Rejection::FetchRefused),
     }

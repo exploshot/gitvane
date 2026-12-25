@@ -93,6 +93,7 @@ jobs:
           APPLE_APP_STORE_CONNECT_API_KEY: ${{ secrets.APPLE_APP_STORE_CONNECT_API_KEY }}
           MACOS_SDK: ${{ github.workspace }}/dist/macos-sdk
           GITVANE_ACCOUNT_RELAY_URL_BUILD: ${{ vars.GITVANE_ACCOUNT_RELAY_URL_BUILD }}
+          GITVANE_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           set -euo pipefail
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"

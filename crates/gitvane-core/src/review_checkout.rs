@@ -2,9 +2,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git_engine::RepositoryCredentials;
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::review_draft_ipc::{
@@ -27,6 +25,7 @@ use crate::review_drafts::{
     review_draft_request, save_review_draft_impl, submit_review_draft_at_revision,
 };
 use crate::stack_journal::block_on;
+use crate::stack_submission_session::session_credentials;
 
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
@@ -36,7 +35,7 @@ pub async fn fetch_pull_request(
     path: PathBuf,
     request: FetchRequest,
 ) -> Result<FetchOutcome> {
-    let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+    let credentials = session_credentials(session, &path, false)?;
     let settlement = session
         .transport(
             path,

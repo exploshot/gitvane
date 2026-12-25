@@ -7970,6 +7970,7 @@ dependencies = [
  "image",
  "iroh",
  "keyring",
+ "libc",
  "node-semver",
  "openssl",
  "percent-encoding",

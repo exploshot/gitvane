@@ -19,6 +19,7 @@ pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;
+mod clone_source;
 mod command_failure;
 mod commit;
 mod commit_churn;
@@ -32,6 +33,7 @@ mod capped_output;
 mod code_index;
 mod conflicts;
 mod consequences;
+mod credential_config;
 mod credentials;
 mod diff;
 mod diff_context;
@@ -70,12 +72,16 @@ mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
+mod open_change;
+pub use open_change::{completed_while_ending, finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
 mod patch;
 mod revert_file;
 pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
+mod pathspecs;
+pub use pathspecs::rooted_pathspec_magic;
 mod pre_push_hook;
 mod preview_configuration_export;
 mod preview_snapshot;
@@ -135,8 +141,11 @@ mod uasset;
 mod undo;
 mod validation;
 mod watch_paths;
+mod wildmatch;
 mod workdir_paths;
 mod working_file;
+mod worktree_encoding;
+mod worktree_update;
 mod worktrees;
 
 pub use agent_snapshot::{
@@ -185,7 +194,7 @@ pub use cherry_pick::{
     cherry_pick_in_progress, continue_cherry_pick, forget_sequence, skip_cherry_pick,
 };
 #[cfg(unix)]
-pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
+pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
     amend_commit, author_signature_at, create_commit, current_author_signature,
     get_commit_identity, staged_fingerprint,
@@ -203,6 +212,7 @@ pub use conflicts::{
     resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;
+pub use credential_config::{CredentialConfig, RepositoryHelpers, credential_config};
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
@@ -219,6 +229,7 @@ pub use diff::{
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
 pub use discard::{delete_discard, expire_discards, list_discards, restore_discard};
+pub use external_filter::{Cancellation, with_cancellation};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
@@ -393,8 +404,8 @@ pub use stash::{
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
-    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_repository_status,
-    get_repository_status_with_checkpoint, get_status_snapshot,
+    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_refreshing_repository_status,
+    get_repository_status, get_repository_status_with_checkpoint, get_status_snapshot,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
 };
 pub use submodules::{
@@ -469,12 +480,13 @@ pub use watch_snapshot::{
     RepositoryWatchSnapshot, RepositoryWatchSnapshotReader, repository_watch_snapshot,
 };
 
+mod index_add;
 mod index_lock_retry;
 pub use index_lock_retry::SystemIndexLockWait;
 pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,
-    rooted_pathspec_magic, stage_file_with_retry, stage_pathspec_with_retry,
-    unstage_file_with_retry, unstage_paths_with_retry,
+    stage_file_with_retry, stage_pathspec_with_retry, unstage_file_with_retry,
+    unstage_paths_with_retry,
 };
 
 mod mode_evidence;

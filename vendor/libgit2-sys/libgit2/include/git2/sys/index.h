@@ -182,6 +182,47 @@ GIT_EXTERN(int) git_index_reuc_clear(git_index *index);
 
 /**@}*/
 
+/** The lock on an index file, held from the read to the write. */
+typedef struct git_index_transaction git_index_transaction;
+
+/**
+ * Lock the file of an index. Read the index after this call: what was read
+ * before may be out of date.
+ *
+ * @param out the lock
+ * @param index the index to lock
+ * @return 0, GIT_ELOCKED if another process holds the lock, or an error code
+ */
+GIT_EXTERN(int) git_index_transaction_new(
+	git_index_transaction **out, git_index *index);
+
+/**
+ * Write the index and release its lock.
+ *
+ * @param transaction the lock, which must still be freed
+ * @return 0 or an error code
+ */
+GIT_EXTERN(int) git_index_transaction_commit(git_index_transaction *transaction);
+
+/**
+ * Free the lock. Without a commit the index file stays as it was.
+ *
+ * @param transaction the lock
+ */
+GIT_EXTERN(void) git_index_transaction_free(git_index_transaction *transaction);
+
+/**
+ * Record what the file of an entry looks like now, for a file whose content
+ * was compared. The entry keeps its content, the tree cache stays valid.
+ *
+ * @param index the index
+ * @param source the path, the id, the mode and the new file data; an entry
+ *  that has another id or another mode is left as it is
+ * @return 0 or an error code
+ */
+GIT_EXTERN(int) git_index_refresh_stat(
+	git_index *index, const git_index_entry *source);
+
 /** @} */
 GIT_END_DECL
 #endif

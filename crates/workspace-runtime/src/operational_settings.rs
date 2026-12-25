@@ -55,14 +55,6 @@ pub fn update_app_settings(
     })
 }
 
-pub fn record_palette_use(store: &store::SqlStore, key: &str) -> Result<AppSettings> {
-    update_app_settings(store, |settings| {
-        let count = settings.palette.uses.entry(key.to_owned()).or_default();
-        *count = count.saturating_add(1);
-        Ok(())
-    })
-}
-
 pub fn remember_feedback_email(store: &store::SqlStore, email: &str) -> Result<AppSettings> {
     update_app_settings(store, |settings| {
         settings.feedback.last_email = email.to_owned();

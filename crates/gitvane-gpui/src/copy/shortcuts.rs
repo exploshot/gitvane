@@ -29,6 +29,7 @@ pub const PALETTE_SEARCHING: &str = "Still searching\u{2026}";
 pub const PALETTE_SHOW_ALL_IN_HISTORY: &str = "Show all in History";
 pub const PALETTE_SECTION_FILES: &str = "Files";
 pub const PALETTE_SECTION_COMMITS: &str = "Commits";
+pub const PALETTE_REASON_LOADING: &str = "The repository is still loading";
 pub const PALETTE_REASON_NO_REMOTE: &str = "No remote";
 pub const JOB_PALETTE_SEARCH: &str = "Searching history";
 pub const JOB_PALETTE_FILES: &str = "Listing files";

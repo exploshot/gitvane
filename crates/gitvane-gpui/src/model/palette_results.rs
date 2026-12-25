@@ -1,5 +1,5 @@
-use git_engine::MIN_OID_PREFIX_CHARS;
 use shared_types::CommitNode;
+use workspace_runtime::commit_query::CommitQuery;
 
 use super::{Needle, PALETTE_RESULT_LIMIT, PaletteMatch};
 
@@ -17,47 +17,60 @@ pub struct PaletteFile {
     pub matched: PaletteMatch,
 }
 
-fn keep_best<T>(best: &mut Vec<T>, found: T, errors: impl Fn(&T) -> usize) {
-    let rank = errors(&found);
-    let at = best.partition_point(|kept| errors(kept) <= rank);
-    if at < PALETTE_RESULT_LIMIT {
-        best.insert(at, found);
-        best.truncate(PALETTE_RESULT_LIMIT);
+pub(super) struct Ranked<T>(Vec<(usize, T)>);
+
+impl<T> Default for Ranked<T> {
+    fn default() -> Self {
+        Self(Vec::new())
     }
 }
 
-fn full_of_exact<T>(best: &[T], errors: impl Fn(&T) -> usize) -> bool {
-    best.len() == PALETTE_RESULT_LIMIT && best.last().is_some_and(|last| errors(last) == 0)
+impl<T> Ranked<T> {
+    pub(super) fn keep(&mut self, errors: usize, value: impl FnOnce() -> T) {
+        let at = self.0.partition_point(|(kept, _)| *kept <= errors);
+        if at < PALETTE_RESULT_LIMIT {
+            self.0.insert(at, (errors, value()));
+            self.0.truncate(PALETTE_RESULT_LIMIT);
+        }
+    }
+
+    fn full_within(&self, errors: usize) -> bool {
+        self.0.len() == PALETTE_RESULT_LIMIT
+            && self.0.last().is_some_and(|(kept, _)| *kept <= errors)
+    }
+
+    pub(super) fn is_full(&self) -> bool {
+        self.full_within(0)
+    }
+
+    pub(super) fn wants_misspellings(&self) -> bool {
+        !self.full_within(1)
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().map(|(_, value)| value)
+    }
 }
 
 pub struct CommitRanking {
     needle: Needle,
-    id_prefix: Option<String>,
-    best: Vec<PaletteCommit>,
+    query: CommitQuery,
+    best: Ranked<PaletteCommit>,
 }
 
 impl CommitRanking {
     pub fn new(term: &str) -> Self {
-        let term = term.trim();
-        let id_prefix = (term.len() >= MIN_OID_PREFIX_CHARS
-            && term.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| term.to_ascii_lowercase());
-        Self { needle: Needle::new(term), id_prefix, best: Vec::new() }
+        Self { needle: Needle::new(term), query: CommitQuery::new(term), best: Ranked::default() }
     }
 
     fn matched(&self, node: &CommitNode) -> Option<PaletteMatch> {
-        let unmarked = || PaletteMatch::default();
-        let by_id = self.id_prefix.as_deref().is_some_and(|prefix| node.sha.starts_with(prefix));
-        if let Some(found) = self.needle.exact(&node.summary) {
-            return Some(found);
+        if self.query.matches(node) {
+            let found = self.needle.exact(&node.summary);
+            let ranges = found.into_iter().flat_map(|found| found.ranges).collect();
+            return Some(PaletteMatch { errors: 0, ranges });
         }
-        let elsewhere = by_id
-            || [&node.author.name, &node.author.email]
-                .into_iter()
-                .chain(node.body.as_ref())
-                .any(|value| self.needle.exact(value).is_some());
-        if elsewhere {
-            return Some(unmarked());
+        if !self.best.wants_misspellings() {
+            return None;
         }
         self.needle.find(&node.summary).or_else(|| {
             self.needle
@@ -72,43 +85,51 @@ impl CommitRanking {
                 return;
             }
             if let Some(matched) = self.matched(node) {
-                let found = PaletteCommit {
+                self.best.keep(matched.errors, || PaletteCommit {
                     sha: node.sha.clone(),
                     summary: node.summary.clone(),
                     author: node.author.name.clone(),
                     matched,
-                };
-                keep_best(&mut self.best, found, |commit| commit.matched.errors);
+                });
             }
         }
     }
 
     pub fn is_full(&self) -> bool {
-        full_of_exact(&self.best, |commit| commit.matched.errors)
+        self.best.is_full()
     }
 
     pub fn hits(&self) -> Vec<PaletteCommit> {
-        self.best.clone()
+        self.best.values().cloned().collect()
     }
 }
 
-pub fn palette_files(paths: &[String], term: &str) -> Vec<PaletteFile> {
-    let needle = Needle::new(term);
-    let mut best = Vec::new();
-    for path in paths {
-        if let Some(matched) = needle.exact(path) {
-            let found = PaletteFile { path: path.clone(), matched };
-            keep_best(&mut best, found, |file: &PaletteFile| file.matched.errors);
-        }
-        if best.len() == PALETTE_RESULT_LIMIT {
-            return best;
+pub struct FileRanking {
+    needle: Needle,
+    best: Ranked<PaletteFile>,
+}
+
+impl FileRanking {
+    pub fn new(term: &str) -> Self {
+        Self { needle: Needle::new(term), best: Ranked::default() }
+    }
+
+    pub fn take(&mut self, paths: &[String]) {
+        for path in paths {
+            if self.is_full() {
+                return;
+            }
+            if let Some(matched) = self.needle.search(path, self.best.wants_misspellings()) {
+                self.best.keep(matched.errors, || PaletteFile { path: path.clone(), matched });
+            }
         }
     }
-    for path in paths {
-        if let Some(matched) = needle.find(path).filter(|found| found.errors > 0) {
-            let found = PaletteFile { path: path.clone(), matched };
-            keep_best(&mut best, found, |file: &PaletteFile| file.matched.errors);
-        }
+
+    pub fn is_full(&self) -> bool {
+        self.best.is_full()
     }
-    best
+
+    pub fn hits(&self) -> Vec<PaletteFile> {
+        self.best.values().cloned().collect()
+    }
 }

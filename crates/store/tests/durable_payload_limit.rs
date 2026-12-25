@@ -15,6 +15,7 @@ const GRANT_KEY: &str = "repository";
 
 fn session_with_title(title: String) -> WorkspaceSession {
     WorkspaceSession {
+        palette_uses: Default::default(),
         tabs: vec![WorkspaceTab {
             id: "repo".into(),
             title,

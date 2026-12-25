@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, Needle, PaletteCommit, PaletteFile, PaletteMatch, PullRequestRowView, RefRowView,
-    RepositorySurface, RowView, short_oid,
+    AgentsMode, Needle, PaletteCommit, PaletteFile, PaletteMatch, PullRequestRowView, Ranked,
+    RefRowView, RepositorySurface, RowView, short_oid,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -27,6 +27,7 @@ pub enum FileListing {
     Unasked,
     Loading,
     Ready(Arc<[String]>),
+    Failed,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub struct CommandPalette {
     files: Vec<PaletteFile>,
     commits: Vec<PaletteCommit>,
     searching: bool,
+    entries: Vec<PaletteEntry>,
+    repository: Option<PaletteRepository>,
 }
 
 impl CommandPalette {
@@ -78,6 +81,35 @@ impl CommandPalette {
         self.set_query(String::new());
         self.session += 1;
         self.listing = FileListing::Unasked;
+        self.entries.clear();
+        self.repository = None;
+    }
+
+    pub fn entries(&self) -> &[PaletteEntry] {
+        &self.entries
+    }
+
+    pub fn repository(&self) -> Option<PaletteRepository> {
+        self.repository
+    }
+
+    pub fn active_entry(&self) -> Option<&PaletteEntry> {
+        self.entries.get(self.active(self.entries.len())?)
+    }
+
+    pub fn set_entries(
+        &mut self,
+        entries: Vec<PaletteEntry>,
+        repository: Option<PaletteRepository>,
+    ) {
+        let held = self.entries.get(self.active).filter(|_| self.active > 0);
+        if let Some(position) =
+            held.and_then(|held| entries.iter().position(|entry| entry.key == held.key))
+        {
+            self.active = position;
+        }
+        self.entries = entries;
+        self.repository = repository;
     }
 
     pub fn generation(&self) -> u64 {
@@ -223,22 +255,24 @@ pub enum PaletteNeed {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PaletteRepository {
-    pub remote: bool,
-    pub branch: bool,
+pub enum PaletteRepository {
+    Loading,
+    Ready { remote: bool, branch: bool },
 }
 
 impl PaletteNeed {
     fn unmet(self, repository: Option<PaletteRepository>) -> Option<&'static str> {
-        let Some(repository) = repository else {
-            return (self != Self::Nothing).then_some(copy::PALETTE_REASON_NO_REPOSITORY);
-        };
-        match self {
-            Self::Remote | Self::Branch if !repository.remote => {
+        match (self, repository) {
+            (Self::Nothing, _) => None,
+            (_, None) => Some(copy::PALETTE_REASON_NO_REPOSITORY),
+            (_, Some(PaletteRepository::Loading)) => Some(copy::PALETTE_REASON_LOADING),
+            (Self::Remote | Self::Branch, Some(PaletteRepository::Ready { remote: false, .. })) => {
                 Some(copy::PALETTE_REASON_NO_REMOTE)
             }
-            Self::Branch if !repository.branch => Some(copy::MENU_REASON_NO_CURRENT_BRANCH),
-            Self::Nothing | Self::Repository | Self::Remote | Self::Branch => None,
+            (Self::Branch, Some(PaletteRepository::Ready { branch: false, .. })) => {
+                Some(copy::MENU_REASON_NO_CURRENT_BRANCH)
+            }
+            (_, Some(PaletteRepository::Ready { .. })) => None,
         }
     }
 }
@@ -396,13 +430,14 @@ pub struct PaletteEntry {
     pub tokens: Vec<String>,
     pub target: PaletteTarget,
     pub disabled_reason: Option<&'static str>,
+    pub misspelled: bool,
 }
 
 pub struct PaletteSources<'a> {
     pub registry: &'a ShortcutRegistry,
     pub repositories: &'a [RowView],
     pub refs: &'a [RefRowView],
-    pub pull_requests: &'a [PullRequestRowView],
+    pub pull_requests: &'a [&'a PullRequestRowView],
     pub files: &'a [PaletteFile],
     pub commits: &'a [PaletteCommit],
     pub uses: &'a BTreeMap<String, u32>,
@@ -420,6 +455,7 @@ fn entry(
         key: key.to_owned(),
         section,
         label,
+        misspelled: matched.errors > 0,
         matched: matched.ranges,
         detail: None,
         tokens: Vec::new(),
@@ -428,11 +464,16 @@ fn entry(
     }
 }
 
-fn matched_any(needle: &Needle, label: &str, others: &[&str]) -> Option<PaletteMatch> {
-    needle.find(label).or_else(|| {
+fn matched_any(
+    needle: &Needle,
+    label: &str,
+    others: &[&str],
+    misspellings: bool,
+) -> Option<PaletteMatch> {
+    needle.search(label, misspellings).or_else(|| {
         others
             .iter()
-            .find_map(|value| needle.find(value))
+            .find_map(|value| needle.search(value, misspellings))
             .map(|found| PaletteMatch { errors: found.errors, ranges: Vec::new() })
     })
 }
@@ -452,7 +493,7 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
     let platform = sources.registry.platform();
     let section = copy::PALETTE_SECTION_COMMANDS;
     let registered = sources.registry.commands("").into_iter().filter_map(|command| {
-        let matched = matched_any(needle, command.label, &[command.group])?;
+        let matched = matched_any(needle, command.label, &[command.group], true)?;
         let errors = matched.errors;
         let mut found = entry(
             command.id,
@@ -487,58 +528,70 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
     ranked.into_iter().map(|(_, found)| found).collect()
 }
 
-fn best(mut found: Vec<(usize, PaletteEntry)>) -> impl Iterator<Item = PaletteEntry> {
-    found.sort_by_key(|(errors, _)| *errors);
-    found.into_iter().take(PALETTE_RESULT_LIMIT).map(|(_, found)| found)
+fn best<'a, T>(
+    rows: impl Iterator<Item = &'a T>,
+    matched: impl Fn(&T, bool) -> Option<PaletteMatch>,
+    build: impl Fn(&T, PaletteMatch) -> PaletteEntry,
+) -> Vec<PaletteEntry>
+where
+    T: 'a,
+{
+    let mut ranked = Ranked::default();
+    for row in rows {
+        if ranked.is_full() {
+            break;
+        }
+        if let Some(found) = matched(row, ranked.wants_misspellings()) {
+            ranked.keep(found.errors, || (row, found));
+        }
+    }
+    ranked.values().map(|(row, found)| build(row, found.clone())).collect()
 }
 
-fn repositories(rows: &[RowView], needle: &Needle) -> impl Iterator<Item = PaletteEntry> {
+fn repositories(rows: &[RowView], needle: &Needle) -> Vec<PaletteEntry> {
     best(
-        rows.iter()
-            .filter_map(|row| {
-                let matched = matched_any(needle, &row.title, &[&row.display_path, &row.path])?;
-                let errors = matched.errors;
-                let target = PaletteTarget::Repository(PathBuf::from(&row.path));
-                let section = copy::PALETTE_SECTION_REPOSITORIES;
-                let mut found = entry(&row.path, section, row.title.clone(), matched, target);
-                found.detail = Some(row.display_path.clone());
-                Some((errors, found))
-            })
-            .collect(),
+        rows.iter(),
+        |row, misspellings| {
+            matched_any(needle, &row.title, &[&row.display_path, &row.path], misspellings)
+        },
+        |row, matched| {
+            let target = PaletteTarget::Repository(PathBuf::from(&row.path));
+            let section = copy::PALETTE_SECTION_REPOSITORIES;
+            let mut found = entry(&row.path, section, row.title.clone(), matched, target);
+            found.detail = Some(row.display_path.clone());
+            found
+        },
     )
 }
 
-fn refs(rows: &[RefRowView], needle: &Needle) -> impl Iterator<Item = PaletteEntry> {
+fn refs(rows: &[RefRowView], needle: &Needle) -> Vec<PaletteEntry> {
     best(
-        rows.iter()
-            .filter_map(|row| {
-                let matched = needle.find(&row.label)?;
-                let errors = matched.errors;
-                let target = PaletteTarget::Ref(row.id.clone());
-                let section = copy::PALETTE_SECTION_REFS;
-                Some((errors, entry(&row.id, section, row.label.clone(), matched, target)))
-            })
-            .collect(),
+        rows.iter(),
+        |row, misspellings| needle.search(&row.label, misspellings),
+        |row, matched| {
+            let target = PaletteTarget::Ref(row.id.clone());
+            entry(&row.id, copy::PALETTE_SECTION_REFS, row.label.clone(), matched, target)
+        },
     )
 }
 
-fn pull_requests(
-    rows: &[PullRequestRowView],
-    needle: &Needle,
-) -> impl Iterator<Item = PaletteEntry> {
+fn pull_request_label(row: &PullRequestRowView) -> String {
+    format!("{} {}", row.reference, row.title)
+}
+
+fn pull_requests(rows: &[&PullRequestRowView], needle: &Needle) -> Vec<PaletteEntry> {
     best(
-        rows.iter()
-            .filter_map(|row| {
-                let label = format!("{} {}", row.reference, row.title);
-                let matched = matched_any(needle, &label, &[&row.repository])?;
-                let errors = matched.errors;
-                let target = PaletteTarget::PullRequest(Box::new(row.clone()));
-                let section = copy::PALETTE_SECTION_PULL_REQUESTS;
-                let mut found = entry(&row.key, section, label, matched, target);
-                found.detail = Some(row.repository.clone());
-                Some((errors, found))
-            })
-            .collect(),
+        rows.iter().copied(),
+        |row, misspellings| {
+            matched_any(needle, &pull_request_label(row), &[&row.repository], misspellings)
+        },
+        |row, matched| {
+            let target = PaletteTarget::PullRequest(Box::new(row.clone()));
+            let section = copy::PALETTE_SECTION_PULL_REQUESTS;
+            let mut found = entry(&row.key, section, pull_request_label(row), matched, target);
+            found.detail = Some(row.repository.clone());
+            found
+        },
     )
 }
 
@@ -599,9 +652,11 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
     }
     if scope.searches_commits(term) {
         entries.extend(commits(sources.commits));
-        if !term.is_empty() && sources.repository.is_some() {
-            entries.push(history_search(term));
-        }
+    }
+    entries.sort_by_key(|entry| entry.misspelled);
+    let ready = matches!(sources.repository, Some(PaletteRepository::Ready { .. }));
+    if scope.searches_commits(term) && !term.is_empty() && ready {
+        entries.push(history_search(term));
     }
     entries
 }

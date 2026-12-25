@@ -6,10 +6,20 @@ use crate::runtime::index_ready::IndexRead;
 
 impl RepositoryView {
     pub fn palette_repository(&self) -> Option<PaletteRepository> {
-        self.repository_data().map(|data| PaletteRepository {
-            remote: !data.remotes.is_empty(),
-            branch: data.current_branch().is_some(),
-        })
+        match &self.state {
+            RepositoryState::Loading => Some(PaletteRepository::Loading),
+            RepositoryState::Ready(data) => Some(PaletteRepository::Ready {
+                remote: !data.remotes.is_empty(),
+                branch: data.current_branch().is_some(),
+            }),
+            RepositoryState::Remote
+            | RepositoryState::Unavailable(_)
+            | RepositoryState::Failed(_) => None,
+        }
+    }
+
+    pub fn palette_data_revision(&self) -> u64 {
+        self.data_revision
     }
 
     pub fn palette_commit_search(
@@ -39,6 +49,7 @@ impl RepositoryView {
     }
 
     pub fn open_palette_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+        self.show_subview(RepositorySubview::History, cx);
         self.reveal_commit(sha, cx);
         cx.notify();
     }

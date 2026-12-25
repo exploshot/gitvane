@@ -671,6 +671,9 @@ impl RepositoryView {
             PageEffect::Abandoned | PageEffect::Stopped => self.finish_first_page(cx),
             PageEffect::Stale => {}
         }
+        if self.find.awaiting() {
+            self.step_find(true, cx);
+        }
         self.refresh_insights(cx);
         self.sync_history_job(cx);
         self.check_deferred_selection(cx);

@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandPalette, CommitRanking, Needle, PaletteCommit, PaletteEntry, PaletteRepository,
-    PaletteScope, PaletteSources, PaletteTarget, RefRowKind, RefRowView, palette_entries,
-    palette_files,
+    CommandPalette, CommitRanking, FileRanking, Needle, PaletteCommit, PaletteEntry,
+    PaletteRepository, PaletteScope, PaletteSources, PaletteStep, PaletteTarget, RefRowKind,
+    RefRowView, palette_entries,
 };
 use gitvane_gpui::shortcuts::{FETCH_REPOSITORY_ID, Platform, ShortcutRegistry};
 use shared_types::{CommitNode, Signature};
@@ -128,9 +128,11 @@ fn commands_that_cannot_run_say_why() {
             .map(|entry| entry.disabled_reason)
     };
     assert_eq!(reason(None), Some(Some(copy::PALETTE_REASON_NO_REPOSITORY)));
-    let local = PaletteRepository { remote: false, branch: true };
+    let loading = Some(PaletteRepository::Loading);
+    assert_eq!(reason(loading), Some(Some(copy::PALETTE_REASON_LOADING)));
+    let local = PaletteRepository::Ready { remote: false, branch: true };
     assert_eq!(reason(Some(local)), Some(Some(copy::PALETTE_REASON_NO_REMOTE)));
-    let remote = PaletteRepository { remote: true, branch: true };
+    let remote = PaletteRepository::Ready { remote: true, branch: true };
     assert_eq!(reason(Some(remote)), Some(None));
 }
 
@@ -155,7 +157,9 @@ fn answers_for_an_older_input_are_dropped() {
 #[test]
 fn commits_match_message_author_and_id() {
     let nodes = [node(&"1".repeat(40), "Add palette"), node(&"2".repeat(40), "Other")];
-    for (term, expected) in [("palette", 1), ("ada@", 2), ("2222", 1), ("paltte", 1)] {
+    for (term, expected) in
+        [("palette", 1), ("ada@", 2), ("2222", 1), ("paltte", 1), ("reason why", 0)]
+    {
         let mut ranking = CommitRanking::new(term);
         ranking.take(&nodes);
         assert_eq!(ranking.hits().len(), expected, "{term}");
@@ -165,7 +169,43 @@ fn commits_match_message_author_and_id() {
 #[test]
 fn exact_file_matches_come_before_misspelled_ones() {
     let paths = ["src/palete.rs".to_owned(), "src/palette.rs".to_owned()];
-    let found: Vec<_> =
-        palette_files(&paths, "palette").into_iter().map(|file| file.path).collect();
+    let mut ranking = FileRanking::new("palette");
+    ranking.take(&paths);
+    let found: Vec<_> = ranking.hits().into_iter().map(|file| file.path).collect();
     assert_eq!(found, ["src/palette.rs", "src/palete.rs"]);
+}
+
+#[test]
+fn exact_hits_of_any_kind_come_before_misspelled_ones() {
+    let uses = BTreeMap::new();
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let refs = [reference("setings")];
+    let found = palette_entries(
+        &PaletteSources {
+            registry: &registry,
+            repositories: &[],
+            refs: &refs,
+            pull_requests: &[],
+            files: &[],
+            commits: &[],
+            uses: &uses,
+            repository: None,
+        },
+        "setings",
+    );
+    assert_eq!(labels(&found).first(), Some(&"setings"));
+    assert!(found.iter().any(|entry| entry.misspelled));
+}
+
+#[test]
+fn a_held_entry_stays_selected_while_results_arrive() {
+    let uses = BTreeMap::new();
+    let mut palette = CommandPalette::default();
+    palette.set_entries(entries("@", None, &uses), None);
+    palette.step(PaletteStep::Next, palette.entries().len());
+    let held = palette.active_entry().map(|entry| entry.key.clone());
+    let mut reordered = entries("@", None, &uses);
+    reordered.reverse();
+    palette.set_entries(reordered, None);
+    assert_eq!(palette.active_entry().map(|entry| entry.key.clone()), held);
 }

@@ -864,7 +864,7 @@ impl PullRequestPanel {
         }
     }
 
-    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+    pub fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
         let card = match &self.state {
             PullRequestCardState::Ready(card) => Some(card),
             _ => None,

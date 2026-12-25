@@ -1,28 +1,32 @@
+use gpui::Subscription;
 use tokio::sync::mpsc::unbounded_channel;
-use workspace_runtime::operational_settings::{app_settings, record_palette_use};
 
 use super::*;
 use crate::element_ids::KEY_ENTER;
 use crate::jobs::{JobOutcome, discard, settle};
 use crate::model::{
-    FileListing, PaletteCommit, PaletteEntry, PaletteScope, PaletteSources, PaletteTarget,
-    palette_entries, palette_files,
+    FileListing, FileRanking, PaletteCommit, PaletteEntry, PaletteRepository, PaletteScope,
+    PaletteSources, PaletteTarget, palette_entries,
 };
 use crate::organisms::palette_child_index;
 use crate::runtime::index_ready::forward_updates;
 
 impl AppShell {
     pub(super) fn load_palette_uses(&mut self, store: &SqlStore, cx: &mut Context<Self>) {
-        match app_settings(store) {
-            Ok(settings) => self.palette.set_uses(settings.palette.uses),
+        match get_workspace_session(store) {
+            Ok(session) => {
+                if let Some(session) = session {
+                    self.palette.set_uses(session.palette_uses);
+                }
+            }
             Err(error) => self.report(copy::PALETTE_USE_FAILED, error, cx),
         }
     }
 
     pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.clear();
-        self.palette_search = None;
-        self.palette_ranking = None;
+        self.stop_palette_search();
+        self.palette_watch.clear();
         if self.palette_input.is_none() {
             self.close_chrome_menus();
             if self.footer.read(cx).shortcuts_open() {
@@ -32,13 +36,15 @@ impl AppShell {
             let input =
                 SearchInput::new(copy::PALETTE_PLACEHOLDER, window, cx, |shell, query, _, cx| {
                     shell.palette.set_query(query);
+                    shell.refresh_palette(cx);
                     shell.search_palette(cx);
-                    shell.reveal_palette_selection(cx);
-                    cx.notify();
+                    shell.reveal_palette_selection();
                 });
             input.focus(window, cx);
             self.palette_input = Some(input);
-            self.reveal_palette_selection(cx);
+            self.watch_palette_sources(cx);
+            self.refresh_palette(cx);
+            self.reveal_palette_selection();
         } else {
             self.palette_input = None;
             match self.palette_return_focus.take() {
@@ -49,16 +55,49 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn palette_entries(&self, cx: &App) -> Vec<PaletteEntry> {
+    fn watch_palette_sources(&mut self, cx: &mut Context<Self>) {
+        let mut watch: Vec<Subscription> = Vec::new();
+        watch.push(cx.observe(&self.dashboard, |shell, _, cx| shell.palette_data_changed(cx)));
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            watch.push(cx.observe(&panel, |shell, _, cx| shell.palette_data_changed(cx)));
+        }
+        if let Some(view) = self.repository_view().cloned() {
+            let mut seen = view.read(cx).palette_data_revision();
+            watch.push(cx.observe(&view, move |shell, view, cx| {
+                let revision = view.read(cx).palette_data_revision();
+                if std::mem::replace(&mut seen, revision) != revision {
+                    shell.palette_data_changed(cx);
+                }
+            }));
+        }
+        self.palette_watch = watch;
+    }
+
+    fn palette_data_changed(&mut self, cx: &mut Context<Self>) {
+        let was_loading = self.palette.repository() == Some(PaletteRepository::Loading);
+        self.refresh_palette(cx);
+        if was_loading && self.palette.repository() != Some(PaletteRepository::Loading) {
+            self.search_palette(cx);
+        }
+    }
+
+    fn refresh_palette(&mut self, cx: &mut Context<Self>) {
+        let (entries, repository) = self.ranked_palette(cx);
+        self.palette.set_entries(entries, repository);
+        cx.notify();
+    }
+
+    fn ranked_palette(&self, cx: &App) -> (Vec<PaletteEntry>, Option<PaletteRepository>) {
         let dashboard = self.dashboard.read(cx);
         let pull_requests: Vec<_> = dashboard
             .pull_request_panel()
             .into_iter()
-            .flat_map(|panel| panel.read(cx).rows())
+            .flat_map(|panel| panel.read(cx).row_refs())
             .collect();
         let view = self.repository_view().map(|view| view.read(cx));
         let refs: Vec<_> = view.into_iter().flat_map(RepositoryView::palette_refs).collect();
-        palette_entries(
+        let repository = view.and_then(RepositoryView::palette_repository);
+        let entries = palette_entries(
             &PaletteSources {
                 registry: cx.global::<ShortcutRegistry>(),
                 repositories: &dashboard.model().rows,
@@ -67,27 +106,33 @@ impl AppShell {
                 files: self.palette.files(),
                 commits: self.palette.commits(),
                 uses: self.palette.uses(),
-                repository: view.and_then(RepositoryView::palette_repository),
+                repository,
             },
             self.palette.query(),
-        )
+        );
+        (entries, repository)
+    }
+
+    fn stop_palette_search(&mut self) {
+        self.palette_debounce = None;
+        self.palette_search = None;
+        self.palette_ranking = None;
     }
 
     fn search_palette(&mut self, cx: &mut Context<Self>) {
-        self.palette_search = None;
-        self.palette_ranking = None;
+        self.stop_palette_search();
         let Some(view) = self.repository_view().cloned() else {
             return;
         };
         let query = self.palette.query().to_owned();
         let (scope, term) = PaletteScope::split(&query);
         if scope.searches_commits(term) {
-            self.search_palette_commits(&view, term.to_owned(), cx);
+            self.schedule_palette_commits(&view, term.to_owned(), cx);
         }
         if scope.searches_files(term) {
             match self.palette.listing() {
                 FileListing::Unasked => self.list_palette_files(&view, cx),
-                FileListing::Loading => {}
+                FileListing::Loading | FileListing::Failed => {}
                 FileListing::Ready(paths) => {
                     let paths = Arc::clone(paths);
                     self.rank_palette_files(paths, cx);
@@ -96,20 +141,37 @@ impl AppShell {
         }
     }
 
+    fn schedule_palette_commits(
+        &mut self,
+        view: &Entity<RepositoryView>,
+        term: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette.begin_commits();
+        let view = view.downgrade();
+        self.palette_debounce = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            cx.background_executor().timer(theme::PALETTE_SEARCH_DELAY).await;
+            if let (Some(shell), Some(view)) = (this.upgrade(), view.upgrade()) {
+                shell.update(cx, |shell, cx| shell.search_palette_commits(&view, term, cx));
+            }
+        }));
+    }
+
     fn search_palette_commits(
         &mut self,
         view: &Entity<RepositoryView>,
         term: String,
         cx: &mut Context<Self>,
     ) {
+        let generation = self.palette.generation();
         let (updates, partial) = unbounded_channel();
         let Some((subscription, reading)) = view.read(cx).palette_commit_search(term, updates)
         else {
+            self.palette.finish_commits(generation);
+            cx.notify();
             return;
         };
         self.palette_search = Some(subscription);
-        self.palette.begin_commits();
-        let generation = self.palette.generation();
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -149,9 +211,9 @@ impl AppShell {
         commits: Vec<PaletteCommit>,
         cx: &mut Context<Self>,
     ) {
-        self.fill_palette(cx, |palette| {
-            palette.apply_commits(generation, commits);
-        });
+        if self.palette.apply_commits(generation, commits) {
+            self.refresh_palette(cx);
+        }
     }
 
     fn list_palette_files(&mut self, view: &Entity<RepositoryView>, cx: &mut Context<Self>) {
@@ -176,7 +238,7 @@ impl AppShell {
                     }
                 }
                 Err(error) => {
-                    shell.palette.set_listing(session, FileListing::Unasked);
+                    shell.palette.set_listing(session, FileListing::Failed);
                     shell.report(copy::PALETTE_SEARCH_FAILED, error, cx);
                     cx.notify();
                 }
@@ -192,36 +254,27 @@ impl AppShell {
         }
         let term = term.to_owned();
         let generation = self.palette.generation();
-        let ranking = cx.background_spawn(async move { palette_files(&paths, &term) });
         self.palette_ranking = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            let files = ranking.await;
-            let Some(shell) = this.upgrade() else {
-                return;
-            };
-            shell.update(cx, |shell, cx| {
-                shell.fill_palette(cx, |palette| {
-                    palette.apply_files(generation, files);
-                });
+            let ranking = cx.background_spawn(async move {
+                let mut ranking = FileRanking::new(&term);
+                for chunk in paths.chunks(theme::PALETTE_FILE_CHUNK) {
+                    ranking.take(chunk);
+                    if ranking.is_full() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                ranking.hits()
             });
+            let files = ranking.await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| {
+                    if shell.palette.apply_files(generation, files) {
+                        shell.refresh_palette(cx);
+                    }
+                });
+            }
         }));
-    }
-
-    fn fill_palette(&mut self, cx: &mut Context<Self>, fill: impl FnOnce(&mut CommandPalette)) {
-        let entries = self.palette_entries(cx);
-        let held = self
-            .palette
-            .active(entries.len())
-            .filter(|active| *active > 0)
-            .and_then(|active| entries.get(active))
-            .map(|entry| entry.key.clone());
-        fill(&mut self.palette);
-        if let Some(key) = held
-            && let Some(position) =
-                self.palette_entries(cx).iter().position(|entry| entry.key == key)
-        {
-            self.palette.hold(position);
-        }
-        cx.notify();
     }
 
     pub(super) fn run_target(
@@ -232,7 +285,8 @@ impl AppShell {
     ) {
         self.toggle_palette(window, cx);
         if let Some(key) = target.use_key() {
-            self.count_palette_use(key, cx);
+            self.palette.count_use(&key);
+            self.persist_tabs(cx);
         }
         match target {
             PaletteTarget::Command(id) => self.run_command(id, window, cx),
@@ -269,39 +323,18 @@ impl AppShell {
         }
     }
 
-    fn count_palette_use(&mut self, key: String, cx: &mut Context<Self>) {
-        self.palette.count_use(&key);
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        let messages = self.messages.clone();
-        let jobs = self.dashboard.read(cx).jobs().clone();
-        let writing =
-            cx.background_spawn(async move { record_palette_use(&store, &key).map(drop) });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, writing, cx).await;
-            if let Err(error) = outcome
-                && let Some(shell) = this.upgrade()
-            {
-                shell.update(cx, |shell, cx| shell.report(copy::PALETTE_USE_FAILED, error, cx));
-            }
-        })
-        .detach();
-    }
-
     pub(super) fn step_palette(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
-        let count = self.palette_entries(cx).len();
-        self.palette.step(step, count);
-        self.reveal_palette_selection(cx);
+        self.palette.step(step, self.palette.entries().len());
+        self.reveal_palette_selection();
         cx.notify();
     }
 
-    fn reveal_palette_selection(&self, cx: &App) {
-        let entries = self.palette_entries(cx);
+    fn reveal_palette_selection(&self) {
+        let entries = self.palette.entries();
         let child = self
             .palette
             .active(entries.len())
-            .and_then(|active| palette_child_index(&entries, active));
+            .and_then(|active| palette_child_index(entries, active));
         if let Some(child) = child {
             self.palette_scroll.scroll_to_item(child);
         }
@@ -313,17 +346,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = self.palette_entries(cx);
         match event.keystroke.key.as_str() {
             KEY_ESCAPE => self.toggle_palette(window, cx),
             KEY_ENTER => {
-                if let Some(entry) = self
+                let target = self
                     .palette
-                    .active(entries.len())
-                    .and_then(|index| entries.get(index))
+                    .active_entry()
                     .filter(|entry| entry.disabled_reason.is_none())
-                {
-                    self.run_target(entry.target.clone(), window, cx);
+                    .map(|entry| entry.target.clone());
+                if let Some(target) = target {
+                    self.run_target(target, window, cx);
                 }
             }
             _ => {}

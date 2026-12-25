@@ -59,6 +59,10 @@ impl Needle {
         self.chars.is_empty()
     }
 
+    pub fn search(&self, value: &str, misspellings: bool) -> Option<PaletteMatch> {
+        if misspellings { self.find(value) } else { self.exact(value) }
+    }
+
     pub fn exact(&self, value: &str) -> Option<PaletteMatch> {
         if self.is_empty() {
             return Some(PaletteMatch::default());

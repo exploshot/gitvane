@@ -29,9 +29,11 @@ impl RepositoryView {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             return;
         }
+        self.show_subview(RepositorySubview::History, cx);
         self.select_find_scope(FindScope::Commits, cx);
         self.focus_find(cx);
         self.find.set_query(term);
+        self.find.await_hit();
         self.step_find(true, cx);
     }
 

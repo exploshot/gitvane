@@ -269,6 +269,8 @@ pub struct AppShell {
     palette_return_focus: Option<FocusHandle>,
     palette_search: Option<IndexSubscription>,
     palette_ranking: Option<gpui::Task<()>>,
+    palette_debounce: Option<gpui::Task<()>>,
+    palette_watch: Vec<gpui::Subscription>,
 }
 
 impl AppShell {
@@ -367,6 +369,8 @@ impl AppShell {
             palette_return_focus: None,
             palette_search: None,
             palette_ranking: None,
+            palette_debounce: None,
+            palette_watch: Vec::new(),
         }
     }
 

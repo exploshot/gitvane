@@ -19,6 +19,7 @@ impl RepositoryRuntime {
             let mut wake = index_ready::IndexWake::new(signal);
             let mut ranking = CommitRanking::new(&term);
             let mut start = 0;
+            let mut sent = Vec::new();
             loop {
                 wake.mark();
                 let operation = ReadOperation::CommitRange {
@@ -33,7 +34,11 @@ impl RepositoryRuntime {
                 if ranking.is_full() || range.is_complete && start >= range.indexed_count {
                     return Ok(ranking.hits());
                 }
-                updates.send(ranking.hits()).map_err(|_| Error::HistoryIndexCancelled)?;
+                let hits = ranking.hits();
+                if hits != sent {
+                    updates.send(hits.clone()).map_err(|_| Error::HistoryIndexCancelled)?;
+                    sent = hits;
+                }
                 if range.nodes.is_empty() && !wake.wait(index_ready::INDEX_WAIT_LIMIT).await? {
                     return Err(Error::HistoryIndexTimeout);
                 }

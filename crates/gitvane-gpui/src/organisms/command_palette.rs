@@ -98,13 +98,13 @@ pub fn palette_child_index(entries: &[PaletteEntry], active: usize) -> Option<us
 }
 
 pub fn command_palette(
-    entries: &[PaletteEntry],
     palette: &CommandPalette,
     filter: &Entity<InputState>,
     max_height: Pixels,
     scroll: &ScrollHandle,
     on_pick: &PickHandler,
 ) -> Stateful<Div> {
+    let entries = palette.entries();
     let active = palette.active(entries.len());
     let hint = palette
         .query()

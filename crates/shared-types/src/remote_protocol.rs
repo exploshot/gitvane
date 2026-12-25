@@ -5,7 +5,7 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 76;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 77;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_LFS_STORE_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_LFS_STORE_BASE64_BYTES: usize = MAX_LFS_STORE_OBJECT_BYTES.div_ceil(3) * 4;

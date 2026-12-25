@@ -162,21 +162,10 @@ pub fn select_row<A: Clone + 'static>(
     choices: Vec<(impl Into<SharedString>, A)>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [select_control(
-            selector,
-            value,
-            state,
-            set_open,
-            choices,
-            DropdownAlign::Start,
-            on_action,
-        )
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .into_any_element()],
-    )
+    let control =
+        select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
+            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+    labeled_input(label, control).debug_selector(move || selector.to_owned())
 }
 
 pub fn select_control<A: Clone + 'static>(

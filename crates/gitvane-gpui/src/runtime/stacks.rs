@@ -139,6 +139,24 @@ impl RepositoryRuntime {
                         stack_panel::confirm_submission(&session, path, *preview, sink).await?;
                     return Ok(StackOutcome::Submitted(Box::new(receipt)));
                 }
+                StackPlan::PreviewLand(stack_id) => {
+                    let preview = stack_panel::preview_land(
+                        &session,
+                        path,
+                        stack_id.as_str().to_owned(),
+                        sink,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::LandPreviewed(Box::new(preview)));
+                }
+                StackPlan::Land(offer) => {
+                    let receipt = stack_panel::land_stack(&session, path, *offer, sink).await?;
+                    return Ok(StackOutcome::Landed(Box::new(receipt)));
+                }
+                StackPlan::MarkMerged { stack_id, branch_name } => {
+                    stack_panel::mark_layer_merged(&session, path, stack_id, branch_name, sink)
+                        .await?;
+                }
                 StackPlan::RecoverSubmission(stack_id) => {
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;
                     return Ok(StackOutcome::Recovered);

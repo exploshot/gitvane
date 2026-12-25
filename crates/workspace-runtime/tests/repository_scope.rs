@@ -19,7 +19,7 @@ const REPLAY_STEP_COUNT: usize = 2;
 const RESTART_SOURCE_ENV: &str = "GITVANE_TEST_RESTART_SOURCE";
 const RESTART_SEQUENCER_ENV: &str = "GITVANE_TEST_RESTART_SEQUENCER";
 const RESTART_REFUSE_ENV: &str = "GITVANE_TEST_RESTART_REFUSE";
-const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_worker";
+const RESTART_WORKER_TEST: &str = "retained_sequencer_restart_worker";
 const RESTART_WORKER_MARKER: &str = "proj-1495-restart-worker-ran";
 #[cfg(target_os = "linux")]
 const DIFFERENT_DEVICE_MASK: u64 = 1;
@@ -175,18 +175,13 @@ fn retained_sequencer_is_admitted_with_a_fresh_process_registry() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
     let sequencer = conflicted_rebase(&source);
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+    let output = git_fixtures::test_process(&git_fixtures::sibling_test(RESTART_WORKER_TEST))
+        .arg("--nocapture")
         .env(RESTART_SOURCE_ENV, &source)
         .env(RESTART_SEQUENCER_ENV, &sequencer)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    git_fixtures::assert_one_test_ran(&output);
     assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
 }
 
@@ -199,19 +194,14 @@ fn byte_identical_sequencer_copy_is_refused_with_a_fresh_process_registry() {
     let parked = root.path().join("original-sequencer");
     std::fs::rename(&sequencer, &parked).unwrap();
     copy_directory_contents(&parked, &sequencer);
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+    let output = git_fixtures::test_process(&git_fixtures::sibling_test(RESTART_WORKER_TEST))
+        .arg("--nocapture")
         .env(RESTART_SOURCE_ENV, &source)
         .env(RESTART_SEQUENCER_ENV, &sequencer)
         .env(RESTART_REFUSE_ENV, "1")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    git_fixtures::assert_one_test_ran(&output);
     assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
 }
 

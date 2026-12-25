@@ -14,6 +14,7 @@ const CHANGED_PATH_ROW_LIMIT: usize = 50;
 pub enum ComparisonAction {
     Pin(u64),
     Start,
+    CopyConfiguration,
     Close,
 }
 
@@ -32,6 +33,7 @@ pub struct ComparisonView {
     pub can_pin: bool,
     pub can_close: bool,
     pub can_start: bool,
+    pub can_copy: bool,
     pub revisions: Vec<String>,
     pub changed: Vec<String>,
     pub hidden: usize,

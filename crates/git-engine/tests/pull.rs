@@ -20,16 +20,16 @@ const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
 const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
 const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
+const LOCAL_MERGE_KEY: &str = "branch.main.merge";
 
 #[test]
 fn caller_pull_upstream_and_refspec_match_stock_git() {
-    const TEST: &str = "caller_pull_upstream_and_refspec_match_stock_git";
     const SIDE_REF: &str = "refs/heads/side";
     const SIDE_TRACKING: &str = "refs/remotes/caller/side";
     const SIDE_REFSPEC: &str = "+refs/heads/side:refs/remotes/caller/side";
     if std::env::var_os(CALLER_PULL_UPSTREAM_CASE).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(CALLER_PULL_UPSTREAM_CASE, "1")
             .env("GIT_CONFIG_COUNT", "4")
             .env("GIT_CONFIG_KEY_0", "branch.main.remote")
@@ -42,7 +42,7 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
             .env("GIT_CONFIG_VALUE_3", SIDE_REFSPEC)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        test_support::assert_one_test_ran(&output);
         return;
     }
     let fixture = BareRemoteFixture::new("caller-pull-upstream");
@@ -50,6 +50,9 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
     let stock_path = fixture.root().join("stock-pull-upstream");
     let stock =
         git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    for repository in [&fixture.local, &stock] {
+        repository.config().unwrap().remove(LOCAL_MERGE_KEY).unwrap();
+    }
     let advanced = fixture.advance_remote();
     fixture.remote.reference(SIDE_REF, advanced, true, "fixture").unwrap();
     let stock_output =
@@ -78,17 +81,16 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
 
 #[test]
 fn caller_pull_rebase_merges_selects_rebase_like_git() {
-    const TEST: &str = "caller_pull_rebase_merges_selects_rebase_like_git";
     if std::env::var_os(CALLER_PULL_REBASE_CASE).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(CALLER_PULL_REBASE_CASE, "1")
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "pull.rebase")
             .env("GIT_CONFIG_VALUE_0", "merges")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        test_support::assert_one_test_ran(&output);
         return;
     }
     let fixture = BareRemoteFixture::new("caller-pull-rebase-merges");
@@ -1065,4 +1067,28 @@ fn a_blocked_pull_merge_fetches_before_stashing_and_reports_the_kept_stash() {
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         REMOTE_CONTENT
     );
+}
+
+#[test]
+fn a_branch_with_two_upstream_branches_is_not_pulled() {
+    let fixture = BareRemoteFixture::new("pull-two-upstreams");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    fixture.local.config().unwrap().set_multivar(LOCAL_MERGE_KEY, "^$", "refs/heads/side").unwrap();
+    fixture.advance_remote();
+
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::Validation { reason } if reason.contains("multiple upstream")),
+        "{error:?}"
+    );
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
 }

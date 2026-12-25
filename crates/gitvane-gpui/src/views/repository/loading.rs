@@ -150,6 +150,7 @@ impl RepositoryView {
                 }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
+                self.management.retire_pending(&data.stashes);
                 self.management.set_subtrees(data.subtrees.clone());
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);

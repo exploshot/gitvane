@@ -144,6 +144,19 @@ impl ReviewView {
         match self.bar.apply(action, row, self.linked.is_some()) {
             PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
             PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
+            PullRequestBarEffect::StartStack(seed) => {
+                match self.repository.as_ref().and_then(WeakEntity::upgrade) {
+                    Some(repository) => {
+                        repository.update(cx, |view, cx| view.start_stack(seed, cx));
+                        cx.emit(ReviewEvent::ShowRepository(repository));
+                    }
+                    None => {
+                        let reason = copy::PR_START_STACK_REPOSITORY_CLOSED.to_owned();
+                        let error = Error::Validation { reason };
+                        self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
+                    }
+                }
+            }
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

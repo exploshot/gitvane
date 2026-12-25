@@ -11,7 +11,6 @@ use shared_errors::Error;
 use shared_types::remote_protocol::RemoteGitExit as ChildRecord;
 use std::ffi::OsString;
 use std::future::Future;
-use std::process::Command;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -242,7 +241,7 @@ fn run_child(
     let mut arguments = command.into_iter();
     let program =
         arguments.next().ok_or_else(|| Error::Validation { reason: CHILD_MISSING.to_owned() })?;
-    let mut child = Command::new(program);
+    let mut child = shared_types::child_environment::command(program);
     child
         .args(arguments)
         .env(HANDOFF_FD_ENV, handoff.descriptor().to_string())

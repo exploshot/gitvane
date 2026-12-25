@@ -19,6 +19,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
+use crate::provider_service::ProviderService;
 use crate::pull_request_inbox::{
     list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
     revalidate_pull_request_inbox_refreshing_facts, sweep_pull_request_inbox_refreshing_facts,
@@ -390,7 +391,10 @@ pub async fn load_dashboard_pull_requests(
         }
     };
     let listing = environment.provider().cached_accounts().await?;
-    DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)
+    let mut view =
+        DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)?;
+    link_stored_repositories(environment.provider(), &mut view.groups).await?;
+    Ok(view)
 }
 
 pub async fn load_dashboard_pull_request_page(
@@ -411,7 +415,35 @@ pub async fn load_dashboard_pull_request_page(
     .await?;
     let listing = environment.provider().cached_accounts().await?;
     let directory = AccountDirectory::new(&listing)?;
-    build_group(bucket, page, &directory, accounts_exist(&listing))
+    let mut group = build_group(bucket, page, &directory, accounts_exist(&listing))?;
+    link_stored_repositories(environment.provider(), std::slice::from_mut(&mut group)).await?;
+    Ok(group)
+}
+
+async fn link_stored_repositories(
+    provider: &ProviderService,
+    groups: &mut [DashboardPullRequestGroup],
+) -> Result<(), Error> {
+    let mut rows = groups.iter().flat_map(|group| &group.rows);
+    if rows.all(|row| row.repository_web_url.is_some()) {
+        return Ok(());
+    }
+    let instances = provider.stored_instances().await?;
+    for row in groups.iter_mut().flat_map(|group| &mut group.rows) {
+        if row.repository_web_url.is_none()
+            && let Some(instance) = instances.get(&row.inbox_row.connection_id)
+        {
+            match RepositoryLocator::parse(&row.inbox_row.repository_full_path)
+                .and_then(|locator| repository_browser_url(instance, &locator))
+            {
+                Ok(url) => row.repository_web_url = Some(url),
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "a pull request row gives no link");
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn restore_dashboard_accounts(

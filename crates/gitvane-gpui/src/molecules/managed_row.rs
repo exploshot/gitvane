@@ -5,13 +5,15 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon_button,
-    muted_text, press_if, provider_icon, section_title, text_action,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click, badge, button,
+    icon_button, muted_text, press_if, provider_icon, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
 use crate::model::{ManagedAction, ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
-use crate::molecules::{DropdownAlign, dropdown_host, reason_menu_row, settings_row_frame};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, open_on_arrows, reason_menu_row, settings_row_frame,
+};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -50,6 +52,7 @@ fn menu_control(
     let enabled = !items().any(|action| busy.blocks(&action.command));
     let toggled = (!open).then(|| row.id.clone());
     let toggle = Rc::clone(on_command);
+    let opener = action_click(on_command, ManagedCommand::SetModelMenu(Some(row.id.clone())));
     let trigger = icon_button(
         id.clone(),
         IconName::Ellipsis,
@@ -59,6 +62,7 @@ fn menu_control(
             toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx)
         }),
     );
+    let trigger = trigger.when(enabled, |trigger| open_on_arrows(trigger, open, opener));
     let panel = (open && enabled).then(|| {
         v_flex()
             .children(items().map(|action| menu_item(row, action, on_command)))

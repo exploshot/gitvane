@@ -8,7 +8,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
 };
 
 use git2::{
@@ -349,7 +349,7 @@ fn reporting_set_aside(
 
 type Written = HashMap<String, Vec<Oid>>;
 
-fn ignores_case(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn ignores_case(repo: &Repository) -> Result<bool, Error> {
     let failed = |error| git_err(OPERATION, error);
     match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_KEY) {
         Ok(ignores) => Ok(ignores),
@@ -796,7 +796,7 @@ pub(crate) fn spawn_filter(
     environment: GitEnvironmentPolicy,
     script: &OsStr,
 ) -> Result<Child, Error> {
-    let mut command = Command::new(SHELL);
+    let mut command = shared_types::child_environment::command(SHELL);
     select_repository_location(&mut command, repo, environment)?;
     command
         .arg(SHELL_COMMAND)

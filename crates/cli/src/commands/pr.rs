@@ -70,6 +70,11 @@ const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a 
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
 const DEFER_COMMAND: &str = "pr.defer";
+const START_STACK_COMMAND: &str = "pr.start-stack";
+const START_STACK_ABOUT: &str =
+    "Start a stack plan from a pull request branch; create it with stack plan create";
+const START_STACK_UNAVAILABLE: &str =
+    "a stack starts from an open pull request with a known branch";
 const UNDEFER_COMMAND: &str = "pr.undefer";
 const DEFERRED_COMMAND: &str = "pr.deferred";
 const UNDEFER_COMPLETE: &str = "pull request deferral removed\n";
@@ -311,6 +316,11 @@ pub enum PrCommand {
     Checkout {
         #[command(flatten)]
         args: PullRequestCheckoutArgs,
+    },
+    #[command(about = START_STACK_ABOUT)]
+    StartStack {
+        #[arg(help = "Local pull request ID to start the stack from", value_parser = crate::parse_text)]
+        id: String,
     },
     #[command(
         about = "Hide a pull request from the inbox for a duration such as 90m, 12h, 3d or 1w"
@@ -1072,6 +1082,38 @@ fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperati
     }
 }
 
+async fn start_stack(
+    local: &Local,
+    sql: Arc<store::SqlStore>,
+    pull_request: shared_types::NormalizedPullRequest,
+) -> Result<Output, Failure> {
+    if pull_request.state != PrQueryState::Open {
+        return Err(Error::Validation { reason: START_STACK_UNAVAILABLE.to_owned() }.into());
+    }
+    let seed = gitvane_core::stack_plan::PlanSeed::of_pull_request(
+        pull_request.display.head_branch.as_deref(),
+        false,
+        &pull_request.title,
+        &pull_request.head_oid,
+    )?;
+    let repo_path = gitvane_core::stack_commands::path_to_utf8_owned(local.path())?;
+    let draft = crate::commands::stack::blocking(move || {
+        let identity = gitvane_core::stack_commands::path_to_utf8_owned(
+            &git_engine::repository_identity(&repo_path)?,
+        )?;
+        let tip =
+            git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+                .branch_tip(&seed.branch)?;
+        let current = store::load_stack_plan_draft(&sql, &identity)?;
+        let draft = gitvane_core::stack_plan::seeded_draft(current, &seed, Some(&tip))?;
+        store::save_stack_plan_draft(&sql, &identity, &draft)?;
+        Ok(draft)
+    })
+    .await?;
+    let text = crate::views::stack::plan(Some(&draft));
+    Output::new(START_STACK_COMMAND, &draft, text)
+}
+
 pub async fn run(
     command: PrCommand,
     target: &Target,
@@ -1130,6 +1172,11 @@ pub async fn run(
             let linked = linked_account(&sql, local).await?;
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
+        }
+        PrCommand::StartStack { id } => {
+            let linked = linked_account(&sql, local).await?;
+            let pull_request = linked.show(&sql, id).await?;
+            start_stack(local, Arc::clone(&sql), pull_request).await
         }
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;

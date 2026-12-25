@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::ReferenceUrls;
+use gitvane_core::review_comparison::missing_from_provider;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
@@ -72,6 +73,7 @@ fn thread_write_unavailable() -> Error {
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const NAMED_CHECKS_MAX: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
+const UNPROCESSABLE_STATUS: u16 = 422;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
@@ -527,6 +529,12 @@ pub enum GroupFile<'a> {
     Unloaded(&'a str),
 }
 
+#[derive(Debug)]
+struct LocalComparison {
+    from: usize,
+    base_oid: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewRow {
     File {
@@ -537,6 +545,7 @@ pub enum ReviewRow {
         reviewed: bool,
         hotspot: Option<u32>,
         unresolved: Option<usize>,
+        local: bool,
     },
     Directory {
         path: String,
@@ -565,7 +574,7 @@ pub struct ProviderReviewModel {
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
     files_capped: bool,
-    local_from: Option<usize>,
+    local: Option<LocalComparison>,
     marks: ReviewMarks,
     hotspots: HashMap<String, u32>,
     selected: Option<usize>,
@@ -617,7 +626,7 @@ impl ProviderReviewModel {
             files: Vec::new(),
             files_cursor: None,
             files_capped: false,
-            local_from: None,
+            local: None,
             marks: ReviewMarks::default(),
             hotspots: HashMap::new(),
             selected: None,
@@ -1264,33 +1273,37 @@ impl ProviderReviewModel {
     pub fn append_local_files(
         &mut self,
         generation: u64,
+        base_oid: String,
         local: Vec<LocalReviewFile>,
     ) -> Result<bool> {
         if !self.gate.admits(generation) {
             return Ok(false);
         }
-        let known: HashSet<&str> = self
-            .files
-            .iter()
-            .flat_map(|file| {
-                let renamed_source = (file.kind == DiffFileStatus::Renamed)
-                    .then_some(file.previous_path.as_deref())
-                    .flatten();
-                [Some(file.path.as_str()), renamed_source]
-            })
-            .flatten()
-            .collect();
-        let files = local
-            .into_iter()
-            .filter(|file| !known.contains(file.path.as_str()))
-            .map(provider_file_of)
-            .collect::<Result<Vec<_>>>()?;
-        self.local_from = Some(self.files.len());
+        let files = missing_from_provider(&self.files, local)?;
+        self.local = Some(LocalComparison { from: self.files.len(), base_oid });
         self.entries.extend(build_entries(&files)?);
         self.tree.extend(&tree_paths(&files)?, self.files.len());
         self.files.extend(files);
         self.rebuild_rows()?;
         Ok(true)
+    }
+
+    pub fn local_comment_refusal(&self, error: &Error, paths: &[&str]) -> Option<String> {
+        let refused = matches!(
+            error,
+            Error::ProviderRefused { status_code: UNPROCESSABLE_STATUS, .. }
+                | Error::ProviderResponse { status_code: UNPROCESSABLE_STATUS, .. }
+        );
+        let from = self.local.as_ref().filter(|_| refused)?.from;
+        let outside: BTreeSet<&str> = self
+            .files
+            .iter()
+            .skip(from)
+            .map(|file| file.path.as_str())
+            .filter(|path| paths.contains(path))
+            .collect();
+        (!outside.is_empty())
+            .then(|| copy::review_local_comments_refused(&outside.into_iter().collect::<Vec<_>>()))
     }
 
     pub fn diff(&self) -> &DiffModel {
@@ -1572,7 +1585,7 @@ impl ProviderReviewModel {
             .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
         self.files_cursor = detail.files.next_cursor.clone();
         self.files_capped = false;
-        self.local_from = None;
+        self.local = None;
         self.files = detail.files.items;
         self.offered = None;
         self.parsed_issue_keys = referenced_issue_keys(
@@ -1627,10 +1640,22 @@ impl ProviderReviewModel {
         })
     }
 
+    pub fn merge_base_of(&self, path: &str) -> Option<&str> {
+        let local = self.local.as_ref()?;
+        let listed = self.files.get(local.from..)?;
+        listed.iter().any(|file| file.path == path).then_some(local.base_oid.as_str())
+    }
+
+    pub fn shown_base(&self) -> Option<&str> {
+        match self.selected_file().and_then(|file| self.merge_base_of(&file.path)) {
+            Some(merge_base) => Some(merge_base),
+            None => self.request.as_ref()?.base_oid.as_deref(),
+        }
+    }
+
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
         let file = self.selected_file()?;
         let request = self.request.as_ref()?;
-        let past_cap = self.local_from.zip(self.selected).is_some_and(|(from, at)| at >= from);
         let image = [Some(&file.path), file.previous_path.as_ref()]
             .into_iter()
             .flatten()
@@ -1639,9 +1664,9 @@ impl ProviderReviewModel {
             .parsed
             .peek(&file.path)
             .is_some_and(|parsed| git_engine::is_lfs_text_pointer_change(&parsed));
-        (past_cap || image || lfs_text).then_some(())?;
+        (self.merge_base_of(&file.path).is_some() || image || lfs_text).then_some(())?;
         Some((
-            request.base_oid.clone()?,
+            self.shown_base()?.to_owned(),
             request.head_oid.clone(),
             file.path.clone(),
             file.previous_path.clone(),
@@ -1780,6 +1805,13 @@ impl ProviderReviewModel {
             &self.hotspots,
             &self.unresolved,
         )?;
+        if let Some(from) = self.local.as_ref().map(|local| local.from) {
+            for row in &mut self.rows {
+                if let ReviewRow::File { index, local, .. } = row {
+                    *local = *index >= from;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1816,6 +1848,7 @@ impl ProviderReviewModel {
         let head = Some(PullRequestHead {
             branch: request.source_branch.clone(),
             oid: request.head_oid.clone(),
+            from_fork: request.from_fork,
         });
         let mut row = match self.target.source.as_deref() {
             Some(source) => {
@@ -1925,6 +1958,7 @@ impl ProviderReviewModel {
             head: Some(PullRequestHead {
                 branch: request.source_branch.clone(),
                 oid: request.head_oid.clone(),
+                from_fork: request.from_fork,
             }),
             detail: PullRequestRowDetail {
                 created: summary.and_then(|summary| summary.created.clone()),
@@ -2368,7 +2402,16 @@ fn review_rows(
                 let reviewed = is_reviewed(index);
                 let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
                 let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
-                Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
+                Ok(ReviewRow::File {
+                    index,
+                    depth,
+                    label,
+                    entry,
+                    reviewed,
+                    hotspot,
+                    unresolved,
+                    local: false,
+                })
             }
             DetailRow::Directory { path, label, depth, files, reviewed, collapsed } => {
                 Ok(ReviewRow::Directory { path, label, depth, files, reviewed, collapsed })
@@ -2402,24 +2445,6 @@ pub(super) fn state_tone(state: ProviderRequestState) -> BadgeTone {
         ProviderRequestState::Merged => BadgeTone::Accent,
         ProviderRequestState::Locked => BadgeTone::Neutral,
     }
-}
-
-fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
-    let count = |value: usize| {
-        u64::try_from(value)
-            .map_err(|_| Error::Validation { reason: copy::REVIEW_COUNT_INVALID.to_owned() })
-    };
-    Ok(ProviderChangedFile {
-        additions: Some(count(file.additions)?),
-        deletions: Some(count(file.deletions)?),
-        kind: file.status,
-        path: file.path,
-        previous_path: file.previous_path,
-        mode_change: None,
-        binary: None,
-        patch: None,
-        blob_oid: None,
-    })
 }
 
 fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {

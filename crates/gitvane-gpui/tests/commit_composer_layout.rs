@@ -13,8 +13,7 @@ use crate::support;
 
 const WINDOW_WIDTH_PX: f32 = 1100.0;
 const WINDOW_HEIGHT_PX: f32 = 700.0;
-const CHANGED_PER_GROUP: usize = 2;
-const CHANGE_GROUPS: usize = 3;
+const UNTRACKED_FILES: usize = 8;
 const WHEEL_STEPS: usize = 20;
 const LONG_LIST_FILES: usize = 5_000;
 
@@ -52,18 +51,9 @@ fn the_reserved_amend_note_keeps_the_commit_button_inside_a_1100x700_window() {
 }
 
 #[test]
-fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
+fn every_changed_file_of_a_small_window_can_be_scrolled_above_the_commit_form() {
     let (root, repository) = fixture();
-    for index in 0..CHANGED_PER_GROUP {
-        for name in [format!("staged-{index}"), format!("unstaged-{index}")] {
-            repository_mount::commit_files(&repository, &[(name, "one\n".to_owned())], "tracked");
-        }
-    }
-    for index in 0..CHANGED_PER_GROUP {
-        for name in [format!("staged-{index}"), format!("unstaged-{index}")] {
-            std::fs::write(repository.join(name), "two\n").expect("modified file");
-        }
-        crate::git_fixture::git(&repository, &["add", &format!("staged-{index}")]);
+    for index in 0..UNTRACKED_FILES {
         std::fs::write(repository.join(format!("untracked-{index}")), "new\n").expect("new file");
     }
     let tokio = Runtime::new().expect("tokio runtime");
@@ -74,12 +64,13 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
         support::bounds(window, working_row_selector(0)).is_some()
     });
 
-    let files = CHANGED_PER_GROUP * CHANGE_GROUPS;
     let mut reached = BTreeSet::new();
     for _ in 0..WHEEL_STEPS {
         support::redraw(window);
         let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
-        reached.extend((0..files).filter(|index| {
+        let form = support::bounds(window, COMPOSER_SELECTOR.to_owned()).expect("commit form");
+        assert!(list.bottom() <= form.top(), "list {list:?} under the form {form:?}");
+        reached.extend((0..UNTRACKED_FILES).filter(|index| {
             support::bounds(window, working_row_selector(*index))
                 .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
         }));
@@ -89,7 +80,7 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
             ..Default::default()
         });
     }
-    assert_eq!(reached, (0..files).collect::<BTreeSet<_>>());
+    assert_eq!(reached, (0..UNTRACKED_FILES).collect::<BTreeSet<_>>());
 }
 
 #[test]

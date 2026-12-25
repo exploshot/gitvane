@@ -11,7 +11,7 @@ use shared_types::agent_lease::{
 };
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -329,13 +329,14 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
     .unwrap();
     let lock_path = advisory.join(PUBLICATION_LOCK_FILE);
     std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&lock_path).unwrap();
-    let mut holder = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "advisory_lock_holder", "--nocapture"])
-        .env(LOCK_TEST_PATH, &lock_path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut holder =
+        git_fixtures::test_process(&git_fixtures::sibling_test("advisory_lock_holder"))
+            .args(["--ignored", "--nocapture"])
+            .env(LOCK_TEST_PATH, &lock_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
     let mut output = std::io::BufReader::new(holder.stdout.take().unwrap());
     let mut line = String::new();
     loop {

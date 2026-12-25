@@ -56,6 +56,7 @@ enum Refusal {
         "companion_remote_needs_computer": .refusedRemoteNeedsComputer,
         "companion_no_push_target": .refusedNoPushTarget,
         "companion_stash_refused": .refusedStashRefused,
+        "companion_stash_saved_files_kept": .refusedStashSavedFilesKept,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
         "companion_not_connected": .failureNotConnected,

@@ -8,6 +8,7 @@ pub const DEPENDENCY_STATUS_UNKNOWN: &str = "Vulnerability status unknown";
 pub const DEPENDENCY_STATUS_UNSUPPORTED: &str = "This dependency source cannot be analysed";
 pub const DEPENDENCY_STATUS_STALE: &str = "Advisory data is out of date";
 pub const DEPENDENCY_STATUS_OFFLINE: &str = "Advisory data is unavailable offline";
+pub const DEPENDENCY_STATUS_NOT_CHECKED: &str = "Advisory data is not downloaded yet";
 pub const DEPENDENCY_STATUS_PATH_UNAVAILABLE: &str = "Repository path unavailable";
 pub const DEPENDENCY_STATUS_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
 pub const DEPENDENCY_STATUS_REVISION_UNAVAILABLE: &str = "Revision not available locally";

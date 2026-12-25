@@ -72,6 +72,8 @@ mod undo;
 mod working_tree;
 mod worktrees_modal;
 
+use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
+
 pub use accounts::*;
 pub use agent_channels::*;
 pub use agent_environment::*;
@@ -182,6 +184,29 @@ pub const JOB_REWATCHING_REMOTE: &str = "Restarting remote watcher";
 pub const REMOTE_RUNTIME_UNAVAILABLE: &str =
     "No remote connection is available to restart the watcher";
 pub const REMOTE_WATCH_STOPPED: &str = "Remote repository changes are no longer tracked";
+pub const REMOTE_CONNECTION_LOST: &str = "Remote connection lost";
+pub fn remote_loss_detail(cause: &RemoteLossCause) -> String {
+    let side = match cause.side {
+        RemoteLossSide::TunnelSsh => "The SSH tunnel ended",
+        RemoteLossSide::LauncherSsh => "The SSH session running the daemon ended",
+        RemoteLossSide::Daemon => "The remote daemon ended",
+        RemoteLossSide::WebSocket => "The connection to the remote daemon closed",
+    };
+    let limit = cause.limit.map(|limit| match limit {
+        RemoteLossLimit::PongTimeout => "the daemon stopped answering",
+        RemoteLossLimit::InvalidationSize => "a change notice was too large",
+        RemoteLossLimit::FrameSize => "a message was too large",
+        RemoteLossLimit::QueueOverflow => "too many messages were waiting",
+        RemoteLossLimit::PeerClosed => "the other side closed the connection",
+    });
+    let mut lines = vec![side.to_owned()];
+    lines.extend(limit.map(str::to_owned));
+    lines.extend(cause.exit_code.map(|code| format!("exit code {code}")));
+    let tails = [&cause.tunnel_stderr, &cause.launcher_stderr];
+    lines.extend(tails.into_iter().flatten().map(|tail| tail.text.trim().to_owned()));
+    lines.retain(|line| !line.is_empty());
+    lines.join("\n")
+}
 pub const TAB_HOST_LOOKUP_FAILED: &str = "Could not resolve the remote host of an open tab";
 pub const TAB_UNAVAILABLE: &str = "Unavailable";
 pub const TAB_RESTORING: &str = "Restoring";

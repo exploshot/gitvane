@@ -12,7 +12,6 @@ fn browser_rejects_non_web_urls_before_launching() {
 #[test]
 fn browser_override_cannot_replace_the_system_opener() {
     use std::os::unix::fs::PermissionsExt;
-    use std::process::Command;
     const URL: &str = "https://example.com/a';&$(false)?q=hello%20world";
     const CHILD: &str = "GITVANE_BROWSER_OVERRIDE_TEST";
     if std::env::var_os(CHILD).is_some() {
@@ -28,14 +27,14 @@ fn browser_override_cannot_replace_the_system_opener() {
             .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "browser_override_cannot_replace_the_system_opener", "--nocapture"])
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CHILD, "1")
         .env("PATH", root.path())
         .env("BROWSER", root.path().join("override-opener"))
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    test_support::assert_one_test_ran(&output);
     assert_eq!(std::fs::read_to_string(system).unwrap(), URL);
     assert!(!override_marker.exists());
 }

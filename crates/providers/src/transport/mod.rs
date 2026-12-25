@@ -937,18 +937,6 @@ impl ApiClient {
         }
     }
 
-    pub async fn get_stack_capability(
-        &self,
-        segments: &[&str],
-        capability: Capability,
-    ) -> Result<CapabilityOutcome<Value>> {
-        let url = self.credential.origin().resolve(segments, &[])?;
-        let response = self.request(Method::GET, url.clone(), None).await?;
-        self.reject_missing_native_stack(&response)?;
-        let absent = stack_absent(response.status);
-        self.capability_outcome(&url, &response, capability, absent)
-    }
-
     pub async fn stacks_page(
         &self,
         segments: &[&str],

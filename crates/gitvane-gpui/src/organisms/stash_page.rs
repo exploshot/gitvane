@@ -4,14 +4,15 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, SurfaceVariant, action_press, button, mono_text, muted_text,
-    section_title, surface, text_action,
+    ActionHandler, ButtonKind, SurfaceVariant, TooltipExt, action_press, action_press_if, button,
+    mono_text, muted_text, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPOSITORY_CENTRE_SELECTOR, STASH_BASE_STRIP_SELECTOR, STASH_PAGE_SELECTOR,
+    REPOSITORY_CENTRE_SELECTOR, STASH_BASE_STRIP_SELECTOR, STASH_DROP_DETAIL_ID,
+    STASH_PAGE_SELECTOR,
 };
-use crate::model::StashCommand;
+use crate::model::{StashCommand, StashDropPrompt};
 use crate::theme;
 
 pub struct StashPage<'a> {
@@ -19,7 +20,7 @@ pub struct StashPage<'a> {
     pub message: &'a str,
     pub meta: &'a str,
     pub base: &'a str,
-    pub confirming_drop: bool,
+    pub drop_prompt: Option<&'a StashDropPrompt>,
 }
 
 fn command_button(
@@ -30,12 +31,27 @@ fn command_button(
     button(kind, command.id(), command.label(), action_press(on_command, command))
 }
 
-fn drop_confirmation(reference: &str, on_command: &ActionHandler<StashCommand>) -> Div {
+fn drop_confirmation(
+    reference: &str,
+    prompt: &StashDropPrompt,
+    on_command: &ActionHandler<StashCommand>,
+) -> Div {
+    let detail: SharedString =
+        [copy::DROP_STASH_WARNING, prompt.detail().as_ref()].join(" ").into();
+    let confirm = StashCommand::ConfirmDrop;
+    let press = action_press_if(prompt.check.confirmable, on_command, confirm);
     layout::inline(layout::NORMAL)
         .child(section_title(copy::stash_drop_question(reference)))
-        .child(muted_text(copy::DROP_STASH_WARNING).flex_1().min_w_0().truncate())
+        .child(
+            muted_text(detail.clone())
+                .id(STASH_DROP_DETAIL_ID)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .hint(detail),
+        )
         .child(command_button(ButtonKind::Ghost, StashCommand::CancelDrop, on_command))
-        .child(command_button(ButtonKind::Danger, StashCommand::ConfirmDrop, on_command))
+        .child(button(ButtonKind::Danger, confirm.id(), confirm.label(), press))
 }
 
 fn action_row(on_command: &ActionHandler<StashCommand>) -> Div {
@@ -47,10 +63,9 @@ fn action_row(on_command: &ActionHandler<StashCommand>) -> Div {
 }
 
 fn header(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div {
-    let actions = if view.confirming_drop {
-        drop_confirmation(view.reference, on_command)
-    } else {
-        action_row(on_command)
+    let actions = match view.drop_prompt {
+        Some(prompt) => drop_confirmation(view.reference, prompt, on_command),
+        None => action_row(on_command),
     };
     v_flex()
         .debug_selector(|| STASH_PAGE_SELECTOR.to_owned())

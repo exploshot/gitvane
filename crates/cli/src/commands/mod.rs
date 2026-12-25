@@ -767,6 +767,8 @@ pub enum Command {
         #[arg(help = "How to integrate fetched changes", long)]
         policy: Option<transport::PullPolicyArg>,
         #[command(flatten)]
+        changes: transport::PullChangesArgs,
+        #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = PUSH_ABOUT)]
@@ -1350,7 +1352,9 @@ async fn dispatch(
         Command::Fetch { remote_name, prune, no_tags, token } => {
             Box::pin(transport::fetch(target, remote_name, prune, no_tags, &token)).await
         }
-        Command::Pull { policy, token } => Box::pin(transport::pull(target, policy, &token)).await,
+        Command::Pull { policy, changes, token } => {
+            Box::pin(transport::pull(target, policy, changes, &token)).await
+        }
         Command::Push { all_remotes: true, expected_remote_oid, no_verify, token, .. } => {
             Box::pin(transport::push_all_remotes(target, expected_remote_oid, no_verify, &token))
                 .await

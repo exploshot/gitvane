@@ -31,14 +31,12 @@ use shared_types::remote_clone::{
 };
 
 const CHILD: &str = "GITVANE_CLONE_ACCOUNT_CHILD";
-const CLONE_CASE: &str = "a_clone_signs_in_with_the_connected_account_when_the_helper_fails";
 const TOKEN: &str = "clone-account-token";
 const LOGIN: &str = "reviewer";
 const HELPER_USER: &str = "helper-user";
 const TRACKED_FILE: &str = "tracked.txt";
 const BASIC_REVIEWER_TOKEN: &str = "cmV2aWV3ZXI6Y2xvbmUtYWNjb3VudC10b2tlbg==";
 const BASIC_HELPER_USER: &str = "aGVscGVyLXVzZXI6aGVscGVyLXVzZXI=";
-const HIDDEN_CASE: &str = "a_clone_asks_the_helper_when_the_account_has_no_access";
 const HIDDEN_TEAM: &str = "/hidden/";
 const ANSWERING_HELPER: &str = "[credential]\n\thelper = \"!f() { echo username=helper-user; echo password=helper-user; }; f\"\n";
 const FAILING_HELPER: &str = "[credential]\n\thelper = \"!exit 1\"\n";
@@ -208,9 +206,9 @@ fn serve(repository: PathBuf, certificate: &X509, key: &PKey<Private>) -> u16 {
     port
 }
 
-fn run_in_child(case: &str, home: &Path) {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
+fn run_in_child(home: &Path) {
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CHILD, home)
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -221,12 +219,7 @@ fn run_in_child(case: &str, home: &Path) {
         .env_remove("SSH_ASKPASS")
         .output()
         .unwrap();
-    let printed = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && printed.contains("test result: ok. 1 passed;"),
-        "{printed}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]
@@ -234,7 +227,7 @@ fn a_clone_signs_in_with_the_connected_account_when_the_helper_fails() {
     let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join(".gitconfig"), FAILING_HELPER).unwrap();
-        run_in_child(CLONE_CASE, home.path());
+        run_in_child(home.path());
         return;
     };
     let (origin, database) = private_forge(&home);
@@ -257,7 +250,7 @@ fn a_clone_asks_the_helper_when_the_account_has_no_access() {
     let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join(".gitconfig"), ANSWERING_HELPER).unwrap();
-        run_in_child(HIDDEN_CASE, home.path());
+        run_in_child(home.path());
         return;
     };
     let (origin, database) = private_forge(&home);

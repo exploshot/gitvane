@@ -46,6 +46,7 @@ const FILE_REVERT_NO_PATH: &str = "the selected diff file has no path";
 const FILE_RANGE_HELP: &str = "Committed OLD..NEW range to revert this file from";
 const HUNK_REVERT: &str = "git.hunk.revert";
 const HISTORY_APPLY: &str = "git.history-edit.apply";
+const LOSS_CHECK_FAILED: &str = "What would be lost could not be checked.";
 const HISTORY_PREVIEW: &str = "git.history-edit.preview";
 const REBASE_PARSE: &str = "git.rebase.parse";
 const REBASE_EXECUTE: &str = "git.rebase.execute";
@@ -476,6 +477,17 @@ fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option
     let fetch_note = gitvane_core::relative_time::fetch_relative(warning.last_fetched_unix, now);
     let text = warning.warning_text(fetch_note.as_deref());
     Ok((!text.is_empty()).then_some(text))
+}
+
+pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) -> String {
+    let preview = match target.read(ReadOperation::DestructivePreview { operation }).await {
+        Ok(result) => result.into_preview_destructive_operation(),
+        Err(_) => return LOSS_CHECK_FAILED.to_owned(),
+    };
+    match preview {
+        Ok(preview) => views::sanitize(&preview.loss_sentences().join(" ")),
+        Err(_) => LOSS_CHECK_FAILED.to_owned(),
+    }
 }
 
 pub(crate) async fn warn_rewrite(

@@ -7,18 +7,12 @@ use shared_types::CommitIdentity;
 const CHILD_CASE: &str = "GITVANE_COMMIT_IDENTITY_CASE";
 
 fn isolated_case(case: &str) {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "commit_identity::identity_fixture_child", "--nocapture"])
+    let output = test_support::test_process(&test_support::sibling_test("identity_fixture_child"))
+        .args(["--ignored", "--nocapture"])
         .env(CHILD_CASE, case)
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]

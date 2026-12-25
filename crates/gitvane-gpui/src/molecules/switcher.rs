@@ -6,12 +6,12 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, ScrollRegion, TooltipExt,
-    action_press, control_chrome, count_badge, focus_ring, icon_sized, keyboard_row, muted_text,
-    named, pressable, section_title, toolbar_tab,
+    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_press,
+    control_chrome, count_badge, focus_ring, icon_sized, keyboard_row, muted_text, named,
+    pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
-use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_list, muted_row, tab_track};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -47,6 +47,7 @@ pub struct SwitcherPanel {
     pub title: Option<&'static str>,
     pub search: Option<AnyElement>,
     pub rows: Vec<AnyElement>,
+    pub highlighted: Option<usize>,
     pub empty: &'static str,
     pub footer: Vec<AnyElement>,
 }
@@ -193,7 +194,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
 }
 
 pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
-    let SwitcherPanel { title, search, rows, empty, footer } = panel;
+    let SwitcherPanel { title, search, rows, highlighted, empty, footer } = panel;
     let body = if rows.is_empty() {
         vec![
             div()
@@ -216,12 +217,7 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
                 .child(section_title(title))
         }))
         .children(search.map(|field| div().px_2().py_1().child(field)))
-        .child(
-            gpui_base::v_flex()
-                .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-                .scroll_y_fit(SWITCHER_ROWS_ID)
-                .children(body),
-        )
+        .child(menu_list(SWITCHER_ROWS_ID, body, highlighted))
         .children((!footer.is_empty()).then(|| {
             v_flex()
                 .mt_1()

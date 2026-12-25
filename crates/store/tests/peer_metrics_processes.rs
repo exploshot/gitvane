@@ -1,6 +1,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc;
 
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
@@ -12,7 +12,6 @@ const ANCHOR_ROLE: &str = "anchor";
 const TRANSIENT_ROLE: &str = "transient";
 const READY_LINE: &str = "ready";
 const REPORT_PREFIX: &str = "report:";
-const TEST_NAME: &str = "peer_metrics_processes::peers_survive_concurrent_enroll_sweep_retire";
 const ANCHOR_COUNT: usize = 4;
 const ANCHOR_ROUND_TRIPS: usize = 60;
 const TRANSIENT_COUNT: usize = 6;
@@ -33,9 +32,7 @@ impl Drop for ChildGuard {
 
 impl ChildGuard {
     fn spawn(root: &Path, role: &str) -> Self {
-        let mut child = Command::new(std::env::current_exe().expect("test executable"))
-            .arg(TEST_NAME)
-            .arg("--exact")
+        let mut child = test_support::test_process(&test_support::this_test())
             .arg("--nocapture")
             .env(CHILD_ROOT, root)
             .env(CHILD_ROLE, role)

@@ -27,8 +27,8 @@ use crate::model::{
     PlanOpen, RepositoryPick, repository_name, unorder,
 };
 use crate::molecules::{
-    DropdownAlign, choice_list, content_layout as layout, dropdown_host, option_row, radio_row,
-    section_caption, selectable_tab,
+    DropdownAlign, choice_list, content_layout as layout, dropdown_host, open_on_arrows,
+    option_row, radio_row, section_caption, selectable_tab,
 };
 use crate::theme;
 
@@ -150,14 +150,19 @@ fn menu(
         PlanMenu::Order(_) => copy::MULTIPLAN_ORDER_EMPTY,
         PlanMenu::Link(_) => copy::MULTIPLAN_LINK_EMPTY,
     };
-    let panel = tab.plan.shows(&menu).then(|| match rows() {
+    let open = tab.plan.shows(&menu);
+    let opener = idle(tab, on, PlanAction::Open(PlanOpen::Menu(menu.clone())));
+    let trigger =
+        labelled(id.clone(), label, idle(tab, on, PlanAction::Open(PlanOpen::Menu(menu))))
+            .when_some(opener, |trigger, opener| open_on_arrows(trigger, open, opener));
+    let panel = open.then(|| match rows() {
         rows if rows.is_empty() => muted_text(empty).into_any_element(),
         rows => choice_list(MULTIPLAN_CHOICES_ID, rows, on),
     });
     let dismiss = Rc::clone(on);
     dropdown_host(
         id.clone(),
-        labelled(id, label, idle(tab, on, PlanAction::Open(PlanOpen::Menu(menu)))),
+        trigger,
         panel,
         theme::MULTIPLAN_QUEUE_WIDTH_PX,
         DropdownAlign::Start,

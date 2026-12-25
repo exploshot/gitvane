@@ -128,7 +128,7 @@ fn assert_cloned(completion: CloneCompletion, destination: &Path, head: git2::Oi
 
 #[test]
 fn a_clone_needs_no_git_program_and_reports_every_stage() {
-    if !isolated_case("a_clone_needs_no_git_program_and_reports_every_stage") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -161,7 +161,7 @@ fn a_clone_needs_no_git_program_and_reports_every_stage() {
 
 #[test]
 fn clone_process_redacts_credentials_from_the_failure_detail() {
-    if !isolated_case("clone_process_redacts_credentials_from_the_failure_detail") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -185,9 +185,7 @@ fn clone_process_redacts_credentials_from_the_failure_detail() {
 
 #[test]
 fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination() {
-    if !isolated_case(
-        "clone_process_cancel_terminates_the_child_and_removes_the_partial_destination",
-    ) {
+    if !isolated_case() {
         return;
     }
     for stage in [CloneStage::Receiving, CloneStage::CheckingOut] {
@@ -215,7 +213,7 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
 
 #[test]
 fn clone_process_refuses_an_existing_destination_before_staging() {
-    if !isolated_case("clone_process_refuses_an_existing_destination_before_staging") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -236,7 +234,7 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
 
 #[test]
 fn clone_process_cancel_preserves_a_foreign_destination() {
-    if !isolated_case("clone_process_cancel_preserves_a_foreign_destination") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -258,7 +256,7 @@ fn clone_process_cancel_preserves_a_foreign_destination() {
 
 #[test]
 fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
-    if !isolated_case("clone_process_cleanup_does_not_follow_a_staging_symlink") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -285,9 +283,7 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
 
 #[test]
 fn clone_process_keeps_the_repository_when_a_required_filter_fails_the_checkout() {
-    if !isolated_case(
-        "clone_process_keeps_the_repository_when_a_required_filter_fails_the_checkout",
-    ) {
+    if !isolated_case() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -403,7 +399,7 @@ fn write_bundle(source: &Path, file: &Path, header: &str) {
 
 #[test]
 fn a_bundle_file_is_cloned_without_a_git_program() {
-    if !isolated_case("a_bundle_file_is_cloned_without_a_git_program") {
+    if !isolated_case() {
         return;
     }
     let fixture = Fixture::new();
@@ -470,7 +466,7 @@ fn a_local_clone_shares_the_object_files_of_its_source() {
 
 #[test]
 fn the_post_checkout_hook_of_the_user_runs_after_a_clone() {
-    if !isolated_case("the_post_checkout_hook_of_the_user_runs_after_a_clone") {
+    if !isolated_case() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -508,7 +504,7 @@ fn the_post_checkout_hook_of_the_user_runs_after_a_clone() {
 
 #[test]
 fn a_clone_never_runs_a_hook_from_the_cloned_files() {
-    if !isolated_case("a_clone_never_runs_a_hook_from_the_cloned_files") {
+    if !isolated_case() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -562,7 +558,7 @@ fn a_clone_never_runs_a_hook_from_the_cloned_files() {
 
 #[test]
 fn cancelling_a_clone_stops_a_running_smudge_filter() {
-    if !isolated_case("cancelling_a_clone_stops_a_running_smudge_filter") {
+    if !isolated_case() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -651,22 +647,16 @@ fn a_clone_writes_files_in_their_working_tree_encoding() {
 
 const ISOLATED_CASE_ENV: &str = "GITVANE_CLONE_PROCESS_TEST";
 
-fn isolated_case(name: &str) -> bool {
-    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(name) {
+fn isolated_case() -> bool {
+    let test = test_support::this_test();
+    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(test.as_str()) {
         return true;
     }
-    let full_name = format!("clone_process::{name}");
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &full_name, "--test-threads=1"])
-        .env(ISOLATED_CASE_ENV, name)
+    let output = test_support::test_process(&test)
+        .arg("--test-threads=1")
+        .env(ISOLATED_CASE_ENV, &test)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {full_name} ... ok")));
+    test_support::assert_one_test_ran(&output);
     false
 }

@@ -93,6 +93,8 @@ pub const CONFLICT_RESULT: &str = "Result";
 pub const CONFLICT_UNDECIDED: &str = "Choose a side";
 pub const CONFLICT_BINARY: &str = "Binary or non-text content";
 pub const CONFLICT_ABSENT: &str = "Absent on this side";
+pub const CONFLICT_SIDES_UNVERIFIED: &str =
+    "These hunks cannot be matched to the side files, so only whole files can be taken.";
 pub const CONFLICT_SUBMIT: &str = "Apply resolutions";
 pub const CONFLICT_ANCESTOR: &str = "Base";
 pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
@@ -180,6 +182,10 @@ pub fn conflict_hunk_label(index: usize, state: &str) -> String {
 
 pub fn conflict_take_side(side_name: &str) -> String {
     format!("Take {side_name}")
+}
+
+pub fn conflict_take_whole(side_name: &str) -> String {
+    format!("Take whole {side_name} file")
 }
 
 pub fn conflict_pick_lines(side_name: &str) -> String {

@@ -182,6 +182,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "store.import",
     "review.submit",
     "review.provider.submit",
+    "review.provider.files",
     "review.provider.reply",
     "review.provider.resolve",
     "review.provider.unresolve",
@@ -254,6 +255,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-discard",
     "pr.outbox-resolve",
     "pr.defer",
+    "pr.start-stack",
     "pr.undefer",
     "push",
     "subtree.push",
@@ -331,9 +333,10 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 12] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 13] = [
     "account.model",
     "account.gitvane",
+    "account.set-aside-sign-ins",
     "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",

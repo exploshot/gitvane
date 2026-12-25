@@ -183,6 +183,7 @@ pub struct DependencyRefsView {
     pub base: Option<String>,
     pub head: String,
     pub menu: Option<RefSide>,
+    pub highlighted: Option<usize>,
     pub choices: Vec<(usize, String)>,
 }
 

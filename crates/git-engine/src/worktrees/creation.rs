@@ -573,7 +573,7 @@ pub(crate) fn run_post_checkout_hook(
     }
     let old_oid = old_oid.to_string();
     let new_oid = new_oid.to_string();
-    let mut command = Command::new(&hook);
+    let mut command = shared_types::child_environment::command(&hook);
     command
         .arg(&old_oid)
         .arg(&new_oid)

@@ -29,7 +29,7 @@ use crate::organisms::{
     modal_footer, modal_shell,
 };
 use crate::picker::{directory_options, picked_paths};
-use crate::runtime::RepositoryRuntime;
+use crate::runtime::{RepositoryRuntime, keychain_answer_count, on_keychain_answer};
 use crate::theme;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 
@@ -38,7 +38,8 @@ pub enum ForgeCloneEvent {
     ConnectAccount,
     CloneByAddress,
     OpenFolder,
-    Clone { requests: Vec<RemoteCloneRequest>, folder: String, account: Option<String> },
+    FolderChosen(String),
+    Clone { requests: Vec<RemoteCloneRequest>, account: Option<String> },
 }
 
 pub struct ForgeCloneView {
@@ -82,6 +83,11 @@ impl ForgeCloneView {
             take_focus: true,
         };
         view.refresh_accounts(cx);
+        on_keychain_answer(cx, |view, cx| {
+            if view.browser.blocked().is_some() {
+                view.refresh_accounts(cx);
+            }
+        });
         view
     }
 
@@ -111,6 +117,7 @@ impl ForgeCloneView {
                 let Some(connection) = self.browser.connection_id() else {
                     return;
                 };
+                let answered = keychain_answer_count();
                 let listing = self.runtime.forge_repositories(connection, query);
                 self.spawn_tracked(
                     copy::JOB_LISTING_FORGE,
@@ -136,6 +143,13 @@ impl ForgeCloneView {
                         }
                         Err(error) => {
                             view.browser.fail(generation);
+                            if let Error::CredentialStoreUnavailable { reason } = &error {
+                                view.browser.block(Some(*reason));
+                                if keychain_answer_count() != answered {
+                                    view.query(false, cx);
+                                    return;
+                                }
+                            }
                             view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },
@@ -147,7 +161,14 @@ impl ForgeCloneView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.browser.accounts().is_empty() {
+        if self.browser.blocked().is_some() {
+            let asking = self.runtime.ask_keychain_again();
+            self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, asking, cx, |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+                }
+            });
+        } else if self.browser.accounts().is_empty() {
             self.refresh_accounts(cx);
         } else {
             self.query(false, cx);
@@ -186,11 +207,7 @@ impl ForgeCloneView {
     }
 
     fn emit_clone(&mut self, requests: Vec<RemoteCloneRequest>, cx: &mut Context<Self>) {
-        cx.emit(ForgeCloneEvent::Clone {
-            requests,
-            folder: self.folder.clone(),
-            account: self.browser.connection_id(),
-        });
+        cx.emit(ForgeCloneEvent::Clone { requests, account: self.browser.connection_id() });
     }
 
     fn browse(&mut self, cx: &mut Context<Self>) {
@@ -201,6 +218,7 @@ impl ForgeCloneView {
             if let (Some(view), Some(path)) = (this.upgrade(), paths.first()) {
                 view.update(cx, |view, cx| {
                     view.folder = path.display().to_string();
+                    cx.emit(ForgeCloneEvent::FolderChosen(view.folder.clone()));
                     cx.notify();
                 });
             }
@@ -254,7 +272,26 @@ impl ForgeCloneView {
     }
 
     fn browser_body(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
-        forge_repositories(&self.browser, ForgeRowMode::CloneEach, &self.scroll, on_action)
+        let mode = ForgeRowMode::CloneEach { folder: &self.folder };
+        forge_repositories(&self.browser, mode, &self.scroll, on_action)
+    }
+
+    fn folder_choice(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
+        let target = format!("{} {}", copy::FORGE_FOLDER, copy::home_relative(&self.folder));
+        layout::inline(layout::NORMAL)
+            .min_w_0()
+            .child(
+                layout::column(layout::COMPACT)
+                    .min_w_0()
+                    .child(muted_text(target).truncate())
+                    .child(clone_folder_note(clone_folder_is_missing(&self.folder))),
+            )
+            .child(tab_reachable(button(
+                ButtonKind::Secondary,
+                FORGE_BROWSE_ID,
+                copy::FORGE_CHANGE_FOLDER,
+                press(action_click(on_action, ForgeAction::Browse)),
+            )))
     }
 
     fn wizard_body(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {
@@ -296,29 +333,19 @@ impl ForgeCloneView {
             WizardStep::Choose => {
                 forge_repositories(&self.browser, ForgeRowMode::SelectMany, &self.scroll, on_action)
             }
-            WizardStep::Destination => layout::column(layout::NORMAL)
-                .child(muted_text(format!(
-                    "{} {}",
-                    copy::FORGE_FOLDER,
-                    copy::home_relative(&self.folder)
-                )))
-                .child(clone_folder_note(clone_folder_is_missing(&self.folder)))
-                .child(layout::inline(layout::NORMAL).child(tab_reachable(button(
-                    ButtonKind::Secondary,
-                    FORGE_BROWSE_ID,
-                    copy::CLONE_BROWSE,
-                    press(action_click(on_action, ForgeAction::Browse)),
-                )))),
+            WizardStep::Destination => self.folder_choice(on_action),
         }
     }
 
     fn browser_footer(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
-        modal_footer().justify_end().child(tab_reachable(button(
-            ButtonKind::Secondary,
-            FORGE_CLOSE_ID,
-            copy::FORGE_CLOSE,
-            press(action_click(on_action, ForgeAction::Close)),
-        )))
+        modal_footer().justify_between().child(self.folder_choice(on_action)).child(tab_reachable(
+            button(
+                ButtonKind::Secondary,
+                FORGE_CLOSE_ID,
+                copy::FORGE_CLOSE,
+                press(action_click(on_action, ForgeAction::Close)),
+            ),
+        ))
     }
 
     fn wizard_footer(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {

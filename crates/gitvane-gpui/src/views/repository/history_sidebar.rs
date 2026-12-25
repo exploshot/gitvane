@@ -12,7 +12,7 @@ use crate::atoms::input_field;
 use crate::element_ids::{KEY_ESCAPE, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR};
 use crate::model::{
     HeadChip, ManagementAction, RefSection, RefSectionKind, SectionStates, SidebarRow,
-    SidebarTarget, SplitLayout, StashDropStep, sidebar_rows,
+    SidebarTarget, SplitLayout, StashDropPrompt, StashDropStep, sidebar_rows,
 };
 use crate::molecules::{BranchDropValidator, BranchDropWiring};
 use crate::organisms::{SidebarActions, SidebarFrame, SidebarNavigation, repository_sidebar};
@@ -47,7 +47,7 @@ pub(super) struct SidebarProps {
     pub scroll: ScrollHandle,
     pub section_states: SectionStates,
     pub collapsed_folders: HashSet<String>,
-    pub confirming_stash: Option<String>,
+    pub confirming_stash: Option<StashDropPrompt>,
     pub can_fetch: bool,
     pub cursor: Option<SidebarTarget>,
     pub focus: FocusHandle,
@@ -146,7 +146,7 @@ impl Render for HistorySidebar {
             scroll: &props.scroll,
             section_states: &props.section_states,
             collapsed_folders: &props.collapsed_folders,
-            confirming_stash: props.confirming_stash.as_deref(),
+            confirming_stash: props.confirming_stash.as_ref(),
             can_fetch: props.can_fetch,
             can_open_menu: true,
             navigation: Some(SidebarNavigation {

@@ -14,6 +14,7 @@ use workspace_runtime::preview::{
 };
 
 use super::preview_components::PreviewStep;
+use super::preview_places::PreviewViewport;
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_FORM_ENVIRONMENT_ID, PR_PREVIEW_FORM_INSTALL_ID, PR_PREVIEW_FORM_PORT_ID,
@@ -149,12 +150,20 @@ pub enum PreviewAction {
     Show,
     Navigate(WebViewNavigation),
     Locate(PreviewStep),
+    Viewport(PreviewViewport),
+    OpenRoute(String),
+    AskInstallRuntime,
+    InstallRuntime,
+    CancelInstallRuntime,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PreviewPanelView {
     pub number: u64,
     pub notice: Option<&'static str>,
+    pub blocked: Vec<&'static str>,
+    pub can_install: bool,
+    pub installing: bool,
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
@@ -347,6 +356,7 @@ pub struct PreviewModel {
     requested: Option<u64>,
     owned: Option<(PreviewIdentity, u64)>,
     abandoned: Vec<(PreviewIdentity, u64)>,
+    pub installing: bool,
 }
 
 impl PreviewModel {
@@ -522,6 +532,21 @@ impl PreviewModel {
         Some(edit.map(|edit| (identity, edit)))
     }
 
+    pub fn configuration_origin(&self) -> Option<(&PreviewIdentity, &str)> {
+        let opened = self.idle_opened()?;
+        Some((&opened.identity, &opened.settings.as_ref()?.proposal_sha256))
+    }
+
+    pub fn configuration_target(&self) -> Option<(&PreviewIdentity, Option<&str>)> {
+        let opened = self.idle_opened()?;
+        let digest = opened.settings.as_ref().map(|settings| settings.proposal_sha256.as_str());
+        startable(&opened.session).then_some((&opened.identity, digest))
+    }
+
+    pub fn begin_copy(&mut self) {
+        self.busy = true;
+    }
+
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
         let request = self.startable_identity()?.clone();
         self.busy = true;
@@ -557,7 +582,7 @@ impl PreviewModel {
     }
 
     pub fn begin_refresh(&mut self) -> Option<PreviewIdentity> {
-        let identity = self.idle_opened()?.identity.clone();
+        let identity = self.idle_opened().filter(|_| self.form.is_none())?.identity.clone();
         self.busy = true;
         Some(identity)
     }
@@ -690,8 +715,10 @@ impl PreviewModel {
             return Some(view);
         };
         view.can_close = true;
-        if let PreviewBody::Open(opened) = body {
-            self.fill_open(&mut view, opened);
+        match body {
+            PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
+            PreviewBody::Unavailable(reason) => view.blocked.push(unavailable_line(*reason)),
+            PreviewBody::Opening => {}
         }
         Some(view)
     }
@@ -743,11 +770,18 @@ impl PreviewModel {
                 };
             }
         }
-        if view.notice.is_none()
-            && self.unavailable_message().is_some()
-            && (!opened.preconditions.is_empty() || opened.preflight_error.is_some())
-        {
-            view.notice = Some(copy::PREVIEW_CANNOT_START_HERE);
+        if !session_of(&opened.session).is_some_and(session_active) {
+            view.blocked = opened.preconditions.iter().copied().map(unavailable_line).collect();
+            if let PreviewSessionOutcome::Unavailable(reason) = &opened.session
+                && !view.blocked.contains(&unavailable_line(*reason))
+            {
+                view.blocked.push(unavailable_line(*reason));
+            }
+            let failed = opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED);
+            view.blocked.extend(failed);
+            view.can_install =
+                !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
+            view.installing = self.installing;
         }
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = !self.busy && session_active(session);

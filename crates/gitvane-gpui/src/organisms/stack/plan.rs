@@ -1,4 +1,6 @@
 use crate::molecules::content_layout as layout;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use gpui_base::v_flex;
@@ -13,12 +15,12 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_PLAN_ADD_ID, STACK_PLAN_BACK_ID, STACK_PLAN_CONFIRMATION, STACK_PLAN_CREATE_ID,
-    STACK_PLAN_DISCARD_ID, STACK_PLAN_NAME_ID, STACK_PLAN_PART_BRANCH, STACK_PLAN_PART_CHOICES,
-    STACK_PLAN_PART_COMMITS, STACK_PLAN_PART_DOWN, STACK_PLAN_PART_PICKER, STACK_PLAN_PART_REMOVE,
-    STACK_PLAN_PART_TITLE, STACK_PLAN_PART_UP, STACK_PLAN_SELECTOR, stack_plan_layer_id,
+    STACK_PLAN_DISCARD_ID, STACK_PLAN_NAME_ID, STACK_PLAN_PART_BRANCH, STACK_PLAN_PART_COMMITS,
+    STACK_PLAN_PART_DOWN, STACK_PLAN_PART_PICKER, STACK_PLAN_PART_REMOVE, STACK_PLAN_PART_TITLE,
+    STACK_PLAN_PART_UP, STACK_PLAN_SELECTOR, stack_plan_layer_id,
 };
 use crate::model::{PlanLayerView, PlanSourceKind, StackPlanAction as Action, StackPlanView};
-use crate::molecules::{labeled_input, outlined_card, radio_row};
+use crate::molecules::{PickerRow, labeled_input, outlined_card, picker_dropdown, radio_row};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -43,29 +45,37 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
         true => copy::STACK_PLAN_PICK_BRANCH,
         false => layer.picked_branch.as_str(),
     };
-    layout::column(layout::COMPACT)
-        .child(pressable(
-            compact_tab(div().child(SharedString::from(label.to_owned())), layer.picker_open),
-            stack_plan_layer_id(layer.id, STACK_PLAN_PART_PICKER),
-            press(action_click(on_action, Action::TogglePicker(index))),
-        ))
-        .children(layer.picker_open.then(|| {
-            gpui_base::v_flex()
-                .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
-                .scroll_y_fit(SharedString::from(stack_plan_layer_id(
-                    layer.id,
-                    STACK_PLAN_PART_CHOICES,
-                )))
-                .children(layer.branch_choices.iter().map(|name| {
-                    radio_row(
-                        stack_plan_layer_id(layer.id, name).into(),
-                        name.clone(),
-                        None,
-                        *name == layer.picked_branch,
-                        Box::new(action_click(on_action, Action::PickBranch(index, name.clone()))),
-                    )
-                }))
-        }))
+    let handler = Rc::clone(on_action);
+    let open = layer.picker_open;
+    let on_open: ActionHandler<bool> = Rc::new(move |wanted, cx| {
+        if wanted != open {
+            handler(Action::TogglePicker(index), cx)
+        }
+    });
+    let handler = Rc::clone(on_action);
+    let choices = Rc::clone(&layer.branch_choices);
+    let on_pick: ActionHandler<usize> = Rc::new(move |picked, cx| {
+        if let Some(name) = choices.get(picked) {
+            handler(Action::PickBranch(index, name.clone()), cx)
+        }
+    });
+    let rows = open.then(|| {
+        layer
+            .branch_choices
+            .iter()
+            .map(|name| PickerRow {
+                id: stack_plan_layer_id(layer.id, name).into(),
+                label: name.clone().into(),
+            })
+            .collect()
+    });
+    picker_dropdown(
+        stack_plan_layer_id(layer.id, STACK_PLAN_PART_PICKER).into(),
+        SharedString::from(label.to_owned()),
+        rows,
+        &on_open,
+        &on_pick,
+    )
 }
 
 fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {

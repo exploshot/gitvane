@@ -1326,6 +1326,10 @@ impl DiffModel {
         }
     }
 
+    pub fn clear_lines(&mut self, file: usize, hunk: usize) {
+        self.chosen.remove(&(file, hunk));
+    }
+
     pub fn is_chosen(&self, anchor: LineAnchor) -> bool {
         self.chosen
             .get(&(anchor.file, anchor.hunk))

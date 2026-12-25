@@ -139,12 +139,16 @@ mod pull_request_comment_composer;
 mod pull_request_labels;
 #[path = "../pull_request_poll_backoff.rs"]
 mod pull_request_poll_backoff;
+#[path = "../pull_request_start_stack.rs"]
+mod pull_request_start_stack;
 #[path = "../pull_request_support/mod.rs"]
 mod pull_request_support;
 #[path = "../queue_check_items.rs"]
 mod queue_check_items;
 #[path = "../quit_drain.rs"]
 mod quit_drain;
+#[path = "../ref_panel_keys.rs"]
+mod ref_panel_keys;
 #[path = "../ref_reveal.rs"]
 mod ref_reveal;
 #[path = "../remote_worker_view.rs"]
@@ -169,6 +173,8 @@ mod repository_settings;
 mod review_blame;
 #[path = "../review_drafts_model.rs"]
 mod review_drafts_model;
+#[path = "../review_local_comparison.rs"]
+mod review_local_comparison;
 #[path = "../review_mark_unavailable.rs"]
 mod review_mark_unavailable;
 #[path = "../review_panes.rs"]
@@ -207,6 +213,8 @@ mod source_open_split;
 mod space_dialog;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
+#[path = "../stack_land_view.rs"]
+mod stack_land_view;
 #[path = "../stack_order.rs"]
 mod stack_order;
 #[path = "../stack_panel.rs"]

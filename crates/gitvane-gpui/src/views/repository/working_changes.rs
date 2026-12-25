@@ -203,6 +203,12 @@ impl RepositoryView {
         );
     }
 
+    fn mark_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.shown_mut().mark(index);
+        self.history_scopes.working.update(cx, |_, working| working.notify());
+        cx.notify();
+    }
+
     pub(super) fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().toggle(index) {
             self.run_mutation(plan, None, cx);
@@ -381,6 +387,11 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn clear_lines(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        self.diff.clear_lines(file, hunk);
+        cx.notify();
+    }
+
     pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
         self.working_side.filter(|side| side.selects_lines())?;
         Some(Self::bind(&cx.entity(), Self::toggle_line))
@@ -539,6 +550,13 @@ impl RepositoryView {
             let hunk = hunk?;
             let primary_entity = entity.clone();
             let discard_entity = entity.clone();
+            let clear = (chosen > 0).then(|| {
+                let entity = entity.clone();
+                let on_clear: ClickHandler = Box::new(move |_, _, cx| {
+                    entity.update(cx, |view, cx| view.clear_lines(file, hunk, cx))
+                });
+                (hunk_clear_id(file, hunk).into(), copy::ACTION_CLEAR_LINES, on_clear)
+            });
             match side {
                 WorkingGroup::Conflicted => None,
                 WorkingGroup::Staged => Some(
@@ -551,6 +569,7 @@ impl RepositoryView {
                             })
                         },
                         None,
+                        clear,
                     )
                     .into_any_element(),
                 ),
@@ -577,6 +596,7 @@ impl RepositoryView {
                                 },
                                 on_discard,
                             )),
+                            clear,
                         )
                         .into_any_element(),
                     )
@@ -651,6 +671,7 @@ impl RepositoryView {
         let entity = cx.entity();
         let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
         let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
+        let on_mark: WorkingRowAction = Self::bind(&entity, Self::mark_working);
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -719,6 +740,7 @@ impl RepositoryView {
             &WorkingActions {
                 select: on_select,
                 toggle: on_toggle,
+                mark: on_mark,
                 collapse: on_collapse,
                 context: on_row_context,
                 hover: on_hover,

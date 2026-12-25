@@ -22,8 +22,8 @@ use crate::element_ids::{
 use crate::model::{ChromeAction, TabStatus};
 use crate::molecules::{
     DropdownAlign, OverflowItem, OverflowMenu, TabRepository, WindowControlHandler, WorkspaceTab,
-    dropdown_host, icon_menu_row, overflow_menu, split_button, title_bar_press, window_controls,
-    window_drag_exempt, workspace_tab,
+    dropdown_host, icon_menu_row, open_on_arrows, overflow_menu, split_button, title_bar_press,
+    window_controls, window_drag_exempt, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme::{self, ThemeStyle};
@@ -232,6 +232,8 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
     )
     .debug_selector(|| SOURCE_MENU_ID.to_owned())
     .hint(copy::SOURCE_MENU);
+    let opener = action_click(on_action, ChromeAction::ToggleSourceMenu);
+    let chevron = open_on_arrows(chevron, open, opener);
     let dismiss = Rc::clone(on_action);
     dropdown_host(
         SOURCE_MENU_ID,

@@ -9,13 +9,13 @@ use gpui::{
 
 use crate::atoms::{
     ClickHandler, IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, press,
-    pressable,
+    press_if, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
     ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
-    stash_drop_decision_id, stash_drop_decision_selector, stash_row_button_id,
-    stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
+    stash_drop_decision_id, stash_drop_decision_selector, stash_drop_detail_id,
+    stash_row_button_id, stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
 };
 use crate::model::{BranchDrag, RefFolder, StashRowAction};
 use crate::molecules::DragPreview;
@@ -175,6 +175,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
 
 pub fn stash_drop_confirm(
     row: &str,
+    (confirmable, detail): (bool, SharedString),
     on_decision: impl Fn(bool, &mut App) + Clone + 'static,
 ) -> Div {
     let palette = theme::palette();
@@ -185,7 +186,7 @@ pub fn stash_drop_confirm(
             stash_drop_decision_id(confirmed, row),
             icon,
             tooltip,
-            press(move |_, _, cx| decide(confirmed, cx)),
+            press_if(confirmable || !confirmed, move |_, _, cx| decide(confirmed, cx)),
         )
     };
     layout::inline(px(theme::SPACE_6_PX))
@@ -195,7 +196,13 @@ pub fn stash_drop_confirm(
         .h(px(theme::ROW_H_PX))
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text_muted))
-        .child(layout::flexible().truncate().child(copy::DROP_STASH_TITLE))
+        .child(
+            layout::flexible()
+                .id(stash_drop_detail_id(row))
+                .truncate()
+                .child(detail.clone())
+                .hint(detail),
+        )
         .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES))
         .child(decision(false, IconName::X, copy::CANCEL))
 }

@@ -2272,6 +2272,7 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
         _ => return Err(wire::rejected("review state")),
     };
     Ok(ReviewSummary {
+        last_edited_at: None,
         id: wire::count(value, "id")?.to_string(),
         node_id: wire::optional_text(value, "node_id")?
             .map(|raw| crate::github_mutations::node_id(&raw, REVIEW_NODE_ID_FIELD))

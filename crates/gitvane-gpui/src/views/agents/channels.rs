@@ -27,6 +27,16 @@ fn load_job(label: Option<&'static str>) -> RunsJob {
 }
 
 impl AgentsView {
+    pub fn show_thread(
+        &mut self,
+        run: AgentRunId,
+        thread: shared_types::agent_bus::BusThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs.set_detail_tab(DETAIL_TAB_BUS);
+        self.show_run_with_thread(run, Some(thread), cx);
+    }
+
     pub(super) fn channel_panels(
         &mut self,
         window: &mut Window,
@@ -68,7 +78,7 @@ impl AgentsView {
             DETAIL_TAB_TOOLING => Self::load_tooling,
             _ => return,
         };
-        self.channels.model.open(run);
+        self.channels.model.ensure_run(run);
         load(self, run, cx);
     }
 
@@ -83,7 +93,8 @@ impl AgentsView {
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                if view.channels.model.bus.apply(view.channels.model.run, run, snapshot) {
+                let again = view.channels.model.bus.apply(view.channels.model.run, run, snapshot);
+                if view.channels.model.seek_thread() || again {
                     view.channel_tab_opened(cx);
                 }
             },
@@ -251,6 +262,10 @@ impl AgentsView {
             ChannelAction::TakeBackOne(id) => self.take_back(TakeBack::One(id), cx),
             ChannelAction::TakeBackRepository => self.take_back(TakeBack::Repository(path), cx),
             ChannelAction::TakeBackAll => self.take_back(TakeBack::All, cx),
+            ChannelAction::AllThreads => {
+                self.channels.model.select_thread(None);
+                cx.notify();
+            }
             ChannelAction::Refresh => self.channel_tab_opened(cx),
             ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
         }

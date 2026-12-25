@@ -10,8 +10,9 @@ use crate::contract::{
 };
 use crate::github::{GithubAdapter, borrow_path, login_or_ghost, parse_review, positive_number};
 use crate::github_graphql::{
-    PullRequestConversationProbe, PullRequestReviewThreads, ReviewThreadComments,
-    pull_request_conversation_probe, pull_request_review_threads, review_thread_comments,
+    PullRequestConversationProbe, PullRequestReviewThreads, ReviewSummaryEdits,
+    ReviewThreadComments, pull_request_conversation_probe, pull_request_review_threads,
+    review_summary_edits, review_thread_comments,
 };
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, RawThread, raw_comment,
@@ -24,6 +25,8 @@ use crate::transport::{
 use crate::wire;
 
 const MAX_CONVERSATION_PAGES: usize = 100;
+const REVIEW_EDIT_BATCH_SIZE: usize = 100;
+const REVIEW_EDIT_FIELD: &str = "review.lastEditedAt";
 const THREADS_SUBJECT: &str = "review threads";
 const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
 const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
@@ -139,11 +142,40 @@ impl GithubAdapter {
         reviews_path.extend(["pulls".into(), number_segment.clone(), "reviews".into()]);
         let mut issue_path = base.clone();
         issue_path.extend(["issues".into(), number_segment.clone(), "comments".into()]);
-        let (threads, reviews, issue_comments) = tokio::try_join!(
+        let (threads, mut reviews, issue_comments) = tokio::try_join!(
             self.graphql_review_threads(repository, number, report),
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
+        for batch in reviews.chunks_mut(REVIEW_EDIT_BATCH_SIZE) {
+            let ids = batch
+                .iter()
+                .map(|review| {
+                    review.node_id.clone().ok_or_else(|| wire::rejected("review.node_id"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let data = self
+                .client()
+                .execute_github_query::<ReviewSummaryEdits>(review_summary_edits::Variables { ids })
+                .await?;
+            if data.nodes.len() != batch.len() {
+                return Err(wire::rejected(REVIEW_EDIT_FIELD));
+            }
+            for (review, node) in batch.iter_mut().zip(data.nodes) {
+                let Some(review_summary_edits::ReviewSummaryEditsNodes::PullRequestReview(node)) =
+                    node
+                else {
+                    return Err(wire::rejected(REVIEW_EDIT_FIELD));
+                };
+                if Some(&node.id) != review.node_id.as_ref() {
+                    return Err(wire::rejected(REVIEW_EDIT_FIELD));
+                }
+                review.last_edited_at = node
+                    .last_edited_at
+                    .map(|raw| Timestamp::parse(&raw, REVIEW_EDIT_FIELD))
+                    .transpose()?;
+            }
+        }
         let (pending, reviews): (Vec<_>, Vec<_>) =
             reviews.into_iter().partition(|review| review.verdict == ReviewVerdict::Pending);
         let mut pending = pending.into_iter();

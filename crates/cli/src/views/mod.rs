@@ -78,7 +78,7 @@ pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
-pub use review_comments::lines as provider_comment_lines;
+pub use review_comments::{bridge as review_bridge, lines as provider_comment_lines};
 pub use shared_types::text_safety::sanitize;
 pub use stage::{intent_to_add, render as path_action, staged, unstaged};
 pub use stash::applied as stash_applied;

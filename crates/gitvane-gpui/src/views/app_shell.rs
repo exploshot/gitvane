@@ -386,7 +386,7 @@ impl AppShell {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
             DashboardEvent::ShowReview(target) => this.open_review((**target).clone(), cx),
-            DashboardEvent::ShowAgents(run) => this.show_agent_run(*run, cx),
+            DashboardEvent::ShowAgents(run) => this.show_agent_run(*run, None, cx),
             DashboardEvent::ReopenFailed { path, detail } => {
                 let failure = detail.clone().map(SharedString::from);
                 this.return_to_clone &= detail.is_none();
@@ -770,20 +770,34 @@ impl AppShell {
         }
     }
 
-    fn show_agent_run(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+    fn show_agent_run(
+        &mut self,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(agents) = &self.agents {
-            agents.update(cx, |view, cx| view.show_run(run, cx));
+            agents.update(cx, |view, cx| match thread {
+                Some(thread) => view.show_thread(run, thread, cx),
+                None => view.show_run(run, cx),
+            });
         }
         self.select_page(ShellPage::Agents, cx);
     }
 
-    fn open_agent_run(&mut self, repository: &Path, run: AgentRunId, cx: &mut Context<Self>) {
+    fn open_agent_run(
+        &mut self,
+        repository: &Path,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         if self.tabs.index_of_path(repository).is_none() {
             return self.report_run_repository_closed(cx);
         }
         self.last_repository = Some(repository.to_path_buf());
         self.sync_agent_repositories(cx);
-        self.show_agent_run(run, cx);
+        self.show_agent_run(run, thread, cx);
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
@@ -992,8 +1006,8 @@ impl AppShell {
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&event_key, target.clone(), cx),
-            ReviewEvent::OpenAgentRun { common, run } => {
-                this.open_review_run(common.clone(), *run, cx)
+            ReviewEvent::OpenAgentRun { common, run, thread } => {
+                this.open_review_run(common.clone(), *run, thread.clone(), cx)
             }
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
@@ -1110,12 +1124,18 @@ impl AppShell {
         .detach();
     }
 
-    fn open_review_run(&mut self, common: PathBuf, run: AgentRunId, cx: &mut Context<Self>) {
+    fn open_review_run(
+        &mut self,
+        common: PathBuf,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         self.resolve_repository_tab(
             common,
             copy::REVIEW_RUN_OPEN_FAILED,
             move |shell, tab, cx| match tab {
-                Some(tab) => shell.open_agent_run(&tab, run, cx),
+                Some(tab) => shell.open_agent_run(&tab, run, thread, cx),
                 None => shell.report_run_repository_closed(cx),
             },
             cx,
@@ -1543,7 +1563,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
-            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, cx),
+            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }

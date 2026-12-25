@@ -30,6 +30,7 @@ const GRAPHQL_PATH_SUFFIX: &str = "graphql";
 const SUBMIT_MUTATION: &str = "submitPullRequestReview";
 
 const ADD_THREAD_MUTATION: &str = "addPullRequestReviewThread";
+const REVIEW_EDITS_QUERY: &str = "ReviewSummaryEdits";
 const HELD_PATH: &str = "src/held.rs";
 const HELD_BODY: &str = "already on the pending review";
 const NEW_PATH: &str = "src/new.rs";
@@ -132,6 +133,10 @@ fn graphql_reply(query: &str, threads: &[Value]) -> Value {
     if query.contains(SUBMIT_MUTATION) {
         return json!({"data":{"submitPullRequestReview":{
             "pullRequestReview":{"id":PENDING_REVIEW_NODE,"state":"APPROVED"}}}});
+    }
+    if query.contains(REVIEW_EDITS_QUERY) {
+        return json!({"data":{"nodes":[
+            {"__typename":"PullRequestReview","id":PENDING_REVIEW_NODE,"lastEditedAt":null}]}});
     }
     json!({"data":{"repository":{"databaseId":REPOSITORY_ID,"pullRequest":{
         "number":NUMBER,

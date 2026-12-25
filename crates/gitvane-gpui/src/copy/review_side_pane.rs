@@ -307,7 +307,7 @@ pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
 pub const THREAD_SEND_TO_AGENT: &str = "Add to agent messages";
 pub const JOB_BRIDGING_REVIEW_COMMENT: &str = "Adding the comment to the agent messages";
 pub const REVIEW_AGENT_BRIDGE_FAILED: &str = "Could not add the comment to the agent messages";
-pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Added the comment to the agent messages";
+pub const REVIEW_OPEN_AGENT_THREAD: &str = "Open agent thread";
 
 pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
     match reaction {
@@ -396,3 +396,16 @@ pub fn full_size_zoom(percent: f32) -> String {
 }
 
 pub const FULL_SIZE_IMAGE: &str = "Image";
+
+pub const REVIEW_AGENT_THREAD_UNAVAILABLE: &str =
+    "The agent thread requires a receiving run and a linked repository";
+
+pub const REVIEW_AGENT_BRIDGE_OTHER: &str =
+    "Saved in your messages only; agents get only your own comments that were not edited";
+
+pub const REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP: &str =
+    "Saved in your messages only; no linked repository to look up an agent";
+
+pub fn review_agent_bridge_lookup_failed(error: &shared_errors::Error) -> String {
+    format!("Saved in your messages only; agent lookup failed: {error}")
+}

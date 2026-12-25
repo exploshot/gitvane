@@ -52,9 +52,33 @@ impl AgentsView {
     }
 
     pub fn show_run(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        self.show_run_with_thread(run_id, None, cx);
+    }
+
+    pub(super) fn show_run_with_thread(
+        &mut self,
+        run_id: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         self.run_action(AgentRunAction::SetMode(AgentsMode::Runs), cx);
         self.runs.pin(run_id);
-        self.run_action(AgentRunAction::Select(run_id), cx);
+        self.select_run_with_thread(run_id, thread, cx);
+    }
+
+    pub(super) fn select_run_with_thread(
+        &mut self,
+        run_id: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        match thread {
+            Some(thread) => self.channels.model.show_thread(run_id, thread),
+            None => self.channels.model.open(run_id),
+        }
+        self.runs.select(run_id);
+        self.load_detail(run_id, true, cx);
+        self.channel_tab_opened(cx);
     }
 
     fn map_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {

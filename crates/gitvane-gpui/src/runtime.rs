@@ -1332,14 +1332,46 @@ impl RepositoryRuntime {
 
     pub fn bridge_review_comment(
         &self,
-        review_ref: String,
-        comment_id: String,
-        body: String,
-    ) -> RuntimeFuture<BusReviewBridge> {
+        target: Option<PathBuf>,
+        review: workspace_runtime::agent_bus::ReviewedPullRequest,
+        comment: (String, String, String, String, bool),
+    ) -> RuntimeFuture<(BusReviewBridge, Option<String>)> {
         let bus = self.run_services.bus.clone();
+        let store = self.session.store();
+        let providers = self.providers();
         run_on(&self.handle, async move {
             let bus = bus.ok_or_else(agent_bus_unavailable)?;
-            bus.bridge_review_comment(review_ref, comment_id, body).await
+            let (review_ref, comment_id, body, author, edited) = comment;
+            let mut reason = None;
+            let lookup = async {
+                let Some(repository) = target else {
+                    reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP.to_owned());
+                    return Ok(Vec::new());
+                };
+                let accounts = providers?.environment.provider().accounts().await?;
+                let runs = workspace_runtime::agent_bus::lookup_review_comment_runs(
+                    &store,
+                    repository_text(&repository)?.to_owned(),
+                    &accounts.accounts,
+                    review,
+                    Some((&author, edited)),
+                )
+                .await?;
+                Ok(match runs {
+                    Some(runs) => runs,
+                    None => {
+                        reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_OTHER.to_owned());
+                        Vec::new()
+                    }
+                })
+            }
+            .await;
+            let (bridge, failure) =
+                bus.bridge_review_comment(review_ref, comment_id, body, lookup).await?;
+            if let Some(error) = failure {
+                reason = Some(crate::copy::review_agent_bridge_lookup_failed(&error));
+            }
+            Ok((bridge, reason))
         })
     }
 

@@ -1910,6 +1910,7 @@ const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
+const THREAD_CONTROL_OPEN_AGENT_THREAD: &str = "open-agent-thread";
 const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
@@ -1936,6 +1937,7 @@ crate::model::enum_metadata! {
         AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
         Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
         SendToAgent => (THREAD_CONTROL_SEND_TO_AGENT.to_owned(),),
+        OpenAgentThread => (THREAD_CONTROL_OPEN_AGENT_THREAD.to_owned(),),
     }
     suffix: String = 0;
 }
@@ -2473,6 +2475,7 @@ pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
 pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
 pub const AGENT_BUS_HELD_MORE_ID: &str = "agent-bus-held-more";
+pub const AGENT_BUS_ALL_THREADS_ID: &str = "agent-bus-all-threads";
 pub const AGENT_BUS_OLDER_ID: &str = "agent-bus-older";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";

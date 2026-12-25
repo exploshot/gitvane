@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, MouseMoveEvent, Role,
-    SharedString, Stateful, Window, rgb,
+    App, ClickEvent, Div, ElementId, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Role, SharedString, Stateful, Window, rgb,
 };
 
 use crate::theme;
@@ -80,6 +80,10 @@ pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
 
 pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
     button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+}
+
+pub fn keyboard_row(row: Stateful<Div>) -> Stateful<Div> {
+    tab_reachable(row).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 pub fn tab_reachable(button: Stateful<Div>) -> Stateful<Div> {

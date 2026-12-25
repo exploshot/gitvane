@@ -10,7 +10,6 @@ use crate::status_matches_git::{Setup, TABLE_FLOOR, git, seed, table, write};
 
 const WORKERS: usize = 8;
 const NO_GIT_CHILD: &str = "GITVANE_STAGING_WITHOUT_GIT";
-const NO_GIT_TEST: &str = "staging_matches_git::staging_and_worktree_creation_need_no_git_program";
 const REQUESTS: [(&[&str], bool); 16] = [
     (&["."], false),
     (&["."], true),
@@ -274,19 +273,12 @@ fn staging_and_worktree_creation_need_no_git_program() {
     write(root, "loose.txt", "loose\n");
     let programs = tempfile::tempdir().unwrap();
     symlink("/bin/sh", programs.path().join("sh")).unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", NO_GIT_TEST])
+    let output = test_support::test_process(&test_support::this_test())
         .env(NO_GIT_CHILD, root)
         .env("PATH", programs.path())
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
     assert_eq!(
         test_support::git(root, &["diff", "--cached", "--name-status"]).trim(),
         "M\tb.txt\nA\tloose.txt"

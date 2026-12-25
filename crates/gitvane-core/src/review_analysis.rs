@@ -125,7 +125,7 @@ fn unavailable_linked_repository(error: &Error) -> bool {
         )
 }
 
-fn admitted_linked_repository(
+pub(crate) fn admitted_linked_repository(
     scope: &RepositoryScope,
     common: &Path,
 ) -> Result<Option<RepositoryAdmission>, Error> {
@@ -379,6 +379,39 @@ async fn find_account(
         })
 }
 
+async fn review_account(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<store::ProviderAccountRecord, Error> {
+    match provider.registered_connected_account_identity(&review.connection_id).await {
+        Ok((identity, registered_account_id)) => {
+            let account = find_account(store, identity).await?;
+            if account.id != registered_account_id {
+                return Err(Error::ProviderAccountNotConnected);
+            }
+            provider
+                .require_connection_registered_account(&review.connection_id, &account.id)
+                .await?;
+            Ok(account)
+        }
+        Err(unavailable @ Error::CredentialStoreUnavailable { .. }) => {
+            let stored = match provider.stored_account_id(&review.connection_id).await {
+                Ok(stored) => stored,
+                Err(Error::ProviderAccountNotConnected) => return Err(unavailable),
+                Err(error) => return Err(error),
+            };
+            store
+                .list_provider_accounts()
+                .await?
+                .into_iter()
+                .find(|account| account.id == stored)
+                .ok_or(unavailable)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn resolve_review_repository_record(
     review: &WorkspaceReview,
     store: &store::SqlStore,
@@ -388,13 +421,7 @@ pub async fn resolve_review_repository_record(
     if number <= 0 {
         return Err(invalid(REVIEW_NUMBER_OUT_OF_RANGE));
     }
-    let (identity, registered_account_id) =
-        provider.registered_connected_account_identity(&review.connection_id).await?;
-    let account = find_account(store, identity).await?;
-    if account.id != registered_account_id {
-        return Err(Error::ProviderAccountNotConnected);
-    }
-    provider.require_connection_registered_account(&review.connection_id, &account.id).await?;
+    let account = review_account(review, store, provider).await?;
     let repository = store
         .find_provider_repository_by_remote_id(account.id.clone(), review.remote_id.clone())
         .await?
@@ -476,7 +503,11 @@ async fn ensure_review_pull_request(
         },
         is_stacked: request.native_stack.as_ref().map(|_| true),
         changes_count,
-        head_ref_name: request.source.branch_name().map(str::to_owned),
+        head_ref_name: request
+            .source
+            .branch_name()
+            .filter(|_| !request.from_fork)
+            .map(str::to_owned),
         base_ref_name: Some(request.target.ref_name),
         ..Default::default()
     };

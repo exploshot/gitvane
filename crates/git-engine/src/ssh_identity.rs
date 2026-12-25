@@ -80,9 +80,12 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
         return Ok(());
     }
     let identity = RemoteIdentity::parse(url)?;
-    let configured = ssh_config(&mut Command::new(SSH), url)?;
-    let defaults =
-        ssh_config(Command::new(SSH).args([SSH_CONFIG_FILE_FLAG, SSH_EMPTY_CONFIG]), url)?;
+    let configured = ssh_config(&mut shared_types::child_environment::command(SSH), url)?;
+    let defaults = ssh_config(
+        shared_types::child_environment::command(SSH)
+            .args([SSH_CONFIG_FILE_FLAG, SSH_EMPTY_CONFIG]),
+        url,
+    )?;
     let configured_identities = configured.identities();
     let default_identities = defaults.identities();
     if configured_identities == default_identities {
@@ -136,7 +139,7 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
     if let Some(user) = request.username_from_url() {
         return Ok(user.to_owned());
     }
-    match ssh_config(&mut Command::new(SSH), request.url()) {
+    match ssh_config(&mut shared_types::child_environment::command(SSH), request.url()) {
         Ok(config) => Ok(config.value(SSH_USER_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => current_account_name(),
         Err(error) => Err(error),

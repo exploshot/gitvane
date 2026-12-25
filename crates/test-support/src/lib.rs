@@ -11,8 +11,10 @@ use std::{
 use git2::{ConfigLevel, Index, IndexAddOption, Oid, Repository, Signature, Time, Tree};
 
 mod fake_op;
+mod own_process;
 
 pub use fake_op::FakeOp;
+pub use own_process::{assert_one_test_ran, sibling_test, test_process, this_test};
 
 const NO_CONFIG_SEARCH_PATH: &str = "";
 const USER_NAME_KEY: &str = "user.name";

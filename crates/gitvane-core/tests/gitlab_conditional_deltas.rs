@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::Adapter;
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use providers::contract::dto::{BranchAnchor, ChangeRequest, ChangeRequestState};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
     RepositoryIdentity, RepositoryLocator,
@@ -24,6 +25,8 @@ const SERVER_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const SERVER_DATE_SECONDS: i64 = 1_796_990_400;
 const NOTES_PATH: &str = "/api/v4/projects/42/merge_requests/7/notes";
 const DISCUSSIONS_PATH: &str = "/api/v4/projects/42/merge_requests/7/discussions";
+const PIPELINES_PATH: &str = "/api/v4/projects/42/merge_requests/7/pipelines";
+const HEAD: &str = "1111111111111111111111111111111111111111";
 const ORDERED_BY_UPDATED_AT: &str = "order_by=updated_at";
 const NEWEST_FIRST: &str = "sort=desc";
 const ONE_NOTE: &str = "per_page=1";
@@ -61,6 +64,21 @@ impl HttpTransport for GitlabTransport {
             let payload: Value = if path == NOTES_PATH {
                 json!([{
                     "id": 3, "updated_at": self.newest_note_at, "created_at": self.newest_note_at}])
+            } else if path == PIPELINES_PATH {
+                json!([
+                    {"id": 15, "iid": 15, "project_id": 42, "sha": HEAD, "status": "success",
+                        "source": "merge_request_event", "ref": "refs/merge-requests/7/head"},
+                    {"id": 14, "iid": 14, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "push", "ref": "feature"},
+                    {"id": 13, "iid": 13, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "merge_request_event", "ref": "refs/merge-requests/7/head"},
+                    {"id": 12, "iid": 12, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "ref": "feature"},
+                    {"id": 11, "iid": 11, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "parent_pipeline", "ref": "feature"},
+                    {"id": 10, "iid": 10, "project_id": 42, "sha": HEAD, "status": "success",
+                        "source": "parent_pipeline", "ref": "feature"}
+                ])
             } else if path == DISCUSSIONS_PATH {
                 json!([{"id": "d1", "notes": [{
                     "id": 3, "body": "text", "created_at": NEWEST_NOTE_AT,
@@ -159,4 +177,44 @@ async fn a_gitlab_note_in_the_same_second_as_the_probe_date_is_listed_on_the_nex
     let resumed = fetch_since(transport, SERVER_DATE_SECONDS - RESUME_OVERLAP_SECONDS).await;
 
     assert!(matches!(resumed, ConditionalFetch::Fresh { value: 1, .. }));
+}
+
+#[tokio::test]
+async fn only_an_older_gitlab_pipeline_of_the_same_source_and_ref_is_superseded() {
+    let (adapter, repository) = adapter(GitlabTransport::new());
+    let anchor = |ref_name: &str| BranchAnchor {
+        repository_id: None,
+        full_path: None,
+        ref_name: ref_name.to_owned(),
+        commit_oid: None,
+    };
+    let at = Timestamp::parse(NEWEST_NOTE_AT, "updated_at").unwrap();
+    let request = ChangeRequest {
+        id: "1".to_owned(),
+        number: NUMBER,
+        title: String::new(),
+        body: String::new(),
+        state: ChangeRequestState::Open,
+        draft: false,
+        author: "author".to_owned(),
+        source: anchor("feature"),
+        target: anchor("main"),
+        from_fork: false,
+        head_oid: HEAD.to_owned(),
+        base_oid: None,
+        changed_files: None,
+        commit_count: None,
+        web_url: String::new(),
+        created_at: at.clone(),
+        updated_at: at,
+        native_stack: None,
+        display: Default::default(),
+    };
+
+    let page = adapter.checks(&repository, &request, PageCursor::First, false).await.unwrap();
+
+    assert_eq!(page.items.len(), 6);
+    let superseded: Vec<&str> =
+        page.items.iter().filter(|check| check.superseded).map(|check| check.id.as_str()).collect();
+    assert_eq!(superseded, ["13"]);
 }

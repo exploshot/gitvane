@@ -1,14 +1,18 @@
-use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
-use crate::target::Target;
+use crate::reply::{
+    Failure, Output, expect_mutation, expect_read, expect_variant, with_files_in_the_way_hint,
+};
+use crate::target::{Target, TransportResponse};
 use crate::views;
 use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_errors::ErrorClass;
+use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
     PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
+    StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchReturnOutcome,
+    SwitchReturnStatus, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -18,6 +22,10 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const SWITCH_REFUSED_CODE: &str = "switch_mutation_refused";
+const PULL_STASH_HELP: &str = "Stash local changes that block the pull, and leave them stashed";
+const PULL_CARRY_HELP: &str = "Carry local changes along when they block the pull";
+const PULL_UNTRACKED_HELP: &str = "Agree to stash all untracked files if any would be overwritten";
 const LFS_SKIP_PUSH_ENV: &str = "GIT_LFS_SKIP_PUSH";
 const LFS_TRUE_VALUES: [&str; 5] = ["true", "1", "on", "yes", "t"];
 const PUSH_ALL_REMOTES_COMMAND: &str = "push.all_remotes";
@@ -137,9 +145,115 @@ pub async fn fetch(
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
 }
 
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct PullChangesArgs {
+    #[arg(help = PULL_STASH_HELP, long, conflicts_with = "carry")]
+    pub stash: bool,
+    #[arg(help = PULL_CARRY_HELP, long)]
+    pub carry: bool,
+    #[arg(help = PULL_UNTRACKED_HELP, long)]
+    pub include_untracked: bool,
+}
+
+impl PullChangesArgs {
+    fn choice(&self) -> Option<SwitchChangesChoice> {
+        match (self.stash, self.carry) {
+            (true, _) => Some(SwitchChangesChoice::StashAndSwitch),
+            (false, true) => Some(SwitchChangesChoice::Carry),
+            (false, false) => None,
+        }
+    }
+}
+
+fn changes_in_the_way(failure: &Failure) -> Option<&SwitchMutationContext> {
+    let error = match failure {
+        Failure::Local(error) => error,
+        Failure::LocalWithWarning { error, .. } => error,
+        _ => return None,
+    };
+    match error {
+        Error::SwitchMutationRefused {
+            reason:
+                SwitchMutationRefusal::FilesInTheWay { .. }
+                | SwitchMutationRefusal::UntrackedConsentRequired { .. },
+            context,
+            ..
+        } => Some(context),
+        _ => None,
+    }
+}
+
+fn refused_by_daemon(failure: &Failure) -> bool {
+    matches!(failure, Failure::Remote { code: SWITCH_REFUSED_CODE, .. })
+}
+
+fn carry_ruled_out(failure: &Failure, choice: SwitchChangesChoice) -> bool {
+    choice == SwitchChangesChoice::Carry
+        && SwitchMutationRefusal::text_rules_out_carry(&failure.message())
+}
+
+fn stash_goes_back(pulled: &Result<TransportResponse, Failure>, carry: bool) -> bool {
+    let Ok(response) = pulled else {
+        return true;
+    };
+    let TransportResult::Pull(outcome) = &response.result else {
+        return true;
+    };
+    match outcome.status {
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Merged
+        | PullStatus::Rebased => carry,
+        PullStatus::Refused | PullStatus::Cancelled => true,
+        PullStatus::Paused => false,
+    }
+}
+
+async fn pull_around_stash(
+    target: &Target,
+    request: PullRequest,
+    changes: &PullChangesArgs,
+    token: &TokenArgs,
+) -> Result<TransportResponse, Failure> {
+    let save = StashSaveRequest {
+        message: None,
+        include_untracked: changes.include_untracked,
+        keep_index: false,
+        paths: Vec::new(),
+    };
+    let saved = target.mutate(MutationOperation::SaveStash { request: save }).await?;
+    expect_mutation!(saved, SaveStash(entry), PULL_COMMAND);
+    let pulled = target.transport(TransportOperation::Pull { request }, token).await;
+    let (status, detail) = if stash_goes_back(&pulled, changes.carry) {
+        let restore =
+            StashPopRequest { index: entry.index, oid: entry.oid.clone(), reinstate_index: true };
+        match target.mutate(MutationOperation::PopStash { request: restore }).await {
+            Ok(_) => (SwitchReturnStatus::Applied, None),
+            Err(failure) => (SwitchReturnStatus::Kept, Some(failure.message())),
+        }
+    } else {
+        (SwitchReturnStatus::Kept, None)
+    };
+    let returned = SwitchReturnOutcome { stash_oid: entry.oid, status, detail };
+    match pulled {
+        Ok(mut response) => {
+            if let TransportResult::Pull(outcome) = &mut response.result {
+                outcome.local_changes = Some(returned);
+            }
+            Ok(response)
+        }
+        Err(source) if returned.keeps_stash() => Err(Failure::PartialActions {
+            source: Box::new(source),
+            actions: views::switch_local_changes(&returned),
+        }),
+        Err(source) => Err(source),
+    }
+}
+
 pub async fn pull(
     target: &Target,
     policy: Option<PullPolicyArg>,
+    changes: PullChangesArgs,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let (policy, policy_missing) = match policy {
@@ -154,7 +268,31 @@ pub async fn pull(
         }
     };
     let request = PullRequest { target: None, expected_branch: None, policy };
-    let response = target.transport(TransportOperation::Pull { request }, token).await?;
+    let first =
+        target.transport(TransportOperation::Pull { request: request.clone() }, token).await;
+    let response = match (first, changes.choice()) {
+        (Err(failure), Some(choice)) => match changes_in_the_way(&failure) {
+            Some(context) => {
+                let changes = SwitchWithChangesRequest {
+                    target: context.target.clone(),
+                    choice,
+                    include_untracked: changes.include_untracked,
+                    expected_head_oid: context.head_oid.clone(),
+                    expected_branch: context.head_branch.clone(),
+                };
+                let operation = TransportOperation::PullWithChanges { request, changes };
+                target.transport(operation, token).await?
+            }
+            None if refused_by_daemon(&failure) && carry_ruled_out(&failure, choice) => {
+                return Err(with_files_in_the_way_hint(failure));
+            }
+            None if refused_by_daemon(&failure) => {
+                pull_around_stash(target, request, &changes, token).await?
+            }
+            None => return Err(failure),
+        },
+        (first, _) => first?,
+    };
     let result = &response.result;
     expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
     if policy_missing

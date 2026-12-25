@@ -280,6 +280,10 @@ pub fn pr_hidden_by_filter(count: usize) -> String {
     format!("{count} hidden by filter")
 }
 
+pub fn counted_filter_chip(label: &str, count: usize) -> String {
+    format!("{label} {count}")
+}
+
 pub fn pr_filter_chip(label: &str) -> String {
     format!("{label} ×")
 }
@@ -304,6 +308,11 @@ pub const JOB_LOADING_LOCAL_PRS: &str = "Loading local pull requests";
 pub const PR_LOCAL_PANEL_MISSING: &str = "The pull requests view is not available";
 
 pub const PR_DEFER_ACTION: &str = "Defer";
+pub const PR_START_STACK: &str = "Start stack";
+pub const PR_START_STACK_UNAVAILABLE: &str =
+    "A stack starts from an open pull request whose branch is known, in its repository";
+pub const PR_START_STACK_REPOSITORY_CLOSED: &str =
+    "Open the linked repository to start a stack from this pull request";
 pub const PR_CLOCK_FAILED: &str = "Could not read the system clock";
 pub const PR_DEFER_TITLE: &str = "Defer pull request";
 pub const PR_DEFER_LABEL: &str = "Hide for (for example 3d, 12h, 90m, 1w)";

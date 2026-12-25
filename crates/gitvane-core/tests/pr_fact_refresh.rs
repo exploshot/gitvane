@@ -114,7 +114,9 @@ fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
         "isCrossRepository": false,
         "baseRefName": "main",
         "createdAt": "2026-09-12T11:00:00Z",
-        "author": {"__typename": "User", "login": "author"},
+        "author": {
+            "__typename": "User", "login": "author", "avatarUrl": "https://example.com/a.png"
+        },
         "reviewDecision": null,
         "updatedAt": "2026-09-12T12:00:00Z",
         "reviewRequests": {"nodes": [], "pageInfo": {"hasNextPage": false}},

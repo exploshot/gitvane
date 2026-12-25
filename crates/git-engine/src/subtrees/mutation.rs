@@ -22,7 +22,9 @@ use shared_types::{
 use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url};
+use crate::remotes::{
+    DetachedPush, classify_remote_url, effective_remote_url, push_commit_to_url, push_url,
+};
 use crate::repository::git_err;
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
@@ -241,20 +243,47 @@ pub fn pull_subtree_with_remote(
 
 pub fn subtree_push_credential_identity(
     repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
+    request: &SubtreePushRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<crate::RemoteIdentity>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, None)?;
-    let scheme = sanitized_url(&url.fetch_url)
-        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
-        .scheme;
+    let (address, scheme) = push_address(&repo, repo_path, request, environment)?;
     match scheme {
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => Ok(None),
-        _ => crate::remote_credential_identity(&url.fetch_url)
-            .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected)),
+        _ => crate::remote_credential_identity(&address).map_err(|_| {
+            refused(PUSH_OPERATION, &request.prefix, SubtreeMutationRefusal::UrlRejected)
+        }),
     }
+}
+
+fn push_address(
+    repo: &Repository,
+    repo_path: &str,
+    request: &SubtreePushRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(String, SubmoduleUrlScheme), Error> {
+    let SubtreePushRequest { prefix, remote_url, configured_remote, .. } = request;
+    let url =
+        validated_remote_url(PUSH_OPERATION, prefix, repo, remote_url, configured_remote.as_ref())?;
+    let address = if url.configured {
+        let name = match configured_remote {
+            Some(remote) => &remote.name,
+            None => remote_url,
+        };
+        effective_remote_url(repo, repo_path, name, environment, crate::RemoteIntent::Push)?
+    } else {
+        let remote =
+            repo.remote_anonymous(&url.fetch_url).map_err(|err| git_err(PUSH_OPERATION, err))?;
+        push_url(&remote)?.to_owned()
+    };
+    let scheme = sanitized_url(&address)
+        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
+        .scheme;
+    let local = matches!(scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative);
+    if local && address != url.fetch_url {
+        return Err(Error::Validation { reason: PUSH_URL_REWRITTEN_REASON.to_string() });
+    }
+    Ok((address, scheme))
 }
 
 pub fn push_subtree_with_remote(
@@ -264,8 +293,7 @@ pub fn push_subtree_with_remote(
     environment: crate::GitEnvironmentPolicy,
     transport_checkpoint: &dyn Fn(crate::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<SubtreePushOutcome, Error> {
-    let SubtreePushRequest { prefix, remote_url, git_ref, configured_remote } = request;
-    let configured_remote = configured_remote.as_ref();
+    let SubtreePushRequest { prefix, git_ref, .. } = request;
     let phase_checkpoint = || transport_checkpoint(crate::TransportCheckpointPhase::BeforeDispatch);
     let bounded = with_deadline(&phase_checkpoint, SCAN_TIME_BUDGET, PUSH_DEADLINE_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
@@ -277,11 +305,8 @@ pub fn push_subtree_with_remote(
     let head_tree = head.tree().map_err(|err| git_err(PUSH_OPERATION, err))?;
     let prefix_path = validated_prefix(PUSH_OPERATION, prefix, &repo)?;
     require_prefix_present(PUSH_OPERATION, prefix, &head_tree, &prefix_path)?;
-    let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, configured_remote)?;
+    let (address, scheme) = push_address(&repo, repo_path, request, environment)?;
     let destination = push_destination(PUSH_OPERATION, prefix, git_ref)?;
-    let scheme = sanitized_url(&url.fetch_url)
-        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
-        .scheme;
     let networked = match scheme {
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => false,
         SubmoduleUrlScheme::Https | SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike => true,
@@ -299,12 +324,7 @@ pub fn push_subtree_with_remote(
     if networked {
         push_commit_to_url(
             &repo,
-            DetachedPush {
-                url: &url.fetch_url,
-                oid: split,
-                destination_ref: &destination,
-                environment,
-            },
+            DetachedPush { url: &address, oid: split, destination_ref: &destination, environment },
             credentials,
             &|phase| {
                 checkpoint()?;
@@ -313,7 +333,7 @@ pub fn push_subtree_with_remote(
         )?;
     } else {
         transport_checkpoint(crate::TransportCheckpointPhase::PushBeforeUpload)?;
-        push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
+        push_split_ref(PUSH_OPERATION, &repo, &address, &format!("{split}:{destination}"))?;
     }
     checkpoint()?;
     Ok(SubtreePushOutcome { split_commit: split.to_string(), skipped })
@@ -339,10 +359,7 @@ fn push_split_ref(
     url: &str,
     refspec: &str,
 ) -> Result<(), Error> {
-    let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
-    if remote.url().map_err(|err| git_err(operation, err))? != url {
-        return Err(Error::Validation { reason: PUSH_URL_REWRITTEN_REASON.to_string() });
-    }
+    let mut remote = repo.remote_anonymous_effective(url).map_err(|err| git_err(operation, err))?;
     let rejection = Rc::new(Cell::new(None));
     let reported = Rc::clone(&rejection);
     let mut callbacks = RemoteCallbacks::new();

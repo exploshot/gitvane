@@ -131,10 +131,8 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
 fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: MicroVmRefusal) {
     const CHILD: &str = "GITVANE_RESTORED_SCRATCH_CHILD";
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
-    const TEST: &str =
-        "agent_run_microvm::mac_bundle_refuses_system_volume_scratch_without_external_setting";
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
-    command.args(["--exact", TEST, "--nocapture"]).env(CHILD, format!("{expected:?}"));
+    let mut command = git_fixtures::test_process(&git_fixtures::this_test());
+    command.arg("--nocapture").env(CHILD, format!("{expected:?}"));
     match setting {
         Some(value) => {
             command.env(SETTING, value);

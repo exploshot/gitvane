@@ -344,13 +344,17 @@ impl PullRequestPanel {
                 }
                 None => restoring.await,
             };
-            if let Err(error) = restored {
-                deliver_from_task(
+            match restored {
+                Ok(Some(reason)) => {
+                    initial_messages.update(cx, |messages, cx| messages.push_keychain(reason, cx));
+                }
+                Ok(None) => {}
+                Err(error) => deliver_from_task(
                     &initial_messages,
                     copy::PR_RESTORE_FAILED,
                     Some(failure_detail(&error)),
                     cx,
-                );
+                ),
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
@@ -954,6 +958,14 @@ impl PullRequestPanel {
         self.request_review(ReviewTarget::from_row(row), cx);
     }
 
+    fn open_checks(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.select_row(key, cx);
+        let target = self.row_refs().find(|row| row.key == key).map(ReviewTarget::from_row);
+        if let Some(target) = target {
+            cx.emit(ChecksRequested(target.in_list(self.row_refs())));
+        }
+    }
+
     fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         cx.emit(ReviewRequested(target.in_list(self.row_refs())));
     }
@@ -1234,6 +1246,9 @@ impl PullRequestPanel {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_in_browser(row.web_url.clone(), cx),
+            PullRequestBarEffect::StartStack(_) => self.messages.update(cx, |messages, cx| {
+                messages.push_warning(copy::PR_START_STACK_REPOSITORY_CLOSED, cx)
+            }),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
@@ -1483,6 +1498,9 @@ impl EventEmitter<AccountsRestored> for PullRequestPanel {}
 impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 
 pub struct ReviewRequested(pub ReviewTarget);
+pub struct ChecksRequested(pub ReviewTarget);
+
+impl EventEmitter<ChecksRequested> for PullRequestPanel {}
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
 

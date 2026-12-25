@@ -441,7 +441,12 @@ fn save_choice_stash(
     };
     match crate::stash::save_stash(
         repo_path,
-        &StashSaveRequest { message: Some(message), include_untracked, keep_index: false },
+        &StashSaveRequest {
+            message: Some(message),
+            include_untracked,
+            keep_index: false,
+            paths: Vec::new(),
+        },
     ) {
         Ok(stash) => Ok(Some(stash)),
         Err(Error::StashMutationRefused {

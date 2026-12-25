@@ -63,6 +63,7 @@ mod lfs_download;
 mod local_pull_request_row;
 mod log_box;
 mod managed_row;
+mod menu_list;
 mod menu_row;
 mod message_card;
 mod messages_trigger;
@@ -77,6 +78,7 @@ mod overflow_menu;
 mod overlay_frame;
 mod ownership_panel;
 mod panel_header;
+mod picker_dropdown;
 mod picture;
 mod popover;
 mod pr_query_box;
@@ -178,7 +180,7 @@ pub use empty_state::{
 pub use engine_metrics_badge::engine_metrics_badge;
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector, windowed_file_selector};
-pub use filter_chip::filter_chip;
+pub use filter_chip::{filter_chip, toggle_chip};
 pub use filter_row::filter_tabs;
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
@@ -216,6 +218,7 @@ pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{detail_text, managed_row, value_row};
+pub use menu_list::menu_list;
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
     menu_separator, reason_menu_row,
@@ -235,6 +238,7 @@ pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
 pub use overlay_frame::{DialogFocus, FocusTrap, backdrop, dismissable_overlay, window_layer};
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
+pub use picker_dropdown::{PickerRow, picker_dropdown};
 pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
 pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,

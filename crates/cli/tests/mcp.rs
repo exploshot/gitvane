@@ -649,6 +649,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "store.import",
         "review.submit",
         "review.provider.submit",
+        "review.provider.files",
         "review.provider.reply",
         "review.provider.resolve",
         "review.provider.unresolve",
@@ -1136,6 +1137,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.outbox-discard",
         "pr.outbox-resolve",
         "pr.defer",
+        "pr.start-stack",
         "pr.undefer",
         "pr.thread-open",
         "pr.thread-post-back",
@@ -1168,6 +1170,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "team-document.sync",
         "team-document.sync-peer",
         "team-document.serve",
+        "multiplan.presence",
         "feedback.submit",
         "store.compact",
         "store.export",
@@ -1210,6 +1213,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "remote-host.consent.revoke",
         "review.submit",
         "review.provider.submit",
+        "review.provider.files",
         "review.provider.reply",
         "review.provider.resolve",
         "review.provider.unresolve",
@@ -1232,6 +1236,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "flow.reject",
         "flow.run.approve",
         "flow.run.reject",
+        "review.auto.on",
+        "review.auto.off",
         "multiplan.approve",
         "multiplan.answer",
         "multiplan.reopen",
@@ -1265,6 +1271,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "stack.land",
         "stack.land-recover",
         "stack.bind-provider",
+        "account.set-aside-sign-ins",
         "repo.recent.set",
         "repo.recent.remove",
         "repo.recent.relocate",
@@ -2016,4 +2023,18 @@ async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
         let message = envelope["message"].as_str().expect("message");
         assert!(message.contains("cannot choose Antigravity"), "{name}: {reply}");
     }
+}
+
+#[test]
+fn mcp_offers_automatic_review_status_but_not_switching() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 4385, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    let automatic: Vec<_> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .filter(|name| name.starts_with("review.auto."))
+        .collect();
+    assert_eq!(automatic, ["review.auto.status"]);
 }

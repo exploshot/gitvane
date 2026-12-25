@@ -343,6 +343,21 @@ impl Adapter {
         }
     }
 
+    pub async fn github_merge_queue_standing(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        base_branch: &str,
+    ) -> Result<domain::MergeQueueStanding, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.merge_queue_standing(repository, number, expected_head, base_branch).await
+            }
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
+        }
+    }
+
     pub async fn github_branch_tip(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -873,10 +888,11 @@ impl Adapter {
                             cursor,
                         )
                         .await?;
-                    return Ok(ProviderCheckPage {
-                        diagnostics: read.uncounted,
-                        ..check_page(read.page, Vec::new())
-                    });
+                    let mut page = check_page(read.page, Vec::new());
+                    for pipeline in &mut page.items {
+                        pipeline.superseded = read.superseded.contains(&pipeline.id);
+                    }
+                    return Ok(ProviderCheckPage { diagnostics: read.uncounted, ..page });
                 }
             }
         };
@@ -1111,6 +1127,7 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
         run_number: value.run_number,
         attempt: value.attempt,
         failure_excerpt: value.failure_excerpt,
+        superseded: false,
     }
 }
 

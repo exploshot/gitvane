@@ -15,6 +15,7 @@ use shared_types::{
 };
 
 use crate::{
+    branch_hygiene::BRANCH_HYGIENE_MAX_WALK_COMMITS,
     discard::replaced_by_decomposed_name,
     merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -30,8 +31,6 @@ const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
-const MIN_UNMERGED_WALK_BRANCHES: usize = 64;
-const MAX_UNMERGED_WALKS: usize = 8;
 const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
@@ -40,6 +39,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
+const UNKNOWN_MERGE: &str = "may or may not be merged; the history is too long to check";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -325,13 +325,15 @@ fn delete_branch_internal(
     }
     if !request.force {
         let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
-        if !merged {
+        let doubt = match merged {
+            Some(true) => None,
+            Some(false) => Some(UNMERGED_BRANCH),
+            None => Some(UNKNOWN_MERGE),
+        };
+        if let Some(doubt) = doubt {
             return Err(Error::BranchMutationRefused {
                 branch_name: request.branch_name.clone(),
-                detail: format!(
-                    "{} {UNMERGED_BRANCH}; explicit opt-in required",
-                    request.branch_name
-                ),
+                detail: format!("{} {doubt}; explicit opt-in required", request.branch_name),
             });
         }
     }
@@ -472,7 +474,7 @@ pub fn inspect_context_target(
         } else {
             Some(false)
         };
-        (Some(merged), Some(merge_target), occupied)
+        (merged, Some(merge_target), occupied)
     } else {
         (None, None, None)
     };
@@ -630,31 +632,21 @@ pub fn unmerged_branches(
         let tip = branch.get().peel_to_commit().map_err(failed)?.id();
         tips.push((name, branch, tip));
     }
-    let mut walk = repo.revwalk().map_err(failed)?;
-    let mut unreached = HashSet::new();
-    let walked = tips.len().div_ceil(MAX_UNMERGED_WALKS).max(MIN_UNMERGED_WALK_BRANCHES);
-    for group in tips.chunks(walked) {
+    let mut unreached: HashSet<Oid> = tips.iter().map(|(_, _, tip)| *tip).collect();
+    if !targets.is_empty() {
         checkpoint()?;
-        walk.reset().map_err(failed)?;
+        let mut walk = repo.revwalk().map_err(failed)?;
         for (target, _) in &targets {
-            walk.hide(*target).map_err(failed)?;
+            walk.push(*target).map_err(failed)?;
         }
-        let mut wanted = HashSet::new();
-        for (_, _, tip) in group {
-            walk.push(*tip).map_err(failed)?;
-            wanted.insert(*tip);
-        }
-        for (visited, id) in walk.by_ref().enumerate() {
+        for (visited, id) in walk.enumerate() {
+            if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS || unreached.is_empty() {
+                break;
+            }
             if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
                 checkpoint()?;
             }
-            let id = id.map_err(failed)?;
-            if wanted.remove(&id) {
-                unreached.insert(id);
-                if wanted.is_empty() {
-                    break;
-                }
-            }
+            unreached.remove(&id.map_err(failed)?);
         }
     }
     let mut unmerged = Vec::new();
@@ -679,29 +671,54 @@ pub(crate) fn branch_merge_status(
     repo: &Repository,
     branch: &Branch<'_>,
     operation: &'static str,
-) -> Result<(bool, String), Error> {
+) -> Result<(Option<bool>, String), Error> {
     let upstream = upstream_target(branch, operation)?;
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
     let fallback_name =
         upstream.as_ref().map_or_else(|| HEAD_REVISION.to_owned(), |(_, name)| name.clone());
     let mut candidates: Vec<(Oid, String)> = upstream.into_iter().collect();
     candidates.extend(shared_merge_targets(repo, operation)?);
-    if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
-        return Ok((true, name.clone()));
+    merge_status(repo, tip.id(), &candidates, fallback_name, operation)
+}
+
+pub(crate) fn remote_branch_merge_status(
+    repo: &Repository,
+    tip: Oid,
+    deleted_ref: &str,
+    operation: &'static str,
+) -> Result<Option<bool>, Error> {
+    let mut candidates = shared_merge_targets(repo, operation)?;
+    candidates.retain(|(_, name)| name != deleted_ref);
+    let (merged, _) = merge_status(repo, tip, &candidates, HEAD_REVISION.to_owned(), operation)?;
+    Ok(merged)
+}
+
+fn merge_status(
+    repo: &Repository,
+    tip: Oid,
+    candidates: &[(Oid, String)],
+    fallback_name: String,
+    operation: &'static str,
+) -> Result<(Option<bool>, String), Error> {
+    if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip) {
+        return Ok((Some(true), name.clone()));
     }
     if candidates.is_empty() {
-        return Ok((false, fallback_name));
+        return Ok((Some(false), fallback_name));
     }
     let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
-    for (target, _) in &candidates {
+    for (target, _) in candidates {
         walk.push(*target).map_err(|err| git_err(operation, err))?;
     }
-    for id in walk {
-        if id.map_err(|err| git_err(operation, err))? == tip.id() {
-            return Ok((true, fallback_name));
+    for (visited, id) in walk.enumerate() {
+        if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS {
+            return Ok((None, fallback_name));
+        }
+        if id.map_err(|err| git_err(operation, err))? == tip {
+            return Ok((Some(true), fallback_name));
         }
     }
-    Ok((false, fallback_name))
+    Ok((Some(false), fallback_name))
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

@@ -47,6 +47,7 @@ pub mod ls_tree;
 pub mod merge;
 pub mod multiplan;
 pub mod multiplan_edit;
+mod multiplan_presence;
 pub mod pr;
 pub mod pr_action;
 pub mod pr_create;
@@ -62,6 +63,7 @@ pub mod repo;
 pub mod reset;
 pub mod review;
 pub mod review_analysis;
+pub mod review_auto;
 pub mod review_lifecycle;
 pub mod review_local;
 pub mod review_mark;
@@ -765,17 +767,23 @@ pub enum Command {
         #[arg(help = "How to integrate fetched changes", long)]
         policy: Option<transport::PullPolicyArg>,
         #[command(flatten)]
+        changes: transport::PullChangesArgs,
+        #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = PUSH_ABOUT)]
     Push {
         #[arg(help = "Remote to push to; defaults to the current branch upstream remote; with --set-upstream and no branch, the configured push remote or origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: Option<String>,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch or refs/tags/NAME; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
         branch: Option<String>,
         #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,
-        #[arg(help = "Delete the branch on the remote", long, requires = "remote_name")]
+        #[arg(
+            help = "Delete the branch, or the tag given as refs/tags/NAME, on the remote",
+            long,
+            requires = "remote_name"
+        )]
         delete: bool,
         #[arg(help = "Push the current branch to every configured remote in turn", long, conflicts_with_all = ["remote_name", "branch", "set_upstream", "delete"])]
         all_remotes: bool,
@@ -1344,7 +1352,9 @@ async fn dispatch(
         Command::Fetch { remote_name, prune, no_tags, token } => {
             Box::pin(transport::fetch(target, remote_name, prune, no_tags, &token)).await
         }
-        Command::Pull { policy, token } => Box::pin(transport::pull(target, policy, &token)).await,
+        Command::Pull { policy, changes, token } => {
+            Box::pin(transport::pull(target, policy, changes, &token)).await
+        }
         Command::Push { all_remotes: true, expected_remote_oid, no_verify, token, .. } => {
             Box::pin(transport::push_all_remotes(target, expected_remote_oid, no_verify, &token))
                 .await

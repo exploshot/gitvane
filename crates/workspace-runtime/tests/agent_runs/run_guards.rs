@@ -16,17 +16,17 @@ use shared_types::account_registry::AccountId;
 use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::automatic_review::{AutomaticReviewTask, ReviewPass};
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
 const OWNER: &str = "guard-run-owner";
-const LEASE_CHILD_TEST: &str =
-    "agent_runs::run_guards::stale_active_frame_does_not_prove_owner_liveness";
+const LEASE_CHILD_TEST: &str = "stale_active_frame_does_not_prove_owner_liveness";
 const LEASE_CHILD_PATH: &str = "GITVANE_GUARD_LEASE_PATH";
 const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
@@ -169,8 +169,8 @@ fn hold_lease_until_killed(path: PathBuf) {
 }
 
 fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
-    let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", LEASE_CHILD_TEST, "--nocapture"])
+    let mut child = git_fixtures::test_process(&git_fixtures::sibling_test(LEASE_CHILD_TEST))
+        .arg("--nocapture")
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())
         .stdin(Stdio::piped())
@@ -270,6 +270,29 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     assert_eq!(settled.run.worktree_id, Some(worktree_id));
     assert_eq!(settled.worktree_admin_identity, Some(orphan.admin_identity));
     assert!(artifact.exists());
+}
+
+#[tokio::test]
+async fn the_clean_worktree_of_a_lost_automatic_review_is_removed() {
+    let fixture = fixture().await;
+    let task = AutomaticReviewTask {
+        pass: ReviewPass::Find,
+        base_oid: "1".repeat(40),
+        head_oid: "2".repeat(40),
+    };
+    let path = repository_path(&fixture);
+    let queued = seed_queued_run(&fixture, path, RunKind::Reviewer, &task.task_ref()).await;
+    let run_id = queued.run.run_id;
+    apply_transition(&fixture.store, &queued, &released_lease(&fixture, run_id)).await;
+    let worktree_id = WorktreeId::generate().expect("worktree ID");
+    let orphan =
+        git_engine::create_agent_worktree(path, run_id, worktree_id).expect("orphan worktree");
+    assert!(orphan.canonical_path.exists());
+    with_guest_runner(&fixture).reconcile().await.expect("recovered orphan");
+    let settled = stored(&fixture, run_id).await;
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.disposition, WorktreeDisposition::Removed);
+    assert!(!orphan.canonical_path.exists());
 }
 
 #[tokio::test]

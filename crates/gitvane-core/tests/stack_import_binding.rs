@@ -110,6 +110,7 @@ fn request() -> ChangeRequest {
         created_at: time.clone(),
         updated_at: time,
         native_stack: None,
+        display: Default::default(),
     }
 }
 

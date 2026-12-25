@@ -1,4 +1,5 @@
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -6,16 +7,19 @@ use clap::Subcommand;
 use gitvane_core::ci_finished::{CiFinished, ci_finished};
 use gitvane_core::guarded_pull_request::{REPOSITORY_MISMATCH, guarded_provider_write};
 use gitvane_core::provider_commands::{
-    ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
-    load_provider_review_events_impl, load_provider_review_page_impl, submit_provider_review_impl,
+    ProviderCommandSource, get_provider_job_log_impl, get_provider_review_files_impl,
+    get_provider_review_impl, load_provider_review_events_impl, load_provider_review_page_impl,
+    submit_provider_review_impl,
 };
+use gitvane_core::review_comparison::{missing_from_provider, prepare_review_comparison};
 use providers::contract::dto::visible_text;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass};
+use shared_types::WorkspaceReview;
 use shared_types::provider::{
-    ProviderJobLogRequest, ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail,
-    ProviderReviewPage, ProviderReviewSection, ProviderReviewSubmit,
+    ProviderChangedFile, ProviderJobLogRequest, ProviderPullRequestTimeline, ProviderRepository,
+    ProviderReviewDetail, ProviderReviewPage, ProviderReviewSection, ProviderReviewSubmit,
 };
 
 use crate::commands::pr::{linked_account, provider_service};
@@ -24,6 +28,8 @@ use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::review_inventory::local_review_files;
 
 use super::review::parse_payload;
 use super::review_provider_comment::{self, CommentWriteCommand};
@@ -37,6 +43,13 @@ const SUBMISSION_CONFIRMATION_MISMATCH: &str =
 const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submission";
 const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
 const SUBMIT_COMMAND: &str = "review.provider.submit";
+const FILES_COMMAND: &str = "review.provider.files";
+const FILES_ABOUT: &str = "List every changed file of a provider review, completing the list \
+     from the linked repository when the provider leaves files out";
+const FILES_BASE_UNKNOWN: &str = "the provider names no base commit for this review";
+const LOCAL_FILE_MARK: &str = "local comparison";
+const FILES_PATH_UNREADABLE: &str = "the repository path is not UTF-8";
+const FILES_LEFT_OUT: &str = "not every changed file is listed";
 const NO_COLOR_ENV: &str = "NO_COLOR";
 const SGR_RESET: &str = "\u{1b}[0m";
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
@@ -48,6 +61,14 @@ struct ProviderTimelineReport {
     timeline: ProviderPullRequestTimeline,
     ci_finished: Option<CiFinished>,
     ci_error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderFilesReport {
+    files: Vec<ProviderChangedFile>,
+    local_files: Vec<ProviderChangedFile>,
+    local_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,6 +146,13 @@ pub enum ProviderReviewCommand {
         section: ReviewSectionArg,
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: String,
+    },
+    #[command(about = FILES_ABOUT)]
+    Files {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
+        repository: String,
+        #[arg(long, help = "Pull request or issue number")]
+        number: u64,
     },
     #[command(about = "Submit a provider review")]
     Submit {
@@ -372,7 +400,9 @@ async fn run_read(
             output.raw_text = colour;
             Ok(output)
         }
-        ProviderReviewCommand::Submit { .. } | ProviderReviewCommand::Comment(_) => {
+        ProviderReviewCommand::Files { .. }
+        | ProviderReviewCommand::Submit { .. }
+        | ProviderReviewCommand::Comment(_) => {
             Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
         }
     }
@@ -428,6 +458,96 @@ async fn run_with_service(
         ProviderReviewCommand::Comment(command) => {
             review_provider_comment::run(command, service, sql, local, &linked, cached).await
         }
+        ProviderReviewCommand::Files { repository, number } => {
+            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            require_repository(&repository, &linked, &cached)?;
+            let path = local.admission()?.canonical().to_owned();
+            list_files((local.scope(), path), &service, sql, repository, number).await
+        }
         other => run_read(other, &service).await,
     }
+}
+
+async fn list_files(
+    checkout: (Arc<RepositoryScope>, PathBuf),
+    service: &gitvane_core::provider_service::ProviderService,
+    sql: &Arc<store::SqlStore>,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<Output, Failure> {
+    let detail = get_provider_review_files_impl(service, repository.clone(), number).await?;
+    if let Some(diagnostic) = detail.diagnostics.first() {
+        return Err(Error::Validation { reason: diagnostic.message.clone() }.into());
+    }
+    let request = detail.request;
+    let mut files = detail.files.items;
+    let mut next = detail.files.next_cursor;
+    while let Some(cursor) = next {
+        let page = load_provider_review_page_impl(
+            service,
+            repository.clone(),
+            number,
+            request.head_oid.clone(),
+            ProviderReviewSection::Files,
+            cursor,
+        )
+        .await?;
+        let ProviderReviewPage::Files(page) = page else {
+            return Err(
+                Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into()
+            );
+        };
+        files.extend(page.items);
+        next = page.next_cursor;
+    }
+    let left_out = request.changed_files.is_some_and(|total| total > files.len() as u64);
+    let completed = if left_out {
+        let review = WorkspaceReview {
+            connection_id: repository.connection_id,
+            remote_id: repository.remote_id,
+            full_path: repository.full_path,
+            number,
+        };
+        let range = (request.base_oid, request.head_oid);
+        local_files(checkout, service, sql, &review, range, &files).await
+    } else {
+        Ok(Vec::new())
+    };
+    let (local_files, local_error) = match completed {
+        Ok(found) => (found, None),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    let text = files
+        .iter()
+        .map(|file| views::sanitized_line([file.path.as_str()]))
+        .chain(
+            local_files
+                .iter()
+                .map(|file| views::sanitized_line([file.path.as_str(), LOCAL_FILE_MARK])),
+        )
+        .chain(
+            local_error.iter().map(|error| views::sanitized_line([FILES_LEFT_OUT, error.as_str()])),
+        )
+        .collect::<String>();
+    let report = ProviderFilesReport { files, local_files, local_error };
+    Output::new(FILES_COMMAND, &report, text)
+}
+
+async fn local_files(
+    (scope, path): (Arc<RepositoryScope>, PathBuf),
+    service: &gitvane_core::provider_service::ProviderService,
+    sql: &Arc<store::SqlStore>,
+    review: &WorkspaceReview,
+    (base_oid, head_oid): (Option<String>, String),
+    listed: &[ProviderChangedFile],
+) -> Result<Vec<ProviderChangedFile>, Error> {
+    let base_oid =
+        base_oid.ok_or_else(|| Error::Validation { reason: FILES_BASE_UNKNOWN.to_owned() })?;
+    let base_oid =
+        prepare_review_comparison(review, base_oid, head_oid.clone(), sql, service, scope).await?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: FILES_PATH_UNREADABLE.to_owned() })?;
+    let found = local_review_files(path, &base_oid, &head_oid)?;
+    missing_from_provider(listed, found)
 }

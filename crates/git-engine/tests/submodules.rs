@@ -91,6 +91,7 @@ const NAME_ESCAPING_PARENT: &str = "../escape";
 const SENTINEL_FILE: &str = "sentinel.txt";
 const SENTINEL_BODY: &str = "sentinel\n";
 
+const FOREIGN_STORE: &str = "belongs to another folder";
 const HTTPS_URL: &str = "https://carol:s3cr3t@example.test/org/repo.git?token=abc#fragment";
 const UNREACHABLE_HTTPS_URL: &str = "https://127.0.0.1:1/repository.git";
 const HTTPS_DISPLAY: &str = "https://example.test/org/repo.git";
@@ -1133,4 +1134,130 @@ fn a_relative_submodule_url_resolves_against_the_parent_remote() {
     assert_eq!(child.head().unwrap().target(), Some(recorded));
     let source = root.join("elsewhere/lib.git");
     assert_eq!(child.find_remote("origin").unwrap().url().unwrap(), source.to_str().unwrap());
+}
+
+struct Removed {
+    fixture: Fixture,
+    folder: PathBuf,
+    store: PathBuf,
+}
+
+impl Removed {
+    fn new(store: &str, prepare: impl FnOnce(&Repository)) -> Self {
+        let fixture = Fixture::new();
+        fixture.init_alpha(UNREACHABLE_HTTPS_URL);
+        let folder = fixture.parent_path().join(ALPHA_PATH);
+        let child = Repository::open(&folder).unwrap();
+        child.remote("origin", UNREACHABLE_HTTPS_URL).unwrap();
+        child.config().unwrap().set_str(WORKTREE_KEY, &folder.to_string_lossy()).unwrap();
+        prepare(&child);
+        drop(child);
+        let store = fixture.parent_path().join(MODULES_DIRECTORY).join(store);
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        std::fs::rename(folder.join(GIT_MARKER), &store).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        Self { fixture, folder, store }
+    }
+
+    fn update(&self) -> Result<(), Error> {
+        git_engine::update_submodule_to_recorded_commit(
+            &self.fixture.parent_argument(),
+            ALPHA_PATH,
+            None,
+            || Ok(()),
+        )
+    }
+
+    fn assert_restored(&self) {
+        self.update().unwrap();
+        let body = std::fs::read_to_string(self.folder.join(CHILD_FILE)).unwrap();
+        assert_eq!(body, CHILD_BODY);
+        let link = std::fs::read_to_string(self.folder.join(GIT_MARKER)).unwrap();
+        let target = link.strip_prefix(GITDIR_PREFIX).unwrap().trim_end();
+        assert_eq!(Path::new(target), self.store.canonicalize().unwrap());
+    }
+
+    fn assert_refused(&self, expected: &str) {
+        let index = std::fs::read(self.store.join(INDEX_FILE)).unwrap();
+        let result = self.update();
+        assert!(
+            matches!(&result, Err(Error::Validation { reason }) if reason.contains(expected)),
+            "{result:?}"
+        );
+        assert!(!self.folder.join(GIT_MARKER).exists());
+        assert_eq!(std::fs::read(self.store.join(INDEX_FILE)).unwrap(), index);
+    }
+}
+
+fn point_worktree(child: &Repository, recorded: &str) {
+    child.config().unwrap().set_str(WORKTREE_KEY, recorded).unwrap();
+}
+
+#[test]
+fn update_recreates_a_removed_submodule_folder_from_its_stored_repository() {
+    Removed::new(ALPHA_NAME, |_| ()).assert_restored();
+    Removed::new(ALPHA_PATH, |_| ()).assert_restored();
+    Removed::new(ALPHA_NAME, |child| point_worktree(child, "../../../libs/moved-away"))
+        .assert_restored();
+}
+
+#[test]
+fn a_stored_repository_of_another_folder_or_with_staged_changes_is_refused() {
+    Removed::new(ALPHA_NAME, |child| point_worktree(child, "../../../libs"))
+        .assert_refused(FOREIGN_STORE);
+    Removed::new(ALPHA_NAME, |child| {
+        child.config().unwrap().set_bool("extensions.worktreeConfig", true).unwrap();
+        std::fs::write(
+            child.path().join("config.worktree"),
+            "[core]\n\tworktree = ../../../libs\n",
+        )
+        .unwrap();
+    })
+    .assert_refused(FOREIGN_STORE);
+    Removed::new(ALPHA_NAME, |child| {
+        write_file(child.workdir().unwrap(), UNTRACKED_FILE, UNTRACKED_BODY);
+        test_support::stage(child, UNTRACKED_FILE);
+    })
+    .assert_refused("staged changes");
+}
+
+#[test]
+fn a_stored_repository_with_another_address_is_used_after_sync() {
+    let removed = Removed::new(ALPHA_NAME, |child| {
+        child.remote_set_url("origin", HTTPS_DISPLAY).unwrap();
+    });
+    removed.assert_refused("another address");
+    git_engine::sync_submodule_url(&removed.fixture.parent_argument(), ALPHA_PATH).unwrap();
+    removed.assert_restored();
+}
+
+#[test]
+fn the_store_named_like_the_path_is_left_to_the_submodule_of_that_name() {
+    let removed = Removed::new(ALPHA_PATH, |_| ());
+    let declared = [
+        declaration(ALPHA_NAME, ALPHA_PATH, UNREACHABLE_HTTPS_URL),
+        declaration(ALPHA_PATH, BETA_PATH, UNREACHABLE_HTTPS_URL),
+    ];
+    removed.fixture.declare(&declared);
+    assert!(removed.update().is_err());
+    assert!(!removed.folder.join(GIT_MARKER).exists());
+    assert!(removed.store.join(INDEX_FILE).is_file());
+}
+
+#[test]
+fn a_failed_update_takes_back_only_the_link_it_wrote() {
+    let removed = Removed::new(ALPHA_NAME, |_| ());
+    let link = removed.folder.join(GIT_MARKER);
+    let recorded = Repository::open_bare(&removed.store).unwrap().head().unwrap().target().unwrap();
+
+    removed.fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(1));
+    assert!(removed.update().is_err());
+    assert!(!link.exists());
+    assert!(removed.store.join(CONFIG_FILE).is_file());
+
+    removed.fixture.stage_gitlink(ALPHA_PATH, recorded);
+    removed.assert_restored();
+    removed.fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(1));
+    assert!(removed.update().is_err());
+    assert!(link.is_file());
 }

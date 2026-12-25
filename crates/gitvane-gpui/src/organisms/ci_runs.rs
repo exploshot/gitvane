@@ -246,7 +246,9 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
         let blocked = support.and_then(|support| support.blocked(action)).map(|blocked| {
             let reason = ci_blocked_reason(blocked);
             match blocked {
-                CiBlocked::Provider => SharedString::from(copy::ci_action_blocked(label, reason)),
+                CiBlocked::Provider | CiBlocked::ServerVersion => {
+                    SharedString::from(copy::ci_action_blocked(label, reason))
+                }
                 _ => SharedString::from(reason),
             }
         });

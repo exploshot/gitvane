@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use workspace_runtime::code_index::{CodeSearchReport, DEFAULT_CODE_SEARCH_LIMIT};
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::tool_patch::{is_secret_path, without_secrets};
 
 pub const RETRIEVAL_REVISION: &str = "HEAD";
 pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
@@ -51,6 +52,13 @@ impl Budget {
         self.entries += 1;
         true
     }
+}
+
+async fn reviews_automatically<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+) -> Result<bool> {
+    Ok(source.review_range(grant).await?.is_some_and(|range| range.automatic))
 }
 
 async fn list_blobs<S: ToolReadSource>(
@@ -99,7 +107,15 @@ pub(crate) async fn code_grep<S: ToolReadSource>(
     let mut budget = Budget::new();
     let mut excerpts = Vec::new();
     let mut truncated = report.truncated || report.lines_truncated;
-    for found in report.matches {
+    let automatic = reviews_automatically(source, grant).await?;
+    for mut found in report.matches {
+        if automatic {
+            if is_secret_path(&found.path) {
+                truncated = true;
+                continue;
+            }
+            found.text = without_secrets(&found.text, true);
+        }
         let Some(oid) = oids.get(&found.path) else {
             return Err(rejected(AgentToolingRejection::RejectedResult));
         };
@@ -258,6 +274,10 @@ pub(crate) async fn blob_read<S: ToolReadSource>(
     request: &BlobReadRequest,
     checkpoint: ReadCheckpoint,
 ) -> Result<ToolResult> {
+    let automatic = reviews_automatically(source, grant).await?;
+    if automatic && is_secret_path(request.path.as_str()) {
+        return Err(rejected(AgentToolingRejection::PathRejected));
+    }
     let listed = list_blobs(
         source,
         grant,
@@ -272,7 +292,7 @@ pub(crate) async fn blob_read<S: ToolReadSource>(
     if !named {
         return Err(rejected(AgentToolingRejection::PathRejected));
     }
-    let object = source
+    let mut object = source
         .read(
             grant,
             ReadOperation::ReadObject {
@@ -285,6 +305,9 @@ pub(crate) async fn blob_read<S: ToolReadSource>(
         .into_read_object()?;
     if object.kind != BLOB_KIND {
         return Err(rejected(AgentToolingRejection::OidRejected));
+    }
+    if automatic {
+        object.pretty = without_secrets(&object.pretty, false);
     }
     let slice = slice_lines(&object.pretty, request.line_range)?;
     Ok(ToolResult::BlobRead {

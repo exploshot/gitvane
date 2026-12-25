@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 #[cfg(unix)]
-const NEW_FILE_MODE: u32 = 0o666;
+pub(crate) const NEW_FILE_MODE: u32 = 0o666;
 const FULL_SYNC_UNSUPPORTED: [i32; 3] = [libc::ENOTSUP, libc::EINVAL, libc::ENOTTY];
 
 pub(crate) fn sync_file(file: &fs::File) -> io::Result<()> {
@@ -65,6 +65,23 @@ pub(crate) fn publish_prefixed(
 
 pub(crate) fn publish_if_matches(path: &Path, bytes: &[u8], expected: &[u8]) -> io::Result<bool> {
     publish_inner_with_prefix(path, bytes, false, Some(expected), None, None)
+}
+
+pub(crate) fn holds(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    let current = match open_original(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let expected_len = u64::try_from(expected.len()).map_err(io::Error::other)?;
+    if current.metadata()?.len() != expected_len {
+        return Ok(false);
+    }
+    let limit =
+        expected_len.checked_add(1).ok_or_else(|| io::Error::other("preimage too large"))?;
+    let mut actual = Vec::new();
+    current.take(limit).read_to_end(&mut actual)?;
+    Ok(actual == expected)
 }
 
 fn publish_inner_with_prefix(
@@ -126,23 +143,10 @@ fn publish_inner_with_prefix(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    if let Some(expected) = expected {
-        let current = match open_original(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        let expected_len = u64::try_from(expected.len()).map_err(io::Error::other)?;
-        if current.metadata()?.len() != expected_len {
-            return Ok(false);
-        }
-        let limit =
-            expected_len.checked_add(1).ok_or_else(|| io::Error::other("preimage too large"))?;
-        let mut actual = Vec::new();
-        current.take(limit).read_to_end(&mut actual)?;
-        if actual != expected {
-            return Ok(false);
-        }
+    if let Some(expected) = expected
+        && !holds(path, expected)?
+    {
+        return Ok(false);
     }
     if create_new {
         temporary.persist_noclobber(path).map_err(|error| error.error)?;
@@ -155,7 +159,7 @@ fn publish_inner_with_prefix(
 }
 
 #[cfg(unix)]
-fn copy_metadata(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
+pub(crate) fn copy_metadata(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
     let source = original.metadata()?;
     let destination = replacement.metadata()?;
     if (source.uid() != destination.uid() || source.gid() != destination.gid())
@@ -237,16 +241,16 @@ fn copy_xattrs(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn open_original(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_original(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
 }
 
 #[cfg(not(unix))]
-fn open_original(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_original(path: &Path) -> io::Result<fs::File> {
     fs::File::open(path)
 }
 
-fn ensure_writable(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+pub(crate) fn ensure_writable(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
     if metadata.permissions().readonly() {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "destination is read only"));
     }

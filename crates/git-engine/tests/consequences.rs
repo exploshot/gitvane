@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git_engine::preview_destructive_operation;
 use git2::{Oid, Repository};
-use shared_types::DestructiveOperation;
+use shared_types::{DeletionLoss, DestructiveOperation};
 use test_support::stage;
 
 const TYPES_SOURCE: &str = include_str!("../../shared-types/src/lib.rs");
@@ -24,6 +24,8 @@ const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 const FIRST_MAINLINE_INDEX: u32 = 1;
+const FILES_OVER_THE_LIMIT: usize = 11;
+const LARGE_FILE_BYTES: u64 = 49 * 1024 * 1024;
 
 struct Fixture {
     path: PathBuf,
@@ -118,6 +120,92 @@ fn remove_worktree_with_branch(worktree_path: &str) -> DestructiveOperation {
     }
 }
 
+const ORPHAN_BRANCH: &str = "orphan";
+const HELD_TAG: &str = "held";
+const UNTRACKED_FILE: &str = "gamma.txt";
+const CHANGED_CONTENT: &str = "changed\n";
+
+fn deletion_operations(fixture: &Fixture) -> [DestructiveOperation; 4] {
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip = fixture.repo.find_commit(fixture.tip).unwrap();
+    let orphan = fixture
+        .repo
+        .commit(None, &signature, &signature, ORPHAN_BRANCH, &tip.tree().unwrap(), &[&tip])
+        .unwrap();
+    let orphan = fixture.repo.find_commit(orphan).unwrap();
+    fixture.repo.branch(ORPHAN_BRANCH, &orphan, false).unwrap();
+    fixture.repo.tag_lightweight(HELD_TAG, orphan.as_object(), false).unwrap();
+    write_file(&fixture.path, FILE_A, CHANGED_CONTENT);
+    write_file(&fixture.path, UNTRACKED_FILE, CHANGED_CONTENT);
+    let stash = Repository::open(&fixture.path)
+        .unwrap()
+        .stash_save(&signature, "wip", Some(git2::StashFlags::INCLUDE_UNTRACKED))
+        .unwrap();
+    write_file(&fixture.path, FILE_B, CHANGED_CONTENT);
+    [
+        DestructiveOperation::DeleteBranches {
+            branch_names: vec![ORPHAN_BRANCH.to_string()],
+            remote: None,
+        },
+        DestructiveOperation::DeleteTag { name: HELD_TAG.to_string() },
+        DestructiveOperation::DropStash { oid: stash.to_string() },
+        DestructiveOperation::DiscardFiles { paths: vec![FILE_B.to_string()] },
+    ]
+}
+
+#[test]
+fn deletion_previews_say_what_would_be_lost() {
+    let fixture = Fixture::new("consequences-deletion");
+    let previews = deletion_operations(&fixture).map(|operation| {
+        preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(())).unwrap()
+    });
+    let lost = previews.each_ref().map(|preview| preview.discarded_commits.len());
+    assert_eq!(lost, [0, 0, 0, 0], "the tag still holds the orphan commit");
+    assert_eq!(previews[3].discarded_paths, [FILE_B]);
+    assert_eq!(
+        previews.map(|preview| preview.loss.unwrap()),
+        [
+            DeletionLoss::Branches { merged: Some(false), published: false },
+            DeletionLoss::Tag { commit_reachable: Some(true) },
+            DeletionLoss::Stash { files: 2, only_copy: true },
+            DeletionLoss::Files { files: 1, bytes: CHANGED_CONTENT.len() as u64, unsaved: 0 },
+        ]
+    );
+    fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();
+    let alone = preview_destructive_operation(
+        fixture.repo_path(),
+        &DestructiveOperation::DeleteBranches {
+            branch_names: vec![ORPHAN_BRANCH.to_string()],
+            remote: None,
+        },
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(alone.discarded_commits.len(), 1);
+}
+
+#[test]
+fn a_symbolic_ref_holds_nothing_and_an_unsavable_file_is_announced() {
+    let fixture = Fixture::new("consequences-holders");
+    deletion_operations(&fixture);
+    fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();
+    let branch_ref = format!("refs/heads/{ORPHAN_BRANCH}");
+    fixture.repo.reference_symbolic(ORIGIN_HEAD, &branch_ref, false, "stale").unwrap();
+    std::fs::remove_file(fixture.path.join(FILE_B)).unwrap();
+    std::os::unix::fs::symlink("/", fixture.path.join(FILE_B)).unwrap();
+    let preview = |operation| {
+        preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(())).unwrap()
+    };
+    let branch = preview(DestructiveOperation::DeleteBranches {
+        branch_names: vec![ORPHAN_BRANCH.to_string()],
+        remote: None,
+    });
+    assert_eq!(branch.discarded_commits.len(), 1);
+    assert_eq!(branch.loss, Some(DeletionLoss::Branches { merged: Some(false), published: false }));
+    let files = preview(DestructiveOperation::DiscardFiles { paths: vec![FILE_B.to_string()] });
+    assert!(matches!(files.loss, Some(DeletionLoss::Files { files: 1, unsaved: 1, .. })));
+}
+
 #[test]
 fn every_destructive_operation_variant_reaches_a_preview() {
     let fixture = Fixture::new("consequences-coverage");
@@ -135,6 +223,12 @@ fn every_destructive_operation_variant_reaches_a_preview() {
 
     let mut exercised = BTreeSet::new();
     for operation in &operations {
+        preview_destructive_operation(fixture.repo_path(), operation, &|| Ok(()))
+            .expect("every variant must dispatch to a preview");
+        let value = serde_json::to_value(operation).unwrap();
+        exercised.insert(value["kind"].as_str().unwrap().to_owned());
+    }
+    for operation in &deletion_operations(&fixture) {
         preview_destructive_operation(fixture.repo_path(), operation, &|| Ok(()))
             .expect("every variant must dispatch to a preview");
         let value = serde_json::to_value(operation).unwrap();
@@ -237,4 +331,39 @@ fn the_short_note_names_the_consequence_before_the_shortened_branches() {
         "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
          this. 1 commit is already on origin/main and 2 more."
     );
+}
+
+#[test]
+fn a_discard_too_large_to_save_is_announced_for_every_path() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let fixture = Fixture::new("consequences-size-limit");
+    let names: Vec<String> =
+        (0..FILES_OVER_THE_LIMIT).map(|index| format!("big-{index}.bin")).collect();
+    for name in &names {
+        write_file(&fixture.path, name, INITIAL_CONTENT);
+        stage(&fixture.repo, name);
+    }
+    for (name, marker) in names.iter().zip(0_u8..) {
+        let mut file =
+            std::fs::OpenOptions::new().write(true).open(fixture.path.join(name)).unwrap();
+        file.seek(SeekFrom::Start(LARGE_FILE_BYTES - 1)).unwrap();
+        file.write_all(&[marker]).unwrap();
+    }
+
+    let preview = preview_destructive_operation(
+        fixture.repo_path(),
+        &DestructiveOperation::DiscardFiles { paths: names },
+        &|| Ok(()),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        preview.loss,
+        Some(DeletionLoss::Files {
+            files: FILES_OVER_THE_LIMIT,
+            unsaved: FILES_OVER_THE_LIMIT,
+            ..
+        })
+    ));
 }

@@ -9,7 +9,7 @@ const KEY: &str = "#7";
 
 fn issue(url: &str) -> ProviderReferenceOutcome {
     ProviderReferenceOutcome::Issue {
-        issue: ProviderIssue {
+        issue: Box::new(ProviderIssue {
             number: 7,
             id: "7".to_owned(),
             title: "Crash on open".to_owned(),
@@ -24,7 +24,7 @@ fn issue(url: &str) -> ProviderReferenceOutcome {
             description: None,
             comment_count: None,
             details: None,
-        },
+        }),
     }
 }
 

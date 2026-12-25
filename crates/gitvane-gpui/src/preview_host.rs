@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::agent_run_egress::install_gateways;
@@ -16,6 +17,7 @@ use workspace_runtime::preview::{
     PreviewLaunch, PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::read_report;
+use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 use crate::model::{preview_edit_result, preview_rejection_line};
 
@@ -27,6 +29,7 @@ const PREVIEW_CLOSE_OPERATION: &str = "preview_close";
 const PREVIEW_PAGE_OPERATION: &str = "preview_page";
 const PREVIEW_REPORT_OPERATION: &str = "preview_report";
 const PREVIEW_PUBLISH_OPERATION: &str = "preview_publish";
+const PREVIEW_COPY_OPERATION: &str = "preview_copy_configuration";
 
 pub struct PreviewHost {
     store: Arc<store::SqlStore>,
@@ -170,6 +173,32 @@ pub async fn edit(
         service.edit_configuration(repository_text(&path)?, identity, edit).await?,
     )?;
     open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn copy_configuration(
+    service: Arc<PreviewService>,
+    dashboard: Arc<DashboardSession>,
+    path: PathBuf,
+    source: PreviewIdentity,
+    target: PreviewIdentity,
+) -> Result<PreviewReview> {
+    let pull_request_id = target.pull_request_id.clone();
+    let revision = target.revision.clone();
+    let copying = Arc::clone(&service);
+    run_blocking(PREVIEW_COPY_OPERATION, move || copying.copy_configuration(source, target))
+        .await?;
+    open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn file_routes(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    revision: String,
+    source_prefix: String,
+    file: String,
+    cancel: Arc<AtomicBool>,
+) -> Result<PreviewFileRoutes> {
+    service.file_routes(repository_text(&path)?, revision, source_prefix, file, cancel).await
 }
 
 pub async fn export(

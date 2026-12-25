@@ -403,6 +403,31 @@ fn pull_fast_forwards_the_current_branch() {
     assert_eq!(repo.head().unwrap().target(), Some(advanced));
 }
 
+#[test]
+fn pull_stashes_blocking_changes_only_when_asked() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "pull-stash-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let advanced = commit_in_bare(&bare, &branch, fixture.head);
+    std::fs::write(fixture.path.join("advance.txt"), "local change\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    assert_ne!(exit, 0, "{reply}");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["pull", "--policy", "fast-forward-only", "--stash", "--include-untracked"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(repo.head().unwrap().target(), Some(advanced));
+}
+
 fn pull_without_policy_in(repository: &Path, global_config: &Path) -> (i32, serde_json::Value) {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
@@ -657,6 +682,30 @@ fn push_delete_refuses_stale_expected_remote_oid() {
     );
 }
 
+#[test]
+fn push_delete_removes_a_remote_tag_under_the_expected_value() {
+    let fixture = common::repository();
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v1", head.as_object(), false).unwrap();
+    let bare_path = init_bare_remote(fixture.temp.path(), "delete-tag-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", "refs/tags/v1"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let delete = ["push", "origin", "refs/tags/v1", "--delete", "--expected-remote-oid"];
+
+    let stale = "1".repeat(40);
+    let (exit, reply) = json_in(&fixture.path, delete.into_iter().chain([stale.as_str()]));
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "remote_branch_delete_refused", "refused");
+    assert!(bare.find_reference("refs/tags/v1").is_ok());
+
+    let held = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, delete.into_iter().chain([held.as_str()]));
+    assert_eq!(exit, 0, "{reply}");
+    assert!(bare.find_reference("refs/tags/v1").is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn insecure_token_file_refusal_redacts_json_and_stderr() {
@@ -760,4 +809,52 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
     assert_eq!(reply["result"]["data"]["advertisedRemoteOid"], advanced.to_string());
     assert_eq!(reply["result"]["data"]["localOid"], local.to_string());
     assert_eq!(bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(), Some(local));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_pull_keeps_staged_content_and_refuses_an_untracked_file_in_the_way() {
+    use crate::remote_repository_settings::{call, fixture};
+    const NOTES: &str = "notes.txt";
+    let lines = |first: &str, last: &str| format!("{first}\nb\nc\nd\ne\nf\ng\nh\n{last}\n");
+    let fixture = fixture().await;
+    let repository = &fixture.repository;
+    common::configure_identity(&repository.repo);
+    let base = common::commit_path(&repository.repo, NOTES, lines("a", "i"), "notes");
+    let branch = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(repository.temp.path(), "daemon-pull-remote.git");
+    add_remote(&repository.repo, "origin", &bare_path);
+    let seed = json_in(&repository.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let signature = test_support::signature("Remote fixture", "remote@example.invalid");
+    let reference = format!("refs/heads/{branch}");
+    let advance = |parent, files: &[(&str, &str)]| {
+        commit_child_tree(&bare, Some(&reference), parent, files, "advance", &signature)
+    };
+    let index_notes = || {
+        let mut index = repository.repo.index().unwrap();
+        index.read(true).unwrap();
+        let entry = index.get_path(Path::new(NOTES), 0).unwrap();
+        String::from_utf8(repository.repo.find_blob(entry.id).unwrap().content().to_vec()).unwrap()
+    };
+    let pull = ["pull", "--policy", "fast-forward-only", "--carry", "--include-untracked"];
+
+    let first = advance(base, &[(NOTES, &lines("remote", "i"))]);
+    std::fs::write(repository.path.join(NOTES), lines("a", "staged")).unwrap();
+    test_support::stage(&repository.repo, NOTES);
+    std::fs::write(repository.path.join(NOTES), lines("a", "unstaged")).unwrap();
+    let reply = call(&fixture, true, &pull).await;
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(index_notes(), lines("remote", "staged"), "{reply}");
+    let worktree = std::fs::read_to_string(repository.path.join(NOTES)).unwrap();
+    assert_eq!(worktree, lines("remote", "unstaged"));
+
+    advance(first, &[("advance.txt", "advanced\n")]);
+    std::fs::write(repository.path.join("advance.txt"), "local change\n").unwrap();
+    let reply = call(&fixture, true, &pull).await;
+    assert_eq!(reply["code"], "switch_mutation_refused", "{reply}");
+    assert_eq!(repository.repo.head().unwrap().target(), Some(first), "{reply}");
+    let untracked = std::fs::read_to_string(repository.path.join("advance.txt")).unwrap();
+    assert_eq!(untracked, "local change\n", "{reply}");
+    assert!(repository.repo.refname_to_id("refs/stash").is_err(), "{reply}");
 }

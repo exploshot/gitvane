@@ -156,6 +156,7 @@ fn unread_workflow_runs(head: &str) -> ProviderCheck {
         run_number: None,
         attempt: None,
         failure_excerpt: None,
+        superseded: false,
     }
 }
 

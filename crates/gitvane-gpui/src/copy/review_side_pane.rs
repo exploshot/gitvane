@@ -5,11 +5,22 @@ use shared_types::provider::{
 
 use gpui::SharedString;
 
-use crate::model::ReviewThreadState;
+use crate::model::{ReviewThreadState, ThreadFilter};
 
 pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
+pub const REVIEW_THREADS_MINE_UNKNOWN: &str = "The signed-in account of this connection is unknown";
+pub const REVIEW_THREADS_NO_MATCH: &str = "No threads match";
+pub fn thread_filter_title(filter: ThreadFilter) -> &'static str {
+    match filter {
+        ThreadFilter::Open => "Open",
+        ThreadFilter::Outdated => "Outdated",
+        ThreadFilter::Resolved => "Resolved",
+        ThreadFilter::Mine => "Mine",
+        ThreadFilter::Bots => "Bots",
+    }
+}
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
 pub fn review_count_loading_more(count: usize) -> String {
     format!("{count}+")
@@ -114,6 +125,8 @@ pub fn review_list_position(position: usize, total: usize) -> String {
 pub fn review_stack_link(position: usize, total: usize) -> String {
     format!("Part of a stack \u{b7} {position} of {total}")
 }
+pub const REVIEW_STACK_OTHER_BRANCHES: &str = "Other branches";
+pub const REVIEW_STACK_LOWER_SETTLED: &str = "Lower layers are already merged or closed";
 pub fn review_stack_designation(designation: &str) -> String {
     format!("Part of stack {designation}")
 }
@@ -121,7 +134,7 @@ pub const REVIEW_STACK_NAVIGATION_FAILED: &str = "Could not open the neighbourin
 pub const REVIEW_STACK_NO_NEIGHBOUR: &str = "No further layer of this stack has a pull request";
 pub const REVIEW_STACK_ABSENT: &str = "This pull request is not part of a stack";
 pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack and owners";
-pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
+pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stack of this pull request";
 pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
 pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
@@ -180,8 +193,8 @@ pub const REVIEW_CHECK_LOG_COPY_UNAVAILABLE: &str = "There is no log text to cop
 pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
 pub const REVIEW_CHECK_LOG_HINTS: &str =
     "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
-pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
-pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
+pub const REVIEW_COLLAPSE_ALL: &str = "Collapse all";
+pub const REVIEW_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 const NO_CURRENT_ERROR: &str = "\u{2013}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {

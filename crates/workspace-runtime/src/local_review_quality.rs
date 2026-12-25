@@ -8,13 +8,12 @@ use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     GetLatestLocalCheckRunRequest, ListLocalReviewThreadsRequest, LocalCheckRun,
-    LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
-    LocalMergeRefusal, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestDiff,
-    LocalPullRequestDiffRefusal, LocalPullRequestId, LocalPullRequestProjection,
-    LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
-    LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
-    LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
+    LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeRefusal,
+    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestDiff, LocalPullRequestDiffRefusal,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment, LocalReviewThread,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome,
     LocalReviewUnreadableCause as Cause, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
@@ -36,13 +35,9 @@ use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const INVALID_PATH: &str = "local review repository path is not UTF-8";
-const INVALID_CLOCK: &str = "local review projection timestamp is unavailable";
+const INVALID_CLOCK: &str = "local review timestamp is unavailable";
 const REVISION_EXHAUSTED: &str = "Local pull request revision counter is exhausted";
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
-const MERGED_PULL_REQUEST_MISSING: &str = "merged local pull request is missing";
-const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unreadable";
-const PROJECTION_OPERATION: &str = "local_pull_request_projection";
-const PROJECTION_TABLE: &str = "local_pull_request_projection";
 
 fn path_str(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: INVALID_PATH.to_owned() })
@@ -86,69 +81,11 @@ pub fn record(
     }
 }
 
-pub async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
-    store
-        .upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
-            record,
-            projected_at: timestamp()?,
-            generation: None,
-        })
-        .await
-}
-
-pub async fn publish_if_unchanged(
-    store: &store::SqlStore,
-    record: LocalPullRequestRecord,
-    expected: Option<store::LocalPullRequestProjectionRecord>,
-) -> Result<bool> {
-    store
-        .upsert_local_pull_request_projection_if_unchanged(
-            store::LocalPullRequestProjectionRecord {
-                record,
-                projected_at: timestamp()?,
-                generation: None,
-            },
-            expected,
-        )
-        .await
-}
-
-pub fn projection_failure(error: Error) -> LocalReviewProjectionFailure {
-    match error {
-        Error::Store { operation, table, detail } => {
-            LocalReviewProjectionFailure { operation: operation.to_owned(), table, detail }
-        }
-        error => LocalReviewProjectionFailure {
-            operation: PROJECTION_OPERATION.to_owned(),
-            table: PROJECTION_TABLE.to_owned(),
-            detail: error.to_string(),
-        },
-    }
-}
-
-pub async fn create(
+pub fn create(
     path: &Path,
-    store: &store::SqlStore,
     request: CreateLocalPullRequestRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalPullRequestCreateOutcome> {
-    create_with_publish(path, request, environment, |record| async {
-        publish(store, record).await?;
-        Ok(LocalPullRequestProjection::Current)
-    })
-    .await
-}
-
-pub async fn create_with_publish<F, Fut>(
-    path: &Path,
-    request: CreateLocalPullRequestRequest,
-    environment: git_engine::GitEnvironmentPolicy,
-    publish_record: F,
-) -> Result<LocalPullRequestCreateOutcome>
-where
-    F: FnOnce(LocalPullRequestRecord) -> Fut,
-    Fut: Future<Output = Result<LocalPullRequestProjection>>,
-{
     let identity = identity(path)?;
     let engine = git_engine::CreateLocalPullRequestRequest {
         id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
@@ -158,9 +95,7 @@ where
     };
     match git_engine::create_local_pull_request(path_str(path)?, &engine, environment)? {
         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
-            let record = record(identity, &value);
-            let projection = publish_record(record.clone()).await?;
-            Ok(LocalPullRequestCreateOutcome::Created { record, projection })
+            Ok(LocalPullRequestCreateOutcome::Created { record: record(identity, &value) })
         }
         git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
             let reason = match reason {
@@ -179,29 +114,11 @@ where
     }
 }
 
-pub async fn advance(
+pub fn advance(
     path: &Path,
-    store: &store::SqlStore,
     request: AdvanceLocalPullRequestHeadRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalPullRequestAdvanceOutcome> {
-    advance_with_publish(path, request, environment, |record| async {
-        publish(store, record).await?;
-        Ok(LocalPullRequestProjection::Current)
-    })
-    .await
-}
-
-pub async fn advance_with_publish<F, Fut>(
-    path: &Path,
-    request: AdvanceLocalPullRequestHeadRequest,
-    environment: git_engine::GitEnvironmentPolicy,
-    publish_record: F,
-) -> Result<LocalPullRequestAdvanceOutcome>
-where
-    F: FnOnce(LocalPullRequestRecord) -> Fut,
-    Fut: Future<Output = Result<LocalPullRequestProjection>>,
-{
     let identity = identity(path)?;
     let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
         id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
@@ -210,9 +127,7 @@ where
     };
     match git_engine::advance_local_pull_request_head(path_str(path)?, &engine, environment)? {
         git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
-            let record = record(identity, &value);
-            let projection = publish_record(record.clone()).await?;
-            Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
+            Ok(LocalPullRequestAdvanceOutcome::Advanced { record: record(identity, &value) })
         }
         git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
             use git_engine::LocalPullRequestAdvanceRefusal as Engine;
@@ -782,42 +697,10 @@ async fn merge_with_target(
             )
         })?,
     };
-    if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
-        let projection_result = match admitted(scope.as_deref(), admission, path, || {
-            git_engine::open_local_pull_request(worktree, &id)
-        }) {
-            Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {
-                publish(store, record(LocalRepositoryIdentity::new(worktree), &value)).await
-            }
-            Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
-                Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
-            }
-            Ok(git_engine::OpenLocalPullRequestOutcome::Refused(_)) => {
-                Err(Error::Validation { reason: MERGED_PULL_REQUEST_UNREADABLE.to_owned() })
-            }
-            Err(error) => Err(error),
-        };
-        if let Err(error) = settle_local_deliveries(store, common).await {
-            tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
-        }
-        return Ok(completed_merge(outcome, projection_result));
+    if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. })
+        && let Err(error) = settle_local_deliveries(store, common).await
+    {
+        tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
     }
     Ok(outcome)
-}
-
-pub fn completed_merge(
-    outcome: MergeLocalPullRequestOutcome,
-    projection_result: Result<()>,
-) -> MergeLocalPullRequestOutcome {
-    match outcome {
-        MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, .. } => {
-            let projection = if projection_result.is_ok() {
-                LocalMergeProjection::Current
-            } else {
-                LocalMergeProjection::RebuildPending
-            };
-            MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, projection }
-        }
-        refused => refused,
-    }
 }

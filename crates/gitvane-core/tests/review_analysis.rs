@@ -11,12 +11,11 @@ use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
     ensure_stored_review_link_available, project_review_file, resolve_review_pull_request_id,
 };
-use providers::transport::{
-    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
-};
+use gitvane_core::review_comparison::prepare_review_comparison;
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode};
 use serde_json::json;
-use shared_errors::Error;
+use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewPriority, WorkspaceReview,
@@ -25,21 +24,19 @@ use shared_types::{
         ProviderTokenKind,
     },
 };
-use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::{GrantSource, RepositoryScope};
 const STORE_DIRECTORY: &str = "app";
 const CACHE_DIRECTORY: &str = "cache";
 const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
-const HOST: &str = "github.com";
 const API_ORIGIN: &str = "https://api.github.com:443";
 const WEB_ORIGIN: &str = "https://github.com:443";
 const REMOTE_ID: &str = "42";
 const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1001";
 const FULL_PATH: &str = "fixture/repository";
-const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
 
 struct MissingRepositoryHttp {
     status: StatusCode,
@@ -67,6 +64,25 @@ impl HttpTransport for MissingRepositoryHttp {
     }
 }
 
+fn github_profile() -> ProviderProfile {
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: API_ORIGIN.to_owned(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
+}
+
 async fn connected_service(
     directory: &std::path::Path,
     transport: Arc<dyn HttpTransport>,
@@ -75,22 +91,7 @@ async fn connected_service(
         Arc::new(store::open_app_sql_store(&directory.join(STORE_DIRECTORY)).expect("sql store"));
     let service = provider_service_support::restored(
         sql,
-        &ProviderProfile {
-            account: ProviderAccount {
-                connection_id: CONNECTION_ID.to_owned(),
-                kind: ProviderKind::GitHub,
-                deployment: ProviderDeployment::Cloud,
-                account_id: REMOTE_ACCOUNT_ID.to_owned(),
-                login: "fixture".to_owned(),
-                api_origin: API_ORIGIN.to_owned(),
-                web_origin: WEB_ORIGIN.to_owned(),
-                server_version: None,
-            },
-            token_kind: ProviderTokenKind::PersonalAccess,
-            proxy: None,
-            trusted_root_pem: None,
-            oauth: None,
-        },
+        &github_profile(),
         transport,
         SpendCaller::ManualRefresh,
     )
@@ -323,23 +324,16 @@ async fn linked_repository_fixture()
     let store = Arc::new(
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
-    let account_id = store::RecordId::generate().expect("account id");
     let repository_id = store::RecordId::generate().expect("repository id");
-    let account = store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse(HOST).expect("host"),
-        origin: InstanceOrigin::parse(WEB_ORIGIN).expect("origin").canonical(),
-        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
-        credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
-            .expect("credential reference"),
-        login: Some("fixture".to_owned()),
-    };
-    store.upsert_provider_account(account).await.expect("account stored");
+    let profile = github_profile();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("profile scope");
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &profile.account)
+            .expect("account registration");
+    let account = store.register_provider_account(registration).await.expect("account stored");
     let repository = store::ProviderRepositoryRecord {
         id: repository_id.clone(),
-        provider_account_id: account_id,
+        provider_account_id: account.id,
         remote_repository_id: REMOTE_ID.to_owned(),
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),
@@ -362,6 +356,71 @@ async fn linked_repository_fixture()
     store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
+}
+
+async fn merge_base_of_linked(
+    service: &ProviderService,
+    store: &Arc<store::SqlStore>,
+    checkout: &std::path::Path,
+    base: &str,
+    head: &str,
+) -> shared_errors::Result<String> {
+    let scope = Arc::new(RepositoryScope::default());
+    let identity =
+        workspace_runtime::repository_scope::repository_identity_from_directory(checkout)?;
+    scope.grant_repository_identity(identity, checkout, GrantSource::UserDialog)?;
+    let linked = WorkspaceReview {
+        connection_id: CONNECTION_ID.to_owned(),
+        remote_id: REMOTE_ID.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+        number: 7,
+    };
+    prepare_review_comparison(&linked, base.to_owned(), head.to_owned(), store, service, scope)
+        .await
+}
+
+#[tokio::test]
+async fn a_review_comparison_starts_at_the_merge_base_and_refuses_what_it_cannot_fetch() {
+    let (directory, store, _, _) = linked_repository_fixture().await;
+    let checkout = directory.path().join("checkout").canonicalize().expect("checkout path");
+    let repo = git2::Repository::open(&checkout).expect("checkout");
+    let author = test_support::signature("Ada", "ada@example.test");
+    let fork_point = test_support::commit_path(&repo, "a", "one\n", "fork point", &author);
+    let start = repo.find_commit(fork_point).expect("fork point");
+    repo.branch("topic", &start, false).expect("topic");
+    let tip = test_support::commit_path(&repo, "base-only", "base\n", "base moves", &author);
+    repo.set_head("refs/heads/topic").expect("topic checked out");
+    let head = test_support::commit_path(&repo, "a", "two\n", "topic", &author);
+
+    let service = provider_service_support::restored(
+        Arc::clone(&store),
+        &github_profile(),
+        CheckedPullRequestHttp::at(PullRequestStage { head: HEAD_OID, run_readable: true }),
+        SpendCaller::ManualRefresh,
+    )
+    .await;
+    let (head, tip) = (head.to_string(), tip.to_string());
+    let base = merge_base_of_linked(&service, &store, &checkout, &tip, &head).await;
+    assert_eq!(base.expect("comparison"), fork_point.to_string());
+
+    let moved = merge_base_of_linked(&service, &store, &checkout, &tip, BASE_OID).await;
+    assert!(
+        matches!(
+            moved,
+            Err(Error::ReviewCapture { reason: ReviewCaptureRejection::FenceChangedDuringCapture })
+        ),
+        "{moved:?}"
+    );
+    let unfetchable = merge_base_of_linked(&service, &store, &checkout, BASE_OID, HEAD_OID).await;
+    assert!(
+        matches!(
+            unfetchable,
+            Err(Error::ReviewCapture {
+                reason: ReviewCaptureRejection::LocalComparisonUnavailable
+            })
+        ),
+        "{unfetchable:?}"
+    );
 }
 
 // A failed linked SSH fetch falls back to managed preparation.

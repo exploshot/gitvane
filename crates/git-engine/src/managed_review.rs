@@ -1466,7 +1466,7 @@ fn fetch(
         RemoteSession::open(request.remote.url(), credentials, RemoteIntent::Fetch, context)
             .map_err(|_| refused(Rejection::CredentialUnavailable))?;
     let mut remote = repo
-        .remote_anonymous(request.remote.url())
+        .remote_anonymous_effective(request.remote.url())
         .map_err(|_| refused(Rejection::FetchRefused))?;
     remote
         .set_advertisement_limits(MAX_ADVERTISEMENT_BYTES, MAX_ADVERTISED_REFS)

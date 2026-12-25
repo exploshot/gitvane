@@ -430,3 +430,20 @@ async fn reopen_asks_for_consent_instead_of_failing() {
         assert_eq!(reopener.opens.load(Ordering::SeqCst), 0);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_open_repository_that_left_the_recents_keeps_its_row() {
+    let fake = Fake::new(vec![entry(ALPHA)]);
+    let (service, first) = activated(&fake).await;
+    assert_eq!(first.rows.len(), 1);
+
+    assert!(service.set_open(vec![BETA.to_owned()]));
+    assert_eq!(service.refresh().await, RefreshRequest::Started);
+    let opened = settled(&service).await;
+    assert_eq!(opened.rows.len(), 2);
+    assert!(opened.row(BETA).is_some());
+
+    assert!(service.set_open(Vec::new()));
+    assert_eq!(service.refresh().await, RefreshRequest::Started);
+    assert!(settled(&service).await.row(BETA).is_none());
+}

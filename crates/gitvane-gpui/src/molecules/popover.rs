@@ -3,14 +3,21 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, FocusHandle, MouseButton,
-    MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Deferred, Div, ElementId, Entity, FocusHandle,
+    MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 
-use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
-use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
+use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface, tab_reachable};
+use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP};
+use crate::model::HighlightStep;
 use crate::molecules::IssueHover;
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
+
+const INPUT_KEY_CONTEXT: &str = "Input";
+const PANEL_KEY_CONTEXT: &str = "DropdownPanel";
+const PANEL_STOPS_SUFFIX: &str = "panel-stops";
 
 pub type DismissHandler = Rc<dyn Fn(&mut App)>;
 
@@ -46,11 +53,12 @@ pub fn popover_host(
 
 pub fn open_on_arrows(
     trigger: Stateful<Div>,
-    on_open: impl Fn(&mut App) + 'static,
+    open: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    trigger.tab_index(0).on_key_down(move |event, _, cx| {
-        if matches!(event.keystroke.key.as_str(), KEY_DOWN | KEY_UP) {
-            on_open(cx);
+    tab_reachable(trigger).on_key_down(move |event, window, cx| {
+        if !open && matches!(event.keystroke.key.as_str(), KEY_DOWN | KEY_UP) {
+            on_open(&ClickEvent::default(), window, cx);
             cx.stop_propagation();
         }
     })
@@ -107,7 +115,8 @@ pub fn dropdown_host(
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let open = panel.is_some();
-    let focus = Rc::new(RefCell::new(None));
+    let key: ElementId = id.into();
+    let focus = Rc::new(RefCell::new(None::<Entity<TriggerState>>));
     let (anchor, edge, gap_px) = match align {
         DropdownAlign::Start => (Anchor::TopLeft, div().left_0().bottom_0(), theme::SPACE_4_PX),
         DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::SPACE_4_PX),
@@ -117,6 +126,9 @@ pub fn dropdown_host(
     };
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let tracked = Rc::clone(&area);
+    let stops = Rc::new(RefCell::new(None::<Stops>));
+    let panel_stops = Rc::clone(&stops);
+    let panel_key = key.clone();
     let popover = panel.map(|panel| {
         let panel = div()
             .relative()
@@ -125,14 +137,15 @@ pub fn dropdown_host(
                     .absolute()
                     .size_full(),
             )
-            .child(panel)
+            .child(PanelStops { key: panel_key, slot: panel_stops, panel })
             .into_any_element();
         floating(panel, anchor, gap_px, width_px, SurfaceVariant::Menu)
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
     let slot = Rc::clone(&focus);
-    let trigger = TriggerFocus { key: id.into(), slot, trigger: trigger.into_any_element() };
+    let trigger =
+        TriggerFocus { key: key.clone(), open, slot, trigger: trigger.into_any_element() };
     div()
         .relative()
         .flex_none()
@@ -143,9 +156,29 @@ pub fn dropdown_host(
                 }
             })
             .on_key_down(move |event, window, cx| {
-                if event.keystroke.key == KEY_ESCAPE {
+                let pressed = event.keystroke.key.as_str();
+                if pressed == KEY_ESCAPE {
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
-                    focus.borrow().iter().for_each(|handle| focus_handle(handle, window, cx));
+                    focus.borrow().iter().for_each(|state| return_focus(state, window, cx));
+                    cx.stop_propagation();
+                } else if (pressed == KEY_ENTER || pressed == KEY_SPACE && !typing(window))
+                    && context_is_active(window, PANEL_KEY_CONTEXT)
+                {
+                    let picking = window.focused(cx);
+                    focus.borrow().iter().for_each(|state| {
+                        state.update(cx, |state, _| state.picking = picking.clone())
+                    });
+                    if !typing(window) {
+                        cx.stop_propagation();
+                    }
+                } else if !typing(window)
+                    && let Some(step) = HighlightStep::from_key(pressed)
+                {
+                    focus
+                        .borrow()
+                        .iter()
+                        .zip(stops.borrow().iter())
+                        .for_each(|(state, stops)| move_in_panel(step, stops, state, window, cx));
                     cx.stop_propagation();
                 }
             })
@@ -154,28 +187,127 @@ pub fn dropdown_host(
         .children(popover.map(|popover| edge.absolute().child(popover)))
 }
 
+struct TriggerState {
+    handle: FocusHandle,
+    opener: FocusHandle,
+    picking: Option<FocusHandle>,
+}
+
 #[derive(IntoElement)]
 struct TriggerFocus {
     key: ElementId,
-    slot: Rc<RefCell<Option<FocusHandle>>>,
+    open: bool,
+    slot: Rc<RefCell<Option<Entity<TriggerState>>>>,
     trigger: AnyElement,
 }
 
 impl RenderOnce for TriggerFocus {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle =
-            window.use_keyed_state(self.key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        *self.slot.borrow_mut() = Some(handle.clone());
+        let state = window.use_keyed_state(self.key, cx, |_, cx| {
+            let handle = cx.focus_handle();
+            TriggerState { opener: handle.clone(), handle, picking: None }
+        });
+        if !self.open {
+            let picked = state.update(cx, |state, _| state.picking.take());
+            if picked.is_some() && picked == window.focused(cx) {
+                return_focus(&state, window, cx);
+            }
+            remember_opener(&state, window, cx);
+        }
+        let handle = state.read(cx).handle.clone();
+        let pressed = state.clone();
+        *self.slot.borrow_mut() = Some(state);
         div()
             .track_focus(&handle)
-            .on_mouse_up(MouseButton::Left, move |_, window, cx| focus_handle(&handle, window, cx))
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                if !handle.contains_focused(window, cx) {
+                    window.focus(&handle, cx);
+                }
+                remember_opener(&pressed, window, cx);
+            })
             .child(self.trigger)
     }
 }
 
-fn focus_handle(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+fn remember_opener(state: &Entity<TriggerState>, window: &Window, cx: &mut App) {
+    let handle = state.read(cx).handle.clone();
+    let focused = window.focused(cx).filter(|_| handle.contains_focused(window, cx));
+    focused.into_iter().for_each(|focused| state.update(cx, |state, _| state.opener = focused));
+}
+
+type Stops = (FocusHandle, FocusHandle);
+
+#[derive(IntoElement)]
+struct PanelStops {
+    key: ElementId,
+    slot: Rc<RefCell<Option<Stops>>>,
+    panel: AnyElement,
+}
+
+impl RenderOnce for PanelStops {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let stops = window.use_keyed_state((self.key, PANEL_STOPS_SUFFIX), cx, |_, cx| {
+            (cx.focus_handle(), cx.focus_handle())
+        });
+        let (start, end) = stops.read(cx).clone();
+        *self.slot.borrow_mut() = Some((start.clone(), end.clone()));
+        div()
+            .child(div().track_focus(&start))
+            .child(div().key_context(PANEL_KEY_CONTEXT).child(self.panel))
+            .child(div().track_focus(&end))
+    }
+}
+
+fn context_is_active(window: &Window, name: &str) -> bool {
+    window.context_stack().iter().any(|context| context.contains(name))
+}
+
+fn typing(window: &Window) -> bool {
+    context_is_active(window, INPUT_KEY_CONTEXT) || context_is_active(window, TEXT_FIELD_CONTEXT)
+}
+
+fn move_in_panel(
+    step: HighlightStep,
+    (start, end): &Stops,
+    state: &Entity<TriggerState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let before = window.focused(cx);
+    let inside = context_is_active(window, PANEL_KEY_CONTEXT);
+    match step {
+        HighlightStep::Next if inside => window.focus_next(cx),
+        HighlightStep::Previous if inside => window.focus_prev(cx),
+        _ => {}
+    }
+    let stepped = inside && matches!(step, HighlightStep::Next | HighlightStep::Previous);
+    if stepped && context_is_active(window, PANEL_KEY_CONTEXT) {
+        return;
+    }
+    if matches!(step, HighlightStep::Next | HighlightStep::First) {
+        window.focus(start, cx);
+        window.focus_next(cx);
+    } else {
+        window.focus(end, cx);
+        window.focus_prev(cx);
+    }
+    let landed = context_is_active(window, PANEL_KEY_CONTEXT);
+    before.into_iter().for_each(|before| {
+        if !landed {
+            window.focus(&before, cx);
+        } else if !inside {
+            state.update(cx, |state, _| state.opener = before);
+        }
+    });
+}
+
+fn return_focus(state: &Entity<TriggerState>, window: &mut Window, cx: &mut App) {
+    let (handle, opener) = {
+        let state = state.read(cx);
+        (state.handle.clone(), state.opener.clone())
+    };
     if !handle.contains_focused(window, cx) {
-        window.focus(handle, cx);
+        window.focus(&opener, cx);
     }
 }
 

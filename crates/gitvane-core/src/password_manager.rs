@@ -21,7 +21,7 @@ pub struct SavedSecret {
 
 pub fn find_password_manager(directories: &[PathBuf]) -> Option<Arc<dyn PasswordManager>> {
     let program = resolve_cli_in(ONE_PASSWORD_PROGRAM, directories)?;
-    Some(Arc::new(OnePassword::new(program, std::env::vars_os())))
+    Some(Arc::new(OnePassword::new(program, shared_types::child_environment::inherited())))
 }
 
 pub fn vault_choice(

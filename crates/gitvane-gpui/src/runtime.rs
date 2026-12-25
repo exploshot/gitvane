@@ -1,3 +1,4 @@
+mod automatic_reviews;
 mod ci_runs;
 mod dependency_insights;
 mod issue_intake;
@@ -11,6 +12,8 @@ mod stacks;
 pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
+
+pub use automatic_reviews::{load_review_settings, save_review_settings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::{Future, ready};
@@ -69,7 +72,11 @@ use gitvane_core::provider_commands::{
     write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::provider_service::{Connection, ProviderService};
+use gitvane_core::provider_service::{
+    Connection, ProviderService, announce_keychain_answer, ask_keychain_again, keychain_answers,
+    set_unopened_sign_ins_aside,
+};
+pub use gitvane_core::provider_service::{keychain_answer_count, keychain_still_waiting};
 use gitvane_core::pull_request_issue_links::{
     connected_pull_request_scope, set_pull_request_issue,
 };
@@ -98,7 +105,6 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
-use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, account_clone_credentials, clone_credentials, session_credentials,
@@ -129,7 +135,7 @@ use shared_types::preview::{
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
+    ProviderAccountListing, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
@@ -999,6 +1005,13 @@ impl DashboardRuntime {
     pub fn refresh_fresh(&self) {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_fresh_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn set_open(&self, open: &[PathBuf]) {
+        let open = open.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        if self.service.set_open(open) {
+            self.refresh();
         }
     }
 
@@ -2380,4 +2393,19 @@ impl RepositoryRuntime {
             move |intake| async move { intake?.jira_queue(connection, action).await },
         )
     }
+}
+
+pub fn on_keychain_answer<V: 'static>(
+    cx: &mut gpui::Context<V>,
+    answered: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) {
+    let mut answers = keychain_answers();
+    cx.spawn(async move |this: gpui::WeakEntity<V>, cx: &mut gpui::AsyncApp| {
+        while answers.changed().await.is_ok() {
+            if this.update(cx, |view, cx| answered(view, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }

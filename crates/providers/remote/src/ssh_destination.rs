@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
@@ -23,7 +23,7 @@ pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
     target: &RemoteDeploymentTarget,
 ) -> Result<RemoteDeploymentTarget> {
-    let mut command = Command::new(ssh_binary);
+    let mut command = shared_types::child_environment::command(ssh_binary);
     command.arg("-G");
     command.args(hardened_arguments());
     if target.port() != SSH_CONFIG_PORT {

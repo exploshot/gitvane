@@ -263,7 +263,10 @@ fn continue_revert_sequence(
     // sequencer/opts is read once per call: it is fixed for the whole
     // sequence, whichever engine started it (NGG-4248 review D5).
     let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
-    let mainline = sequencer_options.mainline.unwrap_or(NON_MERGE_MAINLINE);
+    let mainline = match sequencer_options.mainline {
+        Some(mainline) => mainline,
+        None => NON_MERGE_MAINLINE,
+    };
     for oid in remaining {
         let options = StepOptions {
             action: StepAction::Revert { mainline },
@@ -431,6 +434,7 @@ pub fn revert_commit_consequence(
         removed_worktree_paths: Vec::new(),
         truncated,
         blockers,
+        loss: None,
     })
 }
 

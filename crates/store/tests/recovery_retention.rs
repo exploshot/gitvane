@@ -2,11 +2,10 @@ use redb::{Database, ReadableDatabase, ReadableTableMetadata, TableDefinition};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CRASH_CHILD_PATH: &str = "GITVANE_TEST_RECOVERY_RETENTION_CRASH_CHILD_PATH";
-const CRASH_TEST: &str = "recovery_retention::interrupted_write_leaves_no_partial_cache_entry";
 const CRASH_ACKNOWLEDGED: &str = "recovery-retention-crash-child-wrote";
 
 struct FixtureDirectory(std::path::PathBuf);
@@ -141,8 +140,8 @@ fn interrupted_write_leaves_no_partial_cache_entry() {
     }
     let directory = FixtureDirectory::new();
     let path = directory.path().join("state.redb");
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", CRASH_TEST, "--nocapture"])
+    let mut child = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CRASH_CHILD_PATH, &path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

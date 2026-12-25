@@ -63,7 +63,9 @@ use shared_types::agent_runtime::{
     WorktreeId, validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS, RunTerminal};
-use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
+use shared_types::agent_tooling::{
+    AgentRole, GitVaneTool, McpServerActivation, RoleToolTemplate, RunToolGrant,
+};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
     is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,

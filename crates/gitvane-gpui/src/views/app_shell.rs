@@ -35,18 +35,19 @@ use crate::element_ids::{
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
+    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction,
+    deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
     HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
-    PaletteStep, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
-    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
-    WizardStep, default_clone_folder, local_listing_error, repository_display, unavailable_line,
-    unavailable_reason,
+    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
+    TaskBase, WizardStep, default_clone_folder, local_listing_error, repository_display,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -58,10 +59,11 @@ use crate::organisms::{
     source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
+use crate::pull_requests::blocked_credential;
 use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::index_ready::IndexSubscription;
-use crate::runtime::{RepositoryRuntime, is_remote_path};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, is_remote_path, on_keychain_answer};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
@@ -79,8 +81,8 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, AppUpdates, DashboardEvent, DashboardView, FeedbackView,
-    ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
+    AgentWorktreeRequested, AgentsView, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
+    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
     LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
     ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
     RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
@@ -91,7 +93,7 @@ use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{
-    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteRepositoryEvent,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent,
     RemoteRepositoryEventKind, SshConfigHost,
 };
 use shared_types::remote_events::InvalidationKind;
@@ -392,6 +394,7 @@ impl AppShell {
     }
 
     pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
+        self.follow_keychain(cx);
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
             DashboardEvent::Opened(path) => {
                 this.open_repository(path.clone(), cx);
@@ -435,7 +438,8 @@ impl AppShell {
         .detach();
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
-                this.relink_open_repositories(cx)
+                this.relink_open_repositories(cx);
+                this.reload_unavailable_reviews(cx);
             })
             .detach();
             cx.subscribe(&panel, |this, _, _: &OfflineStateChanged, cx| {
@@ -469,6 +473,10 @@ impl AppShell {
                 .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {
                 this.open_review(event.0.clone(), cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, event: &ChecksRequested, cx| {
+                this.open_checks(event.0.clone(), cx)
             })
             .detach();
             cx.subscribe(&panel, |this, _, event: &MultiplanReviewRequested, cx| {
@@ -563,6 +571,7 @@ impl AppShell {
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
+                    shell.report_connection_loss(&event, cx);
                     cx.notify();
                 });
             }
@@ -604,6 +613,22 @@ impl AppShell {
         }
         self.tab_changed(cx);
         Ok(())
+    }
+
+    fn report_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+        let RemoteRepositoryEventKind::Disconnected {
+            reason: RemoteDisconnectReason::TransportLost,
+            cause,
+        } = event.event()
+        else {
+            return;
+        };
+        let session = event.session_id().as_str();
+        let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
+        let detail = cause.as_ref().map(copy::remote_loss_detail);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, copy::REMOTE_CONNECTION_LOST, detail, cx)
+        });
     }
 
     fn apply_remote_invalidation(
@@ -905,11 +930,89 @@ impl AppShell {
         }
     }
 
+    fn follow_keychain(&mut self, cx: &mut Context<Self>) {
+        let shell = cx.weak_entity();
+        let ask_again = ToastAction::new(copy::KEYCHAIN_ASK_AGAIN, move |_, cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |shell, cx| shell.ask_keychain_again(cx));
+            }
+        });
+        let shell = cx.weak_entity();
+        let set_aside = ToastAction::new(copy::KEYCHAIN_SET_ASIDE, move |_, cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |shell, cx| shell.set_sign_ins_aside(cx));
+            }
+        });
+        self.messages
+            .update(cx, |messages, _| messages.offer_keychain_actions(ask_again, set_aside));
+        on_keychain_answer(cx, Self::reread_accounts);
+    }
+
+    fn ask_keychain_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(runtime) = &self.repository_runtime {
+            let asking = runtime.ask_keychain_again();
+            self.follow_keychain_retry(asking, cx);
+        }
+    }
+
+    fn set_sign_ins_aside(&mut self, cx: &mut Context<Self>) {
+        if let Some(runtime) = &self.repository_runtime {
+            let moving = runtime.set_sign_ins_aside();
+            self.follow_keychain_retry(moving, cx);
+        }
+    }
+
+    fn follow_keychain_retry(&mut self, retry: RuntimeFuture<()>, cx: &mut Context<Self>) {
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let asked =
+                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, retry, cx).await;
+            if let Err(error) = asked {
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::PR_RESTORE_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reread_accounts(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = &self.repository_runtime else {
+            return;
+        };
+        let reading = runtime.reread_provider_accounts();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let read =
+                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, reading, cx).await;
+            messages.update(cx, |messages, cx| match read {
+                Ok(listing) => match blocked_credential(&listing) {
+                    Some(reason) => messages.push_keychain(reason, cx),
+                    None => messages.dismiss_group(KEYCHAIN_GROUP, cx),
+                },
+                Err(error) => messages.push_error(copy::PR_RESTORE_FAILED, &error, cx),
+            });
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.provider_accounts_changed(cx));
+            }
+        })
+        .detach();
+    }
+
+    fn reload_unavailable_reviews(&self, cx: &mut Context<Self>) {
+        for view in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            view.update(cx, |view, cx| view.reload_if_unavailable(cx));
+        }
+    }
+
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(backend) = self.backend.clone() {
             self.watch_account_hints(&backend, cx);
         }
         self.relink_open_repositories(cx);
+        self.reload_unavailable_reviews(cx);
         if let Some(forge) = self.forge_clone.clone() {
             forge.update(cx, |forge, cx| forge.refresh_accounts(cx));
         }
@@ -928,6 +1031,7 @@ impl AppShell {
         };
         theme::apply(&settings.appearance, cx);
         self.apply_footer_settings(&settings, cx);
+        self.last_clone_folder = settings.clone_folder.clone();
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {
             let mut bindings = registry.bindings(cx)?;
@@ -1039,6 +1143,17 @@ impl AppShell {
         self.refresh_settings_target(cx);
         settings.update(cx, |settings, cx| settings.open_at(destination, cx));
         self.select_page(ShellPage::Settings, cx);
+    }
+
+    fn open_checks(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        let key = TabKey::Review(target.key());
+        self.open_review(target, cx);
+        let opened = self.tabs.index_of(&key).and_then(|index| self.tabs.get(index));
+        if let Some(view) = opened.and_then(OpenRepository::review).cloned() {
+            view.update(cx, |view, cx| {
+                view.handle(ReviewAction::SelectSideTab(ReviewSideTab::Checks), cx)
+            });
+        }
     }
 
     fn open_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
@@ -1640,6 +1755,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::OpenChecks(target) => this.open_checks(target.clone(), cx),
             RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)

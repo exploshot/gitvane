@@ -1,10 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs::{self, File, Metadata, Permissions};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -20,7 +20,6 @@ use shared_types::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
-use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
 use crate::external_filter::{commit_index, with_clean_filters};
@@ -32,10 +31,11 @@ use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
+use crate::worktree_file::{Durability, Standing, replace};
 
-const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
+pub(crate) const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-const DISCARD_MAX_PATHS: usize = 5_000;
+pub(crate) const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -56,9 +56,7 @@ pub(crate) const LINK_MODE: u32 = 0o120_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
 pub(crate) const GITLINK_MODE: u32 = 0o160_000;
-const EXECUTE_BITS: u32 = 0o111;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
-const READ_BITS: u32 = 0o444;
 const GIT_DIRECTORY_NAME: &str = ".git";
 
 const NO_WORKDIR: &str = "repository has no working directory";
@@ -389,6 +387,57 @@ fn inspect(repo: &Repository, raw: &[u8], after: &Files) -> Result<u64, Error> {
     Ok(metadata.len())
 }
 
+pub(crate) fn unsavable_count(
+    repo: &Repository,
+    paths: &BTreeSet<Vec<u8>>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<usize, Error> {
+    if paths.len() > DISCARD_MAX_PATHS {
+        return Ok(paths.len());
+    }
+    let index = repo.index().map_err(git_error)?;
+    let after: Files = paths
+        .iter()
+        .filter_map(|raw| {
+            let entry = index.get_path(Path::new(OsStr::from_bytes(raw)), 0)?;
+            Some((raw.clone(), (entry.id, entry.mode)))
+        })
+        .collect();
+    let mut candidates = Vec::new();
+    let mut size = 0u64;
+    for raw in paths {
+        checkpoint()?;
+        if let Ok(bytes) = inspect(repo, raw, &after) {
+            size = size.saturating_add(bytes);
+            candidates.push(raw);
+        }
+    }
+    let unsavable = paths.len() - candidates.len();
+    if exceeds_repo_limit(size) {
+        return Ok(paths.len());
+    }
+    let mut blobs = BTreeMap::new();
+    for raw in candidates {
+        checkpoint()?;
+        let found = present(repo, raw, DISCARD_MAX_FILE_BYTES)?;
+        let next = after.get(raw).filter(|(_, mode)| *mode != GITLINK_MODE);
+        if found.as_ref().map(|(_, entry)| entry) == next {
+            continue;
+        }
+        if let Some((content, (oid, _))) = found {
+            blobs.insert(oid, content.len() as u64);
+        }
+        if let Some((oid, _)) = next {
+            blobs.insert(*oid, blob_size(repo, *oid)?);
+        }
+    }
+    Ok(if exceeds_repo_limit(blobs.values().sum()) { paths.len() } else { unsavable })
+}
+
+fn exceeds_repo_limit(bytes: u64) -> bool {
+    bytes > DISCARD_MAX_REPO_BYTES
+}
+
 fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>, Entry)>, Error> {
     let root = workdir(repo)?;
     let relative = Path::new(OsStr::from_bytes(raw));
@@ -449,7 +498,7 @@ fn collect(
             }
         }
     }
-    if size > DISCARD_MAX_REPO_BYTES {
+    if exceeds_repo_limit(size) {
         return Err(too_large());
     }
     let index = repo.index().map_err(git_error)?;
@@ -484,7 +533,7 @@ fn collect(
     }
     drop_unchanged(before, after);
     drop_unchanged(index_before, index_after);
-    match blob_sizes(repo, &files)?.values().sum::<u64>() > DISCARD_MAX_REPO_BYTES {
+    match exceeds_repo_limit(blob_sizes(repo, &files)?.values().sum()) {
         true => Err(too_large()),
         false => Ok((files, states)),
     }
@@ -1043,7 +1092,7 @@ fn state_to_replace(
     Ok(Some(state))
 }
 
-fn has_symlinks(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn has_symlinks(repo: &Repository) -> Result<bool, Error> {
     match repo.config().and_then(|config| config.get_bool(SYMLINKS_KEY)) {
         Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
         configured => configured.map_err(git_error),
@@ -1068,34 +1117,18 @@ fn restore_file(
         return remove_empty_parents(workdir(repo)?, relative);
     };
     let blob = repo.find_blob(*oid).map_err(git_error)?;
-    match &present {
+    let standing = match &present {
+        None => Standing::Nothing,
         Some((content, (_, present_mode))) if ![*present_mode, *mode].contains(&LINK_MODE) => {
-            if !publish_if_matches(&target, blob.content(), content).map_err(failed)? {
-                return Err(unsavable(CHANGED_SINCE));
-            }
+            Standing::Holding(content)
         }
-        _ => {
-            if present.is_some() {
-                fs::remove_file(&target).map_err(failed)?;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(failed)?;
-            }
-            if *mode == LINK_MODE {
-                return symlink(OsStr::from_bytes(blob.content()), &target).map_err(failed);
-            }
-            publish(&target, blob.content(), true).map_err(failed)?;
-        }
-    }
-    let bits = fs::symlink_metadata(&target).map_err(failed)?.permissions().mode();
-    let wanted = match *mode == EXECUTABLE_MODE {
-        true => bits | ((bits & READ_BITS) >> 2),
-        false => bits & !EXECUTE_BITS,
+        Some(_) => Standing::Anything,
     };
-    if wanted != bits {
-        fs::set_permissions(&target, Permissions::from_mode(wanted)).map_err(failed)?;
+    let replaced = replace(&target, blob.content(), *mode, standing, Durability::Synced);
+    match replaced.map_err(failed)? {
+        true => Ok(()),
+        false => Err(unsavable(CHANGED_SINCE)),
     }
-    Ok(())
 }
 
 fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Result<bool, Error> {

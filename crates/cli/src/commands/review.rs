@@ -21,6 +21,7 @@ use workspace_runtime::local_review_threads::ReviewThreads;
 use crate::GlobalArgs;
 use crate::commands::pr::linked_account;
 use crate::commands::review_analysis::{self, AnalysisCommand};
+use crate::commands::review_auto::{self, AutoCommand};
 use crate::commands::review_lifecycle::{self, DraftLifecycleCommand};
 use crate::commands::review_mark::{self, ReviewMarkCommand};
 use crate::commands::review_provider::{self, ProviderReviewCommand};
@@ -69,6 +70,7 @@ const FILE_HELP: &str = "File to anchor a new thread to; requires --line";
 const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
 const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
 const LOCAL_ABOUT: &str = "Manage local review quality gates";
+const AUTO_ABOUT: &str = "Manage automatic reviews of pull requests";
 
 pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, Failure> {
     if result.confirmed {
@@ -269,12 +271,17 @@ pub enum ReviewCommand {
         #[command(subcommand)]
         command: AnalysisCommand,
     },
+    #[command(about = AUTO_ABOUT)]
+    Auto {
+        #[command(subcommand)]
+        command: AutoCommand,
+    },
 }
 
 impl ReviewCommand {
     pub fn detached(&self) -> bool {
         match self {
-            Self::Mark { .. } => true,
+            Self::Mark { .. } | Self::Auto { .. } => true,
             Self::Analysis { command } => command.detached(),
             Self::Provider { command } => command.detached(),
             _ => false,
@@ -285,6 +292,7 @@ impl ReviewCommand {
 pub async fn run_global(command: ReviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         ReviewCommand::Mark { command } => review_mark::run(command).await,
+        ReviewCommand::Auto { command } => review_auto::run(command, global).await,
         ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
         ReviewCommand::Provider { command } if command.detached() => {
             review_provider::run_global(command).await
@@ -300,6 +308,7 @@ pub async fn run(
 ) -> Result<Output, Failure> {
     let command = match command {
         ReviewCommand::Mark { command } => return review_mark::run(command).await,
+        ReviewCommand::Auto { command } => return review_auto::run(command, global).await,
         ReviewCommand::Analysis { command } if command.detached() => {
             return review_analysis::run_global(command, global).await;
         }
@@ -504,5 +513,6 @@ pub async fn run(
         ReviewCommand::Provider { command } => review_provider::run(command, target).await,
         ReviewCommand::Mark { command } => review_mark::run(command).await,
         ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
+        ReviewCommand::Auto { command } => review_auto::run(command, global).await,
     }
 }

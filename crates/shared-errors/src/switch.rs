@@ -46,11 +46,20 @@ pub enum SwitchMutationRefusal {
     StashOperationFailed { stash_oid: String, detail: String },
 }
 
+const CARRY_RULED_OUT: &str = "carry possible: false";
+
+impl SwitchMutationRefusal {
+    pub fn text_rules_out_carry(message: &str) -> bool {
+        message.contains(CARRY_RULED_OUT)
+    }
+}
+
 fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
         "Move the ignored files before retrying."
     } else if !untracked.is_empty() {
-        "Stash the changes together with the untracked files, then retry, or cancel."
+        "Untracked files cannot be carried along: stash them with the other changes and \
+         leave them stashed, or cancel."
     } else {
         "Commit or stash the changes, then retry, or cancel."
     }

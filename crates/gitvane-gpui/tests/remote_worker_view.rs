@@ -550,6 +550,7 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
 
 fn recent_row(path: &str, title: &str) -> RowView {
     RowView {
+        recorded: true,
         path: path.to_owned(),
         title: title.to_owned(),
         display_path: path.to_owned(),

@@ -17,7 +17,7 @@ use store::SqlStore;
 use tokio::sync::watch;
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusReconcileReport, BusService};
 
-const CHILD_TEST_NAME: &str = "bus_receipts::bus_receipt_child";
+const CHILD_TEST: &str = "bus_receipt_child";
 const CHILD_DATA_DIR_ENV: &str = "GITVANE_TEST_BUS_RECEIPT_DATA_DIR";
 const CHILD_MODE_ENV: &str = "GITVANE_TEST_BUS_RECEIPT_MODE";
 const RECEIPT_MODE: &str = "receipts";
@@ -58,7 +58,7 @@ fn page_request(human: &BusPrincipalId) -> BusPageRequest {
 
 fn spawn_bus_child(data: &Path, mode: &str) -> Writers {
     Writers(vec![spawn_child(
-        CHILD_TEST_NAME,
+        &test_support::sibling_test(CHILD_TEST),
         &[(CHILD_DATA_DIR_ENV, data.as_os_str()), (CHILD_MODE_ENV, OsStr::new(mode))],
     )])
 }

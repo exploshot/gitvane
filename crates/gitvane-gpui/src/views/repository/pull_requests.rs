@@ -1314,11 +1314,18 @@ impl RepositoryView {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
             return;
         };
+        if action == PullRequestBarAction::OpenChecks {
+            if let Some(target) = self.repository_pull_requests.selected_review_target() {
+                cx.emit(RepositoryEvent::OpenChecks(target));
+            }
+            return;
+        }
         let local_open = true;
         match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarEffect::StartStack(seed) => self.start_stack(seed, cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

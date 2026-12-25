@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use gitvane_core::provider_adapter::SystemProviderTransportFactory;
+use gitvane_core::provider_adapter::{ProviderTransportFactory, SystemProviderTransportFactory};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{get_review_analysis_manifest, resolve_review_record};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
@@ -26,6 +26,7 @@ const ACCOUNT_ID: &str = "1807";
 const ACCOUNT_NUMBER: u64 = 1807;
 const CREDENTIAL: &str = "test-credential";
 const INITIAL_READS: usize = 1;
+const REREADS_BY_ONE_CONNECTION: usize = INITIAL_READS + 1;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST_HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECOND_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -33,11 +34,13 @@ const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "reviewer/repository";
 const REVIEW_NUMBER: u64 = 7;
 const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct CountingCredentials {
     reads: AtomicUsize,
     pending: AtomicBool,
+    refused: AtomicBool,
 }
 
 impl ApiCredentialStore for CountingCredentials {
@@ -45,7 +48,12 @@ impl ApiCredentialStore for CountingCredentials {
         self.reads.fetch_add(1, Ordering::SeqCst);
         if self.pending.load(Ordering::SeqCst) {
             return Err(Error::CredentialStoreUnavailable {
-                reason: CredentialStoreUnavailableReason::PromptPending,
+                reason: CredentialStoreUnavailableReason::Slow,
+            });
+        }
+        if self.refused.load(Ordering::SeqCst) {
+            return Err(Error::CredentialStoreUnavailable {
+                reason: CredentialStoreUnavailableReason::Denied,
             });
         }
         ApiToken::new(CREDENTIAL)
@@ -84,6 +92,14 @@ impl ApiCredentialStore for StalledCredentials {
 
     fn disconnect(&self, _: &AccountScope) -> Result<()> {
         Ok(())
+    }
+}
+
+struct AccountTransports;
+
+impl ProviderTransportFactory for AccountTransports {
+    fn for_profile(&self, _: &ProviderProfile) -> Result<Arc<dyn HttpTransport>> {
+        Ok(Arc::new(AccountTransport))
     }
 }
 
@@ -210,15 +226,11 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     assert_eq!(unavailable.unavailable.len(), 1);
     assert!(matches!(
         service.review_capture_connection(CONNECTION_ID).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     assert!(matches!(
         service.connection(CONNECTION_ID).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
     let review = WorkspaceReview {
         connection_id: CONNECTION_ID.to_owned(),
@@ -228,17 +240,15 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     };
     assert!(matches!(
         get_review_analysis_manifest(&review, &sql, &service).await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
     ));
-    assert_eq!(credentials.reads.load(Ordering::SeqCst), INITIAL_READS);
+    assert_eq!(credentials.reads.load(Ordering::SeqCst), REREADS_BY_ONE_CONNECTION);
 
     credentials.pending.store(false, Ordering::SeqCst);
     let available = service.restore().await.expect("approved account restored");
     assert_eq!(available.accounts.len(), 1);
     let reads_after_approval = credentials.reads.load(Ordering::SeqCst);
-    assert_eq!(reads_after_approval, INITIAL_READS + 1);
+    assert_eq!(reads_after_approval, REREADS_BY_ONE_CONNECTION + 1);
     let account_id = store::RecordId::parse(&available.accounts[0].provider_account_id)
         .expect("registered account id");
     let repository_id = store::RecordId::generate().expect("repository id");
@@ -287,4 +297,134 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
         Err(Error::RecordNotFound { .. })
     ));
     assert_eq!(credentials.reads.load(Ordering::SeqCst), reads_after_approval);
+}
+
+fn waiting_service(
+    sql: &Arc<store::SqlStore>,
+    credentials: Arc<CountingCredentials>,
+) -> ProviderService {
+    store::put_provider_profile(sql, &profile()).expect("provider profile");
+    credentials.pending.store(true, Ordering::SeqCst);
+    ProviderService::with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        credentials,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(AccountTransports),
+        SpendCaller::ManualRefresh,
+    )
+    .expect("provider service")
+}
+
+#[tokio::test]
+async fn an_answer_after_the_deadline_is_read_by_the_same_service() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    let credentials = Arc::new(CountingCredentials::default());
+    let service = waiting_service(&sql, credentials.clone());
+    assert!(matches!(
+        service.connection(CONNECTION_ID).await,
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Slow })
+    ));
+
+    credentials.pending.store(false, Ordering::SeqCst);
+    let (first, second) =
+        tokio::join!(service.connection(CONNECTION_ID), service.connection(CONNECTION_ID));
+
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(credentials.reads.load(Ordering::SeqCst), REREADS_BY_ONE_CONNECTION + 1);
+}
+
+#[tokio::test]
+async fn a_refusal_after_the_deadline_is_asked_again_only_on_request() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    let credentials = Arc::new(CountingCredentials::default());
+    let service = waiting_service(&sql, credentials.clone());
+    credentials.pending.store(false, Ordering::SeqCst);
+    credentials.refused.store(true, Ordering::SeqCst);
+    let denied = |result: Result<()>| {
+        matches!(
+            result,
+            Err(Error::CredentialStoreUnavailable {
+                reason: CredentialStoreUnavailableReason::Denied
+            })
+        )
+    };
+    assert!(denied(service.connection(CONNECTION_ID).await.map(drop)));
+    let reads = credentials.reads.load(Ordering::SeqCst);
+    assert!(denied(service.connection(CONNECTION_ID).await.map(drop)));
+    assert_eq!(credentials.reads.load(Ordering::SeqCst), reads);
+
+    credentials.refused.store(false, Ordering::SeqCst);
+    service.restore().await.expect("asked again");
+
+    assert!(service.connection(CONNECTION_ID).await.is_ok());
+}
+
+struct HeldSecondRead {
+    reads: AtomicUsize,
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for HeldSecondRead {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        let waiting = Err(Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::Slow,
+        });
+        match self.reads.fetch_add(1, Ordering::SeqCst) {
+            0 => waiting,
+            1 => {
+                self.started.send(()).expect("read started");
+                self.release.lock().expect("release lock").recv().expect("released");
+                waiting
+            }
+            _ => ApiToken::new(CREDENTIAL),
+        }
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_caller_after_the_answer_does_not_take_the_result_of_an_older_read() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    store::put_provider_profile(&sql, &profile()).expect("provider profile");
+    let (started, has_started) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let credentials =
+        Arc::new(HeldSecondRead { reads: AtomicUsize::new(0), started, release: Mutex::new(held) });
+    let service = Arc::new(
+        ProviderService::with_dependencies(
+            Arc::clone(&sql),
+            Arc::clone(&sql),
+            credentials,
+            Arc::new(OsOAuthCredentialStore),
+            Arc::new(AccountTransports),
+            SpendCaller::ManualRefresh,
+        )
+        .expect("provider service"),
+    );
+    let connect = |service: Arc<ProviderService>| {
+        tokio::spawn(async move { service.connection(CONNECTION_ID).await.map(drop) })
+    };
+    let older = connect(Arc::clone(&service));
+    tokio::task::spawn_blocking(move || has_started.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .expect("start task")
+        .expect("older read started");
+    let later = connect(Arc::clone(&service));
+    tokio::time::sleep(SETTLE).await;
+    release.send(()).expect("release the older read");
+
+    assert!(older.await.expect("older caller").is_err());
+    assert!(later.await.expect("later caller").is_ok());
 }

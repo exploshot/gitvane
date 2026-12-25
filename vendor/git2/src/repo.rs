@@ -682,6 +682,24 @@ impl Repository {
         }
     }
 
+    /// Create an anonymous remote for a URL that `url.<base>.insteadOf` was
+    /// already applied to; the rules are not applied again.
+    pub fn remote_anonymous_effective(&self, url: &str) -> Result<Remote<'_>, Error> {
+        let mut ret = ptr::null_mut();
+        let url = CString::new(url)?;
+        let options = raw::git_remote_create_options {
+            version: raw::GIT_REMOTE_CREATE_OPTIONS_VERSION,
+            repository: self.raw,
+            name: ptr::null(),
+            fetchspec: ptr::null(),
+            flags: raw::GIT_REMOTE_CREATE_SKIP_INSTEADOF as c_uint,
+        };
+        unsafe {
+            try_call!(raw::git_remote_create_with_opts(&mut ret, url, &options));
+            Ok(Binding::from_raw(ret))
+        }
+    }
+
     /// Give a remote a new name
     ///
     /// All remote-tracking branches and configuration settings for the remote

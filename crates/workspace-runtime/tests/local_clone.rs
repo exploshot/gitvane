@@ -3,11 +3,11 @@
 use crate::clone_fixture::{NoStoredCredentials, request, request_from};
 
 use std::fs;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
 use shared_errors::{Error, RemoteCloneRefusal, Result};
-use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate};
+use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate, CloneStage};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -205,4 +205,58 @@ fn a_failed_clone_removes_only_the_folders_it_made() {
     assert!(matches!(completion, CloneCompletion::Failed { .. }));
     assert!(kept.is_dir());
     assert!(!kept.join("made").exists());
+}
+
+struct GatedPublisher {
+    recorded: RecordingPublisher,
+    staged: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl CloneProgressPublisher for GatedPublisher {
+    fn publish(&self, job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        if matches!(&update, CloneJobUpdate::Progress(seen) if seen.stage == CloneStage::Starting) {
+            self.staged.send(()).unwrap();
+            self.release.lock().unwrap().recv_timeout(WAIT_DEADLINE).unwrap();
+        }
+        self.recorded.publish(job_id, update)
+    }
+}
+
+#[test]
+fn two_failed_clones_into_one_new_folder_leave_nothing_behind() {
+    let root = tempfile::tempdir().unwrap();
+    let canonical_root = root.path().canonicalize().unwrap();
+    let shared = canonical_root.join("made");
+    let registry = LocalCloneRegistry::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::new(NoStoredCredentials),
+    )
+    .creating_missing_folders();
+    let source = canonical_root.join("no-source");
+    let clones = ["first", "second"].map(|name| {
+        let (staged, is_staged) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let publisher = Arc::new(GatedPublisher {
+            recorded: RecordingPublisher::default(),
+            staged,
+            release: Mutex::new(released),
+        });
+        let publisher_for_registry: Arc<dyn CloneProgressPublisher> = publisher.clone();
+        registry
+            .start(
+                request_from(source.to_str().unwrap(), &shared.join(name)),
+                publisher_for_registry,
+                LocalCloneConsent::Granted,
+            )
+            .unwrap();
+        is_staged.recv_timeout(WAIT_DEADLINE).unwrap();
+        (publisher, release)
+    });
+    for (publisher, release) in clones {
+        release.send(()).unwrap();
+        let (completion, _) = publisher.recorded.finished();
+        assert!(matches!(completion, CloneCompletion::Failed { .. }));
+    }
+    assert!(!shared.exists());
 }

@@ -1,9 +1,7 @@
 use shared_errors::Result;
 use team_docs::KeyVault;
 
-use crate::credential_store;
-
-const DEVICE_KEY_SERVICE: &str = "com.gitvane.team-docs.device-key.v1";
+use crate::credential_store::{self, DEVICE_KEY_SERVICE};
 
 pub struct KeychainKeyVault {
     account: String,

@@ -50,6 +50,7 @@ fn failed_check(index: i64) -> ProviderCheck {
         run_number: None,
         attempt: None,
         failure_excerpt: None,
+        superseded: false,
     }
 }
 
@@ -176,6 +177,39 @@ fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
 }
 
 #[test]
+fn a_review_opened_from_a_link_shows_the_loaded_people() {
+    let listed = listed_row();
+    let target = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
+    let mut detail = review_detail(&listed);
+    detail.request.display = serde_json::from_value(serde_json::json!({
+        "authorAvatarUrl": "https://avatars.example.test/octo",
+        "labels": [{ "name": "bug", "color": null }],
+        "reviewers": [{ "kind": "user", "login": "reviewer", "avatarUrl": null, "state": null }]
+    }))
+    .expect("display");
+    let mut review = ProviderReviewModel::new(target);
+    let generation = review.begin();
+    review.apply(generation, detail).expect("review applies");
+
+    let row = review.pull_request_row().expect("sidebar row");
+
+    assert!(row.author_picture.is_some());
+    assert_eq!(row.detail.labels.as_deref().map(<[_]>::len), Some(1));
+    assert_eq!(row.detail.reviewers.as_deref().map(<[_]>::len), Some(1));
+}
+
+#[test]
+fn a_superseded_failure_is_not_counted() {
+    let listed = listed_row();
+    let older = ProviderCheck { superseded: true, ..failed_check(0) };
+    let newer = ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(1) };
+    let checks = check_page(vec![older, newer], None);
+    let review = opened(ReviewTarget::from_row(&listed), &listed, checks);
+    let row = review.pull_request_row().expect("sidebar row");
+    assert_eq!(row.detail.unsuccessful_checks, Some(0));
+}
+
+#[test]
 fn a_listed_failure_gives_way_to_the_loaded_checks() {
     let listed = listed_row();
     let target = ReviewTarget::from_row(&listed);
@@ -194,7 +228,11 @@ fn a_listed_failure_gives_way_to_the_loaded_checks() {
 #[test]
 fn adding_a_label_runs_set_labels_with_the_full_set() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead {
+        branch: Some("feature".to_owned()),
+        oid: HEAD.to_owned(),
+        from_fork: false,
+    });
     row.detail.labels = Some(vec![LabelView { name: "bug".to_owned(), color: None }]);
     let mut bar = PullRequestBarState::default();
     bar.apply(PullRequestBarAction::EditLabelDraft(" ui ".to_owned()), &row, true);
@@ -211,7 +249,11 @@ fn adding_a_label_runs_set_labels_with_the_full_set() {
 #[test]
 fn removing_a_reviewer_runs_the_remove_reviewers_action() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead {
+        branch: Some("feature".to_owned()),
+        oid: HEAD.to_owned(),
+        from_fork: false,
+    });
     let mut bar = PullRequestBarState::default();
     let effect = bar.apply(PullRequestBarAction::RemoveReviewer(ASSIGNEE.to_owned()), &row, true);
     let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {

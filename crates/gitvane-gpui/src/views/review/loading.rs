@@ -1,6 +1,14 @@
 use super::*;
+use crate::runtime::keychain_answer_count;
 
 impl ReviewView {
+    pub(crate) fn reload_if_unavailable(&mut self, cx: &mut Context<Self>) {
+        let unavailable = self.model.availability() == ReviewAvailability::Unavailable;
+        if !self.loading && (self.blocked.is_some() || unavailable) {
+            self.load(cx);
+        }
+    }
+
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
         self.ownership_subscription = None;
         self.ownership.reset();
@@ -13,16 +21,19 @@ impl ReviewView {
             self.model.fail(generation);
             return;
         };
+        let answered = keychain_answer_count();
         let loading = self.runtime.provider_review(repository, self.model.target().number);
         self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
             if view.model.admits(generation) {
                 view.loading = false;
-                view.credential_pending = matches!(
-                    &outcome,
-                    Err(Error::CredentialStoreUnavailable {
-                        reason: CredentialStoreUnavailableReason::PromptPending
-                    })
-                );
+                view.blocked = match &outcome {
+                    Err(Error::CredentialStoreUnavailable { reason }) => Some(*reason),
+                    _ => None,
+                };
+                if view.blocked.is_some() && keychain_answer_count() != answered {
+                    view.load(cx);
+                    return;
+                }
             }
             match outcome {
                 Ok(detail) => {
@@ -67,6 +78,15 @@ impl ReviewView {
             }
         });
         cx.notify();
+    }
+
+    pub(super) fn retry_sign_in(&mut self, cx: &mut Context<Self>) {
+        let asking = self.runtime.ask_keychain_again();
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW, asking, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+            }
+        });
     }
 
     fn load_status(&mut self, generation: u64, attempt: u32, cx: &mut Context<Self>) {
@@ -458,7 +478,8 @@ impl ReviewView {
     }
 
     pub(super) fn repository_unlinked(&self) -> bool {
-        self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
+        self.linked.is_none()
+            && matches!(self.stack, ReviewStackNav::Unlinked | ReviewStackNav::Found { .. })
     }
 
     pub(super) fn notice_once(
@@ -542,14 +563,23 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.model.generation();
-        let loading = self.runtime.review_files(path, base, head);
+        let review = self.model.target().workspace_review();
+        let preparing = self.runtime.review_comparison(review, base, head.clone());
+        let runtime = self.runtime.clone();
+        let loading = async move {
+            let base = preparing.await?;
+            let files = runtime.review_files(path, base.clone(), head).await?;
+            Ok((base, files))
+        };
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_FILES,
             loading,
             cx,
             move |view, outcome, cx| {
                 let from = view.model.file_count();
-                match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
+                match outcome.and_then(|(base, files)| {
+                    view.model.append_local_files(generation, base, files)
+                }) {
                     Ok(true) => view.absorb_files(from, cx),
                     Ok(false) => {}
                     Err(error)
@@ -598,15 +628,20 @@ impl ReviewView {
                         }
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
-                        view.load_review_stack(path.clone(), cx);
+                        view.load_review_stack(Some(path.clone()), cx);
                         view.load_agent_runs(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                         view.load_dependencies(cx);
+                        view.load_automatic_review(cx);
                     }
                     Ok(None) => {
                         view.reset_blame();
                         view.linked = None;
-                        view.stack = ReviewStackNav::Unlinked;
+                        view.notes = None;
+                        if !matches!(view.stack, ReviewStackNav::Found { .. }) {
+                            view.stack = ReviewStackNav::Unlinked;
+                        }
+                        view.load_review_stack(None, cx);
                         view.agent_runs.clear();
                         view.ownership.reset();
                     }
@@ -626,18 +661,97 @@ impl ReviewView {
         );
     }
 
-    fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn load_automatic_review(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let key = self.model.target().key();
+        let loading = self.runtime.automatic_review(path, self.model.target());
+        self.spawn_tracked(copy::JOB_LOADING_NOTES, loading, cx, move |view, outcome, cx| {
+            if view.model.target().key() != key {
+                return;
+            }
+            match outcome {
+                Ok(notes) => view.notes = notes,
+                Err(error) => view.report(copy::NOTES_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn note_action(&mut self, action: NoteAction, cx: &mut Context<Self>) {
+        match action {
+            NoteAction::GoTo { path, line } => self.open_in_files(&path, line, cx),
+            NoteAction::ReviewAgain => {
+                let reviews =
+                    cx.try_global::<SharedReviewFeed>().map(|shared| Arc::clone(&shared.reviews));
+                let (Some(linked), Some(notes), Some(reviews)) =
+                    (&self.linked, &self.notes, reviews)
+                else {
+                    return;
+                };
+                let reopening = self.runtime.review_note_again(
+                    linked.path.clone(),
+                    notes.pull_request.clone(),
+                    reviews,
+                );
+                self.spawn_tracked(
+                    copy::JOB_REOPENING_REVIEW,
+                    reopening,
+                    cx,
+                    |view, outcome, cx| match outcome {
+                        Ok(()) => announce_review_change(cx),
+                        Err(error) => view.report(copy::REVIEW_AGAIN_FAILED, &error, cx),
+                    },
+                );
+            }
+            NoteAction::NotUseful(finding) => {
+                let (Some(linked), Some(notes)) = (&self.linked, &self.notes) else {
+                    return;
+                };
+                let hiding = self.runtime.mark_review_note_not_useful(
+                    linked.path.clone(),
+                    notes.pull_request.clone(),
+                    finding,
+                );
+                self.spawn_tracked(copy::JOB_HIDING_NOTE, hiding, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => announce_review_change(cx),
+                        Err(error) => view.report(copy::NOTE_HIDE_FAILED, &error, cx),
+                    }
+                });
+            }
+        }
+    }
+
+    fn load_review_stack(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let generation = self.model.generation();
-        let loading = self.runtime.read_stack_listing(path);
+        let local = path.map(|path| self.runtime.read_stack_listing(path));
+        let remote = self.runtime.review_stacks(self.model.target().workspace_review());
+        let loading = async move {
+            let local = match local {
+                Some(listing) => Some(listing.await?),
+                None => None,
+            };
+            Ok((local, remote.await))
+        };
         self.spawn_model_tracked(
             copy::JOB_LOADING_REVIEW_STACK,
             generation,
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(listing) => {
-                    view.stack = ReviewStackNav::from_stacks(
-                        &listing.stacks,
+                Ok((local, remote)) => {
+                    let remote = match remote {
+                        Ok(stacks) => stacks,
+                        Err(error) => {
+                            view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                            Vec::new()
+                        }
+                    };
+                    view.stack = ReviewStackNav::from_sources(
+                        local.as_ref().map(|listing| listing.stacks.as_slice()),
+                        &remote,
                         view.model.target(),
                         &view.stack,
                     );

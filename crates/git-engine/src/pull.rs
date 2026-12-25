@@ -11,7 +11,7 @@ use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     discard::marked_changes,
-    git_environment::optional_config,
+    git_environment::{config_values, optional_config},
     merge::{abort_merge, fast_forward_merge, start_merge},
     native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
@@ -26,6 +26,8 @@ use crate::{
 const PULL: &str = "pull";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
+const MULTIPLE_UPSTREAMS: &str =
+    "pull cannot fast-forward, merge or rebase onto multiple upstream branches";
 const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
 const PULL_REBASE_CONFIG: &str = "pull.rebase";
 const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
@@ -350,6 +352,10 @@ fn pull_branch_with_conflict_policy(
             let Some((remote, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
                 return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
             };
+            let merge_key = format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}");
+            if config_values(&config, &merge_key)?.len() > 1 {
+                return Err(validation(MULTIPLE_UPSTREAMS));
+            }
             if remote == "." || !git2::Reference::is_valid_name(&merge_ref) {
                 return Err(validation(INVALID_UPSTREAM));
             }

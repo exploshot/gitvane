@@ -19,7 +19,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_checkout::{DraftSubmission, submit_review_draft_for_checkout};
 use gitvane_core::review_drafts::{
-    DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
+    AnchorBase, DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
     remove_review_draft_comment_impl,
 };
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
@@ -1636,6 +1636,7 @@ async fn a_comment_too_long_to_show_whole_is_not_submitted_from_the_phone() {
         repo_path: String::new(),
         base_oid: None,
         head_oid: head.clone(),
+        anchor_base: AnchorBase::Draft,
     };
     let change = DraftChange::Replace {
         id: draft.comments[0].id.clone(),

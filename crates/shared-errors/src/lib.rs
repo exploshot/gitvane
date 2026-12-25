@@ -50,8 +50,10 @@ mod model_key;
 pub use model_key::ModelKeyRefusal;
 mod ai_help;
 pub use ai_help::AiHelpRefusal;
+mod automatic_review;
 mod lfs_download;
 mod notification;
+pub use automatic_review::AutomaticReviewRejection;
 pub use lfs_download::LfsDownloadRefusal;
 pub use notification::NotificationRejection;
 mod rate_limit_kind;
@@ -307,17 +309,31 @@ pub enum CredentialStoreUnavailableReason {
     Slow,
     Denied,
     ServiceMissing,
+    Unopenable,
     Unrecognised,
+    Unfinished,
+}
+
+impl CredentialStoreUnavailableReason {
+    pub fn is_waiting(self) -> bool {
+        self == Self::Slow
+    }
+
+    pub fn is_unanswered(self) -> bool {
+        matches!(self, Self::PromptPending | Self::Slow)
+    }
 }
 
 impl std::fmt::Display for CredentialStoreUnavailableReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Locked => "locked",
-            Self::PromptPending => "waiting for approval",
-            Self::Slow => "slow",
+            Self::PromptPending => "approval needed",
+            Self::Slow => "waiting for an answer",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",
+            Self::Unopenable => "saved sign-ins cannot be opened",
+            Self::Unfinished => "no answer in time, not finished",
             Self::Unrecognised => "unrecognised failure",
         })
     }
@@ -625,6 +641,8 @@ pub enum Error {
     Companion { reason: CompanionRejection },
     #[error("system notification: {reason}")]
     Notification { reason: NotificationRejection },
+    #[error("automatic review: {reason}")]
+    AutomaticReview { reason: AutomaticReviewRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]

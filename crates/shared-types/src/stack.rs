@@ -688,6 +688,8 @@ stack_type!(record StackPreview {
     pub nodes: Vec<StackNodePreview>,
     pub before_edges: Vec<StackPreviewEdge>,
     pub after_edges: Vec<StackPreviewEdge>,
+    #[serde(default)]
+    pub leaving_branches: Vec<String>,
 });
 
 stack_type!(record StackProjectedChain {

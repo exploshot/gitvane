@@ -1686,8 +1686,7 @@ impl Local {
             TransportOperation::PushSubtree { request } => {
                 return match git_engine::subtree_push_credential_identity(
                     path,
-                    &request.prefix,
-                    &request.remote_url,
+                    request,
                     git_engine::GitEnvironmentPolicy::HonourCaller,
                 )? {
                     Some(remote) => {

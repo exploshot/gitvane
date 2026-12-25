@@ -937,7 +937,7 @@ static int resolve_relative_path(git_str *url, git_repository *repo)
 	const char *base;
 	int error;
 
-	if (!repo || !url->size || strchr(url->ptr, ':') ||
+	if (!repo || !url->size || git_fs_path_is_scp(url->ptr) ||
 	    git_fs_path_root(url->ptr) >= 0)
 		return 0;
 

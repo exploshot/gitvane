@@ -413,7 +413,9 @@ impl MergeShortcutKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestBarAction {
     OpenReview,
+    OpenChecks,
     OpenInBrowser,
+    StartStack,
     TakeOffline,
     Defer,
     SetOverflow(bool),
@@ -451,6 +453,7 @@ pub enum PullRequestBarAction {
 pub struct PullRequestHead {
     pub branch: Option<String>,
     pub oid: String,
+    pub from_fork: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -668,6 +671,7 @@ pub struct PullRequestRowDetail {
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
+    pub author_is_bot: bool,
     pub summary: Option<Arc<ReviewSummary>>,
 }
 
@@ -927,6 +931,7 @@ pub(super) fn row_detail(
         assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
     });
     let mut detail = PullRequestRowDetail {
+        author_is_bot: display.author_is_bot,
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
         created_absolute: display
             .created_at
@@ -1045,11 +1050,11 @@ pub(super) fn author_picture(
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {
-    pull_request
-        .display
-        .head_branch
-        .clone()
-        .map(|branch| PullRequestHead { branch: Some(branch), oid: pull_request.head_oid.clone() })
+    pull_request.display.head_branch.clone().map(|branch| PullRequestHead {
+        branch: Some(branch),
+        oid: pull_request.head_oid.clone(),
+        from_fork: false,
+    })
 }
 
 fn inbox_signals(

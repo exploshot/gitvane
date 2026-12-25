@@ -797,6 +797,7 @@ pub fn preview_worktree_removal_with_branch(
         removed_worktree_paths: vec![worktree_path],
         truncated,
         blockers,
+        loss: None,
     })
 }
 
@@ -847,6 +848,9 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
         ConsequenceBlocker::WorktreeLocked => LOCKED_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref } => {
             format!("branch '{branch_name}' is not fully merged into {checked_ref}")
+        }
+        ConsequenceBlocker::BranchMergeUnknown { branch_name } => {
+            format!("branch '{branch_name}' is not known to be merged")
         }
         ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::NestedRepository { path, reason } => {
@@ -927,11 +931,13 @@ fn worktree_removal_blockers(
     }
     let (merged, checked_ref) =
         crate::checkout::branch_merge_status(repo, branch, BRANCH_OPERATION)?;
-    if !merged {
-        blockers.push(ConsequenceBlocker::BranchUnmerged {
-            branch_name: branch_name.to_string(),
-            checked_ref,
-        });
+    let branch_name = branch_name.to_string();
+    match merged {
+        Some(true) => {}
+        Some(false) => {
+            blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref });
+        }
+        None => blockers.push(ConsequenceBlocker::BranchMergeUnknown { branch_name }),
     }
 
     Ok(blockers)

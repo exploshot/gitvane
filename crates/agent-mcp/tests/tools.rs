@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
@@ -72,6 +73,10 @@ impl ToolReadSource for FakeSource {
 
     async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
         Ok(REPOSITORY_IDENTITY.to_owned())
+    }
+
+    async fn review_range(&self, _grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
+        Ok(None)
     }
 
     async fn read(

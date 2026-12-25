@@ -441,6 +441,16 @@ impl RepositoryData {
         }
     }
 
+    pub fn job_actions(&self) -> impl Iterator<Item = (&'static str, OperationAction)> + '_ {
+        [
+            (copy::OPS_FORGET, OperationAction::Forget),
+            (copy::OPS_CONTINUE, OperationAction::Continue),
+            (copy::OPS_ABORT, OperationAction::Abort),
+        ]
+        .into_iter()
+        .filter(|(_, action)| self.offers(*action))
+    }
+
     pub fn abort_discards(&self) -> bool {
         self.open_sequence == Some(OpenSequence::AbortDiscards)
     }

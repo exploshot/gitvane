@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
+use shared_types::DestructiveOperation;
 
 use super::history_sidebar::{HistorySidebar, HistorySidebarEvent, SidebarProps};
 use super::{RepositoryState, RepositoryView};
@@ -8,8 +9,8 @@ use crate::copy;
 use crate::element_ids::SIDEBAR_FILTER_ID;
 use crate::model::{
     DropPlan, HeadChip, ManagementAction, ManagementModel, ManagementRefusal, ManagementTab,
-    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
-    stash_index,
+    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropPrompt, StashDropStep,
+    SubtreeMode, sidebar_stops, stash_index,
 };
 use crate::molecules::BranchDropWiring;
 use crate::theme;
@@ -42,7 +43,10 @@ impl RepositoryView {
             scroll: self.sidebar_scroll.clone(),
             section_states: self.section_states.clone(),
             collapsed_folders: self.collapsed_folders.clone(),
-            confirming_stash: self.confirming_stash.clone(),
+            confirming_stash: self.confirming_stash.clone().and_then(|mut prompt| {
+                prompt.row = data.stash_id_for_oid(&prompt.oid)?;
+                Some(prompt)
+            }),
             can_fetch: self.can_fetch_remotes(),
             cursor: self.sidebar_focus.cursor().cloned(),
             focus: self.sidebar_focus_handle.clone(),
@@ -183,14 +187,47 @@ impl RepositoryView {
         row: &str,
         cx: &mut Context<Self>,
     ) {
-        self.confirming_stash = match step {
-            StashDropStep::Ask => Some(row.to_owned()),
-            StashDropStep::Confirm | StashDropStep::Cancel => None,
-        };
-        if let (StashDropStep::Confirm, Some(index)) = (step, stash_index(row)) {
-            self.plan_stash(index, ManagementModel::drop_stash, cx);
+        match step {
+            StashDropStep::Ask => self.ask_stash_drop(row, cx),
+            StashDropStep::Cancel => self.confirming_stash = None,
+            StashDropStep::Confirm => self.confirm_stash_drop(cx),
         }
         cx.notify();
+    }
+
+    fn ask_stash_drop(&mut self, row: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let Some(stash) = stash_index(row).and_then(|index| data.stashes.get(index)) else {
+            return;
+        };
+        let oid = stash.oid.clone();
+        self.confirming_stash = Some(StashDropPrompt::checking(row, oid.clone()));
+        let operation = DestructiveOperation::DropStash { oid: oid.clone() };
+        let reading = self.runtime.preview_destructive(self.path.clone(), operation);
+        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
+            let read = view.read_destructive_consequence(outcome, false, cx);
+            if let Some(prompt) = view.confirming_stash.as_mut() {
+                prompt.answer(&oid, read);
+            }
+            cx.notify();
+        });
+    }
+
+    fn confirm_stash_drop(&mut self, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let index = self
+            .confirming_stash
+            .as_ref()
+            .filter(|prompt| prompt.check.confirmable)
+            .and_then(|prompt| data.stashes.iter().position(|stash| stash.oid == prompt.oid));
+        if let Some(index) = index {
+            self.confirming_stash = None;
+            self.plan_stash(index, ManagementModel::drop_stash, cx);
+        }
     }
 
     fn toggle_folder(&mut self, key: &str, cx: &mut Context<Self>) {

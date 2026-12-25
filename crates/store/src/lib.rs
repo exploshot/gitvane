@@ -39,6 +39,7 @@ pub use ai_help_settings::{
 };
 mod agent_run_process_identity;
 mod authorized_repository;
+mod automatic_review;
 mod branch_health_cache;
 mod issue_cache_store;
 pub use issue_cache_store::Reconciliation;
@@ -87,7 +88,6 @@ pub mod jira_triage;
 mod job_sequence_ledger;
 pub mod lease_ledger;
 mod legacy_state_notice;
-mod local_pull_request_projection;
 mod local_task_launch_profile;
 mod mcp_approvals;
 mod outbox;
@@ -120,17 +120,18 @@ pub use agent_run_choice::{
 pub use agent_run_process_identity::{
     AgentRunProcessIdentity, get_agent_run_process_identity, put_agent_run_process_identity,
 };
+pub use automatic_review::{
+    ReviewBudget, ReviewRepository, ReviewStart, clear_muted_review_patterns,
+    forget_unlisted_automatic_reviews, get_automatic_review, get_automatic_review_of_run,
+    get_default_review_settings, get_review_repository, list_automatic_reviews,
+    mark_review_finding_not_useful, put_default_review_settings, put_repository_review_settings,
+    reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
+};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
     legacy_state_present, take_legacy_state_notice,
-};
-pub use local_pull_request_projection::{
-    StoredLocalPullRequestProjection, StoredLocalPullRequestState,
-    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
-    get_local_pull_request_projection, list_local_pull_request_projections,
-    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
 };
 pub use pr_inbox_filters::{
     SavedPrInboxFilterLoad, SavedPrInboxFilterRecord, StoredPrInboxLastUsedFilter,
@@ -152,7 +153,11 @@ pub use review_marks::{
 pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;
+mod sign_in_file;
+pub use sign_in_file::{MAX_SIGN_IN_FILE_BYTES, SignInFile, SignInFileLock};
+mod user_data_dir;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
+pub use user_data_dir::{APP_IDENTIFIER, user_data_dir};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod repository_insights;
@@ -338,9 +343,7 @@ pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::AgentRunTool;
 pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};
 pub use sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage};
-pub use sql::agent_tooling::{
-    MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
-};
+pub use sql::agent_tooling::{MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls};
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};
 pub use sql::microvm::{MicroVmRecord, NewMicroVmRecord};
 pub use sql::multiplan::{
@@ -357,11 +360,10 @@ pub use sql::{
     CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT,
     DefaultPresetSeed, DiffSide, DraftCommentRecord, FIRST_INBOX_SWEEP_GENERATION,
     FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LONG_OID_LENGTH, LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
-    MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
-    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
-    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
-    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    LONG_OID_LENGTH, LocalDirectoryPath, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
+    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
+    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER, OutboxConflictReason,
     OutboxState, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,

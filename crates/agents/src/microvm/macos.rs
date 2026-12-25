@@ -53,7 +53,7 @@ use super::backend::{
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
 const VM_EVENT_CAPACITY: usize = 1;
-const QUEUE_LABEL: &str = "com.gitvane.microvm";
+const QUEUE_LABEL: &str = "dev.gitvane.microvm";
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const VM_STOP_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

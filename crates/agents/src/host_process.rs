@@ -150,7 +150,7 @@ fn host_command(
     environment: Vec<(OsString, OsString)>,
     own_group: bool,
 ) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::from(shared_types::child_environment::command(program));
     command
         .args(arguments)
         .current_dir(directory)
@@ -380,7 +380,7 @@ fn login_shell_directories()
         return Ok(Vec::new());
     };
     let directory = std::env::current_dir().map_err(|error| error.kind())?;
-    let environment = std::env::vars_os().collect();
+    let environment = shared_types::child_environment::inherited();
     if !executable_file(&shell) {
         return Err(shared_errors::GuestImageProbeFailure::InvalidInput);
     }

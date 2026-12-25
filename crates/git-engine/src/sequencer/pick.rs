@@ -105,9 +105,8 @@ pub(crate) fn read_sequencer_options(repo: &Repository) -> Result<SequencerOptio
         while let Some(entry) = entries.next() {
             let entry = entry.map_err(|error| git_err(OPERATION, error))?;
             let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
-            let key = name.strip_prefix("options.").unwrap_or(name);
-            if !KNOWN_OPTION_KEYS.contains(&key) {
-                return Err(unsupported_option(key));
+            if !name.strip_prefix("options.").is_some_and(|key| KNOWN_OPTION_KEYS.contains(&key)) {
+                return Err(unsupported_option(name));
             }
         }
     }

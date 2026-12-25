@@ -198,14 +198,14 @@ pub(crate) fn run(
         stderr_limit: limits.stderr,
         merge_stdout_into_stderr: matches!(role, ProgramRole::Hook),
     };
-    let mut command = Command::new(&executable);
+    let mut command = shared_types::child_environment::command(&executable);
     command.args(&words);
     let prepared = prepare_command(repo, policy, &config, command)?;
     let PreparedSpawn { mut command, mut stdout, mut stderr } = prepared;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if is_exec_format_error(&error) => {
-            let mut command = Command::new(SHELL_PROGRAM);
+            let mut command = shared_types::child_environment::command(SHELL_PROGRAM);
             command.arg(&executable).args(&words);
             let retried = prepare_command(repo, policy, &config, command)?;
             let PreparedSpawn { mut command, stdout: retried_stdout, stderr: retried_stderr } =

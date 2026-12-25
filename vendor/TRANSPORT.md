@@ -16,6 +16,12 @@ chosen. The stored URL stays relative in `FETCH_HEAD` and the configuration. A
 local push writes to the connected URL, so the push URL when one is set. A
 detached remote keeps the process directory, as a clone does (NGG-3720).
 
+An address without `://` is ssh only when its first colon comes before its first
+slash, as in git. `git_fs_path_is_scp` decides it for the relative path rule and
+for the transport. One character with a colon is a drive on Windows alone, so
+`1:/srv/repo.git` is ssh on macOS and Linux. A clone of an ssh address never
+takes a local folder of the same name (NGG-4409).
+
 ## UTF-8 callbacks
 
 Certificate hostnames, updated reference names, push reference names and push
@@ -185,7 +191,8 @@ retain the patches.
 The Rust bindings also expose checkout baseline and dry run, a checkout probe
 that copies the options as a dry run, a progress callback that can stop a
 checkout between files, repository-aware config files and in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
-and date parsing. Repository config context supports `onbranch` on macOS.
+and date parsing. `Repository::remote_anonymous_effective` creates a remote
+without applying `url.<base>.insteadOf` again. Repository config context supports `onbranch` on macOS.
 Loose per-worktree references are deleted in the worktree Git directory;
 shallow roots are read from the common directory. Working-tree `.gitignore`
 and `.gitattributes` symbolic links are not followed.

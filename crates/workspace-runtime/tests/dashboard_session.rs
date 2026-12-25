@@ -157,6 +157,28 @@ async fn removed_recent_is_returned_and_restored_to_the_front() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_row_listed_only_for_its_tab_can_be_removed_and_pinned() {
+    let root = tempfile::tempdir().expect("root");
+    let session = session_over(root.path());
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let canonical = session.open_repository(repository).await.expect("open");
+    let path = canonical.to_str().expect("utf8").to_owned();
+    settled_rows(&session, 1).await;
+    session.remove_recent(&path).await.expect("forget");
+    session.service().set_open(vec![path.clone()]);
+    session.service().refresh().await;
+    settled_rows(&session, 1).await;
+
+    session.remove_recent(&path).await.expect("remove the unrecorded row");
+    let pinned = session.set_pinned(&path, true).await.expect("pin the unrecorded row");
+
+    assert!(pinned.contains(&path));
+    let listed = settled_rows(&session, 1).await;
+    assert!(listed.unrecorded(&path).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn failed_recents_write_revokes_the_grant_it_created() {
     let root = tempfile::tempdir().expect("root");
     let repository = root.path().join("repository");

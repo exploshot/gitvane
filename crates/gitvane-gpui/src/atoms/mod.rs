@@ -66,7 +66,7 @@ pub use input_field::{
     name_input_field, search_counter, search_key, search_state,
 };
 pub use label::{
-    caps_title, heading, marked_text, meta_text, mono_text, muted_text, section_title,
+    caps_title, clamped_text, heading, marked_text, meta_text, mono_text, muted_text, section_title,
 };
 pub use lane_canvas::{
     EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
@@ -79,7 +79,7 @@ pub use markdown_text::{
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, action_press, action_press_if, control_chrome, focus_ring,
-    named, press, press_if, pressable, tab_reachable,
+    keyboard_row, named, press, press_if, pressable, tab_reachable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};

@@ -240,6 +240,7 @@ pub fn reset_hard_consequence(
         removed_worktree_paths: Vec::new(),
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),
+        loss: None,
     })
 }
 
@@ -366,14 +367,21 @@ fn dropped_walk<'r>(
 }
 
 fn unreachable_commits(repo: &Repository, target: Oid) -> Result<(Vec<CommitNode>, bool), Error> {
-    let mut walk = dropped_walk(repo, target, RESET_CONSEQUENCE)?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
+    bounded_commits(repo, dropped_walk(repo, target, RESET_CONSEQUENCE)?, RESET_CONSEQUENCE)
+}
+
+pub(crate) fn bounded_commits(
+    repo: &Repository,
+    mut walk: Revwalk<'_>,
+    operation: &'static str,
+) -> Result<(Vec<CommitNode>, bool), Error> {
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(operation, err))?;
     let mut commits = Vec::new();
     for oid in walk {
         if commits.len() >= MAX_CONSEQUENCE_ENTRIES {
             return Ok((commits, true));
         }
-        let oid = oid.map_err(|err| git_err(RESET_CONSEQUENCE, err))?;
+        let oid = oid.map_err(|err| git_err(operation, err))?;
         commits.push(commit_node(repo, oid)?);
     }
     Ok((commits, false))

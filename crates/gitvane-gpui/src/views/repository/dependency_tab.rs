@@ -192,6 +192,10 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let reasons = self.history_deps_mut().apply_releases(generation, fetch);
+        self.show_dependency_statuses(reasons, cx);
+    }
+
+    fn show_dependency_statuses(&mut self, reasons: Option<Vec<String>>, cx: &mut Context<Self>) {
         self.report_dependency_failure(reasons, cx);
         self.settle_dependency_selection(cx);
         self.load_dependency_forest(cx);
@@ -231,10 +235,13 @@ impl RepositoryView {
                     view.fetch_dependency_release_batch(generation, scan, cx);
                 }
                 Ok(ReleaseFetch::Offline) => {
+                    view.history_deps_mut().finish_releases(generation);
                     view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
                 Err(error) => {
                     view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
+                    let reasons = view.history_deps_mut().fail_releases(generation);
+                    view.show_dependency_statuses(reasons, cx);
                 }
             },
         );
@@ -247,6 +254,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let Some(batch) = scan.next_batch() else {
+            self.history_deps_mut().finish_releases(generation);
+            cx.notify();
             return;
         };
         if !self.history_deps_mut().inventory_admits(generation) {
@@ -268,6 +277,7 @@ impl RepositoryView {
             move |view| view.history_deps_mut().inventory_admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(ReleaseFetch::Offline) => {
+                    view.history_deps_mut().finish_releases(generation);
                     view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
                 Ok(ReleaseFetch::Fetched(fetched)) => {
@@ -288,6 +298,8 @@ impl RepositoryView {
                 Err(error) => {
                     let summary = copy::dependency_release_batch_failed(position);
                     view.report_operation_error(summary, &error, cx);
+                    view.history_deps_mut().finish_releases(generation);
+                    cx.notify();
                 }
             },
         );
@@ -848,6 +860,8 @@ impl RepositoryView {
                     view.announce(line, cx);
                     view.load_dependency_policies(cx);
                     if let Some((generation, rows)) = view.history_deps_mut().begin_reevaluation() {
+                        let reasons = view.history_deps_mut().republish_statuses();
+                        view.show_dependency_statuses(reasons, cx);
                         view.load_dependency_releases(generation, rows, cx);
                     }
                 }
@@ -966,6 +980,7 @@ impl RepositoryView {
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
                     config_refusal: model.config_refusal(),
+                    ref_focus: &self.ref_focus,
                 },
                 &handler,
             )

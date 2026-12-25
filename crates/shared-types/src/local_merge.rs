@@ -40,13 +40,6 @@ pub enum LocalMergeRefusal {
     Corrupt { cause: LocalReviewUnreadableCause },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum LocalMergeProjection {
-    Current,
-    RebuildPending,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum MergeLocalPullRequestOutcome {
@@ -55,7 +48,6 @@ pub enum MergeLocalPullRequestOutcome {
         merge_oid: LocalCommitOid,
         #[serde(rename = "targetBranch")]
         target_branch: String,
-        projection: LocalMergeProjection,
     },
     Refused {
         reason: LocalMergeRefusal,

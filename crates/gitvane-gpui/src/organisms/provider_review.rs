@@ -11,8 +11,8 @@ use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
     action_click, action_press, action_press_if, back_action, badge, button, control_button,
-    heading, icon, meta_text, muted_text, press, press_if, scrolled_rows, skeleton_line, surface,
-    text_action, virtual_list,
+    heading, icon, meta_text, muted_text, press, press_if, scroll_column, scrolled_rows,
+    skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,25 +23,26 @@ use crate::element_ids::{
     REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
-    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID,
-    REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX,
-    review_directory_id, review_file_id, verdict_id,
+    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID,
+    REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
     ReviewHeader, ReviewMode, ReviewRow, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewVerdict,
+    ReviewVerdict, ThreadListIntent,
 };
 use crate::molecules::{
     DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
-    review_header_controls, untitled_panel_header,
+    open_on_arrows, review_header_controls, untitled_panel_header,
 };
 use crate::organisms::ThreadIntent;
-use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
+use crate::organisms::review_side_pane::{ReviewSide, pending_preview, review_side_pane};
 use crate::theme;
 use gpui_base::v_flex;
+use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::provider::ProviderReviewAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub enum ReviewAction {
     Runs(ReviewRunsIntent),
     Back,
     Refresh,
+    RetrySignIn,
     OpenProvider,
     CopyOid,
     CopyLink,
@@ -84,6 +86,7 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
+    ThreadList(ThreadListIntent),
     OpenCheck(Box<ReviewCheck>),
     JumpToCheckError(String),
     OpenCheckUrl(Option<String>),
@@ -166,7 +169,7 @@ pub struct ReviewWorkspace<'a> {
     pub preview_block: Option<&'static str>,
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
-    pub credential_pending: bool,
+    pub blocked: Option<CredentialStoreUnavailableReason>,
     pub issues: &'a [SharedString],
     pub on_issue: Option<&'a IssueOpen>,
     pub verdict_menu_open: bool,
@@ -282,7 +285,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
                 false,
                 action_press(on_action, action),
             );
-            menu_highlight(row, entry.linked).into_any_element()
+            menu_highlight(row, entry.linked).tab_stop(true).into_any_element()
         });
         v_flex()
             .child(preview)
@@ -304,7 +307,11 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         action_press_if(ready(props), on_action, ReviewAction::SetOverflow(!props.overflow_open)),
     )
     .h(px(theme::CONTROL_H_PX))
-    .debug_selector(|| REVIEW_MORE_ID.to_owned());
+    .debug_selector(|| REVIEW_MORE_ID.to_owned())
+    .when(ready(props), |trigger| {
+        let opener = action_click(on_action, ReviewAction::SetOverflow(true));
+        open_on_arrows(trigger, props.overflow_open, opener)
+    });
     dropdown_host(
         REVIEW_MORE_ID,
         trigger,
@@ -348,7 +355,11 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         ),
     )
     .h(px(theme::CONTROL_H_PX))
-    .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned());
+    .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned())
+    .when(ready(props), |trigger| {
+        let opener = action_click(on_action, ReviewAction::SetVerdictMenu(true));
+        open_on_arrows(trigger, props.verdict_menu_open, opener)
+    });
     dropdown_host(
         REVIEW_VERDICT_MENU_ID,
         trigger,
@@ -505,7 +516,9 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             }))
             .child(stack_strip(props, on_action))
             .child(review_header_controls(&ReviewHeaderControls {
-                credential_pending: props.credential_pending,
+                credential_pending: props
+                    .blocked
+                    .is_some_and(CredentialStoreUnavailableReason::is_waiting),
                 issues: props.issues,
                 on_issue: props.on_issue,
             }))
@@ -575,7 +588,7 @@ fn progress_line(active: bool) -> Div {
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     match row {
-        ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved } => {
+        ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved, local } => {
             changed_file_row(
                 review_file_id(*index),
                 label.clone(),
@@ -592,6 +605,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             .children(
                 hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)),
             )
+            .children(local.then(|| badge(copy::REVIEW_FILE_LOCAL, BadgeTone::Neutral)))
             .children(props.marks_available.then(|| reviewed_check(*reviewed)))
             .into_any_element()
         }
@@ -755,6 +769,30 @@ pub(super) fn unavailable_body() -> Div {
     ))
 }
 
+fn signed_out_body(
+    props: &ReviewWorkspace<'_>,
+    reason: CredentialStoreUnavailableReason,
+    on_action: &ReviewHandler,
+) -> Div {
+    let retry = (!reason.is_waiting()).then(|| {
+        action_button(
+            REVIEW_SIGN_IN_RETRY_ID,
+            IconName::RefreshCw,
+            copy::KEYCHAIN_ASK_AGAIN,
+            (true, copy::KEYCHAIN_ASK_AGAIN),
+            action_click(on_action, ReviewAction::RetrySignIn),
+        )
+    });
+    let drafts = props.side.pending.iter().enumerate();
+    let column = scroll_column(REVIEW_UNAVAILABLE_SELECTOR)
+        .p_3()
+        .gap_2()
+        .child(empty_state(copy::credential_note(reason), None, REVIEW_UNAVAILABLE_SELECTOR))
+        .children(retry)
+        .children(drafts.map(|(index, row)| pending_preview(index, row)));
+    div().flex().flex_1().min_h_0().child(column)
+}
+
 pub(super) fn review_frame(header: Div, active: bool, body: Div) -> Div {
     div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
@@ -780,7 +818,10 @@ pub fn review_workspace(
         Some(canvas) if props.availability != ReviewAvailability::Unavailable => {
             div().flex().flex_1().min_h_0().child(canvas.flex_1().min_w_0()).children(preview)
         }
-        _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
+        _ if props.availability == ReviewAvailability::Unavailable => match props.blocked {
+            Some(reason) => signed_out_body(props, reason, on_action),
+            None => unavailable_body(),
+        },
         _ => panes(props, diff, gutters, preview, overview, on_action),
     };
     review_frame(

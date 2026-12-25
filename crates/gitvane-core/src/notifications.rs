@@ -124,7 +124,11 @@ pub struct NotifierLock {
 
 impl NotifierLock {
     pub fn new(directory: &Path) -> Self {
-        Self { path: directory.join(LOCK_FILE), held: None }
+        Self::named(directory, LOCK_FILE)
+    }
+
+    pub fn named(directory: &Path, file_name: &str) -> Self {
+        Self { path: directory.join(file_name), held: None }
     }
 
     pub fn hold(&mut self) -> Result<bool> {
@@ -241,6 +245,7 @@ pub struct PullRequestFact {
 pub struct PullRequestScan {
     pub facts: Vec<PullRequestFact>,
     pub synced_accounts: BTreeSet<String>,
+    pub truncated: bool,
 }
 
 impl PullRequestFact {
@@ -271,7 +276,7 @@ impl PullRequestFact {
     }
 }
 
-fn merged(facts: Vec<PullRequestFact>) -> BTreeMap<(String, String), PullRequestFact> {
+pub(crate) fn merged(facts: Vec<PullRequestFact>) -> BTreeMap<(String, String), PullRequestFact> {
     let mut merged = BTreeMap::<(String, String), PullRequestFact>::new();
     for fact in facts {
         match merged.entry(fact.key()) {
@@ -342,6 +347,7 @@ impl PullRequestWatch {
 pub struct WatchedRun {
     pub run: AgentRun,
     pub repository: Option<String>,
+    pub automatic: bool,
 }
 
 #[derive(Debug)]
@@ -394,8 +400,8 @@ impl AgentRunWatch {
         self.first_scan_ms.get_or_insert(scanned_at_ms);
         self.last_scan_ms = Some(scanned_at_ms);
         let mut events = Vec::new();
-        for WatchedRun { run, repository } in runs {
-            if matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
+        for WatchedRun { run, repository, automatic } in runs {
+            if automatic || matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
                 continue;
             }
             let known = KnownRun {

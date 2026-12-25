@@ -1,3 +1,4 @@
+use super::git::loss_text;
 use crate::reply::{
     Failure, OperationResult, Output, expect_mutation, expect_read, result_mismatch,
 };
@@ -8,8 +9,8 @@ use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
-    StashSaveRequest, StatusEntry,
+    DestructiveOperation, DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry,
+    StashPopRequest, StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -65,6 +66,8 @@ pub enum StashCommand {
         message: Option<String>,
         #[arg(help = "Include untracked files in the stash", long)]
         include_untracked: bool,
+        #[arg(help = "Stash only these files and the changed files below these folders", last = true, value_parser = crate::parse_text)]
+        paths: Vec<String>,
     },
     #[command(about = APPLY_ABOUT)]
     Apply {
@@ -97,8 +100,8 @@ pub enum StashCommand {
 pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         StashCommand::List => list(target).await,
-        StashCommand::Save { message, include_untracked } => {
-            save(target, message, include_untracked).await
+        StashCommand::Save { message, include_untracked, paths } => {
+            save(target, message, include_untracked, &paths).await
         }
         StashCommand::Apply { entry } => apply(target, entry.as_deref()).await,
         StashCommand::Pop { entry } => pop(target, entry.as_deref()).await,
@@ -119,8 +122,11 @@ async fn save(
     target: &Target,
     message: Option<String>,
     include_untracked: bool,
+    paths: &[String],
 ) -> Result<Output, Failure> {
-    let request = StashSaveRequest { message, include_untracked, keep_index: false };
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let request = StashSaveRequest { message, include_untracked, keep_index: false, paths };
     let result = target.mutate(MutationOperation::SaveStash { request }).await?;
     expect_mutation!(&result, SaveStash(entry), SAVE_COMMAND);
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))
@@ -344,10 +350,13 @@ fn same_status(before: &StatusEntry, after: &StatusEntry) -> bool {
 
 async fn drop_stash(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {
     let entry = resolve_entry(target, reference, DROP_OPERATION).await?;
+    let operation = DestructiveOperation::DropStash { oid: entry.oid.clone() };
+    let loss = loss_text(target, operation).await;
     let request = StashDropRequest { index: entry.index, oid: entry.oid };
     let result = target.mutate(MutationOperation::DropStash { request }).await?;
     expect_mutation!(&result, DropStash(listing), DROP_COMMAND);
-    Output::new(DROP_COMMAND, &result, views::stashes(listing))
+    let output = Output::new(DROP_COMMAND, &result, views::stashes(listing))?;
+    Ok(output.with_warning(Some(loss)))
 }
 
 async fn resolve_entry(

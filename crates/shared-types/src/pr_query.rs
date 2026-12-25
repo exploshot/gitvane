@@ -91,6 +91,7 @@ pub enum PrQuery {
     HeadOidEquals(String),
     Assignee(String),
     ReviewRequested(String),
+    TeamReviewRequested(String),
     CiStatus(String),
     HasConflict(bool),
     IsStacked(bool),
@@ -127,6 +128,7 @@ enum PrQueryVariant {
     HeadOidEquals,
     Assignee,
     ReviewRequested,
+    TeamReviewRequested,
     CiStatus,
     HasConflict,
     IsStacked,
@@ -161,6 +163,7 @@ const PR_QUERY_VARIANTS: &[&str] = &[
     "headOidEquals",
     "assignee",
     "reviewRequested",
+    "teamReviewRequested",
     "ciStatus",
     "hasConflict",
     "isStacked",
@@ -286,6 +289,7 @@ fn text_clause(variant: PrQueryVariant) -> Option<(TextClause, usize)> {
         PrQueryVariant::HeadOidEquals => sized(PrQuery::HeadOidEquals, text),
         PrQueryVariant::Assignee => sized(PrQuery::Assignee, text),
         PrQueryVariant::ReviewRequested => sized(PrQuery::ReviewRequested, text),
+        PrQueryVariant::TeamReviewRequested => sized(PrQuery::TeamReviewRequested, text),
         PrQueryVariant::CiStatus => sized(PrQuery::CiStatus, text),
         PrQueryVariant::StackedOnMyBranches => sized(PrQuery::StackedOnMyBranches, text),
         PrQueryVariant::HeadBranch => sized(PrQuery::HeadBranch, text),
@@ -470,6 +474,7 @@ impl PrQuery {
             | Self::HeadOidEquals(text)
             | Self::Assignee(text)
             | Self::ReviewRequested(text)
+            | Self::TeamReviewRequested(text)
             | Self::CiStatus(text)
             | Self::StackedOnMyBranches(text)
             | Self::HeadBranch(text)

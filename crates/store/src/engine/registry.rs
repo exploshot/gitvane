@@ -2,6 +2,9 @@ use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     StoredAiHelpConsent,
     agent_tooling::ToolApprovalScope,
+    automatic_review::{
+        AutomaticReviewSettings, StoredAutomaticReview, StoredAutomaticReviewRepository,
+    },
     companion::{CompanionActionRecord, CompanionDevice},
     pull_request_snapshot::PullRequestSnapshotManifest,
     repository_agent_choice::{StoredForkRunConfirmation, StoredRepositoryAgentChoice},
@@ -31,7 +34,6 @@ use crate::{
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
     lease_ledger::LeaseLedger,
-    local_pull_request_projection::StoredLocalPullRequestProjection,
     local_task_launch_profile::LocalTaskLaunchOverride,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
@@ -123,6 +125,19 @@ pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
 pub const AI_HELP_PAID_USE: Keyspace<String> =
     Keyspace::new("durable.ai_help_paid_use", &[0x30, 0x09], 1, DurabilityClass::Synced);
 
+pub const AUTOMATIC_REVIEW_DEFAULTS: Keyspace<AutomaticReviewSettings> =
+    Keyspace::new("durable.automatic_review_defaults", &[0x30, 0x0A], 1, DurabilityClass::Synced);
+
+pub const AUTOMATIC_REVIEW_REPOSITORIES: Keyspace<StoredAutomaticReviewRepository> = Keyspace::new(
+    "durable.automatic_review_repositories",
+    &[0x30, 0x0B],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const AUTOMATIC_REVIEWS: Keyspace<StoredAutomaticReview> =
+    Keyspace::new("durable.automatic_reviews", &[0x30, 0x0C], 1, DurabilityClass::Synced);
+
 pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
     Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
 
@@ -141,21 +156,6 @@ pub const PR_INBOX_LAST_USED_FILTER: Keyspace<StoredPrInboxLastUsedFilter> =
 pub const SAVED_PR_INBOX_FILTER_GENERATION: Keyspace<()> = Keyspace::new(
     "durable.saved_pr_inbox_filter_generation",
     &[0x31, 0x03],
-    1,
-    DurabilityClass::Synced,
-);
-
-pub const LOCAL_PULL_REQUEST_PROJECTIONS: Keyspace<StoredLocalPullRequestProjection> =
-    Keyspace::new(
-        "durable.local_pull_request_projections",
-        &[0x50, 0x01],
-        1,
-        DurabilityClass::Synced,
-    );
-
-pub const LOCAL_PULL_REQUEST_PROJECTION_GENERATION: Keyspace<i64> = Keyspace::new(
-    "durable.local_pull_request_projection_generation",
-    &[0x50, 0x02],
     1,
     DurabilityClass::Synced,
 );
@@ -866,14 +866,15 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AI_HELP_SETTINGS.descriptor(),
         AI_HELP_CONSENT.descriptor(),
         AI_HELP_PAID_USE.descriptor(),
+        AUTOMATIC_REVIEW_DEFAULTS.descriptor(),
+        AUTOMATIC_REVIEW_REPOSITORIES.descriptor(),
+        AUTOMATIC_REVIEWS.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
         ISSUE_MARKS.descriptor(),
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
-        LOCAL_PULL_REQUEST_PROJECTIONS.descriptor(),
-        LOCAL_PULL_REQUEST_PROJECTION_GENERATION.descriptor(),
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
         PULL_REQUEST_DEFERRALS.descriptor(),
@@ -1090,14 +1091,15 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AI_HELP_SETTINGS.prefix(),
     AI_HELP_CONSENT.prefix(),
     AI_HELP_PAID_USE.prefix(),
+    AUTOMATIC_REVIEW_DEFAULTS.prefix(),
+    AUTOMATIC_REVIEW_REPOSITORIES.prefix(),
+    AUTOMATIC_REVIEWS.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
     ISSUE_MARKS.prefix(),
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
-    LOCAL_PULL_REQUEST_PROJECTIONS.prefix(),
-    LOCAL_PULL_REQUEST_PROJECTION_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     PULL_REQUEST_DEFERRALS.prefix(),

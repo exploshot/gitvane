@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -108,7 +108,7 @@ pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralRes
         Some(request) => request,
         None => return Ok(declined(StructuralAttemptDecline::HelperFailed)),
     };
-    let mut command = Command::new(&program);
+    let mut command = shared_types::child_environment::command(&program);
     let mut child = match command
         .env_clear()
         .current_dir(Path::new(HELPER_CURRENT_DIRECTORY))

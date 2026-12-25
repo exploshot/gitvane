@@ -14,6 +14,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
     WorktreeDisposition,
 };
+use shared_types::automatic_review::AutomaticReviewTask;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
@@ -34,10 +35,8 @@ pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const PULL_REQUEST_LOOKUP_OPERATION: &str = "agent_run_pull_request_lookup";
-const PROJECTION_ATTEMPTS: usize = 3;
-const PROJECTION_OPERATION: &str = "author_projection_compare_and_swap";
-const PROJECTION_TABLE: &str = "local_pull_request_projection";
-const PROJECTION_CONTENTION: &str = "local pull request projection changed repeatedly";
+const PUBLICATION_OPERATION: &str = "author_publication_check";
+const PUBLICATION_SUBJECT: &str = "local_pull_request_ref";
 const PUBLISHED_REF_CHANGED: &str = "local pull request changed after Author publication";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,9 +284,17 @@ async fn resolve_review_range(
 pub struct ReviewRange {
     pub base_oid: String,
     pub head_oid: String,
+    pub automatic: bool,
 }
 
 pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
+    if let Some(task) = AutomaticReviewTask::parse(value)? {
+        return Ok(Some(ReviewRange {
+            base_oid: task.base_oid,
+            head_oid: task.head_oid,
+            automatic: true,
+        }));
+    }
     let Some(range) = value.strip_prefix(REVIEW_TARGET_PREFIX) else { return Ok(None) };
     let (base_oid, head_oid) = range.split_once(':').ok_or_else(invalid_task_ref)?;
     validate_oid(base_oid)?;
@@ -295,7 +302,15 @@ pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
     if base_oid.eq_ignore_ascii_case(head_oid) {
         return Err(invalid_task_ref());
     }
-    Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))
+    Ok(Some(ReviewRange {
+        base_oid: base_oid.to_owned(),
+        head_oid: head_oid.to_owned(),
+        automatic: false,
+    }))
+}
+
+pub(crate) fn run_review_range(kind: RunKind, task_ref: &str) -> Result<Option<ReviewRange>> {
+    if kind == RunKind::Reviewer { parse_review_task(task_ref) } else { Ok(None) }
 }
 
 pub(crate) fn planned_run_commit(
@@ -562,7 +577,7 @@ pub async fn publish_author_run(
     };
     let delivery = author_delivery(record, &artifact)?;
     admit_agent_commit(store, &record.run, &artifact)?;
-    let outcome = publish_author_artifact(repo_path, artifact, store, environment).await?;
+    let outcome = publish_author_artifact(repo_path, artifact, environment)?;
     if let (
         Some(delivery),
         AuthorPublishOutcome::Published { .. } | AuthorPublishOutcome::ProjectionPending { .. },
@@ -596,10 +611,9 @@ pub(crate) fn author_delivery(
     }))
 }
 
-pub async fn publish_author_artifact(
+pub fn publish_author_artifact(
     repo_path: &str,
     artifact: AuthorArtifact,
-    store: &SqlStore,
     environment: GitEnvironmentPolicy,
 ) -> Result<AuthorPublishOutcome> {
     let id = match &artifact {
@@ -734,48 +748,13 @@ pub async fn publish_author_artifact(
             return Err(unavailable());
         }
     };
-    let current = match published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
-        Ok(current) => current,
-        Err(reason) => {
-            if published_now {
-                return reconcile_published_ref(repo_path, &id, &result, store).await;
-            }
-            return Ok(AuthorPublishOutcome::Refused { reason });
-        }
-    };
-    let record = local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &current);
-    match project_author_record(store, record.clone()).await {
-        Ok(true) => {}
-        Ok(false) => {
-            if published_now {
-                return reconcile_published_ref(repo_path, &id, &result, store).await;
-            }
-            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
-        }
-        Err(error) => {
-            if let Err(reason) = published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
-                if published_now {
-                    return if reason == AuthorPublishRefusal::Changed {
-                        reconcile_published_ref(repo_path, &id, &result, store).await
-                    } else {
-                        Ok(publication_pending(repo_path, &result, error))
-                    };
-                }
-                return Ok(AuthorPublishOutcome::Refused { reason });
-            }
-            return Ok(AuthorPublishOutcome::ProjectionPending {
-                record,
-                failure: local_review_quality::projection_failure(error),
-            });
-        }
+    match published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
+        Ok(current) => Ok(AuthorPublishOutcome::Published {
+            record: local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &current),
+        }),
+        Err(_) if published_now => Ok(publication_pending(repo_path, &result)),
+        Err(reason) => Ok(AuthorPublishOutcome::Refused { reason }),
     }
-    if let Err(reason) = published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
-        if published_now {
-            return reconcile_published_ref(repo_path, &id, &result, store).await;
-        }
-        return Ok(AuthorPublishOutcome::Refused { reason });
-    }
-    Ok(AuthorPublishOutcome::Published { record })
 }
 
 fn published_ref_status(
@@ -794,83 +773,15 @@ fn published_ref_status(
     }
 }
 
-fn publication_pending(
-    repo_path: &str,
-    result: &LocalPullRequest,
-    error: Error,
-) -> AuthorPublishOutcome {
+fn publication_pending(repo_path: &str, result: &LocalPullRequest) -> AuthorPublishOutcome {
     AuthorPublishOutcome::ProjectionPending {
         record: local_review_quality::record(LocalRepositoryIdentity::new(repo_path), result),
-        failure: local_review_quality::projection_failure(error),
+        failure: LocalReviewProjectionFailure {
+            operation: PUBLICATION_OPERATION.to_owned(),
+            table: PUBLICATION_SUBJECT.to_owned(),
+            detail: PUBLISHED_REF_CHANGED.to_owned(),
+        },
     }
-}
-
-fn published_ref_changed() -> Error {
-    Error::Store {
-        operation: PROJECTION_OPERATION,
-        table: PROJECTION_TABLE.to_owned(),
-        detail: PUBLISHED_REF_CHANGED.to_owned(),
-    }
-}
-
-async fn reconcile_published_ref(
-    repo_path: &str,
-    id: &LocalPullRequestId,
-    result: &LocalPullRequest,
-    store: &SqlStore,
-) -> Result<AuthorPublishOutcome> {
-    for _ in 0..PROJECTION_ATTEMPTS {
-        let OpenLocalPullRequestOutcome::Found(current) = GitAuthor.open(repo_path, id)? else {
-            return Ok(publication_pending(repo_path, result, published_ref_changed()));
-        };
-        let record =
-            local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &current);
-        match project_author_record(store, record).await {
-            Ok(true) => {}
-            Ok(false) => {
-                return Ok(publication_pending(repo_path, result, published_ref_changed()));
-            }
-            Err(error) => return Ok(publication_pending(repo_path, result, error)),
-        }
-        match GitAuthor.open(repo_path, id)? {
-            OpenLocalPullRequestOutcome::Found(observed)
-                if observed.revision_oid == current.revision_oid =>
-            {
-                return Ok(publication_pending(repo_path, result, published_ref_changed()));
-            }
-            OpenLocalPullRequestOutcome::Found(_) => {}
-            OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
-                return Ok(publication_pending(repo_path, result, published_ref_changed()));
-            }
-        }
-    }
-    Ok(publication_pending(repo_path, result, published_ref_changed()))
-}
-
-async fn project_author_record(store: &SqlStore, record: LocalPullRequestRecord) -> Result<bool> {
-    for _ in 0..PROJECTION_ATTEMPTS {
-        let existing = store
-            .get_local_pull_request_projection(
-                record.repository_identity.clone(),
-                record.id.clone(),
-            )
-            .await?;
-        if let Some(current) = &existing
-            && (current.record.revision > record.revision
-                || (current.record.revision == record.revision
-                    && current.record.revision_oid != record.revision_oid))
-        {
-            return Ok(false);
-        }
-        if local_review_quality::publish_if_unchanged(store, record.clone(), existing).await? {
-            return Ok(true);
-        }
-    }
-    Err(Error::Store {
-        operation: PROJECTION_OPERATION,
-        table: PROJECTION_TABLE.to_owned(),
-        detail: PROJECTION_CONTENTION.to_owned(),
-    })
 }
 
 fn validate_oid(value: &str) -> Result<()> {

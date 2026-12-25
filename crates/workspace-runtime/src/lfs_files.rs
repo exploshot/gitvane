@@ -92,10 +92,8 @@ pub(crate) fn receive_part(
         return Err(refused(LfsDownloadRefusal::TooLarge));
     }
     let is_complete = git_engine::receive_lfs_part(repo_path, blob_oid, part.offset, &bytes)?;
-    if is_complete
-        && let Err(error) = git_engine::fill_stored_lfs_object(repo_path, environment, blob_oid)
-    {
-        tracing::warn!(%error, repo_path, "a stored Git LFS object did not fill its files");
+    if is_complete {
+        git_engine::fill_stored_lfs_object(repo_path, environment, blob_oid)?;
     }
     Ok(is_complete)
 }

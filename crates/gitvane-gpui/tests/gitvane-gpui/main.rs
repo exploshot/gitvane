@@ -14,6 +14,8 @@ mod amend_note_fetch;
 mod bisect;
 #[path = "../blame_picture.rs"]
 mod blame_picture;
+#[path = "../ci_runs.rs"]
+mod ci_runs;
 #[path = "../ci_status_icon.rs"]
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]

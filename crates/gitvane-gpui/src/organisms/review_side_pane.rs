@@ -525,11 +525,19 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .skip(run.rows.start)
         .take(run.rows.len())
         .map(|(index, check)| check_row(index, check, on_action));
+    check_group(run_title(run, props.now_seconds), run.rows.len(), rows)
+}
+
+pub(super) fn check_group<E: IntoElement>(
+    title: SharedString,
+    count: usize,
+    rows: impl IntoIterator<Item = E>,
+) -> Div {
     layout::column(layout::NORMAL)
         .child(
             layout::inline(layout::NORMAL)
-                .child(section_title(run_title(run, props.now_seconds)))
-                .child(count_pill(run.rows.len().to_string(), CountStyle::Pill)),
+                .child(section_title(title))
+                .child(count_pill(count.to_string(), CountStyle::Pill)),
         )
         .child(layout::column(layout::NORMAL).children(rows))
 }

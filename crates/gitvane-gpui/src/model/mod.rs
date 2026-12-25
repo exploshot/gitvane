@@ -45,6 +45,7 @@ mod change_request_links;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
+mod ci_runs;
 mod code_search;
 mod command_palette;
 mod comment_body;
@@ -269,7 +270,8 @@ pub use branch_review::{
 };
 pub use change_request_links::link_references;
 pub use check_log::{
-    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,
+    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, LogSubject,
+    wrapping_step,
 };
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
@@ -277,6 +279,10 @@ pub use check_log_parse::{
 pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
+};
+pub use ci_runs::{
+    CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm,
+    CiViewAction, job_scene,
 };
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,

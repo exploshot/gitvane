@@ -5,34 +5,7 @@ impl Render for ReviewView {
         report_syntax_failures(&self.messages, cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);
-        let check_log_find = self.check_log_find.get_or_insert_with(|| {
-            SearchInput::with_enter(
-                copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
-                window,
-                cx,
-                |view, query, _, cx| {
-                    if let Some(log) = view.check_detail.log_mut() {
-                        log.find_mut().set_query(query);
-                    }
-                    cx.notify();
-                },
-                |view, forward, cx| {
-                    view.submit_check_log_find(forward, cx);
-                    cx.notify();
-                },
-            )
-        });
-        if let Some(log) = self.check_detail.log() {
-            check_log_find.sync(log.find().query(), window, cx);
-        }
-        if std::mem::take(&mut self.check_log_focus_pending) {
-            window.focus(&self.check_log_focus, cx);
-        }
-        if std::mem::take(&mut self.check_log_find_focus_pending) {
-            check_log_find.focus(window, cx);
-        }
-        let check_log_find = check_log_find.state().clone();
-        self.apply_check_log_reveal(window);
+        let check_log_find = self.prepare_check_log(window, cx);
         let entity = cx.entity();
         let on_action: ReviewHandler = {
             let entity = entity.clone();
@@ -328,10 +301,10 @@ impl Render for ReviewView {
             ))
         });
         let preview_card = self.preview_card_host(cx);
-        let check_log_dialog = self.check_detail.0.as_ref().map(|(check, log)| {
+        let check_log_dialog = self.check_log.detail.0.as_ref().map(|(check, log)| {
             check_log_modal(
                 &CheckLogModal {
-                    check,
+                    subject: &LogSubject::from(check),
                     log: log.as_ref(),
                     rerun: RerunUi {
                         in_flight: check
@@ -340,9 +313,9 @@ impl Render for ReviewView {
                             .is_some_and(|id| self.model.rerun_in_flight(id)),
                         confirming: self.model.rerun_confirming(),
                     },
-                    focus: &self.check_log_focus,
+                    focus: &self.check_log.focus,
                     find: &check_log_find,
-                    scroll: &self.check_log_scroll,
+                    scroll: &self.check_log.scroll,
                 },
                 &on_action,
             )

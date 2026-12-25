@@ -11,6 +11,7 @@ pub mod build_identity;
 pub mod check_watch;
 pub mod ci_finished;
 pub mod ci_insights;
+pub mod ci_runs;
 pub mod cli_provider;
 pub mod commit_pull_requests;
 pub mod companion;

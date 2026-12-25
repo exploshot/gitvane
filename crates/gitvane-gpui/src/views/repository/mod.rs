@@ -47,9 +47,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_FILES_SCOPE_ID, CODE_SEARCH_SCOPE_ID,
-    COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
-    COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
+    CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID,
+    COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
     HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
@@ -189,6 +189,7 @@ mod working_changes;
 mod worktree_status;
 use context_menu::ContextReturn;
 mod branch_review;
+mod ci;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -553,6 +554,7 @@ pub struct RepositoryView {
     local_pull_request_modal: modal_focus::ModalFocus,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
+    ci: ci::CiView,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     dependencies: [Revised<DependencyInsightsModel>; 2],
@@ -839,6 +841,7 @@ impl RepositoryView {
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
+            ci: ci::CiView::new(cx),
             insights: InsightsModel::default(),
             insights_subscription: None,
             dependencies: Default::default(),
@@ -915,6 +918,7 @@ impl RepositoryView {
         self.triage.close();
         self.stack.close();
         self.close_local_review();
+        self.ci.leave();
         self.insights.close();
         self.insights_subscription = None;
     }

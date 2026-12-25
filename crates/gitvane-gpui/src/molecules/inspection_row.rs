@@ -3,7 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, div, px};
 
 use crate::atoms::{ClickHandler, muted_text, text_action};
-use crate::element_ids::inspection_sha_id;
+use crate::copy;
+use crate::element_ids::{inspection_explain_id, inspection_sha_id};
 use crate::model::InspectionRow;
 use crate::theme::{self, ThemeStyle};
 
@@ -11,7 +12,12 @@ fn shrinking(column: Div, width_px: f32) -> Div {
     column.truncate().flex_shrink_1().min_w_0().w(px(width_px))
 }
 
-pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler) -> Div {
+pub fn inspection_row(
+    index: usize,
+    row: &InspectionRow,
+    navigate: ClickHandler,
+    explain: ClickHandler,
+) -> Div {
     layout::inline(layout::NORMAL)
         .size_full()
         .px(px(theme::SPACE_16_PX))
@@ -27,5 +33,9 @@ pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler)
         .child(
             shrinking(div().child(row.summary.clone()), theme::INSPECTION_SUMMARY_WIDTH_PX)
                 .flex_1(),
+        )
+        .child(
+            text_action(inspection_explain_id(index), copy::MENU_EXPLAIN, Some(explain))
+                .flex_none(),
         )
 }

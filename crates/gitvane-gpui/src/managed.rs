@@ -9,6 +9,7 @@ use gitvane_core::ai_help::{
 use gitvane_core::antigravity;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
+use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
@@ -29,6 +30,7 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
+use shared_types::explain::{ExplainAnswer, StoredExplainAnswer};
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -433,6 +435,57 @@ impl ManagedBackend {
             &self.handle,
             commit_suggestion::send_commit_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
+    }
+
+    pub fn explain_prepare(
+        &self,
+        material: ExplainMaterial,
+    ) -> RuntimeFuture<PreparedExplainRequest> {
+        run_on(&self.handle, explain::prepare_explain(Arc::clone(&self.store), material))
+    }
+
+    pub fn explain_send(
+        &self,
+        prepared: PreparedExplainRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(ExplainAnswer, AiHelpAskResponse)> {
+        run_on(&self.handle, explain::send_explain(Arc::clone(&self.store), prepared, cancel))
+    }
+
+    fn explain_cache(&self) -> Option<Arc<store::engine::Engine>> {
+        self.engine.as_ref().and_then(RepositoryRuntime::cache_engine)
+    }
+
+    pub fn explain_cached(
+        &self,
+        repository_id: String,
+        scope_key: String,
+        model: String,
+        language: String,
+    ) -> RuntimeFuture<Option<StoredExplainAnswer>> {
+        match self.explain_cache() {
+            Some(cache) => run_on(
+                &self.handle,
+                explain::cached_explain_answer(cache, repository_id, scope_key, model, language),
+            ),
+            None => Box::pin(async { Ok(None) }),
+        }
+    }
+
+    pub fn explain_store(
+        &self,
+        repository_id: String,
+        scope_key: String,
+        answer: ExplainAnswer,
+    ) -> RuntimeFuture<Option<StoredExplainAnswer>> {
+        match self.explain_cache() {
+            Some(cache) => run_on(&self.handle, async move {
+                Ok(Some(
+                    explain::store_explain_answer(cache, repository_id, scope_key, answer).await?,
+                ))
+            }),
+            None => Box::pin(async { Ok(None) }),
+        }
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {

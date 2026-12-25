@@ -764,6 +764,7 @@ impl RepositoryView {
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::Bisect(sha) => self.open_bisect_preview(String::new(), sha, cx),
             ContextEffect::CiRuns(sha) => self.show_commit_ci(sha, cx),
+            ContextEffect::Explain(sha) => self.explain_commit(&sha, cx),
             ContextEffect::DeleteLocalBranches(requests) => {
                 self.delete_local_branches(requests, cx)
             }

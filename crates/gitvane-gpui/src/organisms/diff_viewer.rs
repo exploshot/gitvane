@@ -959,7 +959,9 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                 .map(|(offset, row)| {
                     let navigate =
                         click_with(tools.on_navigate, DetailIntent::Navigate(row.sha.clone()));
-                    inspection_row(window.start + offset, row, navigate).into_any_element()
+                    let explain =
+                        click_with(tools.on_navigate, DetailIntent::ExplainFile(row.sha.clone()));
+                    inspection_row(window.start + offset, row, navigate, explain).into_any_element()
                 })
                 .collect();
             inspection_list(tools.inspection_scroll, total, window, rows)

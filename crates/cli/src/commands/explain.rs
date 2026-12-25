@@ -61,14 +61,8 @@ fn request_text(details: &AiHelpRequestDetails) -> String {
     )
 }
 
-fn span_text(span: &ExplainSpan) -> &str {
-    match span {
-        ExplainSpan::Text(text) | ExplainSpan::Commit(text) | ExplainSpan::Path(text) => text,
-    }
-}
-
 fn render_text(stored: &StoredExplainAnswer) -> String {
-    let body: String = stored.spans.iter().map(|span| span_text(span)).collect();
+    let body: String = stored.spans.iter().map(ExplainSpan::text).collect();
     format!("{body}\n\n(written by {})", views::sanitize(&stored.model))
 }
 

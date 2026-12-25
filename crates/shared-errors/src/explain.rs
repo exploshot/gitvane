@@ -7,4 +7,6 @@ pub enum ExplainRefusal {
     RemoteWorkspaceUnsupported,
     #[error("there is nothing to explain here")]
     NothingToExplain,
+    #[error("the selected commit, range or repository changed since this was asked for; ask again")]
+    SelectionChanged,
 }

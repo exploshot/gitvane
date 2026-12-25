@@ -83,6 +83,7 @@ mod discard;
 mod edge_router;
 mod engine;
 mod excalidraw;
+mod explain;
 mod feedback;
 mod file_tree;
 mod find;
@@ -404,6 +405,10 @@ pub use discard::{
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
+pub use explain::{
+    ExplainModel, ExplainOutcome, ExplainPhase, ExplainRun, ExplainStep, ExplainTarget,
+    explain_span_sha,
+};
 pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};

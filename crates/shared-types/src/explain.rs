@@ -11,11 +11,18 @@ pub enum ExplainScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum ExplainSpan {
     Text(String),
     Commit(String),
     Path(String),
+}
+
+impl ExplainSpan {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Text(text) | Self::Commit(text) | Self::Path(text) => text,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

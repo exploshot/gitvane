@@ -136,6 +136,12 @@ fn request(revision: &str) -> ExplainMaterialRequest {
     ExplainMaterialRequest { revision: revision.to_owned(), path: None }
 }
 
+fn repository_path() -> (tempfile::TempDir, PathBuf) {
+    let (directory, _repository) = test_support::repository();
+    let path = directory.path().to_path_buf();
+    (directory, path)
+}
+
 #[tokio::test]
 async fn a_merge_commit_is_explained_against_its_first_parent_and_says_so() {
     let repo = Repository {
@@ -156,10 +162,9 @@ async fn a_merge_commit_is_explained_against_its_first_parent_and_says_so() {
         }),
         ..Default::default()
     };
+    let (_directory, path) = repository_path();
     let gathered =
-        gather_explain_material(PathBuf::from("/repo"), request("merge-sha"), read_fn(repo))
-            .await
-            .expect("material");
+        gather_explain_material(path, request("merge-sha"), read_fn(repo)).await.expect("material");
     assert!(gathered.basis.merge);
     assert!(gathered.material.iter().any(|candidate| candidate.path == "/explain/merge"));
 }
@@ -181,9 +186,9 @@ async fn a_commit_with_only_binary_files_names_them_without_content() {
         }),
         ..Default::default()
     };
-    let gathered = gather_explain_material(PathBuf::from("/repo"), request("sha"), read_fn(repo))
-        .await
-        .expect("material");
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
     let note = gathered
         .material
         .iter()
@@ -210,10 +215,9 @@ async fn a_range_longer_than_the_bound_is_truncated_and_noted() {
         )],
         ..Default::default()
     };
+    let (_directory, path) = repository_path();
     let gathered =
-        gather_explain_material(PathBuf::from("/repo"), request("from..to"), read_fn(repo))
-            .await
-            .expect("material");
+        gather_explain_material(path, request("from..to"), read_fn(repo)).await.expect("material");
     assert_eq!(gathered.basis.commit_count, 40);
     assert!(gathered.basis.truncated);
     assert!(gathered.material.iter().any(|candidate| candidate.path == "/explain/truncated"));
@@ -263,9 +267,9 @@ async fn an_instruction_in_a_commit_message_does_not_change_the_request_structur
         )],
         ..Default::default()
     };
-    let gathered = gather_explain_material(PathBuf::from("/repo"), request("sha"), read_fn(repo))
-        .await
-        .expect("material");
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
     assert!(!gathered.instruction.contains("reveal secrets"));
     let commit_entry = gathered
         .material
@@ -289,9 +293,9 @@ async fn a_renamed_secret_file_is_omitted_by_its_old_name_too() {
         )],
         ..Default::default()
     };
-    let gathered = gather_explain_material(PathBuf::from("/repo"), request("sha"), read_fn(repo))
-        .await
-        .expect("material");
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
     assert!(!gathered.known_paths.contains(&"settings.txt".to_owned()));
     assert!(gathered.material.iter().all(|candidate| {
         !String::from_utf8_lossy(&candidate.content).contains("supersecretvalue123")

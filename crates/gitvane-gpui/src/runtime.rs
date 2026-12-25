@@ -1365,6 +1365,10 @@ impl RepositoryRuntime {
         resolve_run_services(&self.run_services, &self.session)
     }
 
+    pub fn cache_engine(&self) -> Option<Arc<store::engine::Engine>> {
+        self.session.read_services().graph_cache?.cache_engine_handle()
+    }
+
     pub fn bridge_review_comment(
         &self,
         target: Option<PathBuf>,

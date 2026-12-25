@@ -435,8 +435,16 @@ async fn run_one(
             );
         }
     };
-    let (result, safe_to_remove) =
-        execute_in_worktree(&definition, program, guest, &worktree, identity, progress).await;
+    let (result, safe_to_remove) = execute_in_worktree(
+        &definition,
+        program,
+        guest,
+        worktree.path(),
+        worktree.common_repository_path(),
+        identity,
+        progress,
+    )
+    .await;
     if !safe_to_remove {
         std::mem::forget(worktree);
         return result;
@@ -486,11 +494,12 @@ fn finish_check(
     }
 }
 
-async fn execute_in_worktree(
+pub(crate) async fn execute_in_worktree(
     definition: &LocalCheckDefinition,
     program: PathBuf,
     guest: &dyn LocalCheckGuest,
-    worktree: &git_engine::LocalCheckWorktree,
+    worktree_path: &Path,
+    common_repository_path: &Path,
     identity: WorktreeDirectoryIdentity,
     progress: Option<&dyn FlowProgress>,
 ) -> (Result<LocalCheckResult, Error>, bool) {
@@ -499,17 +508,17 @@ async fn execute_in_worktree(
             LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock)).map_err(worker_error)?,
         );
         let authority = Arc::new(CheckAuthority {
-            path: worktree.path().canonicalize().map_err(|error| match error.kind() {
+            path: worktree_path.canonicalize().map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-                    Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
+                    Error::RepositoryPathUnavailable { path: worktree_path.to_path_buf() }
                 }
                 _ => Error::Repo {
                     operation: TASK,
-                    path: Some(worktree.path().to_path_buf()),
+                    path: Some(worktree_path.to_path_buf()),
                     detail: error.to_string(),
                 },
             })?,
-            common: worktree.common_repository_path().to_path_buf(),
+            common: common_repository_path.to_path_buf(),
             identity: identity.clone(),
         });
         let handle = service.register_worktree(authority).map_err(worker_error)?;
@@ -550,7 +559,7 @@ async fn execute_in_worktree(
         Ok(process) => process,
         Err(error) => {
             if shared_errors::is_repository_unavailable_code(error.code())
-                || !identity.matches(worktree.path())
+                || !identity.matches(worktree_path)
             {
                 return (Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)), true);
             }

@@ -921,6 +921,8 @@ ipc_refusal!(IpcBisectRefusal, BisectRejection {
     WithoutCheckout,
     InvalidTerms,
     Git { .. },
+    RunUnconfirmed,
+    RunRequiresOwnWorktree,
 });
 
 ipc_refusal!(

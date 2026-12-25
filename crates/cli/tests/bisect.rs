@@ -198,3 +198,102 @@ fn ambiguous_search_keeps_json_with_conflict_exit_code() {
     let (exit, reply) = json_in(&fixture.path, ["bisect", "stop", "--yes"]);
     assert_eq!(exit, 0, "{reply}");
 }
+
+fn run_command(fixture: &Fixture, words: &[&str]) -> (i32, Value) {
+    let data = common::isolated_data_dir(&fixture.path);
+    let sql = store::open_app_sql_store(&data).unwrap();
+    workspace_runtime::agent_runs::set_repository_choice(
+        &sql,
+        &fixture.repo.commondir().canonicalize().unwrap(),
+        shared_types::RepositoryAgentChoice::OnThisComputer,
+    )
+    .unwrap();
+    drop(sql);
+    let mut args = vec!["bisect", "run", "--yes", "--timeout-secs", "10", "--"];
+    args.extend_from_slice(words);
+    common::json_in_isolated(&fixture.path, args)
+}
+
+fn running_state(fixture: &Fixture) -> BisectState {
+    let (exit, reply) = json_in(&fixture.path, ["bisect", "log"]);
+    assert_eq!(exit, 0, "{reply}");
+    let states = reply["result"].as_array().unwrap();
+    assert_eq!(states.len(), 1, "{reply}");
+    serde_json::from_value(states[0].clone()).unwrap()
+}
+
+#[test]
+fn automatic_run_finds_first_bad_commit_with_literal_arguments() {
+    let (fixture, commits) = history();
+    assert!(commits.len() > 6);
+    start(&fixture, &commits);
+    let (exit, reply) = run_command(
+        &fixture,
+        &[
+            "sh",
+            "-c",
+            "test \"$#\" -eq 2 && test \"$1\" = 'a;exit 127 $HOME *' && test -z \"$2\" || exit 127; test \"$(cat tracked.txt)\" -lt 6",
+            "bisect-test",
+            "a;exit 127 $HOME *",
+            "",
+        ],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    let found = state(&reply);
+    assert_eq!(found.phase, BisectPhase::Found { commit: commits[6].to_string() });
+    assert!(found.marks.len() > 2, "{reply}");
+}
+
+#[test]
+fn automatic_run_stops_without_marking_on_exit_127() {
+    let (fixture, commits) = history();
+    let before = start(&fixture, &commits);
+    assert!(!before.marks.is_empty());
+    let (exit, reply) = run_command(&fixture, &["exit 127"]);
+    assert_eq!(exit, 5, "{reply}");
+    assert_eq!(reply["result"]["reason"]["kind"], "commandNotRunnable");
+    assert_eq!(reply["result"]["reason"]["exitCode"], 127);
+    let after = running_state(&fixture);
+    assert_eq!(after.marks, before.marks);
+    assert_eq!(after.current, before.current);
+}
+
+#[test]
+fn automatic_run_stops_without_marking_when_command_changes_tracked_files() {
+    let (fixture, commits) = history();
+    let before = start(&fixture, &commits);
+    assert!(!before.marks.is_empty());
+    let (exit, reply) = run_command(&fixture, &["printf 'changed\\n' > tracked.txt"]);
+    assert_eq!(exit, 4, "{reply}");
+    assert_eq!(reply["code"], "bisect_refused");
+    assert!(reply["message"].as_str().unwrap().contains("local changes"), "{reply}");
+    let after = running_state(&fixture);
+    assert_eq!(after.marks, before.marks);
+    assert_eq!(after.current, before.current);
+    assert_eq!(
+        fs::read_to_string(Path::new(&before.worktree_path).join(TRACKED)).unwrap(),
+        "changed\n"
+    );
+}
+
+#[test]
+fn automatic_run_refuses_plain_git_bisect_in_main_checkout_before_execution() {
+    let (fixture, commits) = history();
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["bisect", "start", &commits.last().unwrap().to_string(), &commits[0].to_string()])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let log_path = fixture.repo.path().join("BISECT_LOG");
+    let before = fs::read(&log_path).unwrap();
+    assert!(!before.is_empty());
+    let (exit, reply) = run_command(&fixture, &["printf ran > bisect-run-marker"]);
+    assert_eq!(exit, 4, "{reply}");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("gv bisect start"), "{reply}");
+    assert!(message.contains("git bisect run"), "{reply}");
+    assert!(!fixture.path.join("bisect-run-marker").exists());
+    assert_eq!(fs::read(&log_path).unwrap(), before);
+}

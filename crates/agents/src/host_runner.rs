@@ -357,9 +357,14 @@ impl HostSession {
                 session_id.clone(),
             ));
             let result = async {
+                let mut out_of_time = false;
                 let natural = tokio::select! {
+                    biased;
                     result = supervised.child.wait() => Some(result),
-                    () = tokio::time::sleep(limits.max_runtime) => None,
+                    () = tokio::time::sleep(limits.max_runtime) => {
+                        out_of_time = true;
+                        None
+                    }
                     () = signal.notified() => None,
                     () = run_refused(refusal.as_mut()) => None,
                 };
@@ -419,6 +424,9 @@ impl HostSession {
                             exit = GuestExit::Failed { stage: Stage::Stream };
                         }
                     }
+                }
+                if out_of_time {
+                    exit = GuestExit::Failed { stage: Stage::Stream };
                 }
                 if let Some(error) = refusal.as_ref().and_then(|refusal| refusal.borrow().clone()) {
                     exit = failed_guest_exit(&error, Stage::Egress);

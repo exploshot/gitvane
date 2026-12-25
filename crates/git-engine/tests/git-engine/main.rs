@@ -148,10 +148,16 @@ mod local_check_worktree;
 mod local_pull_request;
 #[path = "../local_pull_request_merge.rs"]
 mod local_pull_request_merge;
+#[cfg(unix)]
+#[path = "../merge_operations_twin.rs"]
+mod merge_operations_twin;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
+#[cfg(unix)]
+#[path = "../merge_twin.rs"]
+mod merge_twin;
 #[path = "../overlap.rs"]
 mod overlap;
 #[path = "../patch_apply.rs"]

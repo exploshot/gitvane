@@ -118,8 +118,8 @@ impl AppShell {
                 this.forge_clone = None;
                 this.open_repository_picker(cx)
             }
-            ForgeCloneEvent::Clone { requests, folder, account } => {
-                this.last_clone_folder = Some(folder.clone());
+            ForgeCloneEvent::FolderChosen(folder) => this.remember_clone_folder(folder.clone(), cx),
+            ForgeCloneEvent::Clone { requests, account } => {
                 for request in requests {
                     this.dashboard.update(cx, |dashboard, cx| {
                         dashboard.clone_repository(request.clone(), account.clone(), cx)
@@ -187,6 +187,32 @@ impl AppShell {
         let write = cx.background_spawn(async move {
             update_app_settings(&store, |settings| {
                 settings.setup_offered = true;
+                Ok(())
+            })
+        });
+        spawn_tracked_with(
+            self.dashboard.read(cx).jobs().clone(),
+            self.messages.clone(),
+            Some(copy::JOB_SAVING_SETTING),
+            JobTracking::routine(),
+            write,
+            cx,
+            |shell, outcome, cx| {
+                if let Err(error) = outcome {
+                    shell.report(copy::SETTINGS_WRITE_FAILED, error, cx);
+                }
+            },
+        );
+    }
+
+    fn remember_clone_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.last_clone_folder = Some(folder.clone());
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let write = cx.background_spawn(async move {
+            update_app_settings(&store, |settings| {
+                settings.clone_folder = Some(folder);
                 Ok(())
             })
         });
@@ -512,7 +538,7 @@ impl AppShell {
                 form.clone_request()
                     .and_then(|request| match (target, endpoint) {
                         (CloneTarget::Local, _) => {
-                            self.last_clone_folder = Some(folder);
+                            self.remember_clone_folder(folder, cx);
                             self.dashboard.update(cx, |dashboard, cx| {
                                 dashboard.clone_repository(request, None, cx)
                             });

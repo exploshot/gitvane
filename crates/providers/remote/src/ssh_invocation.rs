@@ -115,7 +115,7 @@ pub(crate) fn validate_security(
 }
 
 pub(crate) fn command(ssh_binary: &Path, port: u16, user: Option<&str>, host: &str) -> Command {
-    let mut command = Command::new(ssh_binary);
+    let mut command = Command::from(shared_types::child_environment::command(ssh_binary));
     add_hardened_arguments(&mut command);
     add_port(&mut command, port);
     if let Some(user) = user {

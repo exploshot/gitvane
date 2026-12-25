@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::ffi::{CString, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::process::Command;
 use std::time::Duration;
 
 use git2::{Config, Repository, SshExec, SshExecMonitor};
@@ -374,7 +373,7 @@ fn unattended_ssh_config(
     directory: &std::path::Path,
     environment: GitEnvironmentPolicy,
 ) -> Result<SshConfig, Error> {
-    let mut query = Command::new(SHELL);
+    let mut query = shared_types::child_environment::command(SHELL);
     let mut query_line = line.to_os_string();
     query_line.push(SHELL_ARGUMENTS);
     query.arg(SHELL_COMMAND_FLAG).arg(query_line).arg(SSH);
@@ -419,7 +418,8 @@ fn environment(
         added.push((SSH_AGENT_VARIABLE, socket.into()));
     }
     removed.extend(added.iter().map(|(name, _)| *name));
-    std::env::vars_os()
+    shared_types::child_environment::inherited()
+        .into_iter()
         .filter(|(name, _)| !removed.iter().any(|removed| name == removed))
         .chain(added.into_iter().map(|(name, value)| (OsString::from(name), value)))
         .map(|(mut entry, value)| {

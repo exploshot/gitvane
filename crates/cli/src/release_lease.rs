@@ -11,7 +11,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 use store::DURABLE_ENGINE_FILE_NAME;
 
@@ -368,7 +367,7 @@ fn launch_release(executable: &Path, release: &Path, deadline: Instant) -> Resul
     }
     let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
     let binary = release.join(CLI_NAME);
-    let mut command = Command::new(binary);
+    let mut command = shared_types::child_environment::command(binary);
     command
         .args(std::env::args_os().skip(1))
         .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string());

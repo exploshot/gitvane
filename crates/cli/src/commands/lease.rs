@@ -242,7 +242,7 @@ fn run_child(
     let mut arguments = command.into_iter();
     let program =
         arguments.next().ok_or_else(|| Error::Validation { reason: CHILD_MISSING.to_owned() })?;
-    let mut child = Command::new(program);
+    let mut child = shared_types::child_environment::command(program);
     child
         .args(arguments)
         .env(HANDOFF_FD_ENV, handoff.descriptor().to_string())

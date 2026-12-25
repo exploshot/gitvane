@@ -228,7 +228,8 @@ impl Launch {
     fn spawn(&self, daemon: &Daemon, log: std::fs::File) -> Result<Child> {
         let data = app_data_dir()?;
         let data = std::path::absolute(&data).map_err(|error| file_error(&data, &error))?;
-        let mut command = Command::new(&daemon.executable);
+        let mut command =
+            Command::from(shared_types::child_environment::command(&daemon.executable));
         command
             .arg(SERVE_LOCAL_ARGUMENT)
             .arg(&self.runtime)
@@ -846,7 +847,10 @@ fn host_environment() -> Result<Vec<(OsString, OsString)>> {
                     .flat_map(|profile| &profile.environment_allowlist)
                     .any(|listed| listed == name))
     };
-    Ok(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(allowed)).collect())
+    Ok(shared_types::child_environment::inherited()
+        .into_iter()
+        .filter(|(name, _)| name.to_str().is_some_and(allowed))
+        .collect())
 }
 
 fn find_daemon() -> Result<Option<Daemon>> {

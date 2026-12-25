@@ -30,7 +30,6 @@ use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
-use std::process::Command;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1072,7 +1071,7 @@ fn verify_external_scratch(app_data_dir: &Path, root: &ScratchRoot) -> Result<()
 
 #[cfg(target_os = "macos")]
 fn run_diskutil(args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new(DISKUTIL_PATH)
+    let output = shared_types::child_environment::command(DISKUTIL_PATH)
         .args(args)
         .output()
         .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;

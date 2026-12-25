@@ -1,7 +1,6 @@
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use git2::{ErrorCode, Oid, Repository};
@@ -105,7 +104,7 @@ pub(crate) fn run_hook(
         Some(path) => path,
         None => repo.path(),
     };
-    let mut command = Command::new(&hook);
+    let mut command = shared_types::child_environment::command(&hook);
     crate::git_environment::select_repository_location_without_selection(&mut command, environment);
     command
         .args(arguments)

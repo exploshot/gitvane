@@ -17,7 +17,7 @@ pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
 pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
 pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agents";
 pub const REPO_SETTINGS_DESCRIPTION_AGENTS: &str =
-    "Where agent runs started for this repository are allowed to work.";
+    "Where agents of this repository may run, and what they may do through GitVane.";
 pub const REPO_SETTINGS_GROUP_AGENTS: &str = "Agent runs";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
 pub const REPO_SETTINGS_BRANCH: &str = "Current branch";

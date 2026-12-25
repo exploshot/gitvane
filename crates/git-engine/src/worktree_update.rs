@@ -66,7 +66,7 @@ pub(crate) fn update_worktree(
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
-    restoring_on_failure(repo, &diff, environment, || {
+    restoring_on_failure(repo, &diff, environment, &[], || {
         update.apply(&mut index, lock, environment, fetches)
     })
 }

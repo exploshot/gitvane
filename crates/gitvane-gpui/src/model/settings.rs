@@ -144,9 +144,10 @@ pub const fn page_group(page: ManagedPage) -> SettingGroup {
         ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::Companion => {
             SettingGroup::Connections
         }
-        ManagedPage::ModelProviders | ManagedPage::GuestImage | ManagedPage::UserLayers => {
-            SettingGroup::Orchestration
-        }
+        ManagedPage::ModelProviders
+        | ManagedPage::AiHelp
+        | ManagedPage::GuestImage
+        | ManagedPage::UserLayers => SettingGroup::Orchestration,
         ManagedPage::About => SettingGroup::System,
     }
 }

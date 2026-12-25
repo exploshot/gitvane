@@ -1186,18 +1186,16 @@ impl RunServices {
             WorktreeBranch::Named(name) => Some(name),
             WorktreeBranch::Detached => None,
         };
-        let layers = self.store.list_repository_configurations(repository_identity).await?;
         let worktree_identity = repository_identity_from_directory(Path::new(repository_path))?;
-        let effective = resolve_configuration(
-            &layers,
+        let effective = effective_configuration(
+            self.store.as_ref(),
+            self.scope.admit(Path::new(repository_path))?.common(),
             &ResolutionContext {
                 branch_name,
                 worktree_identity: Some(worktree_identity.as_str().to_owned()),
             },
         )
-        .map_err(|_| Error::AgentTooling {
-            reason: AgentToolingRejection::ServerActivationRejected,
-        })?;
+        .await?;
         validate_active_server_definitions(&effective, &activations, run_worktree_path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let mut approved_tools = matching_tool_approvals(
@@ -1217,14 +1215,15 @@ impl RunServices {
         let expires_at_ms = now_ms()?.checked_add(runtime_ms).ok_or_else(|| {
             Error::invalid_agent_run(InvalidRequestSite::GuestMcpGrantExpiryOverflow)
         })?;
-        let grant =
+        let guest_grant =
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
+        let grant = host_grant(&guest_grant, role, &effective)?;
         if let Some(host) = &self.mcp_host {
             host.register(grant.clone(), role, repository_identity.to_owned(), effective.clone())
                 .await?;
         }
-        Ok(Some(GuestMcpAdmission { effective, activations, grant }))
+        Ok(Some(GuestMcpAdmission { effective, activations, grant, guest_grant }))
     }
 
     pub(super) async fn start_prepared(

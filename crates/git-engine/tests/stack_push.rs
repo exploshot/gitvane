@@ -190,14 +190,14 @@ struct ServerTls {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-struct SmartHttpServer {
+pub(crate) struct SmartHttpServer {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 impl SmartHttpServer {
-    fn start(fixture: &BareRemoteFixture) -> Self {
+    pub(crate) fn start(fixture: &BareRemoteFixture) -> Self {
         let listener = TcpListener::bind(LOOPBACK_BIND).unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();

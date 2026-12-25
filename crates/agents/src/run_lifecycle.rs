@@ -762,6 +762,7 @@ pub struct GuestMcpAdmission {
     pub effective: EffectiveConfiguration,
     pub activations: Vec<McpServerActivation>,
     pub grant: RunToolGrant,
+    pub guest_grant: RunToolGrant,
 }
 
 pub trait AgentRunner: Send + Sync {

@@ -71,3 +71,7 @@ pub const CI_REASON_NOTHING_FAILED: &str = "No job of this run failed";
 pub const CI_REASON_SENDING: &str = "A request is being sent";
 pub const CI_REASON_NO_LOG: &str = "A trigger job has no log";
 pub const CI_JOBS: &str = "Jobs";
+
+pub fn ci_action_blocked(action: &str, reason: &str) -> String {
+    format!("{action}: {reason}")
+}

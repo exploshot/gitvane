@@ -41,6 +41,10 @@ fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> D
     field_row(source_field_id(field.slug()), field.label(), input)
 }
 
+pub fn clone_folder_note(creates: bool) -> Div {
+    meta_text(copy::CLONE_FOLDER_WILL_BE_CREATED).when(!creates, |note| note.invisible())
+}
+
 fn list_row(
     id: SharedString,
     label: impl Into<SharedString>,
@@ -329,6 +333,12 @@ fn fields_body(
                 layout::column(layout::COMPACT)
                     .child(source_field(form, *field, on_action))
                     .child(meta_text(form.url_hint()))
+                    .into_any_element(),
+            ],
+            SourceField::Destination => vec![
+                layout::column(layout::COMPACT)
+                    .child(source_field(form, *field, on_action))
+                    .child(clone_folder_note(form.creates_folder()))
                     .into_any_element(),
             ],
             SourceField::Name => vec![

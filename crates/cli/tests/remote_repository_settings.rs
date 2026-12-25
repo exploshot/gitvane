@@ -239,6 +239,7 @@ async fn remote_repository_settings_refuse_app_and_signing_keys() {
             ("app.appearance.theme", "application"),
             ("signing.key", "signing"),
             ("agents.runs", "agent run choice"),
+            ("agents.tools.read", "tool permissions"),
         ] {
             for args in [
                 vec!["repo", "settings", "get", key],

@@ -1,6 +1,6 @@
 use crate::common;
 
-use clap::CommandFactory;
+use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
     Cli,
@@ -632,6 +632,12 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "account.provider.oauth.callback",
         "account.provider.oauth.poll",
         "account.provider.oauth.cancel",
+        "ai.status",
+        "ai.test",
+        "ai.set",
+        "ai.models",
+        "ai.off",
+        "ai.consent",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
@@ -934,6 +940,84 @@ fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
 
 #[test]
 fn initialize_and_list_match_the_clap_tree() {
+    let parsed = Cli::try_parse_from([
+        "gv",
+        "ai",
+        "set",
+        "--service",
+        "local",
+        "--address",
+        "http://localhost:11434/v1",
+        "--model",
+        "local",
+    ])
+    .expect("set");
+    assert!(matches!(
+        parsed.command,
+        gitvane_cli::commands::Command::Ai {
+            command: gitvane_cli::commands::ai::AiCommand::Set(_)
+        }
+    ));
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "ai",
+            "set",
+            "--service",
+            "compatible",
+            "--key",
+            "never-an-argument"
+        ])
+        .is_err()
+    );
+    Cli::try_parse_from([
+        "gv",
+        "ai",
+        "set",
+        "--service",
+        "account",
+        "--account",
+        "12345678-1234-4234-8234-123456789abc",
+        "--message-model",
+        "a",
+        "--explain-model",
+        "b",
+        "--split-model",
+        "c",
+    ])
+    .expect("per function");
+    Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
+    let service = "https://api.example.test/v1";
+    Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).expect("allow");
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow"]).is_err());
+    Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
+    Cli::try_parse_from(["gv", "ai", "consent", "."]).expect("ask");
+    assert!(
+        Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service, "--decline"]).is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "ai",
+            "set",
+            "--service",
+            "local",
+            "--address",
+            "http://localhost/v1",
+            "--model",
+            "local",
+            "--key-stdin",
+        ])
+        .is_err()
+    );
+    let data = tempfile::tempdir().expect("data");
+    let (exit, reply) = common::json_command(data.path(), &["ai", "off"]);
+    assert_eq!(exit, 0, "{reply}");
+    let (exit, reply) = common::json_command(data.path(), &["ai", "status"]);
+    assert_eq!(exit, 0, "{reply}");
+    let (exit, reply) = common::json_command(data.path(), &["ai", "models"]);
+    assert_ne!(exit, 0, "{reply}");
+
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let initialized = server.send(&json!({
@@ -996,6 +1080,12 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.map",
         "account.gitvane.connect",
         "account.gitvane.status",
+        "ai.status",
+        "ai.test",
+        "ai.set",
+        "ai.models",
+        "ai.off",
+        "ai.consent",
         "account.gitvane.disconnect",
         "settings.set",
         "issue.provider.list",

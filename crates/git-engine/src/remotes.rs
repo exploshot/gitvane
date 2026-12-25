@@ -142,7 +142,10 @@ const TAG_OPT_ALL: &str = "--tags";
 const TAG_OPT_NONE: &str = "--no-tags";
 const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
 const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
+const AMBIGUOUS_PUSH_DESTINATION: &str = "push destination names both a remote branch and a tag";
 const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
+const PUSH_TAG_WITHOUT_ANNOTATION: &str = "already exists as the bare commit without the tag \
+    message and signature; only a push that expects that commit replaces it";
 const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
@@ -1638,16 +1641,7 @@ fn push_named_branch_with_checkpoint(
         });
     }
     let hook_ref = source_ref.clone();
-    if source_is_tag && destination_branch.starts_with(LOCAL_BRANCH_REF_PREFIX) {
-        local_oid = repo
-            .find_object(local_oid, None)
-            .and_then(|object| object.peel_to_commit())
-            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
-            .id();
-        source_ref = local_oid.to_string();
-    }
-    let local_oid_text = local_oid.to_string();
-    let (destination_ref, branch_name, is_tag) =
+    let (mut destination_ref, branch_name, mut is_tag) =
         if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
             push_short_name_destination(short_name, false)?
         } else if let Some(tag) = destination_branch.strip_prefix(LOCAL_TAG_REF_PREFIX) {
@@ -1660,12 +1654,6 @@ fn push_named_branch_with_checkpoint(
         } else {
             push_short_name_destination(destination_branch, source_is_tag)?
         };
-    let refspec_prefix =
-        if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let upload_source =
-        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
-    let refspec =
-        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context = SshContext {
@@ -1673,8 +1661,33 @@ fn push_named_branch_with_checkpoint(
         checkpoint: Some(checkpoint),
         ..SshContext::new(&repo, environment)
     };
-    let (mut remote, session, advertised_oid) =
+    let (mut remote, session, mut advertised_oid) =
         advertise(&repo, &effective_url, &destination_ref, RemoteIntent::Push, source, context)?;
+    if source_is_tag
+        && destination_branch != source_branch
+        && !destination_branch.starts_with(FULL_REF_PREFIX)
+    {
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+        let held = advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Push)?;
+        if held.is_some() {
+            if advertised_oid.is_some() {
+                return Err(Error::Validation { reason: AMBIGUOUS_PUSH_DESTINATION.to_owned() });
+            }
+            (destination_ref, is_tag, advertised_oid) = (branch_ref, false, held);
+        }
+    }
+    if destination_ref.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+        let commit = repo
+            .find_object(local_oid, None)
+            .and_then(|object| object.peel_to_commit())
+            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
+            .id();
+        if commit != local_oid {
+            local_oid = commit;
+            source_ref = commit.to_string();
+        }
+    }
+    let local_oid_text = local_oid.to_string();
     let overwrite_refusal = |observed: Option<Oid>| Error::PushOverwriteRefused {
         remote_name: remote_name.clone(),
         branch_name: branch_name.clone(),
@@ -1695,13 +1708,18 @@ fn push_named_branch_with_checkpoint(
                     warnings: Vec::new(),
                 });
             }
-            return Err(Error::PushRejected {
-                remote_name,
-                rejections: vec![PushRejection {
-                    ref_name: destination_ref.clone(),
-                    reason: PUSH_TAG_ALREADY_EXISTS.to_owned(),
-                }],
-            });
+            let bare_commit = peeled_commit(&repo, local_oid)? == Some(remote_oid);
+            if !bare_commit || target.expected_oid.is_none() {
+                let reason =
+                    if bare_commit { PUSH_TAG_WITHOUT_ANNOTATION } else { PUSH_TAG_ALREADY_EXISTS };
+                return Err(Error::PushRejected {
+                    remote_name,
+                    rejections: vec![PushRejection {
+                        ref_name: destination_ref.clone(),
+                        reason: reason.to_owned(),
+                    }],
+                });
+            }
         }
     } else if let Some(remote_oid) = advertised_oid
         && target.expected_oid.is_none()
@@ -1714,6 +1732,12 @@ fn push_named_branch_with_checkpoint(
             local_oid: local_oid.to_string(),
         });
     }
+    let refspec_prefix =
+        if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let upload_source =
+        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
+    let refspec =
+        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = if target.no_verify {
         None
@@ -2028,6 +2052,12 @@ fn resolve_push_source(
         return Err(Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() });
     }
     if allow_non_branch_source
+        && let Some(tag_name) = source.strip_prefix(LOCAL_TAG_REF_PREFIX)
+        && let Some(tag) = local_tag_source(repo, tag_name)?
+    {
+        return Ok(tag);
+    }
+    if allow_non_branch_source
         && source.starts_with(LOCAL_BRANCH_REF_PREFIX)
         && git2::Reference::is_valid_name(source)
     {
@@ -2045,11 +2075,9 @@ fn resolve_push_source(
     if allow_non_branch_source && crate::validation::is_full_oid_hex(source) {
         let oid = crate::validation::parse_repository_oid(repo, source)
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
-        let commit = repo
-            .find_object(oid, None)
-            .and_then(|object| object.peel_to_commit())
+        repo.find_object(oid, None)
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
-        return Ok((commit.id().to_string(), commit.id(), false));
+        return Ok((oid.to_string(), oid, false));
     }
     let is_branch_name =
         Branch::name_is_valid(source).map_err(|error| git_err(OP_BRANCH_NAME_IS_VALID, error))?;
@@ -2057,17 +2085,8 @@ fn resolve_push_source(
     if is_branch_name {
         match repo.find_reference(&branch_ref) {
             Ok(reference) => {
-                if allow_non_branch_source && git2::Tag::is_valid_name(source) {
-                    let tag_ref = format!("{LOCAL_TAG_REF_PREFIX}{source}");
-                    match repo.find_reference(&tag_ref) {
-                        Ok(_) => {
-                            return Err(Error::Validation {
-                                reason: AMBIGUOUS_PUSH_SOURCE.to_owned(),
-                            });
-                        }
-                        Err(error) if error.code() == ErrorCode::NotFound => {}
-                        Err(error) => return Err(git_err(OP_FIND_LOCAL_TAG, error)),
-                    }
+                if allow_non_branch_source && local_tag_source(repo, source)?.is_some() {
+                    return Err(Error::Validation { reason: AMBIGUOUS_PUSH_SOURCE.to_owned() });
                 }
                 let oid = reference.target().ok_or_else(|| Error::Validation {
                     reason: BRANCH_WITHOUT_TARGET.to_owned(),
@@ -2084,28 +2103,31 @@ fn resolve_push_source(
     if !allow_non_branch_source {
         return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
     }
-    if allow_non_branch_source && git2::Tag::is_valid_name(source) {
-        match repo.find_reference(&format!("{LOCAL_TAG_REF_PREFIX}{source}")) {
-            Ok(_) => return local_tag_target(repo, source),
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OP_FIND_LOCAL_TAG, error)),
-        }
+    if let Some(tag) = local_tag_source(repo, source)? {
+        return Ok(tag);
     }
     let object =
         repo.revparse_single(source).map_err(|error| git_err(OP_FIND_LOCAL_BRANCH, error))?;
-    let commit = object
-        .peel_to_commit()
-        .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
-    Ok((commit.id().to_string(), commit.id(), false))
+    Ok((object.id().to_string(), object.id(), false))
 }
 
-fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, bool), Error> {
+fn local_tag_source(
+    repo: &Repository,
+    tag_name: &str,
+) -> Result<Option<(String, Oid, bool)>, Error> {
+    if !git2::Tag::is_valid_name(tag_name) {
+        return Ok(None);
+    }
     let tag_ref = format!("{LOCAL_TAG_REF_PREFIX}{tag_name}");
-    let reference = repo.find_reference(&tag_ref).map_err(|err| git_err(OP_FIND_LOCAL_TAG, err))?;
+    let reference = match repo.find_reference(&tag_ref) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OP_FIND_LOCAL_TAG, error)),
+    };
     let oid = reference
         .target()
         .ok_or_else(|| Error::Validation { reason: PUSH_REF_WITHOUT_TARGET.to_owned() })?;
-    Ok((tag_ref, oid, true))
+    Ok(Some((tag_ref, oid, true)))
 }
 
 pub(crate) fn rewritten_configured_url(
@@ -2448,7 +2470,7 @@ fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result
     if local_oid == remote_oid {
         return Ok(true);
     }
-    match repo.find_commit(remote_oid) {
+    match repo.find_commit(local_oid).and_then(|_| repo.find_commit(remote_oid)) {
         Ok(_) => repo
             .graph_descendant_of(local_oid, remote_oid)
             .map_err(|err| git_err(OP_GRAPH_DESCENDANT, err)),

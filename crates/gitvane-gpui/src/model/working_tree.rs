@@ -66,7 +66,7 @@ super::enum_metadata! {
     action_label: &'static str = 6;
 }
 
-pub const SECTION_COUNT: usize = 3;
+const SECTION_COUNT: usize = 3;
 const SECTIONS: [WorkingGroup; SECTION_COUNT] =
     [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
 
@@ -680,11 +680,14 @@ impl WorkingTreeModel {
         visible.get(cursor_target(movement, current, visible.len())?).copied()
     }
 
-    pub fn section_position(&self, index: usize) -> Option<(usize, usize)> {
-        self.sections.iter().enumerate().find_map(|(slot, section)| {
-            let position = section.files.iter().position(|(file, _)| *file == index)?;
-            Some((slot, position))
-        })
+    pub fn list_position(&self, index: usize) -> Option<usize> {
+        self.sections
+            .iter()
+            .flat_map(|section| {
+                let files = section.files.iter().map(|(file, _)| Some(*file));
+                std::iter::once(None).chain(files)
+            })
+            .position(|file| file == Some(index))
     }
 
     fn visible_files(&self) -> impl Iterator<Item = &(usize, Rc<WorkingRow>)> {

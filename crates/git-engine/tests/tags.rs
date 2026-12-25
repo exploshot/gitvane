@@ -22,8 +22,6 @@ const SIGNED_ENV_CHILD: &str = "GITVANE_SIGNED_TAG_ENV_CHILD";
 #[cfg(unix)]
 const SIGNED_ENV_MARKER: &str = "GITVANE_SIGNED_TAG_ENV_MARKER";
 #[cfg(unix)]
-const REAL_GIT: &str = "GITVANE_SIGNED_TAG_REAL_GIT";
-#[cfg(unix)]
 const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
@@ -52,11 +50,17 @@ fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_o
 
 #[cfg(unix)]
 #[test]
-fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
+fn signed_tag_signer_ignores_daemon_identity_and_dates() {
     if let Some(marker) = std::env::var_os(SIGNED_ENV_CHILD) {
         let fixture = Fixture::new("tag-signed-environment");
         let mut request = annotated_request(&fixture, ANNOTATED_TAG);
         request.sign = true;
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("gpg.program", std::env::var("GITVANE_TEST_SIGNER").unwrap().as_str())
+            .unwrap();
         let outcome = create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited)
             .expect("signed tag subprocess");
         assert!(outcome.annotated);
@@ -80,18 +84,11 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
         return;
     }
     let directory = tempfile::tempdir().expect("shim directory");
-    let real_git = std::process::Command::new("which").arg("git").output().expect("locate git");
-    assert!(real_git.status.success());
-    let real_git = String::from_utf8(real_git.stdout).expect("git path");
-    let shim = directory.path().join("git");
+    let signer = directory.path().join("recording-signer");
     common::script_fixture::write_executable(
-        &shim,
-        "#!/bin/sh\nif [ \"$3\" = tag ]; then printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" \"$GIT_CONFIG_SYSTEM\" \"$GIT_CONFIG_NOSYSTEM\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"; repo=$2; shift 3; if [ \"$1\" != -s ]; then exit 1; fi; shift; exec \"$GITVANE_SIGNED_TAG_REAL_GIT\" -C \"$repo\" tag -a \"$@\"; fi\nexec \"$GITVANE_SIGNED_TAG_REAL_GIT\" \"$@\"\n",
+        &signer,
+        "#!/bin/sh\nprintf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$GIT_AUTHOR_NAME\" \"$GIT_AUTHOR_EMAIL\" \"$GIT_AUTHOR_DATE\" \"$GIT_COMMITTER_NAME\" \"$GIT_COMMITTER_EMAIL\" \"$GIT_COMMITTER_DATE\" \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_PARAMETERS\" \"$GIT_CONFIG_SYSTEM\" \"$GIT_CONFIG_NOSYSTEM\" > \"$GITVANE_SIGNED_TAG_ENV_MARKER\"\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n",
     );
-    let original_path = std::env::var_os("PATH").expect("PATH");
-    let mut paths = vec![directory.path().to_path_buf()];
-    paths.extend(std::env::split_paths(&original_path));
-    let path = std::env::join_paths(paths).expect("shim PATH");
     let marker = directory.path().join("tag-env");
     let system_config = directory.path().join("daemon-system.gitconfig");
     std::fs::write(&system_config, "[user]\n\tname = Daemon User\n\temail = daemon@example.test\n")
@@ -99,13 +96,12 @@ fn signed_tag_subprocess_ignores_daemon_identity_and_dates() {
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--exact",
-            "tags::signed_tag_subprocess_ignores_daemon_identity_and_dates",
+            "tags::signed_tag_signer_ignores_daemon_identity_and_dates",
             "--nocapture",
         ])
         .env(SIGNED_ENV_CHILD, &marker)
         .env(SIGNED_ENV_MARKER, &marker)
-        .env(REAL_GIT, real_git.trim())
-        .env("PATH", path)
+        .env("GITVANE_TEST_SIGNER", &signer)
         .env("GIT_AUTHOR_NAME", "Daemon User")
         .env("GIT_AUTHOR_EMAIL", "daemon@example.test")
         .env("GIT_AUTHOR_DATE", POISON_DATE)

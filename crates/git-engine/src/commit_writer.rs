@@ -1,0 +1,938 @@
+use std::{ffi::OsString, fs};
+
+use git2::{Config, ErrorCode, ObjectType, Oid, Repository};
+use shared_errors::{CommitCause, Error};
+
+use crate::{
+    GitEnvironmentPolicy,
+    commit_message::{clean_message, subject},
+    programs::{
+        hooks::{HookCall, HookName, HookOutcome, run_hook},
+        signer::{SignedObject, Signer, signing_wanted},
+    },
+    repository::git_err,
+};
+
+const OPERATION: &str = "commit";
+const HOOK_TERMINATED_STATUS: i32 = -1;
+const EDIT_MESSAGE: &str = "COMMIT_EDITMSG";
+const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
+const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
+const BAD_IDENTITY: &str = "configure valid user.name and user.email before committing";
+const MINUTES_PER_HOUR: i32 = 60;
+const MAX_OFFSET_MINUTES: i32 = 23 * MINUTES_PER_HOUR + 59;
+const MAX_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub(crate) enum CleanUp {
+    Default,
+    Strip,
+    Whitespace,
+    Verbatim,
+    Scissors,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CommitKind {
+    New,
+    Amend,
+    MergeContinue,
+    Merge,
+    PickContinue,
+    Pick,
+    Revert,
+    Replay,
+}
+
+pub(crate) struct HookPolicy {
+    pub pre: Option<HookName>,
+    pub prepare: Option<PrepareSource>,
+    pub commit_msg: bool,
+    pub post_commit: bool,
+}
+
+pub(crate) enum PrepareSource {
+    Message,
+    Merge,
+    CommitHead,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct RawIdentity {
+    pub name: Vec<u8>,
+    pub email: Vec<u8>,
+    pub seconds: i64,
+    pub offset: Vec<u8>,
+}
+
+impl RawIdentity {
+    pub(crate) fn from_signature(signature: &git2::Signature<'_>) -> Self {
+        let time = signature.when();
+        let minutes = time.offset_minutes().abs();
+        Self {
+            name: signature.name_bytes().to_vec(),
+            email: signature.email_bytes().to_vec(),
+            seconds: time.seconds(),
+            offset: format!(
+                "{}{:02}{:02}",
+                time.sign(),
+                minutes / MINUTES_PER_HOUR,
+                minutes % MINUTES_PER_HOUR
+            )
+            .into_bytes(),
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> Result<Vec<u8>, Error> {
+        if self.name.is_empty()
+            || self.email.is_empty()
+            || self
+                .name
+                .iter()
+                .chain(&self.email)
+                .any(|byte| matches!(byte, 0 | b'\n' | b'<' | b'>'))
+        {
+            return Err(failure(BAD_IDENTITY));
+        }
+        self.offset_minutes()?;
+        let mut bytes = self.name.clone();
+        bytes.extend_from_slice(b" <");
+        bytes.extend_from_slice(&self.email);
+        bytes.extend_from_slice(format!("> {} ", self.seconds).as_bytes());
+        bytes.extend_from_slice(&self.offset);
+        Ok(bytes)
+    }
+
+    fn offset_minutes(&self) -> Result<i32, Error> {
+        let offset = std::str::from_utf8(&self.offset).map_err(|_| failure(BAD_IDENTITY))?;
+        if offset.len() != 5
+            || !matches!(offset.as_bytes()[0], b'+' | b'-')
+            || !offset.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+        {
+            return Err(failure(BAD_IDENTITY));
+        }
+        let hours: i32 = offset[1..3].parse().map_err(|_| failure(BAD_IDENTITY))?;
+        let minutes: i32 = offset[3..].parse().map_err(|_| failure(BAD_IDENTITY))?;
+        let total = hours * MINUTES_PER_HOUR + minutes;
+        if minutes >= MINUTES_PER_HOUR || total > MAX_OFFSET_MINUTES {
+            return Err(failure(BAD_IDENTITY));
+        }
+        Ok(if offset.starts_with('-') { -total } else { total })
+    }
+
+    fn signature(&self, repo: &Repository, oid: Oid) -> Result<git2::Signature<'static>, Error> {
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let signature = commit.committer();
+        if Self::from_signature(&signature) == *self {
+            return Ok(signature.to_owned());
+        }
+        let offset = self.offset_minutes()?;
+        let name = std::str::from_utf8(&self.name).map_err(|_| failure(BAD_IDENTITY))?;
+        let email = std::str::from_utf8(&self.email).map_err(|_| failure(BAD_IDENTITY))?;
+        git2::Signature::new(name, email, &git2::Time::new(self.seconds, offset))
+            .map_err(|error| git_err(OPERATION, error))
+    }
+}
+
+pub(crate) struct CommitDraft {
+    pub tree: Oid,
+    pub parents: Vec<Oid>,
+    pub author: RawIdentity,
+    pub committer: RawIdentity,
+    pub message: Vec<u8>,
+    pub encoding: Option<String>,
+    pub extra_headers: Vec<(String, Vec<u8>)>,
+    pub sign: bool,
+}
+
+pub(crate) fn write_commit_object(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    draft: &CommitDraft,
+    checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+) -> Result<Oid, Error> {
+    if draft.message.contains(&0) {
+        return Err(failure(EMPTY_MESSAGE));
+    }
+    if let Some(checkpoint) = checkpoint {
+        checkpoint()?;
+    }
+    repo.find_tree(draft.tree).map_err(|error| git_err(OPERATION, error))?;
+    for parent in &draft.parents {
+        repo.find_commit(*parent).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let mut bytes = format!("tree {}\n", draft.tree).into_bytes();
+    for parent in &draft.parents {
+        bytes.extend_from_slice(format!("parent {parent}\n").as_bytes());
+    }
+    for (name, identity) in [("author", &draft.author), ("committer", &draft.committer)] {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(b' ');
+        bytes.extend_from_slice(&identity.bytes()?);
+        bytes.push(b'\n');
+    }
+    if let Some(encoding) = &draft.encoding
+        && !encoding.eq_ignore_ascii_case("utf-8")
+        && !encoding.eq_ignore_ascii_case("utf8")
+    {
+        if encoding.bytes().any(|byte| byte.is_ascii_control()) {
+            return Err(failure("invalid commit encoding header"));
+        }
+        append_header(&mut bytes, "encoding", encoding.as_bytes())?;
+    }
+    for (name, value) in &draft.extra_headers {
+        if !matches!(name.as_str(), "gpgsig" | "gpgsig-sha256") {
+            append_header(&mut bytes, name, value)?;
+        }
+    }
+    let mut payload = bytes.clone();
+    payload.push(b'\n');
+    payload.extend_from_slice(&draft.message);
+    if draft.sign {
+        let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+        let committer = format!(
+            "{} <{}>",
+            String::from_utf8_lossy(&draft.committer.name),
+            String::from_utf8_lossy(&draft.committer.email)
+        );
+        let signature =
+            Signer::configured(&config, &committer)?.sign(repo, policy, &payload, checkpoint)?;
+        let header = if repo.object_format() == git2::ObjectFormat::Sha256 {
+            "gpgsig-sha256"
+        } else {
+            "gpgsig"
+        };
+        let signature =
+            signature.strip_suffix(b"\n").map_or(signature.as_slice(), |signature| signature);
+        let mut indented = Vec::new();
+        for (index, line) in signature.split(|byte| *byte == b'\n').enumerate() {
+            if index != 0 {
+                indented.extend_from_slice(b"\n ");
+            }
+            indented.extend_from_slice(line);
+        }
+        append_header(&mut bytes, header, &indented)?;
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&draft.message);
+        payload = bytes;
+    }
+    repo.odb()
+        .and_then(|odb| odb.write(ObjectType::Commit, &payload))
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn append_header(bytes: &mut Vec<u8>, name: &str, value: &[u8]) -> Result<(), Error> {
+    if name.is_empty()
+        || name.bytes().any(|byte| byte.is_ascii_whitespace() || byte == 0)
+        || value.contains(&0)
+        || value.split(|byte| *byte == b'\n').skip(1).any(|line| !line.starts_with(b" "))
+    {
+        return Err(failure("invalid commit header"));
+    }
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.push(b' ');
+    bytes.extend_from_slice(value);
+    bytes.push(b'\n');
+    Ok(())
+}
+
+pub(crate) fn identity(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    author: bool,
+    date: Option<&str>,
+) -> Result<RawIdentity, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let role = if author { "author" } else { "committer" };
+    let environment_role = if author { "AUTHOR" } else { "COMMITTER" };
+    let field = |field: &str| -> Result<Vec<u8>, Error> {
+        if policy == GitEnvironmentPolicy::HonourCaller {
+            if let Some(value) =
+                std::env::var_os(format!("GIT_{environment_role}_{}", field.to_ascii_uppercase()))
+            {
+                use std::os::unix::ffi::OsStringExt;
+                return Ok(value.into_vec());
+            }
+        }
+        for key in [format!("{role}.{field}"), format!("user.{field}")] {
+            match config.get_entry(&key) {
+                Ok(value) if value.has_value() => return Ok(value.value_bytes().to_vec()),
+                Ok(_) => return Err(failure(BAD_IDENTITY)),
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(OPERATION, error)),
+            }
+        }
+        Err(failure(BAD_IDENTITY))
+    };
+    let now = git2::Signature::now("GitVane", "gitvane@example.invalid")
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut identity = RawIdentity::from_signature(&now);
+    identity.name = field("name")?;
+    identity.email = field("email")?;
+    let crud = |byte: &u8| {
+        byte.is_ascii_control() || byte.is_ascii_whitespace() || b".,:;<>\"\\'".contains(byte)
+    };
+    for value in [&mut identity.name, &mut identity.email] {
+        let start = value.iter().position(|byte| !crud(byte));
+        let end = value.iter().rposition(|byte| !crud(byte));
+        *value = match (start, end) {
+            (Some(start), Some(end)) => value[start..=end].to_vec(),
+            _ => Vec::new(),
+        };
+        value.retain(|byte| !matches!(byte, b'<' | b'>' | b'\n'));
+    }
+    let inherited_date = if policy == GitEnvironmentPolicy::HonourCaller && date.is_none() {
+        match std::env::var(format!("GIT_{environment_role}_DATE")) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(error) => return Err(failure(&error.to_string())),
+        }
+    } else {
+        None
+    };
+    if let Some(date) = date.or(inherited_date.as_deref()) {
+        set_date(&mut identity, date)?;
+    }
+    identity.bytes()?;
+    Ok(identity)
+}
+
+pub(crate) fn set_date(identity: &mut RawIdentity, date: &str) -> Result<(), Error> {
+    identity.seconds =
+        git2::Time::parse_seconds(date).map_err(|error| git_err(OPERATION, error))?;
+    let date = date.trim();
+    let offset = date.rfind(['+', '-']).and_then(|position| {
+        let candidate = &date[position..];
+        if (candidate.len() == 5 || candidate.len() == 6)
+            && candidate[1..].bytes().all(|byte| byte.is_ascii_digit() || byte == b':')
+        {
+            Some(candidate.replace(':', ""))
+        } else {
+            None
+        }
+    });
+    if let Some(offset) = offset {
+        identity.offset = offset.into_bytes();
+    } else if let Some(hours) = named_offset(date) {
+        let sign = if hours < 0 { '-' } else { '+' };
+        identity.offset = format!("{sign}{:02}00", hours.abs()).into_bytes();
+    } else {
+        let local = crate::commit::author_signature_at(
+            "date".to_owned(),
+            "date@example.test".to_owned(),
+            identity.seconds,
+        )?;
+        let time = git2::Time::new(identity.seconds, local.offset_minutes);
+        let signature = git2::Signature::new("date", "date@example.test", &time)
+            .map_err(|error| git_err(OPERATION, error))?;
+        identity.offset = RawIdentity::from_signature(&signature).offset;
+    }
+    identity.bytes()?;
+    Ok(())
+}
+
+fn named_offset(date: &str) -> Option<i32> {
+    date.split(|character: char| !character.is_ascii_alphabetic()).rev().find_map(|token| {
+        match token.to_ascii_uppercase().as_str() {
+            "IDLW" => Some(-12),
+            "NT" => Some(-11),
+            "CAT" | "HST" => Some(-10),
+            "HDT" | "YST" => Some(-9),
+            "YDT" | "PST" => Some(-8),
+            "PDT" | "MST" => Some(-7),
+            "MDT" | "CST" => Some(-6),
+            "CDT" | "EST" => Some(-5),
+            "EDT" => Some(-4),
+            "AST" => Some(-3),
+            "ADT" => Some(-2),
+            "WAT" => Some(-1),
+            "GMT" | "UTC" | "Z" | "WET" => Some(0),
+            "BST" | "CET" | "MET" | "MEWT" | "FWT" => Some(1),
+            "MEST" | "CEST" | "MESZ" | "FST" | "EET" => Some(2),
+            "EEST" => Some(3),
+            "WAST" => Some(7),
+            "WADT" | "CCT" => Some(8),
+            "JST" => Some(9),
+            "EAST" | "GST" => Some(10),
+            "EADT" => Some(11),
+            "NZT" | "NZST" | "IDLE" => Some(12),
+            "NZDT" => Some(13),
+            _ => None,
+        }
+    })
+}
+
+pub(crate) struct HeadSnapshot {
+    pub oid: Option<Oid>,
+    symbolic: Option<String>,
+}
+
+impl HeadSnapshot {
+    pub(crate) fn read(repo: &Repository) -> Result<Self, Error> {
+        let head = repo.find_reference("HEAD").map_err(|error| git_err(OPERATION, error))?;
+        let symbolic =
+            head.symbolic_target().map_err(|error| git_err(OPERATION, error))?.map(str::to_owned);
+        let oid = match head.resolve() {
+            Ok(reference) => Some(
+                reference
+                    .target()
+                    .ok_or_else(|| failure("HEAD does not resolve to a direct reference"))?,
+            ),
+            Err(error)
+                if symbolic.is_some()
+                    && matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) =>
+            {
+                None
+            }
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        Ok(Self { oid, symbolic })
+    }
+}
+
+pub(crate) fn move_head(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    new: Oid,
+    expected: Option<Oid>,
+    who: &RawIdentity,
+    reflog: &str,
+) -> Result<(), Error> {
+    let mut snapshot = HeadSnapshot::read(repo)?;
+    snapshot.oid = expected;
+    move_head_checked(repo, policy, new, snapshot, who, reflog)
+}
+
+fn move_head_checked(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    new: Oid,
+    expected: HeadSnapshot,
+    who: &RawIdentity,
+    reflog: &str,
+) -> Result<(), Error> {
+    let mut transaction = crate::ref_transaction::transaction(repo, policy, OPERATION)?;
+    transaction.lock_ref("HEAD")?;
+    let head = repo.find_reference("HEAD").map_err(|error| git_err(OPERATION, error))?;
+    let branch =
+        head.symbolic_target().map_err(|error| git_err(OPERATION, error))?.map(str::to_owned);
+    if branch != expected.symbolic {
+        return Err(failure("HEAD changed its symbolic target while preparing the commit"));
+    }
+    if let Some(branch) = &branch {
+        transaction.lock_ref(branch)?;
+        match repo.find_reference(branch) {
+            Ok(reference) if reference.symbolic_target_bytes().is_some() => {
+                return Err(failure("HEAD branch is another symbolic reference"));
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    }
+    let current = HeadSnapshot::read(repo)?.oid;
+    if current != expected.oid {
+        let zero = crate::validation::repository_zero_oid(repo)
+            .map_err(|error| git_err(OPERATION, error))?;
+        return Err(Error::RefOldValueMismatch {
+            ref_name: "HEAD".to_owned(),
+            expected: match expected.oid {
+                Some(oid) => oid,
+                None => zero,
+            }
+            .to_string(),
+            actual: current.map(|oid| oid.to_string()),
+        });
+    }
+    let signature = who.signature(repo, new)?;
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let log_new = match optional(&config, "core.logAllRefUpdates")? {
+        None => !repo.is_bare(),
+        Some(value) if value.eq_ignore_ascii_case("always") => true,
+        Some(value) => Config::parse_bool(&value).map_err(|error| git_err(OPERATION, error))?,
+    };
+    match branch {
+        Some(branch) => {
+            transaction.set_target(&branch, new, Some(&signature), reflog)?;
+            if log_new
+                || repo.reference_has_log(&branch).map_err(|error| git_err(OPERATION, error))?
+            {
+                let mut branch_log =
+                    repo.reflog(&branch).map_err(|error| git_err(OPERATION, error))?;
+                branch_log
+                    .append(new, &signature, Some(reflog))
+                    .map_err(|error| git_err(OPERATION, error))?;
+                transaction.set_reflog(&branch, branch_log)?;
+            }
+            transaction.set_symbolic_target("HEAD", &branch, Some(&signature), reflog)?;
+            if log_new
+                || repo.reference_has_log("HEAD").map_err(|error| git_err(OPERATION, error))?
+            {
+                let mut log = repo.reflog("HEAD").map_err(|error| git_err(OPERATION, error))?;
+                log.append(new, &signature, Some(reflog))
+                    .map_err(|error| git_err(OPERATION, error))?;
+                transaction.set_reflog("HEAD", log)?;
+            }
+        }
+        None => transaction.set_target("HEAD", new, Some(&signature), reflog)?,
+    }
+    transaction.finish()
+}
+
+pub(crate) struct CommitRequestDraft<'a> {
+    pub kind: CommitKind,
+    pub parents: Vec<Oid>,
+    pub author: Option<RawIdentity>,
+    pub committer_date: Option<&'a str>,
+    pub message: Vec<u8>,
+    pub clean_up: CleanUp,
+    pub hooks: HookPolicy,
+    pub allow_empty: bool,
+    pub reflog: String,
+}
+
+pub(crate) struct WrittenCommit {
+    pub oid: Oid,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+pub(crate) fn commit_index(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    request: CommitRequestDraft<'_>,
+) -> Result<WrittenCommit, Error> {
+    commit_index_at(repo, policy, request, HeadSnapshot::read(repo)?)
+}
+
+pub(crate) fn commit_index_at(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    request: CommitRequestDraft<'_>,
+    snapshot: HeadSnapshot,
+) -> Result<WrittenCommit, Error> {
+    let expected = snapshot.oid;
+    let committer = identity(repo, policy, false, request.committer_date)?;
+    let author = match request.author {
+        Some(author) => author,
+        None => identity(repo, policy, true, None)?,
+    };
+    let mut hooks = CommitHooks::new(repo, policy, &author, request.committer_date);
+    if let Some(pre) = request.hooks.pre {
+        hooks.run(pre, Vec::new(), None, true)?;
+    }
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    if index.has_conflicts() {
+        return Err(failure("repository has unresolved conflicts"));
+    }
+    let tree = crate::commit::staged_tree(repo, |error| git_err(OPERATION, error))?;
+    let unchanged = match request.parents.first() {
+        Some(parent) => {
+            repo.find_commit(*parent).map_err(|error| git_err(OPERATION, error))?.tree_id()
+                == tree.id()
+        }
+        None => tree.is_empty(),
+    };
+    if unchanged && !request.allow_empty && request.parents.len() < 2 {
+        return Err(Error::Validation { reason: EMPTY_INDEX.to_owned() });
+    }
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let configured_mode = cleanup_mode(&config, request.clean_up)?;
+    let mode = if matches!(request.clean_up, CleanUp::Default)
+        && matches!(configured_mode, CleanUp::Scissors)
+    {
+        CleanUp::Whitespace
+    } else {
+        configured_mode
+    };
+    let comment = comment_string(&config, &request.message)?;
+    let message_path = repo.path().join(EDIT_MESSAGE);
+    let mut initial_message = request.message;
+    if !initial_message.ends_with(b"\n") {
+        initial_message.push(b'\n');
+    }
+    let initial_message = if matches!(mode, CleanUp::Verbatim) {
+        initial_message
+    } else {
+        clean_message(&initial_message, CleanUp::Whitespace, &comment)
+    };
+    crate::atomic_write::publish(&message_path, &initial_message, false)
+        .map_err(|error| failure(&error.to_string()))?;
+    if let Some(source) = request.hooks.prepare {
+        let mut arguments = vec![message_path.as_os_str().to_owned()];
+        match source {
+            PrepareSource::Message => arguments.push("message".into()),
+            PrepareSource::Merge => arguments.push("merge".into()),
+            PrepareSource::CommitHead => {
+                arguments.push("commit".into());
+                arguments.push("HEAD".into());
+            }
+        }
+        hooks.run(HookName::PrepareCommitMsg, arguments, None, true)?;
+    }
+    if request.hooks.commit_msg {
+        hooks.run(HookName::CommitMsg, vec![message_path.as_os_str().to_owned()], None, true)?;
+    }
+    let file = fs::File::open(&message_path).map_err(|error| failure(&error.to_string()))?;
+    let mut message = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_MESSAGE_BYTES + 1), &mut message)
+        .map_err(|error| failure(&error.to_string()))?;
+    if message.len() as u64 > MAX_MESSAGE_BYTES {
+        return Err(failure("commit message exceeds the maximum length"));
+    }
+    let message = clean_message(&message, mode, &comment);
+    if message.is_empty() || message.contains(&0) {
+        return Err(failure(EMPTY_MESSAGE));
+    }
+    let extra_headers = if matches!(request.kind, CommitKind::Amend) {
+        let old = expected.ok_or_else(|| failure("cannot amend an unborn HEAD"))?;
+        extra_headers(&repo.find_commit(old).map_err(|error| git_err(OPERATION, error))?)?
+    } else {
+        Vec::new()
+    };
+    let encoding = optional(&config, "i18n.commitEncoding")?;
+    let draft = CommitDraft {
+        tree: tree.id(),
+        parents: request.parents,
+        author,
+        committer,
+        message,
+        encoding,
+        extra_headers,
+        sign: signing_wanted(&config, SignedObject::Commit)?,
+    };
+    let oid = write_commit_object(repo, policy, &draft, None)?;
+    let reflog = if request.reflog.is_empty() {
+        let action = match request.kind {
+            CommitKind::Amend => "commit (amend)",
+            CommitKind::Merge | CommitKind::MergeContinue => "commit (merge)",
+            CommitKind::Pick | CommitKind::PickContinue => "commit (cherry-pick)",
+            _ if expected.is_none() => "commit (initial)",
+            _ => "commit",
+        };
+        let action = match std::env::var("GIT_REFLOG_ACTION") {
+            Ok(value) => value,
+            Err(std::env::VarError::NotPresent) => action.to_owned(),
+            Err(error) => return Err(failure(&error.to_string())),
+        };
+        format!("{action}: {}", String::from_utf8_lossy(&subject(&draft.message)))
+    } else {
+        request.reflog
+    };
+    move_head_checked(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
+    crate::operation_state::remove_branch_state(repo, policy)?;
+    if request.hooks.post_commit {
+        hooks.run(HookName::PostCommit, Vec::new(), None, false)?;
+    }
+    if matches!(request.kind, CommitKind::Amend) {
+        let old = expected.ok_or_else(|| failure("cannot amend an unborn HEAD"))?;
+        if let Err(error) = rewrite_notes(repo, policy, old, oid, &draft.committer) {
+            hooks.stderr.extend_from_slice(format!("{error}\n").as_bytes());
+        }
+        let input = format!("{old} {oid}\n");
+        hooks.run(HookName::PostRewrite, vec!["amend".into()], Some(input.as_bytes()), false)?;
+    }
+    Ok(WrittenCommit { oid, stdout: Vec::new(), stderr: hooks.stderr })
+}
+
+struct CommitHooks<'a> {
+    repo: &'a Repository,
+    policy: GitEnvironmentPolicy,
+    environment: Vec<(&'static str, OsString)>,
+    stderr: Vec<u8>,
+}
+
+impl<'a> CommitHooks<'a> {
+    fn new(
+        repo: &'a Repository,
+        policy: GitEnvironmentPolicy,
+        author: &RawIdentity,
+        date: Option<&str>,
+    ) -> Self {
+        use std::os::unix::ffi::OsStringExt;
+        let mut environment = vec![
+            ("GIT_EDITOR", OsString::from(":")),
+            ("GIT_AUTHOR_NAME", OsString::from_vec(author.name.clone())),
+            ("GIT_AUTHOR_EMAIL", OsString::from_vec(author.email.clone())),
+            (
+                "GIT_AUTHOR_DATE",
+                OsString::from(format!(
+                    "@{} {}",
+                    author.seconds,
+                    String::from_utf8_lossy(&author.offset)
+                )),
+            ),
+        ];
+        if let Some(date) = date {
+            environment.push(("GIT_COMMITTER_DATE", OsString::from(date)));
+        }
+        Self { repo, policy, environment, stderr: Vec::new() }
+    }
+
+    fn run(
+        &mut self,
+        name: HookName,
+        arguments: Vec<OsString>,
+        input: Option<&[u8]>,
+        required: bool,
+    ) -> Result<(), Error> {
+        let label = name.file_name();
+        let outcome = run_hook(
+            self.repo,
+            self.policy,
+            HookCall { name, arguments, input, environment: self.environment.clone() },
+            None,
+        );
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) if !required => {
+                self.stderr.extend_from_slice(format!("{error}\n").as_bytes());
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        match outcome {
+            HookOutcome::Absent => {}
+            HookOutcome::Ignored(path) => self.stderr.extend_from_slice(
+                format!(
+                    "hint: The '{}' hook was ignored because it's not set as executable.\n",
+                    path.display()
+                )
+                .as_bytes(),
+            ),
+            HookOutcome::Passed(output) | HookOutcome::Refused(output) => {
+                self.stderr.extend_from_slice(&output.stdout);
+                self.stderr.extend_from_slice(&output.stderr);
+                if required && !output.status.success() {
+                    let code = match output.status.code() {
+                        Some(code) => code,
+                        None => HOOK_TERMINATED_STATUS,
+                    };
+                    let prefix = format!("{label} hook exited with status {code}: ");
+                    let budget = crate::command_failure::MAX_ERROR_CHARS
+                        .saturating_sub(prefix.chars().count());
+                    let detail = crate::command_failure::printable(
+                        &crate::command_failure::bounded_failure_detail(
+                            &output.stdout,
+                            &output.stderr,
+                            budget,
+                        ),
+                    );
+                    return Err(Error::Commit {
+                        cause: CommitCause::HookRejected,
+                        detail: format!("{prefix}{detail}"),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn optional(config: &Config, key: &str) -> Result<Option<String>, Error> {
+    match config.get_string(key) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn cleanup_mode(config: &Config, requested: CleanUp) -> Result<CleanUp, Error> {
+    if !matches!(requested, CleanUp::Default) {
+        return Ok(requested);
+    }
+    match optional(config, "commit.cleanup")?.as_deref() {
+        None | Some("default" | "whitespace") => Ok(CleanUp::Whitespace),
+        Some("strip") => Ok(CleanUp::Strip),
+        Some("verbatim") => Ok(CleanUp::Verbatim),
+        Some("scissors") => Ok(CleanUp::Scissors),
+        Some(_) => Err(failure("invalid commit.cleanup value")),
+    }
+}
+
+pub(crate) fn comment_string(config: &Config, message: &[u8]) -> Result<String, Error> {
+    let configured = match optional(config, "core.commentString")? {
+        Some(value) => Some(value),
+        None => optional(config, "core.commentChar")?,
+    };
+    match configured.as_deref() {
+        None => Ok("#".to_owned()),
+        Some("auto") => {
+            for candidate in b"#;@!$%^&|:" {
+                if !message.split(|byte| *byte == b'\n').any(|line| line.first() == Some(candidate))
+                {
+                    return Ok(char::from(*candidate).to_string());
+                }
+            }
+            Err(failure("unable to select an unused comment character"))
+        }
+        Some(value) if !value.is_empty() && !value.contains(['\n', '\r', '\0']) => {
+            Ok(value.to_owned())
+        }
+        Some(_) => Err(failure("invalid commit comment string")),
+    }
+}
+
+fn extra_headers(commit: &git2::Commit<'_>) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let mut headers: Vec<(String, Vec<u8>)> = Vec::new();
+    for line in
+        commit.raw_header_bytes().split(|byte| *byte == b'\n').filter(|line| !line.is_empty())
+    {
+        if line.starts_with(b" ") {
+            let (_, value) =
+                headers.last_mut().ok_or_else(|| failure("invalid continued commit header"))?;
+            value.push(b'\n');
+            value.extend_from_slice(line);
+        } else {
+            let split = line
+                .iter()
+                .position(|byte| *byte == b' ')
+                .ok_or_else(|| failure("invalid commit header"))?;
+            let name =
+                std::str::from_utf8(&line[..split]).map_err(|error| failure(&error.to_string()))?;
+            headers.push((name.to_owned(), line[split + 1..].to_vec()));
+        }
+    }
+    headers.retain(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            "tree" | "parent" | "author" | "committer" | "encoding" | "gpgsig" | "gpgsig-sha256"
+        )
+    });
+    Ok(headers)
+}
+
+fn failure(detail: &str) -> Error {
+    Error::Commit { detail: detail.to_owned(), cause: CommitCause::Other }
+}
+
+fn rewrite_notes(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    old: Oid,
+    new: Oid,
+    who: &RawIdentity,
+) -> Result<(), Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    match config.get_bool("notes.rewrite.amend") {
+        Ok(false) => return Ok(()),
+        Ok(true) => {}
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(OPERATION, error)),
+    }
+    let mode = match optional(&config, "notes.rewriteMode")? {
+        Some(mode) => mode,
+        None => "concatenate".to_owned(),
+    };
+    let mut references = std::collections::BTreeSet::new();
+    for pattern in crate::git_environment::config_values(&config, "notes.rewriteRef")? {
+        if !pattern.starts_with("refs/notes/") {
+            return Err(failure("notes.rewriteRef must be under refs/notes/"));
+        }
+        for reference in
+            repo.references_glob(&pattern).map_err(|error| git_err(OPERATION, error))?
+        {
+            let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+            references
+                .insert(reference.name().map_err(|error| git_err(OPERATION, error))?.to_owned());
+        }
+    }
+    for reference in references {
+        rewrite_note(repo, policy, &reference, (old, new), who, &mode)?;
+    }
+    Ok(())
+}
+
+fn rewrite_note(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    reference: &str,
+    change: (Oid, Oid),
+    who: &RawIdentity,
+    mode: &str,
+) -> Result<(), Error> {
+    let tip = repo.refname_to_id(reference).map_err(|error| git_err(OPERATION, error))?;
+    let commit = repo.find_commit(tip).map_err(|error| git_err(OPERATION, error))?;
+    let mut index =
+        git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?;
+    index
+        .read_tree(&commit.tree().map_err(|error| git_err(OPERATION, error))?)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let find = |oid: Oid| {
+        let hex = oid.to_string().into_bytes();
+        index.iter().find(|entry| {
+            entry.path.iter().copied().filter(|byte| *byte != b'/').eq(hex.iter().copied())
+        })
+    };
+    let Some(mut source) = find(change.0) else {
+        return Ok(());
+    };
+    if let Some(destination) = find(change.1) {
+        if destination.id == source.id || mode == "ignore" {
+            return Ok(());
+        }
+        let source_blob = repo.find_blob(source.id).map_err(|error| git_err(OPERATION, error))?;
+        let destination_blob =
+            repo.find_blob(destination.id).map_err(|error| git_err(OPERATION, error))?;
+        let mut bytes = destination_blob.content().to_vec();
+        match mode {
+            "overwrite" => bytes = source_blob.content().to_vec(),
+            "concatenate" => {
+                if !bytes.is_empty() && !source_blob.content().is_empty() {
+                    if !bytes.ends_with(b"\n") {
+                        bytes.push(b'\n');
+                    }
+                    bytes.push(b'\n');
+                }
+                bytes.extend_from_slice(source_blob.content());
+            }
+            "cat_sort_uniq" => {
+                bytes.extend_from_slice(b"\n");
+                bytes.extend_from_slice(source_blob.content());
+                let lines = bytes
+                    .split(|byte| *byte == b'\n')
+                    .filter(|line| !line.is_empty())
+                    .map(<[u8]>::to_vec)
+                    .collect::<std::collections::BTreeSet<_>>();
+                bytes = Vec::new();
+                for line in lines {
+                    bytes.extend_from_slice(&line);
+                    bytes.push(b'\n');
+                }
+            }
+            _ => return Err(failure("invalid notes.rewriteMode")),
+        }
+        source.id = repo.blob(&bytes).map_err(|error| git_err(OPERATION, error))?;
+        source.path = destination.path;
+    } else {
+        let hex = change.1.to_string().into_bytes();
+        let mut cursor = hex.iter();
+        for byte in &mut source.path {
+            if *byte != b'/' {
+                *byte = *cursor.next().ok_or_else(|| failure("invalid notes path"))?;
+            }
+        }
+    }
+    index.add(&source).map_err(|error| git_err(OPERATION, error))?;
+    let tree = index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))?;
+    let draft = CommitDraft {
+        tree,
+        parents: vec![tip],
+        author: identity(repo, policy, true, None)?,
+        committer: who.clone(),
+        message: b"Notes added by 'git notes copy'\n".to_vec(),
+        encoding: None,
+        extra_headers: Vec::new(),
+        sign: false,
+    };
+    let note = write_commit_object(repo, policy, &draft, None)?;
+    crate::ref_transaction::update(
+        repo,
+        policy,
+        reference,
+        Some(note),
+        tip,
+        "notes: Notes added by 'git notes copy'",
+    )
+}

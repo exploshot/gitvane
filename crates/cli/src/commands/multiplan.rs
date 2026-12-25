@@ -26,6 +26,7 @@ use workspace_runtime::space_programmes::{
 };
 
 use crate::commands::multiplan_edit::{EDIT_ABOUT, MultiplanEditCommand, run_edit};
+use crate::commands::multiplan_presence;
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -78,6 +79,7 @@ const ADD_ABOUT: &str = "Add provider pull requests to a multiplan atomically";
 const LIST_ABOUT: &str = "List multiplans, optionally filtered by --repo";
 const SHOW_ABOUT: &str = "Show a multiplan and its current analysis";
 const NEXT_ABOUT: &str = "List the next ranked pull requests in a multiplan";
+const PRESENCE_ABOUT: &str = "Show who else is in a multiplan right now";
 const GOAL_ABOUT: &str = "Show or update a multiplan's goal; empty text clears it";
 const GOAL_TEXT_HELP: &str = "New goal text";
 const GOAL_REVISION_HELP: &str = "Expected multiplan revision, required when updating the goal";
@@ -176,6 +178,11 @@ pub enum MultiplanCommand {
         limit: usize,
         #[arg(long, help = CURRENT_HELP)]
         current: Option<String>,
+    },
+    #[command(about = PRESENCE_ABOUT)]
+    Presence {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
     },
     #[command(about = APPROVE_HELP)]
     Approve {
@@ -415,6 +422,9 @@ fn unreadable(error: &Error) -> String {
 pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
+        MultiplanCommand::Presence { multiplan_id } => {
+            multiplan_presence::run(store, multiplan_id).await
+        }
         MultiplanCommand::Create { title, stack } => {
             let analysis = match stack {
                 None => multiplan_actions::create(&store, title, now_ms()?)?,

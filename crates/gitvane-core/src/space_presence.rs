@@ -4,16 +4,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, TransportCause};
 use store::SqlStore;
 use team_docs::RelayedPresence;
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
 use workspace_runtime::live_spaces::SPACE_COLLECT_DELAY;
-use workspace_runtime::presence::PresenceHost;
+use workspace_runtime::presence::{
+    PresenceContext, PresenceHost, PresenceMember, PresenceState, programme_document,
+};
 use workspace_runtime::space_presence::SpacePresence;
 use workspace_runtime::team_document_sync::peer_routes;
 
+const PRESENCE_NAME_HEX_CHARS: usize = 8;
+const PRESENCE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 const LINK_INTERVAL: Duration = Duration::from_secs(1);
 const FIRST_REDIAL: Duration = Duration::from_secs(2);
 const SLOWEST_REDIAL: Duration = Duration::from_secs(15);
@@ -185,4 +189,55 @@ pub async fn drive_presence(
             }
         }
     }
+}
+
+pub struct ProgrammeExchange {
+    pub members: Vec<PresenceMember>,
+    pub unreached: Vec<(Option<DeviceId>, Error)>,
+}
+
+pub async fn exchange_programme_presence(
+    endpoint: &Arc<TeamDocumentEndpoint>,
+    host: &Arc<PresenceHost>,
+    store: &SqlStore,
+    programme: String,
+) -> Result<ProgrammeExchange> {
+    let document = programme_document(&programme);
+    let hub = host.hub();
+    let own = hub.own();
+    let display_name = own.to_hex().chars().take(PRESENCE_NAME_HEX_CHARS).collect();
+    hub.set_local(
+        &document,
+        PresenceState { display_name, context: PresenceContext::Programme(programme) },
+    )?;
+    let mut exchanges = JoinSet::new();
+    let trusted = store::list_all_trusted_devices(store)?;
+    for (peer, addresses) in peer_routes(store, trusted, own)? {
+        let endpoint = Arc::clone(endpoint);
+        let host = Arc::clone(host);
+        let document = document.clone();
+        exchanges.spawn(async move {
+            let result = tokio::time::timeout(
+                PRESENCE_EXCHANGE_TIMEOUT,
+                endpoint.exchange_presence(&*host, &document, &peer, &addresses),
+            )
+            .await
+            .map_err(|_| Error::Transport {
+                host: peer.to_hex(),
+                username: None,
+                cause: TransportCause::TimedOut,
+            })
+            .and_then(std::convert::identity);
+            result.map_err(|error| (peer, error))
+        });
+    }
+    let mut unreached = Vec::new();
+    while let Some(finished) = exchanges.join_next().await {
+        match finished {
+            Ok(Ok(())) => {}
+            Ok(Err((peer, error))) => unreached.push((Some(peer), error)),
+            Err(error) => unreached.push((None, Error::Ipc { detail: error.to_string() })),
+        }
+    }
+    Ok(ProgrammeExchange { members: hub.members(&document)?, unreached })
 }

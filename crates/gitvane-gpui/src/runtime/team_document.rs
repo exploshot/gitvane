@@ -4,25 +4,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use git_engine::Converged;
-use gitvane_core::space_presence::drive_presence;
+use gitvane_core::space_presence::{drive_presence, exchange_programme_presence};
 use gitvane_core::team_document_endpoint::{
     PeerDocumentReplica, TeamDocumentFailure, bind_team_endpoint, local_key_vault,
     skipped_entry_text,
 };
 use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint, TeamDocumentReplica};
-use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{ReboundTeamDocuments, SqlStore};
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinHandle;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::operational_settings::answer_pointer_question;
-use workspace_runtime::presence::{
-    PresenceContext, PresenceHost, PresenceState, programme_document,
-};
+use workspace_runtime::presence::{PresenceHost, programme_document};
 use workspace_runtime::space_presence::{Followed, PlanPresence, PresentMember, SpacePresence};
-use workspace_runtime::team_document_sync::{document_repository, peer_routes};
+use workspace_runtime::team_document_sync::document_repository;
 use workspace_runtime::team_identity::{
     RebindPlan, create_graph_document, local_device, rebind_documents, rebind_plan,
 };
@@ -31,9 +29,7 @@ use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const TEAM_DOCUMENT_SYNC_INTERVAL: Duration = Duration::from_secs(15);
 const TEAM_DOCUMENT_OPERATION: &str = "team_document";
-const PRESENCE_NAME_HEX_CHARS: usize = 8;
 const SERVE_ENDED: &str = "team document endpoint stopped serving";
-const PRESENCE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRESENCE_REFRESH: Duration = Duration::from_secs(1);
 const PRESENCE_SETTLE: Duration = Duration::from_millis(33);
 const SERVE_RESTART_BACKOFF: Duration = Duration::from_secs(5);
@@ -276,51 +272,22 @@ impl TeamDocumentRuntime {
             session.endpoint.drain_exchange_failures().await;
         }
         self.switch_document(&session, document.as_deref()).await?;
-        let (Some(programme), Some(document)) = (programme, document) else {
+        let Some(programme) = programme else {
             return Ok(PresenceTick {
                 pointer_unanswered,
                 serve_failure,
                 ..PresenceTick::default()
             });
         };
-        let hub = session.host.hub();
-        let own = hub.own();
-        let display_name = own.to_hex().chars().take(PRESENCE_NAME_HEX_CHARS).collect();
-        hub.set_local(
-            &document,
-            PresenceState { display_name, context: PresenceContext::Programme(programme) },
-        )?;
-        let mut exchanges = JoinSet::new();
-        let trusted = store::list_all_trusted_devices(&self.store)?;
-        for (peer, addresses) in peer_routes(&self.store, trusted, own)? {
-            let endpoint = Arc::clone(&session.endpoint);
-            let host = Arc::clone(&session.host);
-            let document = document.clone();
-            exchanges.spawn(async move {
-                let result = tokio::time::timeout(
-                    PRESENCE_EXCHANGE_TIMEOUT,
-                    endpoint.exchange_presence(&*host, &document, &peer, &addresses),
-                )
-                .await
-                .map_err(|_| Error::Transport {
-                    host: peer.to_hex(),
-                    username: None,
-                    cause: TransportCause::TimedOut,
-                })
-                .and_then(std::convert::identity);
-                result.map_err(|error| TeamDocumentFailure { peer: Some(peer), error })
-            });
-        }
-        let mut peer_failures = Vec::new();
-        while let Some(finished) = exchanges.join_next().await {
-            match finished {
-                Ok(Ok(())) => {}
-                Ok(Err(failure)) => peer_failures.push(failure),
-                Err(error) => peer_failures.push(Error::Ipc { detail: error.to_string() }.into()),
-            }
-        }
-        let names =
-            hub.members(&document)?.into_iter().map(|member| member.state.display_name).collect();
+        let exchanged =
+            exchange_programme_presence(&session.endpoint, &session.host, &self.store, programme)
+                .await?;
+        let names = exchanged.members.into_iter().map(|member| member.state.display_name).collect();
+        let peer_failures = exchanged
+            .unreached
+            .into_iter()
+            .map(|(peer, error)| TeamDocumentFailure { peer, error })
+            .collect();
         Ok(PresenceTick { names, pointer_unanswered, serve_failure, peer_failures })
     }
 

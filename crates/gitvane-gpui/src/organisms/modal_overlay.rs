@@ -1,8 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, SharedString, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 use std::rc::Rc;

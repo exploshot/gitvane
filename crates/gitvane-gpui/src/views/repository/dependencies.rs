@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
-    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Styled,
-    Window, px, rgb,
+    EventEmitter, Global, InteractiveElement, KeyDownEvent, MouseDownEvent, Styled, Window, px,
+    rgb,
 };
 use gpui_component::scroll::Scrollable;
 use shared_errors::{Error, Result};

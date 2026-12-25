@@ -2225,7 +2225,7 @@ pub fn delete_remote_branch_with_checkpoint(
     let remote_name = validated_remote_name(&request.remote_name)?;
     let (branch_ref, branch_name) = deletion_target(&request.branch_name)?;
     let expected_oid = expected_remote_oid(request.expected_remote_oid.as_deref())?;
-    let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
+    let refspec = format!(":{branch_ref}");
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context = SshContext {

@@ -83,7 +83,10 @@ impl RepositoryView {
             }
             ManagementAction::PruneWorktrees => self.management.request_prune(),
             ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
-            ManagementAction::DropStash(index) => self.management.request_drop(index),
+            ManagementAction::DropStash(index) => match &self.state {
+                RepositoryState::Ready(data) => self.management.request_drop(index, &data.stashes),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
+            },
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
             ManagementAction::PopStash(index) => {
                 self.plan_stash(index, ManagementModel::pop_stash, cx)

@@ -156,7 +156,7 @@ fn stash_actions_dispatch_save_apply_drop() {
         Some(MutationOperation::ApplyStash { .. })
     ));
     assert!(ManagementModel::apply_stash(&stashes, 5).is_none());
-    model.request_drop(1);
+    model.request_drop(1, &stashes);
     assert!(model.confirmation(&stashes).is_some());
     assert!(matches!(
         model.confirm(&stashes).map(|plan| plan.operation),
@@ -656,4 +656,30 @@ fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
     report.removed_paths.clear();
     report.removed_path_count = 0;
     assert!(copy::history_purge_paths(&report).is_none());
+}
+
+#[test]
+fn a_pending_removal_keeps_its_subject_when_the_list_is_reloaded() {
+    let named = |index: usize, oid: &str| StashEntry { oid: oid.to_owned(), ..stash(index) };
+    let mut model = remote_model(&[]);
+    model.request_drop(1, &[named(0, "first"), named(1, "second")]);
+    let shifted = [named(0, "newer"), named(1, "first"), named(2, "second")];
+    model.retire_pending(&shifted);
+    assert!(matches!(
+        model.confirm(&shifted).map(|plan| plan.operation),
+        Some(MutationOperation::DropStash { request })
+            if request.index == 2 && request.oid == "second"
+    ));
+
+    model.request_remote_removal(0);
+    model.set_remotes(vec![remote("fork"), remote("origin")]);
+    assert!(matches!(
+        model.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveRemote { name }) if name == "origin"
+    ));
+
+    model.request_remote_removal(0);
+    model.set_remotes(vec![remote("origin")]);
+    model.retire_pending(&[]);
+    assert!(!model.has_pending());
 }

@@ -3,7 +3,6 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ClickHandler, muted_text, pressable};
-use crate::copy;
 use crate::model::LocalRowView;
 
 fn local_row_body(row: &LocalRowView) -> Div {
@@ -11,11 +10,6 @@ fn local_row_body(row: &LocalRowView) -> Div {
         .py_1()
         .child(div().child(SharedString::from(row.title.clone())))
         .child(muted_text(SharedString::from(row.reference.clone())))
-        .child(muted_text(SharedString::from(format!(
-            "{}{}",
-            copy::REPO_PR_LOCAL_REVISION,
-            row.revision
-        ))))
 }
 
 pub fn local_pull_request_row(

@@ -1,7 +1,9 @@
 use crate::ref_transaction::transaction;
 use std::str;
 
-use git2::{Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time};
+use git2::{
+    BranchType, Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time,
+};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, LocalReviewRefusal};
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
@@ -140,6 +142,8 @@ pub struct LocalPullRequest {
     pub revision: u64,
     pub revision_oid: String,
     pub merge_oid: Option<String>,
+    pub head_branch: Option<String>,
+    pub head_committed_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,9 +416,11 @@ pub fn create_local_pull_request(
         "create_local_pull_request_ref",
         environment,
     )? {
-        RefUpdateOutcome::Updated => {
-            Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?))
-        }
+        RefUpdateOutcome::Updated => Ok(CreateLocalPullRequestOutcome::Created(record(
+            &repository,
+            &manifest,
+            metadata_oid,
+        )?)),
         RefUpdateOutcome::Changed(observed_revision_oid) => {
             Ok(CreateLocalPullRequestOutcome::Refused(
                 LocalPullRequestCreateRefusal::AlreadyExists { observed_revision_oid },
@@ -456,9 +462,11 @@ pub fn open_local_pull_request_revision(
     let repository = open_repository(repo_path)?;
     let oid = canonical_oid(revision_oid, NON_CANONICAL_REVISION_OID)?;
     match read_metadata_revision(&repository, oid, id, true) {
-        Ok(metadata) => {
-            Ok(OpenLocalPullRequestOutcome::Found(record(&metadata.manifest, metadata.oid)?))
-        }
+        Ok(metadata) => Ok(OpenLocalPullRequestOutcome::Found(record(
+            &repository,
+            &metadata.manifest,
+            metadata.oid,
+        )?)),
         Err(ReadFailure::Corrupt(cause)) => {
             Ok(OpenLocalPullRequestOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(cause)))
         }
@@ -745,9 +753,11 @@ fn publish_advanced_revision(
         "advance_local_pull_request_ref",
         environment,
     )? {
-        RefUpdateOutcome::Updated => {
-            Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(manifest, metadata_oid)?))
-        }
+        RefUpdateOutcome::Updated => Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(
+            repository,
+            manifest,
+            metadata_oid,
+        )?)),
         RefUpdateOutcome::Changed(None) => {
             Ok(AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Missing))
         }
@@ -1164,7 +1174,7 @@ fn read_reference(
         LocalPullRequestCorruption::MissingTarget { reference: name },
     ))?;
     let metadata = read_metadata_revision(repository, oid, id, true)?;
-    record(&metadata.manifest, metadata.oid).map_err(ReadFailure::Unexpected)
+    record(repository, &metadata.manifest, metadata.oid).map_err(ReadFailure::Unexpected)
 }
 
 fn read_metadata_revision(
@@ -1476,7 +1486,22 @@ fn canonical_manifest_oid(value: &str) -> Result<Oid, ReadFailure> {
         .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))
 }
 
-fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
+fn branch_at(repository: &Repository, head: Oid) -> Result<Option<String>, Error> {
+    let failed = |error| git_err("list_local_pull_request_branches", error);
+    for branch in repository.branches(Some(BranchType::Local)).map_err(failed)? {
+        let (branch, _) = branch.map_err(failed)?;
+        if branch.get().target() == Some(head) {
+            return Ok(Some(branch.name().map_err(failed)?.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn record(
+    repository: &Repository,
+    manifest: &Manifest,
+    oid: Oid,
+) -> Result<LocalPullRequest, Error> {
     let id = LocalPullRequestId::parse(&manifest.id)?;
     let state = match manifest.state.as_str() {
         STATE_OPEN => LocalPullRequestState::Open,
@@ -1487,7 +1512,13 @@ fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
             });
         }
     };
+    let head = canonical_oid(&manifest.head_oid, NON_CANONICAL_MANIFEST_OID)?;
+    let head_commit = repository
+        .find_commit(head)
+        .map_err(|error| git_err("find_local_pull_request_commit", error))?;
     Ok(LocalPullRequest {
+        head_branch: branch_at(repository, head)?,
+        head_committed_at: head_commit.time().seconds(),
         id,
         title: manifest.title.clone(),
         state,

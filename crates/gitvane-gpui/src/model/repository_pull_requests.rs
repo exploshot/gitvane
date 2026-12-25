@@ -46,6 +46,7 @@ use super::pull_requests::{
 use super::repository::LoadGate;
 use super::review_actions::ReviewVerdict;
 use super::reviewer_suggestions::ReviewerPool;
+use super::times::relative_short;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
@@ -250,7 +251,11 @@ impl RowContext<'_> {
     }
 }
 
-pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
+pub fn local_rows(records: &[LocalPullRequest], now_seconds: i64) -> Vec<LocalRowView> {
+    records.iter().map(|record| local_row(record, now_seconds)).collect()
+}
+
+fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
     let state = match record.state {
         LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
@@ -259,8 +264,13 @@ pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
         merged: record.state == LocalPullRequestState::Merged,
         id: record.id.as_str().to_owned(),
         title: record.title.clone(),
-        reference: format!("{}{}{}", record.id.as_str(), copy::DOT_SEPARATOR, state),
-        revision: record.revision,
+        reference: record
+            .head_branch
+            .iter()
+            .cloned()
+            .chain([relative_short(record.head_committed_at, now_seconds), state.to_owned()])
+            .collect::<Vec<_>>()
+            .join(copy::DOT_SEPARATOR),
     }
 }
 
@@ -270,7 +280,6 @@ pub struct LocalRowView {
     pub id: String,
     pub title: String,
     pub reference: String,
-    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1280,7 +1289,7 @@ impl RepositoryPullRequestsModel {
                 )),
             },
             RepositoryPullRequests::Local(records) => {
-                RepositoryPullRequestsBody::Local(records.iter().map(local_row).collect())
+                RepositoryPullRequestsBody::Local(local_rows(records, now_seconds))
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
@@ -1390,7 +1399,7 @@ impl RepositoryPullRequestsModel {
             .context(&linked.repository, &linked.open_pull_requests, now_seconds)
             .rows(&linked.page.items)?;
         let local = match &linked.local {
-            LocalListing::Listed(records) => records.iter().map(local_row).collect(),
+            LocalListing::Listed(records) => local_rows(records, now_seconds),
             LocalListing::RemoteEndpoint
             | LocalListing::Unavailable(_)
             | LocalListing::Refused(_) => Vec::new(),

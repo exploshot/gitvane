@@ -193,6 +193,7 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     config.set_str("user.email", test_support::TEST_AUTHOR_EMAIL).unwrap();
     repo.remote("origin", "https://example.test/repo").unwrap();
     repo.reference("refs/remotes/origin/feature", fixture.tip, true, "fixture").unwrap();
+    repo.reference("refs/remotes/origin/anchor", fixture.tip, true, "fixture").unwrap();
     repo.reference(ORIGIN_MAIN, fixture.base, true, "fixture").unwrap();
     repo.reference_symbolic(ORIGIN_HEAD, ORIGIN_MAIN, true, "fixture").unwrap();
     let head = fixture.head_branch();
@@ -205,6 +206,7 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     let own = preview.remote_rewrite.unwrap();
     assert_eq!(own.published_commits, 2);
     assert!(own.own_branch);
+    assert!(own.warning_text().contains("(2 on origin/feature, 2 on origin/anchor)"));
     assert_eq!(own.touches_default_branch, Some(false));
     repo.reference(ORIGIN_MAIN, fixture.tip, true, "fixture").unwrap();
     let preview =

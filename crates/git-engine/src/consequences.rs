@@ -190,6 +190,7 @@ pub(crate) fn remote_rewrite(
         last_fetched_at: last_fetch_time(repo),
         touches_default_branch: has_default_ref.then_some(touches_default_branch),
         own_branch: own_branch && has_default_ref && !touches_default_branch,
+        rewritten_branch: own_name.map(str::to_owned),
     })
 }
 

@@ -1358,3 +1358,18 @@ fn only_one_saved_dialog_is_open_and_the_name_prompt_closes_with_its_repository(
     model.close();
     assert_eq!(model.view_naming(), None);
 }
+
+#[test]
+fn a_caret_move_lists_the_suggestions_of_the_token_it_lands_in() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let query = "is:open sort:";
+    model.edit_query(query.to_owned(), Some(query.len()));
+    let at_end: Vec<String> = model.suggestions().iter().map(|item| item.label.clone()).collect();
+    assert!(!at_end.is_empty());
+
+    assert!(model.move_caret(query, "is:".len()));
+
+    let moved: Vec<String> = model.suggestions().iter().map(|item| item.label.clone()).collect();
+    assert!(!moved.is_empty());
+    assert_ne!(moved, at_end);
+}

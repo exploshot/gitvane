@@ -11,16 +11,18 @@ use workspace_runtime::preview::PreviewPairStart;
 use workspace_runtime::preview_adapter::{
     PREVIEW_ADAPTER_CHANNEL, adapter_script, files_script, focus_script,
 };
+use workspace_runtime::preview_routes::PreviewFileRoute;
 
 use super::RepositoryView;
+use super::external_browser::open_external;
 use super::repository::operations::{push_failure, push_note};
 use crate::copy;
 use crate::jobs::{JobOutcome, settle, track};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
-    PreviewFile, PreviewModel, PreviewPanelView, PreviewSide, preview_export_result,
-    preview_pair_refusal, preview_rejection_line,
+    PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewViewport,
+    preview_export_result, preview_pair_refusal, preview_rejection_line,
 };
 use crate::organisms::{PreviewDock, RepositoryPullRequestsHandler, preview_configuration_dialog};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -36,6 +38,8 @@ struct PreviewPage {
     key: PageKey,
     view: Option<WebViewHandle>,
     components: PreviewComponents,
+    loaded: bool,
+    routes: Option<(String, Vec<PreviewFileRoute>)>,
 }
 
 impl PreviewPage {
@@ -73,6 +77,7 @@ struct PreviewPages {
     head: Option<PreviewPage>,
     base: Option<PreviewPage>,
     shown: PreviewSide,
+    viewport: PreviewViewport,
     reviewed: Option<ReviewedFiles>,
 }
 
@@ -146,7 +151,75 @@ impl PullRequestPreviewHost {
     pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
         let view = self.comparison.view(number, self.preview.target(number)?)?;
         let can_start = view.can_close && self.pair_identities().is_some();
-        Some(ComparisonView { can_start, ..view })
+        let can_copy = view.can_close && self.configuration_copy().is_some();
+        Some(ComparisonView { can_start, can_copy, ..view })
+    }
+
+    fn configuration_copy(&self) -> Option<[PreviewIdentity; 2]> {
+        let (source, digest) = self.preview.configuration_origin()?;
+        let (target, held) = self.comparison.base.configuration_target()?;
+        (held != Some(digest)).then(|| [source.clone(), target.clone()])
+    }
+
+    fn keep_place(&self, side: PreviewSide, cx: &mut App) {
+        let Some(page) = self.preview_pages.side(side).filter(|page| page.loaded) else {
+            return;
+        };
+        if let Some(route) = page.view.as_ref().and_then(WebViewHandle::route) {
+            cx.default_global::<PreviewPlaces>().remember(&page.key.0, &route);
+        }
+    }
+
+    fn restore_place(&self, side: PreviewSide, cx: &mut App) {
+        let Some(page) = self.preview_pages.side(side).filter(|page| page.loaded) else {
+            return;
+        };
+        let place = cx.default_global::<PreviewPlaces>().place(&page.key.0);
+        if let (Some(view), Some(place)) = (&page.view, place)
+            && view.route().as_deref() != Some(place)
+        {
+            view.open_route(place);
+        }
+    }
+
+    fn load_preview_routes(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
+        let selected = self.reviewed_files().and_then(|reviewed| reviewed.selected_path(side));
+        let Some(page) = self.preview_pages.side_mut(side).as_mut() else {
+            return;
+        };
+        let Some(path) = selected.filter(|_| page.view.is_some()) else {
+            page.routes = None;
+            return;
+        };
+        if page.routes.as_ref().is_some_and(|(asked, _)| *asked == path) {
+            return;
+        }
+        page.routes = Some((path.clone(), Vec::new()));
+        let key = page.key.clone();
+        let prefix = page.components.source_prefix().to_owned();
+        let revision = key.0.revision.clone();
+        let loading =
+            self.runtime.preview_file_routes(self.path.clone(), revision, prefix, path.clone());
+        self.spawn_tracked(
+            copy::JOB_FINDING_PREVIEW_PAGES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let page = view.preview_pages.current(side, &key);
+                let Some((_, routes)) =
+                    page.and_then(|page| page.routes.as_mut()).filter(|(asked, _)| *asked == path)
+                else {
+                    return;
+                };
+                match outcome {
+                    Ok(found) => *routes = found,
+                    Err(error) => {
+                        view.report_operation_error(copy::PREVIEW_ROUTES_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn pair_identities(&self) -> Option<[PreviewIdentity; 2]> {
@@ -309,12 +382,24 @@ impl PullRequestPreviewHost {
                 }
             }
             PreviewAction::Close => {
+                self.keep_place(self.preview_pages.shown, cx);
                 self.close_preview(side);
                 self.settle_preview(PreviewSide::Base, cx);
             }
             PreviewAction::Show => {
+                self.keep_place(self.preview_pages.shown, cx);
                 self.preview_pages.shown = side;
+                self.restore_place(side, cx);
                 self.reveal_preview_file(side);
+                self.load_preview_routes(side, cx);
+            }
+            PreviewAction::Viewport(viewport) => self.preview_pages.viewport = viewport,
+            PreviewAction::OpenRoute(route) => {
+                if let Some(view) =
+                    self.preview_pages.side(side).and_then(|page| page.view.as_ref())
+                {
+                    view.open_route(&route);
+                }
             }
             PreviewAction::Locate(step) => {
                 let selected =
@@ -345,7 +430,8 @@ impl PullRequestPreviewHost {
             return None;
         }
         let preview = self.preview_panel();
-        let comparison = self.comparison_view();
+        let comparison =
+            preview.as_ref().and_then(|preview| self.comparison_view_for(preview.number));
         Some(crate::organisms::pull_request_preview_modal(
             preview.as_ref(),
             comparison.as_ref(),
@@ -465,6 +551,10 @@ impl PullRequestPreviewHost {
             }
         };
         let changed = model.apply_poll(sequence, session);
+        if self.preview_pages.shown == side {
+            self.keep_place(side, cx);
+        }
+        let model = self.preview_side_mut(side);
         let ended = (!model.watched(sequence)).then(|| {
             model.end_watch(sequence);
             if model.failed() { JobOutcome::Failed } else { JobOutcome::Finished }
@@ -486,6 +576,8 @@ impl PullRequestPreviewHost {
             key,
             view: None,
             components: PreviewComponents::new(String::new()),
+            loaded: false,
+            routes: None,
         });
         self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
@@ -528,11 +620,17 @@ impl PullRequestPreviewHost {
             return self.refuse(copy::PREVIEW_PAGE_MISSING, cx);
         };
         page.view = Some(handle);
+        self.load_preview_routes(side, cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(event) = events.next().await {
                 let Some(view) = this.upgrade() else {
                     return;
                 };
+                if event == WebViewEvent::Link {
+                    let link = events.take_link();
+                    view.update(cx, |view, cx| view.follow_preview_link(link, cx));
+                    continue;
+                }
                 if event != WebViewEvent::Document {
                     view.update(cx, |view, cx| view.preview_page_event(side, &key, event, cx));
                     continue;
@@ -555,6 +653,24 @@ impl PullRequestPreviewHost {
             }
         })
         .detach();
+    }
+
+    fn follow_preview_link(&mut self, link: Option<String>, cx: &mut Context<Self>) {
+        if let Some(link) = link {
+            let messages = self.messages.clone();
+            open_external(Ok(Some(link)), copy::PREVIEW_LINK_FAILED, &messages, None, cx);
+        }
+    }
+
+    fn preview_page_loaded(&mut self, side: PreviewSide, key: &PageKey, cx: &mut Context<Self>) {
+        let Some(page) = self.preview_pages.current(side, key) else {
+            return;
+        };
+        if !std::mem::replace(&mut page.loaded, true) {
+            self.restore_place(side, cx);
+        } else if self.preview_pages.shown == side {
+            self.keep_place(side, cx);
+        }
     }
 
     fn read_preview_page(
@@ -645,12 +761,15 @@ impl PullRequestPreviewHost {
         event: WebViewEvent,
         cx: &mut Context<Self>,
     ) {
+        if event == WebViewEvent::Finished {
+            return self.preview_page_loaded(side, key, cx);
+        }
         let Some(page) = self.preview_pages.current(side, key) else {
             return;
         };
         let line = match event {
             WebViewEvent::Started => None,
-            WebViewEvent::Finished | WebViewEvent::Document => return,
+            WebViewEvent::Finished | WebViewEvent::Document | WebViewEvent::Link => return,
             WebViewEvent::Failed => Some(copy::PREVIEW_PAGE_FAILED),
             WebViewEvent::Refused => Some(copy::PREVIEW_PAGE_REFUSED),
             WebViewEvent::Crashed => Some(copy::PREVIEW_PAGE_CRASHED),
@@ -676,6 +795,7 @@ impl PullRequestPreviewHost {
         match action {
             ComparisonAction::Pin(number) => self.pin_comparison(number, cx),
             ComparisonAction::Start => self.start_preview_pair(cx),
+            ComparisonAction::CopyConfiguration => self.copy_preview_configuration(cx),
             ComparisonAction::Close => self.close_comparison(cx),
         }
         cx.notify();
@@ -684,6 +804,23 @@ impl PullRequestPreviewHost {
     fn close_comparison(&mut self, cx: &mut Context<Self>) {
         self.comparison.close();
         self.settle_preview(PreviewSide::Base, cx);
+    }
+
+    fn copy_preview_configuration(&mut self, cx: &mut Context<Self>) {
+        let Some([source, target]) = self.configuration_copy() else {
+            return;
+        };
+        self.comparison.base.begin_copy();
+        let copying = self.runtime.preview_copy_configuration(self.path.clone(), source, target);
+        let run = PreviewRun { side: PreviewSide::Base, stopping: false };
+        self.finish_preview(
+            run,
+            copy::JOB_COPYING_PREVIEW_CONFIGURATION,
+            copy::PREVIEW_COPY_CONFIGURATION_FAILED,
+            copying,
+            PreviewModel::apply_open,
+            cx,
+        );
     }
 
     fn start_preview_pair(&mut self, cx: &mut Context<Self>) {
@@ -970,7 +1107,11 @@ impl PullRequestPreviewHost {
         let file = shown
             .and_then(|page| page.components.view(self.reviewed_files()?.selected.as_ref()?, side));
         let page = shown.and_then(|page| page.view.clone());
-        Some(PreviewDock { side, panel, compared, comparison, page, file })
+        let routes = shown
+            .and_then(|page| page.routes.as_ref())
+            .map_or_else(Vec::new, |(_, routes)| routes.clone());
+        let viewport = self.preview_pages.viewport;
+        Some(PreviewDock { side, panel, compared, comparison, page, file, routes, viewport })
     }
 
     pub(crate) fn shows(&self, number: u64) -> bool {
@@ -1009,6 +1150,9 @@ impl PullRequestPreviewHost {
         }
         self.preview_pages.reviewed = Some(reviewed);
         self.reveal_preview_file(self.preview_pages.shown);
+        for side in PREVIEW_SIDES {
+            self.load_preview_routes(side, cx);
+        }
         cx.notify();
     }
 

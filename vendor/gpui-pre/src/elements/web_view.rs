@@ -9,6 +9,10 @@ use std::{cell::RefCell, rc::Rc};
 const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
 const URL_PORT_ENDS: [char; 3] = ['/', '?', '#'];
 const WEB_VIEW_ID: &str = "web-view";
+const REMOTE_SCHEMES: [&str; 2] = ["https://", "http://"];
+const LOCAL_HOSTS: [&str; 4] = ["localhost", "0.0.0.0", "[::1]", "[::]"];
+const LOCAL_HOST_PREFIX: &str = "127.";
+const LOCAL_HOST_SUFFIX: &str = ".localhost";
 
 /// Why a platform cannot show web content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +69,8 @@ pub enum WebViewEvent {
     Failed,
     /// A navigation, new window or download outside the policy was refused.
     Refused,
+    /// The person followed a link to another site. See [`WebViewEvents::take_link`].
+    Link,
     /// The process that renders the page ended.
     Crashed,
     /// The web view cannot be shown.
@@ -86,6 +92,7 @@ pub enum WebViewNavigation {
 struct WebViewMailbox {
     document: WebViewDocument,
     announced: bool,
+    link: Option<String>,
 }
 
 /// Reports events from the platform to the owner of a [`WebViewHandle`]. Only the newest message
@@ -115,6 +122,13 @@ impl WebViewEventSender {
         self.change(|document| document.message = Some(message));
     }
 
+    /// Reports a link to another site. Only the newest one waits.
+    pub fn follow(&self, url: String) {
+        if self.mailbox.borrow_mut().link.replace(url).is_none() {
+            self.send(WebViewEvent::Link);
+        }
+    }
+
     fn change(&self, change: impl FnOnce(&mut WebViewDocument)) {
         let mut mailbox = self.mailbox.borrow_mut();
         change(&mut mailbox.document);
@@ -138,6 +152,11 @@ impl WebViewEvents {
     /// Waits for the next event. `None` once the handle and its view are gone.
     pub async fn next(&mut self) -> Option<WebViewEvent> {
         self.events.next().await
+    }
+
+    /// Takes the newest link to another site. Untrusted.
+    pub fn take_link(&self) -> Option<String> {
+        self.mailbox.borrow_mut().link.take()
     }
 
     /// Takes the newest message together with the number of the document that posted it.
@@ -165,6 +184,39 @@ pub trait PlatformWebView {
     fn hide(&self);
     /// Returns the keyboard focus to the window.
     fn release_focus(&self);
+    /// The address of the document in the main frame.
+    fn url(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Whether `url`, in serialized form, is a web address of another computer.
+pub fn is_remote_url(url: &str) -> bool {
+    let Some(rest) = REMOTE_SCHEMES
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme))
+    else {
+        return false;
+    };
+    let server = rest
+        .split(URL_PORT_ENDS)
+        .next()
+        .and_then(|authority| authority.rsplit('@').next());
+    let Some(server) = server else {
+        return false;
+    };
+    let host = match server.split_once(']') {
+        Some((address, _)) if server.starts_with('[') => Some(format!("{address}]")),
+        _ => server.split(':').next().map(str::to_owned),
+    };
+    let Some(host) = host.map(|host| host.to_ascii_lowercase()) else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    !host.is_empty()
+        && !LOCAL_HOSTS.contains(&host)
+        && !host.starts_with(LOCAL_HOST_PREFIX)
+        && !host.ends_with(LOCAL_HOST_SUFFIX)
 }
 
 /// Whether `url`, in serialized form, belongs to the plain HTTP origin of `port` on 127.0.0.1.
@@ -172,6 +224,19 @@ pub fn is_loopback_url(port: u16, url: &str) -> bool {
     url.strip_prefix(LOOPBACK_PREFIX)
         .and_then(|rest| rest.strip_prefix(port.to_string().as_str()))
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(URL_PORT_ENDS))
+}
+
+/// The path of `url` if it belongs to the origin of `port`.
+pub fn loopback_route(port: u16, url: &str) -> Option<&str> {
+    if !is_loopback_url(port, url) {
+        return None;
+    }
+    let rest = url
+        .strip_prefix(LOOPBACK_PREFIX)?
+        .strip_prefix(port.to_string().as_str())?;
+    rest.split(['?', '#'])
+        .next()
+        .filter(|route| route.starts_with('/'))
 }
 
 fn loopback_port(url: &str) -> Option<u16> {
@@ -231,6 +296,23 @@ impl WebViewHandle {
     /// Runs JavaScript in the page. Does nothing before the native view is open.
     pub fn run_script(&self, source: &str) {
         self.with_view(|view| view.run_script(source));
+    }
+
+    /// The path of the page, without query and fragment. Chosen by the page.
+    pub fn route(&self) -> Option<String> {
+        let state = self.0.borrow();
+        let WebViewSlot::Open(view) = &state.slot else {
+            return None;
+        };
+        loopback_route(state.port, &view.url()?).map(str::to_owned)
+    }
+
+    /// Loads `route` on the origin of the page.
+    pub fn open_route(&self, route: &str) {
+        if route.starts_with('/') {
+            let url = format!("{LOOPBACK_PREFIX}{}{route}", self.0.borrow().port);
+            self.with_view(|view| view.load(&url));
+        }
     }
 
     fn open(&self, window: &Window, cx: &App) {

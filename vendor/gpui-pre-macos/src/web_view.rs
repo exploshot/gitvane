@@ -2,6 +2,7 @@ use block2::{DynBlock, RcBlock};
 use gpui::{
     Bounds, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender, WebViewFocusSender,
     WebViewMessage, WebViewNavigation, WebViewScript, WebViewUnavailable, is_loopback_url,
+    is_remote_url,
 };
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -17,9 +18,10 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigation,
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKPermissionDecision, WKPreferences, WKScriptMessage,
-    WKScriptMessageHandler, WKSecurityOrigin, WKUIDelegate, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationResponsePolicy, WKNavigationType, WKPermissionDecision, WKPreferences,
+    WKScriptMessage, WKScriptMessageHandler, WKSecurityOrigin, WKUIDelegate,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use std::{
     cell::RefCell,
@@ -76,7 +78,10 @@ define_class!(
             decide.call((if self.permits(action) {
                 WKNavigationActionPolicy::Allow
             } else {
-                self.report(WebViewEvent::Refused);
+                match followed_link(action) {
+                    Some(url) => self.ivars().events.follow(url),
+                    None => self.report(WebViewEvent::Refused),
+                }
                 WKNavigationActionPolicy::Cancel
             },));
         }
@@ -211,6 +216,24 @@ impl WebViewGuard {
     }
 }
 
+// see NGG-4150: private property, a WebKit without it opens nothing
+fn followed_link(action: &WKNavigationAction) -> Option<String> {
+    if !action.respondsToSelector(sel!(_isUserInitiated)) {
+        return None;
+    }
+    // SAFETY: These are plain property reads of a live navigation action, and
+    // `_isUserInitiated` is a boolean.
+    let (kind, initiated, request) = unsafe {
+        let initiated: bool = msg_send![action, _isUserInitiated];
+        (action.navigationType(), initiated, action.request())
+    };
+    if kind != WKNavigationType::LinkActivated || !initiated {
+        return None;
+    }
+    let url = request.URL()?.absoluteString()?.to_string();
+    is_remote_url(&url).then_some(url)
+}
+
 define_class!(
     // SAFETY: `WKWebView` permits subclassing and `PageView` does not implement `Drop`.
     #[unsafe(super(WKWebView))]
@@ -332,6 +355,12 @@ impl PlatformWebView for MacWebView {
         if matches!(&*self.page.state.borrow(), PageState::Restricted) {
             self.page.load(&url);
         }
+    }
+
+    fn url(&self) -> Option<String> {
+        // SAFETY: A property read of a web view on the main thread.
+        let url = unsafe { self.page.view.URL() }?;
+        url.absoluteString().map(|url| url.to_string())
     }
 
     fn navigate(&self, navigation: WebViewNavigation) {

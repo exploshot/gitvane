@@ -349,7 +349,7 @@ impl Render for ReviewView {
             .as_ref()
             .and_then(WeakEntity::upgrade)
             .map(|repository| repository.read(cx).preview_host.clone());
-        let (dock, preview_form) = host
+        let (dock, preview_dialogs) = host
             .as_ref()
             .and_then(|host| {
                 host.update(cx, |host, cx| host.take_focus(window, &self.close_focus, cx));
@@ -358,7 +358,7 @@ impl Render for ReviewView {
                 let host = host.read(cx);
                 Some((
                     (host.preview_dock(self.model.target().number)?, on_preview.clone()),
-                    host.preview_form(&on_preview),
+                    (host.preview_modal(&on_preview), host.preview_form(&on_preview)),
                 ))
             })
             .unzip();
@@ -664,6 +664,6 @@ impl Render for ReviewView {
         .children(blame_card)
         .children(ticket_card)
         .children(check_log_dialog)
-        .children(preview_form.flatten())
+        .children(preview_dialogs.into_iter().flat_map(|(modal, form)| [modal, form]).flatten())
     }
 }

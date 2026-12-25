@@ -1,6 +1,6 @@
 use shared_types::{CommitNode, Signature};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 const CHILD_ROOT: &str = "GITVANE_TEST_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "GITVANE_TEST_CACHE_CHILD_ROLE";
@@ -85,9 +85,7 @@ fn run_child_if_requested() -> bool {
 }
 
 fn spawn_child(root: &std::path::Path, role: &str) -> ChildGuard {
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("cache_roles::cache_roles_are_process_scoped_and_cleanup_retains_live_owner")
+    let child = test_support::test_process(&test_support::this_test())
         .arg("--nocapture")
         .env(CHILD_ROOT, root)
         .env(CHILD_ROLE, role)

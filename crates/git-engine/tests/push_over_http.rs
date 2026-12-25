@@ -3,7 +3,6 @@ use crate::common;
 use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -17,8 +16,6 @@ use crate::transport_tls::{
 };
 
 const CHILD: &str = "GITVANE_PUSH_STALL_TEST_CHILD";
-const STALL_TEST: &str =
-    "push_over_http::a_push_reports_a_server_that_stops_answering_as_a_stalled_transfer";
 const STALL_TIMEOUT_MS: &str = "2000";
 const SERVER_IO_TIMEOUT: Duration = Duration::from_secs(20);
 const STALLED_PUSH_BOUND: Duration = Duration::from_secs(15);
@@ -255,21 +252,12 @@ fn a_push_names_a_server_that_ends_the_upload() {
 #[test]
 fn a_push_reports_a_server_that_stops_answering_as_a_stalled_transfer() {
     if std::env::var_os(CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().expect("test binary path is known"))
-            .args(["--exact", STALL_TEST, "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(CHILD, "1")
             .output()
             .expect("the isolated child process runs");
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-            "the child ran the test"
-        );
+        test_support::assert_one_test_ran(&output);
         return;
     }
     unsafe {

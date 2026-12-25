@@ -44,7 +44,7 @@ impl Fixture {
             std::env::current_exe().unwrap().to_str().unwrap(),
         )
         .unwrap();
-        fs::write(root.path().join("shim-helper"), HELPER).unwrap();
+        fs::write(root.path().join("shim-helper"), test_support::sibling_test(HELPER)).unwrap();
         fs::write(root.path().join("shim-mode"), mode).unwrap();
         Self { root, executable, known_hosts }
     }

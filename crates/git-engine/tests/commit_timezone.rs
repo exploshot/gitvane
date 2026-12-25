@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use git_engine::{
     GitEnvironmentPolicy, author_signature_at, create_commit, current_author_signature,
 };
@@ -17,18 +15,13 @@ const TRACKED_FILE: &str = "tracked.txt";
 const MESSAGE: &str = "record local author time";
 
 fn isolated_case(case: &str) {
-    let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", "commit_timezone::author_time_child", "--nocapture"])
+    let output = test_support::test_process(&test_support::sibling_test("author_time_child"))
+        .args(["--ignored", "--nocapture"])
         .env(CHILD_CASE, case)
         .env("TZ", TIMEZONE)
         .output()
         .expect("run isolated timezone case");
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]

@@ -13,7 +13,6 @@ use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::Child;
-use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -97,10 +96,8 @@ fn linked_worktree(path: &std::path::Path, name: &str) -> PathBuf {
     linked.canonicalize().unwrap()
 }
 
-fn child(test_name: &str, path: &std::path::Path) -> ChildGuard {
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg(test_name)
-        .arg("--exact")
+fn child(path: &std::path::Path) -> ChildGuard {
+    let child = test_support::test_process(&test_support::this_test())
         .arg("--nocapture")
         .env(CHILD_PATH, path)
         .stdin(Stdio::piped())
@@ -220,10 +217,7 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let mut child = child(
-        "repository_leases::two_process_linked_worktrees_have_one_permit_and_one_typed_refusal",
-        &linked,
-    );
+    let mut child = child(&linked);
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
     assert!(matches!(
@@ -288,10 +282,7 @@ fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
         return;
     }
     let (_root, scope, path) = setup();
-    let mut child = child(
-        "repository_leases::sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds",
-        &path,
-    );
+    let mut child = child(&path);
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
     assert!(matches!(
@@ -543,7 +534,6 @@ fn transition_crash_states_advance_without_foreign_reset() {
 
 #[test]
 fn successor_contention_during_establishment_does_not_name_released_predecessor() {
-    const TEST: &str = "repository_leases::successor_contention_during_establishment_does_not_name_released_predecessor";
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         let path = std::path::Path::new(&path);
         let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
@@ -564,7 +554,7 @@ fn successor_contention_during_establishment_does_not_name_released_predecessor(
     backend.try_acquire(request(&path)).unwrap().release().unwrap();
     let before = backend.current_record().unwrap().unwrap();
     assert_eq!(before.status(), agents::RepositoryLeaseStatus::Released);
-    let mut successor = child(TEST, &path);
+    let mut successor = child(&path);
     let mut output = std::io::BufReader::new(successor.child.stdout.take().unwrap());
     loop {
         let mut line = String::new();

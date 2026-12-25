@@ -636,19 +636,12 @@ fn status_needs_no_git_program() {
     write(root, "loose.txt", "loose\n");
     let programs = tempfile::tempdir().unwrap();
     symlink("/bin/sh", programs.path().join("sh")).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "status_matches_git::status_needs_no_git_program"])
+    let output = test_support::test_process(&test_support::this_test())
         .env(NO_GIT_CHILD, root)
         .env("PATH", programs.path())
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
 }
 
 fn fastest(mut run: impl FnMut()) -> Duration {

@@ -6,7 +6,7 @@ use repository_issues_page::{repository_issue_node, repository_issues_page};
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -47,7 +47,7 @@ const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const REVIEW_CHILD_ROLE_ENV: &str = "GITVANE_REVIEW_LOCK_TEST_ROLE";
 const REVIEW_CHILD_DIRECTORY_ENV: &str = "GITVANE_REVIEW_LOCK_TEST_DIRECTORY";
-const REVIEW_CHILD_TEST_NAME: &str = "provider_contracts::gitlab_review_submission_process_child";
+const REVIEW_CHILD_TEST: &str = "gitlab_review_submission_process_child";
 const REVIEW_CHILD_WAIT: Duration = Duration::from_secs(10);
 const REVIEW_SECOND_CHECK_WINDOW: Duration = Duration::from_secs(1);
 const REVIEW_FILE_POLL: Duration = Duration::from_millis(10);
@@ -1304,9 +1304,9 @@ async fn gitlab_review_submission_process_child() {
 #[test]
 fn separate_process_review_submissions_publish_only_their_own_batches() {
     let directory = tempfile::tempdir().unwrap();
-    let executable = std::env::current_exe().unwrap();
-    let first = Command::new(&executable)
-        .args(["--exact", REVIEW_CHILD_TEST_NAME, "--nocapture"])
+    let worker = test_support::sibling_test(REVIEW_CHILD_TEST);
+    let first = test_support::test_process(&worker)
+        .arg("--nocapture")
         .env(REVIEW_CHILD_ROLE_ENV, REVIEW_FIRST)
         .env(REVIEW_CHILD_DIRECTORY_ENV, directory.path())
         .stdout(Stdio::piped())
@@ -1317,8 +1317,8 @@ fn separate_process_review_submissions_publish_only_their_own_batches() {
         &review_event_path(directory.path(), "checked", REVIEW_FIRST),
         REVIEW_CHILD_WAIT,
     ));
-    let second = Command::new(&executable)
-        .args(["--exact", REVIEW_CHILD_TEST_NAME, "--nocapture"])
+    let second = test_support::test_process(&worker)
+        .arg("--nocapture")
         .env(REVIEW_CHILD_ROLE_ENV, REVIEW_SECOND)
         .env(REVIEW_CHILD_DIRECTORY_ENV, directory.path())
         .stdout(Stdio::piped())

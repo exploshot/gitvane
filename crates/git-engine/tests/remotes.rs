@@ -3,7 +3,6 @@ use crate::common;
 use std::{
     fs,
     io::Write,
-    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -118,10 +117,9 @@ fn caller_fetch_refspecs_read_large_config_in_process() {
 
 #[test]
 fn caller_only_remote_pushes_like_stock_git() {
-    const TEST: &str = "caller_only_remote_pushes_like_stock_git";
     const CALLER: &str = "caller";
     if std::env::var_os(CALLER_FETCH_CASE).is_none() {
-        caller_fetch_child(TEST, &[("remote.caller.url", "placeholder".into())]);
+        caller_fetch_child(&[("remote.caller.url", "placeholder".into())]);
         return;
     }
     let fixture = BareRemoteFixture::new("caller-only-push");
@@ -143,24 +141,23 @@ fn caller_only_remote_pushes_like_stock_git() {
     assert_eq!(pushed.local_oid, target.refname_to_id(MAIN_REF).unwrap().to_string());
 }
 
-fn caller_fetch_child(test: &str, values: &[(&str, String)]) {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", test, "--nocapture"]);
-    command.env(CALLER_FETCH_CASE, test);
+fn caller_fetch_child(values: &[(&str, String)]) {
+    let test = test_support::this_test();
+    let mut command = test_support::test_process(&test);
+    command.arg("--nocapture");
+    command.env(CALLER_FETCH_CASE, &test);
     command.env("GIT_CONFIG_COUNT", values.len().to_string());
     for (index, (key, value)) in values.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{index}"), key);
         command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
+    test_support::assert_one_test_ran(&command.output().unwrap());
 }
 
 #[test]
 fn caller_fetch_refspec_matches_stock_git() {
-    const TEST: &str = "caller_fetch_refspec_matches_stock_git";
     if std::env::var_os(CALLER_FETCH_CASE).is_none() {
-        caller_fetch_child(TEST, &[(ORIGIN_FETCH_CONFIG_KEY, CALLER_REFSPEC.into())]);
+        caller_fetch_child(&[(ORIGIN_FETCH_CONFIG_KEY, CALLER_REFSPEC.into())]);
         return;
     }
     let fixture = BareRemoteFixture::new("caller-fetch-refspec");
@@ -195,9 +192,8 @@ fn caller_fetch_refspec_matches_stock_git() {
 
 #[test]
 fn caller_fetch_prune_matches_stock_git() {
-    const TEST: &str = "caller_fetch_prune_matches_stock_git";
     if std::env::var_os(CALLER_FETCH_CASE).is_none() {
-        caller_fetch_child(TEST, &[("fetch.prune", "true".into())]);
+        caller_fetch_child(&[("fetch.prune", "true".into())]);
         return;
     }
     assert_prune_matches_stock_git("caller-fetch-prune");

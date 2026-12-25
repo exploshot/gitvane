@@ -638,22 +638,18 @@ fn durable_recovery_subprocess() {
 }
 
 fn run_recovery_subprocess(repo: &str, temporary: &Path, pause: &Path, operation: &str) {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "rebase_recovery::durable_recovery_subprocess", "--nocapture"])
-        .env(CHILD_REPOSITORY_ENV, repo)
-        .env(CHILD_OPERATION_ENV, operation)
-        .env(CHILD_PAUSE_ENV, pause)
-        .env("TMPDIR", temporary)
-        .env("TMP", temporary)
-        .env("TEMP", temporary)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "subprocess failed: {}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        test_support::test_process(&test_support::sibling_test("durable_recovery_subprocess"))
+            .arg("--nocapture")
+            .env(CHILD_REPOSITORY_ENV, repo)
+            .env(CHILD_OPERATION_ENV, operation)
+            .env(CHILD_PAUSE_ENV, pause)
+            .env("TMPDIR", temporary)
+            .env("TMP", temporary)
+            .env("TEMP", temporary)
+            .output()
+            .unwrap();
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]

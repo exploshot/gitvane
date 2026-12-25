@@ -7,13 +7,13 @@ use shared_errors::Error;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use store::{LocalDirectoryPath, RECORD_ID_LENGTH, RecordId, RepositoryRecord};
 
-const CHILD_TEST_NAME: &str = "profile_writers::profile_writer_child";
+const CHILD_TEST: &str = "profile_writer_child";
 const CHILD_DATA_DIR_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_DATA_DIR";
 const CHILD_INDEX_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_INDEX";
 const CHILD_WRITES_ENV: &str = "GITVANE_TEST_PROFILE_WRITER_WRITES";
@@ -124,7 +124,7 @@ fn spawn_writer(data: &Path, child: usize) -> Writer {
     let index = (child * CHILD_INDEX_STRIDE).to_string();
     let writes = WRITES_PER_CHILD.to_string();
     spawn_child(
-        CHILD_TEST_NAME,
+        &test_support::sibling_test(CHILD_TEST),
         &[
             (CHILD_DATA_DIR_ENV, data.as_os_str()),
             (CHILD_INDEX_ENV, OsStr::new(&index)),
@@ -134,8 +134,8 @@ fn spawn_writer(data: &Path, child: usize) -> Writer {
 }
 
 pub(super) fn spawn_child(test_name: &str, environment: &[(&str, &OsStr)]) -> Writer {
-    let mut process = Command::new(std::env::current_exe().expect("test executable"))
-        .args([test_name, "--exact", "--nocapture"])
+    let mut process = test_support::test_process(test_name)
+        .arg("--nocapture")
         .envs(environment.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

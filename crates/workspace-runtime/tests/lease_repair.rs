@@ -15,7 +15,6 @@ use std::os::unix::fs::MetadataExt;
 
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
 use workspace_runtime::repository_leases::BACKUP_RETENTION;
@@ -271,8 +270,8 @@ fn repair_refuses_live_holder() {
         return;
     }
     let (_root, path) = repository();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["lease_repair::repair_refuses_live_holder", "--exact", "--nocapture"])
+    let mut child = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CHILD_PATH, &path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

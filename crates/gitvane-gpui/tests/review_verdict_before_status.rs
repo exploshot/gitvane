@@ -5,9 +5,9 @@ use gitvane_gpui::model::{
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
-    ProviderReviewStatus,
+    ProviderChangeRequest, ProviderCheckPage, ProviderCommentKind, ProviderCommentPage,
+    ProviderFilePage, ProviderRequestState, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewState, ProviderReviewStatus,
 };
 
 const HEAD: &str = "head-0";
@@ -120,6 +120,25 @@ fn comment(id: &str) -> ProviderReviewComment {
         "reactions": []
     }))
     .unwrap()
+}
+
+#[test]
+fn unknown_write_access_still_offers_to_dismiss_a_review() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    let mut summary = comment("approval");
+    summary.node_id = Some("node".to_owned());
+    summary.kind = Some(ProviderCommentKind::ReviewSummary);
+    summary.review_state = Some(ProviderReviewState::Approved);
+    summary.path = None;
+    summary.line = None;
+    let page =
+        ProviderCommentPage { items: vec![summary], pending_review: None, next_cursor: None };
+
+    model.apply_comments(generation, Ok(page)).unwrap();
+
+    assert!(model.threads()[0].comments[0].can_dismiss());
 }
 
 #[test]

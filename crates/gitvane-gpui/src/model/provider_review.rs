@@ -1410,7 +1410,7 @@ impl ProviderReviewModel {
         Some(thread_rows(
             comments,
             &request.head_oid,
-            self.target.can_write == Some(true),
+            self.target.can_write != Some(false),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
             &self.diff,

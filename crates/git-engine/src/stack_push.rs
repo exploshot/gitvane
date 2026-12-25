@@ -127,7 +127,7 @@ pub fn lease_push_submission_layer(
     }
     let mut remote = find_remote(&repo, &remote_name)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-    match filesystem_push_path(&remote)
+    match filesystem_push_path(&repo, &remote)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
     {
         Some(remote_path) => {

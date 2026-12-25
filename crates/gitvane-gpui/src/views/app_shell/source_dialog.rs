@@ -167,6 +167,10 @@ impl AppShell {
         let Some(store) = self.store.clone().filter(|_| !settings.setup_offered) else {
             return;
         };
+        self.open_forge_clone(Some(WizardStep::Welcome), cx);
+        if self.forge_clone.is_none() {
+            return;
+        }
         let write = cx.background_spawn(async move {
             update_app_settings(&store, |settings| {
                 settings.setup_offered = true;
@@ -186,7 +190,6 @@ impl AppShell {
                 }
             },
         );
-        self.open_forge_clone(Some(WizardStep::Welcome), cx)
     }
 
     fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {

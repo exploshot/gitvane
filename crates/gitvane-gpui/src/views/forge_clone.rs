@@ -219,8 +219,14 @@ impl ForgeCloneView {
                 self.browser.select_owner(owner);
                 self.query(false, cx);
             }
-            ForgeAction::LoadMore => self.query(true, cx),
-            ForgeAction::Retry => self.retry(cx),
+            ForgeAction::LoadMore => {
+                self.take_focus = true;
+                self.query(true, cx)
+            }
+            ForgeAction::Retry => {
+                self.take_focus = true;
+                self.retry(cx)
+            }
             ForgeAction::Toggle(index) => self.browser.toggle(index),
             ForgeAction::CloneRow(index) => self.clone_one(index, cx),
             ForgeAction::Connect => cx.emit(ForgeCloneEvent::ConnectAccount),

@@ -21,7 +21,7 @@ use crate::{
     GitEnvironmentPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
-    external_filter::{FilterUse, with_filters},
+    external_filter::{FilterUse, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
@@ -70,7 +70,9 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
-    require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
+        require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
+    })?;
     require_marked_files_unchanged(&repository, &index)?;
     let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
     if !paths.is_empty() {
@@ -461,8 +463,9 @@ fn refuse_overwritten_local_changes(
     for path in &rewritten {
         status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
-    let statuses =
-        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    let statuses = with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))
+    })?;
     let mut overwritten = Vec::new();
     for entry in statuses.iter() {
         if entry.status().intersects(OVERWRITTEN_LOCAL_CHANGES) {

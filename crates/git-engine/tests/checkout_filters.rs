@@ -634,6 +634,66 @@ fn saving_and_applying_a_stash_run_the_smudge_filter() {
     )
     .unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"CHANGED\n");
+
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    git_engine::pop_stash(
+        root,
+        &shared_types::StashPopRequest { index: 0, oid: entry.oid, reinstate_index: true },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"CHANGED\n");
+}
+
+#[test]
+fn stash_and_switch_return_runs_the_filters_both_ways() {
+    let fixture = Fixture::new("notes.txt", true);
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("user.name", "Checkout filter").unwrap();
+    config.set_str("user.email", "checkout@example.test").unwrap();
+    let file = fixture.directory.path().join("notes.txt");
+    let root = fixture.directory.path().to_str().unwrap();
+    let head = fixture.repository.head().unwrap();
+    let branch = head.shorthand().unwrap().to_owned();
+    let base = head.target().unwrap().to_string();
+    fs::write(&file, b"CHANGED\n").unwrap();
+
+    let left = git_engine::switch_with_changes(
+        root,
+        &shared_types::SwitchWithChangesRequest {
+            target: "topic".to_owned(),
+            choice: shared_types::SwitchChangesChoice::StashAndReturn,
+            include_untracked: false,
+            expected_head_oid: Some(base),
+            expected_branch: Some(branch.clone()),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"TARGET\n");
+
+    let returned = git_engine::switch_with_changes(
+        root,
+        &shared_types::SwitchWithChangesRequest {
+            target: branch,
+            choice: shared_types::SwitchChangesChoice::Unspecified,
+            include_untracked: false,
+            expected_head_oid: left.checkout.head_oid,
+            expected_branch: Some("topic".to_owned()),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(returned.switch_return.unwrap().status, shared_types::SwitchReturnStatus::Applied);
+    assert_eq!(fs::read(&file).unwrap(), b"CHANGED\n");
 }
 
 #[test]
@@ -651,9 +711,12 @@ fn stash_save_and_apply_keep_lfs_content_tracked_and_untracked() {
     let untracked = directory.path().join("untracked.psd");
     fs::write(directory.path().join(".gitattributes"), b"*.psd filter=lfs\n").unwrap();
     fs::write(&tracked, b"committed image").unwrap();
-    test_support::git(directory.path(), &["add", ".gitattributes"]);
-    test_support::git(directory.path(), &["-c", "filter.lfs.clean=cat", "add", "tracked.psd"]);
-    test_support::git(directory.path(), &["commit", "--quiet", "-m", "base"]);
+    git_engine::stage_file(root, ".gitattributes").unwrap();
+    git_engine::stage_file(root, "tracked.psd").unwrap();
+    test_support::commit_all(&repository, "base", None);
+    let committed = repository.head().unwrap().peel_to_tree().unwrap();
+    let committed = committed.get_name("tracked.psd").unwrap().id();
+    assert!(repository.find_blob(committed).unwrap().content().starts_with(b"version "));
     fs::write(&tracked, b"changed image").unwrap();
     fs::write(&untracked, b"new image").unwrap();
 

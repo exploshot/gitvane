@@ -30,8 +30,7 @@ use shared_types::text_safety::is_bidi_control;
 
 const SHALLOW_TRANSFER_DEPTH: i32 = 1;
 const SHALLOW_FILE: &str = "shallow";
-const NO_COMMIT: [ErrorCode; 3] =
-    [ErrorCode::Peel, ErrorCode::InvalidSpec, ErrorCode::NotFound];
+const NO_COMMIT: [ErrorCode; 3] = [ErrorCode::Peel, ErrorCode::InvalidSpec, ErrorCode::NotFound];
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_REMOVAL_DEPTH: usize = 64;
 const STARTING_UNITS: u32 = 0;
@@ -375,9 +374,9 @@ impl ProgressGate {
 
 fn transfer_failure(error: &Error) -> CloneFailure {
     match error {
-        Error::Authentication { .. } | Error::MissingCredential { .. } => {
-            CloneFailure::AuthenticationRejected
-        }
+        Error::Authentication { .. }
+        | Error::MissingCredential { .. }
+        | Error::CredentialHelper { .. } => CloneFailure::AuthenticationRejected,
         Error::Transport {
             cause:
                 TransportCause::Dns

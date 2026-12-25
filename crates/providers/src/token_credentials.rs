@@ -214,6 +214,7 @@ impl CredentialSource for StoredProviderCredentialSource {
             return match self.fallback.credential(request) {
                 Err(
                     Error::MissingCredential { .. }
+                    | Error::CredentialHelper { .. }
                     | Error::Authentication { .. }
                     | Error::Git { .. }
                     | Error::Repo { .. },

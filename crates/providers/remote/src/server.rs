@@ -728,7 +728,8 @@ fn failure(
     response_bytes: usize,
     host_paths: &HostPaths,
 ) -> Result<RpcFailure> {
-    if method == RpcMethod::RepositoryTransport && matches!(&error, Error::MissingCredential { .. })
+    if method == RpcMethod::RepositoryTransport
+        && matches!(&error, Error::MissingCredential { .. } | Error::CredentialHelper { .. })
     {
         return Ok(RpcFailure {
             code: RpcFailureCode::HostCredentialUnavailable,

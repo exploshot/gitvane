@@ -7,6 +7,7 @@ pub mod avatar;
 mod commit_pull_requests;
 pub mod companion_iroh;
 pub mod contract;
+mod credential_helper;
 pub mod credential_store;
 pub mod device_key_vault;
 pub mod egress;

@@ -14,6 +14,11 @@ const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
 const HOME: &str = "HOME";
 const GLOBAL_FILE: &str = ".gitconfig";
+const BUNDLED_CONFIGS: [&str; 3] = [
+    "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
+    "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig",
+    "/opt/homebrew/etc/gitconfig",
+];
 const WORKTREE: &str = "extensions.worktreeConfig";
 
 fn failure(error: git2::Error) -> Error {
@@ -78,8 +83,7 @@ pub(crate) fn load_with(
         return Config::open_default().map_err(failure);
     }
     let mut config = global_files(repo, false)?;
-    let no_system = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
-    if no_system != Some(true) {
+    if !system_disabled()? {
         add_file(&mut config, repo, env_path(SYSTEM, Config::find_system), ConfigLevel::System)?;
     }
     if let Some(repo) = repo {
@@ -136,6 +140,21 @@ pub(crate) fn load_with(
     contents.push_str(overrides);
     config.add_buffer_with_repo(&contents, ConfigLevel::App, repo).map_err(failure)?;
     Ok(config)
+}
+
+fn system_disabled() -> Result<bool, Error> {
+    let disabled = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
+    Ok(disabled == Some(true))
+}
+
+pub(crate) fn add_bundled_defaults(config: &mut Config) -> Result<(), Error> {
+    if env::var_os(SYSTEM).is_some() || system_disabled()? {
+        return Ok(());
+    }
+    match BUNDLED_CONFIGS.into_iter().map(PathBuf::from).find(|path| path.is_file()) {
+        Some(path) => add_file(config, None, Ok(path), ConfigLevel::ProgramData),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {

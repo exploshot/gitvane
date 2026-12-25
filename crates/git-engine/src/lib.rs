@@ -32,6 +32,7 @@ mod capped_output;
 mod code_index;
 mod conflicts;
 mod consequences;
+mod credential_config;
 mod credentials;
 mod diff;
 mod diff_context;
@@ -202,6 +203,7 @@ pub use conflicts::{
     resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;
+pub use credential_config::{CredentialConfig, RepositoryHelpers, credential_config};
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,

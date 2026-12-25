@@ -1,10 +1,14 @@
 use std::{
     collections::BTreeSet,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
-    os::unix::process::CommandExt,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::AtomicBool,
 };
 
 use git2::{
@@ -16,15 +20,16 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    checkout::CHECKOUT_REFUSED,
-    git_environment::{capture_capped_output, select_repository_location, worktree_git_command},
+    external_filter::with_clean_filters,
+    git_environment::select_repository_location,
+    path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
+    status::dirty_workdir_paths,
+    worktree_update::{read_stat, update_worktree},
 };
 
 const OPERATION: &str = "checkout_filters";
-const DIAGNOSTIC_BYTES: usize = 64 * 1024;
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
-const NON_UTF8_PATH: &str = "filtered checkout path is not UTF-8";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
 const FILTERABLE_MODES: [git2::FileMode; 2] =
@@ -33,13 +38,10 @@ const NO_HEAD_ERRORS: [git2::ErrorCode; 2] =
     [git2::ErrorCode::UnbornBranch, git2::ErrorCode::NotFound];
 const ABSENT_PATH_KINDS: [std::io::ErrorKind; 2] =
     [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
-const PATHSPEC_BATCH: usize = 256;
-const REFRESH_INDEX: [&str; 3] = ["update-index", "-q", "--refresh"];
 const SHELL: &str = "sh";
 const SHELL_COMMAND: &str = "-c";
 const NO_PROMPTS: [(&str, &str); 3] =
     [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
-const DISABLE_HOOKS: &str = "core.hooksPath=/dev/null";
 
 pub fn require_unfiltered_checkout<'repo>(
     repo: &'repo Repository,
@@ -134,12 +136,7 @@ pub(crate) fn requires_filters(repo: &Repository, object: &Object<'_>) -> Result
     }
 }
 
-pub(crate) fn switch_would_overwrite(
-    repo: &Repository,
-    from: Oid,
-    to: Oid,
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
+pub(crate) fn switch_would_overwrite(repo: &Repository, from: Oid, to: Oid) -> Result<bool, Error> {
     let tree = |oid| {
         repo.find_commit(oid)
             .and_then(|commit| commit.tree())
@@ -154,8 +151,7 @@ pub(crate) fn switch_would_overwrite(
         .flatten()
         .map(Path::to_path_buf)
         .collect();
-    run_plumbing(repo, environment, &REFRESH_INDEX)?;
-    if tracked_changes(repo, &paths, environment)? {
+    if tracked_changes(repo, &paths)? {
         return Ok(true);
     }
     let added: Vec<&Path> = diff
@@ -198,26 +194,7 @@ pub(crate) fn materialize_from(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let diff = repo
-        .diff_tree_to_tree(previous, Some(tree), None)
-        .map_err(|error| git_err(OPERATION, error))?;
-    let previous = match previous {
-        Some(tree) => tree.id(),
-        None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
-            .map_err(|error| git_err(OPERATION, error))?,
-    };
-    let (previous, target) = (previous.to_string(), tree.id().to_string());
-    run_plumbing(repo, environment, &REFRESH_INDEX)?;
-    run_plumbing(repo, environment, &["read-tree", "-m", "-u", "--dry-run", &previous, &target])
-        .map_err(|error| match error {
-            Error::CheckoutFilterFailed { detail } => {
-                Error::Git { operation: CHECKOUT_REFUSED, detail }
-            }
-            error => error,
-        })?;
-    restoring_on_failure(repo, &diff, environment, || {
-        run_plumbing(repo, environment, &["read-tree", "-m", "-u", &previous, &target])
-    })
+    update_worktree(repo, previous, tree, environment, &AtomicBool::new(false))
 }
 
 pub(crate) fn restoring_on_failure(
@@ -234,25 +211,23 @@ pub(crate) fn restoring_on_failure(
                 continue;
             }
             if let Some(path) = file.path() {
-                let relative = path
-                    .to_str()
-                    .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?;
-                if backup.contains_key(relative) {
+                let relative = encode(path.as_os_str().as_bytes());
+                if backup.contains_key(&relative) {
                     continue;
                 }
-                let path = crate::validation::validated_diff_index_entry_path(repo, relative)?;
+                let path = crate::validation::validated_diff_index_entry_path(repo, &relative)?;
                 let saved = directory.path().join(backup.len().to_string());
                 match fs::symlink_metadata(&path) {
                     Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
                         copy_entry(&path, &saved).map_err(io_error)?;
-                        backup.insert(relative.to_owned(), Some(saved));
+                        backup.insert(relative, Some(saved));
                     }
                     Ok(metadata) if metadata.is_dir() => {
-                        backup.insert(relative.to_owned(), None);
+                        backup.insert(relative, None);
                     }
                     Ok(_) => {}
                     Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
-                        backup.insert(relative.to_owned(), None);
+                        backup.insert(relative, None);
                     }
                     Err(error) => return Err(io_error(error)),
                 }
@@ -264,6 +239,7 @@ pub(crate) fn restoring_on_failure(
         if staged_ids(repo, diff)? != staged {
             return Err(error);
         }
+        let paths: Vec<_> = backup.keys().cloned().collect();
         let mut failures = Vec::new();
         let mut restore = Vec::new();
         for (relative, saved) in backup.into_iter().rev() {
@@ -299,7 +275,7 @@ pub(crate) fn restoring_on_failure(
                 ),
             });
         }
-        return Err(match run_plumbing(repo, environment, &REFRESH_INDEX) {
+        return Err(match refresh_index(repo, environment, &paths) {
             Ok(()) => error,
             Err(cleanup) => error.with_cleanup(cleanup),
         });
@@ -354,7 +330,6 @@ pub(crate) fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf
 pub(crate) fn conflicts_are_unmodified(
     repo: &Repository,
     paths: &[PathBuf],
-    environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     if paths.is_empty()
         || !has_filter_commands(repo)?
@@ -366,54 +341,61 @@ pub(crate) fn conflicts_are_unmodified(
     if paths.iter().any(|path| index.get_path(path, 0).is_none()) {
         return Ok(false);
     }
-    run_plumbing(repo, environment, &REFRESH_INDEX)?;
-    Ok(!tracked_changes(repo, paths, environment)?)
+    Ok(!tracked_changes(repo, paths)?)
 }
 
-pub(crate) fn tracked_changes(
-    repo: &Repository,
-    paths: &[PathBuf],
-    environment: GitEnvironmentPolicy,
-) -> Result<bool, Error> {
+fn tracked_changes(repo: &Repository, paths: &[PathBuf]) -> Result<bool, Error> {
     match repo.head() {
         Ok(_) => {}
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => return Ok(true),
         Err(error) => return Err(git_err(OPERATION, error)),
     }
-    for batch in paths.chunks(PATHSPEC_BATCH) {
-        for args in [["diff-index", "--quiet", "HEAD"].as_slice(), &["diff-files", "--quiet"]] {
-            let mut command = command(repo, environment)?;
-            command.arg("--literal-pathspecs").args(args).arg("--").args(batch);
-            let output = capture_capped_output(&mut command, OPERATION, None, DIAGNOSTIC_BYTES)?;
-            match output.status.code() {
-                Some(0) => {}
-                Some(1) => return Ok(true),
-                _ => return Err(filter_failure(&output.stderr)),
-            }
-        }
-    }
-    Ok(false)
+    let selected: BTreeSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    Ok(dirty_workdir_paths(repo, false, true)?.iter().any(|path| {
+        Path::new(OsStr::from_bytes(path)).ancestors().any(|ancestor| selected.contains(ancestor))
+    }))
 }
 
-fn run_plumbing(
+fn refresh_index(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    args: &[&str],
+    paths: &[String],
 ) -> Result<(), Error> {
-    let output = capture_capped_output(
-        command(repo, environment)?.args(args),
-        OPERATION,
-        None,
-        DIAGNOSTIC_BYTES,
-    )?;
-    if !output.status.success() {
-        return Err(filter_failure(&output.stderr));
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    with_clean_filters(repo, environment, || {
+        for path in paths {
+            let relative = PathBuf::from(OsString::from_vec(decode(path)?));
+            let target = recovery_path(repo, path)?;
+            let Some(mut entry) = index.get_path(&relative, 0) else {
+                continue;
+            };
+            let metadata = match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                Ok(_) => continue,
+                Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => continue,
+                Err(error) => return Err(io_error(error)),
+            };
+            let content = fs::read(&target).map_err(io_error)?;
+            let stored = repo
+                .filter_to_odb(&relative, &content)
+                .and_then(|stored| {
+                    Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
+                })
+                .map_err(|error| git_err(OPERATION, error))?;
+            if stored == entry.id {
+                read_stat(&mut entry, &metadata);
+                index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+            }
+        }
+        Ok(())
+    })?;
+    match index.write() {
+        Err(error) if error.code() == git2::ErrorCode::Locked => {
+            tracing::debug!(%error, "file times were not refreshed");
+            Ok(())
+        }
+        written => written.map_err(|error| git_err(OPERATION, error)),
     }
-    Ok(())
-}
-
-fn filter_failure(stderr: &[u8]) -> Error {
-    Error::CheckoutFilterFailed { detail: String::from_utf8_lossy(stderr).into_owned() }
 }
 
 pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
@@ -433,19 +415,6 @@ fn copy_entry(source: &Path, target: &Path) -> std::io::Result<()> {
 
 fn io_error(error: std::io::Error) -> Error {
     Error::Git { operation: OPERATION, detail: error.to_string() }
-}
-
-pub(crate) fn command(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    let mut command = worktree_git_command();
-    select_repository_location(&mut command, repo, environment)?;
-    command.args(["--no-optional-locks", "-c", DISABLE_HOOKS]);
-    command.current_dir(
-        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.to_owned() })?,
-    );
-    Ok(command)
 }
 
 pub(crate) fn spawn_filter(

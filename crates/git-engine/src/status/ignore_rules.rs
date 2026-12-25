@@ -1,18 +1,20 @@
+use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git2::Repository;
+use git2::{Index, IndexEntryExtendedFlag, Repository};
 use shared_errors::Error;
 
-use super::{STATUS_CONFIG_OPERATION, file_error};
+use super::{IGNORE_CASE_KEY, SPARSE_CHECKOUT_KEY, STATUS_CONFIG_OPERATION, file_error};
 use crate::git_environment::optional_config;
 use crate::wildmatch::{WildOptions, has_wildcard, same_bytes, wildmatch};
 
 pub(super) const IGNORE_FILE: &[u8] = b".gitignore";
 const EXCLUDES_KEY: &str = "core.excludesFile";
 const REPOSITORY_EXCLUDES: &str = "info/exclude";
+const SPARSE_PATTERNS: &str = "info/sparse-checkout";
 const CONFIG_HOME: &str = "XDG_CONFIG_HOME";
 const HOME: &str = "HOME";
 const HOME_CONFIG: &str = ".config";
@@ -89,6 +91,50 @@ impl SharedRules {
             .iter()
             .find_map(|rules| rules.decide(path, directory, self.fold_case))
             .is_some_and(|ignored| ignored)
+    }
+}
+
+pub(crate) struct SparsePatterns {
+    patterns: Option<Rules>,
+    hidden: HashSet<Vec<u8>>,
+    fold_case: bool,
+}
+
+impl SparsePatterns {
+    pub(crate) fn read(repo: &Repository, index: &Index) -> Result<Self, Error> {
+        let config = repo
+            .config()
+            .map_err(|error| crate::repository::git_err(STATUS_CONFIG_OPERATION, error))?;
+        let flag = |key| optional_config(config.get_bool(key), STATUS_CONFIG_OPERATION);
+        let file = repo.path().join(SPARSE_PATTERNS);
+        let fold_case = flag(IGNORE_CASE_KEY)? == Some(true);
+        if flag(SPARSE_CHECKOUT_KEY)? == Some(true) && file.is_file() {
+            let patterns = Some(read_rules(&file, 0, true)?);
+            return Ok(Self { patterns, hidden: HashSet::new(), fold_case });
+        }
+        let skipped = IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+        let hidden = index
+            .iter()
+            .filter(|entry| entry.flags_extended & skipped != 0)
+            .map(|entry| entry.path)
+            .collect();
+        Ok(Self { patterns: None, hidden, fold_case })
+    }
+
+    pub(crate) fn contains(&self, path: &[u8]) -> bool {
+        let Some(patterns) = &self.patterns else {
+            return !self.hidden.contains(path);
+        };
+        let mut contained = false;
+        for (position, _) in path.iter().enumerate().filter(|(_, byte)| **byte == SEPARATOR) {
+            if let Some(decided) = patterns.decide(&path[..position], true, self.fold_case) {
+                contained = decided;
+            }
+        }
+        match patterns.decide(path, false, self.fold_case) {
+            Some(decided) => decided,
+            None => contained,
+        }
     }
 }
 

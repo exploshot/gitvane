@@ -758,7 +758,7 @@ fn restore_checkout(
     }
     .checkout_tree(&object, Some(&mut checkout));
     drop(checkout);
-    if result.is_err() && conflicts_are_unmodified(repo, &paths, environment)? {
+    if result.is_err() && conflicts_are_unmodified(repo, &paths)? {
         return materialize_from(repo, Some(&applied), &tree, environment);
     }
     result.map_err(|error| git_err(OPERATION, error))

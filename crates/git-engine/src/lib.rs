@@ -139,6 +139,7 @@ mod wildmatch;
 mod workdir_paths;
 mod working_file;
 mod worktree_encoding;
+mod worktree_update;
 mod worktrees;
 
 pub use agent_snapshot::{

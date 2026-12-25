@@ -29,6 +29,7 @@ mod workers;
 mod worktree_changes;
 
 use head_changes::{HeadChange, head_changes};
+pub(crate) use ignore_rules::SparsePatterns;
 use index_file::{Entry, IndexFile};
 use renames::{Side, pair_renames};
 use untracked::untracked_paths;

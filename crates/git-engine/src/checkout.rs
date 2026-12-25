@@ -850,9 +850,7 @@ pub(crate) fn safe_checkout(
     }
     .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
-    if result.is_err()
-        && crate::checkout_filters::conflicts_are_unmodified(repo, &paths, environment)?
-    {
+    if result.is_err() && crate::checkout_filters::conflicts_are_unmodified(repo, &paths)? {
         return crate::checkout_filters::materialize(repo, object, environment);
     }
     result.map_err(|err| {

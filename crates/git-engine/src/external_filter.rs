@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,7 +11,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use git2::{Config, FilterDirection, Repository};
+use git2::{AttrCheckFlags, Config, FilterDirection, Oid, Repository};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
@@ -50,6 +51,14 @@ const CAPABILITY_PREFIX: &str = "capability=";
 const COMMAND_PREFIX: &str = "command=";
 const PATH_PREFIX: &str = "pathname=";
 const STATUS_PREFIX: &str = "status=";
+const STATUS_DELAYED: &str = "delayed";
+const DELAY: &str = "delay";
+const CAN_DELAY: &[u8] = b"can-delay=1";
+const LIST_AVAILABLE: &[u8] = b"command=list_available_blobs";
+const MAY_DELAY: bool = true;
+const LINE_END: u8 = b'\n';
+const PROCESS_KEYS: &str = "^filter\\..*\\.process$";
+const NOT_DELIVERED: &str = "the filter process did not deliver the content it delayed";
 const STATUS_SUCCESS: &str = "success";
 const STATUS_ERROR: &str = "error";
 const STATUS_ABORT: &str = "abort";
@@ -63,6 +72,7 @@ const WRONG_ENCODING: &str = "the content does not match its working-tree-encodi
 const TIMED_OUT: &str = "the filter made no progress in time";
 const HELPER_FAILED: &str = "a filter helper thread failed";
 
+#[derive(Clone)]
 enum Failure {
     TimedOut,
     Cancelled,
@@ -90,7 +100,8 @@ type Diagnostics = JoinHandle<io::Result<(Vec<u8>, bool)>>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FilterUse {
     Compare,
-    Write,
+    Add,
+    Checkout,
 }
 
 pub(crate) fn with_clean_filters<T>(
@@ -108,27 +119,46 @@ pub(crate) fn with_filters<T>(
     cancelled: &AtomicBool,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
+    with_filter_session(repo, environment, filter_use, cancelled, |_| run())
+}
+
+pub(crate) fn with_filter_session<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    filter_use: FilterUse,
+    cancelled: &AtomicBool,
+    run: impl FnOnce(&FilterSession<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
     let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
     let limits = Limits {
         cancelled,
         progress: Arc::default(),
         idle: match filter_use {
             FilterUse::Compare => COMPARE_IDLE_LIMIT,
-            FilterUse::Write => WRITE_IDLE_LIMIT,
+            FilterUse::Add | FilterUse::Checkout => WRITE_IDLE_LIMIT,
         },
     };
-    let mut filters =
-        Filters { repo, environment, filter_use, limits, config, processes: BTreeMap::new() };
+    let session = FilterSession(RefCell::new(Filters {
+        repo,
+        environment,
+        filter_use,
+        limits,
+        config,
+        processes: BTreeMap::new(),
+        early: Early::default(),
+    }));
     let outcome = git2::with_external_filter(
         &mut |direction: FilterDirection,
               driver: Option<&str>,
               encoding: Option<&str>,
               path: &Path,
-              input: &[u8]| filters.filter(direction, driver, encoding, path, input),
-        run,
+              input: &[u8]| {
+            session.0.borrow_mut().filter(direction, driver, encoding, path, input)
+        },
+        || run(&session),
     )
     .map_err(|error| git_err(OPERATION, error))?;
-    let Filters { processes, limits, .. } = filters;
+    let Filters { processes, limits, .. } = session.0.into_inner();
     let finished: Vec<_> = processes.into_values().map(|process| process.finish(&limits)).collect();
     for exit in finished {
         exit.map_err(|failure| Error::Git {
@@ -176,6 +206,71 @@ impl<S: Write> Write for Counted<S> {
     }
 }
 
+pub(crate) struct FilterSession<'a>(RefCell<Filters<'a>>);
+
+impl FilterSession<'_> {
+    pub(crate) fn request_early(
+        &self,
+        repo: &Repository,
+        targets: &[(PathBuf, Oid)],
+    ) -> Result<(), Error> {
+        let filter_error = |error| git_err(OPERATION, error);
+        if !self.0.borrow().has_processes().map_err(filter_error)? {
+            return Ok(());
+        }
+        self.0.borrow_mut().early.collecting = true;
+        for (path, id) in targets {
+            let driver = repo
+                .get_attr_bytes(path, FILTER_SECTION, AttrCheckFlags::FILE_THEN_INDEX)
+                .map_err(filter_error)?;
+            if driver.is_none() {
+                continue;
+            }
+            let blob = repo.find_blob(*id).map_err(filter_error)?;
+            repo.filter_to_worktree(path, &blob).map_err(filter_error)?;
+        }
+        let mut filters = self.0.borrow_mut();
+        filters.early.collecting = false;
+        filters.collect_delayed().map_err(filter_error)
+    }
+}
+
+#[derive(Default)]
+struct Early {
+    collecting: bool,
+    directory: Option<tempfile::TempDir>,
+    saved: HashMap<PathBuf, Option<PathBuf>>,
+    delayed: BTreeMap<String, BTreeMap<PathBuf, Driver>>,
+}
+
+struct Driver {
+    name: String,
+    required: bool,
+}
+
+impl Driver {
+    fn settle(
+        &self,
+        action: &str,
+        filtered: Result<Vec<u8>, Failure>,
+    ) -> Result<Option<Vec<u8>>, git2::Error> {
+        match filtered {
+            Ok(content) => Ok(Some(content)),
+            Err(Failure::Filter(_)) if !self.required => Ok(None),
+            Err(failure) => Err(git2::Error::from_str(&format!(
+                "{action} filter '{}' failed: {}",
+                self.name,
+                failure.reason()
+            ))),
+        }
+    }
+}
+
+enum Answer {
+    Content(Vec<u8>),
+    Delayed,
+}
+
 struct Filters<'a> {
     repo: &'a Repository,
     environment: GitEnvironmentPolicy,
@@ -183,6 +278,7 @@ struct Filters<'a> {
     limits: Limits<'a>,
     config: Config,
     processes: BTreeMap<String, Filter>,
+    early: Early,
 }
 
 impl Filters<'_> {
@@ -196,7 +292,7 @@ impl Filters<'_> {
     ) -> Result<Option<Vec<u8>>, git2::Error> {
         let encoding = encoding.filter(|label| !is_default(label) && !input.is_empty());
         if direction == FilterDirection::Smudge {
-            if self.filter_use == FilterUse::Compare {
+            if self.filter_use != FilterUse::Checkout {
                 return Ok(None);
             }
             let encoded = encoding.and_then(|label| encode(label, input));
@@ -223,7 +319,7 @@ impl Filters<'_> {
         };
         match decode(label, content) {
             Some(decoded) => Ok(Some(decoded)),
-            None if self.filter_use == FilterUse::Write => Err(git2::Error::from_str(&format!(
+            None if self.filter_use == FilterUse::Add => Err(git2::Error::from_str(&format!(
                 "{}: {label}: {WRONG_ENCODING}",
                 path.display()
             ))),
@@ -238,6 +334,11 @@ impl Filters<'_> {
         path: &Path,
         input: &[u8],
     ) -> Result<Option<Vec<u8>>, git2::Error> {
+        if direction == FilterDirection::Smudge
+            && let Some(saved) = self.early.saved.remove(path)
+        {
+            return saved.map(take_file).transpose();
+        }
         let action = action(direction);
         let key = |name: &str| format!("{FILTER_SECTION}.{driver}.{name}");
         let required = optional(self.config.get_bool(&key(REQUIRED)))? == Some(true);
@@ -248,24 +349,96 @@ impl Filters<'_> {
             Some(command) if self.is_lfs(command)? => self.apply_lfs(direction, input).transpose(),
             _ => None,
         };
+        let driver = Driver { name: driver.to_owned(), required };
+        if self.early.collecting {
+            return match (built_in, process) {
+                (None, Some(process)) if !process.is_empty() => {
+                    self.apply_early(process, driver, path, input).map(|()| None)
+                }
+                _ => Ok(None),
+            };
+        }
         let filtered = match (built_in, process, command) {
             (Some(filtered), ..) => filtered,
             (None, Some(process), _) if !process.is_empty() => {
-                self.apply_in_process(process, action, path, input)
+                self.apply_in_process(&process, action, path, input)
             }
             (None, None, Some(command)) if !command.is_empty() => {
                 self.apply_once(&command, path, input)
             }
             _ => Err(NOT_CONFIGURED.into()),
         };
-        match filtered {
-            Ok(content) => Ok(Some(content)),
-            Err(Failure::Filter(_)) if !required => Ok(None),
-            Err(failure) => Err(git2::Error::from_str(&format!(
-                "{action} filter '{driver}' failed: {}",
-                failure.reason()
-            ))),
+        driver.settle(action, filtered)
+    }
+
+    fn has_processes(&self) -> Result<bool, git2::Error> {
+        Ok(self.config.entries(Some(PROCESS_KEYS))?.next().transpose()?.is_some())
+    }
+
+    fn apply_early(
+        &mut self,
+        command: String,
+        driver: Driver,
+        path: &Path,
+        input: &[u8],
+    ) -> Result<(), git2::Error> {
+        let answer =
+            self.exchange(&command, |process| process.apply(SMUDGE, path, input, MAY_DELAY));
+        let content = match answer {
+            Ok(Answer::Delayed) => {
+                self.early.delayed.entry(command).or_default().insert(path.to_path_buf(), driver);
+                return Ok(());
+            }
+            Ok(Answer::Content(content)) => Ok(content),
+            Err(failure) => Err(failure),
+        };
+        let content = driver.settle(SMUDGE, content)?;
+        self.save(path.to_path_buf(), content)
+    }
+
+    fn collect_delayed(&mut self) -> Result<(), git2::Error> {
+        for (command, mut waiting) in std::mem::take(&mut self.early.delayed) {
+            while !waiting.is_empty() {
+                let (available, failure) = match self.exchange(&command, Filter::available) {
+                    Ok(available) if !available.is_empty() => (available, None),
+                    Ok(_) => (Vec::new(), Some(Failure::from(NOT_DELIVERED))),
+                    Err(failure) => (Vec::new(), Some(failure)),
+                };
+                if let Some(failure) = failure {
+                    for (path, driver) in std::mem::take(&mut waiting) {
+                        let content = driver.settle(SMUDGE, Err(failure.clone()))?;
+                        self.save(path, content)?;
+                    }
+                }
+                for path in available {
+                    let Some(driver) = waiting.remove(&path) else {
+                        return Err(git2::Error::from_str(PROTOCOL));
+                    };
+                    let content = self.apply_in_process(&command, SMUDGE, &path, &[]);
+                    let content = driver.settle(SMUDGE, content)?;
+                    self.save(path, content)?;
+                }
+            }
         }
+        Ok(())
+    }
+
+    fn save(&mut self, path: PathBuf, content: Option<Vec<u8>>) -> Result<(), git2::Error> {
+        let file = match content {
+            Some(content) => {
+                let directory = match self.early.directory.take() {
+                    Some(directory) => directory,
+                    None => tempfile::tempdir_in(self.repo.path()).map_err(file_failure)?,
+                };
+                let file = directory.path().join(self.early.saved.len().to_string());
+                self.early.directory = Some(directory);
+                std::fs::write(&file, content).map_err(file_failure)?;
+                Some(file)
+            }
+            None => None,
+        };
+        self.early.saved.insert(path, file);
+        Ok(())
     }
 
     fn is_lfs(&self, command: &str) -> Result<bool, git2::Error> {
@@ -283,7 +456,7 @@ impl Filters<'_> {
     ) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match direction {
             FilterDirection::Clean => {
-                Some(pointer_of(self.repo, input, self.filter_use == FilterUse::Write)?)
+                Some(pointer_of(self.repo, input, self.filter_use == FilterUse::Add)?)
             }
             FilterDirection::Smudge => stored_content(self.repo, input)?,
         })
@@ -336,19 +509,30 @@ impl Filters<'_> {
 
     fn apply_in_process(
         &mut self,
-        command: String,
+        command: &str,
         action: &str,
         path: &Path,
         input: &[u8],
     ) -> Result<Vec<u8>, Failure> {
-        let mut process = match self.processes.remove(&command) {
+        match self.exchange(command, |process| process.apply(action, path, input, !MAY_DELAY))? {
+            Answer::Content(content) => Ok(content),
+            Answer::Delayed => Err(PROTOCOL.into()),
+        }
+    }
+
+    fn exchange<T>(
+        &mut self,
+        command: &str,
+        run: impl FnOnce(&mut Filter) -> io::Result<Result<T, &'static str>>,
+    ) -> Result<T, Failure> {
+        let mut process = match self.processes.remove(command) {
             Some(process) => process,
-            None => self.start(OsStr::new(&command))?,
+            None => self.start(OsStr::new(command))?,
         };
         let group = Pid::from_child(&process.child);
-        match within_limit(group, &self.limits, || process.apply(action, path, input)) {
+        match within_limit(group, &self.limits, || run(&mut process)) {
             Ok(Ok(answer)) => {
-                self.processes.insert(command, process);
+                self.processes.insert(command.to_owned(), process);
                 answer.map_err(Failure::from)
             }
             Ok(Err(error)) => {
@@ -361,6 +545,16 @@ impl Filters<'_> {
             }
         }
     }
+}
+
+fn take_file(file: PathBuf) -> Result<Vec<u8>, git2::Error> {
+    let content = std::fs::read(&file).map_err(file_failure)?;
+    std::fs::remove_file(&file).map_err(file_failure)?;
+    Ok(content)
+}
+
+fn file_failure(error: io::Error) -> git2::Error {
+    git2::Error::from_str(&error.to_string())
 }
 
 fn action(direction: FilterDirection) -> &'static str {
@@ -384,18 +578,18 @@ impl Filter {
         action: &str,
         path: &Path,
         input: &[u8],
-    ) -> io::Result<Result<Vec<u8>, &'static str>> {
-        let capabilities = match self.capabilities.take() {
-            Some(capabilities) => capabilities,
-            None => self.greet()?,
-        };
-        let capable = capabilities.iter().any(|capability| capability == action);
-        self.capabilities = Some(capabilities);
-        if !capable {
+        may_delay: bool,
+    ) -> io::Result<Result<Answer, &'static str>> {
+        if !self.offers(action)? {
             return Ok(Err(NOT_CAPABLE));
         }
+        let command = format!("{COMMAND_PREFIX}{action}");
         let name = [PATH_PREFIX.as_bytes(), path.as_os_str().as_bytes()].concat();
-        self.write_list(&[format!("{COMMAND_PREFIX}{action}").as_bytes(), &name])?;
+        let mut lines = vec![command.as_bytes(), &name];
+        if may_delay && self.offers(DELAY)? {
+            lines.push(CAN_DELAY);
+        }
+        self.write_list(&lines)?;
         for chunk in input.chunks(MAX_PACKET_BYTES) {
             self.write_packet(chunk)?;
         }
@@ -413,7 +607,8 @@ impl Filter {
             self.read_status(&mut status)?;
         }
         match status.as_str() {
-            STATUS_SUCCESS => Ok(Ok(content)),
+            STATUS_SUCCESS => Ok(Ok(Answer::Content(content))),
+            STATUS_DELAYED if may_delay => Ok(Ok(Answer::Delayed)),
             STATUS_ERROR => Ok(Err(STATUS_ERROR)),
             STATUS_ABORT => {
                 if let Some(offered) = &mut self.capabilities {
@@ -425,12 +620,35 @@ impl Filter {
         }
     }
 
+    fn offers(&mut self, action: &str) -> io::Result<bool> {
+        let capabilities = match self.capabilities.take() {
+            Some(capabilities) => capabilities,
+            None => self.greet()?,
+        };
+        let offered = capabilities.iter().any(|capability| capability == action);
+        self.capabilities = Some(capabilities);
+        Ok(offered)
+    }
+
+    fn available(&mut self) -> io::Result<Result<Vec<PathBuf>, &'static str>> {
+        self.write_list(&[LIST_AVAILABLE])?;
+        let paths = self
+            .read_lines()?
+            .iter()
+            .filter_map(|line| line.strip_prefix(PATH_PREFIX.as_bytes()))
+            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+            .collect();
+        let mut status = String::new();
+        self.read_status(&mut status)?;
+        Ok(if status == STATUS_SUCCESS { Ok(paths) } else { Err(NOT_DELIVERED) })
+    }
+
     fn greet(&mut self) -> io::Result<Vec<String>> {
         self.write_list(&CLIENT_GREETING.map(str::as_bytes))?;
         if self.read_list()? != SERVER_GREETING {
             return Err(io::Error::other(PROTOCOL));
         }
-        let offered = [CLEAN, SMUDGE].map(|action| format!("{CAPABILITY_PREFIX}{action}"));
+        let offered = [CLEAN, SMUDGE, DELAY].map(|action| format!("{CAPABILITY_PREFIX}{action}"));
         self.write_list(&offered.each_ref().map(String::as_bytes))?;
         Ok(self
             .read_list()?
@@ -468,13 +686,20 @@ impl Filter {
         Ok(Some(data))
     }
 
-    fn read_list(&mut self) -> io::Result<Vec<String>> {
+    fn read_lines(&mut self) -> io::Result<Vec<Vec<u8>>> {
         let mut lines = Vec::new();
-        while let Some(packet) = self.read_packet()? {
-            let line = String::from_utf8(packet).map_err(io::Error::other)?;
-            lines.push(line.trim_end_matches('\n').to_owned());
+        while let Some(mut packet) = self.read_packet()? {
+            if packet.last() == Some(&LINE_END) {
+                packet.pop();
+            }
+            lines.push(packet);
         }
         Ok(lines)
+    }
+
+    fn read_list(&mut self) -> io::Result<Vec<String>> {
+        let lines = self.read_lines()?.into_iter();
+        lines.map(|line| String::from_utf8(line).map_err(io::Error::other)).collect()
     }
 
     fn read_status(&mut self, status: &mut String) -> io::Result<()> {

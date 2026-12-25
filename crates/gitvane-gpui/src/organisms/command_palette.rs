@@ -44,8 +44,20 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                 .bg(background)
                 .child(
                     layout::row(layout::NORMAL)
-                        .child(marked_text(entry.label.clone(), &entry.matched))
-                        .children(entry.detail.clone().map(muted_text))
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(marked_text(entry.label.clone(), &entry.matched)),
+                        )
+                        .children(
+                            entry
+                                .detail
+                                .clone()
+                                .map(|detail| div().min_w_0().truncate().child(muted_text(detail))),
+                        )
                         .children(entry.disabled_reason.map(disabled_reason)),
                 )
                 .child(

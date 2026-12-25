@@ -108,6 +108,7 @@ mod shortcut_editor;
 mod sidebar_header;
 mod split_button;
 mod stack_grid;
+mod start_row;
 mod stat_bar;
 mod stat_tile;
 mod suggestion_block;
@@ -231,7 +232,7 @@ pub use option_row::{muted_row, option_row, recovery_row};
 pub use outbox_conflict_row::outbox_conflict_row;
 pub use outlined_card::outlined_card;
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
-pub use overlay_frame::{DialogFocus, FocusTrap, backdrop, dismissable_overlay};
+pub use overlay_frame::{DialogFocus, FocusTrap, backdrop, dismissable_overlay, window_layer};
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
@@ -282,6 +283,7 @@ pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid, stack_layer_row};
+pub use start_row::{start_button, start_row};
 pub use stat_bar::{change_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
@@ -297,7 +299,8 @@ pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
-    ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,
+    ControlSpec, WindowControlHandler, control_specs, perform_window_control, title_bar_press,
+    window_controls, window_drag_exempt,
 };
 pub use window_frame::{decorations_for, requested_decorations, resize_edges, window_resize_edges};
 pub use workspace_tab::{TabRepository, WorkspaceTab, workspace_tab};

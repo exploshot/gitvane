@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     CompanionRejection, DiscardRejection, Error, FlowRejection, HistoryIndexRetry,
-    LfsDownloadRefusal, MultiplanRejection, RateLimitKind, RebaseCause, RelayRefusal,
-    RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
+    LfsDownloadRefusal, MultiplanRejection, NotificationRejection, RateLimitKind, RebaseCause,
+    RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
     TeamDocumentRejection, TransportCause,
 };
 
@@ -824,6 +824,10 @@ define_error_codes! {
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreFull, .. } => "lfs_download_store_full", Unavailable,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteNeedsConsent, .. } => "lfs_download_remote_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. } => "lfs_download_remote_workspace", Refused,
+    Error::Notification { reason: NotificationRejection::NoService } => "notification_no_service", Unavailable,
+    Error::Notification { reason: NotificationRejection::PermissionRefused } => "notification_permission_refused", Refused,
+    Error::Notification { reason: NotificationRejection::TargetUnknown } => "notification_target_unknown", InvalidInput,
+    Error::Notification { reason: NotificationRejection::LockUnavailable } => "notification_lock_unavailable", Unavailable,
     Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Refused,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,

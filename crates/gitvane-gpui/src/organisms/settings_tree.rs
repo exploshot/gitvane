@@ -28,6 +28,7 @@ fn category_icon(category: SettingCategory) -> IconName {
         SettingCategory::Agents => IconName::Bot,
         SettingCategory::Sandboxing => IconName::Shield,
         SettingCategory::Worktrees => IconName::FolderTree,
+        SettingCategory::Notifications => IconName::Bell,
     }
 }
 

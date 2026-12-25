@@ -550,7 +550,7 @@ impl MessageCentre {
         cx.notify();
     }
 
-    fn request_open(&mut self, cx: &mut Context<Self>) {
+    pub fn request_open(&mut self, cx: &mut Context<Self>) {
         self.open_requested = true;
         cx.notify();
     }

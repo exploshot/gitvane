@@ -4,17 +4,21 @@ use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_filter::EmptyReason;
 
-use crate::atoms::{SurfaceVariant, press, press_if, scroll_column, surface, text_action};
+use crate::atoms::{
+    ButtonKind, SurfaceVariant, button, press, press_if, scroll_column, surface, tab_reachable,
+    text_action,
+};
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_RECENTS_SCROLL_ID, DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR,
-    REPOSITORIES_PANEL_SELECTOR, SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID, SORT_NAME_ID,
+    DASHBOARD_RECENTS_SCROLL_ID, DASHBOARD_ROWS_SELECTOR, RECENTS_CLONE_ID, RECENTS_EMPTY_SELECTOR,
+    RECENTS_OPEN_ID, REPOSITORIES_PANEL_SELECTOR, SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID,
+    SORT_NAME_ID,
 };
 use crate::model::RowView;
 use crate::molecules::{empty_state, panel_header};
 use crate::organisms::{RepositoryRowHandlers, repository_row};
 use crate::theme;
-use crate::views::DashboardView;
+use crate::views::{DashboardEvent, DashboardView};
 
 type EmptyLine = (&'static str, Option<&'static str>);
 
@@ -104,8 +108,23 @@ impl DashboardView {
             )
         });
         let padded = |element: Div| element.px(px(theme::SPACE_16_PX)).pb_3();
+        let starts = (self.model.empty == Some(EmptyReason::NoRepositories)).then(|| {
+            let open = button(
+                ButtonKind::Primary,
+                RECENTS_OPEN_ID,
+                copy::WELCOME_OPEN,
+                press(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_and_open(cx))),
+            );
+            let clone = button(
+                ButtonKind::Secondary,
+                RECENTS_CLONE_ID,
+                copy::SOURCE_CLONE,
+                press(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::OpenClone))),
+            );
+            layout::row(layout::NORMAL).child(tab_reachable(open)).child(tab_reachable(clone))
+        });
         let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
-            padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
+            padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR)).children(starts)
         });
         surface(SurfaceVariant::Standard)
             .debug_selector(|| REPOSITORIES_PANEL_SELECTOR.to_owned())

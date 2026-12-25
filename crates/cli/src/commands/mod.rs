@@ -15,6 +15,7 @@ pub mod changelog;
 pub mod checkout;
 pub mod checks;
 pub mod cherry_pick;
+pub mod ci;
 pub mod clone;
 pub mod code;
 pub mod commit;
@@ -240,6 +241,7 @@ const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const LFS_ABOUT: &str = "Download Git LFS objects into the local object store";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
+const CI_ABOUT: &str = "List, inspect, start, cancel and rerun CI runs";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const MULTIPLAN_ABOUT: &str = "Manage multiplan questions, decisions and PR approvals";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
@@ -266,6 +268,11 @@ pub enum Command {
     Settings {
         #[command(subcommand)]
         command: repo::SettingsCommand,
+    },
+    #[command(about = CI_ABOUT)]
+    Ci {
+        #[command(subcommand)]
+        command: ci::CiCommand,
     },
     #[command(about = CHECKS_ABOUT)]
     Checks {
@@ -905,6 +912,7 @@ where
         Command::Layer { command } => return Box::pin(layer::run(command, global)).await,
         Command::Flow { command } => return Box::pin(flow::run(command, global)).await,
         Command::Checks { command } => return Box::pin(checks::run(command, global)).await,
+        Command::Ci { command } => return Box::pin(ci::run(command, global)).await,
         Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => return device::run(command, global).await,
         Command::Companion { command } => return Box::pin(companion::run(command, global)).await,
@@ -1075,6 +1083,7 @@ async fn dispatch(
         Command::Layer { command } => Box::pin(layer::run(command, global)).await,
         Command::Flow { command } => Box::pin(flow::run(command, global)).await,
         Command::Checks { command } => Box::pin(checks::run(command, global)).await,
+        Command::Ci { command } => Box::pin(ci::run(command, global)).await,
         Command::Multiplan { command } => Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => device::run_on_target(command, target),
         Command::Companion { command } => Box::pin(companion::run(command, global)).await,

@@ -19,6 +19,8 @@ mod bisect;
 mod branch_review;
 mod check_log_modal;
 mod ci_insights;
+mod ci_runs;
+mod ci_start_dialog;
 mod code_search;
 mod command_palette;
 mod commit_composer;
@@ -143,6 +145,8 @@ pub use bisect::{
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
+pub use ci_runs::{CiPanel, ci_check_state, ci_panel, ci_state_tone};
+pub use ci_start_dialog::ci_start_dialog;
 pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};

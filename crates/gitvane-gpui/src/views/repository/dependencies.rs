@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
-    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Styled,
-    Window, deferred, px, rgb,
+    EventEmitter, Global, InteractiveElement, KeyDownEvent, MouseDownEvent, Styled, Window, px,
+    rgb,
 };
 use gpui_component::scroll::Scrollable;
 use shared_errors::{Error, Result};
@@ -19,7 +19,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
-use crate::molecules::{DetailsAction, FocusTrap};
+use crate::molecules::{DetailsAction, FocusTrap, window_layer};
 use crate::organisms::{
     dependency_config_dialog, dependency_detail_pane, dependency_fix_dialog, modal_frame_sized,
 };
@@ -423,18 +423,15 @@ impl RepositoryView {
         }
         let fix = self.history_deps().fix_view().filter(|fix| fix.open)?;
         let panel = dependency_fix_dialog(&fix, &self.dependency_handler(cx));
-        Some(
-            deferred(
-                modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                    .trap_focus(&self.dependency_config_focus)
-                    .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                        this.history_deps_mut().explore_mut().dismiss_plan();
-                        cx.notify();
-                    })),
-            )
-            .with_priority(theme::MODAL_SHELL_PRIORITY)
-            .into_any_element(),
-        )
+        Some(window_layer(
+            modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                .trap_focus(&self.dependency_config_focus)
+                .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                    this.history_deps_mut().explore_mut().dismiss_plan();
+                    cx.notify();
+                })),
+            theme::MODAL_SHELL_PRIORITY,
+        ))
     }
 
     pub(super) fn dependency_config_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -444,18 +441,15 @@ impl RepositoryView {
                 this.dismiss_dependency_config();
                 cx.notify();
             }));
-        Some(
-            deferred(
-                modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                    .trap_focus(&self.dependency_config_focus)
-                    .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                        this.dismiss_dependency_config();
-                        cx.notify();
-                    })),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+        Some(window_layer(
+            modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                .trap_focus(&self.dependency_config_focus)
+                .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                    this.dismiss_dependency_config();
+                    cx.notify();
+                })),
+            1,
+        ))
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {

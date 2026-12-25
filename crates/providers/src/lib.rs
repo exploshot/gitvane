@@ -5,6 +5,8 @@ pub mod advisory;
 pub mod ai_help_client;
 pub mod antigravity;
 pub mod avatar;
+mod ci_runs;
+pub use ci_runs::CiWorkflowSources;
 mod commit_pull_requests;
 pub mod companion_iroh;
 pub mod contract;

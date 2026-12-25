@@ -49,7 +49,9 @@ pub use model_key::ModelKeyRefusal;
 mod ai_help;
 pub use ai_help::AiHelpRefusal;
 mod lfs_download;
+mod notification;
 pub use lfs_download::LfsDownloadRefusal;
+pub use notification::NotificationRejection;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -596,6 +598,8 @@ pub enum Error {
     Multiplan { reason: MultiplanRejection },
     #[error("companion request refused: {reason}")]
     Companion { reason: CompanionRejection },
+    #[error("system notification: {reason}")]
+    Notification { reason: NotificationRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]

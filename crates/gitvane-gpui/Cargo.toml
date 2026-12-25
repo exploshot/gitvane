@@ -53,6 +53,15 @@ tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
 workspace-runtime = { workspace = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+dbus = { workspace = true, features = ["vendored"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { workspace = true }
+
 [dev-dependencies]
 test-support = { workspace = true }
 providers-remote = { workspace = true }

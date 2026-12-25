@@ -101,7 +101,7 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
+    pub fn open_multiplan(&mut self, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
         self.local_selected = false;
         self.saved.set_applied(None);

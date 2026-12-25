@@ -1266,6 +1266,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.recent.relocate",
         "repo.recent.pin",
         "repo.recent.unpin",
+        "ci.start",
+        "ci.cancel",
+        "ci.rerun",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

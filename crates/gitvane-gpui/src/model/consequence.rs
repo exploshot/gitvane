@@ -1,7 +1,10 @@
+use std::time::SystemTime;
+
 use gpui::SharedString;
 use shared_types::{ConsequenceBlocker, OperationConsequence};
 
 use super::rebase::short_oid;
+use super::times::{epoch_seconds, relative_short};
 use crate::copy;
 
 #[derive(Debug, Clone)]
@@ -132,9 +135,26 @@ impl RemoteRewriteNote {
                 let warning = consequence.remote_rewrite.as_ref()?;
                 let full = warning.warning_text();
                 (!full.is_empty())
-                    .then(|| Self { summary: warning.summary_text().into(), full: full.into() })
+                    .then(|| Self { summary: amend_summary(warning).into(), full: full.into() })
             }
         }
+    }
+}
+
+fn amend_summary(warning: &shared_types::RemoteRewrite) -> String {
+    if warning.published_commits == 0 {
+        return warning.summary_text();
+    }
+    format!("{} {}", warning.summary_text(), fetched_clause(warning.last_fetched_unix))
+}
+
+fn fetched_clause(last_fetched_unix: Option<i64>) -> String {
+    match last_fetched_unix {
+        Some(fetched) => {
+            let now = epoch_seconds(SystemTime::now());
+            copy::amend_note_fetched(&relative_short(fetched, now))
+        }
+        None => copy::AMEND_NOTE_FETCH_UNKNOWN.to_owned(),
     }
 }
 

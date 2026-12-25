@@ -7,7 +7,7 @@ use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
 };
 
-use super::LoadGate;
+use super::{GraphModel, LoadGate};
 use crate::copy;
 use crate::theme;
 
@@ -34,8 +34,13 @@ impl BisectMarkKind {
 
 pub type BisectMarks = HashMap<String, BisectMarkKind>;
 
-pub fn bisect_marks(state: &BisectState) -> BisectMarks {
+pub fn bisect_marks(state: &BisectState, graph: &GraphModel) -> BisectMarks {
     let mut marks = BisectMarks::new();
+    if matches!(state.phase, BisectPhase::Testing) {
+        for sha in graph.bisect_possible_shas(&state.bad, &state.good) {
+            marks.insert(sha, BisectMarkKind::Possible);
+        }
+    }
     for candidate in &state.candidates {
         marks.insert(candidate.clone(), BisectMarkKind::Possible);
     }

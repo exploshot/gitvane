@@ -2185,6 +2185,8 @@ pub struct RemoteRewrite {
     #[serde(default)]
     pub last_fetched_at: Option<String>,
     #[serde(default)]
+    pub last_fetched_unix: Option<i64>,
+    #[serde(default)]
     pub touches_default_branch: Option<bool>,
     pub own_branch: bool,
     #[serde(default)]

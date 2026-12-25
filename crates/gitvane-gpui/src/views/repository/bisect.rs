@@ -26,11 +26,19 @@ impl RepositoryView {
         if self.bisect_marks_cache.is_empty() { None } else { Some(&self.bisect_marks_cache) }
     }
 
+    pub(super) fn refresh_bisect_marks(&mut self) {
+        let open_path = self.path.to_string_lossy();
+        self.bisect_marks_cache = match primary_bisect(self.bisect_states(), &open_path) {
+            Some((state, _)) => bisect_marks(state, &self.graph),
+            None => BisectMarks::default(),
+        };
+    }
+
     pub(super) fn sync_bisect(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
         let open_path = self.path.to_string_lossy();
         let primary = primary_bisect(&data.bisect_states, &open_path);
         self.bisect_marks_cache = match primary {
-            Some((state, _)) => bisect_marks(state),
+            Some((state, _)) => bisect_marks(state, &self.graph),
             None => BisectMarks::default(),
         };
         self.management.set_bisecting(

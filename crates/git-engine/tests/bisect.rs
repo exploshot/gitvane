@@ -2,7 +2,7 @@ use git2::{Oid, Repository};
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
 use std::path::Path;
-use test_support::{commit_blob_tree, commit_child_tree, init_repo, test_signature};
+use test_support::{commit_blob_tree, commit_child_tree, git, init_repo, test_signature};
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
 const TRACKED_FILE: &str = "tracked.txt";
@@ -508,4 +508,72 @@ fn preview_and_start_agree_from_a_linked_worktree_in_a_different_parent() {
 
     stop_with_backup(&side_path, &state.worktree_path);
     std::fs::remove_dir_all(&other_parent).unwrap();
+}
+
+fn bisect_vars_oracle(path: &Path, bad: Oid, good: Oid) -> (String, u32, u32) {
+    let text =
+        git(path, &["rev-list", "--bisect-vars", &bad.to_string(), "--not", &good.to_string()]);
+    let mut next_commit = None;
+    let mut remaining = None;
+    let mut steps = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("bisect_rev=") {
+            next_commit = Some(value.trim_matches('\'').to_owned());
+        } else if let Some(value) = line.strip_prefix("bisect_all=") {
+            remaining = Some(value.trim_matches('\'').parse::<u32>().unwrap());
+        } else if let Some(value) = line.strip_prefix("bisect_steps=") {
+            steps = Some(value.trim_matches('\'').parse::<u32>().unwrap());
+        }
+    }
+    (next_commit.unwrap(), remaining.unwrap(), steps.unwrap())
+}
+
+#[test]
+fn preview_start_and_a_step_find_the_right_commit_in_a_ten_thousand_commit_history() {
+    const TOTAL: usize = 10_000;
+    const FIRST_BAD_INDEX: usize = 6_000;
+    let scratch = init_repo("bisect-scale");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "c0", &sig);
+    let mut tip = good;
+    let mut commits = vec![good];
+    for index in 1..TOTAL {
+        tip = commit_child_tree(
+            repo,
+            None,
+            tip,
+            &[(TRACKED_FILE, &index.to_string())],
+            &format!("c{index}"),
+            &sig,
+        );
+        commits.push(tip);
+    }
+    let bug = commits[FIRST_BAD_INDEX];
+    let bad = tip;
+    let repo_path = scratch.path();
+
+    let (oracle_commit, oracle_remaining, oracle_steps) =
+        bisect_vars_oracle(&scratch.path, bad, good);
+
+    let preview = git_engine::preview_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(preview.first_commit, oracle_commit);
+    assert_eq!(preview.commits, oracle_remaining);
+    assert_eq!(preview.steps, Some(oracle_steps));
+
+    let state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(state.current.as_deref(), Some(oracle_commit.as_str()));
+    assert!(matches!(state.phase, BisectPhase::Testing));
+
+    let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
+    let verdict = if is_descendant_or_equal(repo, current, bug) {
+        BisectVerdict::Bad
+    } else {
+        BisectVerdict::Good
+    };
+    let stepped = step(repo_path, &state, verdict);
+    assert_ne!(stepped.current, state.current);
+    assert!(matches!(stepped.phase, BisectPhase::Testing));
+
+    stop_with_backup(repo_path, &stepped.worktree_path);
 }

@@ -324,6 +324,24 @@ impl GraphModel {
         Some(GraphHover::new(sha.to_owned(), target, lineage, mode))
     }
 
+    pub fn bisect_possible_shas(&self, bad: &[String], good: &[String]) -> HashSet<String> {
+        let mut possible = HashSet::new();
+        for sha in bad {
+            if let Some(lineage) = self.rows.lineage_rows(sha, GraphHoverLineage::Ancestors) {
+                possible.extend(lineage);
+            }
+        }
+        for sha in good {
+            if let Some(lineage) = self.rows.lineage_rows(sha, GraphHoverLineage::Ancestors) {
+                for row in lineage {
+                    possible.remove(&row);
+                }
+            }
+        }
+        let nodes = self.rows.nodes();
+        possible.into_iter().filter_map(|row| nodes.get(row)).map(|node| node.sha.clone()).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.rows.nodes().len()
     }

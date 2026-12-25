@@ -344,15 +344,18 @@ fn line_toggle(
     } else {
         ButtonKind::Ghost
     };
+    let label = SharedString::from(line_label(lines.get(index)?));
     Some(
         button(
             kind,
             conflict_hunk_line_id(hunk, slug, index),
-            SharedString::from(line_label(lines.get(index)?)),
+            label.clone(),
             press(action_click(on_action, OperationAction::ToggleHunkLine(hunk, side, index))),
         )
         .max_w_full()
-        .truncate(),
+        .min_w_0()
+        .truncate()
+        .hint(label),
     )
 }
 

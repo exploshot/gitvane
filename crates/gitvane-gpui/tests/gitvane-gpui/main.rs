@@ -4,6 +4,8 @@ mod account_watch;
 mod agent_run_history;
 #[path = "../agent_start_question.rs"]
 mod agent_start_question;
+#[path = "../amend_note_fetch.rs"]
+mod amend_note_fetch;
 #[path = "../bisect.rs"]
 mod bisect;
 #[path = "../blame_picture.rs"]

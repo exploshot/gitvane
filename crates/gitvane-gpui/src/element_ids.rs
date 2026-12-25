@@ -649,7 +649,10 @@ prefixed_id!(
     COMMIT_WORKTREE_MARKER_PREFIX = "commit-worktree-marker-",
     &str
 );
-prefixed_id!(commit_bisect_mark_id, COMMIT_BISECT_MARK_PREFIX = "commit-bisect-mark-", &str);
+formatted_id!(
+    commit_bisect_mark_selector => commit_bisect_mark_id(sha: &str),
+    "commit-bisect-mark-{sha}"
+);
 formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRAPH_REF_ROW_PREFIX}{full_name}");
 formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");

@@ -182,6 +182,7 @@ fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
         assert_eq!(warning.branches[name], count);
     }
     assert!(warning.last_fetched_at.is_some());
+    assert!(warning.last_fetched_unix.is_some());
 }
 
 #[test]
@@ -228,6 +229,7 @@ fn the_short_note_names_the_consequence_before_the_shortened_branches() {
             .map(|name| (name.to_owned(), 1))
             .into(),
         last_fetched_at: None,
+        last_fetched_unix: None,
         touches_default_branch: Some(true),
         own_branch: false,
         rewritten_branch: Some("main".to_owned()),

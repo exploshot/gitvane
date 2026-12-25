@@ -489,6 +489,69 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
+    const SIGNED_MESSAGE: &str =
+        "release\n-----BEGIN PGP SIGNATURE-----\n\niQ==\n-----END PGP SIGNATURE-----\n";
+    const RECORD: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\n";
+    let fixture = BareRemoteFixture::new(ANNOTATED_TAG_FIXTURE);
+    let local = &fixture.local;
+    install_pre_push_hook(local, RECORD);
+    let commit = local.find_object(advance_local(&fixture), None).unwrap();
+    let annotate = |name: &str, target: &git2::Object<'_>, message: &str| {
+        local.tag(name, target, &test_signature(), message, false).unwrap()
+    };
+    let annotated = annotate("annotated", &commit, ANNOTATED_TAG_MESSAGE);
+    let signed = annotate("signed", &commit, SIGNED_MESSAGE);
+    let inner = local.find_object(annotated, None).unwrap();
+    let nested = annotate("nested", &inner, ANNOTATED_TAG_MESSAGE);
+    let light = local.tag_lightweight("light", &commit, false).unwrap();
+    let push = |source: String, destination: String, expected: Option<Oid>| {
+        let request = PushRefspecRequest {
+            source_branch: source,
+            destination_branch: destination,
+            expected_remote_oid: expected.map(|oid| oid.to_string()),
+            ..tag_push_refspec(ANNOTATED_TAG_NAME)
+        };
+        push_refspec_with_checkpoint(
+            repo_path(&fixture),
+            &request,
+            &CountingCredentialSource::default(),
+            &|_| Ok(()),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+    let zero = Oid::ZERO_SHA1.to_string();
+
+    for (name, object) in
+        [("annotated", annotated), ("signed", signed), ("nested", nested), ("light", light)]
+    {
+        let reference = format!("refs/tags/{name}");
+        let outcome = push(reference.clone(), reference.clone(), None).unwrap();
+        assert_eq!(outcome.local_oid, object.to_string(), "{name}");
+        assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), object, "{name}");
+        assert_eq!(
+            fs::read_to_string(local.workdir().unwrap().join("hook-input")).unwrap(),
+            format!("{reference} {object} {reference} {zero}\n")
+        );
+    }
+
+    push(annotated.to_string(), "refs/tags/by-id".to_owned(), None).unwrap();
+    assert_eq!(fixture.remote.refname_to_id("refs/tags/by-id").unwrap(), annotated);
+
+    let reference = "refs/tags/bare".to_owned();
+    local.reference(&reference, annotated, false, FIXTURE_REFLOG).unwrap();
+    push(commit.id().to_string(), reference.clone(), None).unwrap();
+    let error = push(reference.clone(), reference.clone(), None).unwrap_err();
+    assert!(error.to_string().contains("without the tag"), "{error}");
+    assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), commit.id());
+    let error = push(reference.clone(), reference.clone(), Some(annotated));
+    assert!(matches!(error, Err(Error::PushOverwriteRefused { .. })), "{error:?}");
+    push(reference.clone(), reference.clone(), Some(commit.id())).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), annotated);
+}
+
 #[test]
 fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);

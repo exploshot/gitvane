@@ -57,7 +57,44 @@ pub(crate) fn update_worktree(
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
+    let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
     restoring_on_failure(repo, &diff, environment, || {
+        update.apply(&mut index, environment, cancelled)
+    })
+}
+
+pub(crate) fn fill_new_worktree(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    let mut index = repo.index().map_err(failed)?;
+    index.read(true).map_err(failed)?;
+    let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
+        &mut index,
+        environment,
+        &AtomicBool::new(false),
+    )
+}
+
+struct Update<'a> {
+    repo: &'a Repository,
+    previous: Option<&'a Tree<'a>>,
+    tree: &'a Tree<'a>,
+    changes: &'a Changes,
+    sparse: &'a SparsePatterns,
+}
+
+impl Update<'_> {
+    fn apply(
+        &self,
+        index: &mut Index,
+        environment: GitEnvironmentPolicy,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Error> {
+        let Self { repo, previous, tree, changes, sparse } = *self;
         let written: Vec<_> = changes
             .iter()
             .filter(|(path, change)| change.new.is_none() || sparse.contains(path))
@@ -82,8 +119,8 @@ pub(crate) fn update_worktree(
         })
         .map_err(filter_failure)?;
         create_gitlinks(repo, &written)?;
-        record(repo, &mut index, &changes, &sparse)
-    })
+        record(repo, index, changes, sparse)
+    }
 }
 
 fn failed(error: git2::Error) -> Error {

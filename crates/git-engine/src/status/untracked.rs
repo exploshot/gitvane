@@ -63,6 +63,7 @@ struct Walk<'a> {
     hidden_rules: &'a HashMap<Vec<u8>, Vec<u8>>,
     conventions: Conventions,
     every_file: bool,
+    include_ignored: bool,
     cancelled: &'a AtomicBool,
     queue: Mutex<Queue>,
     changed: Condvar,
@@ -74,6 +75,7 @@ pub(super) fn untracked_paths(
     index: &IndexFile,
     conventions: Conventions,
     mode: &UntrackedFilesMode,
+    include_ignored: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Vec<u8>>, Error> {
     if matches!(mode, UntrackedFilesMode::No) {
@@ -96,6 +98,7 @@ pub(super) fn untracked_paths(
         hidden_rules: &hidden_rules,
         conventions,
         every_file: matches!(mode, UntrackedFilesMode::All),
+        include_ignored,
         cancelled: &cancelled,
         queue: Mutex::new(Queue { waiting: vec![root], active: 0 }),
         changed: Condvar::new(),
@@ -184,7 +187,7 @@ impl Walk<'_> {
             if known.is_some_and(|known| known.submodule || (known.file && !is_directory)) {
                 continue;
             }
-            if self.shared.ignores(ignore.as_ref(), &path, is_directory) {
+            if self.ignores(ignore.as_ref(), &path, is_directory) {
                 continue;
             }
             if !is_directory {
@@ -209,6 +212,10 @@ impl Walk<'_> {
         Ok(below)
     }
 
+    fn ignores(&self, level: Option<&Arc<IgnoreLevel>>, path: &[u8], directory: bool) -> bool {
+        !self.include_ignored && self.shared.ignores(level, path, directory)
+    }
+
     fn has_visible_file(
         &self,
         directory: &[u8],
@@ -221,7 +228,7 @@ impl Walk<'_> {
         for child in children {
             let mut path = [directory, &child.name].concat();
             let is_directory = child.kind == ChildKind::Directory;
-            if self.shared.ignores(ignore.as_ref(), &path, is_directory) {
+            if self.ignores(ignore.as_ref(), &path, is_directory) {
                 continue;
             }
             path.push(SEPARATOR);

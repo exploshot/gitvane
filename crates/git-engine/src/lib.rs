@@ -76,6 +76,8 @@ mod patch;
 mod revert_file;
 pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
+mod pathspecs;
+pub use pathspecs::rooted_pathspec_magic;
 mod pre_push_hook;
 mod preview_configuration_export;
 mod preview_snapshot;
@@ -471,12 +473,13 @@ pub use watch_snapshot::{
     RepositoryWatchSnapshot, RepositoryWatchSnapshotReader, repository_watch_snapshot,
 };
 
+mod index_add;
 mod index_lock_retry;
 pub use index_lock_retry::SystemIndexLockWait;
 pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,
-    rooted_pathspec_magic, stage_file_with_retry, stage_pathspec_with_retry,
-    unstage_file_with_retry, unstage_paths_with_retry,
+    stage_file_with_retry, stage_pathspec_with_retry, unstage_file_with_retry,
+    unstage_paths_with_retry,
 };
 
 mod mode_evidence;

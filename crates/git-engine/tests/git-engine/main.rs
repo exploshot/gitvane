@@ -246,6 +246,8 @@ mod staging;
 mod staging_embedded_repository;
 #[path = "../staging_ignore.rs"]
 mod staging_ignore;
+#[path = "../staging_matches_git.rs"]
+mod staging_matches_git;
 #[path = "../staging_publication.rs"]
 mod staging_publication;
 #[path = "../staging_selection.rs"]

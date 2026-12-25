@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -19,49 +19,16 @@ use shared_types::{DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, H
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
-    git_environment::{
-        GitEnvironmentPolicy, capture_capped_output, select_repository_location,
-        worktree_git_command,
-    },
+    index_add::{AddOptions, add_to_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
+    pathspecs::Pathspec,
     repository::{git_err, open_repository},
     reset::diff_paths,
-    validation::{
-        PATHSPEC_MAGIC_CLOSE, PATHSPEC_MAGIC_MARKER, PATHSPEC_MAGIC_OPEN, short_magic_word,
-        split_pathspec_magic, validated_index_entry_path, validated_pathspec, validated_repo_path,
-    },
+    validation::{validated_index_entry_path, validated_repo_path},
 };
 
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const INTENT_TO_ADD_ARGS: [&str; 3] = ["add", "--intent-to-add", "--"];
-const ADD_ARGS: [&str; 2] = ["add", "--"];
-const FORCE_ADD_ARGS: [&str; 3] = ["add", "--force", "--"];
-const GIT_HINT_PREFIX: &str = "hint:";
-const IGNORED_PATHS_HEADER: &str =
-    "The following paths are ignored by one of your .gitignore files:";
-const DRY_RUN_ARGS: [&str; 3] = ["add", "--dry-run", "--"];
-const STAGE_OPERATION: &str = "stage_pathspec";
-const INTENT_TO_ADD_OPERATION: &str = "intent_to_add";
-const INDEX_ADD_PATH: &str = "index_add_path";
-const UNBORN_EMBEDDED_REPOSITORY: &str = "does not have a commit checked out";
-const PATHSPEC_MAGIC_SEPARATOR: char = ',';
-const STAGE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-const WHOLE_REPOSITORY_PATHSPEC: &[u8] = b".";
-const LITERAL_MAGIC: &str = ":(literal)";
-const IDENTITY_WITH_MAGIC: &str = "an identity-encoded path cannot carry pathspec magic";
-const PATHSPEC_TOP_WORD: &str = "top";
-const LITERAL_PATHSPECS_ENV: &str = "GIT_LITERAL_PATHSPECS";
-const LITERAL_PATHSPECS_ENABLED: &str = "1";
-const LOCALE_OVERRIDE: &str = "LC_ALL";
-const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
-const C_LOCALE: &str = "C";
-const INDEX_LOCK_PREFIX: &str = "Unable to create '";
-const INDEX_LOCK_SUFFIX: &str = ".lock': File exists";
-const PATHSPEC_UNMATCHED_PREFIX: &str = "fatal: pathspec '";
-const PATHSPEC_UNMATCHED_SUFFIX: &str = "' did not match any files";
-const INHERITED_PATHSPEC_ENV: [&str; 4] =
-    ["GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS"];
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const UNSUPPORTED_PARTIAL: &str =
@@ -127,15 +94,12 @@ pub fn stage_file_with_retry(
         match std::fs::symlink_metadata(target) {
             Ok(metadata) => {
                 checkpoint()?;
-                let args: &[&str] = if metadata.is_dir() { &ADD_ARGS } else { &FORCE_ADD_ARGS };
-                run_index_git(
-                    &repo,
-                    INDEX_ADD_PATH,
-                    args,
-                    true,
-                    &[path.to_owned()],
-                    &[relative.as_os_str()],
-                )
+                let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+                index.read(true).map_err(|err| staging_err("index_read", err))?;
+                let options = AddOptions { force: !metadata.is_dir(), intent_to_add: false };
+                let named = vec![Pathspec::literal(path, &relative)];
+                add_to_index(&repo, &mut index, named, options, &checkpoint)?;
+                write_index(&mut index, ())
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
@@ -245,18 +209,10 @@ pub fn intent_to_add_paths_with_retry(
             }
         }
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-        match run_index_git(
-            repo,
-            INTENT_TO_ADD_OPERATION,
-            &INTENT_TO_ADD_ARGS,
-            true,
-            paths,
-            operands,
-        )? {
-            IndexAttempt::Locked => return Ok(IndexAttempt::Locked),
-            IndexAttempt::Complete(_) => {}
-        }
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let named =
+            paths.iter().zip(operands).map(|(raw, path)| Pathspec::literal(raw, path)).collect();
+        let options = AddOptions { force: false, intent_to_add: true };
+        add_to_index(repo, index, named, options, &checkpoint)?;
         let marked = index
             .iter()
             .filter(|entry| {
@@ -265,99 +221,8 @@ pub fn intent_to_add_paths_with_retry(
             })
             .map(|entry| crate::path_identity::encode(&entry.path))
             .collect();
-        Ok(IndexAttempt::Complete(marked))
+        write_index(index, marked)
     })
-}
-
-fn run_index_git(
-    repo: &Repository,
-    operation: &'static str,
-    args: &[&str],
-    literal: bool,
-    names: &[String],
-    operands: &[impl AsRef<OsStr>],
-) -> Result<IndexAttempt<()>, Error> {
-    let workdir = repo
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
-    let mut command = worktree_git_command();
-    command.current_dir(workdir);
-    select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
-    for variable in INHERITED_PATHSPEC_ENV {
-        command.env_remove(variable);
-    }
-    if literal {
-        command.env(LITERAL_PATHSPECS_ENV, LITERAL_PATHSPECS_ENABLED);
-    }
-    command.env(LOCALE_OVERRIDE, C_LOCALE).env_remove(LANGUAGE_OVERRIDE).args(args).args(operands);
-    let output = capture_capped_output(&mut command, operation, None, STAGE_OUTPUT_BYTES)?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains(INDEX_LOCK_PREFIX) && stderr.contains(INDEX_LOCK_SUFFIX) {
-        return Ok(IndexAttempt::Locked);
-    }
-    if output.status.success() {
-        return Ok(IndexAttempt::Complete(()));
-    }
-    if stderr.contains(IGNORED_PATHS_HEADER) {
-        let paths = stderr
-            .lines()
-            .skip_while(|line| *line != IGNORED_PATHS_HEADER)
-            .skip(1)
-            .take_while(|line| !line.starts_with(GIT_HINT_PREFIX))
-            .map(str::to_owned)
-            .collect();
-        return Err(Error::StagePathIgnored { paths });
-    }
-    if stderr.contains(UNBORN_EMBEDDED_REPOSITORY) {
-        return Err(Error::Staging { operation: INDEX_ADD_PATH, detail: stderr.into_owned() });
-    }
-    let unmatched = names.iter().zip(operands).find(|(_, operand)| {
-        let named = format!(
-            "{PATHSPEC_UNMATCHED_PREFIX}{}{PATHSPEC_UNMATCHED_SUFFIX}",
-            operand.as_ref().to_string_lossy()
-        );
-        stderr.lines().any(|line| line == named)
-    });
-    Err(match unmatched {
-        Some((name, _)) => Error::StagePathspecUnmatched { path: name.clone() },
-        None => Error::Git { operation, detail: stderr.into_owned() },
-    })
-}
-
-pub fn rooted_pathspec_magic(magic: &str) -> Option<String> {
-    let list = magic
-        .strip_prefix(PATHSPEC_MAGIC_MARKER)
-        .and_then(|rest| rest.strip_prefix(PATHSPEC_MAGIC_OPEN))
-        .and_then(|rest| rest.strip_suffix(PATHSPEC_MAGIC_CLOSE));
-    let words: Vec<&str> = match list {
-        Some(list) => list.split(PATHSPEC_MAGIC_SEPARATOR).collect(),
-        None => magic.bytes().filter_map(short_magic_word).collect(),
-    };
-    if words.contains(&PATHSPEC_TOP_WORD) {
-        return None;
-    }
-    let rooted: Vec<&str> = std::iter::once(PATHSPEC_TOP_WORD).chain(words).collect();
-    let separator = PATHSPEC_MAGIC_SEPARATOR.to_string();
-    Some(format!(
-        "{PATHSPEC_MAGIC_MARKER}{PATHSPEC_MAGIC_OPEN}{}{PATHSPEC_MAGIC_CLOSE}",
-        rooted.join(&separator)
-    ))
-}
-
-fn git_pathspec_operand(raw: &str) -> Result<Vec<u8>, Error> {
-    let spec = validated_pathspec(raw)?;
-    let (magic, body) = split_pathspec_magic(raw);
-    let validated_body = &spec[magic.len()..];
-    if validated_body.is_empty() {
-        return Ok(if magic.is_empty() { WHOLE_REPOSITORY_PATHSPEC.to_vec() } else { spec });
-    }
-    if validated_body == body.as_bytes() {
-        return Ok(spec);
-    }
-    if !magic.is_empty() {
-        return Err(Error::Validation { reason: IDENTITY_WITH_MAGIC.to_owned() });
-    }
-    Ok([LITERAL_MAGIC.as_bytes(), spec.as_slice()].concat())
 }
 
 fn embedded_repository_warnings(
@@ -383,31 +248,18 @@ pub fn stage_pathspec_with_retry(
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
-    let operands = pathspecs
-        .iter()
-        .map(|raw| git_pathspec_operand(raw).map(OsString::from_vec))
-        .collect::<Result<Vec<_>, _>>()?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
         index.read(true).map_err(|err| staging_err("index_read", err))?;
         let before = index_entry_states(&index);
-        let stages: &[&[&str]] =
-            if force { &[&FORCE_ADD_ARGS] } else { &[&DRY_RUN_ARGS, &ADD_ARGS] };
-        for args in stages {
-            checkpoint()?;
-            if let IndexAttempt::Locked =
-                run_index_git(&repo, STAGE_OPERATION, args, false, pathspecs, &operands)?
-            {
-                return Ok(IndexAttempt::Locked);
-            }
-        }
-        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let parsed =
+            pathspecs.iter().map(|raw| Pathspec::parse(raw)).collect::<Result<Vec<_>, _>>()?;
+        let options = AddOptions { force, intent_to_add: false };
+        add_to_index(&repo, &mut index, parsed, options, &checkpoint)?;
         let after = index_entry_states(&index);
         let paths = changed_entry_paths(&before, &after);
-        Ok(IndexAttempt::Complete(StagePathspecOutcome {
-            paths,
-            warnings: embedded_repository_warnings(&before, &after),
-        }))
+        let warnings = embedded_repository_warnings(&before, &after);
+        write_index(&mut index, StagePathspecOutcome { paths, warnings })
     })
 }
 

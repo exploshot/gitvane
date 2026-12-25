@@ -33,6 +33,7 @@ pub(crate) use ignore_rules::SparsePatterns;
 use index_file::{Entry, IndexFile};
 use renames::{Side, pair_renames};
 use untracked::untracked_paths;
+pub(crate) use worktree_changes::repository_head;
 use worktree_changes::{WorktreeChange, worktree_changes};
 
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
@@ -531,9 +532,9 @@ pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEnt
 }
 
 #[derive(Clone, Copy)]
-struct Conventions {
-    ignore_case: bool,
-    file_mode: bool,
+pub(crate) struct Conventions {
+    pub(crate) ignore_case: bool,
+    pub(crate) file_mode: bool,
     symlinks: bool,
     precompose: bool,
     trust_ctime: bool,
@@ -542,7 +543,7 @@ struct Conventions {
 }
 
 impl Conventions {
-    fn read(repo: &Repository) -> Result<Self, Error> {
+    pub(crate) fn read(repo: &Repository) -> Result<Self, Error> {
         let config = repo.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
         let flag = |key| optional_config(config.get_bool(key), STATUS_CONFIG_OPERATION);
         let check = optional_config(config.get_string(CHECK_STAT_KEY), STATUS_CONFIG_OPERATION)?;
@@ -558,7 +559,7 @@ impl Conventions {
         })
     }
 
-    fn repository_name(self, name: Vec<u8>) -> Result<Vec<u8>, Error> {
+    pub(crate) fn repository_name(self, name: Vec<u8>) -> Result<Vec<u8>, Error> {
         if !self.precompose {
             return Ok(name);
         }
@@ -597,7 +598,7 @@ fn status_entries(
     let changed = worktree_changes(repo, workdir, &index, conventions, untracked_mode, checkpoint)?;
     record_worktree(repo, &index, changed, limit, checkpoint, &mut records)?;
     let untracked =
-        untracked_paths(repo, workdir, &index, conventions, untracked_mode, checkpoint)?;
+        untracked_paths(repo, workdir, &index, conventions, untracked_mode, false, checkpoint)?;
     let mut entries: Vec<_> = records
         .into_iter()
         .map(|(path, record)| StatusEntry {
@@ -615,6 +616,38 @@ fn status_entries(
         worktree_status: WorkingTreeStatus::Untracked,
     }));
     Ok(entries)
+}
+
+#[derive(Default)]
+pub(crate) struct Unstaged {
+    pub(crate) tracked: Vec<Vec<u8>>,
+    pub(crate) untracked: Vec<Vec<u8>>,
+}
+
+pub(crate) fn unstaged_paths(
+    repo: &Repository,
+    include_ignored: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Unstaged, Error> {
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() })?;
+    let conventions = Conventions::read(repo)?;
+    let index = IndexFile::read(&repo.path().join(INDEX_FILE), repo.object_format())?;
+    let no_untracked = UntrackedFilesMode::No;
+    let changed = worktree_changes(repo, workdir, &index, conventions, &no_untracked, checkpoint)?;
+    let mut tracked: Vec<_> = changed
+        .iter()
+        .map(|change| &index.entries[change.entry])
+        .chain(index.entries.iter().filter(|entry| entry.stage != 0))
+        .map(|entry| entry.path.clone())
+        .collect();
+    tracked.sort_unstable();
+    tracked.dedup();
+    let every = UntrackedFilesMode::All;
+    let untracked =
+        untracked_paths(repo, workdir, &index, conventions, &every, include_ignored, checkpoint)?;
+    Ok(Unstaged { tracked, untracked })
 }
 
 fn record_staged(

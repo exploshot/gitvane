@@ -8,9 +8,9 @@ use git2::{IndexEntry, IndexEntryExtendedFlag, Repository};
 use shared_types::WorkingTreeStatus;
 
 type Row = (String, String, Option<String>);
-type Setup = fn(&Path);
+pub(crate) type Setup = fn(&Path);
 
-const TABLE_FLOOR: usize = 40;
+pub(crate) const TABLE_FLOOR: usize = 40;
 const LONG_TEXT_LINES: usize = 60;
 const NO_GIT_CHILD: &str = "GITVANE_STATUS_WITHOUT_GIT";
 const LARGE_REPOSITORY: &str = "GITVANE_STATUS_REPOSITORY";
@@ -20,7 +20,7 @@ const LARGE_RUNS: usize = 5;
 const SETTLE: Duration = Duration::from_secs(4);
 const ALLOWED_SLOWDOWN: f64 = 1.25;
 
-fn git(root: &Path, args: &[&str]) {
+pub(crate) fn git(root: &Path, args: &[&str]) {
     let output = test_support::isolated_git_command(root)
         .args(["-c", "protocol.file.allow=always", "-c", "commit.gpgSign=false"])
         .args(args)
@@ -34,7 +34,7 @@ fn conflicting_git(root: &Path, args: &[&str]) {
     assert!(!output.status.success(), "{args:?} was expected to stop on a conflict");
 }
 
-fn write(root: &Path, path: &str, content: &str) {
+pub(crate) fn write(root: &Path, path: &str, content: &str) {
     test_support::write_file(root, path, content);
 }
 
@@ -50,7 +50,7 @@ fn long_text(changed: usize) -> String {
         .collect()
 }
 
-fn seed(root: &Path) {
+pub(crate) fn seed(root: &Path) {
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.name", "Status fixture"]);
     git(root, &["config", "user.email", "status@example.test"]);
@@ -105,7 +105,7 @@ fn drift_times(root: &Path) {
     }
 }
 
-fn table() -> Vec<(&'static str, Setup)> {
+pub(crate) fn table() -> Vec<(&'static str, Setup)> {
     vec![
         ("clean", |_| {}),
         ("edited", |root| write(root, "a.txt", &long_text(3))),

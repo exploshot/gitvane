@@ -484,7 +484,7 @@ fn submodule_changed(
     Ok(!status_entries(&module, &mode, checkpoint)?.is_empty())
 }
 
-fn repository_head(path: &Path) -> Result<Option<(Repository, Oid)>, Error> {
+pub(crate) fn repository_head(path: &Path) -> Result<Option<(Repository, Oid)>, Error> {
     let opened = Repository::open_ext(path, RepositoryOpenFlags::NO_SEARCH, &[] as &[&OsStr]);
     let repository = match opened {
         Ok(repository) => repository,

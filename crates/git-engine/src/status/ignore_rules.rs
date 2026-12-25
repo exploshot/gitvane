@@ -121,6 +121,10 @@ impl SparsePatterns {
         Ok(Self { patterns: None, hidden, fold_case })
     }
 
+    pub(crate) fn is_configured(&self) -> bool {
+        self.patterns.is_some()
+    }
+
     pub(crate) fn contains(&self, path: &[u8]) -> bool {
         let Some(patterns) = &self.patterns else {
             return !self.hidden.contains(path);

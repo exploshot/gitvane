@@ -24,7 +24,7 @@ use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::repository_configuration::{EffectiveConfiguration, McpDecision};
 use shared_types::text_safety::{bounded_passage, is_bidi_control};
 use shared_types::{DiffLineOrigin, DiffSide};
-use store::{AgentRunRecord, ReviewBudget, ReviewRepository, SqlStore};
+use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, ReviewBudget, ReviewRepository, SqlStore};
 
 use crate::agent_runs::RunServices;
 use crate::agent_tooling::HOST_TOOL_SERVER;
@@ -37,6 +37,7 @@ use crate::repository_scope::repository_identity_from_directory;
 use crate::tool_patch::file_patch;
 
 const REVIEW_OPERATION: &str = "automatic_review";
+const WAIT_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 const STANDING_POLL: Duration = Duration::from_secs(60);
 const OUTPUT_GRACE: Duration = Duration::from_secs(10);
 const CODE_FENCE: &str = "```";
@@ -136,7 +137,7 @@ impl ReviewRuns for RunServices {
 
     fn output(&self, run_id: AgentRunId) -> RunFuture<'_, Option<String>> {
         Box::pin(async move {
-            let mut worked = Duration::ZERO;
+            let (mut worked, mut waited) = (Duration::ZERO, Duration::ZERO);
             while worked < RUN_WAIT {
                 let state = self.get(run_id).await?.state;
                 if !waits_or_works(state) {
@@ -144,6 +145,10 @@ impl ReviewRuns for RunServices {
                 }
                 if !matches!(state, RunState::Queued | RunState::WaitingForAccount) {
                     worked += QUEUED_POLL;
+                } else if waited < WAIT_LIMIT {
+                    waited += QUEUED_POLL;
+                } else {
+                    return Err(rejected(AutomaticReviewRejection::WaitedTooLong));
                 }
                 tokio::time::sleep(QUEUED_POLL).await;
             }
@@ -281,6 +286,27 @@ pub fn running_reviews(store: &SqlStore) -> Result<Vec<(String, StoredAutomaticR
         }
     }
     Ok(running)
+}
+
+pub async fn unnamed_review_runs(store: &SqlStore) -> Result<Vec<AgentRunId>> {
+    let mut live = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+        for record in page.rows {
+            if waits_or_works(record.run.state) && is_automatic_review(&record.task_ref)? {
+                live.push(record.run.run_id);
+            }
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let reviews = store::list_automatic_reviews(store)?;
+    let named: Vec<_> = reviews.iter().filter_map(|(_, review)| running_run(review)).collect();
+    live.retain(|run_id| !named.contains(run_id));
+    Ok(live)
 }
 
 pub fn mark_not_useful(
@@ -442,7 +468,8 @@ impl ReviewScope {
             .iter()
             .filter_map(|file| {
                 let path = file_path(file).filter(|path| files.contains(path))?;
-                file_patch(path, file).is_err().then(|| {
+                let whole = file_patch(path, file).is_ok_and(|shown| shown.complete);
+                (!whole).then(|| {
                     let shown = safe_text(path, MAX_FILE_LIST_BYTES);
                     shown.chars().filter(|character| !is_bidi_control(*character)).collect()
                 })
@@ -1089,6 +1116,11 @@ where
         let answer = match answer {
             Ok(Some(answer)) => answer,
             Ok(None) => return settle(failed(&review_cancelled())),
+            Err(Error::AutomaticReview { reason: AutomaticReviewRejection::WaitedTooLong }) => {
+                let settled = settle(AutomaticReviewState::Skipped(ReviewSkip::WaitedTooLong))?;
+                runs.cancel(run_id).await?;
+                return Ok(settled);
+            }
             Err(error) => return settle(failed(&error)),
         };
         if let Some(state) = overtaken().await? {

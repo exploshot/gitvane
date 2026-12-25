@@ -188,7 +188,12 @@ impl RepositoryRuntime {
         reviews: Arc<Mutex<AutomaticReviews>>,
     ) -> RuntimeFuture<Vec<PullRequestFact>> {
         let providers = self.providers();
-        self.on_session(move |_| async move {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let services = || resolve_run_services(&cell, &session);
+            if let Err(error) = reviews.lock().await.tidy(&session, services).await {
+                tracing::warn!(%error, "what old automatic reviews left was not removed");
+            }
             let environment = providers?.environment;
             let scan = load_pull_request_scan(&environment).await?;
             let now_ms = jiff::Timestamp::now().as_millisecond();

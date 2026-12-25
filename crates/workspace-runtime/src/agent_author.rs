@@ -286,11 +286,16 @@ async fn resolve_review_range(
 pub struct ReviewRange {
     pub base_oid: String,
     pub head_oid: String,
+    pub automatic: bool,
 }
 
 pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
     if let Some(task) = AutomaticReviewTask::parse(value)? {
-        return Ok(Some(ReviewRange { base_oid: task.base_oid, head_oid: task.head_oid }));
+        return Ok(Some(ReviewRange {
+            base_oid: task.base_oid,
+            head_oid: task.head_oid,
+            automatic: true,
+        }));
     }
     let Some(range) = value.strip_prefix(REVIEW_TARGET_PREFIX) else { return Ok(None) };
     let (base_oid, head_oid) = range.split_once(':').ok_or_else(invalid_task_ref)?;
@@ -299,7 +304,11 @@ pub fn parse_review_task(value: &str) -> Result<Option<ReviewRange>> {
     if base_oid.eq_ignore_ascii_case(head_oid) {
         return Err(invalid_task_ref());
     }
-    Ok(Some(ReviewRange { base_oid: base_oid.to_owned(), head_oid: head_oid.to_owned() }))
+    Ok(Some(ReviewRange {
+        base_oid: base_oid.to_owned(),
+        head_oid: head_oid.to_owned(),
+        automatic: false,
+    }))
 }
 
 pub(crate) fn run_review_range(kind: RunKind, task_ref: &str) -> Result<Option<ReviewRange>> {

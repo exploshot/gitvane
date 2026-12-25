@@ -1264,7 +1264,7 @@ fn fetch_remote_inner(
             remote
         }
         _ => repo
-            .remote_anonymous(&effective_url)
+            .remote_anonymous_effective(&effective_url)
             .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     let context = SshContext {

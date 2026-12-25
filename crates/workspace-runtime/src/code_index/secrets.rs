@@ -66,6 +66,8 @@ const TOKEN_MIN_BYTES: usize = 20;
 const KEY_BLOCK_BEGIN: &str = "-----BEGIN ";
 const KEY_BLOCK_END: &str = "-----END ";
 const KEY_BLOCK_LABEL: &str = "PRIVATE KEY";
+const KEY_LINE_MIN_BYTES: usize = 60;
+const KEY_RUN_MIN_LINES: usize = 3;
 const CODE_PUNCTUATION: [char; 5] = ['(', ')', '{', '}', ';'];
 const URL_SCHEME_END: &str = "://";
 const PASSWORD_KEYS: [&str; 2] = ["password", "passwd"];
@@ -77,7 +79,7 @@ const LIST_SEPARATOR: char = ',';
 const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
-pub(crate) fn is_secret_path(path: &str) -> bool {
+pub fn is_secret_path(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     path.rsplit(PATH_SEPARATOR).next().is_some_and(|name| {
         let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| path.ends_with(suffix));
@@ -107,17 +109,39 @@ pub(super) fn secret_lines(lines: &[&str]) -> Vec<bool> {
         .collect()
 }
 
-pub(crate) fn secret_hunk_lines(lines: &[&str]) -> Vec<bool> {
+pub(crate) fn holds_key_marker(line: &str) -> bool {
+    line.contains(KEY_BLOCK_LABEL)
+        && (line.contains(KEY_BLOCK_BEGIN) || line.contains(KEY_BLOCK_END))
+}
+
+fn is_key_line(line: &str) -> bool {
+    let line = line.trim();
+    line.len() >= KEY_LINE_MIN_BYTES
+        && line.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+}
+
+pub(crate) fn secret_hunk_lines(lines: &[&str], key_in_file: bool) -> Vec<bool> {
     let marker = |kind: &str| {
         lines.iter().position(|line| line.contains(KEY_BLOCK_LABEL) && line.contains(kind))
     };
     let begin = marker(KEY_BLOCK_BEGIN);
     let cut_block_end = marker(KEY_BLOCK_END).filter(|end| begin.is_none_or(|begin| begin > *end));
-    secret_lines(lines)
-        .into_iter()
-        .enumerate()
-        .map(|(index, secret)| secret || cut_block_end.is_some_and(|end| index <= end))
-        .collect()
+    let mut secret = secret_lines(lines);
+    if let Some(end) = cut_block_end {
+        let above = lines[..end].iter().rev();
+        let cut_block = above.take_while(|line| !line.contains(CODE_PUNCTUATION)).count();
+        secret[end - cut_block..=end].fill(true);
+    }
+    let shortest_run = if key_in_file { 1 } else { KEY_RUN_MIN_LINES };
+    let mut start = 0;
+    for run in lines.chunk_by(|line, next| is_key_line(line) == is_key_line(next)) {
+        let end = start + run.len();
+        if run.len() >= shortest_run && run.iter().all(|line| is_key_line(line)) {
+            secret[start..end].fill(true);
+        }
+        start = end;
+    }
+    secret
 }
 
 fn holds_token(line: &str) -> bool {

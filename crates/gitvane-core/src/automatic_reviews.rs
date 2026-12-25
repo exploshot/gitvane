@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::ready;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use providers::contract::dto::{ChangeRequest, ChangeRequestState};
 use shared_errors::{Error, Result};
@@ -12,9 +13,9 @@ use shared_types::provider::ProviderRepository;
 use store::{PullRequestState, PullRequestSyncScope, RecordId, SqlStore};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::automatic_review::{
-    ReviewClaim, ReviewStanding, ReviewSubject, automatic_review_settings, claim_review,
-    claim_with, daily_limit_reached, finish_review, forget_old_reviews, running_reviews,
-    skip_before_fetch, stored_review,
+    ReviewClaim, ReviewRuns, ReviewStanding, ReviewSubject, automatic_review_settings,
+    claim_review, claim_with, daily_limit_reached, finish_review, forget_old_reviews,
+    running_reviews, skip_before_fetch, stored_review, unnamed_review_runs,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 
@@ -23,7 +24,7 @@ use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_pull_request_lookup::resolve_provider_repository;
 use crate::provider_service::change_standing_on_provider;
-use crate::review_analysis::admitted_linked_review_repository;
+use crate::review_analysis::{admitted_linked_repository, admitted_linked_review_repository};
 use crate::review_checkout::{
     ensure_pull_request_head, fetch_review_branches, forget_review_branches,
 };
@@ -48,6 +49,7 @@ pub struct AutomaticReviews {
     seen: HashMap<Key, HeadSince>,
     offered: HashMap<Key, HeadSince>,
     active: HashSet<Key>,
+    swept: HashSet<String>,
 }
 
 pub enum ReviewOutcome {
@@ -215,6 +217,7 @@ impl AutomaticReviews {
             seen: HashMap::new(),
             offered: HashMap::new(),
             active: HashSet::new(),
+            swept: HashSet::new(),
         }
     }
 
@@ -290,6 +293,53 @@ impl AutomaticReviews {
             }
         }
         Ok(Vec::new())
+    }
+
+    pub async fn tidy(
+        &mut self,
+        session: &DashboardSession,
+        services: impl FnOnce() -> Result<Arc<RunServices>>,
+    ) -> Result<()> {
+        if !self.lock.hold()? {
+            return Ok(());
+        }
+        let store = session.store();
+        let unnamed = unnamed_review_runs(&store).await?;
+        if !unnamed.is_empty() {
+            let services = services()?;
+            for run_id in unnamed {
+                if let Err(error) = ReviewRuns::cancel(&*services, run_id).await {
+                    tracing::warn!(%error, "a run that no review names was not cancelled");
+                }
+            }
+        }
+        if self.active.is_empty() {
+            self.sweep_review_branches(session, &store).await?;
+        }
+        Ok(())
+    }
+
+    async fn sweep_review_branches(
+        &mut self,
+        session: &DashboardSession,
+        store: &SqlStore,
+    ) -> Result<()> {
+        let scope = session.repository_scope();
+        for (directory, _) in store::list_automatic_reviews(store)? {
+            if self.swept.contains(&directory) {
+                continue;
+            }
+            let common = Path::new(&directory);
+            let Some(admission) = admitted_linked_repository(&scope, common)? else {
+                continue;
+            };
+            let swept = forget_review_branches(session, admission.local(), common, None).await;
+            if let Err(error) = swept {
+                tracing::warn!(%error, "private branches of old reviews were not removed");
+            }
+            self.swept.insert(directory);
+        }
+        Ok(())
     }
 
     pub fn ended(&mut self, identity: &ProviderPrIdentity) {
@@ -372,8 +422,7 @@ pub async fn prepare(
     let held = stored_review(store, &common, &fact.identity)?;
     if let Some(StoredAutomaticReview { state: AutomaticReviewState::Skipped(skip), .. }) =
         held.as_ref().filter(|review| review.head_oid == fact.head_oid)
-        && skip_before_fetch(services, &path, *skip == ReviewSkip::ForkNeedsIsolation, &day)?
-            == Some(*skip)
+        && skip_before_fetch(services, &path, false, &day)? == Some(*skip)
     {
         return Ok(ReviewOutcome::Skipped(*skip));
     }
@@ -462,7 +511,8 @@ pub async fn prepare(
         Ok::<_, Error>(ReviewOutcome::Finished(Box::new(finished)))
     };
     let outcome = work.await;
-    if let Err(error) = forget_review_branches(session, &path, fact.number).await {
+    let forgotten = forget_review_branches(session, &path, &common, Some(fact.number)).await;
+    if let Err(error) = forgotten {
         tracing::warn!(%error, "the private branches of an automatic review were not removed");
     }
     outcome

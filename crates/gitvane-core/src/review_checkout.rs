@@ -10,6 +10,8 @@ use shared_types::review_draft_ipc::{
 };
 use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest};
 use store::SqlStore;
+use workspace_runtime::automatic_review::running_reviews;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
@@ -31,6 +33,7 @@ use crate::stack_submission_session::session_credentials;
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
 const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
+const REVIEW_BRANCHES: &str = "review branches";
 const REVIEW_SIDES: [&str; 2] = ["source", "target"];
 
 pub async fn fetch_pull_request(
@@ -145,25 +148,35 @@ pub async fn fetch_review_branches(
 pub async fn forget_review_branches(
     session: &DashboardSession,
     path: &Path,
-    number: u64,
+    common: &Path,
+    only: Option<u64>,
 ) -> Result<()> {
-    let remotes =
-        session.read(path.to_path_buf(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
-    let Some(remote) = default_remote_name(&remotes, None) else {
-        return Ok(());
-    };
-    for side in REVIEW_SIDES {
-        let ref_name = review_branch_ref(remote, number, side);
-        let held = match resolve_revision(session, path.to_path_buf(), ref_name.clone()).await {
-            Ok(held) => held,
-            Err(Error::RevisionNotFound { .. }) => continue,
-            Err(error) => return Err(error),
-        };
+    let running: Vec<_> = running_reviews(&session.store())?
+        .into_iter()
+        .filter(|(directory, _)| Path::new(directory) == common)
+        .map(|(_, review)| Some(review.number))
+        .collect();
+    let repository = path
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
+        .to_owned();
+    let held =
+        run_blocking(REVIEW_BRANCHES, move || git_engine::review_branches(&repository)).await?;
+    for (ref_name, oid) in held {
+        let number = review_number(&ref_name);
+        if running.contains(&number) || only.is_some_and(|only| number != Some(only)) {
+            continue;
+        }
         let request =
-            RefDeleteRequest { ref_name, expected_old_oid: Some(held), allow_protected: false };
+            RefDeleteRequest { ref_name, expected_old_oid: Some(oid), allow_protected: false };
         session.mutate(path.to_path_buf(), MutationOperation::DeleteRef { request }).await?;
     }
     Ok(())
+}
+
+fn review_number(ref_name: &str) -> Option<u64> {
+    let (_, name) = ref_name.rsplit_once('/')?;
+    name.split_once('-')?.0.parse().ok()
 }
 
 pub struct DraftSubmission {

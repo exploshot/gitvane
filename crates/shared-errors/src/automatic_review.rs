@@ -12,4 +12,6 @@ pub enum AutomaticReviewRejection {
     OutputMalformed,
     #[error("the review or its finding is not stored any more")]
     NotStored,
+    #[error("the review waited too long for its turn")]
+    WaitedTooLong,
 }

@@ -50,7 +50,8 @@ pub const NOTE_NOT_USEFUL: &str = "Not useful";
 pub const NOTES_REVIEW_AGAIN: &str = "Review again";
 pub const JOB_REOPENING_REVIEW: &str = "Opening the review again";
 pub const REVIEW_AGAIN_FAILED: &str = "The review could not be opened again";
-const NOTES_WITHOUT_DIFF: &str = "No diff for these files, so they may not have been looked at:";
+const NOTES_WITHOUT_DIFF: &str =
+    "The diff of these files was missing or cut, so they may not have been looked at in full:";
 
 pub fn review_job_label(number: u64) -> String {
     format!("Preparing the review of #{number}")
@@ -103,6 +104,7 @@ pub const fn review_skip_line(skip: ReviewSkip) -> &'static str {
         ReviewSkip::DailyLimitReached => "Not prepared: today's limit of reviews is reached.",
         ReviewSkip::PullRequestClosed => "Not prepared: the pull request is closed.",
         ReviewSkip::ChangeTooLarge => "Not prepared: the change is too large.",
+        ReviewSkip::WaitedTooLong => "Not finished: the review waited too long for its turn.",
         ReviewSkip::HeadMoved => "Not finished: a newer commit was pushed.",
     }
 }

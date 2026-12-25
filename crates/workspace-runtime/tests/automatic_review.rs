@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use git2::{Oid, Repository, Signature};
 use serde_json::{Value, json};
-use shared_errors::{Error, Result};
+use shared_errors::{AutomaticReviewRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, MAX_AGENT_RUN_TEXT_BYTES};
 use shared_types::automatic_review::{
     AutomaticReviewSettings, AutomaticReviewState, AutomaticReviewTask, FindingState,
@@ -37,6 +37,7 @@ struct ScriptedRuns {
     started: Mutex<Vec<(AgentRunId, AutomaticReviewTask, String)>>,
     cancelled: Mutex<Vec<AgentRunId>>,
     never_answers: bool,
+    waits_too_long: bool,
 }
 
 impl ScriptedRuns {
@@ -65,6 +66,10 @@ impl ReviewRuns for ScriptedRuns {
     fn output(&self, _run_id: AgentRunId) -> Answer {
         if self.never_answers {
             return Box::pin(std::future::pending());
+        }
+        if self.waits_too_long {
+            let reason = AutomaticReviewRejection::WaitedTooLong;
+            return Box::pin(async move { Err(Error::AutomaticReview { reason }) });
         }
         let answer = self.answers.lock().expect("answers").pop_front();
         Box::pin(async move { Ok(answer) })
@@ -499,4 +504,18 @@ async fn one_code_fence_around_the_answer_is_accepted() {
     let fenced = json!("```json\n{\"findings\": []}\n```\n");
     let review = fixture.reviewed(head, &[fenced]).await;
     assert_eq!(review.state, AutomaticReviewState::Ready);
+}
+
+#[tokio::test]
+async fn a_review_that_waits_too_long_is_cancelled_and_may_start_again() {
+    let fixture = Fixture::new("one\n");
+    let head = commit(&fixture.repository, Some(fixture.base), "two\n");
+    let runs = ScriptedRuns { waits_too_long: true, ..ScriptedRuns::default() };
+    fixture.claim(&runs, head).await;
+    let review = fixture.finish(&runs, head, &[]).await.expect("finish");
+    assert_eq!(review.state, AutomaticReviewState::Skipped(ReviewSkip::WaitedTooLong));
+    let started = runs.started();
+    assert_eq!(started.len(), 1);
+    assert_eq!(*runs.cancelled.lock().expect("cancelled"), [started[0].0]);
+    assert!(matches!(fixture.claim(&runs, head).await, ReviewClaim::Claimed(_)));
 }

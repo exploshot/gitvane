@@ -1,9 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::automatic_reviews::AutomaticReviews;
 use gitvane_core::notifications::{PullRequestFact, PullRequestScan};
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::review_checkout::forget_review_branches;
 use providers::transport::SpendCaller;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::automatic_review::{
@@ -12,6 +13,7 @@ use shared_types::automatic_review::{
 };
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{
     CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
     ProviderRepositoryRecord, RecordId, RepositoryRecord, ReviewBudget, ReviewRepository,
@@ -19,6 +21,7 @@ use store::{
 };
 use tempfile::TempDir;
 use workspace_runtime::automatic_review::{set_default_review_settings, stored_review};
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const CREDENTIAL: &str =
@@ -263,4 +266,52 @@ async fn a_low_number_that_is_offered_again_does_not_hold_back_the_others() {
         reviews.ended(&due[0].identity);
     }
     assert_eq!(offered, [1, 2, 3]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_branches_stay_while_their_review_runs() {
+    let fixture = fixture(true).await;
+    let path = fixture.directory.path().join("clone").canonicalize().unwrap();
+    let repository = git2::Repository::open(&path).unwrap();
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let tip = test_support::commit_blob_tree(&repository, None, &[], &[], "tip", &signature);
+    let branch = |number: u64| git_engine::review_branch_ref("origin", &format!("{number}-source"));
+    for number in [12, 13] {
+        repository.reference(&branch(number), tip, false, "fixture").unwrap();
+    }
+    let session = DashboardSession::open(
+        Arc::clone(fixture.environment.store()),
+        RecentRepositoryProfile::Development,
+        Arc::new(UnsupportedRemoteReopener),
+    )
+    .unwrap();
+    session.open_repository(path.clone()).await.unwrap();
+    let pull_request = fact(&fixture.account, FIRST_HEAD, true).identity;
+    let running = AutomaticReviewState::Running {
+        pass: ReviewPass::Find,
+        run_id: AgentRunId::generate().unwrap(),
+        candidates: Vec::new(),
+    };
+    let common = record(&fixture, &pull_request, running, "2026-12-25");
+    let held = || git_engine::review_branches(path.to_str().unwrap()).unwrap();
+
+    forget_review_branches(&session, &path, &common, Some(12)).await.unwrap();
+    assert_eq!(held().len(), 2);
+    forget_review_branches(&session, &path, &common, None).await.unwrap();
+    assert_eq!(held(), [(branch(12), tip.to_string())]);
+    set_ready(&fixture, &common, &pull_request);
+    forget_review_branches(&session, &path, &common, Some(12)).await.unwrap();
+    assert!(held().is_empty());
+}
+
+fn set_ready(fixture: &Fixture, common: &Path, pull_request: &ProviderPrIdentity) {
+    let identity = repository_identity_from_directory(common).unwrap();
+    let repository = ReviewRepository { directory: common.to_str().unwrap(), identity: &identity };
+    let store = fixture.environment.store();
+    let changed = store::update_automatic_review(store, repository, pull_request, |mut review| {
+        review.state = AutomaticReviewState::Ready;
+        Some(review)
+    })
+    .unwrap();
+    assert!(changed.is_some());
 }

@@ -11,7 +11,7 @@ use shared_types::multiplan::ProviderPrIdentity;
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const BASE: &str = "2222222222222222222222222222222222222222";
 const OTHER: &str = "3333333333333333333333333333333333333333";
-const SKIPS: [ReviewSkip; 9] = [
+const SKIPS: [ReviewSkip; 11] = [
     ReviewSkip::NoAgentChoice,
     ReviewSkip::AgentsNotAllowed,
     ReviewSkip::ForkNeedsIsolation,
@@ -22,6 +22,7 @@ const SKIPS: [ReviewSkip; 9] = [
     ReviewSkip::PullRequestClosed,
     ReviewSkip::ChangeTooLarge,
     ReviewSkip::HeadMoved,
+    ReviewSkip::WaitedTooLong,
 ];
 
 fn finding(

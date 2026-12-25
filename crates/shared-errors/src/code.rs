@@ -836,6 +836,7 @@ define_error_codes! {
     Error::AutomaticReview { reason: AutomaticReviewRejection::TaskInvalid } => "automatic_review_task_invalid", InvalidInput,
     Error::AutomaticReview { reason: AutomaticReviewRejection::OutputMalformed } => "automatic_review_output_malformed", Refused,
     Error::AutomaticReview { reason: AutomaticReviewRejection::NotStored } => "automatic_review_not_stored", NotFound,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::WaitedTooLong } => "automatic_review_waited_too_long", Unavailable,
     Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Refused,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,

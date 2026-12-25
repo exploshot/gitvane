@@ -84,7 +84,7 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 .await?
                 .into_diff_file()?;
             let patch = match file_patch(path, &file) {
-                Ok(patch) => patch,
+                Ok(shown) => shown.patch,
                 Err(missing) if reviewing => {
                     ToolPatch::new(format!("No diff for {path}: {}.\n", missing.reason()))?
                 }

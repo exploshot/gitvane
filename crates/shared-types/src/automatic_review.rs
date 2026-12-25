@@ -210,6 +210,7 @@ pub enum ReviewSkip {
     PullRequestClosed,
     ChangeTooLarge,
     HeadMoved,
+    WaitedTooLong,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

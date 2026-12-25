@@ -337,9 +337,9 @@ pub use rebase::{
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
     parse_rebase_plan, rebase_availability,
 };
-pub use ref_write::{delete_ref, set_ref};
-pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use ref_prefixes::review_branch_ref;
+pub use ref_write::{delete_ref, review_branches, set_ref};
+pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,

@@ -78,7 +78,8 @@ pub fn review_notice(state: &AutomaticReviewState, at: &NoticeScope) -> Option<R
                 | ReviewSkip::ForkNeedsIsolation
                 | ReviewSkip::PullRequestClosed
                 | ReviewSkip::ChangeTooLarge
-                | ReviewSkip::HeadMoved => return None,
+                | ReviewSkip::HeadMoved
+                | ReviewSkip::WaitedTooLong => return None,
             };
             (key, copy::AUTOMATIC_REVIEW_UNAVAILABLE, copy::review_skip_line(*skip).to_owned())
         }

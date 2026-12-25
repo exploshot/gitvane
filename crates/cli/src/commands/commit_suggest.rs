@@ -2,10 +2,10 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 
 use gitvane_core::commit_suggestion::{
-    author_style, build_instruction, check_amend_target, check_not_merging,
-    material_from_commit_rules, material_from_diff, parse_previous_suggestion,
-    prepare_commit_suggestion, send_commit_suggestion, stored_ticket_from_branch,
-    ticket_from_branch, validate_hint,
+    AmendDiffPlan, amend_diff_plan, amend_old_message, author_style, build_instruction,
+    check_amend_target, check_not_merging, linked_issue, material_from_commit_rules,
+    material_from_diff, parse_previous_suggestion, prepare_commit_suggestion,
+    send_commit_suggestion, validate_hint,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::AiHelpConsentState;
@@ -98,8 +98,7 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     };
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let bindings = store::get_repository_tracker_bindings(&store, local.path())?;
-    let ticket = stored_ticket_from_branch(branch_text, &bindings)
-        .or_else(|| ticket_from_branch(branch_text, &insights.ticket_keys));
+    let ticket = linked_issue(branch_text, &bindings, &insights.ticket_keys);
     let instruction = build_instruction(
         &insights,
         &style,
@@ -216,18 +215,14 @@ async fn amend_material(target: &Target) -> Result<(Vec<DiffFile>, Option<String
         .into_iter()
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: head_sha.clone() })?;
-    let files = match commit.parents.first() {
-        Some(parent) => target
-            .read(ReadOperation::Diff {
-                target: DiffTarget::TreeToIndex { old_sha: parent.clone() },
-            })
+    let files = match amend_diff_plan(&head_sha, commit.parents.first().map(String::as_str)) {
+        AmendDiffPlan::SingleParent { old_sha } => target
+            .read(ReadOperation::Diff { target: DiffTarget::TreeToIndex { old_sha } })
             .await?
             .into_diff()?,
-        None => {
+        AmendDiffPlan::NoParent { new_sha } => {
             let old_files = target
-                .read(ReadOperation::Diff {
-                    target: DiffTarget::EmptyTreeToTree { new_sha: head_sha.clone() },
-                })
+                .read(ReadOperation::Diff { target: DiffTarget::EmptyTreeToTree { new_sha } })
                 .await?
                 .into_diff()?;
             let new_files = target
@@ -239,10 +234,7 @@ async fn amend_material(target: &Target) -> Result<(Vec<DiffFile>, Option<String
             files
         }
     };
-    let old_message = match &commit.body {
-        Some(body) if !body.is_empty() => format!("{}\n\n{body}", commit.summary),
-        _ => commit.summary.clone(),
-    };
+    let old_message = amend_old_message(&commit.summary, commit.body.as_deref());
     Ok((files, Some(old_message)))
 }
 

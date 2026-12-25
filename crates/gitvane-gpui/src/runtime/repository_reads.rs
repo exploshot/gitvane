@@ -600,6 +600,18 @@ impl RepositoryRuntime {
         self.revision_oid(path, HEAD_REVISION.to_owned())
     }
 
+    pub fn commit_message_rules(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Vec<shared_types::CommitMessageRule>> {
+        self.on_session_read(move |session| async move {
+            session
+                .load(path, ReadOperation::CommitMessageRules {})
+                .await?
+                .into_commit_message_rules()
+        })
+    }
+
     pub fn revision_oid(&self, path: PathBuf, revision: String) -> RuntimeFuture<String> {
         self.on_session(
             move |session| async move { resolve_revision(&session, &path, revision).await },

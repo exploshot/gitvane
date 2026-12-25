@@ -2,8 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gitvane_core::ai_help::{self, AiHelpOverview, AiHelpTestReport, LocalAiHelpSearch};
+use gitvane_core::ai_help::{
+    self, AiHelpAskResponse, AiHelpOverview, AiHelpPreparedRequest, AiHelpTestReport,
+    LocalAiHelpSearch, MaterialCandidate,
+};
 use gitvane_core::antigravity;
+use gitvane_core::commit_suggestion;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
@@ -23,7 +27,10 @@ use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
+use shared_types::ai_help::AiHelpServiceIdentity;
+use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
+use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -391,6 +398,53 @@ impl ManagedBackend {
                 settings,
                 cancel,
             ),
+        )
+    }
+
+    pub fn ai_help_consent_service(
+        &self,
+        repository: RepositoryEndpoint,
+    ) -> RuntimeFuture<AiHelpServiceIdentity> {
+        run_on(&self.handle, ai_help::ai_help_consent_service(Arc::clone(&self.store), repository))
+    }
+
+    pub fn set_ai_help_consent(
+        &self,
+        repository: RepositoryEndpoint,
+        shown: AiHelpServiceIdentity,
+        granted: bool,
+    ) -> RuntimeFuture<()> {
+        run_on(
+            &self.handle,
+            ai_help::set_ai_help_consent(Arc::clone(&self.store), repository, shown, granted),
+        )
+    }
+
+    pub fn commit_suggestion_prepare(
+        &self,
+        repository: RepositoryEndpoint,
+        instruction: String,
+        material: Vec<MaterialCandidate>,
+    ) -> RuntimeFuture<AiHelpPreparedRequest> {
+        run_on(
+            &self.handle,
+            commit_suggestion::prepare_commit_suggestion(
+                Arc::clone(&self.store),
+                repository,
+                instruction,
+                material,
+            ),
+        )
+    }
+
+    pub fn commit_suggestion_send(
+        &self,
+        prepared: AiHelpPreparedRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(SuggestedCommitMessage, AiHelpAskResponse)> {
+        run_on(
+            &self.handle,
+            commit_suggestion::send_commit_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
     }
 

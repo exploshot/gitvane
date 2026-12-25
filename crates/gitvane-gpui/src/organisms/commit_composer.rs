@@ -8,14 +8,119 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
+    COMMIT_SUGGEST_AGAIN_ID, COMMIT_SUGGEST_BRING_BACK_ID, COMMIT_SUGGEST_CANCEL_ID,
+    COMMIT_SUGGEST_ID, COMMIT_SUGGEST_MORE_DETAIL_ID, COMMIT_SUGGEST_OFF_SETTINGS_ID,
+    COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID, COMMIT_SUGGEST_SHORTER_ID,
     COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID,
     COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SELECTOR,
     COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
-use crate::model::{AmendState, RemoteRewriteNote};
+use crate::model::{AmendState, CommitSuggestionPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+
+pub struct CommitSuggestionState {
+    pub available: bool,
+    pub disabled_reason: Option<SharedString>,
+    pub show_settings_link: bool,
+    pub phase: CommitSuggestionPhase,
+    pub can_bring_back: bool,
+    pub has_applied: bool,
+    pub has_offer: bool,
+}
+
+pub struct CommitSuggestionHandlers {
+    pub on_suggest: ClickHandler,
+    pub on_cancel: ClickHandler,
+    pub on_again: ClickHandler,
+    pub on_shorter: ClickHandler,
+    pub on_more_detail: ClickHandler,
+    pub on_bring_back: ClickHandler,
+    pub on_offer_use: ClickHandler,
+    pub on_offer_dismiss: ClickHandler,
+    pub on_off_settings: ClickHandler,
+}
+
+fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandlers) -> Div {
+    let CommitSuggestionHandlers {
+        on_suggest,
+        on_cancel,
+        on_again,
+        on_shorter,
+        on_more_detail,
+        on_bring_back,
+        on_offer_use,
+        on_offer_dismiss,
+        on_off_settings,
+    } = handlers;
+    let row = layout::inline(px(theme::SPACE_8_PX))
+        .h(px(theme::COMMIT_SUGGESTION_ROW_HEIGHT_PX))
+        .flex_shrink_0();
+    if !matches!(state.phase, CommitSuggestionPhase::Idle) {
+        return row.child(muted_text(copy::COMMIT_SUGGESTION_RUNNING)).child(text_action(
+            COMMIT_SUGGEST_CANCEL_ID,
+            copy::COMMIT_SUGGESTION_CANCEL,
+            press(move |event, window, cx| on_cancel(event, window, cx)),
+        ));
+    }
+    if state.has_offer {
+        return row
+            .child(muted_text(copy::COMMIT_SUGGESTION_OFFER_NOTICE).flex_1().min_w_0())
+            .child(text_action(
+                COMMIT_SUGGEST_OFFER_USE_ID,
+                copy::COMMIT_SUGGESTION_OFFER_USE,
+                press(move |event, window, cx| on_offer_use(event, window, cx)),
+            ))
+            .child(text_action(
+                COMMIT_SUGGEST_OFFER_DISMISS_ID,
+                copy::COMMIT_SUGGESTION_OFFER_DISMISS,
+                press(move |event, window, cx| on_offer_dismiss(event, window, cx)),
+            ));
+    }
+    if !state.available {
+        return row.child(muted_text(state.disabled_reason.clone().unwrap_or_default())).when(
+            state.show_settings_link,
+            |row| {
+                row.child(text_action(
+                    COMMIT_SUGGEST_OFF_SETTINGS_ID,
+                    copy::COMMIT_SUGGESTION_OFF_SETTINGS,
+                    press(move |event, window, cx| on_off_settings(event, window, cx)),
+                ))
+            },
+        );
+    }
+    row.child(button(
+        ButtonKind::Secondary,
+        COMMIT_SUGGEST_ID,
+        copy::COMMIT_SUGGESTION_BUTTON,
+        press(move |event, window, cx| on_suggest(event, window, cx)),
+    ))
+    .when(state.has_applied, |row| {
+        row.child(text_action(
+            COMMIT_SUGGEST_AGAIN_ID,
+            copy::COMMIT_SUGGESTION_AGAIN,
+            press(move |event, window, cx| on_again(event, window, cx)),
+        ))
+        .child(text_action(
+            COMMIT_SUGGEST_SHORTER_ID,
+            copy::COMMIT_SUGGESTION_SHORTER,
+            press(move |event, window, cx| on_shorter(event, window, cx)),
+        ))
+        .child(text_action(
+            COMMIT_SUGGEST_MORE_DETAIL_ID,
+            copy::COMMIT_SUGGESTION_MORE_DETAIL,
+            press(move |event, window, cx| on_more_detail(event, window, cx)),
+        ))
+    })
+    .when(state.can_bring_back, |row| {
+        row.child(text_action(
+            COMMIT_SUGGEST_BRING_BACK_ID,
+            copy::COMMIT_SUGGESTION_BRING_BACK,
+            press(move |event, window, cx| on_bring_back(event, window, cx)),
+        ))
+    })
+}
 
 pub struct CommitComposer {
     pub amend: bool,
@@ -29,6 +134,7 @@ pub struct CommitComposer {
     pub author_editing: bool,
     pub identity: Option<SharedString>,
     pub suggestion: Option<SharedString>,
+    pub ai_suggestion: CommitSuggestionState,
     pub options_open: bool,
     pub push_after: bool,
     pub skip_hooks: bool,
@@ -48,6 +154,7 @@ pub struct ComposerHandlers {
     pub on_amend: ClickHandler,
     pub on_retarget: ClickHandler,
     pub on_suggestion: ClickHandler,
+    pub ai_suggestion: CommitSuggestionHandlers,
     pub on_commit: ClickHandler,
 }
 
@@ -113,6 +220,7 @@ pub fn commit_composer(
         on_amend,
         on_retarget,
         on_suggestion,
+        ai_suggestion: ai_suggestion_handlers,
         on_commit,
     } = handlers;
     let palette = theme::palette();
@@ -226,6 +334,7 @@ pub fn commit_composer(
                         }),
                     )))
             }))
+            .child(suggestion_row(&props.ai_suggestion, ai_suggestion_handlers))
             .child(options)
             .children(props.identity_missing.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .child(primary_action(

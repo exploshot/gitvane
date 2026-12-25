@@ -1647,6 +1647,9 @@ impl AppShell {
             RepositoryEvent::OpenAccountSettings => {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             }
+            RepositoryEvent::OpenAiHelpSettings => {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::AiHelp), cx)
+            }
             RepositoryEvent::PrepareAgentFlow(draft) => this.prepare_agent_flow(draft.clone(), cx),
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))

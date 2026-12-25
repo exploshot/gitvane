@@ -36,6 +36,7 @@ pub(super) enum LoadKind {
     DependencyDetail,
     DependencyOrigin,
     DependencyExplore(ExploreKind),
+    AiHelpOff,
 }
 
 tracked_view!(RepositoryView);
@@ -173,7 +174,8 @@ impl RepositoryView {
             | LoadKind::HistoryCheck
             | LoadKind::DependencyDetail
             | LoadKind::DependencyOrigin
-            | LoadKind::DependencyExplore(_) => {}
+            | LoadKind::DependencyExplore(_)
+            | LoadKind::AiHelpOff => {}
         }
     }
 

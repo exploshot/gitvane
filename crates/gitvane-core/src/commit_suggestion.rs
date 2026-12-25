@@ -53,6 +53,26 @@ pub fn check_amend_target(amend: bool, head_sha: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+pub fn amend_old_message(summary: &str, body: Option<&str>) -> String {
+    match body {
+        Some(body) if !body.is_empty() => format!("{summary}\n\n{body}"),
+        _ => summary.to_owned(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AmendDiffPlan {
+    SingleParent { old_sha: String },
+    NoParent { new_sha: String },
+}
+
+pub fn amend_diff_plan(head_sha: &str, parent_sha: Option<&str>) -> AmendDiffPlan {
+    match parent_sha {
+        Some(parent) => AmendDiffPlan::SingleParent { old_sha: parent.to_owned() },
+        None => AmendDiffPlan::NoParent { new_sha: head_sha.to_owned() },
+    }
+}
+
 pub fn validate_hint(hint: &CommitSuggestionHint) -> Result<()> {
     let oversized = hint
         .typed_text
@@ -211,6 +231,14 @@ pub fn stored_ticket_from_branch(
                 _ => None,
             }
         })
+}
+
+pub fn linked_issue(
+    branch: &str,
+    bindings: &[RepositoryTrackerBinding],
+    ticket_keys: &[String],
+) -> Option<String> {
+    stored_ticket_from_branch(branch, bindings).or_else(|| ticket_from_branch(branch, ticket_keys))
 }
 
 fn hint_sentence(hint: &CommitSuggestionHint) -> Option<String> {

@@ -179,6 +179,7 @@ impl Render for RepositoryView {
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))
+            .children(self.commit_suggestion_consent_modal(cx))
             .children(self.dependency_config_modal(cx))
             .children(self.dependency_fix_modal(cx))
             .children(self.switch_dialog_modal(cx))

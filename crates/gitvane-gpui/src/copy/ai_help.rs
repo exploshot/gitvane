@@ -1,7 +1,8 @@
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpTestAnswer, AiHelpTestReport, LocalAiHelpProblem,
+    AiHelpConsentClone, AiHelpRequestDetails, AiHelpTestAnswer, AiHelpTestReport,
+    LocalAiHelpProblem,
 };
-use shared_types::ai_help::AiHelpProblem;
+use shared_types::ai_help::{AiHelpProblem, MaterialOmission, MaterialShortenReason};
 
 pub const AI_HELP_PAGE_DESCRIPTION: &str = "Choose where AI help for commit messages, explain and split runs. Nothing is sent anywhere until you choose a service and it stays off until you do.";
 
@@ -162,3 +163,48 @@ pub const AI_HELP_REVOKE_TITLE: &str = "Forget AI help consent for";
 pub const AI_HELP_REVOKE_WARNING: &str =
     "GitVane asks again before sending this repository's content to this service next time.";
 pub const AI_HELP_REVOKE_CONFIRM: &str = "Forget consent";
+
+pub const AI_HELP_CONSENT_MODAL_TITLE: &str = "Send this to AI help?";
+pub const AI_HELP_CONSENT_ALLOW: &str = "Allow";
+pub const AI_HELP_CONSENT_NOT_NOW: &str = "Not now";
+pub const AI_HELP_CONSENT_INCLUDED_TITLE: &str = "Sent:";
+pub const AI_HELP_CONSENT_LEFT_OUT_TITLE: &str = "Left out:";
+pub const AI_HELP_CONSENT_SHORTENED_TITLE: &str = "Shortened:";
+
+pub fn ai_help_consent_request_service(details: &AiHelpRequestDetails) -> String {
+    ai_help_consent_service(
+        &details.service.address,
+        &details.model,
+        details.service.account.as_ref().map(|account| account.label.as_str()),
+    )
+}
+
+pub fn ai_help_consent_size_line(request_bytes: usize, estimated_tokens: usize) -> String {
+    let kilobytes = request_bytes as f64 / 1024.0;
+    format!("{kilobytes:.1} KB, about {estimated_tokens} estimated tokens")
+}
+
+fn material_omission_reason(reason: MaterialOmission) -> &'static str {
+    match reason {
+        MaterialOmission::SecretLooking => "looks like a secret",
+        MaterialOmission::Ignored => "ignored by this repository",
+        MaterialOmission::Binary => "binary",
+        MaterialOmission::Budget => "did not fit",
+    }
+}
+
+fn material_shorten_reason(reason: MaterialShortenReason) -> &'static str {
+    match reason {
+        MaterialShortenReason::Generated => "a generated file",
+        MaterialShortenReason::LockFile => "a lock file",
+        MaterialShortenReason::LongContext => "shortened to fit",
+    }
+}
+
+pub fn ai_help_consent_omitted_line(path: &str, reason: MaterialOmission) -> String {
+    format!("{path} ({})", material_omission_reason(reason))
+}
+
+pub fn ai_help_consent_shortened_line(path: &str, reason: MaterialShortenReason) -> String {
+    format!("{path} ({})", material_shorten_reason(reason))
+}

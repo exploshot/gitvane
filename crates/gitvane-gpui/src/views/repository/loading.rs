@@ -158,6 +158,17 @@ impl RepositoryView {
                     let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);
                 }
+                if head_moved {
+                    let branch = data
+                        .branches
+                        .iter()
+                        .find(|branch| branch.is_head)
+                        .map(|branch| branch.name.clone());
+                    self.commit_suggestion.repository_changed(&CommitSuggestionScope {
+                        repository: self.path.to_string_lossy().into_owned(),
+                        branch,
+                    });
+                }
                 if !self.open_deferred {
                     if opening || (unread && head_moved) {
                         self.refresh_working(cx);
@@ -167,6 +178,7 @@ impl RepositoryView {
                     } else if head_moved {
                         self.load_identity(cx);
                         self.load_commit_prefix(cx);
+                        self.load_ai_help_off(cx);
                     }
                     if everything || head_moved {
                         self.load_subtrees(cx);
@@ -461,6 +473,7 @@ impl RepositoryView {
         self.load_branch_protection(cx);
         self.load_identity(cx);
         self.load_commit_prefix(cx);
+        self.load_ai_help_off(cx);
         self.load_command_options(cx);
         self.load_open_pull_request_count(cx);
     }

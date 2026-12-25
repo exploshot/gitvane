@@ -52,6 +52,7 @@ mod command_palette;
 mod comment_body;
 mod commit_card;
 mod commit_selection;
+mod commit_suggestion;
 mod companion;
 mod compare_files;
 mod compare_form;
@@ -301,6 +302,11 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use commit_suggestion::{
+    AppliedSuggestion, CommitSuggestionAvailability, CommitSuggestionModel,
+    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionScope, CommitSuggestionStep,
+    ComposerSnapshot, commit_suggestion_availability,
+};
 pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
     companion_row_kind, companion_rows,

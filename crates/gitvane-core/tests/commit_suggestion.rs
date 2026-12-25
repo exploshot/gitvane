@@ -1,6 +1,7 @@
 use gitvane_core::commit_suggestion::{
-    author_style, check_not_merging, material_from_diff, parse_previous_suggestion,
-    parse_suggested_message, stored_ticket_from_branch, ticket_from_branch, validate_hint,
+    AmendDiffPlan, amend_diff_plan, amend_old_message, author_style, check_not_merging,
+    linked_issue, material_from_diff, parse_previous_suggestion, parse_suggested_message,
+    stored_ticket_from_branch, ticket_from_branch, validate_hint,
 };
 use shared_errors::{CommitSuggestionRefusal, Error};
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
@@ -263,6 +264,44 @@ fn parse_previous_suggestion_rejects_an_empty_title() {
     expect_refusal(
         parse_previous_suggestion("\n\nbody").expect_err("empty title"),
         CommitSuggestionRefusal::PreviousSuggestionMalformed,
+    );
+}
+
+#[test]
+fn linked_issue_prefers_a_bound_prefix_over_the_branch_sample() {
+    let bindings = vec![RepositoryTrackerBinding {
+        repository_path: "repo".to_owned(),
+        connection_id: "connection".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    }];
+    assert_eq!(
+        linked_issue("feat/4380-suggest-message", &bindings, &["OTHER".to_owned()]),
+        Some("NGG-4380".to_owned())
+    );
+    assert_eq!(
+        linked_issue("feat/4380-suggest-message", &[], &["NGG".to_owned()]),
+        Some("NGG-4380".to_owned()),
+        "falls back to the sampled ticket keys when nothing is bound"
+    );
+    assert_eq!(linked_issue("feat/4380-suggest-message", &[], &[]), None);
+}
+
+#[test]
+fn amend_old_message_joins_summary_and_body_only_when_the_body_is_not_blank() {
+    assert_eq!(amend_old_message("fix: thing", None), "fix: thing");
+    assert_eq!(amend_old_message("fix: thing", Some("")), "fix: thing");
+    assert_eq!(amend_old_message("fix: thing", Some("why")), "fix: thing\n\nwhy");
+}
+
+#[test]
+fn amend_diff_plan_picks_the_parent_when_one_exists() {
+    assert_eq!(
+        amend_diff_plan("head-sha", Some("parent-sha")),
+        AmendDiffPlan::SingleParent { old_sha: "parent-sha".to_owned() }
+    );
+    assert_eq!(
+        amend_diff_plan("head-sha", None),
+        AmendDiffPlan::NoParent { new_sha: "head-sha".to_owned() }
     );
 }
 

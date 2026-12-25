@@ -1423,3 +1423,42 @@ fn a_broken_git_entry_above_the_repository_does_not_stop_submodule_updates() {
 
     update_module(&root.join("parent")).unwrap();
 }
+
+#[test]
+fn a_checkout_cut_off_by_the_program_ending_puts_the_files_back() {
+    const TEST: &str =
+        "checkout_filters::a_checkout_cut_off_by_the_program_ending_puts_the_files_back";
+    const CHILD: &str = "GITVANE_CHECKOUT_ENDING_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success() && text.contains("1 passed"), "{text}");
+        return;
+    }
+    let fixture = Fixture::new("a.txt", true);
+    let started = fixture.repository.path().join("smudge-started");
+    fixture
+        .repository
+        .config()
+        .unwrap()
+        .set_str("filter.upper.smudge", "touch .git/smudge-started; sleep 5; cat")
+        .unwrap();
+    let head = fixture.repository.head().unwrap().target();
+    let ending = std::thread::spawn(move || {
+        while !started.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        git_engine::finish_open_changes();
+    });
+
+    let outcome = fixture.checkout();
+
+    ending.join().unwrap();
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(fs::read(fixture.directory.path().join("a.txt")).unwrap(), b"base\n");
+    assert_eq!(fixture.repository.head().unwrap().target(), head);
+}

@@ -9,6 +9,7 @@ use gpui::{
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Point, ScrollDelta, ScrollEvent, UTF16Selection, Window,
 };
+use shared_errors::{Error, TerminalError};
 
 use super::{ArmedLink, TerminalView, TerminalViewEvent};
 use crate::atoms::cell_bounds;
@@ -220,6 +221,16 @@ impl TerminalView {
                     text,
                     preview,
                 }));
+            }
+            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+        }
+    }
+
+    fn commit_typed_text(&mut self, text: String, cx: &mut Context<Self>) {
+        match self.session().send_text(&text) {
+            Ok(()) => {}
+            Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation }) => {
+                self.request_paste(text, cx);
             }
             Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
         }
@@ -554,7 +565,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.composing.clear();
-        self.request_paste(text.to_owned(), cx);
+        self.commit_typed_text(text.to_owned(), cx);
     }
 
     fn replace_and_mark_text_in_range(

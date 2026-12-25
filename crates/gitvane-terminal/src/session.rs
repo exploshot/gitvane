@@ -535,7 +535,7 @@ impl Session {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        if paste::needs_confirmation(&sanitized).is_some() {
+        if sanitized.contains('\r') {
             return Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation });
         }
         write_raw(&self.shared, sanitized.as_bytes())
@@ -657,20 +657,25 @@ impl Session {
         if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_CHARS {
             return Err(Error::Terminal { reason: TerminalError::InvalidSearch });
         }
-        let (top, bottom, start_generation) = {
+        let (top, bottom, start_generation, reflow_epoch) = {
             let screen = self.shared.screen.lock();
-            (screen.topmost_line(), screen.bottommost_line(), screen.scroll_generation())
+            (
+                screen.topmost_line(),
+                screen.bottommost_line(),
+                screen.scroll_generation(),
+                screen.reflow_epoch(),
+            )
         };
         let lines: Vec<i32> = match direction {
             FindDirection::Forward => (top..=bottom).collect(),
             FindDirection::Backward => (top..=bottom).rev().collect(),
         };
-        let start = from.map(|hit| {
+        let start = from.filter(|hit| hit.reflow_epoch == reflow_epoch).map(|hit| {
             let shift = start_generation.saturating_sub(hit.generation) as i32;
             (hit.line - shift, hit.start_column)
         });
         for wrapped in [false, true] {
-            if wrapped && from.is_none() {
+            if wrapped && start.is_none() {
                 break;
             }
             for batch in lines.chunks(SEARCH_BATCH_LINES) {

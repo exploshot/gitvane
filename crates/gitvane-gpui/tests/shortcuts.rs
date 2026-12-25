@@ -247,6 +247,7 @@ fn terminal_focus_suppresses_an_ordinary_shortcut_but_not_its_own_toggle() {
     let cx = TestAppContext::single();
     cx.update(|cx| {
         gpui_component::init(cx);
+        capture_component_bindings(cx);
         let registry = ShortcutRegistry::defaults(Platform::Other);
         let bindings = registry.bindings(cx).expect("registry bindings");
         rebind_keys(bindings, cx).expect("bound");
@@ -280,6 +281,7 @@ fn terminal_focus_claims_macos_close_new_tab_and_find() {
     let cx = TestAppContext::single();
     cx.update(|cx| {
         gpui_component::init(cx);
+        capture_component_bindings(cx);
         let registry = ShortcutRegistry::defaults(Platform::Mac);
         let bindings = registry.bindings(cx).expect("registry bindings");
         rebind_keys(bindings, cx).expect("bound");

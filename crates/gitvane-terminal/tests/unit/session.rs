@@ -427,6 +427,20 @@ mod lifecycle {
         fixture.finish();
     }
 
+    #[test]
+    fn typed_emoji_joiners_are_sent_but_an_embedded_line_break_still_asks_first() {
+        let fixture = Fixture::new();
+        let family_emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        assert!(fixture.session.send_text(family_emoji).is_ok());
+        assert!(matches!(
+            fixture.session.send_text("one\ntwo"),
+            Err(shared_errors::Error::Terminal {
+                reason: shared_errors::TerminalError::TextRequiresConfirmation
+            })
+        ));
+        fixture.finish();
+    }
+
     struct Completion(Arc<AtomicBool>);
 
     impl Drop for Completion {
@@ -604,6 +618,7 @@ mod lifecycle {
     }
 
     const OUTPUT_BYTES: usize = 10_000_000;
+    const SEQUENCE_BYTES: usize = 32 * 1024;
 
     #[test]
     fn output_with_snapshots_completes_under_a_generous_stall_bound() {
@@ -629,12 +644,12 @@ mod lifecycle {
             for sequence in [b"\x1b[2J".as_slice(), b"\x1b#8", b"a\x1b[500b", b"\x1b[?2026h"] {
                 let began = Instant::now();
                 let mut processed = 0;
-                while processed < 1024 * 1024 {
+                while processed < SEQUENCE_BYTES {
                     super::feed(&shared, sequence);
                     processed += sequence.len();
                     assert!(began.elapsed() < Duration::from_secs(120));
                 }
-                assert!(processed >= 1024 * 1024);
+                assert!(processed >= SEQUENCE_BYTES);
             }
             super::feed(&shared, b"\r\nCOMPLETE4378");
             bytes

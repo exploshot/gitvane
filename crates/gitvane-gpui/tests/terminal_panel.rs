@@ -49,6 +49,9 @@ fn terminal_panel_toggles_open_and_closed() {
 
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none());
 
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
     click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
@@ -67,6 +70,9 @@ fn an_idle_terminal_tab_closes_without_a_confirmation() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
     click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
@@ -86,6 +92,9 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
     click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()

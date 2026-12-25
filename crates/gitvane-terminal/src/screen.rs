@@ -30,6 +30,7 @@ pub struct FindHit {
     pub start_column: u16,
     pub end_column: u16,
     pub(crate) generation: u64,
+    pub(crate) reflow_epoch: u64,
 }
 
 impl PartialEq for FindHit {
@@ -186,6 +187,7 @@ pub(crate) struct Screen {
     scroll_generation: u64,
     last_history_size: usize,
     last_alt_screen: bool,
+    reflow_epoch: u64,
 }
 
 impl Screen {
@@ -217,6 +219,7 @@ impl Screen {
             scroll_generation: 0,
             last_history_size: 0,
             last_alt_screen: false,
+            reflow_epoch: 0,
         }
     }
 
@@ -230,12 +233,17 @@ impl Screen {
         self.last_history_size = history_size;
         if history_size > SCROLLBACK_TRIM_THRESHOLD {
             self.term.grid_mut().update_history(SCROLLBACK_LINES);
+            self.term.grid_mut().update_history(SCROLLBACK_HISTORY_CAPACITY);
             self.last_history_size = self.term.grid().history_size();
         }
     }
 
     pub(crate) fn scroll_generation(&self) -> u64 {
         self.scroll_generation
+    }
+
+    pub(crate) fn reflow_epoch(&self) -> u64 {
+        self.reflow_epoch
     }
 
     pub(crate) fn set_palette(&mut self, palette: TerminalPalette) {
@@ -365,6 +373,7 @@ impl Screen {
         };
         self.term.resize(dimensions);
         self.last_history_size = self.term.grid().history_size();
+        self.reflow_epoch += 1;
     }
 
     pub(crate) fn select(&mut self, change: SelectionChange) {
@@ -429,6 +438,7 @@ impl Screen {
     pub(crate) fn find_in_line(&self, query: &str, line: i32) -> Vec<FindHit> {
         let chars = self.row_chars(line);
         let generation = self.scroll_generation;
+        let reflow_epoch = self.reflow_epoch;
         ColumnText::build(&chars)
             .find_substrings(query)
             .into_iter()
@@ -437,6 +447,7 @@ impl Screen {
                 start_column,
                 end_column,
                 generation,
+                reflow_epoch,
             })
             .collect()
     }

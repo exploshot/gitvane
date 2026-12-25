@@ -9,7 +9,8 @@ use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
     PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
-    StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchWithChangesRequest,
+    StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchReturnOutcome,
+    SwitchReturnStatus, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -20,7 +21,6 @@ const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
 const SWITCH_REFUSED_CODE: &str = "switch_mutation_refused";
-const STASH_KEPT: &str = "local changes are kept in stash";
 const PULL_STASH_HELP: &str = "Stash local changes that block the pull, and leave them stashed";
 const PULL_CARRY_HELP: &str = "Carry local changes along when they block the pull";
 const PULL_UNTRACKED_HELP: &str = "Agree to stash all untracked files if any would be overwritten";
@@ -216,22 +216,29 @@ async fn pull_around_stash(
     let saved = target.mutate(MutationOperation::SaveStash { request: save }).await?;
     expect_mutation!(saved, SaveStash(entry), PULL_COMMAND);
     let pulled = target.transport(TransportOperation::Pull { request }, token).await;
-    let kept = format!("{STASH_KEPT} {}", entry.oid);
-    if !stash_goes_back(&pulled, changes.carry) {
-        let warning = changes.carry.then_some(kept);
-        return pulled.map(|response| TransportResponse { warning, ..response });
-    }
-    let restore = StashPopRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
-    match (pulled, target.mutate(MutationOperation::PopStash { request: restore }).await) {
-        (pulled, Ok(_)) => pulled,
-        (Ok(response), Err(failure)) => {
-            let warning = Some(format!("{kept}: {}", failure.message()));
-            Ok(TransportResponse { warning, ..response })
+    let (status, detail) = if stash_goes_back(&pulled, changes.carry) {
+        let restore =
+            StashPopRequest { index: entry.index, oid: entry.oid.clone(), reinstate_index: true };
+        match target.mutate(MutationOperation::PopStash { request: restore }).await {
+            Ok(_) => (SwitchReturnStatus::Applied, None),
+            Err(failure) => (SwitchReturnStatus::Kept, Some(failure.message())),
         }
-        (Err(source), Err(failure)) => {
-            let actions = format!("{kept}: {}", failure.message());
-            Err(Failure::PartialActions { source: Box::new(source), actions })
+    } else {
+        (SwitchReturnStatus::Kept, None)
+    };
+    let returned = SwitchReturnOutcome { stash_oid: entry.oid, status, detail };
+    match pulled {
+        Ok(mut response) => {
+            if let TransportResult::Pull(outcome) = &mut response.result {
+                outcome.local_changes = Some(returned);
+            }
+            Ok(response)
         }
+        Err(source) if returned.keeps_stash() => Err(Failure::PartialActions {
+            source: Box::new(source),
+            actions: views::switch_local_changes(&returned),
+        }),
+        Err(source) => Err(source),
     }
 }
 

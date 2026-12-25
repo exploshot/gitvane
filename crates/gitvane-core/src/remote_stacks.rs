@@ -18,6 +18,7 @@ use workspace_runtime::transport::TransportOperation;
 use git_engine::RepositoryCredentials;
 use providers::contract::auth::ApiToken;
 
+use crate::guarded_pull_request::preferred_remote;
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
@@ -186,16 +187,20 @@ fn linked_remote_name(
     discovery: &RepositoryLinkDiscovery,
     host: &str,
     full_path: &str,
-) -> Result<String> {
-    discovery
+) -> Result<Option<String>> {
+    let names: BTreeSet<&str> = discovery
         .identities
         .iter()
-        .find(|identity| {
+        .filter(|identity| {
             identity.host.eq_ignore_ascii_case(host)
                 && identity.full_path.eq_ignore_ascii_case(full_path)
         })
-        .map(|identity| identity.remote_name.clone())
-        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_REMOTE_MISSING.to_owned() })
+        .map(|identity| identity.remote_name.as_str())
+        .collect();
+    if names.is_empty() {
+        return Err(Error::Validation { reason: REMOTE_STACK_REMOTE_MISSING.to_owned() });
+    }
+    Ok(preferred_remote(&names).map(str::to_owned))
 }
 
 pub enum CachedOpenPullRequests {
@@ -227,7 +232,11 @@ pub async fn read_cached_open_pull_requests(
         LinkPlan::Ambiguous(_) => return unavailable(RemoteStackGap::AmbiguousRemotes),
         LinkPlan::Connect { repository, .. } => repository,
     };
-    let remote_name = linked_remote_name(&discovery, &repository.host, &repository.full_path)?;
+    let Some(remote_name) =
+        linked_remote_name(&discovery, &repository.host, &repository.full_path)?
+    else {
+        return unavailable(RemoteStackGap::AmbiguousRemotes);
+    };
     let account = store::RecordId::parse(&repository.provider_account_id)?;
     let cached = store
         .find_provider_repositories_by_accounts_and_full_path(

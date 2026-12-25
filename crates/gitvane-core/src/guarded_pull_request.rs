@@ -68,15 +68,19 @@ pub fn linked_remote_name(
         })
         .map(|identity| identity.remote_name.as_str())
         .collect();
-    let chosen = match names.iter().collect::<Vec<_>>()[..] {
-        [] => return Err(start_refused(PullRequestStartRejection::RemoteNotLinked)),
-        [only] => *only,
-        _ => names
-            .get(ORIGIN_REMOTE_NAME)
-            .copied()
-            .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteAmbiguous))?,
-    };
-    Ok(chosen.to_owned())
+    if names.is_empty() {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+    }
+    preferred_remote(&names)
+        .map(str::to_owned)
+        .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteAmbiguous))
+}
+
+pub(crate) fn preferred_remote<'a>(names: &BTreeSet<&'a str>) -> Option<&'a str> {
+    match names.iter().collect::<Vec<_>>()[..] {
+        [only] => Some(only),
+        _ => names.get(ORIGIN_REMOTE_NAME).copied(),
+    }
 }
 
 pub struct PreparedPullRequest {

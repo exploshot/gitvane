@@ -389,6 +389,26 @@ fn inspect(repo: &Repository, raw: &[u8], after: &Files) -> Result<u64, Error> {
     Ok(metadata.len())
 }
 
+pub(crate) fn unsavable_count(
+    repo: &Repository,
+    paths: &BTreeSet<Vec<u8>>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<usize, Error> {
+    if paths.len() > DISCARD_MAX_PATHS {
+        return Ok(paths.len());
+    }
+    let after: Files = paths.iter().map(|raw| (raw.clone(), (Oid::ZERO_SHA1, FILE_MODE))).collect();
+    let (mut size, mut unsavable) = (0u64, 0);
+    for raw in paths {
+        checkpoint()?;
+        match inspect(repo, raw, &after) {
+            Ok(bytes) => size = size.saturating_add(bytes),
+            Err(_) => unsavable += 1,
+        }
+    }
+    Ok(if size > DISCARD_MAX_REPO_BYTES { paths.len() } else { unsavable })
+}
+
 fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>, Entry)>, Error> {
     let root = workdir(repo)?;
     let relative = Path::new(OsStr::from_bytes(raw));

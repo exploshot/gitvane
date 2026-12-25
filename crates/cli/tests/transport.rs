@@ -810,3 +810,48 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
     assert_eq!(reply["result"]["data"]["localOid"], local.to_string());
     assert_eq!(bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(), Some(local));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
+    use crate::remote_repository_settings::{call, fixture};
+    const NOTES: &str = "notes.txt";
+    let lines = |first: &str, last: &str| format!("{first}\nb\nc\nd\ne\nf\ng\nh\n{last}\n");
+    let fixture = fixture().await;
+    let repository = &fixture.repository;
+    common::configure_identity(&repository.repo);
+    let base = common::commit_path(&repository.repo, NOTES, lines("a", "i"), "notes");
+    let branch = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(repository.temp.path(), "daemon-pull-remote.git");
+    add_remote(&repository.repo, "origin", &bare_path);
+    let seed = json_in(&repository.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let signature = test_support::signature("Remote fixture", "remote@example.invalid");
+    let reference = format!("refs/heads/{branch}");
+    let advance = |parent, files: &[(&str, &str)]| {
+        commit_child_tree(&bare, Some(&reference), parent, files, "advance", &signature)
+    };
+    let index_notes = || {
+        let mut index = repository.repo.index().unwrap();
+        index.read(true).unwrap();
+        let entry = index.get_path(Path::new(NOTES), 0).unwrap();
+        String::from_utf8(repository.repo.find_blob(entry.id).unwrap().content().to_vec()).unwrap()
+    };
+    let pull = ["pull", "--policy", "fast-forward-only", "--carry", "--include-untracked"];
+
+    let first = advance(base, &[(NOTES, &lines("remote", "i"))]);
+    std::fs::write(repository.path.join(NOTES), lines("a", "staged")).unwrap();
+    test_support::stage(&repository.repo, NOTES);
+    std::fs::write(repository.path.join(NOTES), lines("a", "unstaged")).unwrap();
+    let reply = call(&fixture, true, &pull).await;
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(index_notes(), lines("remote", "staged"), "{reply}");
+    let worktree = std::fs::read_to_string(repository.path.join(NOTES)).unwrap();
+    assert_eq!(worktree, lines("remote", "unstaged"));
+
+    advance(first, &[("advance.txt", "advanced\n")]);
+    std::fs::write(repository.path.join("advance.txt"), "local change\n").unwrap();
+    let reply = call(&fixture, true, &pull).await;
+    let stash = repository.repo.refname_to_id("refs/stash").expect("stash stays").to_string();
+    assert!(reply.to_string().contains(&stash), "{reply}");
+}

@@ -2164,7 +2164,7 @@ pub enum DeletionLoss {
     Branches { merged: Option<bool>, published: bool },
     Tag { commit_reachable: Option<bool> },
     Stash { files: usize, only_copy: bool },
-    Files { files: usize, bytes: u64, kept: bool },
+    Files { files: usize, bytes: u64, unsaved: usize },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -2272,14 +2272,18 @@ impl OperationConsequence {
                 }
                 .to_owned(),
             ],
-            DeletionLoss::Files { files, bytes, kept } => vec![
+            DeletionLoss::Files { files, bytes, unsaved } => vec![
                 format!("{at_least}{files} file(s), {bytes} bytes on disk."),
-                if *kept {
-                    "A copy is kept under Discarded changes."
-                } else {
-                    "Too large to keep a copy under Discarded changes."
-                }
-                .to_owned(),
+                match *unsaved {
+                    0 => "A copy is kept under Discarded changes.".to_owned(),
+                    lost if lost == *files => {
+                        format!("No copy can be kept: {lost} file(s) would be gone for good.")
+                    }
+                    lost => format!(
+                        "{lost} file(s) cannot be saved and would be gone for good; a copy of \
+                         the rest is kept under Discarded changes."
+                    ),
+                },
             ],
         }
     }

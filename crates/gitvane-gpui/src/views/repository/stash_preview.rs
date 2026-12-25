@@ -143,10 +143,8 @@ impl RepositoryView {
         let reference = preview.reference();
         let meta = preview.meta(chrono::Utc::now().timestamp());
         let base = short_oid(&preview.stash().parent_oid);
-        let drop_prompt = self
-            .confirming_stash
-            .as_ref()
-            .filter(|prompt| self.selected.as_ref() == Some(&prompt.row));
+        let drop_prompt =
+            self.confirming_stash.as_ref().filter(|prompt| prompt.oid == preview.stash().oid);
         stash_page(
             &StashPage {
                 reference: &reference,

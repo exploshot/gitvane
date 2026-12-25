@@ -43,7 +43,10 @@ impl RepositoryView {
             scroll: self.sidebar_scroll.clone(),
             section_states: self.section_states.clone(),
             collapsed_folders: self.collapsed_folders.clone(),
-            confirming_stash: self.confirming_stash.clone(),
+            confirming_stash: self.confirming_stash.clone().and_then(|mut prompt| {
+                prompt.row = data.stash_id_for_oid(&prompt.oid)?;
+                Some(prompt)
+            }),
             can_fetch: self.can_fetch_remotes(),
             cursor: self.sidebar_focus.cursor().cloned(),
             focus: self.sidebar_focus_handle.clone(),
@@ -187,23 +190,19 @@ impl RepositoryView {
         match step {
             StashDropStep::Ask => self.ask_stash_drop(row, cx),
             StashDropStep::Cancel => self.confirming_stash = None,
-            StashDropStep::Confirm => self.confirm_stash_drop(row, cx),
+            StashDropStep::Confirm => self.confirm_stash_drop(cx),
         }
         cx.notify();
     }
 
-    fn stash_oid(&self, row: &str) -> Option<(usize, String)> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return None;
-        };
-        let index = stash_index(row)?;
-        data.stashes.get(index).map(|stash| (index, stash.oid.clone()))
-    }
-
     fn ask_stash_drop(&mut self, row: &str, cx: &mut Context<Self>) {
-        let Some((_, oid)) = self.stash_oid(row) else {
+        let RepositoryState::Ready(data) = &self.state else {
             return;
         };
+        let Some(stash) = stash_index(row).and_then(|index| data.stashes.get(index)) else {
+            return;
+        };
+        let oid = stash.oid.clone();
         self.confirming_stash = Some(StashDropPrompt::checking(row, oid.clone()));
         let operation = DestructiveOperation::DropStash { oid: oid.clone() };
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
@@ -216,14 +215,16 @@ impl RepositoryView {
         });
     }
 
-    fn confirm_stash_drop(&mut self, row: &str, cx: &mut Context<Self>) {
-        let Some((index, oid)) = self.stash_oid(row) else {
+    fn confirm_stash_drop(&mut self, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
             return;
         };
-        let ready = self.confirming_stash.as_ref().is_some_and(|prompt| {
-            prompt.row == row && prompt.oid == oid && prompt.check.confirmable
-        });
-        if ready {
+        let index = self
+            .confirming_stash
+            .as_ref()
+            .filter(|prompt| prompt.check.confirmable)
+            .and_then(|prompt| data.stashes.iter().position(|stash| stash.oid == prompt.oid));
+        if let Some(index) = index {
             self.confirming_stash = None;
             self.plan_stash(index, ManagementModel::drop_stash, cx);
         }

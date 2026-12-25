@@ -165,7 +165,7 @@ fn deletion_previews_say_what_would_be_lost() {
             DeletionLoss::Branches { merged: Some(false), published: false },
             DeletionLoss::Tag { commit_reachable: Some(true) },
             DeletionLoss::Stash { files: 2, only_copy: true },
-            DeletionLoss::Files { files: 1, bytes: CHANGED_CONTENT.len() as u64, kept: true },
+            DeletionLoss::Files { files: 1, bytes: CHANGED_CONTENT.len() as u64, unsaved: 0 },
         ]
     );
     fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();

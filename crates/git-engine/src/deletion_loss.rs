@@ -3,14 +3,14 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{BranchType, DiffOptions, ErrorCode, Oid, Repository};
+use git2::{BranchType, DiffOptions, ErrorCode, Oid, ReferenceType, Repository};
 use shared_errors::{Error, Result};
 use shared_types::{DeletionLoss, DestructiveOperation, OperationConsequence};
 
 use crate::branch_containment::range_walk;
 use crate::checkout::{branch_merge_status, remote_branch_merge_status};
 use crate::consequences::MAX_CONSEQUENCE_ENTRIES;
-use crate::discard::{DISCARD_MAX_FILE_BYTES, DISCARD_MAX_PATHS, DISCARD_MAX_REPO_BYTES};
+use crate::discard::unsavable_count;
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::reset::{bounded_commits, bounded_diff_paths, diff_paths};
@@ -53,7 +53,7 @@ fn holders(repo: &Repository, excluded: &[String], remotes_only: bool) -> Result
         } else {
             HOLDER_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         };
-        if !held || excluded.contains(&name) {
+        if !held || reference.kind() != Some(ReferenceType::Direct) || excluded.contains(&name) {
             continue;
         }
         match reference.peel_to_commit() {
@@ -194,23 +194,18 @@ fn files(
         options.pathspec(spec);
     }
     let diff = repo.diff_index_to_workdir(None, Some(&mut options)).map_err(failed)?;
-    let (mut files, mut bytes, mut kept) = (0, 0_u64, true);
-    for raw in diff_paths(&diff).into_iter().take(MAX_CONSEQUENCE_ENTRIES) {
+    let changed = diff_paths(&diff);
+    let mut bytes = 0_u64;
+    for raw in changed.iter().take(MAX_CONSEQUENCE_ENTRIES) {
         checkpoint()?;
-        let size = match std::fs::symlink_metadata(workdir.join(Path::new(OsStr::from_bytes(&raw))))
-        {
-            Ok(metadata) => metadata.len(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => {
-                return Err(Error::Diff { detail: error.to_string() });
-            }
-        };
-        files += 1;
-        bytes = bytes.saturating_add(size);
-        kept &= size <= DISCARD_MAX_FILE_BYTES;
+        match std::fs::symlink_metadata(workdir.join(Path::new(OsStr::from_bytes(raw)))) {
+            Ok(metadata) => bytes = bytes.saturating_add(metadata.len()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::Diff { detail: error.to_string() }),
+        }
     }
-    kept &= files <= DISCARD_MAX_PATHS && bytes <= DISCARD_MAX_REPO_BYTES;
-    (preview.discarded_paths, preview.truncated) = bounded_diff_paths(&diff)?;
-    preview.loss = Some(DeletionLoss::Files { files, bytes, kept });
+    let unsaved = unsavable_count(repo, &changed, checkpoint)?;
+    preview.truncated = changed.len() > MAX_CONSEQUENCE_ENTRIES;
+    preview.loss = Some(DeletionLoss::Files { files: changed.len(), bytes, unsaved });
     Ok(())
 }

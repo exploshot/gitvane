@@ -282,7 +282,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
                 false,
                 action_press(on_action, action),
             );
-            menu_highlight(row, entry.linked).into_any_element()
+            menu_highlight(row, entry.linked).tab_stop(true).into_any_element()
         });
         v_flex()
             .child(preview)

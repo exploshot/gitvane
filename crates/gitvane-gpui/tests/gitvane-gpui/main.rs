@@ -62,6 +62,8 @@ mod diff_support;
 mod diff_viewer;
 #[path = "../discard.rs"]
 mod discard;
+#[path = "../dropdown_keys.rs"]
+mod dropdown_keys;
 #[path = "../excalidraw.rs"]
 mod excalidraw;
 #[path = "../external_browser.rs"]

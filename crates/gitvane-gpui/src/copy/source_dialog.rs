@@ -37,6 +37,7 @@ pub const REMOTE_SESSIONS_FAILED: &str = "Could not read the remote sessions.";
 pub const CLONE_DESTINATION_MISMATCH: &str =
     "Remote clone destination differs from the requested one.";
 pub const CLONE_CANCEL_FAILED: &str = "Could not cancel the clone.";
+pub const CLONE_CANCEL_TOO_LATE: &str = "The clone is already past the point where it can stop.";
 pub const CLONE_START_FAILED: &str = "Could not start the clone.";
 pub const CLONE_RECORD_FAILED: &str = "Cloned repository could not be added to recents.";
 pub const CLONE_PROGRESS_LOST: &str = "Clone progress notifications unavailable.";

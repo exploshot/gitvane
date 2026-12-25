@@ -266,7 +266,7 @@ pub use ref_row::{ref_row, ref_row_highlighted};
 pub use review_header_controls::{ReviewHeaderControls, review_header_controls};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
-pub use secret_field::{SecretField, secret_field, secret_input};
+pub use secret_field::{SecretField, forget_copied_secret, secret_field, secret_input};
 pub use section_caption::section_caption;
 pub use section_frame::section_frame;
 pub use section_header::{

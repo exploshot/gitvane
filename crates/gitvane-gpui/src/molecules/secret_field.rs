@@ -33,6 +33,10 @@ fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) -> bool {
     still_holds
 }
 
+pub fn forget_copied_secret(value: &str, cx: &mut App) {
+    clear_clipboard_if_hash_matches(cx, ClipboardString::text_hash(value));
+}
+
 fn copy_concealed(value: &SharedString, cx: &mut App) {
     let text = value.to_string();
     let hash = ClipboardString::text_hash(&text);

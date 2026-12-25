@@ -6,7 +6,7 @@ use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_it
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
-use team_docs::SpaceId;
+use team_docs::{AdmissionCode, SpaceId};
 use tokio::sync::broadcast::error::RecvError;
 use workspace_runtime::live_spaces::{SpaceEvent, SpaceNotice, SpaceReport};
 use workspace_runtime::space_admin::AdminOutcome;
@@ -20,7 +20,7 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ManagedPage, SpaceAction, SpaceDialog, SpaceSecret, SpaceState, SpaceStep, SpacesModel,
 };
-use crate::molecules::DialogFocus;
+use crate::molecules::{DialogFocus, forget_copied_secret};
 use crate::organisms::{space_dialog, space_link_group, space_page};
 use crate::space_backend::{Held, Next, SpaceBackend, advance, new_recovery_code};
 
@@ -315,6 +315,9 @@ impl SpacesView {
         dialog.busy = true;
         let text = SpaceSecret::new(dialog.text.trim().to_owned());
         let (step, choice) = (dialog.step.clone(), dialog.choice);
+        if matches!(step, SpaceStep::JoinCode { .. }) && AdmissionCode::decode(&text).is_ok() {
+            forget_copied_secret(&text, cx);
+        }
         let held = std::mem::take(&mut self.held);
         let working = self.backend.call(|service| advance(service, step, choice, text, held));
         self.spawn_tracked(copy::JOB_SPACE_WORK, working, cx, |view, outcome, cx| match outcome {

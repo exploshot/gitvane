@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use redb::ReadableDatabase;
 use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 
 use crate::StoreHandle;
-use crate::cache_retention::{ACCOUNT_EMAIL_LOGINS_CACHE_KIND, digest_key};
+use crate::cache_retention::{
+    ACCOUNT_EMAIL_LOGINS_CACHE_KIND, commit_entry, digest_key, read_entry,
+};
 use crate::error::store_err;
 use crate::schema::ACCOUNT_EMAIL_LOGINS_CACHE_TABLE;
 
@@ -35,15 +36,10 @@ pub fn get_account_email_logins(
     repository_id: &str,
 ) -> Result<Option<CachedEmailLogins>, Error> {
     let table_name = ACCOUNT_EMAIL_LOGINS_CACHE_TABLE.name();
-    let transaction = database.begin_read().map_err(store_err("begin_read", table_name))?;
-    let table = transaction
-        .open_table(ACCOUNT_EMAIL_LOGINS_CACHE_TABLE)
-        .map_err(store_err("open_table", table_name))?;
     let key = cache_key(connection_id, repository_id);
-    let Some(value) = table.get(key.as_slice()).map_err(store_err("get", table_name))? else {
-        return Ok(None);
-    };
-    serde_json::from_slice(value.value()).map(Some).map_err(store_err("decode", table_name))
+    read_entry(database, ACCOUNT_EMAIL_LOGINS_CACHE_TABLE, &key, |value| {
+        serde_json::from_slice(value).map_err(store_err("decode", table_name))
+    })
 }
 
 pub fn put_account_email_logins(
@@ -52,15 +48,14 @@ pub fn put_account_email_logins(
     repository_id: &str,
     cached: &CachedEmailLogins,
 ) -> Result<(), Error> {
-    let table_name = ACCOUNT_EMAIL_LOGINS_CACHE_TABLE.name();
-    let value = serde_json::to_vec(cached).map_err(store_err("encode", table_name))?;
-    let transaction = database.begin_write().map_err(store_err("begin_write", table_name))?;
-    crate::cache_retention::put(
-        &transaction,
+    let value = serde_json::to_vec(cached)
+        .map_err(store_err("encode", ACCOUNT_EMAIL_LOGINS_CACHE_TABLE.name()))?;
+    commit_entry(
+        database,
+        ACCOUNT_EMAIL_LOGINS_CACHE_TABLE,
         ACCOUNT_EMAIL_LOGINS_CACHE_KIND,
         CACHE_SCOPE,
         &cache_key(connection_id, repository_id),
         &value,
-    )?;
-    transaction.commit().map_err(store_err("commit", table_name))
+    )
 }

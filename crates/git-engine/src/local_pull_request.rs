@@ -1500,6 +1500,9 @@ fn name_head_branches(
     repository: &Repository,
     records: &mut [LocalPullRequest],
 ) -> Result<(), Error> {
+    if records.is_empty() {
+        return Ok(());
+    }
     let failed = |error| git_err("list_local_pull_request_branches", error);
     let mut heads: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     for branch in repository.branches(Some(BranchType::Local)).map_err(failed)? {

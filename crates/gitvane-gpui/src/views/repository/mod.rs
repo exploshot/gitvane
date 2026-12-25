@@ -1722,7 +1722,7 @@ enum WorkdirCompare {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DiffSlot {
+pub(super) enum DiffSlot {
     History = 0,
     Review = 1,
 }

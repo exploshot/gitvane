@@ -143,15 +143,15 @@ fn looks_like_path(word: &str) -> bool {
 
 fn split_line_column(word: &str) -> (&str, Option<u32>, Option<u32>) {
     let parts: Vec<&str> = word.split(LINE_COLUMN_SEPARATOR).collect();
-    if parts.len() == 3 {
-        if let (Ok(line), Ok(column)) = (parts[1].parse::<u32>(), parts[2].parse::<u32>()) {
-            return (parts[0], Some(line), Some(column));
-        }
+    if parts.len() == 3
+        && let (Ok(line), Ok(column)) = (parts[1].parse::<u32>(), parts[2].parse::<u32>())
+    {
+        return (parts[0], Some(line), Some(column));
     }
-    if parts.len() == 2 {
-        if let Ok(line) = parts[1].parse::<u32>() {
-            return (parts[0], Some(line), None);
-        }
+    if parts.len() == 2
+        && let Ok(line) = parts[1].parse::<u32>()
+    {
+        return (parts[0], Some(line), None);
     }
     (word, None, None)
 }

@@ -21,11 +21,11 @@ impl InputQueue {
         }
         if !bytes.is_empty() {
             self.input_bytes += bytes.len();
-            if let Some((last, false)) = self.chunks.back_mut() {
-                if last.len().saturating_add(bytes.len()) <= READ_BYTES {
-                    last.extend_from_slice(bytes);
-                    return Ok(());
-                }
+            if let Some((last, false)) = self.chunks.back_mut()
+                && last.len().saturating_add(bytes.len()) <= READ_BYTES
+            {
+                last.extend_from_slice(bytes);
+                return Ok(());
             }
             self.chunks.push_back((bytes.to_vec(), false));
         }

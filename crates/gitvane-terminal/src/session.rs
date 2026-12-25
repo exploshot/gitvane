@@ -253,13 +253,13 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
             lifetime.escalated = true;
             return Ok(());
         }
-        if last_resize.elapsed() >= RESIZE_INTERVAL {
-            if let Some(size) = shared.resize.lock().take() {
-                pty::resize_pty(controller, size).map_err(std::io::Error::other)?;
-                shared.screen.lock().resize(size);
-                last_resize = Instant::now();
-                notify(shared);
-            }
+        if last_resize.elapsed() >= RESIZE_INTERVAL
+            && let Some(size) = shared.resize.lock().take()
+        {
+            pty::resize_pty(controller, size).map_err(std::io::Error::other)?;
+            shared.screen.lock().resize(size);
+            last_resize = Instant::now();
+            notify(shared);
         }
         let ended = shared.child.lock().ended.is_some();
         if ended

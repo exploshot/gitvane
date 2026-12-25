@@ -1,8 +1,11 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, PackBuilderStage, Repository};
+use rustix::fs::OFlags;
+use rustix::process::geteuid;
 use shared_errors::Error;
 use tempfile::TempDir;
 
@@ -21,7 +24,8 @@ const DEFAULT_PACK_MODE: u32 = 0;
 const UNPACKED_PREFIX: &str = ".gitvane-bundle-";
 const COMMON_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/heads/master"];
 const CANCELLED: &str = "the clone was cancelled";
-const LINKED_OTHER_KIND: &str = "an object file of the source is not a regular file";
+const LINKED_OTHER_KIND: &str = "an object file of the source changed while it was cloned";
+const OBJECT_FILE_MODE: u32 = 0o444;
 
 const BUNDLE_READ_BYTES: usize = 64 * 1024;
 const MAX_BUNDLE_HEADER_BYTES: u64 = 8 * 1024 * 1024;
@@ -192,13 +196,37 @@ fn share_object_files(
         if let Some(directory) = target.parent() {
             fs::create_dir_all(directory).map_err(io_failure)?;
         }
-        if fs::hard_link(&original, &target).is_err() {
-            fs::copy(&original, &target).map_err(io_failure)?;
-        } else if !fs::symlink_metadata(&target).map_err(io_failure)?.is_file() {
+        if !is_own_file(&original)? || fs::hard_link(&original, &target).is_err() {
+            copy_object_file(&original, &target)?;
+        } else if !is_own_file(&target)? {
             return Err(refused(LINKED_OTHER_KIND));
         }
     }
     advance(progress, files.len(), files.len())
+}
+
+fn is_own_file(path: &Path) -> Result<bool, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(io_failure)?;
+    Ok(metadata.is_file() && metadata.uid() == geteuid().as_raw())
+}
+
+fn copy_object_file(original: &Path, target: &Path) -> Result<(), Error> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let mut original = File::options()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(original)
+        .map_err(io_failure)?;
+    if !original.metadata().map_err(io_failure)?.is_file() {
+        return Err(refused(LINKED_OTHER_KIND));
+    }
+    let mut target = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(OBJECT_FILE_MODE)
+        .open(target)
+        .map_err(io_failure)?;
+    io::copy(&mut original, &mut target).map(|_| ()).map_err(io_failure)
 }
 
 fn list_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<bool, Error> {

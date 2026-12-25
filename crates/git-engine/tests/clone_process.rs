@@ -506,6 +506,60 @@ fn the_post_checkout_hook_of_the_user_runs_after_a_clone() {
 }
 
 #[test]
+fn a_clone_never_runs_a_hook_from_the_cloned_files() {
+    if !isolated_case("a_clone_never_runs_a_hook_from_the_cloned_files") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", root.path()) };
+    let configuration = root.path().join(".gitconfig");
+    std::fs::write(&configuration, "").unwrap();
+    let (source, _) = local_source(root.path(), "");
+    let ran = root.path().join("hook-ran");
+    let script = format!("#!/bin/sh\ntouch {}\n", ran.display());
+    let hooks = [".githooks/post-checkout", "post-checkout"];
+    std::fs::create_dir(source.join(".githooks")).unwrap();
+    for hook in hooks {
+        std::fs::write(source.join(hook), &script).unwrap();
+        std::fs::set_permissions(source.join(hook), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    let repository = git2::Repository::open(&source).unwrap();
+    let mut index = repository.index().unwrap();
+    for hook in hooks {
+        index.add_path(Path::new(hook)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    let head = repository
+        .commit(Some("HEAD"), &signature, &signature, "hooks", &tree, &[&parent])
+        .unwrap();
+    let inside = root.path().join("inside");
+    let mut cloned = 0;
+    for (name, hooks_path) in [
+        ("relative", ".githooks"),
+        ("empty", ""),
+        ("inside", inside.join(".githooks").to_str().unwrap()),
+    ] {
+        std::fs::write(&configuration, format!("[core]\n\thooksPath = \"{hooks_path}\"\n"))
+            .unwrap();
+        let destination = root.path().join(name);
+        let completion =
+            clone_process(source.to_str().unwrap(), &destination, CloneDepthMode::Full)
+                .run(|_| {})
+                .unwrap();
+        assert_cloned(completion, &destination, head);
+        let hook = std::fs::metadata(destination.join(hooks[0])).unwrap();
+        assert_ne!(hook.permissions().mode() & 0o100, 0);
+        assert!(!ran.exists(), "{name}");
+        cloned += 1;
+    }
+    assert_eq!(cloned, 3);
+}
+
+#[test]
 fn cancelling_a_clone_stops_a_running_smudge_filter() {
     if !isolated_case("cancelling_a_clone_stops_a_running_smudge_filter") {
         return;

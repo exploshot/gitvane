@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
+use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,10 +13,11 @@ use crate::checkout_encoding::encode_checked_out_files;
 use crate::checkout_filters::{materialize_from, require_unfiltered_checkout};
 use crate::clone_source::CloneSource;
 use crate::credentials::{RemoteIntent, RepositoryCredentials};
-use crate::git_environment::with_unattended_processes;
+use crate::git_environment::{HOOKS_PATH_CONFIG, optional_config, with_unattended_processes};
 use crate::remote_guard::FirstSeen;
 use crate::remotes::{RemoteSession, SshContext, fetch_url};
 use crate::repository::git_err;
+use crate::worktrees::POST_CHECKOUT_HOOK;
 use git2::build::{CheckoutBuilder, CloneLocal, RepoBuilder};
 use git2::{
     ErrorCode, FetchOptions, Oid, Remote, RemoteRedirect, Repository, RepositoryInitOptions,
@@ -39,6 +41,8 @@ const SHALLOW_TRANSFER_DEPTH: i32 = 1;
 const SHALLOW_FILE: &str = "shallow";
 const NO_COMMIT: [ErrorCode; 3] = [ErrorCode::Peel, ErrorCode::InvalidSpec, ErrorCode::NotFound];
 const CHECKOUT_PROGRAM_LIMIT: Duration = Duration::from_secs(30 * 60);
+const UNREACHABLE_HOOK: [ErrorKind; 3] =
+    [ErrorKind::NotFound, ErrorKind::NotADirectory, ErrorKind::PermissionDenied];
 const GIT_DIRECTORY: &str = ".git";
 const SOURCE_NOT_COPIED: &str = "the objects of the source were not copied";
 const CLONE_CANCELLED: &str = "the clone was cancelled";
@@ -346,6 +350,9 @@ impl CloneProcess {
         let git_directory = path.join(GIT_DIRECTORY);
         let repository = Repository::open(&git_directory).map_err(failed)?;
         let none = crate::validation::repository_zero_oid(&repository).map_err(failed)?;
+        if !hook_is_outside_the_clone(&repository, path)? {
+            return Ok(());
+        }
         let head = Oid::from_str(head).map_err(failed)?;
         with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
             crate::worktrees::run_post_checkout_hook(
@@ -357,6 +364,31 @@ impl CloneProcess {
             )
         })
     }
+}
+
+fn hook_is_outside_the_clone(repository: &Repository, clone: &Path) -> Result<bool> {
+    let config =
+        crate::caller_config::load(Some(repository), GitEnvironmentPolicy::ScrubInherited)?;
+    let Some(hooks) = optional_config(config.get_path(HOOKS_PATH_CONFIG), CLONE_OPERATION)? else {
+        return Ok(true);
+    };
+    if !hooks.is_absolute() {
+        return Ok(false);
+    }
+    let resolved = |path: &Path| match path.canonicalize() {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if UNREACHABLE_HOOK.contains(&error.kind()) => Ok(None),
+        Err(error) => Err(spawn_refusal(error.to_string())),
+    };
+    let Some(clone) = resolved(clone)? else { return Ok(false) };
+    let hook = hooks.join(POST_CHECKOUT_HOOK);
+    for path in hook.ancestors() {
+        match resolved(path)? {
+            Some(path) if !path.starts_with(&clone) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 struct Reporter<'a, F> {

@@ -8,11 +8,11 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
-use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
+use shared_types::agent_tooling::{McpServerActivation, ToolCallRecord};
 use shared_types::repository_configuration::{ConfigurationScope, SCOPE_KEY_SEPARATOR};
 use store::{
     AgentRunRecord, append_tool_call, list_server_activations, list_tool_calls, open_app_sql_store,
-    put_model_provenance, set_server_activation,
+    set_server_activation,
 };
 
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
@@ -129,20 +129,6 @@ fn call_record_with_sequence(decision: Value, digest: &str, sequence: u64) -> To
     .expect("tool call fixture")
 }
 
-fn provenance(model: &str) -> ModelProvenance {
-    serde_json::from_value(json!({
-        "runId": run_record().run.run_id.to_hex(),
-        "fence": TOOL_FENCE,
-        "lane": "subscriptionCli",
-        "accountId": ACCOUNT_ID,
-        "cli": "codex",
-        "cliVersion": "1.2.3",
-        "modelId": model,
-        "mcpProtocolVersion": "2026-07-28"
-    }))
-    .expect("model provenance fixture")
-}
-
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().build().expect("runtime")
 }
@@ -165,13 +151,6 @@ fn exact_tool_replay_is_idempotent_and_altered_digest_is_rejected() {
     let listed = runtime.block_on(list_tool_calls(&store, &run.run.run_id)).expect("list calls");
     assert_eq!(listed.len(), EXPECTED_SINGLE_ROW as usize);
     assert_eq!(listed[0], record);
-    let first = provenance("model-1");
-    runtime.block_on(put_model_provenance(&store, &first)).expect("first provenance");
-    runtime.block_on(put_model_provenance(&store, &first)).expect("provenance replay");
-    assert!(matches!(
-        runtime.block_on(put_model_provenance(&store, &provenance("model-2"))),
-        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-    ));
     drop(store);
     let reopened = open_app_sql_store(directory.path()).expect("reopen");
     let reloaded = runtime.block_on(list_tool_calls(&reopened, &run.run.run_id)).expect("reload");

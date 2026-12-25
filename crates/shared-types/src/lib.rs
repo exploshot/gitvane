@@ -57,11 +57,10 @@ pub use agent_runtime::{
 };
 pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
-    LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
-    PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    SavedToolApproval, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput,
-    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
-    ToolingConfigurationStatus,
+    LimitSignal, McpServerActivation, McpServerStatus, ModelLane, PositiveTimestamp, ResetTime,
+    RoleToolTemplate, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApproval,
+    ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -2403,9 +2402,6 @@ pub use feedback::{
     FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackLogPreview,
     FeedbackReceipt, FeedbackReporter,
 };
-
-mod youtrack;
-pub use youtrack::IssuePreviewDto;
 
 mod issue_source;
 mod issue_tracker;

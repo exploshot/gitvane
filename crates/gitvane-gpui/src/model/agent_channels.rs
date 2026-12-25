@@ -330,7 +330,7 @@ impl AgentChannelsModel {
                     .iter()
                     .map(|tool| copy::tooling_tool(*tool))
                     .collect::<Vec<_>>()
-                    .join(copy::AGENT_CHANNELS_LIST_SEPARATOR),
+                    .join(copy::LIST_SEPARATOR),
                 self.scope()
                     .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, copy::tooling_scope(scope)))
                     .into_iter()

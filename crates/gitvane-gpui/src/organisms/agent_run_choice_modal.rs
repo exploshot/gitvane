@@ -11,12 +11,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_click, action_press_if, button, muted_text,
-    secondary_button, section_title,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, action_press, action_press_if, button,
+    muted_text, secondary_button, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_ACCESS_MODAL_BODY_ID, AGENT_ACCESS_MODAL_CANCEL_ID, AGENT_ACCESS_MODAL_CONFIRM_ID,
+    AGENT_ACCESS_DOCS_ID, AGENT_ACCESS_MODAL_BODY_ID, AGENT_ACCESS_MODAL_CANCEL_ID,
+    AGENT_ACCESS_MODAL_CONFIRM_ID,
 };
 use crate::model::{AgentRunAction, StartAnswer};
 use crate::molecules::radio_row;
@@ -64,6 +65,7 @@ pub struct AgentAccessModal<'a> {
     pub confirm_label: &'static str,
     pub can_confirm: bool,
     pub focus: &'a FocusHandle,
+    pub documented: bool,
 }
 
 pub fn agent_access_modal(
@@ -75,7 +77,13 @@ pub fn agent_access_modal(
     let on_pick: ActionHandler<StartAnswer> =
         Rc::new(move |answer, cx| pick(AgentRunAction::PickStartAnswer(answer), cx));
     let footer = modal_footer()
-        .child(div().flex_1())
+        .child(div().flex_1().flex().children(question.documented.then(|| {
+            text_action(
+                AGENT_ACCESS_DOCS_ID,
+                copy::AGENT_ACCESS_DOCS_LINK,
+                action_press(on_action, AgentRunAction::OpenAgentsDocs),
+            )
+        })))
         .child(secondary_button(
             AGENT_ACCESS_MODAL_CANCEL_ID,
             copy::CANCEL,

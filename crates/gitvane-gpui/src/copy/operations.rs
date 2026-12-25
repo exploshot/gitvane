@@ -192,7 +192,7 @@ pub fn conflict_pick_lines(side_name: &str) -> String {
     format!("Pick lines from {side_name}")
 }
 
-pub const CONFLICT_WHOLE_FILE: &str = "Whole file";
+pub const WHOLE_FILE: &str = "Whole file";
 pub const CONFLICT_ANCESTOR_PRESENT: &str = "Common ancestor available";
 pub const CONFLICT_CASE_BOTH_MODIFIED: &str = "Both modified";
 pub const CONFLICT_CASE_ADD_ADD: &str = "Added on both sides";

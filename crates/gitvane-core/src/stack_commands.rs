@@ -883,17 +883,15 @@ fn leaving_the_restack(
 }
 
 pub fn preview_stack_restack_impl(
-    services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
     data_dir: &Path,
 ) -> shared_errors::Result<StackPreview> {
-    preview_stack_subtree_restack_impl(services, repo_path, stack, identity_path, data_dir, None)
+    preview_stack_subtree_restack_impl(repo_path, stack, identity_path, data_dir, None)
 }
 
 pub fn preview_stack_subtree_restack_impl(
-    _services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
@@ -1337,10 +1335,8 @@ pub fn refresh_stack_restore_checkouts_impl(
 pub fn create_stack_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
-    _repo_path: String,
     stack: Stack,
     canonical: PathBuf,
-    _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
     let workspace = restack_workspace(&canonical)?;
     let repository_identity = workspace.repository_identity;
@@ -1539,12 +1535,9 @@ pub fn rename_stack_impl(
 }
 
 pub fn delete_stack_impl(
-    _services: &StackServices,
     store: Arc<store::SqlStore>,
-    _repo_path: String,
     stack_id: String,
     canonical: PathBuf,
-    _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<()> {
     let workspace = restack_workspace(&canonical)?;
     if block_on(
@@ -1584,7 +1577,6 @@ pub fn delete_stack_impl(
 }
 
 pub fn reconcile_stack_impl(
-    _services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
@@ -1605,7 +1597,6 @@ pub fn sync_stack_impl(
     mut stack: Stack,
     adopted_rewrites: &[String],
     canonical: PathBuf,
-    _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
     verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
@@ -1684,7 +1675,6 @@ pub fn sync_stack_impl(
 }
 
 pub fn get_stack_provider_projection_impl(
-    _services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
@@ -1701,7 +1691,6 @@ pub fn get_stack_provider_projection_impl(
 }
 
 pub fn get_stack_navigation_view_impl(
-    _services: &StackServices,
     repo_path: String,
     stack: Stack,
     branch_name: String,
@@ -1721,13 +1710,11 @@ pub fn get_stack_navigation_view_impl(
 }
 
 pub fn detect_stack_merge_impl(
-    _services: &StackServices,
     repo_path: String,
     parent_tip_oid: String,
     fork_oid: String,
     upstream_tip_oid: String,
     provider_hint: StackMergeProviderHint,
-    _identity_path: PathBuf,
 ) -> shared_errors::Result<StackMergeDetection> {
     let target = repo_path.clone();
     let detector = git_engine::StackMergeDetector::open(
@@ -1912,7 +1899,7 @@ fn stack_import_application(
     let mut imported = Vec::with_capacity(plan.imported_stacks.len());
     for stack in &plan.imported_stacks {
         let created_at =
-            stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
+            stack_created_at(store, stack.id.as_str(), repository_identity, timestamp)?;
         let record = (services.stack_to_stored)(stack, created_at, timestamp)?;
         let import =
             (services.stack_import_record_for)(stack).ok_or_else(|| Error::Validation {
@@ -1926,7 +1913,7 @@ fn stack_import_application(
     let mut rewritten = Vec::with_capacity(plan.rewritten_existing_stacks.len());
     for stack in &plan.rewritten_existing_stacks {
         let created_at =
-            stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
+            stack_created_at(store, stack.id.as_str(), repository_identity, timestamp)?;
         rewritten.push((services.stack_to_stored)(stack, created_at, timestamp)?);
     }
     Ok(store::StackImportApplication {
@@ -1943,7 +1930,6 @@ fn stack_import_application(
 }
 
 fn stack_created_at(
-    _services: &StackServices,
     store: &store::SqlStore,
     stack_id: &str,
     repository_identity: &str,
@@ -2116,7 +2102,7 @@ pub fn adopt_stack_candidate_impl(
         });
     match into_stack_id {
         None if candidate.overlapping_stack_ids.is_empty() => {
-            create_stack_impl(services, store, repo_path, candidate.stack, canonical, job_context)
+            create_stack_impl(services, store, candidate.stack, canonical)
         }
         Some(target_id)
             if candidate.overlapping_stack_ids.len() == 1

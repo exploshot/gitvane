@@ -158,6 +158,7 @@ pub(crate) fn analyze_cargo_cached(
                 raw: declaration.requirement.clone(),
                 span: Some(declaration.span),
                 kind: declaration.kind,
+                section: Some(declaration.section.clone()),
             },
             resolved: None,
             resolution_state: ResolutionState::Unresolved,

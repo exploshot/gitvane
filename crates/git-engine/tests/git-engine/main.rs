@@ -65,6 +65,8 @@ mod commit_graph_window;
 mod commit_heat;
 #[path = "../commit_identity.rs"]
 mod commit_identity;
+#[path = "../commit_message_rules.rs"]
+mod commit_message_rules;
 #[path = "../commit_row_actions.rs"]
 mod commit_row_actions;
 #[path = "../commit_subprocess_environment.rs"]
@@ -106,6 +108,8 @@ mod diff_root_commit;
 mod diff_stats_filters;
 #[path = "../diff_stats_symlink.rs"]
 mod diff_stats_symlink;
+#[path = "../diff_tree_to_index.rs"]
+mod diff_tree_to_index;
 #[path = "../diff_tree_to_workdir.rs"]
 mod diff_tree_to_workdir;
 #[path = "../discard.rs"]

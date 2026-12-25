@@ -115,10 +115,7 @@ impl CommitCardView {
             picture: None,
             committer: SharedString::from(node.committer.name.clone()),
             committer_email: SharedString::from(node.committer.email.clone()),
-            when: SharedString::from(format!(
-                "{date}{}{relative}",
-                copy::COMMIT_CARD_DATE_SEPARATOR
-            )),
+            when: SharedString::from(format!("{date}{}{relative}", copy::DOT_SEPARATOR)),
             parents: node.parents.clone(),
             refs,
         }

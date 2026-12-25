@@ -262,7 +262,7 @@ fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationActio
     let position = file.hunk_position();
     let position_label = match position {
         Some((current, total)) => copy::diff_change_position(current, total),
-        None => copy::CONFLICT_WHOLE_FILE.to_owned(),
+        None => copy::WHOLE_FILE.to_owned(),
     };
     hunk_stepper(
         HunkStepper {

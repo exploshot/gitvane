@@ -16,6 +16,7 @@ use workspace_runtime::agent_tooling::{
     RunTooling, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::code_index::CodeIndexService;
+use workspace_runtime::code_notes::KeyVault;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -61,6 +62,18 @@ fn queued_run() -> store::AgentRunRecord {
     }
 }
 
+struct NoKeys;
+
+impl KeyVault for NoKeys {
+    fn read(&self) -> shared_errors::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn write(&self, _secret: &[u8]) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn registration_uses_the_shared_host_with_and_without_bus() {
     let scratch = tempfile::tempdir().expect("temporary store directory");
@@ -79,6 +92,7 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
         Arc::clone(&store),
         None,
         Arc::clone(&code_index),
+        Arc::new(NoKeys),
     );
     let with_bus = SharedMcpHost::new(
         tooling,
@@ -87,6 +101,7 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
         Arc::clone(&store),
         Some(BusService::new(store.bus().expect("bus store"))),
         code_index,
+        Arc::new(NoKeys),
     );
     let effective = EffectiveConfiguration {
         schema_version: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,

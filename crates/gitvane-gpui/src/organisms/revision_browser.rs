@@ -6,9 +6,8 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rg
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, edit_action,
-    icon_button, mono_text, muted_text, press, press_if, pressable, scrolled_rows, text_input,
-    virtual_list,
+    ActionHandler, ButtonKind, action_click, button, edit_action, mono_text, muted_text, press,
+    press_if, pressable, scrolled_rows, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,7 +21,7 @@ use crate::model::{
 use crate::organisms::image_sheet;
 use crate::organisms::{
     ModalSections, ModalShell, SourceEditor, modal_bar, modal_empty, modal_footer, modal_shell,
-    source_editor,
+    modal_title_bar, source_editor,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -64,21 +63,13 @@ pub fn revision_browser(
 }
 
 fn header(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {
-    modal_bar()
-        .child(
-            div()
-                .type_primary()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(copy::revision_browser_title(props.short_revision)),
-        )
-        .child(div().flex_1())
-        .child(icon_button(
-            REVISION_BROWSER_CLOSE_ID,
-            IconName::X,
-            copy::REVISION_BROWSER_CLOSE,
-            IconButtonKind::Chrome,
-            press(action_click(on_action, RevisionBrowserAction::Close)),
-        ))
+    modal_title_bar(
+        copy::revision_browser_title(props.short_revision),
+        None::<Div>,
+        REVISION_BROWSER_CLOSE_ID,
+        copy::REVISION_BROWSER_CLOSE,
+        press(action_click(on_action, RevisionBrowserAction::Close)),
+    )
 }
 
 fn toolbar(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {

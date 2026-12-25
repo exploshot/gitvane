@@ -44,7 +44,11 @@ pub(crate) fn require_claimable_document(
         DocumentHolding::Unowned => {
             matches!(
                 TeamDocumentKind::for_document(document),
-                Some(TeamDocumentKind::Threads | TeamDocumentKind::ReviewState)
+                Some(
+                    TeamDocumentKind::Threads
+                        | TeamDocumentKind::ReviewState
+                        | TeamDocumentKind::CodeNotes
+                )
             ) && !store::list_team_changes(store, document)?.is_empty()
         }
     };

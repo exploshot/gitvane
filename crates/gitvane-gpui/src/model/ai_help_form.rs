@@ -1,4 +1,4 @@
-use gitvane_core::ai_help::{AiHelpConsentRecord, LocalAiHelpProblem, LocalAiHelpSearch};
+use gitvane_core::ai_help::{LocalAiHelpProblem, LocalAiHelpSearch};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
@@ -53,7 +53,7 @@ pub enum AiHelpAction {
     Find,
     Test,
     Save,
-    BeginRevoke(AiHelpConsentRecord),
+    BeginRevoke { id: String, subject: String },
     OpenModelProviders,
 }
 

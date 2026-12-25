@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, FocusHandle, Styled, Window};
+use gpui::{AnyElement, App, Context, FocusHandle, Window};
 
-use super::guarded_overlay;
+use super::confirmation_overlay;
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
@@ -12,7 +12,6 @@ use crate::model::times::epoch_seconds;
 use crate::model::{DiscardsModalAction, DiscardsModalModel};
 use crate::organisms::{
     DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
-    modal_frame,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -139,12 +138,9 @@ impl RepositoryView {
                 id,
                 &Self::discards_modal_handler(cx),
             );
-            guarded_overlay(
-                modal_frame(panel).bg(gpui::transparent_black()),
-                &self.discards_modal.delete_focus,
-                cx,
-                |view, _, cx| view.discards_modal_action(DiscardsModalAction::CancelDelete, cx),
-            )
+            confirmation_overlay(panel, &self.discards_modal.delete_focus, cx, |view, _, cx| {
+                view.discards_modal_action(DiscardsModalAction::CancelDelete, cx)
+            })
         })
     }
 }

@@ -96,6 +96,46 @@ pub(super) fn rewrite_keyspace<V>(
     Ok(())
 }
 
+const LEGACY_VALUE_FORMAT: u8 = 1;
+
+pub(super) fn value_parts<'a>(
+    stored: &'a [u8],
+    keyspace: &str,
+) -> Result<(RecordVersion, u8, &'a [u8]), Error> {
+    let (version, value) = split_record(stored, keyspace)?;
+    let (format, payload) = value
+        .split_first()
+        .ok_or_else(|| store_failure("migrate", keyspace, "value format byte missing"))?;
+    Ok((version, *format, payload))
+}
+
+pub(super) fn legacy_payload<'a>(
+    stored: &'a [u8],
+    keyspace: &str,
+) -> Result<(RecordVersion, &'a [u8]), Error> {
+    let (version, format, payload) = value_parts(stored, keyspace)?;
+    if format != LEGACY_VALUE_FORMAT {
+        return Err(Error::Migration {
+            version_found: u32::from(format),
+            version_expected: u32::from(LEGACY_VALUE_FORMAT),
+        });
+    }
+    Ok((version, payload))
+}
+
+pub(super) fn append_to_values<V: DeserializeOwned>(
+    table: &mut EngineTable<'_>,
+    keyspace: &Keyspace<V>,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    rewrite_keyspace(table, keyspace, |stored| {
+        legacy_payload(stored, keyspace.name())?;
+        let upgraded = [stored, suffix].concat();
+        keyspace.decode_record(&upgraded)?;
+        Ok(upgraded)
+    })
+}
+
 pub(super) fn clear_prefix(
     table: &mut EngineTable<'_>,
     prefix: &[u8],

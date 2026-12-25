@@ -72,4 +72,17 @@ macro_rules! text_newtype {
     };
 }
 
-pub(crate) use {sql_text_column, text_column, text_newtype};
+macro_rules! column_labels {
+    ($vis:vis $label:ident($value:ty), $parse:ident -> $name:ident, |$raw:ident| $invalid:expr,
+     { $($variant:ident => $text:literal),+ $(,)? }) => {
+        $vis fn $label(value: $value) -> &'static str {
+            match value { $($name::$variant => $text),+ }
+        }
+
+        $vis fn $parse($raw: &str) -> Result<$name> {
+            match $raw { $($text => Ok($name::$variant),)+ _ => Err($invalid) }
+        }
+    };
+}
+
+pub(crate) use {column_labels, sql_text_column, text_column, text_newtype};

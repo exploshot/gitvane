@@ -50,6 +50,8 @@ mod model_key;
 pub use model_key::ModelKeyRefusal;
 mod ai_help;
 pub use ai_help::AiHelpRefusal;
+mod commit_suggestion;
+pub use commit_suggestion::CommitSuggestionRefusal;
 mod automatic_review;
 mod lfs_download;
 mod notification;
@@ -522,6 +524,8 @@ pub enum Error {
     ModelKeyRefused { reason: ModelKeyRefusal },
     #[error("{reason}")]
     AiHelp { reason: AiHelpRefusal },
+    #[error("{reason}")]
+    CommitSuggestion { reason: CommitSuggestionRefusal },
     #[error("model {model}: {source}")]
     AiHelpModel {
         model: String,

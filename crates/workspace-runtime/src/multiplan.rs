@@ -65,6 +65,11 @@ pub fn list(store: &store::SqlStore) -> Result<Vec<Multiplan>> {
     store::list_multiplans(store)
 }
 
+pub(crate) fn pr_by_id<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&'a MultiplanPr> {
+    let found = snapshot.prs.iter().find(|pr| pr.id == id);
+    found.ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))
+}
+
 pub(crate) fn pr_by_key<'a>(snapshot: &'a MultiplanSnapshot, key: &str) -> Result<&'a MultiplanPr> {
     let mut matches = snapshot.prs.iter().filter(|pr| pr.key == key);
     let pr = matches.next().ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
@@ -159,11 +164,7 @@ fn current_decisions(
 
 pub fn build_state(snapshot: &MultiplanSnapshot, pr_id: &str) -> Result<MultiplanBuildState> {
     validate_blocking_graph(snapshot)?;
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+    let pr = pr_by_id(snapshot, pr_id)?;
     let mut waiting_on_pr_ids = Vec::new();
     let mut seen = HashSet::new();
     for dependency in snapshot.dependencies.iter().filter(|edge| edge.to_pr_id == pr_id) {
@@ -216,11 +217,7 @@ fn dependency_satisfied(
 }
 
 pub fn approval_state(snapshot: &MultiplanSnapshot, pr_id: &str) -> Result<MultiplanApprovalState> {
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+    let pr = pr_by_id(snapshot, pr_id)?;
     let Some(approval) = snapshot.approvals.iter().find(|approval| approval.pr_id == pr_id) else {
         return Ok(MultiplanApprovalState::Pending);
     };
@@ -641,11 +638,7 @@ fn approved_pr<'a>(
     if snapshot.multiplan.id != gate.multiplan_id {
         return Err(rejected(MultiplanRejection::NotFound));
     }
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == gate.pr_id)
-        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+    let pr = pr_by_id(snapshot, &gate.pr_id)?;
     if pr.content_hash != gate.approved_content_hash
         || approval_state(snapshot, &pr.id)? != MultiplanApprovalState::Approved
     {

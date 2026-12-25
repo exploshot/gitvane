@@ -4,8 +4,8 @@ use std::hash::{Hash, Hasher};
 
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
 use shared_types::{
-    DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation, Ecosystem,
-    PolicyKind, PolicyScope,
+    DependencyDelta, DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation,
+    Ecosystem, PolicyKind, PolicyScope,
 };
 
 use super::dependency_compare::DeltaKind;
@@ -29,6 +29,12 @@ impl PackageId {
             &identity.version,
         )
             .hash(&mut hasher);
+        Self(hasher.finish())
+    }
+
+    pub fn of_delta(delta: &DependencyDelta) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (Self::of(&delta.identity).0, &delta.section, &delta.from, &delta.to).hash(&mut hasher);
         Self(hasher.finish())
     }
 }

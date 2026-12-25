@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{
-    CodeIndexReport, CodeIndexService, CodeSearchReport, secret_lines,
+    CodeIndexReport, CodeIndexService, CodeSearchReport, holds_config_secret, secret_lines,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -143,6 +143,94 @@ fn named_secret_shapes_are_kept_back() {
     ];
     for line in lines {
         assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+}
+
+#[test]
+fn environment_names_for_passwords_and_tokens_are_kept_back() {
+    for line in [
+        "DB_PASS=correcthorse",
+        "-DB_PASS=correcthorse",
+        "export TOKEN=correcthorse # walnut",
+        "+DEPLOY_TOKEN=\"correcthorse\"",
+        "SMTP_PWD='hunter2'",
+        "KEY_PASSPHRASE=correcthorse",
+        "      DB_PASS: hunter2",
+        "  \"DB_PASS\": \"hunter2\",",
+    ] {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+    for line in [
+        "DB_PASS=",
+        "DB_PASS=$OTHER_PASS",
+        "DB_PASS=\"$OTHER_PASS\"",
+        "TOKEN=\"$GITHUB_TOKEN\"",
+        "TOKEN=\"${GITHUB_TOKEN}\"",
+        "PWD=\"$(pwd)\"",
+        "COMPASS=northwards",
+        "--- PASS: TestLogin1 (0.00s)",
+        "const END_TOKEN: &str = \"finished\";",
+        "END_TOKEN = \"finished\"",
+        "token=next_token,",
+    ] {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
+fn lower_case_names_count_only_in_configuration_files() {
+    for line in ["db_pass: hunter2", "+token = \"walnut42\"", "spring.mail.pwd=hunter2"] {
+        for path in ["deploy/app.yaml", "app.toml", ".env.example"] {
+            assert!(holds_config_secret(path, &[line]), "{path}: {line}");
+        }
+        assert!(!holds_config_secret("src/lexer.rs", &[line]), "{line}");
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+    for line in [
+        "token: ${{ secrets.DEPLOY_TOKEN_2 }}",
+        "token = \"$TOKEN_2\"",
+        "id-token: write",
+        "max_token: 128000",
+        "pwd: /home/app1",
+        "bypass: release2",
+    ] {
+        assert!(!holds_config_secret("app.yaml", &[line]), "{line}");
+    }
+}
+
+#[test]
+fn a_typed_constant_is_kept_back_only_when_its_value_looks_like_a_secret() {
+    let secrets = [
+        "const API_KEY: &str = \"aK7MDENG9xQz4LwT\";",
+        "const API_KEY: &'static str = \"9f86d081884c7d65\";",
+        "+pub const CLIENT_SECRET: std::string::String = \"q8Zx/K7m+N9x==\";",
+        "const ACCESS_KEY: &[u8] = b\"aKqPzWmRtYxB\";",
+        "  apiKey: string = 'JBSWY3DPEHPK3PXP';",
+        "const API_KEY: &str = \"550e8400-e29b-41d4-a716-446655440000\";",
+        "const DB_PASSWORD: &str = \"hunter2\";",
+        "const ENDPOINT: &str = \"https://app:hidden@db.example.test/\";",
+    ];
+    for line in secrets {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+    let github = format!("const HEADER: &str = \"ghp_{}\";", "a1B2".repeat(9));
+    assert_eq!(secret_lines(&[&github]), [true]);
+
+    let ordinary = [
+        "const TOKEN_HEADER: &str = \"Authorization\";",
+        "const API_KEY: &str = \"Authorization\";",
+        "const API_KEY: &str = \"x-api-key\";",
+        "const SECRET: &str = \"settings.account.secret_label\";",
+        "const SECRET: &str = \"/run/secrets/signing\";",
+        "const PRIVATE_KEY: &str = \"OpenSshEd25519PrivateKey\";",
+        "const REDACTED_SECRET: &[u8] = b\"[REDACTED]\";",
+        "const PASSWORD: &str = \"password\";",
+        "const SECRET: SecretKind = SecretKind::AccessToken;",
+        "[(&str, &str); 1] = [(\"npm_config_prefer_offline\", \"true\")];",
+        "fn npm_v3_lockfile_walks_hoisted_edges() {",
+    ];
+    for line in ordinary {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
     }
 }
 

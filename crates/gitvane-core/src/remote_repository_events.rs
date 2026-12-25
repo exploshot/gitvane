@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
+use crate::recover_lock;
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::RemoteRepositoryEvent;
 use tokio::sync::mpsc;
@@ -12,13 +13,6 @@ pub type DeliverEvent = Arc<dyn Fn(&RemoteRepositoryEvent) -> EventResult + Send
 struct Subscribers {
     next: u64,
     delivery: BTreeMap<u64, DeliverEvent>,
-}
-
-fn locked(shared: &Mutex<Subscribers>) -> MutexGuard<'_, Subscribers> {
-    match shared.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
 }
 
 #[derive(Clone, Default)]
@@ -38,7 +32,7 @@ pub struct RepositoryEvents {
 
 impl RepositoryEventHub {
     fn register(&self, deliver: DeliverEvent) -> u64 {
-        let mut subscribers = locked(&self.subscribers);
+        let mut subscribers = recover_lock(&self.subscribers);
         let id = subscribers.next;
         subscribers.next += 1;
         subscribers.delivery.insert(id, deliver);
@@ -62,7 +56,7 @@ impl RepositoryEventHub {
 
     pub fn publish(&self, event: &RemoteRepositoryEvent) -> EventResult {
         let deliveries: Vec<DeliverEvent> =
-            locked(&self.subscribers).delivery.values().cloned().collect();
+            recover_lock(&self.subscribers).delivery.values().cloned().collect();
         let mut outcome = Ok(());
         for deliver in deliveries {
             outcome = match (outcome, deliver(event)) {
@@ -81,7 +75,7 @@ impl RepositoryEventHub {
 impl Drop for RepositoryEventSubscription {
     fn drop(&mut self) {
         if let Some(subscribers) = self.hub.upgrade() {
-            locked(&subscribers).delivery.remove(&self.id);
+            recover_lock(&subscribers).delivery.remove(&self.id);
         }
     }
 }

@@ -165,6 +165,7 @@ pub fn get_diff_context(
         DiffTarget::TreeToTree { old_sha, new_sha } => &[old_sha, new_sha],
         DiffTarget::EmptyTreeToTree { new_sha } => &[new_sha],
         DiffTarget::TreeToWorkdir { sha } => &[sha],
+        DiffTarget::TreeToIndex { old_sha } => &[old_sha],
         DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => &[],
     };
     for sha in revisions {
@@ -281,7 +282,9 @@ fn source(
     };
     match (target, old) {
         (DiffTarget::WorkdirToIndex, false) => read_workdir(repo, &path),
-        (DiffTarget::WorkdirToIndex, true) | (DiffTarget::IndexToHead, false) => {
+        (DiffTarget::WorkdirToIndex, true)
+        | (DiffTarget::IndexToHead, false)
+        | (DiffTarget::TreeToIndex { .. }, false) => {
             let mut index = repo.index().map_err(|error| git_err("context_index", error))?;
             index.read(true).map_err(|error| git_err("context_index_read", error))?;
             let Some(entry) = index.get_path(&path, 0) else {
@@ -309,6 +312,10 @@ fn source(
             tree_source(repo, &tree, &path, TREE_PATH_OPERATION)
         }
         (DiffTarget::TreeToWorkdir { .. }, false) => read_workdir(repo, &path),
+        (DiffTarget::TreeToIndex { old_sha }, true) => {
+            let tree = resolve_tree(repo, old_sha)?;
+            tree_source(repo, &tree, &path, TREE_PATH_OPERATION)
+        }
     }
 }
 

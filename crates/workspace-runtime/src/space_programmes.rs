@@ -459,7 +459,7 @@ impl OpenSpace {
         }
         let mut generations: BTreeMap<_, BTreeMap<u32, DocumentIdentity>> = BTreeMap::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            let identity = document_identity(&document)?;
+            let Some(identity) = document_identity(&document)? else { continue };
             if let Some((id, generation)) = identity.programme_in(self.space) {
                 let lineage = generations.entry((document.root, id.to_owned())).or_default();
                 lineage.insert(generation, identity);
@@ -544,7 +544,7 @@ impl OpenSpace {
         let generations = Generations::load(&self.store)?;
         let mut superseded = BTreeSet::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            let identity = document_identity(&document)?;
+            let Some(identity) = document_identity(&document)? else { continue };
             let is_programme = identity.kind() == TeamDocumentKind::Multiplan;
             if generations.is_closed(&identity) || (is_programme && !live.contains(&document.name))
             {
@@ -772,7 +772,8 @@ fn holds_programme(
     wanted: Option<&str>,
 ) -> Result<bool> {
     for document in store::list_space_documents(store, space.as_bytes())? {
-        if is_asked(space, roots, &document_identity(&document)?, wanted)? {
+        let Some(identity) = document_identity(&document)? else { continue };
+        if is_asked(space, roots, &identity, wanted)? {
             return Ok(true);
         }
     }

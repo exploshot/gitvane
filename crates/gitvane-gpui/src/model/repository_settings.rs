@@ -93,6 +93,7 @@ pub enum RepositorySettingsAction {
     RemoveTracker(String),
     EditTracker(String),
     SetAgentChoice(RepositoryAgentChoice),
+    OpenAgentsDocs,
     Reviews(ReviewSettingsAction),
     SetToolPermission(ToolGroup, ToolPermission),
 }
@@ -267,7 +268,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
             let connected = format!(
                 "{} {}",
                 copy::REPO_SETTINGS_CONNECTED_AS,
-                logins.join(copy::REPO_SETTINGS_LOGIN_SEPARATOR)
+                logins.join(copy::LIST_SEPARATOR)
             );
             [provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
         }
@@ -645,7 +646,7 @@ impl RepositorySettingsModel {
                 .iter()
                 .map(|remote| remote.name.as_str())
                 .collect::<Vec<_>>()
-                .join(copy::REPO_SETTINGS_REMOTE_SEPARATOR)
+                .join(copy::LIST_SEPARATOR)
         };
         let enabled = settings.structural_merge();
         Some(RepositorySettingsBody::Rows(vec![

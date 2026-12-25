@@ -58,7 +58,7 @@ pub fn companion_identity(device: &CompanionDevice) -> String {
                 .map(|at| copy::labelled(copy::COMPANION_PAIRED, at)),
         )
         .collect::<Vec<_>>()
-        .join(copy::COMPANION_SUMMARY_SEPARATOR)
+        .join(copy::DOT_SEPARATOR)
 }
 
 fn device_row(device: &CompanionDevice) -> ManagedRow {
@@ -71,7 +71,7 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
     row(
         format!("{DEVICE_ROW_PREFIX}{}", device.id),
         &device.name,
-        [active, count].join(copy::COMPANION_SUMMARY_SEPARATOR),
+        [active, count].join(copy::DOT_SEPARATOR),
         vec![action(
             copy::COMPANION_MANAGE,
             ManagedCommand::ManageCompanion(Box::new(device.clone())),

@@ -470,6 +470,7 @@ pub enum AgentRunAction {
     PickStartAnswer(StartAnswer),
     ConfirmStartAnswer,
     CancelStartQuestion,
+    OpenAgentsDocs,
     OpenAgentAccessQuestion,
 }
 
@@ -1405,7 +1406,7 @@ impl AgentRunsModel {
                             run_started_label(step.started_at_ms, now_seconds),
                             elapsed_label(end.saturating_sub(started).max(0)),
                         ]
-                        .join(copy::AGENT_RUNS_SEPARATOR),
+                        .join(copy::DOT_SEPARATOR),
                     ),
                     absolute: None,
                 }
@@ -1435,6 +1436,6 @@ impl AgentRunsModel {
             .into_iter()
             .chain(cost.map(copy::agent_runs_cost_usd))
             .collect();
-        (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
+        (!parts.is_empty()).then(|| parts.join(copy::DOT_SEPARATOR))
     }
 }

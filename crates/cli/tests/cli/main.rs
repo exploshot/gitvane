@@ -20,6 +20,8 @@ mod agent_settings;
 mod agent_tool_interaction;
 #[path = "../agent_tooling_error_redaction.rs"]
 mod agent_tooling_error_redaction;
+#[path = "../ai_consent.rs"]
+mod ai_consent;
 #[path = "../bisect.rs"]
 mod bisect;
 #[path = "../branch.rs"]
@@ -50,6 +52,8 @@ mod code;
 mod commit;
 #[path = "../commit_git_parity.rs"]
 mod commit_git_parity;
+#[path = "../commit_suggest.rs"]
+mod commit_suggest;
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../concurrent_linked_commits.rs"]

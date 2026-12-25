@@ -12,7 +12,7 @@ use store::{PullRequestState, RecordId, SqlStore};
 
 use crate::blocking::run_blocking;
 use crate::multiplan::{
-    LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, rejected, repository_path,
+    LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, pr_by_id, rejected, repository_path,
 };
 use crate::multiplan_imports::current_analysis;
 use crate::multiplan_patch::pr_index;
@@ -142,11 +142,7 @@ fn checked_pr<'a>(
     expected_revision: i64,
     expected_content_hash: &str,
 ) -> Result<&'a MultiplanPr> {
-    let pr = snapshot
-        .prs
-        .iter()
-        .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+    let pr = pr_by_id(snapshot, pr_id)?;
     if pr.content_hash != expected_content_hash {
         return Err(stale(snapshot, expected_revision));
     }

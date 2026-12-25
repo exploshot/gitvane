@@ -1,7 +1,7 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 5;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
@@ -161,6 +161,8 @@ pub struct DeclaredConstraint {
     pub raw: String,
     pub span: Option<SourceSpan>,
     pub kind: ConstraintKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -512,6 +514,8 @@ pub struct DependencyInventory {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyDelta {
     pub identity: DependencyIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub introduced: Vec<AdvisoryIdentifier>,

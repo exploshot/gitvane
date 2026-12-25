@@ -5,13 +5,12 @@ use shared_types::{
 };
 
 use super::{
-    keyspace::{split_record, stored_record},
+    keyspace::stored_record,
     registry::DEPENDENCY_POLICIES,
-    table::{EngineTable, rewrite_keyspace},
+    table::{EngineTable, legacy_payload, rewrite_keyspace},
 };
 use crate::error::{store_err, store_failure};
 
-const LEGACY_VALUE_FORMAT: u8 = 1;
 const LEGACY_GROUP_SEPARATOR: char = ':';
 const LEGACY_KIND_LABELS: [(&str, PolicyKind); 3] =
     [("defer", PolicyKind::Defer), ("skip", PolicyKind::Skip), ("stay", PolicyKind::Stay)];
@@ -85,16 +84,7 @@ fn upgraded_policy(legacy: LegacyPolicy) -> Result<DependencyPolicy, Error> {
 }
 
 fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {
-    let (version, value) = split_record(stored, DEPENDENCY_POLICIES.name())?;
-    let (format, payload) = value.split_first().ok_or_else(|| {
-        store_failure("migrate", DEPENDENCY_POLICIES.name(), "value format byte missing")
-    })?;
-    if *format != LEGACY_VALUE_FORMAT {
-        return Err(Error::Migration {
-            version_found: u32::from(*format),
-            version_expected: u32::from(LEGACY_VALUE_FORMAT),
-        });
-    }
+    let (version, payload) = legacy_payload(stored, DEPENDENCY_POLICIES.name())?;
     let legacy: LegacyState =
         postcard::from_bytes(payload).map_err(store_err("decode", DEPENDENCY_POLICIES.name()))?;
     let state = DependencyPolicyState {

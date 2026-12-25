@@ -16,7 +16,7 @@ use gitvane_core::review_drafts::{
     ensure_review_draft_anchor_plan_current, plan_review_draft_anchors,
     resolve_review_draft_anchors, validate_review_draft_anchor_resolutions,
 };
-use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, delete_stack_impl};
+use gitvane_core::stack_commands::delete_stack_impl;
 use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection, StackRejection};
 use shared_types::provider::{
@@ -432,18 +432,6 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     assert_eq!(comments[0].anchor_state, store::AnchorState::Stale);
 }
 
-struct NoCancellation;
-
-impl StackJobContext for NoCancellation {
-    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
-        Ok(false)
-    }
-
-    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn refused_stack_deletion_preserves_restore_ref() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -499,14 +487,7 @@ async fn refused_stack_deletion_preserves_restore_ref() {
 
     let deletion_store = Arc::clone(&sql);
     let result = tokio::task::spawn_blocking(move || {
-        delete_stack_impl(
-            &STACK_SERVICES,
-            deletion_store,
-            repo_path.to_str().expect("repository path").to_owned(),
-            STACK_ID.to_owned(),
-            repo_path,
-            &NoCancellation,
-        )
+        delete_stack_impl(deletion_store, STACK_ID.to_owned(), repo_path)
     })
     .await
     .expect("delete task");
@@ -587,14 +568,7 @@ async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
     let deletion_store = Arc::clone(&sql);
     let deletion_repo = repo_path.clone();
     let first_result = tokio::task::spawn_blocking(move || {
-        delete_stack_impl(
-            &STACK_SERVICES,
-            deletion_store,
-            deletion_repo.to_str().expect("repository path").to_owned(),
-            STACK_ID.to_owned(),
-            deletion_repo,
-            &NoCancellation,
-        )
+        delete_stack_impl(deletion_store, STACK_ID.to_owned(), deletion_repo)
     })
     .await
     .expect("first delete task");
@@ -610,14 +584,7 @@ async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
     let deletion_store = Arc::clone(&sql);
     let deletion_repo = repo_path.clone();
     let retry_result = tokio::task::spawn_blocking(move || {
-        delete_stack_impl(
-            &STACK_SERVICES,
-            deletion_store,
-            deletion_repo.to_str().expect("repository path").to_owned(),
-            STACK_ID.to_owned(),
-            deletion_repo,
-            &NoCancellation,
-        )
+        delete_stack_impl(deletion_store, STACK_ID.to_owned(), deletion_repo)
     })
     .await
     .expect("retry delete task");

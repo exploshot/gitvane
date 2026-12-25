@@ -233,7 +233,7 @@ pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
                 .map_or_else(|| node.node_id.clone(), str::to_owned);
             node.runs.iter().map(move |run| ExecutionRunLink {
                 run_id: run.run_id.clone(),
-                label: [step.as_str(), run_role_label(run.role)].join(copy::FLOW_RUN_SEPARATOR),
+                label: [step.as_str(), run_role_label(run.role)].join(copy::DOT_SEPARATOR),
             })
         })
         .collect()
@@ -255,7 +255,7 @@ fn execution_row(execution: &FlowExecution, selected: bool, now_seconds: i64) ->
         tone: execution_tone(execution.state),
         title: execution.package.title.clone(),
         subtitle: node_label(&execution.definition, &execution.current_node_id).map(str::to_owned),
-        meta: [started.as_str(), duration.as_str()].join(copy::FLOW_RUN_SEPARATOR),
+        meta: [started.as_str(), duration.as_str()].join(copy::DOT_SEPARATOR),
         branch: execution.package.target_branch.clone(),
         started,
         duration,
@@ -293,7 +293,7 @@ pub fn execution_event_lines(execution: &FlowExecution, now_seconds: i64) -> Vec
             parts.push(copy::flow_event_attempt(event.attempt));
             parts.push(run_started_label(event.at_ms, now_seconds));
             parts.extend(event.outcome.as_deref().map(copy::flow_event_outcome));
-            parts.join(copy::FLOW_RUN_SEPARATOR)
+            parts.join(copy::DOT_SEPARATOR)
         })
         .collect()
 }

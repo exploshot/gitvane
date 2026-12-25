@@ -1,4 +1,4 @@
-use crate::broker::MAX_TOOL_DEADLINE;
+use crate::broker::{MAX_TOOL_DEADLINE, NoteKeyVault};
 use crate::{
     GitVaneToolServer, GrantedToolExecutor, RunToolAuthorization, ToolBroker,
     WorkspaceToolReadSource,
@@ -26,6 +26,7 @@ pub struct SharedMcpHost {
     store: Arc<store::SqlStore>,
     bus: Option<BusService>,
     code_index: Arc<CodeIndexService>,
+    vault: NoteKeyVault,
 }
 
 impl SharedMcpHost {
@@ -36,8 +37,10 @@ impl SharedMcpHost {
         store: Arc<store::SqlStore>,
         bus: Option<BusService>,
         code_index: Arc<CodeIndexService>,
+        vault: NoteKeyVault,
     ) -> Self {
-        Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus, code_index }
+        let scheduler = Arc::new(scheduler);
+        Self { tooling, scope, scheduler, store, bus, code_index, vault }
     }
 }
 
@@ -68,7 +71,8 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.scope),
                 Arc::clone(&self.scheduler),
                 Arc::clone(&self.code_index),
-            );
+            )
+            .with_code_notes(Arc::clone(&self.store), Arc::clone(&self.vault));
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
             let run = self.store.get_agent_run(grant.run_id()).await?;
             let bus = if is_automatic_review(&run.task_ref)? { None } else { self.bus.as_ref() };

@@ -178,11 +178,9 @@ fn check_line(check: Option<&LocalCheckRun>) -> String {
         None => copy::LOCAL_REVIEW_CHECK_NONE.to_owned(),
         Some(LocalCheckVerdict::NotRun) => copy::LOCAL_REVIEW_CHECK_NOT_RUN.to_owned(),
         Some(LocalCheckVerdict::Green) => copy::LOCAL_REVIEW_CHECK_GREEN.to_owned(),
-        Some(LocalCheckVerdict::Red { failed }) => format!(
-            "{}{}",
-            copy::LOCAL_REVIEW_CHECK_RED_PREFIX,
-            failed.join(copy::LOCAL_REVIEW_FAILED_SEPARATOR)
-        ),
+        Some(LocalCheckVerdict::Red { failed }) => {
+            format!("{}{}", copy::LOCAL_REVIEW_CHECK_RED_PREFIX, failed.join(copy::LIST_SEPARATOR))
+        }
     }
 }
 
@@ -478,7 +476,7 @@ impl LocalReviewModel {
             header: format!(
                 "{}{}{}",
                 snapshot.record.title,
-                copy::LOCAL_REVIEW_HEADER_SEPARATOR,
+                copy::DOT_SEPARATOR,
                 snapshot.record.id.as_str()
             ),
             meta: LocalReviewMeta {

@@ -85,15 +85,16 @@ impl AgentsView {
             confirm_label: copy::AGENT_ACCESS_SAVE,
             can_confirm: picked.is_some(),
             focus: &self.question_focus.trap,
+            documented: false,
         };
         match self.start_question.question()? {
-            AgentStartQuestion::Choice => {}
+            AgentStartQuestion::Choice => question.documented = true,
             AgentStartQuestion::Fork { head_commit } => {
                 let prompt = agent_run_fork_confirmation_prompt(&short_oid(head_commit));
                 question.selector = AGENT_ACCESS_FORK_MODAL_SELECTOR;
                 question.title = copy::AGENT_ACCESS_FORK_TITLE;
                 question.body = Some(match question.body {
-                    Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
+                    Some(label) => format!("{label}{}{prompt}", copy::DOT_SEPARATOR),
                     None => prompt,
                 });
                 question.options = &[];

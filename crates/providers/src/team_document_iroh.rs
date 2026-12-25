@@ -309,6 +309,32 @@ impl TeamDocumentEndpoint {
         self.links.hold(peer, connection, self.links.own(), presence).await
     }
 
+    async fn exchange(
+        &self,
+        target: EndpointAddr,
+        host: &str,
+        alpn: &[u8],
+        request: &[u8],
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        let exchanged = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            let connection = self
+                .endpoint
+                .connect(target, alpn)
+                .await
+                .map_err(|_| transport(host, TransportCause::Unreachable))?;
+            let protocol = || transport(host, TransportCause::Protocol);
+            let (mut send, mut recv) = connection.open_bi().await.map_err(|_| protocol())?;
+            send.write_all(request).await.map_err(|_| protocol())?;
+            send.finish().map_err(|_| protocol())?;
+            let response = recv.read_to_end(limit).await.map_err(|_| protocol())?;
+            connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
+            Ok::<_, Error>(response)
+        })
+        .await;
+        exchanged.map_err(|_| transport(host, TransportCause::TimedOut))?
+    }
+
     pub async fn exchange_presence<P: PresenceExchange>(
         &self,
         presence: &P,
@@ -329,23 +355,9 @@ impl TeamDocumentEndpoint {
         let request = encode_request(document, &payload)?;
         let target = self.target(endpoint, addresses);
         let host = endpoint.to_string();
-        let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
-            let connection = self
-                .endpoint
-                .connect(target, PRESENCE_ALPN)
-                .await
-                .map_err(|_| transport(&host, TransportCause::Unreachable))?;
-            let protocol = || transport(&host, TransportCause::Protocol);
-            let (mut send, mut recv) = connection.open_bi().await.map_err(|_| protocol())?;
-            send.write_all(&request).await.map_err(|_| protocol())?;
-            send.finish().map_err(|_| protocol())?;
-            let response =
-                recv.read_to_end(MAX_PRESENCE_PAYLOAD_BYTES).await.map_err(|_| protocol())?;
-            connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
-            Ok::<_, Error>(response)
-        })
-        .await
-        .map_err(|_| transport(&host, TransportCause::TimedOut))??;
+        let response = self
+            .exchange(target, &host, PRESENCE_ALPN, &request, MAX_PRESENCE_PAYLOAD_BYTES)
+            .await?;
         presence.receive(document, peer, &response)
     }
 
@@ -384,22 +396,7 @@ impl TeamDocumentEndpoint {
         let request = encode_request(document, &local.snapshot)?;
         let target = self.target(peer, addresses);
         let host = peer.to_string();
-        let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
-            let connection = self
-                .endpoint
-                .connect(target, ALPN)
-                .await
-                .map_err(|_| transport(&host, TransportCause::Unreachable))?;
-            let protocol = || transport(&host, TransportCause::Protocol);
-            let (mut send, mut recv) = connection.open_bi().await.map_err(|_| protocol())?;
-            send.write_all(&request).await.map_err(|_| protocol())?;
-            send.finish().map_err(|_| protocol())?;
-            let response = recv.read_to_end(MAX_RESPONSE_BYTES).await.map_err(|_| protocol())?;
-            connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
-            Ok::<_, Error>(response)
-        })
-        .await;
-        let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
+        let response = self.exchange(target, &host, ALPN, &request, MAX_RESPONSE_BYTES).await?;
         let response = decode_response(response, &host)?;
         let mut skipped = local.skipped;
         for entry in replica.converge(document.to_owned(), requester, Some(response)).await?.skipped

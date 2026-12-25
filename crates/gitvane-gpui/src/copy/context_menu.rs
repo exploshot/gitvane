@@ -239,7 +239,7 @@ pub fn folder_subject(
     };
     let unmerged = match unmerged {
         0 => String::new(),
-        count => format!(", {count} skipped (not fully merged)"),
+        count => format!(", {count} skipped (not known to be merged)"),
     };
     format!("{} in {prefix}{location}{skipped}{unmerged}", plural(count, "branch", "branches"))
 }

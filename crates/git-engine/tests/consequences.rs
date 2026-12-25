@@ -141,7 +141,10 @@ fn deletion_operations(fixture: &Fixture) -> [DestructiveOperation; 4] {
         .unwrap();
     write_file(&fixture.path, FILE_B, CHANGED_CONTENT);
     [
-        DestructiveOperation::DeleteBranches { branch_names: vec![ORPHAN_BRANCH.to_string()] },
+        DestructiveOperation::DeleteBranches {
+            branch_names: vec![ORPHAN_BRANCH.to_string()],
+            remote: None,
+        },
         DestructiveOperation::DeleteTag { name: HELD_TAG.to_string() },
         DestructiveOperation::DropStash { oid: stash.to_string() },
         DestructiveOperation::DiscardFiles { paths: vec![FILE_B.to_string()] },
@@ -168,7 +171,10 @@ fn deletion_previews_say_what_would_be_lost() {
     fixture.repo.find_reference(&format!("refs/tags/{HELD_TAG}")).unwrap().delete().unwrap();
     let alone = preview_destructive_operation(
         fixture.repo_path(),
-        &DestructiveOperation::DeleteBranches { branch_names: vec![ORPHAN_BRANCH.to_string()] },
+        &DestructiveOperation::DeleteBranches {
+            branch_names: vec![ORPHAN_BRANCH.to_string()],
+            remote: None,
+        },
         &|| Ok(()),
     )
     .unwrap();

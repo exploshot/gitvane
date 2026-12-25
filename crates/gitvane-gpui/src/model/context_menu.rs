@@ -1656,12 +1656,14 @@ impl ContextMenu {
                 mainline_parent_index: open.confirm?.mainline,
             },
             C::Delete => DestructiveOperation::DeleteBranches {
+                remote: None,
                 branch_names: match &open.target {
                     ContextTarget::Branch(branch, _) => vec![branch.name.clone()],
                     _ => return None,
                 },
             },
             C::DeleteFolderBranches => DestructiveOperation::DeleteBranches {
+                remote: None,
                 branch_names: match &open.target {
                     ContextTarget::Folder { deletion: Some(deletion), .. } => {
                         deletion.branches.iter().map(|branch| branch.name.clone()).collect()
@@ -1703,11 +1705,9 @@ impl ContextMenu {
         let current = self.generation;
         let open = self.open.as_mut().filter(|_| generation == current);
         if let Some(preview) = open.and_then(|open| open.preview.as_mut()) {
-            preview.read = match (&preview.read, read) {
-                (ConsequenceRead::Checking, ConsequenceRead::Failed { .. }) => {
-                    ConsequenceRead::Unchecked
-                }
-                (_, read) => read,
+            preview.read = match preview.read {
+                ConsequenceRead::Checking => read.or_unchecked(),
+                _ => read,
             };
         }
     }

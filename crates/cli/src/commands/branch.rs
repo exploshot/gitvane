@@ -958,7 +958,8 @@ async fn create(
 
 async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {
     let request = BranchDeleteRequest { branch_name: name.clone(), force, expected_tip_oid: None };
-    let operation = DestructiveOperation::DeleteBranches { branch_names: vec![name.clone()] };
+    let operation =
+        DestructiveOperation::DeleteBranches { branch_names: vec![name.clone()], remote: None };
     let loss = loss_text(target, operation).await;
     let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
     expect_mutation!(&result, DeleteBranch(()), DELETE_COMMAND);

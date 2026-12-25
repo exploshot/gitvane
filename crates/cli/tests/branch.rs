@@ -192,6 +192,7 @@ fn branch_delete_on_remote_refuses_an_unmerged_branch_and_reports_each_ref() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["branchName"], "landed");
     assert!(rows[0]["error"].is_null(), "{reply}");
+    assert!(rows[0]["warning"].as_str().unwrap().contains("Merged: yes."), "{reply}");
     assert_eq!(rows[1]["branchName"], "ahead");
     assert!(rows[1]["error"]["message"].as_str().unwrap().contains("not merged"), "{reply}");
     assert!(bare.find_reference("refs/heads/landed").is_err());

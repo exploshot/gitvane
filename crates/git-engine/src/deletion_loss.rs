@@ -3,11 +3,12 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{DiffOptions, ErrorCode, Oid, Repository};
+use git2::{BranchType, DiffOptions, ErrorCode, Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::{DeletionLoss, DestructiveOperation, OperationConsequence};
 
 use crate::branch_containment::range_walk;
+use crate::checkout::{branch_merge_status, remote_branch_merge_status};
 use crate::consequences::MAX_CONSEQUENCE_ENTRIES;
 use crate::discard::{DISCARD_MAX_FILE_BYTES, DISCARD_MAX_PATHS, DISCARD_MAX_REPO_BYTES};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
@@ -28,8 +29,8 @@ pub(crate) fn preview(
     let mut preview = OperationConsequence::unchanged(operation.clone());
     checkpoint()?;
     match operation {
-        DestructiveOperation::DeleteBranches { branch_names } => {
-            branches(&repo, branch_names, checkpoint, &mut preview)?;
+        DestructiveOperation::DeleteBranches { branch_names, remote } => {
+            branches(&repo, branch_names, remote.as_deref(), checkpoint, &mut preview)?;
         }
         DestructiveOperation::DeleteTag { name } => tag(&repo, name, &mut preview)?,
         DestructiveOperation::DropStash { oid } => stash(&repo, oid, &mut preview)?,
@@ -74,6 +75,7 @@ fn holders(repo: &Repository, excluded: &[String], remotes_only: bool) -> Result
 fn branches(
     repo: &Repository,
     names: &[String],
+    remote: Option<&str>,
     checkpoint: &dyn Fn() -> Result<()>,
     preview: &mut OperationConsequence,
 ) -> Result<()> {
@@ -82,15 +84,27 @@ fn branches(
     let mut merged = Some(true);
     for name in names {
         checkpoint()?;
-        let branch = repo.find_branch(name, git2::BranchType::Local).map_err(failed)?;
-        tips.push(branch.get().peel_to_commit().map_err(failed)?.id());
-        let (one, _) = crate::checkout::branch_merge_status(repo, &branch, OPERATION)?;
+        let (kind, full_name, lookup) = match remote {
+            Some(remote) => (
+                BranchType::Remote,
+                format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{name}"),
+                format!("{remote}/{name}"),
+            ),
+            None => (BranchType::Local, format!("{LOCAL_BRANCH_REF_PREFIX}{name}"), name.clone()),
+        };
+        let branch = repo.find_branch(&lookup, kind).map_err(failed)?;
+        let tip = branch.get().peel_to_commit().map_err(failed)?.id();
+        tips.push(tip);
+        let one = match remote {
+            Some(_) => remote_branch_merge_status(repo, tip, &full_name, OPERATION)?,
+            None => branch_merge_status(repo, &branch, OPERATION)?.0,
+        };
         merged = match (merged, one) {
             (Some(false), _) | (_, Some(false)) => Some(false),
             (Some(true), Some(true)) => Some(true),
             _ => None,
         };
-        preview.deleted_refs.push(format!("{LOCAL_BRANCH_REF_PREFIX}{name}"));
+        preview.deleted_refs.push(full_name);
     }
     let Some((first, rest)) = tips.split_first() else {
         return Err(Error::Validation { reason: OPERATION.to_owned() });
@@ -105,7 +119,11 @@ fn branches(
     let lost = walk(&holders(repo, &preview.deleted_refs, false)?)?;
     (preview.discarded_commits, preview.truncated) = bounded_commits(repo, lost, OPERATION)?;
     checkpoint()?;
-    let published = walk(&holders(repo, &[], true)?)?.next().transpose().map_err(failed)?.is_none();
+    let published = walk(&holders(repo, &preview.deleted_refs, true)?)?
+        .next()
+        .transpose()
+        .map_err(failed)?
+        .is_none();
     preview.loss = Some(DeletionLoss::Branches { merged, published });
     Ok(())
 }

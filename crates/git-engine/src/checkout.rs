@@ -649,6 +649,10 @@ pub fn unmerged_branches(
             wanted.insert(*tip);
         }
         for (visited, id) in walk.by_ref().enumerate() {
+            if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS {
+                unreached.extend(wanted.drain());
+                break;
+            }
             if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
                 checkpoint()?;
             }
@@ -690,21 +694,43 @@ pub(crate) fn branch_merge_status(
         upstream.as_ref().map_or_else(|| HEAD_REVISION.to_owned(), |(_, name)| name.clone());
     let mut candidates: Vec<(Oid, String)> = upstream.into_iter().collect();
     candidates.extend(shared_merge_targets(repo, operation)?);
-    if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
+    merge_status(repo, tip.id(), &candidates, fallback_name, operation)
+}
+
+pub(crate) fn remote_branch_merge_status(
+    repo: &Repository,
+    tip: Oid,
+    deleted_ref: &str,
+    operation: &'static str,
+) -> Result<Option<bool>, Error> {
+    let mut candidates = shared_merge_targets(repo, operation)?;
+    candidates.retain(|(_, name)| name != deleted_ref);
+    let (merged, _) = merge_status(repo, tip, &candidates, HEAD_REVISION.to_owned(), operation)?;
+    Ok(merged)
+}
+
+fn merge_status(
+    repo: &Repository,
+    tip: Oid,
+    candidates: &[(Oid, String)],
+    fallback_name: String,
+    operation: &'static str,
+) -> Result<(Option<bool>, String), Error> {
+    if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip) {
         return Ok((Some(true), name.clone()));
     }
     if candidates.is_empty() {
         return Ok((Some(false), fallback_name));
     }
     let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
-    for (target, _) in &candidates {
+    for (target, _) in candidates {
         walk.push(*target).map_err(|err| git_err(operation, err))?;
     }
     for (visited, id) in walk.enumerate() {
         if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS {
             return Ok((None, fallback_name));
         }
-        if id.map_err(|err| git_err(operation, err))? == tip.id() {
+        if id.map_err(|err| git_err(operation, err))? == tip {
             return Ok((Some(true), fallback_name));
         }
     }

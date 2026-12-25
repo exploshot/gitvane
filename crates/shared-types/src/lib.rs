@@ -2142,6 +2142,8 @@ pub enum DestructiveOperation {
     DeleteBranches {
         #[serde(rename = "branchNames")]
         branch_names: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote: Option<String>,
     },
     DeleteTag {
         name: String,

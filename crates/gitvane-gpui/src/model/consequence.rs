@@ -16,6 +16,39 @@ pub enum ConsequenceRead {
     Unchecked,
 }
 
+impl ConsequenceRead {
+    pub fn or_unchecked(self) -> Self {
+        match self {
+            Self::Failed { .. } => Self::Unchecked,
+            read => read,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashDropPrompt {
+    pub row: String,
+    pub oid: String,
+    pub check: ConsequenceView,
+}
+
+impl StashDropPrompt {
+    pub fn checking(row: &str, oid: String) -> Self {
+        let check = ConsequenceView::of(&ConsequenceRead::Checking);
+        Self { row: row.to_owned(), oid, check }
+    }
+
+    pub fn answer(&mut self, oid: &str, read: ConsequenceRead) {
+        if self.oid == oid {
+            self.check = ConsequenceView::of(&read.or_unchecked());
+        }
+    }
+
+    pub fn detail(&self) -> SharedString {
+        self.check.lines.join(" ").into()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsequenceView {
     pub lines: Vec<SharedString>,
@@ -65,7 +98,9 @@ impl ConsequenceView {
                 reserves_space: true,
                 ..Self::none()
             },
-            ConsequenceRead::Checking => Self::pending_line(copy::LOSS_CHECK_PENDING),
+            ConsequenceRead::Checking => {
+                Self { confirmable: false, ..Self::pending_line(copy::LOSS_CHECK_PENDING) }
+            }
             ConsequenceRead::Unchecked => Self::pending_line(copy::LOSS_CHECK_UNKNOWN),
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {

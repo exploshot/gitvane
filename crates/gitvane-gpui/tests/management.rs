@@ -2,9 +2,9 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
-    ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget,
-    SubmodulePage, mutation_unavailable_reason, remove_worktree_plan, repository_name,
+    ConsequenceRead, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
+    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
+    PurgeTarget, SubmodulePage, mutation_unavailable_reason, remove_worktree_plan, repository_name,
     worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -156,7 +156,14 @@ fn stash_actions_dispatch_save_apply_drop() {
         Some(MutationOperation::ApplyStash { .. })
     ));
     assert!(ManagementModel::apply_stash(&stashes, 5).is_none());
-    model.request_drop(1, &stashes);
+    let check = model.request_drop(1, &stashes).expect("check");
+    assert!(model.consequence_view().reserves_space);
+    assert!(model.pending_blocked(), "no drop before the preview answers");
+    let failed = ConsequenceRead::Failed { checks_remote: false };
+    model.set_consequence(&check.subject, check.generation, failed);
+    let answered = model.consequence_view();
+    assert!(answered.confirmable && answered.reserves_space);
+    assert_eq!(answered.lines, [copy::LOSS_CHECK_UNKNOWN]);
     assert!(model.confirmation(&stashes).is_some());
     assert!(matches!(
         model.confirm(&stashes).map(|plan| plan.operation),
@@ -247,7 +254,8 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
             .iter()
             .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(0)))
     );
-    model.request_branch_removal(0);
+    let check = model.request_branch_removal(0).expect("check");
+    model.set_consequence(&check.subject, check.generation, ConsequenceRead::Unchecked);
     let confirmation = model.confirmation(&[]);
     assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));
     assert!(matches!(
@@ -677,7 +685,8 @@ fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
 fn a_pending_removal_keeps_its_subject_when_the_list_is_reloaded() {
     let named = |index: usize, oid: &str| StashEntry { oid: oid.to_owned(), ..stash(index) };
     let mut model = remote_model(&[]);
-    model.request_drop(1, &[named(0, "first"), named(1, "second")]);
+    let check = model.request_drop(1, &[named(0, "first"), named(1, "second")]).expect("check");
+    model.set_consequence(&check.subject, check.generation, ConsequenceRead::Unchecked);
     let shifted = [named(0, "newer"), named(1, "first"), named(2, "second")];
     model.retire_pending(&shifted);
     assert!(matches!(

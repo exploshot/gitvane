@@ -2279,6 +2279,12 @@ pub fn stash_row_button_selector(action: StashRowAction, row: &str) -> String {
     };
     format!("{prefix}{row}")
 }
+pub const STASH_DROP_DETAIL_ID: &str = "stash-drop-detail";
+
+pub fn stash_drop_detail_id(row: &str) -> SharedString {
+    SharedString::from(format!("{STASH_DROP_DETAIL_ID}-{row}"))
+}
+
 pub fn stash_drop_decision_selector(confirmed: bool, row: &str) -> String {
     let prefix = if confirmed { STASH_DROP_YES_PREFIX } else { STASH_DROP_CANCEL_PREFIX };
     format!("{prefix}{row}")

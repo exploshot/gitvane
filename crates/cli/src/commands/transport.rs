@@ -1,5 +1,5 @@
 use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
-use crate::target::Target;
+use crate::target::{Target, TransportResponse};
 use crate::views;
 use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
@@ -9,7 +9,7 @@ use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
     PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
-    SwitchChangesChoice, SwitchWithChangesRequest,
+    StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -19,6 +19,8 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const SWITCH_REFUSED_CODE: &str = "switch_mutation_refused";
+const STASH_KEPT: &str = "local changes are kept in stash";
 const PULL_STASH_HELP: &str = "Stash local changes that block the pull, and leave them stashed";
 const PULL_CARRY_HELP: &str = "Carry local changes along when they block the pull";
 const PULL_UNTRACKED_HELP: &str = "Agree to stash all untracked files if any would be overwritten";
@@ -179,6 +181,60 @@ fn changes_in_the_way(failure: &Failure) -> Option<&SwitchMutationContext> {
     }
 }
 
+fn refused_by_daemon(failure: &Failure) -> bool {
+    matches!(failure, Failure::Remote { code: SWITCH_REFUSED_CODE, .. })
+}
+
+fn stash_goes_back(pulled: &Result<TransportResponse, Failure>, carry: bool) -> bool {
+    let Ok(response) = pulled else {
+        return true;
+    };
+    let TransportResult::Pull(outcome) = &response.result else {
+        return true;
+    };
+    match outcome.status {
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Merged
+        | PullStatus::Rebased => carry,
+        PullStatus::Refused | PullStatus::Cancelled => true,
+        PullStatus::Paused => false,
+    }
+}
+
+async fn pull_around_stash(
+    target: &Target,
+    request: PullRequest,
+    changes: &PullChangesArgs,
+    token: &TokenArgs,
+) -> Result<TransportResponse, Failure> {
+    let save = StashSaveRequest {
+        message: None,
+        include_untracked: changes.include_untracked,
+        keep_index: false,
+    };
+    let saved = target.mutate(MutationOperation::SaveStash { request: save }).await?;
+    expect_mutation!(saved, SaveStash(entry), PULL_COMMAND);
+    let pulled = target.transport(TransportOperation::Pull { request }, token).await;
+    let kept = format!("{STASH_KEPT} {}", entry.oid);
+    if !stash_goes_back(&pulled, changes.carry) {
+        let warning = changes.carry.then_some(kept);
+        return pulled.map(|response| TransportResponse { warning, ..response });
+    }
+    let restore = StashPopRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
+    match (pulled, target.mutate(MutationOperation::PopStash { request: restore }).await) {
+        (pulled, Ok(_)) => pulled,
+        (Ok(response), Err(failure)) => {
+            let warning = Some(format!("{kept}: {}", failure.message()));
+            Ok(TransportResponse { warning, ..response })
+        }
+        (Err(source), Err(failure)) => {
+            let actions = format!("{kept}: {}", failure.message());
+            Err(Failure::PartialActions { source: Box::new(source), actions })
+        }
+    }
+}
+
 pub async fn pull(
     target: &Target,
     policy: Option<PullPolicyArg>,
@@ -211,6 +267,9 @@ pub async fn pull(
                 };
                 let operation = TransportOperation::PullWithChanges { request, changes };
                 target.transport(operation, token).await?
+            }
+            None if refused_by_daemon(&failure) => {
+                pull_around_stash(target, request, &changes, token).await?
             }
             None => return Err(failure),
         },

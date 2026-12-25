@@ -91,14 +91,22 @@ impl RepositoryView {
                 }
                 _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
             },
-            ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
+            ManagementAction::RemoveBranch(index) => {
+                if let Some(request) = self.management.request_branch_removal(index) {
+                    self.load_consequence(request, cx);
+                }
+            }
             ManagementAction::PopStash(index) => {
                 self.plan_stash(index, ManagementModel::pop_stash, cx)
             }
             ManagementAction::ToggleHealthSelection(index) => {
                 self.management.toggle_health_selection(index)
             }
-            ManagementAction::RemoveSelected => self.management.request_selected_removal(),
+            ManagementAction::RemoveSelected => {
+                if let Some(request) = self.management.request_selected_removal() {
+                    self.load_consequence(request, cx);
+                }
+            }
             ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
                 Some(oid) => self.reveal_commit(&oid, cx),
                 None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
@@ -358,11 +366,11 @@ impl RepositoryView {
     }
 
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
-        let ConsequenceRequest { operation, worktree_path, generation } = request;
+        let ConsequenceRequest { operation, subject, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
         self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
             let read = view.read_destructive_consequence(outcome, false, cx);
-            view.management.set_consequence(&worktree_path, generation, read);
+            view.management.set_consequence(&subject, generation, read);
             cx.notify();
         });
     }

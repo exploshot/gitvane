@@ -19,8 +19,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
-    RefSectionKind, SectionStates, SidebarRow, SidebarTarget, SplitLayout, StashDropStep,
-    StashRowAction, remote_name_row_id, stash_index, sticky_section,
+    RefSectionKind, SectionStates, SidebarRow, SidebarTarget, SplitLayout, StashDropPrompt,
+    StashDropStep, StashRowAction, remote_name_row_id, stash_index, sticky_section,
 };
 use crate::molecules::{
     BranchDropWiring, ContextRequest, STASH_ROW_GROUP, SectionAction, SectionArrange, SectionMenu,
@@ -59,10 +59,11 @@ fn leaf_row(
         .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
         .flex()
         .items_center();
-    if confirming && stash.is_some() {
+    if let (Some(prompt), Some(_)) = (confirming, stash) {
         let decide = Rc::clone(&actions.stash_drop);
         let target = row.id.clone();
-        return container.child(stash_drop_confirm(&row.id, move |confirmed, cx| {
+        let check = (prompt.check.confirmable, prompt.detail());
+        return container.child(stash_drop_confirm(&row.id, check, move |confirmed, cx| {
             let step = if confirmed { StashDropStep::Confirm } else { StashDropStep::Cancel };
             decide(step, &target, cx)
         }));
@@ -157,7 +158,7 @@ fn entry_row(
             focus_marked(row, target, frame)
         }
         RefEntry::Leaf { row, depth } => {
-            let confirming = frame.confirming_stash == Some(row.id.as_str());
+            let confirming = frame.confirming_stash.filter(|prompt| prompt.row == row.id);
             let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
             focus_marked(leaf, SidebarTarget::Row(row.id.clone()), frame)
         }
@@ -338,7 +339,7 @@ pub struct SidebarFrame<'a> {
     pub scroll: &'a ScrollHandle,
     pub section_states: &'a SectionStates,
     pub collapsed_folders: &'a HashSet<String>,
-    pub confirming_stash: Option<&'a str>,
+    pub confirming_stash: Option<&'a StashDropPrompt>,
     pub can_fetch: bool,
     pub can_open_menu: bool,
     pub navigation: Option<SidebarNavigation<'a>>,

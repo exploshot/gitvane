@@ -142,6 +142,8 @@ fn a_merge_beyond_the_walk_bound_is_not_known_and_is_not_called_merged() {
     }
     let state = inspect_context_target(repo_path(&fixture), &old.to_string(), Some(TOPIC)).unwrap();
     assert_eq!(state.branch_merged, None);
+    let names = [TOPIC.to_owned()];
+    assert_eq!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap(), [TOPIC]);
     assert!(matches!(delete(&fixture, TOPIC, false), Err(Error::BranchMutationRefused { .. })));
 }
 

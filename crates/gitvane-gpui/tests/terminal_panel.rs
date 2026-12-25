@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gitvane_gpui::element_ids::{
     TERMINAL_CLOSE_TAB_SELECTOR, TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, tab_close_id,
-    terminal_tab_close_id,
+    terminal_footer_tab_count_id, terminal_tab_close_id,
 };
 use gitvane_gpui::model::TerminalOpenRequest;
 use gitvane_terminal::GridSize;
@@ -90,11 +90,19 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
     });
+    repository_mount::wait_until(window, "the opened terminal tab was never counted", |window| {
+        support::bounds(window, terminal_footer_tab_count_id(1)).is_some()
+    });
 
     click_support::click(window, tab_close_id(REPOSITORY_TAB_INDEX).to_string());
     repository_mount::wait_until(
         window,
         "the terminal panel outlived its closed repository",
         |window| support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none(),
+    );
+    repository_mount::wait_until(
+        window,
+        "the closed repository's terminal tab was never ended",
+        |window| support::bounds(window, terminal_footer_tab_count_id(0)).is_some(),
     );
 }

@@ -31,7 +31,9 @@ impl RepositoryView {
             _ => None,
         };
         let Some(repo_path) = self.path.to_str() else {
-            cx.reveal_path(requested);
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::TERMINAL_LINK_PATH_REFUSED, None, cx)
+            });
             return;
         };
         let primary = if requested.is_absolute() {
@@ -49,13 +51,14 @@ impl RepositoryView {
             };
             let relative = relative.to_string_lossy().into_owned();
             if let (Some(head), Ok(_)) =
-                (head, git_engine::resolve_workdir_file(repo_path, &relative))
+                (head.clone(), git_engine::resolve_workdir_file(repo_path, &relative))
             {
                 self.open_revision_file_at_line(head, relative, line.map(|line| line as usize), cx);
                 return;
             }
         }
-        cx.reveal_path(&primary);
+        self.messages
+            .update(cx, |messages, cx| messages.push(copy::TERMINAL_LINK_PATH_REFUSED, None, cx));
     }
     pub(super) fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         if self.code_search.scope() == scope {

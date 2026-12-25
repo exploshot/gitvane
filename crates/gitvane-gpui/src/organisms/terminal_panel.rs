@@ -1,16 +1,19 @@
-use gitvane_terminal::PastePreview;
+use gitvane_terminal::{PastePreview, PastePreviewLine};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, FocusHandle, KeyDownEvent, SharedString, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
+    Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press,
-    action_press_if, compact_tab, icon_button, muted_text, pressable, status_dot, text_input,
+    action_press_if, button, compact_tab, flow_list, flow_window, icon_button, muted_text,
+    pressable, secondary_button, section_title, status_dot, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_NEW_TAB_ID, TERMINAL_PASTE_CONFIRMATION,
+    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_NEW_TAB_ID, TERMINAL_PASTE_CANCEL_ID,
+    TERMINAL_PASTE_CONFIRM_ID, TERMINAL_PASTE_LIST_ID, TERMINAL_PASTE_SELECTOR,
     TERMINAL_SEARCH_BAR_SELECTOR, TERMINAL_SEARCH_CLOSE_ID, TERMINAL_SEARCH_INPUT_ID,
     TERMINAL_SEARCH_NEXT_ID, TERMINAL_SEARCH_PREVIOUS_ID, TERMINAL_SEARCH_TOGGLE_ID,
     TERMINAL_TAB_BAR_SELECTOR, terminal_restart_id, terminal_tab_close_id, terminal_tab_id,
@@ -18,8 +21,8 @@ use crate::element_ids::{
     terminal_tab_rename_input_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementConfirmation, TerminalPanelAction, TerminalTab, TerminalTabId,
-    TerminalTabStatus, TerminalTabs,
+    ConsequenceView, ManagementConfirmation, RowHeights, TerminalPanelAction, TerminalTab,
+    TerminalTabId, TerminalTabStatus, TerminalTabs,
 };
 use crate::organisms::{ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell};
 use crate::theme;
@@ -293,60 +296,93 @@ pub fn terminal_busy_confirmation(
     )
 }
 
-fn paste_preview_lines(preview: &PastePreview) -> Vec<SharedString> {
-    let mut lines = vec![SharedString::from(copy::terminal_paste_detail(preview.line_count))];
-    lines.extend(preview.preview_text.split('\n').map(SharedString::from));
-    if preview.truncated_lines > 0 {
-        lines.push(SharedString::from(copy::terminal_paste_more_lines(preview.truncated_lines)));
-    }
-    if !preview.suspicious_code_points.is_empty() {
-        lines.push(SharedString::from(copy::TERMINAL_PASTE_SUSPICIOUS_WARNING));
-        lines.push(SharedString::from(copy::terminal_paste_suspicious_detail(
-            &preview.suspicious_code_points,
+fn terminal_paste_header(preview: &PastePreview) -> Div {
+    let palette = theme::palette();
+    let header = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_4_PX))
+        .px(px(theme::SPACE_12_PX))
+        .py(px(theme::SPACE_8_PX))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(section_title(copy::TERMINAL_PASTE_TITLE))
+        .child(muted_text(copy::TERMINAL_PASTE_WARNING))
+        .child(muted_text(copy::terminal_paste_detail(preview.line_count)))
+        .child(muted_text(copy::terminal_paste_line_cut_note(
+            gitvane_terminal::MAX_PASTE_LINE_DISPLAY_CHARS,
         )));
+    if preview.invisible_char_count == 0 {
+        return header;
     }
-    lines
+    header
+        .child(muted_text(copy::TERMINAL_PASTE_SUSPICIOUS_WARNING).text_color(rgb(palette.danger)))
+        .child(muted_text(copy::terminal_paste_invisible_detail(preview.invisible_char_count)))
+}
+
+fn paste_preview_row(line: &PastePreviewLine) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8_PX))
+        .size_full()
+        .px(px(theme::SPACE_12_PX))
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .child(div().flex_1().min_w_0().truncate().child(line.text.clone()))
+        .when(line.cut, |row| row.child(muted_text(copy::TERMINAL_PASTE_LINE_CUT_MARK)))
+        .into_any_element()
+}
+
+fn terminal_paste_footer(on_action: &ActionHandler<TerminalPanelAction>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_12_PX))
+        .py(px(theme::SPACE_8_PX))
+        .border_t_1()
+        .border_color(rgb(theme::palette().border))
+        .child(button(
+            ButtonKind::Primary,
+            TERMINAL_PASTE_CONFIRM_ID,
+            copy::TERMINAL_PASTE_CONFIRM,
+            action_press(on_action, TerminalPanelAction::ConfirmPaste),
+        ))
+        .child(secondary_button(
+            TERMINAL_PASTE_CANCEL_ID,
+            copy::CANCEL,
+            action_click(on_action, TerminalPanelAction::CancelPaste),
+        ))
+        .child(div().flex_1())
 }
 
 pub fn terminal_paste_confirmation(
     preview: &PastePreview,
+    scroll: &ScrollHandle,
     focus: &FocusHandle,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> AnyElement {
-    let text = ManagementConfirmation {
-        title: copy::TERMINAL_PASTE_TITLE,
-        warning: copy::TERMINAL_PASTE_WARNING,
-        confirm: copy::TERMINAL_PASTE_CONFIRM,
-        subject: String::new(),
-    };
-    let consequence = ConsequenceView {
-        lines: paste_preview_lines(preview),
-        blockers: Vec::new(),
-        confirmable: true,
-        prefer_revert: false,
-        rewrites_published: false,
-        reserves_space: true,
-    };
+    let heights = RowHeights::uniform(preview.lines.len(), theme::TERMINAL_PASTE_LINE_HEIGHT_PX);
+    let window = flow_window(scroll, &heights);
+    let rows: Vec<AnyElement> = window
+        .clone()
+        .filter_map(|index| preview.lines.get(index))
+        .map(paste_preview_row)
+        .collect();
+    let list = flow_list(TERMINAL_PASTE_LIST_ID, scroll, &heights, window, rows, None);
     modal_shell(
         &ModalShell {
-            selector: TERMINAL_PASTE_CONFIRMATION.selector,
+            selector: TERMINAL_PASTE_SELECTOR,
             width_px: theme::CONFIRM_MODAL_WIDTH_PX,
             height_px: theme::TERMINAL_PASTE_MODAL_HEIGHT_PX,
             focus,
         },
         ModalSections {
-            header: div(),
+            header: terminal_paste_header(preview),
             toolbar: div(),
-            body: labelled_confirmation(
-                TERMINAL_PASTE_CONFIRMATION,
-                &text,
-                &consequence,
-                (ButtonKind::Primary, copy::CANCEL, None),
-                true,
-                Box::new(action_click(on_action, TerminalPanelAction::ConfirmPaste)),
-                Box::new(action_click(on_action, TerminalPanelAction::CancelPaste)),
-            ),
-            footer: div(),
+            body: div().flex_1().min_h_0().child(list),
+            footer: terminal_paste_footer(on_action),
         },
         {
             let cancel = action_click(on_action, TerminalPanelAction::CancelPaste);

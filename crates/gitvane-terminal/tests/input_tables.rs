@@ -214,14 +214,25 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
     }
     assert!(cases_checked > 0);
     assert!(crate::paste::needs_confirmation("a\r").is_some());
-    assert_eq!(
-        crate::paste::needs_confirmation("\u{202e}").unwrap().suspicious_code_points,
-        [0x202e]
-    );
-    assert_eq!(
-        crate::paste::needs_confirmation("\u{061c}").unwrap().suspicious_code_points,
-        [0x061c]
-    );
+    assert_eq!(crate::paste::needs_confirmation("\u{202e}").unwrap().invisible_char_count, 1);
+    assert_eq!(crate::paste::needs_confirmation("\u{061c}").unwrap().invisible_char_count, 1);
+    let newly_flagged = ['\u{00AD}', '\u{180E}', '\u{3164}', '\u{FE00}', '\u{E0000}'];
+    let mut newly_flagged_checked = 0;
+    for character in newly_flagged {
+        newly_flagged_checked += 1;
+        assert_eq!(
+            crate::paste::needs_confirmation(&character.to_string()).unwrap().invisible_char_count,
+            1,
+            "{character:?}"
+        );
+    }
+    assert_eq!(newly_flagged_checked, newly_flagged.len());
+    let long_line = "x".repeat(crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS + 10);
+    let preview = crate::paste::needs_confirmation(&format!("{long_line}\ra")).unwrap();
+    assert_eq!(preview.lines.len(), 2);
+    assert!(preview.lines[0].cut);
+    assert_eq!(preview.lines[0].text.chars().count(), crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS);
+    assert!(!preview.lines[1].cut);
 }
 
 #[test]

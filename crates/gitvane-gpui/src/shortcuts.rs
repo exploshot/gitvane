@@ -820,12 +820,17 @@ impl ShortcutRegistry {
         })
     }
 
+    fn claimed_by_terminal(chord: &Chord) -> bool {
+        chord.primary && !chord.alt && !chord.shift && matches!(chord.key.as_str(), "w" | "t" | "f")
+    }
+
     fn terminal_exempt(&self, entry: &ShortcutEntry, chord: &Chord) -> bool {
         entry.id == TOGGLE_TERMINAL_ID
             || (entry.id == OPEN_COMMAND_PALETTE_ID && chord.shift)
             || (self.platform == Platform::Mac
                 && chord.primary
-                && entry.group != copy::SHORTCUT_GROUP_REPO_ACTIONS)
+                && entry.group != copy::SHORTCUT_GROUP_REPO_ACTIONS
+                && !Self::claimed_by_terminal(chord))
     }
 
     fn suppressed_in_terminal(scope: &str) -> String {

@@ -188,8 +188,8 @@ pub fn drain(
     let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
         let drained = bounded(budget, async move {
-            close_terminal_sessions(terminal_sessions).await;
             scheduler.mutations_finished().await;
+            close_terminal_sessions(terminal_sessions).await;
             remote.shutdown().await?;
             dashboard.deactivate().await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),

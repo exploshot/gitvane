@@ -2732,12 +2732,9 @@ pub const TERMINAL_CLOSE_TAB_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 pub const TERMINAL_PASTE_CONFIRM_ID: &str = "terminal-paste-confirm";
 pub const TERMINAL_PASTE_CANCEL_ID: &str = "terminal-paste-cancel";
 pub const TERMINAL_PASTE_SELECTOR: &str = "terminal-paste-confirm-modal";
-pub const TERMINAL_PASTE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
-    confirm_id: TERMINAL_PASTE_CONFIRM_ID,
-    cancel_id: TERMINAL_PASTE_CANCEL_ID,
-    selector: TERMINAL_PASTE_SELECTOR,
-};
+pub const TERMINAL_PASTE_LIST_ID: &str = "terminal-paste-list";
 
+formatted_id!(terminal_footer_tab_count_id(count: usize) -> String, "terminal-footer-tab-count-{count}");
 formatted_id!(terminal_tab_id(tab: TerminalTabId) -> SharedString, "terminal-tab-{tab}");
 formatted_id!(terminal_tab_close_id(tab: TerminalTabId) -> SharedString, "terminal-tab-close-{tab}");
 formatted_id!(terminal_tab_rename_input_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-{tab}");

@@ -237,7 +237,7 @@ pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 pub const AGENT_ACCESS_HOST_TERMINAL_NOTE: &str =
-    "The built-in terminal keeps working while this run is on your computer.";
+    "An agent running on this computer can reach the built-in terminal.";
 
 pub const AGENT_ACCESS_FORK_TITLE: &str = "Unconfirmed commit";
 pub const AGENT_ACCESS_FORK_RUN: &str = "Run";

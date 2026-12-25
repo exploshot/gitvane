@@ -12,7 +12,25 @@ use gpui::{
 
 use super::{ArmedLink, TerminalView, TerminalViewEvent};
 use crate::atoms::cell_bounds;
-use crate::model::{TerminalPanelAction, terminal_line_for_row, terminal_send_text};
+use crate::model::{TerminalPanelAction, terminal_line_for_row};
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn read_primary_selection(cx: &mut Context<TerminalView>) -> Option<String> {
+    cx.read_from_primary().and_then(|item| item.text())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn read_primary_selection(_cx: &mut Context<TerminalView>) -> Option<String> {
+    None
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn write_primary_selection(cx: &mut Context<TerminalView>, text: String) {
+    cx.write_to_primary(ClipboardItem::new_string(text));
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn write_primary_selection(_cx: &mut Context<TerminalView>, _text: String) {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalPasteRequest {
@@ -367,7 +385,7 @@ impl TerminalView {
     ) {
         window.focus(&self.focus, cx);
         if event.button == MouseButton::Middle {
-            if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
+            if let Some(text) = read_primary_selection(cx) {
                 self.request_paste(text, cx);
             }
             return;
@@ -459,7 +477,7 @@ impl TerminalView {
             if event.button == MouseButton::Left && primary_modifier_held(&event.modifiers) {
                 let bounds = self.bounds_handle.bounds();
                 if self.link_at(event.position, bounds).as_ref() == Some(&armed) {
-                    let directory = self.shell_directory();
+                    let directory = self.shell_directory(cx);
                     cx.emit(TerminalViewEvent::LinkActivated(armed.link.kind, directory));
                 }
             }
@@ -467,10 +485,8 @@ impl TerminalView {
         }
         if self.selecting {
             self.selecting = false;
-            if cfg!(target_os = "linux")
-                && let Some(text) = self.session().selected_text()
-            {
-                cx.write_to_primary(ClipboardItem::new_string(text));
+            if let Some(text) = self.session().selected_text() {
+                write_primary_selection(cx, text);
             }
             return;
         }
@@ -538,9 +554,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.composing.clear();
-        if let Err(error) = terminal_send_text(self.session(), text) {
-            cx.emit(TerminalViewEvent::InputRejected(error));
-        }
+        self.request_paste(text.to_owned(), cx);
     }
 
     fn replace_and_mark_text_in_range(

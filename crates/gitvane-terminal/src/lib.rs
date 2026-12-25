@@ -16,9 +16,11 @@ pub use keys::{
     KeyCode, KeyModifiers, KeyOutcome, KeyPress, KeypadKey, MouseButton, MouseEventKind,
     MouseReport, ScrollBy, SelectionChange, SelectionKind,
 };
-pub use limits::{MAX_COLUMNS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS};
+pub use limits::{
+    MAX_COLUMNS, MAX_PASTE_LINE_DISPLAY_CHARS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS,
+};
 pub use links::{TerminalLink, TerminalLinkKind};
-pub use paste::PastePreview;
+pub use paste::{PastePreview, PastePreviewLine};
 pub use screen::{FindDirection, FindHit, PaletteColor, TerminalPalette};
 pub use session::{
     ClosingSession, GridSize, Session, SessionChange, SessionEndReason, SpawnRequest,

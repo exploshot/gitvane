@@ -36,18 +36,21 @@ pub const TERMINAL_PASTE_WARNING: &str = "Review this paste before it reaches th
 pub const TERMINAL_PASTE_CONFIRM: &str = "Paste";
 pub const TERMINAL_PASTE_SUSPICIOUS_WARNING: &str =
     "This text contains a character that changes reading direction or is invisible.";
+pub const TERMINAL_PASTE_LINE_CUT_MARK: &str = "cut";
 
 pub fn terminal_paste_detail(line_count: usize) -> String {
     format!("This pastes {} into the terminal.", plural(line_count, "line", "lines"))
 }
 
-pub fn terminal_paste_suspicious_detail(code_points: &[u32]) -> String {
-    let listed: Vec<String> = code_points.iter().map(|point| format!("U+{point:04X}")).collect();
-    format!("Hidden characters: {}", listed.join(", "))
+pub fn terminal_paste_invisible_detail(invisible_char_count: usize) -> String {
+    format!(
+        "{} that change reading direction or are invisible.",
+        plural(invisible_char_count, "character", "characters")
+    )
 }
 
-pub fn terminal_paste_more_lines(count: usize) -> String {
-    format!("and {} more", plural(count, "line", "lines"))
+pub fn terminal_paste_line_cut_note(limit: usize) -> String {
+    format!("Lines longer than {limit} characters are cut for display.")
 }
 
 pub const TERMINAL_SEARCH_PLACEHOLDER: &str = "Find in terminal";
@@ -71,6 +74,8 @@ pub const TERMINAL_QUIT_CONFIRM: &str = "Close all";
 
 pub const TERMINAL_LINK_REPOSITORY_CLOSED: &str =
     "That repository tab is closed, so the link could not be opened";
+pub const TERMINAL_LINK_PATH_REFUSED: &str =
+    "That path is outside the repository, so the link could not be opened";
 
 pub const TERMINAL_PANEL_HEIGHT_LOAD_FAILED: &str = "The terminal panel size could not be loaded";
 pub const TERMINAL_PANEL_HEIGHT_SAVE_FAILED: &str = "The terminal panel size could not be saved";

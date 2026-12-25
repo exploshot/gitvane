@@ -4,7 +4,16 @@ const BRACKETED_END: &[u8] = b"\x1b[201~";
 fn is_direction_or_invisible(character: char) -> bool {
     matches!(
         character,
-        '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
     )
 }
 
@@ -49,50 +58,45 @@ pub(crate) fn encode_paste(sanitized: &str, bracketed_paste_mode: bool) -> Vec<u
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PastePreview {
-    pub line_count: usize,
-    pub preview_text: String,
-    pub truncated_lines: usize,
-    pub suspicious_code_points: Vec<u32>,
+pub struct PastePreviewLine {
+    pub text: String,
+    pub cut: bool,
 }
 
-fn render_preview_line(line: &str) -> String {
-    line.chars()
-        .map(|character| {
-            if is_direction_or_invisible(character) {
-                format!("U+{:04X}", character as u32)
-            } else {
-                character.to_string()
-            }
-        })
-        .collect()
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastePreview {
+    pub line_count: usize,
+    pub invisible_char_count: usize,
+    pub lines: Vec<PastePreviewLine>,
+}
+
+fn render_preview_line(line: &str) -> PastePreviewLine {
+    let mut text = String::new();
+    let mut shown = 0_usize;
+    let mut cut = false;
+    for character in line.chars() {
+        if shown >= crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS {
+            cut = true;
+            break;
+        }
+        if is_direction_or_invisible(character) {
+            text.push_str(&format!("U+{:04X}", character as u32));
+        } else {
+            text.push(character);
+        }
+        shown += 1;
+    }
+    PastePreviewLine { text, cut }
 }
 
 pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {
     let has_line_break = sanitized.contains('\r');
-    let mut suspicious_code_points: Vec<u32> = Vec::new();
-    let mut has_suspicious = false;
-    for character in sanitized.chars() {
-        if is_direction_or_invisible(character) {
-            has_suspicious = true;
-            let code = character as u32;
-            if suspicious_code_points.len() < crate::limits::MAX_PASTE_SUSPICIOUS_CODE_POINTS
-                && !suspicious_code_points.contains(&code)
-            {
-                suspicious_code_points.push(code);
-            }
-        }
-    }
-    if !has_line_break && !has_suspicious {
+    let invisible_char_count =
+        sanitized.chars().filter(|character| is_direction_or_invisible(*character)).count();
+    if !has_line_break && invisible_char_count == 0 {
         return None;
     }
     let line_count = sanitized.matches('\r').count() + usize::from(!sanitized.is_empty());
-    let shown_lines: Vec<String> = sanitized
-        .split('\r')
-        .take(crate::limits::MAX_PASTE_PREVIEW_LINES)
-        .map(render_preview_line)
-        .collect();
-    let truncated_lines = line_count.saturating_sub(shown_lines.len());
-    let preview_text = shown_lines.join("\n");
-    Some(PastePreview { line_count, preview_text, truncated_lines, suspicious_code_points })
+    let lines = sanitized.split('\r').map(render_preview_line).collect();
+    Some(PastePreview { line_count, invisible_char_count, lines })
 }

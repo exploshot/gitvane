@@ -404,7 +404,9 @@ impl Screen {
         (0..self.grid_size.columns)
             .map(|column| {
                 let cell = &row[Column(usize::from(column))];
-                if cell.flags.intersects(
+                if cell.flags.contains(alacritty_terminal::term::cell::Flags::HIDDEN) {
+                    ' '
+                } else if cell.flags.intersects(
                     alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER
                         | alacritty_terminal::term::cell::Flags::LEADING_WIDE_CHAR_SPACER,
                 ) {

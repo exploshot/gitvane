@@ -77,6 +77,7 @@ pub struct SessionChange {
     pub screen_updated: bool,
     pub bell: bool,
     pub ended: Option<SessionEndReason>,
+    pub drained: bool,
 }
 
 struct ChildState {
@@ -710,10 +711,12 @@ impl Session {
     }
 
     pub fn change(&self) -> SessionChange {
+        let child = self.shared.child.lock();
         SessionChange {
             screen_updated: self.shared.updated.swap(false, Ordering::AcqRel),
             bell: self.shared.pending_bell.swap(false, Ordering::SeqCst),
-            ended: self.shared.child.lock().ended,
+            ended: child.ended,
+            drained: child.io_finished,
         }
     }
 
@@ -723,6 +726,10 @@ impl Session {
 
     pub fn is_ended(&self) -> bool {
         self.shared.child.lock().ended.is_some()
+    }
+
+    pub fn is_reaped(&self) -> bool {
+        self.shared.child.lock().reaped
     }
 
     pub fn close(&self) -> ClosingSession {

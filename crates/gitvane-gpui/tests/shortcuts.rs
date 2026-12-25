@@ -2,10 +2,10 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::TERMINAL_KEY_CONTEXT;
 use gitvane_gpui::model::ReviewTarget;
 use gitvane_gpui::shortcuts::{
-    CANCEL_DIALOG_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
+    CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
     DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID, ISSUE_START_WORK_ID,
-    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, OPEN_SHORTCUTS_ID,
-    PULL_REQUEST_APPROVE_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID,
+    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, NEW_TAB_ID,
+    OPEN_SHORTCUTS_ID, PULL_REQUEST_APPROVE_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID,
     REVIEW_AUTO_MERGE_ID, REVIEW_COMMENT_ID, REVIEW_FIT_ID, REVIEW_MERGE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_NEXT_STACK_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
@@ -272,5 +272,40 @@ fn terminal_focus_suppresses_an_ordinary_shortcut_but_not_its_own_toggle() {
         assert!(bound_in_context(cx, &toggle_keystroke, &terminal_stack));
         assert!(bound_in_context(cx, &refresh_keystroke, &empty_stack));
         assert!(!bound_in_context(cx, &refresh_keystroke, &terminal_stack));
+    });
+}
+
+#[test]
+fn terminal_focus_claims_macos_close_new_tab_and_find() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        let registry = ShortcutRegistry::defaults(Platform::Mac);
+        let bindings = registry.bindings(cx).expect("registry bindings");
+        rebind_keys(bindings, cx).expect("bound");
+
+        let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
+        let empty_stack: [KeyContext; 0] = [];
+        let claimed = [CLOSE_TAB_ID, NEW_TAB_ID, FOCUS_SEARCH_ID];
+        let mut claimed_checked = 0;
+        for id in claimed {
+            claimed_checked += 1;
+            let keystroke = registry
+                .entries()
+                .iter()
+                .find(|entry| entry.id == id)
+                .and_then(|entry| entry.chord.clone())
+                .unwrap_or_else(|| panic!("{id} is bound"))
+                .keystroke(Platform::Mac);
+            assert!(
+                bound_in_context(cx, &keystroke, &empty_stack),
+                "{id} should bind outside the terminal"
+            );
+            assert!(
+                !bound_in_context(cx, &keystroke, &terminal_stack),
+                "{id} must leave Cmd+W/T/F to the terminal's own listener"
+            );
+        }
+        assert_eq!(claimed_checked, claimed.len());
     });
 }

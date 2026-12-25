@@ -6,7 +6,6 @@ use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, Spawn
 use shared_errors::Error;
 
 use crate::copy;
-use crate::theme;
 
 pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
     i32::from(row) - display_offset as i32
@@ -131,9 +130,7 @@ impl TerminalTab {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| matches!(session.running_program(), Ok(Some(_))))
+        self.session.as_ref().is_some_and(|session| !matches!(session.running_program(), Ok(None)))
     }
 
     pub fn running_program_name(&self) -> Option<String> {
@@ -154,6 +151,7 @@ pub struct TerminalTabs {
     tabs: Vec<TerminalTab>,
     active: Option<TerminalTabId>,
     next_id: u64,
+    closing: Vec<Session>,
 }
 
 impl TerminalTabs {
@@ -170,7 +168,7 @@ impl TerminalTabs {
     }
 
     pub fn is_full(&self) -> bool {
-        self.tabs.len() >= theme::TERMINAL_MAX_TABS
+        self.tabs.len() >= gitvane_terminal::MAX_TABS
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &TerminalTab> {
@@ -213,7 +211,10 @@ impl TerminalTabs {
     pub fn restart(&mut self, id: TerminalTabId, request: TerminalOpenRequest) {
         let Some(index) = self.position(id) else { return };
         let (session, status) = spawn(request);
-        self.tabs[index].session = session;
+        if let Some(previous) = std::mem::replace(&mut self.tabs[index].session, session) {
+            previous.close();
+            self.closing.push(previous);
+        }
         self.tabs[index].status = status;
     }
 
@@ -221,11 +222,26 @@ impl TerminalTabs {
         let Some(index) = self.position(id) else { return };
         if let Some(session) = self.tabs[index].session.take() {
             session.close();
+            self.closing.push(session);
         }
         self.tabs.remove(index);
         if self.active == Some(id) {
             self.active = self.tabs.first().map(|tab| tab.id);
         }
+    }
+
+    fn prune_closing(&mut self) {
+        self.closing.retain(|session| !session.is_reaped());
+    }
+
+    pub fn drain_sessions(&mut self) -> Vec<Session> {
+        self.prune_closing();
+        self.tabs
+            .iter()
+            .filter_map(TerminalTab::session)
+            .cloned()
+            .chain(self.closing.iter().cloned())
+            .collect()
     }
 
     pub fn rename(&mut self, id: TerminalTabId, name: String) {

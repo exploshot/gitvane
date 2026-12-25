@@ -20,6 +20,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FOOTER_UPDATE_ID, JOBS_PANEL_SELECTOR, KEY_ESCAPE, TERMINAL_FOOTER_TOGGLE_ID,
+    terminal_footer_tab_count_id,
 };
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
@@ -290,8 +291,10 @@ impl StatusFooter {
                 window.dispatch_action(Box::new(ToggleTerminal), cx)
             })) as ClickHandler
         });
+        let tab_count = summary.tab_count;
         let button = pressable(body, TERMINAL_FOOTER_TOGGLE_ID, on_click)
-            .font_family(theme::MONO_FONT_FAMILY);
+            .font_family(theme::MONO_FONT_FAMILY)
+            .debug_selector(move || terminal_footer_tab_count_id(tab_count));
         Some(match summary.disabled_reason {
             Some(reason) => button.hint(reason),
             None => button,

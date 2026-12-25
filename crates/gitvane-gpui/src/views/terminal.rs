@@ -14,7 +14,7 @@ use gpui::{
 };
 use shared_errors::Error;
 
-use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, terminal_canvas};
+use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, TooltipExt, terminal_canvas};
 use crate::copy;
 use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_id};
 use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line};
@@ -54,6 +54,7 @@ pub struct TerminalView {
     visible: bool,
     hovered_link: Option<ArmedLink>,
     armed_link: Option<ArmedLink>,
+    ended_emitted: bool,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -116,6 +117,7 @@ impl TerminalView {
             visible: false,
             hovered_link: None,
             armed_link: None,
+            ended_emitted: false,
         }
     }
 
@@ -149,10 +151,13 @@ impl TerminalView {
         self.search_hit
     }
 
-    fn shell_directory(&self) -> PathBuf {
+    fn shell_directory(&self, cx: &mut Context<Self>) -> PathBuf {
         match self.session.working_directory() {
             Ok(directory) => directory,
-            Err(_) => self.directory.clone(),
+            Err(error) => {
+                cx.emit(TerminalViewEvent::InputRejected(error));
+                self.directory.clone()
+            }
         }
     }
 
@@ -203,14 +208,16 @@ impl TerminalView {
         if change.bell {
             cx.emit(TerminalViewEvent::Bell);
         }
-        let still_running = change.ended.is_none();
-        if let Some(reason) = change.ended {
+        if let Some(reason) = change.ended
+            && !self.ended_emitted
+        {
+            self.ended_emitted = true;
             cx.emit(TerminalViewEvent::Ended(reason.into()));
         }
         if self.visible {
             cx.notify();
         }
-        still_running
+        !change.drained
     }
 
     fn layout_geometry(
@@ -271,6 +278,7 @@ impl Render for TerminalView {
             })
         });
         let composing = (!self.composing.is_empty()).then(|| self.composing.clone());
+        let hover_text = self.hovered_link.as_ref().map(|armed| link_hover_text(&armed.link.kind));
         let entity = cx.entity();
         let selector_id = self.id;
         let redacted = self.redacted;
@@ -284,6 +292,7 @@ impl Render for TerminalView {
             .overflow_hidden()
             .key_context(TERMINAL_KEY_CONTEXT)
             .track_focus(&self.focus)
+            .when_some(hover_text, |element, text| element.hint(text))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_modifiers_changed(cx.listener(Self::handle_modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
@@ -298,6 +307,25 @@ impl Render for TerminalView {
                     ))
                     .child(input_overlay(entity))
             })
+    }
+}
+
+fn link_hover_text(kind: &TerminalLinkKind) -> String {
+    match kind {
+        TerminalLinkKind::WebAddress(address) => address.clone(),
+        TerminalLinkKind::CommitId(id) => id.clone(),
+        TerminalLinkKind::FilePath { path, line, column } => {
+            let mut text = path.clone();
+            if let Some(line) = line {
+                text.push(':');
+                text.push_str(&line.to_string());
+                if let Some(column) = column {
+                    text.push(':');
+                    text.push_str(&column.to_string());
+                }
+            }
+            text
+        }
     }
 }
 

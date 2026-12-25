@@ -25,6 +25,5 @@ pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(2);
 pub const SYNC_UPDATE_HOLD: Duration = Duration::from_millis(150);
 pub const MAX_FOREGROUND_NAME_CHARS: usize = 32;
 pub const SEARCH_BATCH_LINES: usize = 500;
-pub const MAX_PASTE_PREVIEW_LINES: usize = 200;
-pub const MAX_PASTE_SUSPICIOUS_CODE_POINTS: usize = 64;
+pub const MAX_PASTE_LINE_DISPLAY_CHARS: usize = 4_000;
 pub const READ_BYTES: usize = 65_536;

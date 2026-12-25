@@ -20,10 +20,12 @@ pub(super) struct TerminalPanelState {
     renaming: Option<(TerminalTabId, String)>,
     search_open: bool,
     search_query: String,
+    search_evaluated: bool,
     bell: Vec<TerminalTabId>,
     busy_prompt: Option<TerminalBusyPrompt>,
     pending_paste: Option<(TerminalTabId, TerminalPasteRequest)>,
-    quit_confirm: bool,
+    paste_scroll: ScrollHandle,
+    quit_confirm_programs: Option<Vec<String>>,
     descriptor_limit: Option<u64>,
     modal_focus: FocusHandle,
     redacted: bool,
@@ -41,10 +43,12 @@ impl TerminalPanelState {
             renaming: None,
             search_open: false,
             search_query: String::new(),
+            search_evaluated: false,
             bell: Vec::new(),
             busy_prompt: None,
             pending_paste: None,
-            quit_confirm: false,
+            paste_scroll: ScrollHandle::new(),
+            quit_confirm_programs: None,
             descriptor_limit: None,
             modal_focus: cx.focus_handle(),
             redacted: false,
@@ -64,12 +68,11 @@ impl AppShell {
         self
     }
 
-    pub(super) fn sync_terminal_sessions_tracker(&self) {
+    pub(super) fn sync_terminal_sessions_tracker(&mut self) {
         let Some(tracker) = &self.terminal.sessions_tracker else {
             return;
         };
-        *tracker.borrow_mut() =
-            self.terminal.tabs.iter().filter_map(TerminalTab::session).cloned().collect();
+        *tracker.borrow_mut() = self.terminal.tabs.drain_sessions();
     }
 
     pub(super) fn load_terminal_panel_height(&mut self, cx: &mut Context<Self>) {
@@ -146,7 +149,7 @@ impl AppShell {
     }
 
     pub(super) fn request_terminal_quit_confirmation(&mut self, cx: &mut Context<Self>) {
-        self.terminal.quit_confirm = true;
+        self.terminal.quit_confirm_programs = Some(self.all_running_programs());
         cx.notify();
     }
 
@@ -348,6 +351,7 @@ impl AppShell {
     ) {
         let closing = self.repository_terminal_tab_ids(path);
         for id in closing {
+            self.forget_pending_dialogs_for(id);
             self.terminal.tabs.close(id);
             self.terminal.views.remove(&id);
             self.terminal.bell.retain(|bell_id| *bell_id != id);
@@ -380,7 +384,7 @@ impl AppShell {
                 }
             }
             TerminalViewEvent::LinkActivated(link, directory) => {
-                self.open_terminal_link(link.clone(), directory, cx)
+                self.open_terminal_link(id, link.clone(), directory, cx)
             }
             TerminalViewEvent::PasteNeedsConfirmation(request) => {
                 self.terminal.pending_paste = Some((id, request.clone()));
@@ -395,8 +399,9 @@ impl AppShell {
 
     fn open_terminal_link(
         &mut self,
+        id: TerminalTabId,
         link: TerminalLinkKind,
-        directory: &Path,
+        shell_directory: &Path,
         cx: &mut Context<Self>,
     ) {
         match link {
@@ -406,7 +411,12 @@ impl AppShell {
                 }
             }
             other => {
-                let Some(view) = self.open_repository_views().into_iter().next() else {
+                let Some(repository) =
+                    self.terminal.tabs.tab(id).map(|tab| tab.directory().to_path_buf())
+                else {
+                    return;
+                };
+                let Some(index) = self.tabs.index_of_path(&repository) else {
                     self.report(
                         copy::TERMINAL_LINK_REPOSITORY_CLOSED,
                         Error::Validation {
@@ -416,8 +426,13 @@ impl AppShell {
                     );
                     return;
                 };
-                let directory = directory.to_path_buf();
-                view.update(cx, |view, cx| view.open_terminal_link(other, &directory, cx));
+                self.select_tab(index, cx);
+                let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned()
+                else {
+                    return;
+                };
+                let shell_directory = shell_directory.to_path_buf();
+                view.update(cx, |view, cx| view.open_terminal_link(other, &shell_directory, cx));
             }
         }
     }
@@ -458,11 +473,9 @@ impl AppShell {
                 }
             }
             TerminalPanelAction::BeginRename(id) => {
-                let name = match self.terminal.tabs.tab(id) {
-                    Some(tab) => tab.name(),
-                    None => String::new(),
-                };
-                self.terminal.renaming = Some((id, name));
+                if let Some(tab) = self.terminal.tabs.tab(id) {
+                    self.terminal.renaming = Some((id, tab.name()));
+                }
             }
             TerminalPanelAction::RenameEdit(text) => {
                 if let Some((_, current)) = &mut self.terminal.renaming {
@@ -560,7 +573,8 @@ impl AppShell {
         }
     }
 
-    fn clear_active_terminal_search(&self, cx: &mut Context<Self>) {
+    fn clear_active_terminal_search(&mut self, cx: &mut Context<Self>) {
+        self.terminal.search_evaluated = false;
         if let Some(view) =
             self.terminal.tabs.active_id().and_then(|id| self.terminal.views.get(&id))
         {
@@ -568,7 +582,7 @@ impl AppShell {
         }
     }
 
-    fn step_terminal_search(&self, direction: FindDirection, cx: &mut Context<Self>) {
+    fn step_terminal_search(&mut self, direction: FindDirection, cx: &mut Context<Self>) {
         if self.terminal.search_query.is_empty() {
             return;
         }
@@ -577,6 +591,7 @@ impl AppShell {
         {
             let query = self.terminal.search_query.clone();
             view.update(cx, |view, cx| view.step_search(&query, direction, cx));
+            self.terminal.search_evaluated = true;
         }
     }
 
@@ -661,6 +676,7 @@ impl AppShell {
             .and_then(|tab| terminal_end_message(tab, &on_action))
             .map(|element| element.into_any_element());
         let has_match = self.terminal.search_query.is_empty()
+            || !self.terminal.search_evaluated
             || active_view.as_ref().is_some_and(|view| view.read(cx).search_hit().is_some());
         let search_bar = self.terminal.search_open.then(|| {
             terminal_search_bar(&self.terminal.search_query, has_match, &on_action)
@@ -670,7 +686,16 @@ impl AppShell {
             Some(view) => view.into_any_element(),
             None => div().size_full().into_any_element(),
         };
-        let close_confirmation = self.terminal.busy_prompt.as_ref().map(|prompt| {
+        let close_confirmation = self.terminal.busy_prompt.as_ref().and_then(|prompt| {
+            let subject = match &prompt.action {
+                TerminalBusyAction::CloseTab(id) | TerminalBusyAction::RestartTab(id) => {
+                    self.terminal.tabs.tab(*id).map(TerminalTab::name)?
+                }
+                TerminalBusyAction::CloseRepositoryTabs(path) => path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+            };
             let (title, confirm_label) = match &prompt.action {
                 TerminalBusyAction::RestartTab(_) => {
                     (copy::TERMINAL_RESTART, copy::TERMINAL_RESTART)
@@ -679,26 +704,22 @@ impl AppShell {
                     (copy::TERMINAL_CLOSE_TAB, copy::TERMINAL_CLOSE_TAB_CONFIRM)
                 }
             };
-            let subject = match &prompt.action {
-                TerminalBusyAction::CloseTab(id) | TerminalBusyAction::RestartTab(id) => {
-                    self.terminal.tabs.tab(*id).map_or_else(String::new, TerminalTab::name)
-                }
-                TerminalBusyAction::CloseRepositoryTabs(path) => path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                ),
-            };
-            terminal_busy_confirmation(
+            Some(terminal_busy_confirmation(
                 title,
                 confirm_label,
                 &subject,
                 &prompt.programs,
                 &self.terminal.modal_focus,
                 &on_action,
-            )
+            ))
         });
         let paste_confirmation = self.terminal.pending_paste.as_ref().map(|(_, request)| {
-            terminal_paste_confirmation(&request.preview, &self.terminal.modal_focus, &on_action)
+            terminal_paste_confirmation(
+                &request.preview,
+                &self.terminal.paste_scroll,
+                &self.terminal.modal_focus,
+                &on_action,
+            )
         });
         Some(
             div()
@@ -717,9 +738,31 @@ impl AppShell {
                     self.terminal.search_open,
                     &on_action,
                 ))
-                .children(search_bar)
-                .child(div().flex_1().min_h_0().child(body))
-                .children(active_tab_end_message)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(body)
+                        .children(search_bar.map(|bar| {
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .child(bar)
+                                .into_any_element()
+                        }))
+                        .children(active_tab_end_message.map(|message| {
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .child(message)
+                                .into_any_element()
+                        })),
+                )
                 .children(close_confirmation)
                 .children(paste_confirmation)
                 .into_any_element(),
@@ -731,9 +774,7 @@ impl AppShell {
     }
 
     pub(super) fn terminal_quit_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.terminal.quit_confirm {
-            return None;
-        }
+        let programs = self.terminal.quit_confirm_programs.as_ref()?;
         let confirm_shell = cx.entity();
         let cancel_shell = cx.entity();
         let escape_shell = cx.entity();
@@ -744,7 +785,7 @@ impl AppShell {
             subject: String::new(),
         };
         let consequence = ConsequenceView {
-            lines: self.all_running_programs().into_iter().map(SharedString::from).collect(),
+            lines: programs.iter().cloned().map(SharedString::from).collect(),
             blockers: Vec::new(),
             confirmable: true,
             prefer_revert: false,
@@ -783,12 +824,12 @@ impl AppShell {
         for id in closing {
             self.close_terminal_tab(id, cx);
         }
-        self.terminal.quit_confirm = false;
+        self.terminal.quit_confirm_programs = None;
         window.dispatch_action(Box::new(quit::QuitApplication), cx);
     }
 
     fn cancel_terminal_quit(&mut self, cx: &mut Context<Self>) {
-        self.terminal.quit_confirm = false;
+        self.terminal.quit_confirm_programs = None;
         cx.notify();
     }
 }

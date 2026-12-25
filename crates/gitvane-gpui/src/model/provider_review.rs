@@ -1574,7 +1574,6 @@ impl ProviderReviewModel {
             &ReviewMarks::default(),
             &HashMap::new(),
             &self.unresolved,
-            None,
         )?;
         self.checks = Vec::new();
         self.check_runs = Vec::new();
@@ -1797,8 +1796,14 @@ impl ProviderReviewModel {
             &self.marks,
             &self.hotspots,
             &self.unresolved,
-            self.local.as_ref().map(|local| local.from),
         )?;
+        if let Some(from) = self.local.as_ref().map(|local| local.from) {
+            for row in &mut self.rows {
+                if let ReviewRow::File { index, local, .. } = row {
+                    *local = *index >= from;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2373,7 +2378,6 @@ fn review_rows(
     marks: &ReviewMarks,
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
-    local_from: Option<usize>,
 ) -> Result<Vec<ReviewRow>> {
     let is_reviewed =
         |index: usize| files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
@@ -2388,7 +2392,6 @@ fn review_rows(
                 let reviewed = is_reviewed(index);
                 let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
                 let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
-                let local = local_from.is_some_and(|from| index >= from);
                 Ok(ReviewRow::File {
                     index,
                     depth,
@@ -2397,7 +2400,7 @@ fn review_rows(
                     reviewed,
                     hotspot,
                     unresolved,
-                    local,
+                    local: false,
                 })
             }
             DetailRow::Directory { path, label, depth, files, reviewed, collapsed } => {

@@ -1,0 +1,170 @@
+use std::ffi::CString;
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use rustix::fs::{Mode, OFlags, fchmod};
+use rustix::process::{Resource, Rlimit, setrlimit, setsid};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{Winsize, tcsetwinsize};
+use shared_errors::{Error, TerminalError};
+
+use crate::environment;
+use crate::session::GridSize;
+use crate::shell::ResolvedShell;
+
+const OPEN_CONTROL: &str = "open_control";
+const OPEN_USER: &str = "open_user";
+const RESIZE: &str = "resize";
+const SECONDARY_MODE: &str = "secondary_mode";
+const SPAWN: &str = "spawn";
+const PRE_EXEC_SIGNALS: [libc::c_int; 9] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGALRM,
+    libc::SIGCHLD,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+];
+
+pub(crate) struct PtyPair {
+    pub(crate) controller: OwnedFd,
+    pub(crate) user_path: PathBuf,
+}
+
+fn pty_error(operation: &'static str, error: rustix::io::Errno) -> Error {
+    Error::Terminal {
+        reason: TerminalError::Pty { operation, kind: std::io::Error::from(error).kind() },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_control() -> Result<OwnedFd, Error> {
+    openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)
+        .map_err(|error| pty_error(OPEN_CONTROL, error))
+}
+
+#[cfg(target_os = "macos")]
+fn open_control() -> Result<OwnedFd, Error> {
+    rustix::fs::open("/dev/ptmx", OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|error| pty_error(OPEN_CONTROL, error))
+}
+
+pub(crate) fn open_pty() -> Result<PtyPair, Error> {
+    let controller = open_control()?;
+    grantpt(&controller).map_err(|error| pty_error(OPEN_CONTROL, error))?;
+    unlockpt(&controller).map_err(|error| pty_error(OPEN_CONTROL, error))?;
+    let name = ptsname(&controller, Vec::new()).map_err(|error| pty_error(OPEN_CONTROL, error))?;
+    let user_path = PathBuf::from(cstring_to_os_string(name));
+    let user_probe = open_user_side(&user_path)?;
+    fchmod(&user_probe, Mode::RUSR | Mode::WUSR)
+        .map_err(|error| pty_error(SECONDARY_MODE, error))?;
+    drop(user_probe);
+    Ok(PtyPair { controller, user_path })
+}
+
+fn cstring_to_os_string(name: CString) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(name.into_bytes())
+}
+
+pub(crate) fn open_user_side(path: &std::path::Path) -> Result<OwnedFd, Error> {
+    rustix::fs::open(path, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|error| pty_error(OPEN_USER, error))
+}
+
+pub(crate) fn resize_pty(controller: BorrowedFd<'_>, size: GridSize) -> Result<(), Error> {
+    let winsize = Winsize {
+        ws_row: size.rows,
+        ws_col: size.columns,
+        ws_xpixel: size.cell_width.saturating_mul(size.columns),
+        ws_ypixel: size.cell_height.saturating_mul(size.rows),
+    };
+    tcsetwinsize(controller, winsize).map_err(|error| pty_error(RESIZE, error))
+}
+
+#[cfg(target_os = "linux")]
+fn close_other_descriptors() {
+    unsafe {
+        libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn close_other_descriptors() {
+    let ceiling = unsafe {
+        let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) == 0 {
+            i32::try_from(limit.assume_init().rlim_cur).unwrap_or(i32::MAX)
+        } else {
+            1024
+        }
+    };
+    for descriptor in 3..ceiling {
+        unsafe {
+            libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+}
+
+fn reset_inherited_signals() {
+    for signal in PRE_EXEC_SIGNALS {
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+        }
+    }
+}
+
+fn acquire_controlling_terminal() -> std::io::Result<()> {
+    setsid().map_err(std::io::Error::from)?;
+    if unsafe { libc::ioctl(0, libc::TIOCSCTTY as _, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn restore_descriptor_limit(previous: u64) -> std::io::Result<()> {
+    setrlimit(Resource::Nofile, Rlimit { current: Some(previous), maximum: Some(previous) })
+        .map_err(std::io::Error::from)
+}
+
+pub(crate) fn spawn_child(
+    pty: &PtyPair,
+    shell: &ResolvedShell,
+    directory: &Path,
+    inherited: impl Iterator<Item = (String, String)>,
+    descriptor_limit: Option<u64>,
+) -> Result<Child, Error> {
+    let environment = environment::build_environment(inherited);
+    let stdin_fd = open_user_side(&pty.user_path)?;
+    let stdout_fd = open_user_side(&pty.user_path)?;
+    let stderr_fd = open_user_side(&pty.user_path)?;
+
+    let mut command = Command::new(&shell.executable);
+    command.arg0(&shell.arg0);
+    command.current_dir(directory);
+    command.env_clear();
+    command.envs(environment);
+    git_engine::remove_repository_location(&mut command);
+    command.stdin(Stdio::from(stdin_fd));
+    command.stdout(Stdio::from(stdout_fd));
+    command.stderr(Stdio::from(stderr_fd));
+    unsafe {
+        command.pre_exec(move || {
+            acquire_controlling_terminal()?;
+            reset_inherited_signals();
+            if let Some(previous) = descriptor_limit {
+                restore_descriptor_limit(previous)?;
+            }
+            close_other_descriptors();
+            Ok(())
+        });
+    }
+    command.spawn().map_err(|error| Error::Terminal {
+        reason: TerminalError::Spawn { operation: SPAWN, kind: error.kind() },
+    })
+}

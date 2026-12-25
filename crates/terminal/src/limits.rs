@@ -1,0 +1,22 @@
+use std::time::Duration;
+
+pub const MIN_COLUMNS: u16 = 2;
+pub const MAX_COLUMNS: u16 = 500;
+pub const MIN_ROWS: u16 = 1;
+pub const MAX_ROWS: u16 = 300;
+pub const SCROLLBACK_LINES: usize = 5_000;
+pub const MAX_TABS: usize = 12;
+pub const MAX_COMBINING_MARKS: usize = 8;
+pub const MAX_REPEAT: u16 = MAX_COLUMNS;
+pub const MAX_LINK_BYTES: usize = 2_048;
+pub const MAX_OSC_BYTES: usize = 1_024;
+pub const MAX_SEARCH_QUERY_BYTES: usize = 256;
+pub const INPUT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+pub const REPLY_QUEUE_BYTES: usize = 64 * 1024;
+pub const MAX_REPLY_BYTES: usize = 128;
+pub const ADVANCE_BYTES: usize = 64;
+pub const LOCK_BUDGET: Duration = Duration::from_millis(2);
+pub const RESIZE_INTERVAL: Duration = Duration::from_millis(50);
+pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(2);
+pub const SYNC_UPDATE_HOLD: Duration = Duration::from_millis(150);
+pub const MAX_FOREGROUND_NAME_BYTES: usize = 32;

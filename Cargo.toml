@@ -22,6 +22,7 @@ members = [
     "crates/cli",
     "crates/gitvane-gpui",
     "crates/companion-client-ffi",
+    "crates/terminal",
 ]
 
 [workspace.package]
@@ -31,6 +32,9 @@ license = "Apache-2.0"
 repository = "https://github.com/exploshot/gitvane"
 
 [workspace.dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+polling = "=3.11.0"
+gitvane-terminal = { path = "crates/terminal" }
 uuid = "1"
 parking_lot = "0.12"
 open = "=5.4.4"
@@ -173,6 +177,11 @@ opt-level = "z"
 lto = "thin"
 codegen-units = 16
 strip = "symbols"
+
+[profile.release.package]
+alacritty_terminal = { opt-level = 3 }
+gitvane-terminal = { opt-level = 3 }
+vte = { opt-level = 3 }
 
 [profile.daemon-release]
 inherits = "release"

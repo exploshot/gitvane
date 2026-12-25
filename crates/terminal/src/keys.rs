@@ -1,0 +1,271 @@
+use alacritty_terminal::term::TermMode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyModifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+impl KeyModifiers {
+    fn is_empty(self) -> bool {
+        self == KeyModifiers::default()
+    }
+
+    fn xterm_code(self) -> u8 {
+        1 + u8::from(self.shift) + 2 * u8::from(self.alt) + 4 * u8::from(self.control)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCode {
+    Char(char),
+    Enter,
+    Tab,
+    Backspace,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    Function(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyPress {
+    pub code: KeyCode,
+    pub modifiers: KeyModifiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOutcome {
+    Written,
+    Ignored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseEventKind {
+    Down,
+    Up,
+    Drag,
+    Move,
+    ScrollUp,
+    ScrollDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MouseReport {
+    pub kind: MouseEventKind,
+    pub button: MouseButton,
+    pub column: u16,
+    pub row: u16,
+    pub modifiers: KeyModifiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollBy {
+    Lines(i32),
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionKind {
+    Simple,
+    Word,
+    Line,
+    Block,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionChange {
+    Start { kind: SelectionKind, column: u16, row: i32 },
+    Extend { column: u16, row: i32 },
+    Clear,
+}
+
+fn control_byte(character: char) -> Option<u8> {
+    let upper = character.to_ascii_uppercase();
+    match upper {
+        'A'..='Z' => Some(upper as u8 - b'A' + 1),
+        '@' => Some(0x00),
+        '[' => Some(0x1B),
+        '\\' => Some(0x1C),
+        ']' => Some(0x1D),
+        '^' => Some(0x1E),
+        '_' => Some(0x1F),
+        '?' => Some(0x7F),
+        _ => None,
+    }
+}
+
+fn cursor_letter(code: KeyCode) -> Option<u8> {
+    match code {
+        KeyCode::Up => Some(b'A'),
+        KeyCode::Down => Some(b'B'),
+        KeyCode::Right => Some(b'C'),
+        KeyCode::Left => Some(b'D'),
+        KeyCode::Home => Some(b'H'),
+        KeyCode::End => Some(b'F'),
+        _ => None,
+    }
+}
+
+fn tilde_code(code: KeyCode) -> Option<u8> {
+    match code {
+        KeyCode::Insert => Some(2),
+        KeyCode::Delete => Some(3),
+        KeyCode::PageUp => Some(5),
+        KeyCode::PageDown => Some(6),
+        KeyCode::Function(number) => match number {
+            5 => Some(15),
+            6 => Some(17),
+            7 => Some(18),
+            8 => Some(19),
+            9 => Some(20),
+            10 => Some(21),
+            11 => Some(23),
+            12 => Some(24),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn function_ss3_letter(number: u8) -> Option<u8> {
+    match number {
+        1 => Some(b'P'),
+        2 => Some(b'Q'),
+        3 => Some(b'R'),
+        4 => Some(b'S'),
+        _ => None,
+    }
+}
+
+fn encode_cursor_sequence(letter: u8, modifiers: KeyModifiers, application: bool) -> Vec<u8> {
+    if modifiers.is_empty() {
+        if application { vec![0x1B, b'O', letter] } else { vec![0x1B, b'[', letter] }
+    } else {
+        format!("\x1b[1;{}{}", modifiers.xterm_code(), letter as char).into_bytes()
+    }
+}
+
+fn encode_tilde_sequence(code: u8, modifiers: KeyModifiers) -> Vec<u8> {
+    if modifiers.is_empty() {
+        format!("\x1b[{code}~").into_bytes()
+    } else {
+        format!("\x1b[{code};{}~", modifiers.xterm_code()).into_bytes()
+    }
+}
+
+fn base_encoding(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
+    match key.code {
+        KeyCode::Char(character) if key.modifiers.control => {
+            control_byte(character).map(|byte| vec![byte])
+        }
+        KeyCode::Char(character) => Some(character.to_string().into_bytes()),
+        KeyCode::Enter => Some(vec![b'\r']),
+        KeyCode::Tab if key.modifiers.shift => Some(b"\x1b[Z".to_vec()),
+        KeyCode::Tab => Some(vec![b'\t']),
+        KeyCode::Backspace => Some(vec![0x7F]),
+        KeyCode::Escape => Some(vec![0x1B]),
+        KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
+            let letter = cursor_letter(key.code)?;
+            Some(encode_cursor_sequence(letter, key.modifiers, mode.contains(TermMode::APP_CURSOR)))
+        }
+        KeyCode::Home | KeyCode::End => {
+            let letter = cursor_letter(key.code)?;
+            Some(encode_cursor_sequence(letter, key.modifiers, mode.contains(TermMode::APP_CURSOR)))
+        }
+        KeyCode::PageUp | KeyCode::PageDown | KeyCode::Insert | KeyCode::Delete => {
+            let code = tilde_code(key.code)?;
+            Some(encode_tilde_sequence(code, key.modifiers))
+        }
+        KeyCode::Function(number @ 1..=4) => {
+            let letter = function_ss3_letter(number)?;
+            Some(encode_cursor_sequence(letter, key.modifiers, false))
+        }
+        KeyCode::Function(_) => {
+            let code = tilde_code(key.code)?;
+            Some(encode_tilde_sequence(code, key.modifiers))
+        }
+    }
+}
+
+pub(crate) fn encode_key(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
+    let mut bytes = base_encoding(key, mode)?;
+    if key.modifiers.alt && !bytes.is_empty() {
+        bytes.insert(0, 0x1B);
+    }
+    Some(bytes)
+}
+
+fn mouse_button_code(button: MouseButton, kind: MouseEventKind) -> u8 {
+    match kind {
+        MouseEventKind::ScrollUp => 64,
+        MouseEventKind::ScrollDown => 65,
+        _ => match button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+            MouseButton::None => 3,
+        },
+    }
+}
+
+fn mouse_modifier_bits(modifiers: KeyModifiers) -> u8 {
+    u8::from(modifiers.shift) * 4 + u8::from(modifiers.alt) * 8 + u8::from(modifiers.control) * 16
+}
+
+fn reporting_mode_active(mode: &TermMode, kind: MouseEventKind) -> bool {
+    match kind {
+        MouseEventKind::Move => mode.contains(TermMode::MOUSE_MOTION),
+        MouseEventKind::Drag => {
+            mode.contains(TermMode::MOUSE_DRAG) || mode.contains(TermMode::MOUSE_MOTION)
+        }
+        _ => {
+            mode.contains(TermMode::MOUSE_REPORT_CLICK)
+                || mode.contains(TermMode::MOUSE_DRAG)
+                || mode.contains(TermMode::MOUSE_MOTION)
+        }
+    }
+}
+
+pub(crate) fn encode_mouse(report: MouseReport, mode: &TermMode) -> Option<Vec<u8>> {
+    if !reporting_mode_active(mode, report.kind) {
+        return None;
+    }
+    let mut code =
+        mouse_button_code(report.button, report.kind) + mouse_modifier_bits(report.modifiers);
+    if matches!(report.kind, MouseEventKind::Drag) {
+        code += 32;
+    }
+    let column = report.column.saturating_add(1);
+    let row = report.row.saturating_add(1);
+    if mode.contains(TermMode::SGR_MOUSE) {
+        let final_byte = if matches!(report.kind, MouseEventKind::Up) { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{code};{column};{row}{final_byte}").into_bytes());
+    }
+    if matches!(report.kind, MouseEventKind::Up) {
+        code = 3;
+    }
+    let clamp = |value: u16| -> u8 { value.saturating_add(32).min(255) as u8 };
+    Some(vec![0x1B, b'[', b'M', code + 32, clamp(column), clamp(row)])
+}

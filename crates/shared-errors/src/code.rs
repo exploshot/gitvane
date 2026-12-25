@@ -3,7 +3,7 @@ use crate::{
     CompanionRejection, DiscardRejection, Error, FlowRejection, HistoryIndexRetry,
     LfsDownloadRefusal, MultiplanRejection, RateLimitKind, RebaseCause, RelayRefusal,
     RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
-    TeamDocumentRejection, TransportCause,
+    TeamDocumentRejection, TerminalError, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -925,4 +925,11 @@ define_error_codes! {
     Error::SwitchMutationRefused { .. } => "switch_mutation_refused", Refused,
     Error::SubtreeRollbackFailed { .. } => "subtree_rollback_failed", Internal,
     Error::Bisect { .. } => "bisect_refused", Refused,
+    Error::Terminal { reason: TerminalError::ShellMissing } => "terminal_shell_missing", Unavailable,
+    Error::Terminal { reason: TerminalError::DirectoryUnavailable { .. } } => "terminal_directory_unavailable", Unavailable,
+    Error::Terminal { reason: TerminalError::Pty { .. } } => "terminal_pty", Unavailable,
+    Error::Terminal { reason: TerminalError::Spawn { .. } } => "terminal_spawn", Unavailable,
+    Error::Terminal { reason: TerminalError::InputQueueFull } => "terminal_input_queue_full", Busy,
+    Error::Terminal { reason: TerminalError::Ended } => "terminal_ended", Refused,
+    Error::Terminal { reason: TerminalError::InvalidSearch } => "terminal_invalid_search", InvalidInput,
 }

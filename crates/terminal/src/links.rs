@@ -1,0 +1,189 @@
+use crate::limits::MAX_LINK_BYTES;
+
+const HTTP_SCHEME: &str = "http://";
+const HTTPS_SCHEME: &str = "https://";
+const MIN_COMMIT_ID_LEN: usize = 7;
+const MAX_COMMIT_ID_LEN: usize = 64;
+const PATH_SEPARATOR: char = '/';
+const LINE_COLUMN_SEPARATOR: char = ':';
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalLinkKind {
+    WebAddress(String),
+    CommitId(String),
+    FilePath { path: String, line: Option<u32>, column: Option<u32> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalLink {
+    pub start_column: u16,
+    pub end_column: u16,
+    pub kind: TerminalLinkKind,
+}
+
+pub(crate) struct ColumnText {
+    text: String,
+    byte_offsets: Vec<usize>,
+}
+
+impl ColumnText {
+    pub(crate) fn build(row: &[char]) -> Self {
+        let bounded = &row[..row.len().min(MAX_LINK_BYTES)];
+        let mut text = String::new();
+        let mut byte_offsets = Vec::with_capacity(bounded.len() + 1);
+        for character in bounded {
+            byte_offsets.push(text.len());
+            text.push(*character);
+        }
+        byte_offsets.push(text.len());
+        Self { text, byte_offsets }
+    }
+
+    fn column_for_byte(&self, byte: usize) -> u16 {
+        match self.byte_offsets.binary_search(&byte) {
+            Ok(index) => index as u16,
+            Err(index) => index.saturating_sub(1) as u16,
+        }
+    }
+
+    pub(crate) fn find_substring(&self, query: &str) -> Option<(u16, u16)> {
+        if query.is_empty() {
+            return None;
+        }
+        self.text
+            .find(query)
+            .map(|start| (self.column_for_byte(start), self.column_for_byte(start + query.len())))
+    }
+}
+
+fn is_web_address_byte(byte: u8) -> bool {
+    byte.is_ascii_graphic() && byte != b'@'
+}
+
+fn find_web_addresses(source: &ColumnText, found: &mut Vec<TerminalLink>) {
+    let line = source.text.as_str();
+    for scheme in [HTTPS_SCHEME, HTTP_SCHEME] {
+        let mut search_from = 0;
+        while let Some(relative) = line[search_from..].find(scheme) {
+            let start = search_from + relative;
+            let bytes = line.as_bytes();
+            let mut end = start;
+            while end < bytes.len() && is_web_address_byte(bytes[end]) {
+                end += 1;
+            }
+            let authority_text = &line[start + scheme.len()..end];
+            let has_unsafe_userinfo = match authority_text.find(PATH_SEPARATOR) {
+                Some(authority_end) => authority_text[..authority_end].contains('@'),
+                None => authority_text.contains('@'),
+            };
+            if !has_unsafe_userinfo && end > start + scheme.len() {
+                found.push(TerminalLink {
+                    start_column: source.column_for_byte(start),
+                    end_column: source.column_for_byte(end),
+                    kind: TerminalLinkKind::WebAddress(line[start..end].to_owned()),
+                });
+            }
+            search_from = end.max(start + 1);
+        }
+    }
+}
+
+fn is_hex_digit(character: char) -> bool {
+    character.is_ascii_hexdigit() && !character.is_ascii_uppercase()
+}
+
+fn find_commit_ids(source: &ColumnText, found: &mut Vec<TerminalLink>) {
+    let characters: Vec<(usize, char)> = source.text.char_indices().collect();
+    let mut index = 0;
+    while index < characters.len() {
+        if !is_hex_digit(characters[index].1) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < characters.len() && is_hex_digit(characters[index].1) {
+            index += 1;
+        }
+        let run_length = index - start;
+        let boundary_before = start == 0 || !characters[start - 1].1.is_alphanumeric();
+        let boundary_after = index == characters.len() || !characters[index].1.is_alphanumeric();
+        if (MIN_COMMIT_ID_LEN..=MAX_COMMIT_ID_LEN).contains(&run_length)
+            && boundary_before
+            && boundary_after
+        {
+            let start_byte = characters[start].0;
+            let end_byte = match characters.get(index) {
+                Some((byte, _)) => *byte,
+                None => source.text.len(),
+            };
+            found.push(TerminalLink {
+                start_column: source.column_for_byte(start_byte),
+                end_column: source.column_for_byte(end_byte),
+                kind: TerminalLinkKind::CommitId(source.text[start_byte..end_byte].to_owned()),
+            });
+        }
+    }
+}
+
+fn looks_like_path(word: &str) -> bool {
+    word.contains(PATH_SEPARATOR) || word.starts_with("./") || word.starts_with("../")
+}
+
+fn split_line_column(word: &str) -> (&str, Option<u32>, Option<u32>) {
+    let parts: Vec<&str> = word.split(LINE_COLUMN_SEPARATOR).collect();
+    if parts.len() == 3 {
+        if let (Ok(line), Ok(column)) = (parts[1].parse::<u32>(), parts[2].parse::<u32>()) {
+            return (parts[0], Some(line), Some(column));
+        }
+    }
+    if parts.len() == 2 {
+        if let Ok(line) = parts[1].parse::<u32>() {
+            return (parts[0], Some(line), None);
+        }
+    }
+    (word, None, None)
+}
+
+fn find_file_paths(source: &ColumnText, found: &mut Vec<TerminalLink>) {
+    let line = source.text.as_str();
+    let mut search_from = 0;
+    for word in line.split_whitespace() {
+        let word_start = match line[search_from..].find(word) {
+            Some(relative) => search_from + relative,
+            None => break,
+        };
+        let word_end = word_start + word.len();
+        search_from = word_end;
+        let trimmed = word.trim_matches(|character: char| {
+            character.is_ascii_punctuation()
+                && character != '.'
+                && character != '/'
+                && character != ':'
+        });
+        if !looks_like_path(trimmed) {
+            continue;
+        }
+        let (path, line_number, column_number) = split_line_column(trimmed);
+        if path.is_empty() {
+            continue;
+        }
+        found.push(TerminalLink {
+            start_column: source.column_for_byte(word_start),
+            end_column: source.column_for_byte(word_end),
+            kind: TerminalLinkKind::FilePath {
+                path: path.to_owned(),
+                line: line_number,
+                column: column_number,
+            },
+        });
+    }
+}
+
+pub(crate) fn find_links(row: &[char]) -> Vec<TerminalLink> {
+    let source = ColumnText::build(row);
+    let mut found = Vec::new();
+    find_web_addresses(&source, &mut found);
+    find_commit_ids(&source, &mut found);
+    find_file_paths(&source, &mut found);
+    found
+}

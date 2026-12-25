@@ -1,3 +1,5 @@
+mod terminal;
+pub use terminal::TerminalError;
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
@@ -403,6 +405,8 @@ pub const PROVIDER_RECONNECT_REASON: &str =
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("{reason}")]
+    Terminal { reason: TerminalError },
     #[error("provider 'YouTrack feedback' request failed: {detail}")]
     FeedbackDeliveryUncertain { detail: String },
     #[error("validation rejected input: {reason}")]

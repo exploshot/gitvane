@@ -8,19 +8,25 @@ const DESCRIPTOR_CEILING: u64 = 1_048_576;
 const DESCRIPTOR_STATE: &str = "raised file descriptor limit";
 const DESCRIPTOR_OWNER: &str = "RLIMIT_NOFILE";
 
-pub fn raise_descriptor_limit() -> Result<u64, Error> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DescriptorLimitRaise {
+    pub previous: u64,
+    pub raised: u64,
+}
+
+pub fn raise_descriptor_limit() -> Result<DescriptorLimitRaise, Error> {
     let limits = getrlimit(Resource::Nofile);
     let target =
         limits.maximum.map_or(DESCRIPTOR_CEILING, |maximum| maximum.min(DESCRIPTOR_CEILING));
-    match limits.current {
-        Some(current) if current < target => {}
-        Some(current) => return Ok(current),
-        None => return Ok(target),
-    }
+    let previous = match limits.current {
+        Some(current) if current < target => current,
+        Some(current) => return Ok(DescriptorLimitRaise { previous: current, raised: current }),
+        None => return Ok(DescriptorLimitRaise { previous: target, raised: target }),
+    };
     setrlimit(Resource::Nofile, Rlimit { current: Some(target), maximum: limits.maximum })
         .map_err(|_| Error::ProcessStateUnavailable {
             state: DESCRIPTOR_STATE,
             owner: DESCRIPTOR_OWNER,
         })?;
-    Ok(target)
+    Ok(DescriptorLimitRaise { previous, raised: target })
 }

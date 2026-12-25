@@ -98,6 +98,14 @@ wildcards = "allow"
 name = "mergiraf"
 
 [[bans.deny]]
+name = "alacritty_terminal"
+wrappers = ["gitvane-terminal"]
+
+[[bans.deny]]
+name = "gitvane-terminal"
+wrappers = ["gitvane-gpui"]
+
+[[bans.deny]]
 name = "git2"
 wrappers = [
   "agent-mcp",
@@ -129,4 +137,5 @@ wrappers = [
   "gitvane-daemon",
   "gitvane-cli",
   "gitvane-gpui",
+  "gitvane-terminal",
 ]

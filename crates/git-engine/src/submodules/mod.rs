@@ -78,6 +78,7 @@ const STORE_WORKTREE_CONFIG_FILE: &str = "config.worktree";
 const STORE_INDEX_FILE: &str = "index";
 const ORIGIN_URL_CONFIG_KEY: &str = "remote.origin.url";
 const WORKTREE_CONFIG_KEY: &str = "core.worktree";
+const WORKTREE_CONFIG_EXTENSION: &str = "extensions.worktreeconfig";
 const SUBMODULE_STORE_FOREIGN: &str =
     "the stored repository of this submodule belongs to another folder; move it away first";
 const SUBMODULE_STORE_STAGED: &str = "the stored repository of this submodule holds staged changes; commit or reset them there first";
@@ -771,7 +772,14 @@ fn require_store_address(
 
 fn require_store_of_folder(store: &Path, folder: &Path) -> Result<Option<Config>, Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
-    for file in [STORE_WORKTREE_CONFIG_FILE, STORE_CONFIG_FILE] {
+    let shared = Config::open(&store.join(STORE_CONFIG_FILE)).map_err(failed)?;
+    let layered = match shared.get_bool(WORKTREE_CONFIG_EXTENSION) {
+        Ok(layered) => layered,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => return Err(failed(error)),
+    };
+    let layer = layered.then_some(STORE_WORKTREE_CONFIG_FILE);
+    for file in layer.into_iter().chain([STORE_CONFIG_FILE]) {
         let config = Config::open(&store.join(file)).map_err(failed)?;
         let recorded = match config.get_path(WORKTREE_CONFIG_KEY) {
             Ok(recorded) => store.join(recorded),
@@ -809,17 +817,7 @@ fn require_nothing_staged(store: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
-    let moved = require_store_of_folder(store, folder)?;
-    require_nothing_staged(store)?;
-    if let Some(mut config) = moved {
-        let target = folder
-            .to_str()
-            .ok_or_else(|| Error::RepositoryPathUnavailable { path: folder.to_path_buf() })?;
-        config
-            .set_str(WORKTREE_CONFIG_KEY, target)
-            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
-    }
+fn require_work_folder(folder: &Path) -> Result<(), Error> {
     let child = open_repository_path(folder)?;
     let real = child
         .workdir()
@@ -828,6 +826,23 @@ fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
         .map_err(|error| repository_directory_error(folder, error))?;
     if real.as_deref() != Some(folder) {
         return Err(Error::Validation { reason: SUBMODULE_STORE_FOREIGN.to_owned() });
+    }
+    Ok(())
+}
+
+fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
+    let moved = require_store_of_folder(store, folder)?;
+    require_nothing_staged(store)?;
+    match moved {
+        Some(mut config) => {
+            let target = folder
+                .to_str()
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: folder.to_path_buf() })?;
+            config
+                .set_str(WORKTREE_CONFIG_KEY, target)
+                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        }
+        None => require_work_folder(folder)?,
     }
     let index = store.join(STORE_INDEX_FILE);
     match std::fs::remove_file(&index) {

@@ -8,8 +8,9 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntryFlag, MergeFileOptions,
-    ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status, StatusOptions,
+    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryFlag,
+    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status,
+    StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -523,10 +524,16 @@ fn conflict_marker_blobs(
     with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
         for conflict in merged.conflicts().map_err(failed)? {
             let conflict = conflict.map_err(failed)?;
-            let (Some(ancestor), Some(our), Some(their)) =
-                (conflict.ancestor, conflict.our, conflict.their)
-            else {
+            let (Some(our), Some(their)) = (conflict.our, conflict.their) else {
                 continue;
+            };
+            let ancestor = match conflict.ancestor {
+                Some(ancestor) => ancestor,
+                None => IndexEntry {
+                    id: repository.blob(&[]).map_err(failed)?,
+                    path: our.path.clone(),
+                    ..our
+                },
             };
             let sides = [&ancestor, &our, &their];
             if sides.iter().any(|side| side.mode & INDEX_MODE_MASK != REGULAR_FILE_MODE) {

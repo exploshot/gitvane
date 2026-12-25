@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use git_engine::RepositoryWatchImpact;
+use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
@@ -77,7 +78,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, DashboardEvent, DashboardView, FeedbackView,
+    AgentWorktreeRequested, AgentsView, AppUpdates, DashboardEvent, DashboardView, FeedbackView,
     ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
     LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
     ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
@@ -257,6 +258,7 @@ pub struct AppShell {
     source_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
+    updates: Option<Entity<AppUpdates>>,
     spaces: Option<Entity<SpacesView>>,
     focus_settings: bool,
     agents: Option<Entity<AgentsView>>,
@@ -358,6 +360,7 @@ impl AppShell {
             source_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
+            updates: None,
             spaces: None,
             focus_settings: false,
             agents: None,
@@ -779,6 +782,23 @@ impl AppShell {
             self.apply_footer_settings(&settings, cx);
         }
         self
+    }
+
+    pub fn watch_updates(&mut self, cx: &mut Context<Self>) {
+        let (Some(tag), Some(store)) = (RELEASE_TAG, self.store.clone()) else {
+            return;
+        };
+        let (jobs, handle) = {
+            let dashboard = self.dashboard.read(cx);
+            (dashboard.jobs().clone(), dashboard.runtime_handle())
+        };
+        let messages = self.messages.clone();
+        let updates = cx.new(|cx| AppUpdates::new(tag, store, handle, jobs, messages, cx));
+        self.footer.update(cx, |footer, cx| footer.attach_updates(updates.clone(), cx));
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.attach_updates(updates.clone(), cx));
+        }
+        self.updates = Some(updates);
     }
 
     fn open_repository_views(&self) -> Vec<Entity<RepositoryView>> {

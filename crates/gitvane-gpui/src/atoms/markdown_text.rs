@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{ElementId, HighlightStyle, Hsla, SharedString, StyleRefinement, div, px, rgb};
+use gpui::{
+    ElementId, HighlightStyle, Hsla, ImageCacheError, ImageSource, SharedString, StyleRefinement,
+    div, px, rgb,
+};
 use gpui_base::{
     MarkdownExtensions, MarkdownNode, TextView, TextViewState, TextViewStyle, markdown_ast,
 };
@@ -153,6 +156,14 @@ pub fn markdown_text(id: impl Into<ElementId>, source: impl Into<SharedString>) 
 fn markdown_view(view: TextView) -> TextView {
     view.style(markdown_style()).on_link_click(|url, _event, window, cx| {
         window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
+    })
+}
+
+pub fn offline_markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
+    markdown_text(id, source).image_source(|_| {
+        ImageSource::Custom(Arc::new(|_, _| {
+            Some(Err(ImageCacheError::Asset(copy::MARKDOWN_REMOTE_IMAGE_BLOCKED.into())))
+        }))
     })
 }
 

@@ -7,17 +7,19 @@ mod safe_read;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
-    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
-    TreeWalkResult,
+    AttrCheckFlags, Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote,
+    RemoteCallbacks, Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore,
+    SubmoduleUpdateOptions, Tree, TreeWalkResult,
 };
-use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
+use shared_errors::{CheckoutFilterRefusal, Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
@@ -31,7 +33,9 @@ use crate::remotes::{
     RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
     download_and_disconnect, filesystem_remote_path, is_ssh, remote_base,
 };
-use crate::repository::{git_err, open_repository, repository_directory_error};
+use crate::repository::{
+    git_err, open_repository, open_repository_path, repository_directory_error,
+};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
@@ -103,6 +107,11 @@ const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
 const SUBMODULE_SSH_SOURCE_UNSUPPORTED: &str =
     "a bound SSH submodule source needs credentials this update does not carry";
 const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
+const SUBMODULE_FOLDER_NOT_EMPTY: &str =
+    "the submodule folder holds files and no repository; move them away first";
+const SUBMODULE_AGENT_GITDIR: &str =
+    "an agent can write this submodule's git directory; update it in your own checkout";
+const MODULES_DIRECTORY: &str = "modules";
 const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
     "submodule Git directory is not owned by this repository";
 
@@ -332,6 +341,7 @@ pub fn checkout_submodule_commit(
     };
     let name = configured_name(&repository, &workdir, &exact, SUBMODULE_CHECKOUT_OPERATION)?;
     require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    let isolated = require_no_agent_git_directory(&repository, &workdir, &exact)?;
     let oid = crate::validation::parse_repository_oid(&repository, commit_oid)
         .map_err(|_| Error::Validation { reason: SUBMODULE_COMMIT_INVALID_REASON.to_owned() })?;
     let child = repository
@@ -341,12 +351,16 @@ pub fn checkout_submodule_commit(
     let commit =
         child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
     let _change = crate::open_change::OpenChange::begin(SUBMODULE_CHECKOUT_OPERATION)?;
-    crate::checkout::safe_checkout(
-        &child,
-        commit.as_object(),
-        commit_oid,
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )?;
+    if isolated {
+        check_out_without_filters(&child, &commit)?;
+    } else {
+        crate::checkout::safe_checkout(
+            &child,
+            commit.as_object(),
+            commit_oid,
+            crate::GitEnvironmentPolicy::ScrubInherited,
+        )?;
+    }
     child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))
 }
 
@@ -390,6 +404,7 @@ where
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    let isolated = require_no_agent_git_directory(&repository, &workdir, &exact)?;
     let url = resolved_submodule_url(&repository, &submodule)?;
     let endpoint = classify_remote_url(&url, Some(remote_base(&repository)))?;
     match bound_source {
@@ -410,6 +425,7 @@ where
                 &exact,
                 source,
                 missing_checkout || status.is_wd_uninitialized(),
+                isolated,
                 &checkpoint,
             )
         }
@@ -439,6 +455,7 @@ where
                     &exact,
                     source,
                     missing_checkout || status.is_wd_uninitialized(),
+                    isolated,
                     &checkpoint,
                 );
             }
@@ -452,9 +469,11 @@ where
                     require_no_source_rewrite(&child, &url)?;
                     download_missing_recorded_objects(&child, &submodule, &url, credentials)?;
                     checkpoint()?;
-                    return check_out_recorded(&submodule);
+                    return check_out_recorded(&submodule, isolated);
                 }
-                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    require_empty_folder(&workdir.join(&exact))?;
+                }
                 Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
             }
             checkpoint()?;
@@ -462,7 +481,7 @@ where
                 let mut options = SubmoduleUpdateOptions::new();
                 options.checkout(without_checkout());
                 match submodule.update(false, Some(&mut options)) {
-                    Ok(()) => return check_out_recorded(&submodule),
+                    Ok(()) => return check_out_recorded(&submodule, isolated),
                     Err(error) => {
                         let classified = RemoteSession::classifier(
                             &url,
@@ -497,7 +516,7 @@ where
                 }
             })?;
             session.release()?;
-            check_out_recorded(&submodule)
+            check_out_recorded(&submodule, isolated)
         }
     }
 }
@@ -508,7 +527,92 @@ fn without_checkout() -> CheckoutBuilder<'static> {
     checkout
 }
 
-fn check_out_recorded(submodule: &Submodule<'_>) -> Result<(), Error> {
+fn require_empty_folder(folder: &Path) -> Result<(), Error> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(repository_directory_error(folder, error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| repository_directory_error(folder, error))?;
+        if entry.file_name() != GIT_DIRECTORY {
+            return Err(Error::Validation { reason: SUBMODULE_FOLDER_NOT_EMPTY.to_owned() });
+        }
+    }
+    Ok(())
+}
+
+fn require_no_agent_git_directory(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+) -> Result<bool, Error> {
+    let refused = || Error::Validation { reason: SUBMODULE_AGENT_GITDIR.to_owned() };
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    if !crate::agent_worktrees::is_managed_filter_worktree(repository)? {
+        for outer in workdir.ancestors().skip(1).filter(|outer| outer.join(GIT_DIRECTORY).exists())
+        {
+            let outer = Repository::open(outer).map_err(failed)?;
+            if crate::agent_worktrees::is_managed_filter_worktree(&outer)? {
+                return Err(refused());
+            }
+        }
+        return Ok(false);
+    }
+    let folder = workdir.join(path);
+    match folder.join(GIT_DIRECTORY).symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(repository_directory_error(&folder, error)),
+    }
+    let child = Repository::open(&folder).map_err(failed)?;
+    let modules = repository.path().join(MODULES_DIRECTORY);
+    let modules = match modules.canonicalize() {
+        Ok(modules) => modules,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(refused()),
+        Err(error) => return Err(repository_directory_error(&modules, error)),
+    };
+    let git_directory = child
+        .path()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(child.path(), error))?;
+    if !git_directory.starts_with(modules) {
+        return Err(refused());
+    }
+    Ok(true)
+}
+
+fn check_out_without_filters(child: &Repository, commit: &git2::Commit<'_>) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let tree = commit.tree().map_err(failed)?;
+    let config = child.config().map_err(failed)?;
+    let mut attributes = Index::new_ext(child.object_format()).map_err(failed)?;
+    attributes.read_tree(&tree).map_err(failed)?;
+    let paths: Vec<_> =
+        attributes.iter().map(|entry| PathBuf::from(OsString::from_vec(entry.path))).collect();
+    let target = open_repository_path(child.path())?;
+    target.set_config(&config).map_err(failed)?;
+    target.set_index(&mut attributes).map_err(failed)?;
+    for path in paths {
+        let flags = AttrCheckFlags::INDEX_ONLY;
+        if let Some(driver) =
+            crate::agent_worktrees::active_checkout_filter(&target, &config, &path, flags)?
+        {
+            return Err(Error::CheckoutFilterUnavailable {
+                driver,
+                reason: CheckoutFilterRefusal::IsolatedWorktree,
+            });
+        }
+    }
+    let mut checkout = CheckoutBuilder::new();
+    checkout
+        .safe()
+        .overwrite_ignored(false)
+        .recreate_missing(child.index().map_err(failed)?.is_empty());
+    child.checkout_tree(commit.as_object(), Some(&mut checkout)).map_err(failed)
+}
+
+fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     let recorded = submodule
         .index_id()
@@ -517,7 +621,9 @@ fn check_out_recorded(submodule: &Submodule<'_>) -> Result<(), Error> {
     let commit = child.find_commit(recorded).map_err(failed)?;
     let environment = GitEnvironmentPolicy::ScrubInherited;
     let _change = crate::open_change::OpenChange::begin(SUBMODULE_UPDATE_OPERATION)?;
-    if child.index().map_err(failed)?.is_empty() {
+    if isolated {
+        check_out_without_filters(&child, &commit)?;
+    } else if child.index().map_err(failed)?.is_empty() {
         let tree = commit.tree().map_err(failed)?;
         crate::checkout_filters::materialize_from(&child, None, &tree, environment)?;
     } else {
@@ -608,6 +714,7 @@ fn update_submodule_from_bound_source(
     path: &str,
     source: &str,
     uninitialized: bool,
+    isolated: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let source_path = Path::new(source);
@@ -684,7 +791,7 @@ fn update_submodule_from_bound_source(
         }
     }
     checkpoint()?;
-    check_out_recorded(submodule)
+    check_out_recorded(submodule, isolated)
 }
 
 fn download_missing_recorded_objects(

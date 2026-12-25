@@ -20,7 +20,7 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    external_filter::{cancellation, commit_index, with_clean_filters},
+    external_filter::{cancellation, commit_index, finishing, with_clean_filters},
     git_environment::select_repository_location,
     open_change::{IndexLock, OpenChange},
     path_identity::{decode, encode},
@@ -31,6 +31,8 @@ use crate::{
 
 const OPERATION: &str = "checkout_filters";
 const RESTORED_COPY: &str = "restored";
+const CHANGED_MEANWHILE: &str = "changed while the files were written, kept as it is";
+const EXECUTE_BITS: u32 = 0o111;
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
@@ -242,6 +244,7 @@ pub(crate) fn restoring_on_failure(
     repo: &Repository,
     diff: &Diff<'_>,
     environment: GitEnvironmentPolicy,
+    also_written: &[(PathBuf, Oid)],
     write: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let _change = OpenChange::begin(OPERATION)?;
@@ -295,7 +298,8 @@ pub(crate) fn restoring_on_failure(
         if staged_ids(repo, diff)? != staged {
             return Err(error);
         }
-        let failures = put_back(repo, &backup);
+        let written = written_ids(diff, also_written);
+        let failures = put_back(repo, &backup, &written, environment);
         if !failures.is_empty() {
             return Err(Error::CheckoutFilterPartial {
                 detail: format!(
@@ -317,32 +321,150 @@ pub(crate) fn restoring_on_failure(
     Ok(())
 }
 
-fn put_back(repo: &Repository, backup: &Backup) -> Vec<String> {
+type Written = HashMap<String, Vec<Oid>>;
+
+fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)]) -> Written {
+    let targets = diff
+        .deltas()
+        .filter_map(|delta| {
+            let file = delta.new_file();
+            Some((file.path()?.to_path_buf(), file.id()))
+        })
+        .chain(also_written.iter().cloned());
+    let mut written = Written::new();
+    for (path, id) in targets.filter(|(_, id)| !id.is_zero()) {
+        written.entry(encode(path.as_os_str().as_bytes())).or_default().push(id);
+    }
+    written
+}
+
+enum Found {
+    Untouched,
+    Written,
+    Changed,
+}
+
+#[derive(PartialEq, Eq)]
+enum Content {
+    Link(Vec<u8>),
+    File { bytes: Vec<u8>, executable: bool },
+}
+
+fn content_of(path: &Path) -> std::io::Result<Option<Content>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_symlink() {
+        return Ok(Some(Content::Link(fs::read_link(path)?.into_os_string().into_vec())));
+    }
+    if metadata.is_dir() {
+        return Ok(None);
+    }
+    let executable = metadata.mode() & EXECUTE_BITS != 0;
+    Ok(Some(Content::File { bytes: fs::read(path)?, executable }))
+}
+
+fn found_after_write(
+    repo: &Repository,
+    relative: &str,
+    before: &Before,
+    written: &Written,
+    environment: GitEnvironmentPolicy,
+) -> Result<Found, Error> {
+    let current = content_of(&recovery_path(repo, relative)?).map_err(io_error)?;
+    let Some(current) = current else {
+        return Ok(match before {
+            Before::Saved(_) => Found::Written,
+            _ => Found::Untouched,
+        });
+    };
+    if let Before::Saved(saved) = before
+        && content_of(saved).map_err(io_error)?.as_ref() == Some(&current)
+    {
+        return Ok(Found::Untouched);
+    }
+    let (bytes, is_link) = match current {
+        Content::Link(bytes) => (bytes, true),
+        Content::File { bytes, .. } => (bytes, false),
+    };
+    if bytes.is_empty() {
+        return Ok(Found::Written);
+    }
+    let Some(targets) = written.get(relative) else {
+        return Ok(Found::Changed);
+    };
+    let is_target = |content: &[u8]| {
+        Oid::hash_object_ext(ObjectType::Blob, content, repo.object_format())
+            .map(|id| targets.contains(&id))
+            .map_err(|error| git_err(OPERATION, error))
+    };
+    if is_target(&bytes)? {
+        return Ok(Found::Written);
+    }
+    if is_link {
+        return Ok(Found::Changed);
+    }
+    let name = PathBuf::from(OsString::from_vec(decode(relative)?));
+    let stored = finishing(|| {
+        with_clean_filters(repo, environment, || {
+            repo.filter_to_odb(&name, &bytes).map_err(|error| git_err(OPERATION, error))
+        })
+    })?;
+    Ok(if is_target(&stored)? { Found::Written } else { Found::Changed })
+}
+
+fn kept() -> Error {
+    Error::Validation { reason: CHANGED_MEANWHILE.to_owned() }
+}
+
+fn put_back(
+    repo: &Repository,
+    backup: &Backup,
+    written: &Written,
+    environment: GitEnvironmentPolicy,
+) -> Vec<String> {
     let mut failures = Vec::new();
     let mut note = |relative: &str, outcome: Result<(), Error>| {
         if let Err(error) = outcome {
             failures.push(format!("{relative}: {error}"));
         }
     };
+    let remove = |relative: &str| {
+        recovery_path(repo, relative)
+            .and_then(|path| remove_written(&path).map_err(io_error).map(|()| path))
+    };
     for (relative, before) in backup.iter().rev() {
-        if !matches!(before, Before::Saved(_)) {
-            let removed = recovery_path(repo, relative).and_then(|path| {
-                remove_written(&path).map_err(io_error)?;
-                if matches!(before, Before::OtherName) {
-                    remove_empty_parents(&path).map_err(io_error)?;
-                }
-                Ok(())
-            });
-            note(relative, removed);
-        }
+        let removed = match before {
+            Before::Saved(_) => continue,
+            Before::OtherName => {
+                remove(relative).and_then(|path| remove_empty_parents(&path).map_err(io_error))
+            }
+            Before::Absent | Before::Directory => {
+                found_after_write(repo, relative, before, written, environment).and_then(|found| {
+                    match found {
+                        Found::Untouched => Ok(()),
+                        Found::Written => remove(relative).map(drop),
+                        Found::Changed => Err(kept()),
+                    }
+                })
+            }
+        };
+        note(relative, removed);
     }
     for (relative, before) in backup {
         let restored = match before {
             Before::Absent | Before::OtherName => continue,
             Before::Directory => recovery_path(repo, relative)
                 .and_then(|path| fs::create_dir_all(path).map_err(io_error)),
-            Before::Saved(saved) => recovery_path(repo, relative)
-                .and_then(|path| replace_entry(saved, &path).map_err(io_error)),
+            Before::Saved(saved) => found_after_write(repo, relative, before, written, environment)
+                .and_then(|found| match found {
+                    Found::Untouched => Ok(()),
+                    Found::Written => recovery_path(repo, relative)
+                        .and_then(|path| replace_entry(saved, &path).map_err(io_error)),
+                    Found::Changed => Err(kept()),
+                }),
         };
         note(relative, restored);
     }

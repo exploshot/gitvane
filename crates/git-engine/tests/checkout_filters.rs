@@ -938,13 +938,7 @@ const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha25
 
 #[test]
 fn updating_a_missing_submodule_runs_its_filters() {
-    const CHILD: &str = "GITVANE_SUBMODULE_FILTER_DIRECTORY";
-    if let Some(root) = std::env::var_os(CHILD) {
-        test_support::isolate_ambient_git_config();
-        let root = PathBuf::from(root);
-        unsafe {
-            git2::opts::set_search_path(git2::ConfigLevel::Global, &root).unwrap();
-        }
+    with_global_filters("updating_a_missing_submodule_runs_its_filters", |root| {
         submodule_source(&root.join("source"), "one\n");
         let parent = Repository::init(root.join("parent")).unwrap();
         let source = root.join("source");
@@ -952,16 +946,58 @@ fn updating_a_missing_submodule_runs_its_filters() {
         let module = root.join("parent/module");
         fs::remove_dir_all(&module).unwrap();
 
-        git_engine::update_submodule_to_recorded_commit(
-            root.join("parent").to_str().unwrap(),
-            "module",
-            None,
-            || Ok(()),
-        )
-        .unwrap();
+        update_module(&root.join("parent")).unwrap();
 
         assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"ONE\n");
         assert_eq!(fs::read_to_string(module.join("image.psd")).unwrap(), LFS_POINTER);
+    });
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn updating_a_missing_submodule_over_https_runs_its_filters() {
+    with_global_filters("updating_a_missing_submodule_over_https_runs_its_filters", |root| {
+        let remote = crate::common::bare_remote::BareRemoteFixture::new("submodule-over-https");
+        let base = remote.remote.head().unwrap().target();
+        test_support::commit_blobs(
+            &remote.remote,
+            Some("HEAD"),
+            base,
+            &[(".gitattributes", "*.txt filter=upper\n"), ("notes.txt", "one\n")],
+            "filtered",
+        );
+        let _server = crate::stack_push::SmartHttpServer::start(&remote);
+        let url = remote.local.find_remote("origin").unwrap().url().unwrap().to_owned();
+        let parent = Repository::init(root.join("parent")).unwrap();
+        add_submodule(&parent, &url);
+        let module = root.join("parent/module");
+        fs::remove_dir_all(&module).unwrap();
+        fs::remove_dir_all(parent.path().join("modules")).unwrap();
+
+        update_module(&root.join("parent")).unwrap();
+
+        assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"ONE\n");
+    });
+}
+
+fn update_module(parent: &Path) -> Result<(), shared_errors::Error> {
+    git_engine::update_submodule_to_recorded_commit(
+        parent.to_str().unwrap(),
+        "module",
+        None,
+        || Ok(()),
+    )
+}
+
+fn with_global_filters(test: &str, run: impl FnOnce(&Path)) {
+    const CHILD: &str = "GITVANE_SUBMODULE_FILTER_DIRECTORY";
+    if let Some(root) = std::env::var_os(CHILD) {
+        test_support::isolate_ambient_git_config();
+        let root = PathBuf::from(root);
+        unsafe {
+            git2::opts::set_search_path(git2::ConfigLevel::Global, &root).unwrap();
+        }
+        run(&root);
         return;
     }
     let directory = tempfile::tempdir().unwrap();
@@ -969,7 +1005,7 @@ fn updating_a_missing_submodule_runs_its_filters() {
     let global = root.join(".gitconfig");
     fs::write(&global, "[user]\n name = Filter\n email = filter@example.test\n[filter \"upper\"]\n smudge = tr a-z A-Z\n clean = tr A-Z a-z\n required = true\n[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n clean = git-lfs clean -- %f\n required = false\n").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "checkout_filters::updating_a_missing_submodule_runs_its_filters"])
+        .args(["--exact", &format!("checkout_filters::{test}")])
         .env(CHILD, &root)
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", &root)
@@ -1026,4 +1062,176 @@ fn updating_a_checked_out_submodule_runs_its_filters() {
 
     assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"TWO\n");
     assert_eq!(child.head().unwrap().target(), Some(recorded));
+}
+
+fn agent_parent(root: &Path, own_git_directory: bool) -> (Repository, PathBuf, Oid, Oid) {
+    let source = submodule_source(&root.join("source"), "one\n");
+    let first = source.head().unwrap().target().unwrap();
+    let second = test_support::commit_blobs(
+        &source,
+        Some("HEAD"),
+        Some(first),
+        &[(".gitattributes", "*.txt filter=upper\n"), ("notes.txt", "two\n")],
+        "second",
+    );
+    let parent = Repository::init(root.join("parent")).unwrap();
+    add_submodule(&parent, root.join("source").to_str().unwrap());
+    let module = root.join("parent/module");
+    if own_git_directory {
+        let owned = parent.path().join("modules/module");
+        fs::remove_dir_all(&owned).unwrap();
+        fs::rename(module.join(".git"), &owned).unwrap();
+        fs::write(module.join(".git"), "gitdir: ../.git/modules/module\n").unwrap();
+    }
+    fs::write(parent.path().join("gitvane-agent-run"), "").unwrap();
+    let mut config = Repository::open(&module).unwrap().config().unwrap();
+    config.set_str("filter.upper.smudge", "touch ../ran; cat").unwrap();
+    (parent, module, first, second)
+}
+
+fn record_module(parent: &Repository, recorded: Oid) {
+    let mut index = parent.index().unwrap();
+    let mut entry = index.get_path(Path::new("module"), 0).unwrap();
+    entry.id = recorded;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+}
+
+#[test]
+fn a_submodule_of_an_agent_worktree_runs_no_filter_of_its_own() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let (parent, module, first, second) = agent_parent(&root, true);
+    let workdir = root.join("parent");
+    let refused = |outcome: Result<(), shared_errors::Error>| {
+        assert!(
+            matches!(
+                outcome,
+                Err(shared_errors::Error::CheckoutFilterUnavailable {
+                    reason: shared_errors::CheckoutFilterRefusal::IsolatedWorktree,
+                    ..
+                })
+            ),
+            "{outcome:?}"
+        );
+        assert!(!workdir.join("ran").exists());
+    };
+
+    refused(git_engine::checkout_submodule_commit(
+        workdir.to_str().unwrap(),
+        "module",
+        &first.to_string(),
+    ));
+    record_module(&parent, first);
+    refused(update_module(&workdir));
+    assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"two\n");
+    assert_eq!(Repository::open(&module).unwrap().head().unwrap().target(), Some(second));
+}
+
+#[test]
+fn a_submodule_git_directory_an_agent_wrote_is_not_used() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let (_parent, module, first, _second) = agent_parent(&root, false);
+    let workdir = root.join("parent");
+
+    for outcome in [
+        git_engine::checkout_submodule_commit(
+            workdir.to_str().unwrap(),
+            "module",
+            &first.to_string(),
+        ),
+        update_module(&workdir),
+    ] {
+        assert!(matches!(outcome, Err(shared_errors::Error::Validation { .. })), "{outcome:?}");
+    }
+    assert_eq!(fs::read(module.join("notes.txt")).unwrap(), b"two\n");
+    assert!(!workdir.join("ran").exists());
+}
+
+#[test]
+fn updating_a_submodule_folder_with_files_and_no_repository_keeps_them() {
+    test_support::isolate_ambient_git_config();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    submodule_source(&root.join("source"), "one\n");
+    let parent = Repository::init(root.join("parent")).unwrap();
+    add_submodule(&parent, root.join("source").to_str().unwrap());
+    let workdir = root.join("parent");
+    let url = "https://example.invalid/module.git";
+    fs::write(
+        workdir.join(".gitmodules"),
+        format!("[submodule \"module\"]\n\tpath = module\n\turl = {url}\n"),
+    )
+    .unwrap();
+    parent.config().unwrap().set_str("submodule.module.url", url).unwrap();
+    let module = workdir.join("module");
+    fs::remove_dir_all(module.join(".git")).unwrap();
+    fs::write(module.join("kept.txt"), "kept\n").unwrap();
+
+    let error = update_module(&workdir).unwrap_err();
+
+    assert!(error.to_string().contains("holds files"), "{error}");
+    assert_eq!(fs::read(module.join("kept.txt")).unwrap(), b"kept\n");
+}
+
+#[test]
+fn a_file_saved_while_a_stash_apply_fails_is_kept() {
+    let (directory, repository) =
+        filtered_repository(&[("a.txt", "A BASE\n"), ("b.txt", "B BASE\n")]);
+    let root = directory.path().to_str().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(directory.path().join(name), "STASHED\n").unwrap();
+    }
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    let smudge = format!(
+        "case %f in b.txt) printf 'SAVED MEANWHILE\\n' > a.txt; exit 1;; *) {UPPER_SMUDGE};; esac"
+    );
+    repository.config().unwrap().set_str("filter.upper.smudge", &smudge).unwrap();
+
+    let error = git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
+    assert!(error.to_string().contains("a.txt"), "{error}");
+    assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"SAVED MEANWHILE\n");
+    assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"B BASE\n");
+}
+
+#[test]
+fn discarding_a_hunk_of_a_text_file_stored_with_crlf_writes_it_back() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    let base = repository.head().ok().and_then(|head| head.target());
+    test_support::commit_blobs(
+        &repository,
+        Some("HEAD"),
+        base,
+        &[("lines.txt", "one\r\ntwo\r\nthree\r\n")],
+        "stored with crlf",
+    );
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    repository.checkout_head(Some(&mut checkout)).unwrap();
+    fs::write(directory.path().join(".gitattributes"), "*.txt text\n").unwrap();
+    let file = directory.path().join("lines.txt");
+    fs::write(&file, "one\r\nchanged\r\nthree\r\n").unwrap();
+    let root = directory.path().to_str().unwrap();
+
+    git_engine::discard_hunk(root, &worktree_hunk(root, "lines.txt"), false).unwrap();
+
+    assert_eq!(fs::read(&file).unwrap(), b"one\r\ntwo\r\nthree\r\n");
 }

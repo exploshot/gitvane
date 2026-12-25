@@ -43,6 +43,7 @@ const LINK_MODE: u32 = 0o120000;
 const INDEX_MODE_MASK: u32 = 0o170000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
+const APPLY_NOT_RUN: &str = "the stash apply did not run";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const FOLDER_END: &[u8] = b"/";
 const UNTRACKED: Status = Status::WT_NEW.union(Status::IGNORED);
@@ -417,15 +418,26 @@ fn apply_without_conflict(
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
     let environment = GitEnvironmentPolicy::ScrubInherited;
     let mut applied = Ok(());
-    restoring_on_failure(filters, &written, environment, || {
-        match writing_through_filters(filters, environment, FilterUse::Checkout, || {
-            repository.stash_apply(index, Some(&mut options))
-        })? {
-            Err(err) if err.code() != ErrorCode::Conflict => Err(git_err(operation, err)),
-            result => {
+    restoring_on_failure(filters, &written, environment, &[], || {
+        let mut result = None;
+        let session = with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || {
+            result = Some(repository.stash_apply(index, Some(&mut options)));
+            Ok(())
+        });
+        match (result, session) {
+            (Some(Ok(())), Err(error)) => {
+                tracing::warn!(%error, "a filter failed after the stash was applied");
+                Ok(())
+            }
+            (_, Err(error)) => Err(error),
+            (Some(Err(err)), Ok(())) if err.code() != ErrorCode::Conflict => {
+                Err(git_err(operation, err))
+            }
+            (Some(result), Ok(())) => {
                 applied = result;
                 Ok(())
             }
+            (None, Ok(())) => Err(Error::Git { operation, detail: APPLY_NOT_RUN.to_owned() }),
         }
     })?;
     match applied {

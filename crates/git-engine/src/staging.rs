@@ -831,10 +831,11 @@ fn worktree_form_sides(
     if restored == committed.content() && shown == working {
         return Ok(None);
     }
-    let stored = with_clean_filters(repo, environment, || {
-        repo.filter_to_odb(relative, &restored).map_err(|err| staging_err("partial_clean", err))
-    })?;
-    if stored != committed.content()
+    let changes_on_return = restored != committed.content()
+        && with_clean_filters(repo, environment, || {
+            repo.filter_to_odb(relative, &restored).map_err(|err| staging_err("partial_clean", err))
+        })? != committed.content();
+    if changes_on_return
         || line_count(&restored) != line_count(committed.content())
         || line_count(&shown) != line_count(&working)
     {

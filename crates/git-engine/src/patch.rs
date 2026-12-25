@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use git2::{
     ApplyLocation, ApplyOptions, Delta, Diff, DiffDelta, DiffFile, DiffHunk, DiffOptions, Email,
-    EmailCreateOptions, ErrorCode, FileMode, Patch, Repository,
+    EmailCreateOptions, ErrorCode, FileMode, Index, Oid, Patch, Repository,
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
@@ -11,7 +13,8 @@ use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::restoring_on_failure;
 use crate::diff::resolve_tree;
-use crate::external_filter::{FilterUse, with_filters};
+use crate::discard::index_entry;
+use crate::external_filter::{FilterUse, with_clean_filters, with_filters};
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::{
     canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
@@ -46,6 +49,7 @@ const HUNK_NOT_IN_REVISION: &str = "hunk is not in the revision diff";
 const HUNK_OF_NEW_PATH: &str =
     "the revision adds or renames this file, so a single hunk of it cannot be reverted";
 const REVERT_DIFF: &str = "revert_hunk_diff";
+const PATCHED_BLOBS: &str = "patched_blobs";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HunkRange {
@@ -105,7 +109,8 @@ pub fn apply_patch(
     with_filters(&repo, environment, FilterUse::Checkout, &|| Ok(()), || {
         check_applies(&repo, &diff, &delta_paths)
     })?;
-    apply_filtered(&repo, &diff, || {
+    let patched = patched_blobs(&repo, &diff, &delta_paths, None)?;
+    apply_filtered(&repo, &diff, &patched, || {
         repo.apply(&diff, ApplyLocation::WorkDir, None)
             .map_err(|failure| apply_failure(&failure, &delta_paths))
     })?;
@@ -147,7 +152,8 @@ pub fn revert_hunk(
     }
     let mut options = ApplyOptions::new();
     options.hunk_callback(|hunk| hunk.is_some_and(|hunk| hunk_range(&hunk) == wanted));
-    apply_filtered(&repo, &diff, || {
+    let patched = patched_blobs(&repo, &diff, &delta_paths, Some(&mut options))?;
+    apply_filtered(&repo, &diff, &patched, || {
         repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options))
             .map_err(|failure| apply_failure(&failure, &delta_paths))
     })?;
@@ -158,13 +164,81 @@ pub fn revert_hunk(
     })
 }
 
+fn patched_blobs(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    delta_paths: &[String],
+    options: Option<&mut ApplyOptions<'_>>,
+) -> Result<Vec<(PathBuf, Oid)>, Error> {
+    let failed = |error| git_err(PATCHED_BLOBS, error);
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: UNRESOLVABLE_ANCESTOR.to_owned() })?;
+    let mut preimage = Index::new_ext(repo.object_format()).map_err(failed)?;
+    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        for delta in diff.deltas().filter(|delta| delta.status() != Delta::Added) {
+            let file = delta.old_file();
+            let Some(path) = file.path() else {
+                return Err(Error::Validation { reason: MISSING_DELTA_PATH.to_owned() });
+            };
+            let mode = u32::from(file.mode());
+            let Some(stored) = stored_form(repo, &workdir.join(path), path, file.mode())? else {
+                continue;
+            };
+            let id = repo.blob(&stored).map_err(failed)?;
+            let entry = index_entry(path.as_os_str().as_bytes().to_vec(), id, mode);
+            preimage.add(&entry).map_err(failed)?;
+        }
+        Ok(())
+    })?;
+    let tree = preimage.write_tree_to(repo).and_then(|id| repo.find_tree(id)).map_err(failed)?;
+    let patched = repo
+        .apply_to_tree(&tree, diff, options)
+        .map_err(|failure| apply_failure(&failure, delta_paths))?;
+    Ok(patched
+        .iter()
+        .map(|entry| (PathBuf::from(OsString::from_vec(entry.path)), entry.id))
+        .collect())
+}
+
+fn stored_form(
+    repo: &Repository,
+    file: &Path,
+    relative: &Path,
+    mode: FileMode,
+) -> Result<Option<Vec<u8>>, Error> {
+    let read = match mode {
+        FileMode::Link => std::fs::read_link(file).map(|target| target.into_os_string().into_vec()),
+        FileMode::Blob | FileMode::BlobExecutable | FileMode::BlobGroupWritable => {
+            std::fs::read(file)
+        }
+        FileMode::Unreadable | FileMode::Tree | FileMode::Commit => return Ok(None),
+    };
+    let content = match read {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: PATCHED_BLOBS,
+                path: Some(relative.to_path_buf()),
+                detail: error.to_string(),
+            });
+        }
+    };
+    if mode == FileMode::Link {
+        return Ok(Some(content));
+    }
+    repo.filter_to_odb(relative, &content).map(Some).map_err(|error| git_err(PATCHED_BLOBS, error))
+}
+
 fn apply_filtered(
     repo: &Repository,
     diff: &Diff<'_>,
+    patched: &[(PathBuf, Oid)],
     apply: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let environment = GitEnvironmentPolicy::ScrubInherited;
-    restoring_on_failure(repo, diff, environment, || {
+    restoring_on_failure(repo, diff, environment, patched, || {
         with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), apply)
     })
 }

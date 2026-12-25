@@ -2227,7 +2227,8 @@ fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &st
                 state: check_state_of(check),
                 workflow: check.workflow.clone().map(SharedString::from),
                 url: check.web_url.clone(),
-                outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+                outdated: check.superseded
+                    || (!check.head_oid.is_empty() && check.head_oid != head_oid),
                 duration: check_duration(check),
                 bar: None,
                 run_id: check.run_id.as_deref().map(escape_control),

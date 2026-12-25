@@ -50,6 +50,7 @@ fn failed_check(index: i64) -> ProviderCheck {
         run_number: None,
         attempt: None,
         failure_excerpt: None,
+        superseded: false,
     }
 }
 
@@ -173,6 +174,17 @@ fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
     let ci = review.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("check state");
     assert_eq!(ci.pill.label, copy::PR_CHECKS_RUNNING);
     assert_eq!(ci.counts.map(|counts| (counts.passed, counts.pending)), Some((1, 1)));
+}
+
+#[test]
+fn a_superseded_failure_is_not_counted() {
+    let listed = listed_row();
+    let older = ProviderCheck { superseded: true, ..failed_check(0) };
+    let newer = ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(1) };
+    let checks = check_page(vec![older, newer], None);
+    let review = opened(ReviewTarget::from_row(&listed), &listed, checks);
+    let row = review.pull_request_row().expect("sidebar row");
+    assert_eq!(row.detail.unsuccessful_checks, Some(0));
 }
 
 #[test]

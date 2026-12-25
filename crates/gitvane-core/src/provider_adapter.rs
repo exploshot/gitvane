@@ -865,6 +865,7 @@ impl Adapter {
                         Vec::new(),
                     )
                 } else {
+                    let first_page = cursor == PageCursor::First;
                     let read = adapter
                         .merge_request_pipelines(
                             repository,
@@ -873,10 +874,9 @@ impl Adapter {
                             cursor,
                         )
                         .await?;
-                    return Ok(ProviderCheckPage {
-                        diagnostics: read.uncounted,
-                        ..check_page(read.page, Vec::new())
-                    });
+                    let mut page = check_page(read.page, Vec::new());
+                    mark_superseded(&mut page.items, first_page);
+                    return Ok(ProviderCheckPage { diagnostics: read.uncounted, ..page });
                 }
             }
         };
@@ -1111,6 +1111,14 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
         run_number: value.run_number,
         attempt: value.attempt,
         failure_excerpt: value.failure_excerpt,
+        superseded: false,
+    }
+}
+
+fn mark_superseded(pipelines: &mut [ProviderCheck], first_page: bool) {
+    let newest = pipelines.iter().map(|pipeline| pipeline.run_number).max();
+    for pipeline in pipelines {
+        pipeline.superseded = !first_page || Some(pipeline.run_number) != newest;
     }
 }
 

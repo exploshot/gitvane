@@ -61,6 +61,7 @@ fn check(id: &str) -> ProviderCheck {
         run_number: None,
         attempt: None,
         failure_excerpt: None,
+        superseded: false,
     }
 }
 

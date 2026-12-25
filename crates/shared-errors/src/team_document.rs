@@ -123,6 +123,11 @@ pub enum TeamDocumentRejection {
     GenerationLamportsExhausted,
     #[error("a team document name with this prefix is reserved for synced reviews and plans")]
     ReservedIdentifier,
+    #[error(
+        "GitVane is already connected with this device identity: the app, gv team-document serve \
+         or gv companion serve is running; close it and try again"
+    )]
+    IdentityInUse,
 }
 
 impl TeamDocumentRejection {

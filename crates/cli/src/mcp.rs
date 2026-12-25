@@ -129,6 +129,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "team-document.sync",
     "team-document.sync-peer",
     "team-document.serve",
+    "multiplan.presence",
     "pr.thread-open",
     "pr.thread-post-back",
     "preview.config.authorize",

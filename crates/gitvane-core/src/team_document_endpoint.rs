@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::env::VarError;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -19,6 +20,8 @@ use crate::gitvane_account::signed_in_relay;
 
 const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
 const RELAY_CHOICE_OPERATION: &str = "team_relay_choice";
+const CLAIM_FILE: &str = "team-endpoint.lock";
+const CLAIM_FAILED: &str = "the device identity could not be claimed";
 
 pub fn local_key_vault() -> KeychainKeyVault {
     KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
@@ -62,6 +65,29 @@ pub fn choose_team_relay(
     }
 }
 
+fn claim_failed(error: std::io::Error) -> Error {
+    Error::Ipc { detail: format!("{CLAIM_FAILED}: {error}") }
+}
+
+fn identity_file(store: &SqlStore) -> Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(store.database_path().with_file_name(CLAIM_FILE))
+        .map_err(claim_failed)
+}
+
+pub fn require_free_identity(store: &SqlStore) -> Result<()> {
+    identity_file(store)?.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => {
+            Error::TeamDocument { reason: TeamDocumentRejection::IdentityInUse }
+        }
+        TryLockError::Error(error) => claim_failed(error),
+    })
+}
+
 pub async fn bind_team_endpoint(
     key: &DeviceKey,
     trusted: impl Fn() -> Result<Vec<String>> + Send + Sync + 'static,
@@ -70,6 +96,8 @@ pub async fn bind_team_endpoint(
     baked_account_url: Option<&'static str>,
 ) -> Result<(TeamDocumentEndpoint, Arc<PresenceHost>)> {
     let overridden = overridden_relay()?;
+    let claim = identity_file(&store)?;
+    claim.lock_shared().map_err(claim_failed)?;
     let chosen = run_blocking(RELAY_CHOICE_OPERATION, move || {
         let settings = app_settings(&store)?;
         let offered = overridden.is_none() && settings.presence.relay == TeamRelay::Account;
@@ -86,7 +114,8 @@ pub async fn bind_team_endpoint(
     let endpoint = match relay {
         Some(account) if offered => TeamDocumentEndpoint::bind_offering(key, &account).await?,
         fixed => TeamDocumentEndpoint::bind(key, fixed.as_deref()).await?,
-    };
+    }
+    .holding(claim);
     if let Some(error) = unavailable {
         endpoint.report_relay_failure(error);
     }

@@ -17,9 +17,9 @@ use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
 };
 use crate::model::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
-    ReviewSettingsAction, announce_review_change, repository_name,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab, ReviewSettingsAction, announce_review_change,
+    repository_name,
 };
 use crate::organisms::{
     RepositorySettingsHandler, automatic_review_settings_group, lfs_address_group,

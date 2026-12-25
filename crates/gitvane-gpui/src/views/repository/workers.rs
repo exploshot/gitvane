@@ -16,7 +16,7 @@ use super::RepositoryView;
 use super::operations::push_note;
 use crate::atoms::dialog_panel;
 use crate::copy;
-use crate::jobs::{JobOutcome, track};
+use crate::jobs::JobOutcome;
 use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{
     WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel, scrim_modal,

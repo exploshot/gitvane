@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, div};
+use gpui::{App, Context, Div, Pixels, Point, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
@@ -10,7 +10,6 @@ use super::{RepositoryView, workers};
 use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
-use crate::jobs::track;
 use crate::model::{
     Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
     StashDropStep, sidebar_rows,

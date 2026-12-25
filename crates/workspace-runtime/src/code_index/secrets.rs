@@ -1,7 +1,7 @@
 const PATH_SEPARATOR: char = '/';
 const ENVIRONMENT_FILE_PREFIX: &str = ".env";
 const ENVIRONMENT_TEMPLATE_SUFFIXES: [&str; 4] = [".example", ".sample", ".template", ".dist"];
-const SECRET_FILE_SUFFIXES: [&str; 12] = [
+const SECRET_FILE_SUFFIXES: [&str; 15] = [
     ".pem",
     ".key",
     ".p12",
@@ -14,6 +14,9 @@ const SECRET_FILE_SUFFIXES: [&str; 12] = [
     ".tfstate.backup",
     ".tfvars",
     ".docker/config.json",
+    ".crt",
+    ".cer",
+    ".cert",
 ];
 const SECRET_FILE_NAMES: [&str; 20] = [
     "kubeconfig",
@@ -77,7 +80,7 @@ const LIST_SEPARATOR: char = ',';
 const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
-pub(super) fn is_secret_path(path: &str) -> bool {
+pub fn is_secret_path(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     path.rsplit(PATH_SEPARATOR).next().is_some_and(|name| {
         let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| path.ends_with(suffix));

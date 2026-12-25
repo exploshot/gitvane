@@ -1,0 +1,222 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use providers::ai_help_client::{
+    AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models,
+};
+use providers::model_keys::ModelSecret;
+use shared_errors::{AiHelpRefusal, Error};
+use shared_types::ai_help::AI_HELP_REQUEST_TIMEOUT_SECONDS;
+use tokio::sync::watch;
+
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const FAKE_KEY: &str = "sk-not-a-real-key-0123456789";
+
+fn read_request(socket: &mut TcpStream) {
+    socket.set_read_timeout(Some(READ_TIMEOUT)).expect("read timeout");
+    let mut header_bytes = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !header_bytes.ends_with(b"\r\n\r\n") {
+        socket.read_exact(&mut byte).expect("header byte");
+        header_bytes.push(byte[0]);
+    }
+    let headers = String::from_utf8_lossy(&header_bytes).to_ascii_lowercase();
+    let content_length = headers
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if content_length > 0 {
+        let mut body = vec![0_u8; content_length];
+        socket.read_exact(&mut body).expect("request body");
+    }
+}
+
+fn http_response(status: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn redirect_response(location: &str) -> Vec<u8> {
+    format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .into_bytes()
+}
+
+fn serve_once(
+    delay: Duration,
+    response: impl FnOnce() -> Vec<u8> + Send + 'static,
+) -> (String, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address");
+    let handle = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        read_request(&mut socket);
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        socket.write_all(&response()).expect("write response");
+    });
+    (format!("http://{address}"), handle)
+}
+
+fn closed_port_address() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    format!("http://{address}")
+}
+
+fn always_open() -> watch::Receiver<bool> {
+    watch::channel(false).1
+}
+
+fn already_cancelled() -> watch::Receiver<bool> {
+    watch::channel(true).1
+}
+
+fn expect_refusal(error: Error, reason: AiHelpRefusal) {
+    match error {
+        Error::AiHelp { reason: actual } => assert_eq!(actual, reason),
+        other => panic!("expected AiHelp({reason:?}), got {other:?}"),
+    }
+}
+
+#[test]
+fn https_is_required_except_on_loopback() {
+    assert!(address_allowed("https://api.example.test/v1"));
+    assert!(address_allowed("http://localhost:11434/v1"));
+    assert!(address_allowed("http://127.0.0.1:11434/v1"));
+    assert!(!address_allowed("http://api.example.test/v1"));
+    assert!(!address_allowed("http://198.51.100.4:8080/v1"));
+    assert!(!address_allowed("not a url"));
+    assert!(is_loopback_address("http://localhost:1234/v1").expect("loopback"));
+}
+
+#[tokio::test]
+async fn a_non_loopback_http_address_is_refused_without_any_network_call() {
+    let mut cancel = always_open();
+    let error = ask_question("http://198.51.100.4:9/v1", None, "model", "hello", &mut cancel)
+        .await
+        .expect_err("refused");
+    expect_refusal(error, AiHelpRefusal::AddressNotAllowed);
+}
+
+#[tokio::test]
+async fn a_cancelled_request_is_reported_immediately() {
+    let mut cancel = already_cancelled();
+    let error =
+        list_models("http://127.0.0.1:1/v1", None, &mut cancel).await.expect_err("cancelled");
+    expect_refusal(error, AiHelpRefusal::Cancelled);
+}
+
+#[tokio::test]
+async fn a_service_that_is_not_running_is_reported() {
+    let address = closed_port_address();
+    let mut cancel = always_open();
+    let error = list_models(&address, None, &mut cancel).await.expect_err("not running");
+    expect_refusal(error, AiHelpRefusal::ServiceNotRunning);
+}
+
+#[tokio::test]
+async fn a_missing_model_is_reported_on_not_found() {
+    let (address, server) =
+        serve_once(Duration::ZERO, || http_response("404 Not Found", "{\"error\":\"missing\"}"));
+    let mut cancel = always_open();
+    let error = ask_question(&address, None, "ghost-model", "hello", &mut cancel)
+        .await
+        .expect_err("missing model");
+    expect_refusal(error, AiHelpRefusal::ModelMissing);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn a_wrong_key_is_reported_and_never_leaks_the_key() {
+    let (address, server) =
+        serve_once(Duration::ZERO, || http_response("401 Unauthorized", "{\"error\":\"bad key\"}"));
+    let key = ModelSecret::new(FAKE_KEY.as_bytes().to_vec()).expect("secret");
+    let mut cancel = always_open();
+    let error = ask_question(&address, Some(&key), "model", "hello", &mut cancel)
+        .await
+        .expect_err("wrong key");
+    expect_refusal(error, AiHelpRefusal::WrongKey);
+    assert!(!format!("{error}").contains(FAKE_KEY));
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn an_answer_cut_off_by_the_service_is_reported() {
+    let body = "{\"model\":\"local\",\"choices\":[{\"message\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}";
+    let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", body));
+    let mut cancel = always_open();
+    let error =
+        ask_question(&address, None, "model", "hello", &mut cancel).await.expect_err("cut off");
+    expect_refusal(error, AiHelpRefusal::AnswerCutOff);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn a_server_answering_in_a_different_format_is_reported() {
+    let (address, server) =
+        serve_once(Duration::ZERO, || http_response("200 OK", "{\"answer\":\"hello there\"}"));
+    let mut cancel = always_open();
+    let error = ask_question(&address, None, "model", "hello", &mut cancel)
+        .await
+        .expect_err("format not understood");
+    expect_refusal(error, AiHelpRefusal::FormatNotUnderstood);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn a_redirect_to_another_host_is_refused() {
+    let (address, server) =
+        serve_once(Duration::ZERO, || redirect_response("https://elsewhere.example.test/v1"));
+    let mut cancel = always_open();
+    let error = list_models(&address, None, &mut cancel).await.expect_err("redirect refused");
+    expect_refusal(error, AiHelpRefusal::RedirectRefused);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn a_slow_local_model_within_the_two_minute_budget_still_answers() {
+    let body = "{\"model\":\"slow-local\",\"choices\":[{\"message\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}";
+    let (address, server) =
+        serve_once(Duration::from_secs(2), move || http_response("200 OK", body));
+    let mut cancel = always_open();
+    let answer: AiHelpAnswer = ask_question(&address, None, "slow-local", "hello", &mut cancel)
+        .await
+        .expect("slow answer");
+    assert_eq!(answer.text, "done");
+    assert!(answer.elapsed >= Duration::from_secs(2));
+    server.join().expect("server");
+}
+
+#[test]
+fn the_configured_timeout_covers_the_two_minute_floor() {
+    assert!(AI_HELP_REQUEST_TIMEOUT_SECONDS >= 120);
+}
+
+#[tokio::test]
+async fn listed_models_are_returned_in_order() {
+    let (address, server) = serve_once(Duration::ZERO, || {
+        http_response("200 OK", "{\"data\":[{\"id\":\"llama3\"},{\"id\":\"phi3\"}]}")
+    });
+    let mut cancel = always_open();
+    let models = list_models(&address, None, &mut cancel).await.expect("models");
+    assert_eq!(models, vec!["llama3".to_owned(), "phi3".to_owned()]);
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn the_answer_has_its_control_characters_stripped() {
+    let body = "{\"model\":\"local\",\"choices\":[{\"message\":{\"content\":\"line one\\u0007\\nline two\"},\"finish_reason\":\"stop\"}]}";
+    let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", body));
+    let mut cancel = always_open();
+    let answer = ask_question(&address, None, "model", "hello", &mut cancel).await.expect("answer");
+    assert_eq!(answer.text, "line one\nline two");
+    server.join().expect("server");
+}

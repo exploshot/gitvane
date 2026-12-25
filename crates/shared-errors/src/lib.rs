@@ -44,6 +44,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod model_key;
 pub use model_key::ModelKeyRefusal;
+mod ai_help;
+pub use ai_help::AiHelpRefusal;
 mod lfs_download;
 pub use lfs_download::LfsDownloadRefusal;
 mod rate_limit_kind;
@@ -479,6 +481,8 @@ pub enum Error {
     ModelKeyMissing,
     #[error("{reason}")]
     ModelKeyRefused { reason: ModelKeyRefusal },
+    #[error("{reason}")]
+    AiHelp { reason: AiHelpRefusal },
     #[error(
         "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
     )]

@@ -1,5 +1,6 @@
 use shared_types::{
-    DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    AiHelpSettings, DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions,
+    RepositorySettings, StoredAiHelpConsent,
     agent_tooling::ToolApprovalScope,
     companion::{CompanionActionRecord, CompanionDevice},
     pull_request_snapshot::PullRequestSnapshotManifest,
@@ -112,6 +113,12 @@ pub const AGENT_RUN_FORK_CONFIRMATIONS: Keyspace<StoredForkRunConfirmation> = Ke
     1,
     DurabilityClass::Synced,
 );
+
+pub const AI_HELP_SETTINGS: Keyspace<AiHelpSettings> =
+    Keyspace::new("durable.ai_help_settings", &[0x30, 0x07], 1, DurabilityClass::Synced);
+
+pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
+    Keyspace::new("durable.ai_help_consent", &[0x30, 0x08], 1, DurabilityClass::Synced);
 
 pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
     Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
@@ -850,6 +857,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PROVIDER_PROFILE_GENERATION.descriptor(),
         AGENT_RUN_CHOICES.descriptor(),
         AGENT_RUN_FORK_CONFIRMATIONS.descriptor(),
+        AI_HELP_SETTINGS.descriptor(),
+        AI_HELP_CONSENT.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
         ISSUE_MARKS.descriptor(),
@@ -1070,6 +1079,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PROVIDER_PROFILE_GENERATION.prefix(),
     AGENT_RUN_CHOICES.prefix(),
     AGENT_RUN_FORK_CONFIRMATIONS.prefix(),
+    AI_HELP_SETTINGS.prefix(),
+    AI_HELP_CONSENT.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
     ISSUE_MARKS.prefix(),

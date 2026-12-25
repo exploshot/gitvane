@@ -140,6 +140,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.oauth.callback",
     "account.provider.oauth.poll",
     "account.provider.oauth.cancel",
+    "ai.status",
+    "ai.test",
     "settings.set",
     "issue.jira.transition",
     "issue.jira.comment",

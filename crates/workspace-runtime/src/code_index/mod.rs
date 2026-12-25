@@ -4,6 +4,8 @@ mod search;
 mod secrets;
 mod text;
 
+pub use secrets::is_secret_path;
+
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};

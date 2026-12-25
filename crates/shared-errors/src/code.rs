@@ -925,4 +925,9 @@ define_error_codes! {
     Error::SwitchMutationRefused { .. } => "switch_mutation_refused", Refused,
     Error::SubtreeRollbackFailed { .. } => "subtree_rollback_failed", Internal,
     Error::Bisect { .. } => "bisect_refused", Refused,
+    Error::AiHelp { reason: crate::AiHelpRefusal::WrongKey } => "ai_help_wrong_key", Credential,
+    Error::AiHelp { reason: crate::AiHelpRefusal::ServiceNotRunning } => "ai_help_service_not_running", Transport,
+    Error::AiHelp { reason: crate::AiHelpRefusal::TimedOut } => "ai_help_timed_out", Transport,
+    Error::AiHelp { reason: crate::AiHelpRefusal::ConsentRequired } => "ai_help_consent_required", Refused,
+    Error::AiHelp { .. } => "ai_help_refused", Refused,
 }

@@ -79,7 +79,6 @@ pub mod remote_workers;
 pub mod remote_worktrees;
 pub mod repository_provider_links;
 pub mod repository_pull_requests;
-pub mod resource_staging;
 pub mod review_analysis;
 pub mod review_analysis_start;
 pub mod review_checkout;

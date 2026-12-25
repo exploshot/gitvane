@@ -1,4 +1,5 @@
 pub mod account_registry;
+pub mod advisory_severity;
 pub mod ai_help;
 pub mod automatic_fetch;
 pub use ai_help::{

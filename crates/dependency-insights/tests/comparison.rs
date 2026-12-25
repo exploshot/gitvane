@@ -142,6 +142,28 @@ fn aliased_advisories_are_deduplicated_across_ghsa_cve_rustsec() {
 }
 
 #[test]
+fn aliased_advisories_keep_the_higher_rated_severity() {
+    let rated = |vector: &str| AdvisorySeverity::Known {
+        scale: AdvisorySeverityScale::Cvss3,
+        vector: vector.to_owned(),
+    };
+    let high = rated("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H");
+    let mut ghsa = finding("GHSA-example", "0", None);
+    ghsa.identifier.aliases.push("CVE-2026-1000".into());
+    let mut rustsec = finding("RUSTSEC-2026-1000", "0", None);
+    rustsec.identifier.aliases.push("CVE-2026-1000".into());
+    rustsec.severity = high.clone();
+    let others =
+        [AdvisorySeverity::Unavailable, rated("CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N")];
+    for other in others {
+        ghsa.severity = other;
+        let merged = matched(BASE_VERSION, &[rustsec.clone(), ghsa.clone()]);
+        assert_eq!(merged.findings.len(), 1);
+        assert_eq!(merged.findings[0].severity, high);
+    }
+}
+
+#[test]
 fn non_fresh_or_failed_evidence_never_becomes_clear() {
     let input = dependency(PACKAGE, BASE_VERSION);
     assert_eq!(matched(BASE_VERSION, &[]).status, DependencyInsightStatus::Clear);

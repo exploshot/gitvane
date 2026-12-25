@@ -10,6 +10,7 @@ use shared_errors::Error;
 use shared_types::BundleCreateRequest;
 
 use crate::atomic_write::sync_file;
+use crate::history_purge::PURGE_BACKUP_REF_PREFIX;
 use crate::purge_repack::{Walker, is_partial_clone, settle_pack};
 use crate::ref_ledger::is_recovery_ref_bytes;
 use crate::repository::git_err;
@@ -219,7 +220,9 @@ pub(crate) fn head_target(repo: &Repository) -> Result<Option<Oid>, Error> {
 fn resolve_all(repo: &Repository) -> Result<Wanted, Error> {
     let mut wanted = Wanted::default();
     for listed in listed_refs(repo.references().map_err(|error| git_err(OPERATION, error))?)? {
-        if !is_recovery_ref_bytes(&listed.name) {
+        if !is_recovery_ref_bytes(&listed.name)
+            && !listed.name.starts_with(PURGE_BACKUP_REF_PREFIX.as_bytes())
+        {
             wanted.add(Some(listed.name), listed.tip);
         }
     }

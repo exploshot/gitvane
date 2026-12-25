@@ -13,7 +13,7 @@ use crate::bundle_file::{
     self, BundleHeader, head_target, parse_bundle_oid, peeled_commit, refusal, refused,
     selected_commits, tag_chain,
 };
-use crate::purge_repack::{Walker, is_partial_clone, sync_path};
+use crate::purge_repack::{Walker, is_partial_clone, owned_quarantine, sync_path};
 use crate::ref_transaction::{RefTransaction, transaction};
 use crate::remotes::excluded_by_refspecs;
 use crate::repository::{git_err, open_repository};
@@ -85,7 +85,7 @@ pub fn bundle_fetch(
     let updates = resolve_refspec_updates(&header, &request.refspecs, file)?;
 
     let objects = repository.commondir().join("objects");
-    let quarantine = quarantine_in(&objects).map_err(|error| refused(file, error.to_string()))?;
+    let quarantine = quarantine_in(&objects, file)?;
     let quarantine_pack = quarantine.path().join("pack");
     let name =
         bundle_file::index_pack(&repository, &path, header.pack_offset, &quarantine_pack, file)
@@ -309,11 +309,13 @@ fn prepare_updates<'repo>(
     refs.prepare()
 }
 
-fn quarantine_in(objects: &Path) -> std::io::Result<tempfile::TempDir> {
-    let quarantine = tempfile::Builder::new().prefix(QUARANTINE_PREFIX).tempdir_in(objects)?;
+fn quarantine_in(objects: &Path, file: &str) -> Result<tempfile::TempDir, Error> {
+    let quarantine =
+        owned_quarantine(objects, QUARANTINE_PREFIX).map_err(|error| refusal(file, error))?;
     let info = quarantine.path().join("info");
-    fs::create_dir(&info)?;
-    fs::write(info.join("alternates"), ALTERNATE_OF_QUARANTINE)?;
+    fs::create_dir(&info)
+        .and_then(|()| fs::write(info.join("alternates"), ALTERNATE_OF_QUARANTINE))
+        .map_err(|error| refused(file, error.to_string()))?;
     Ok(quarantine)
 }
 

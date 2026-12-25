@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use git_engine::history_purge::{
     finalize_history_purge, finalize_history_purge_with_publication, list_history_purges,
     purge_history,
 };
 use shared_errors::Error;
-use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
+use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
 use test_support::git;
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
@@ -686,4 +688,430 @@ fn a_leftover_reflog_of_a_deleted_branch_does_not_block_finalize() {
     .unwrap();
     finalize_history_purge(path, &id, ENV).unwrap();
     assert!(!object_exists(path, &blob));
+}
+
+fn assert_strict_fsck_is_clean(path: &Path) {
+    let output = test_support::git_command(path).args(["fsck", "--full", "--strict"]).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn object_folder(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![path.join(".git/objects")];
+    while let Some(entry) = pending.pop() {
+        if entry.is_dir() {
+            pending.extend(fs::read_dir(&entry).unwrap().map(|entry| entry.unwrap().path()));
+            found.insert(entry, None);
+        } else {
+            let bytes = fs::read(&entry).unwrap();
+            found.insert(entry, Some(bytes));
+        }
+    }
+    assert!(found.len() > 2, "the objects folder must not be empty");
+    found
+}
+
+fn assert_refused_untouched(path: &Path, from: &Path, id: &str, expected: &str) {
+    let before = object_folder(path);
+    let error = finalize_history_purge(from, id, ENV).unwrap_err().to_string();
+    assert!(error.contains(expected), "expected {expected} in: {error}");
+    assert!(before == object_folder(path), "a refused finalize must not change the objects");
+    assert!(!path.join(format!(".git/gitvane/purges/{id}.finalizing")).exists());
+}
+
+fn age(path: &Path) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(13 * 60 * 60);
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            age(&entry.unwrap().path());
+        }
+    }
+    fs::File::open(path).unwrap().set_modified(old).unwrap();
+}
+
+fn fetched_other_version(directory: &Path, path: &Path) -> (String, String) {
+    let other = directory.join("other");
+    init_repo(&other);
+    add_base_commit(&other);
+    fs::write(other.join("scratch.txt"), b"another version of the secret").unwrap();
+    git(&other, &["add", "scratch.txt"]);
+    git(&other, &["commit", "-qm", "other"]);
+    git(path, &["fetch", "-q", other.to_str().unwrap(), "HEAD"]);
+    (git(&other, &["rev-parse", "HEAD"]), git(&other, &["rev-parse", "HEAD:scratch.txt"]))
+}
+
+fn clean_commit(path: &Path, message: &str) -> String {
+    git(path, &["commit-tree", "HEAD^{tree}", "-m", message])
+}
+
+fn bare_with_submodule_entry(directory: &Path, name: &str) -> PathBuf {
+    let (source, bare) = (directory.join(format!("{name}-source")), directory.join(name));
+    init_repo(&source);
+    add_base_commit(&source);
+    let commit = git(&source, &["rev-parse", "HEAD"]);
+    git(&source, &["update-index", "--add", "--cacheinfo", &format!("160000,{commit},sub")]);
+    git(&source, &["commit", "-qm", "submodule"]);
+    let (from, to) = (source.to_str().unwrap(), bare.to_str().unwrap());
+    git(directory, &["clone", "-q", "--bare", "--no-hardlinks", from, to]);
+    bare
+}
+
+#[test]
+fn own_objects_reached_through_another_path_are_never_taken_for_a_foreign_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    for name in ["relative", "link", "cycle"] {
+        let bare = bare_with_submodule_entry(directory, name);
+        let objects = bare.join("objects");
+        let listed = match name {
+            "relative" => "../objects".to_owned(),
+            "link" => {
+                let link = directory.join("link-to-objects");
+                std::os::unix::fs::symlink(&objects, &link).unwrap();
+                link.display().to_string()
+            }
+            _ => {
+                let store = directory.join("store");
+                fs::create_dir_all(store.join("info")).unwrap();
+                fs::create_dir_all(store.join("pack")).unwrap();
+                fs::write(store.join("info/alternates"), format!("{}\n", objects.display()))
+                    .unwrap();
+                store.display().to_string()
+            }
+        };
+        git(&bare, &["repack", "-adq"]);
+        fs::write(objects.join("info/alternates"), format!("{listed}\n")).unwrap();
+        let mut request = scrub_request();
+        request.paths = vec![PathMatcher::Exact { path: b"sub".to_vec() }];
+        let report = purge_history(&bare, &request, ENV).unwrap();
+        finalize_history_purge(&bare, &report.purge_id, ENV).unwrap();
+        fs::remove_file(objects.join("info/alternates")).unwrap();
+        assert_strict_fsck_is_clean(&bare);
+        assert_eq!(git(&bare, &["show", "HEAD:readme"]), "base", "{name}");
+    }
+}
+
+#[test]
+fn a_repository_known_to_borrow_these_objects_is_named_and_nothing_is_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let (path, other) = (directory.join("own"), directory.join("other"));
+    let (id, _) = purged_fixture(&path);
+    init_repo(&other);
+    let alternates = |repository: &Path| repository.join("objects/info/alternates");
+    let own_line = format!("{}\n", path.join(".git/objects").display());
+    let other_line = format!("{}\n", other.join(".git/objects").display());
+    fs::write(alternates(&path.join(".git")), other_line).unwrap();
+    fs::write(alternates(&other.join(".git")), &own_line).unwrap();
+    let named = fs::canonicalize(other.join(".git")).unwrap();
+    assert_refused_untouched(&path, &path, &id, named.to_str().unwrap());
+    fs::remove_file(alternates(&path.join(".git"))).unwrap();
+    let submodule = path.join(".git/modules/group/sub");
+    git(&path, &["init", "-q", "--bare", submodule.to_str().unwrap()]);
+    fs::write(alternates(&submodule), &own_line).unwrap();
+    assert_refused_untouched(&path, &path, &id, "modules/group/sub");
+    fs::remove_file(alternates(&submodule)).unwrap();
+    finalize_history_purge(&path, &id, ENV).unwrap();
+    assert_strict_fsck_is_clean(&path);
+}
+
+#[test]
+fn an_objects_folder_linked_into_another_repository_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let (path, other) = (directory.path().join("own"), directory.path().join("other"));
+    let (id, _) = purged_fixture(&path);
+    init_repo(&other);
+    fs::remove_dir_all(other.join(".git/objects")).unwrap();
+    fs::rename(path.join(".git/objects"), other.join(".git/objects")).unwrap();
+    std::os::unix::fs::symlink(other.join(".git/objects"), path.join(".git/objects")).unwrap();
+    let named = fs::canonicalize(other.join(".git")).unwrap();
+    assert_refused_untouched(&path, &path, &id, named.to_str().unwrap());
+}
+
+#[test]
+fn stale_temporary_files_and_the_leftovers_of_removed_packs_go_away() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let (id, _) = purged_fixture(path);
+    git(path, &["repack", "-dq"]);
+    git(path, &["multi-pack-index", "write"]);
+    let objects = path.join(".git/objects");
+    fs::create_dir_all(objects.join("ab")).unwrap();
+    fs::create_dir_all(objects.join("tmp_objdir-incoming-Ab12Cd/pack")).unwrap();
+    let removed_pack = format!("pack/pack-{}", "a".repeat(40));
+    let stale = [
+        "tmp_object_git2_a1B2c3".to_owned(),
+        "ab/tmp_obj_a1B2c3".to_owned(),
+        "tmp_objdir-incoming-Ab12Cd/pack/tmp_pack_a1B2c3".to_owned(),
+        "pack/tmp_pack_a1B2c3".to_owned(),
+        "pack/pack_git2_a1B2c3".to_owned(),
+        format!("pack/.tmp-1234-pack-{}.pack", "b".repeat(40)),
+        format!("pack/pack-{}.pack", "c".repeat(40)),
+    ];
+    let derived = ["idx", "rev", "bitmap", "mtimes"].map(|name| format!("{removed_pack}.{name}"));
+    let index_bitmap = format!("pack/multi-pack-index-{}.bitmap", "d".repeat(40));
+    for file in stale.iter().chain(&derived).chain([&index_bitmap]) {
+        fs::write(objects.join(file), b"scrub me").unwrap();
+    }
+    for file in &stale {
+        age(&objects.join(file));
+    }
+    age(&objects.join("tmp_objdir-incoming-Ab12Cd"));
+    finalize_history_purge(path, &id, ENV).unwrap();
+    let left = object_folder(path);
+    let is_info = |file: &Path| file.starts_with(objects.join("info"));
+    let left: Vec<_> =
+        left.iter().filter(|(file, bytes)| bytes.is_some() && !is_info(file)).collect();
+    assert_eq!(left.len(), 2, "only the new pack and its index: {:?}", object_folder(path).keys());
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn a_temporary_file_that_may_be_in_use_is_named_and_stays() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let (id, blob) = purged_fixture(path);
+    let fetching = path.join(".git/objects/pack/tmp_pack_a1B2c3");
+    fs::write(&fetching, b"scrub me").unwrap();
+    assert_refused_untouched(path, path, &id, "tmp_pack_a1B2c3");
+    age(&fetching);
+    let abandoned = path.join(".git/objects/tmp_objdir-bundle-a1B2c3");
+    fs::create_dir(&abandoned).unwrap();
+    let owner = |process: u32| {
+        fs::write(abandoned.join("owner"), format!("{process} {}", local_hostname())).unwrap();
+    };
+    owner(std::process::id());
+    assert_refused_untouched(path, path, &id, "tmp_objdir-bundle-a1B2c3");
+    owner(dead_process_id());
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert!(!fetching.exists());
+    assert!(!abandoned.exists());
+    assert!(!object_exists(path, &blob));
+}
+
+#[test]
+fn a_lock_of_a_running_writer_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let (id, _) = purged_fixture(path);
+    for lock in ["objects/maintenance.lock", "index.lock"] {
+        let lock_path = path.join(".git").join(lock);
+        fs::write(&lock_path, b"").unwrap();
+        assert_refused_untouched(path, path, &id, lock);
+        fs::remove_file(lock_path).unwrap();
+    }
+    finalize_history_purge(path, &id, ENV).unwrap();
+}
+
+#[test]
+fn another_version_held_only_by_a_disposable_root_is_removed() {
+    for root in ["FETCH_HEAD", "ORIG_HEAD", "deleted branch", "replaced", "shallow"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = &directory.path().join("own");
+        let (id, _) = purged_fixture(path);
+        let (commit, blob) = fetched_other_version(directory.path(), path);
+        let gitdir = path.join(".git");
+        let log = gitdir.join("logs/refs/heads/deleted");
+        if root != "FETCH_HEAD" {
+            fs::remove_file(gitdir.join("FETCH_HEAD")).unwrap();
+        }
+        match root {
+            "ORIG_HEAD" => fs::write(gitdir.join(root), format!("{commit}\n")).unwrap(),
+            "deleted branch" => {
+                let zero = "0".repeat(commit.len());
+                let line = format!("{zero} {commit} Fixture <f@example.test> 1 +0000\tgone\n");
+                fs::write(&log, line).unwrap();
+            }
+            "replaced" => {
+                let replacement = clean_commit(path, "replacement");
+                git(path, &["update-ref", &format!("refs/replace/{commit}"), &replacement]);
+            }
+            "shallow" => fs::write(gitdir.join(root), format!("{commit}\n")).unwrap(),
+            _ => {}
+        }
+        assert!(object_exists(path, &blob));
+        finalize_history_purge(path, &id, ENV).unwrap();
+        assert!(!object_exists(path, &blob), "{root}");
+        assert!(!log.exists());
+        assert_strict_fsck_is_clean(path);
+    }
+}
+
+#[test]
+fn a_replaced_text_purge_drops_disposable_roots_it_cannot_examine() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    init_repo(path);
+    add_scratch_commit(path);
+    let mut request = scrub_request();
+    request.paths = Vec::new();
+    request.replace_text = vec![SecretPattern::Literal { bytes: b"scrub".to_vec() }];
+    let report = purge_history(path, &request, ENV).unwrap();
+    let (_, blob) = fetched_other_version(directory.path(), path);
+    finalize_history_purge(path, &report.purge_id, ENV).unwrap();
+    assert!(!object_exists(path, &blob));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn another_version_held_by_a_protected_root_is_refused_with_its_name() {
+    for (root, expected) in [
+        ("MERGE_HEAD", "MERGE_HEAD"),
+        ("index", "the index of"),
+        ("bisect", "refs/bisect/bad"),
+        ("main HEAD reflog", "main checkout"),
+        ("graft", "info/grafts"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = &directory.path().join("own");
+        let linked = &directory.path().join("linked");
+        init_repo(path);
+        add_base_commit(path);
+        git(path, &["worktree", "add", "-q", linked.to_str().unwrap(), "-b", "linked-branch"]);
+        add_scratch_commit(path);
+        let from = if root == "main HEAD reflog" { linked } else { path };
+        let id = purge_history(from, &scrub_request(), ENV).unwrap().purge_id;
+        let (commit, blob) = fetched_other_version(directory.path(), path);
+        match root {
+            "MERGE_HEAD" => {
+                fs::write(path.join(".git/MERGE_HEAD"), format!("{commit}\n")).unwrap();
+            }
+            "index" => {
+                let entry = format!("100644,{blob},scratch.txt");
+                git(linked, &["update-index", "--add", "--cacheinfo", &entry]);
+            }
+            "bisect" => {
+                git(linked, &["update-ref", "refs/bisect/bad", &commit]);
+            }
+            "main HEAD reflog" => {
+                let branch = git(path, &["symbolic-ref", "HEAD"]);
+                git(path, &["update-ref", "--no-deref", "HEAD", &commit]);
+                git(path, &["symbolic-ref", "HEAD", &branch]);
+            }
+            _ => {
+                let child = git(path, &["commit-tree", "HEAD^{tree}", "-p", &commit, "-m", "x"]);
+                git(path, &["update-ref", "refs/heads/grafted", &child]);
+                let shown = git(path, &["rev-parse", "HEAD"]);
+                fs::write(path.join(".git/info/grafts"), format!("{child} {shown}\n")).unwrap();
+            }
+        }
+        assert_refused_untouched(path, from, &id, expected);
+        assert_eq!(backup_refs(path), 1, "{root}");
+    }
+}
+
+#[test]
+fn another_version_in_a_kept_pack_is_refused_even_when_only_fetch_head_names_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (id, _) = purged_fixture(path);
+    let (_, blob) = fetched_other_version(directory.path(), path);
+    let list = directory.path().join("objects");
+    fs::write(&list, format!("{blob}\n")).unwrap();
+    let packed = test_support::git_command(path)
+        .args(["pack-objects", "-q", ".git/objects/pack/pack"])
+        .stdin(fs::File::open(&list).unwrap())
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
+    let name = format!("pack-{}", String::from_utf8(packed.stdout).unwrap().trim());
+    fs::write(path.join(format!(".git/objects/pack/{name}.keep")), b"").unwrap();
+    assert_refused_untouched(path, path, &id, &name);
+}
+
+#[test]
+fn references_of_every_worktree_keep_their_commits() {
+    for finalizes_from_linked in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = &directory.path().join("own");
+        let linked = &directory.path().join("linked");
+        let second = &directory.path().join("second");
+        init_repo(path);
+        add_base_commit(path);
+        for (worktree, branch) in [(linked, "one"), (second, "two")] {
+            git(path, &["worktree", "add", "-q", worktree.to_str().unwrap(), "-b", branch]);
+        }
+        add_scratch_commit(path);
+        let from = if finalizes_from_linked { linked } else { path };
+        let id = purge_history(from, &scrub_request(), ENV).unwrap().purge_id;
+        let mut held = Vec::new();
+        for worktree in [path, linked, second] {
+            for name in ["refs/bisect/good", "refs/worktree/kept", "refs/rewritten/onto"] {
+                let commit = clean_commit(worktree, &format!("{name} {}", worktree.display()));
+                git(worktree, &["update-ref", name, &commit]);
+                held.push(commit);
+            }
+        }
+        finalize_history_purge(from, &id, ENV).unwrap();
+        assert_eq!(held.len(), 9);
+        assert!(held.iter().all(|commit| object_exists(path, commit)));
+        assert_strict_fsck_is_clean(path);
+    }
+}
+
+#[test]
+fn an_unreadable_reference_or_worktree_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let (id, _) = purged_fixture(path);
+    git(path, &["update-ref", "refs/tags/shadowed", &clean_commit(path, "packed")]);
+    git(path, &["pack-refs", "--all"]);
+    let loose = path.join(".git/refs/tags/shadowed");
+    fs::create_dir_all(loose.parent().unwrap()).unwrap();
+    for content in ["", "not an object id\n"] {
+        fs::write(&loose, content).unwrap();
+        assert_refused_untouched(path, path, &id, "refs/tags/shadowed");
+    }
+    fs::remove_file(&loose).unwrap();
+    let packed = path.join(".git/packed-refs");
+    let readable = fs::read(&packed).unwrap();
+    fs::write(&packed, [readable.as_slice(), b"not an object id\n"].concat()).unwrap();
+    assert_refused_untouched(path, path, &id, "packed references");
+    fs::write(&packed, &readable).unwrap();
+    let ghost = path.join(".git/worktrees/ghost");
+    fs::create_dir_all(&ghost).unwrap();
+    fs::copy(path.join(".git/index"), ghost.join("index")).unwrap();
+    assert_refused_untouched(path, path, &id, "worktrees/ghost");
+    fs::remove_dir_all(ghost).unwrap();
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn reflogs_behind_a_linked_logs_folder_still_protect_their_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (id, _) = purged_fixture(path);
+    let kept = clean_commit(path, "only in the reflog");
+    let head = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["update-ref", "--create-reflog", "refs/heads/side", &kept]);
+    git(path, &["update-ref", "refs/heads/side", &head]);
+    let moved = directory.path().join("moved-logs");
+    fs::rename(path.join(".git/logs/refs"), &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, path.join(".git/logs/refs")).unwrap();
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert!(object_exists(path, &kept));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn a_bundle_of_all_references_leaves_out_the_backups_of_a_purge() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let (_, blob) = purged_fixture(path);
+    assert_eq!(backup_refs(path), 1);
+    let file = directory.path().join("all.bundle");
+    let request = shared_types::BundleCreateRequest {
+        file: file.to_str().unwrap().to_owned(),
+        revisions: Vec::new(),
+        all: true,
+    };
+    git_engine::bundle_create(path.to_str().unwrap(), &request).unwrap();
+    let heads = git(path, &["bundle", "list-heads", file.to_str().unwrap()]);
+    assert!(heads.contains("refs/heads/"), "{heads}");
+    assert!(!heads.contains("refs/gitvane/"), "{heads}");
+    let clone = directory.path().join("clone");
+    git(directory.path(), &["clone", "-q", file.to_str().unwrap(), clone.to_str().unwrap()]);
+    assert!(!object_exists(&clone, &blob));
 }

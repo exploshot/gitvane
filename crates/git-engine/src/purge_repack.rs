@@ -4,33 +4,35 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, OsStr};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
 use git2::{
-    ErrorCode, FileMode, ObjectType, Odb, OdbLookupFlags, Oid, PackBuilderStage, Repository,
+    ErrorCode, FileMode, ObjectFormat, ObjectType, Odb, OdbLookupFlags, Oid, PackBuilderStage,
+    Repository,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use tempfile::TempPath;
+use tempfile::{TempDir, TempPath};
 
 use crate::atomic_write::sync_file;
 use crate::git_environment::optional_config;
+use crate::history_purge::ContentRule;
 use crate::repository::{git_err, open_repository_directory, open_repository_from_worktree};
 use crate::validation::{is_absent, parse_repository_oid, repository_oid_hex_len};
 
 const OPERATION: &str = "purge_repack";
 const OBJECTS_DIR: &str = "objects";
 const PACK_DIR: &str = "pack";
-const MULTI_PACK_INDEX: &str = "pack/multi-pack-index";
-const MULTI_PACK_INDEX_DIR: &str = "pack/multi-pack-index.d";
-const MULTI_PACK_INDEX_SIDECAR_EXTENSIONS: [&str; 2] = ["bitmap", "rev"];
+const MULTI_PACK_INDEX_PREFIX: &str = "multi-pack-index";
 const COMMIT_GRAPH: &str = "info/commit-graph";
 const COMMIT_GRAPH_CHAIN_DIR: &str = "info/commit-graphs";
 const SHALLOW_FILE: &str = "shallow";
@@ -38,7 +40,22 @@ const GRAFTS_FILE: &str = "info/grafts";
 const GRAFTS_COMMENT: char = '#';
 const GC_LOCK_FILE: &str = "gc.pid";
 const GC_LOCK_FILE_LOCK: &str = "gc.pid.lock";
-const GC_LOCK_STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
+const STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
+const MAINTENANCE_LOCK: &str = "maintenance.lock";
+const INDEX_LOCK: &str = "index.lock";
+const LOCK_SUFFIX: &[u8] = b".lock";
+const OWNER_FILE: &str = "owner";
+const QUARANTINE_PREFIX: &str = "tmp_objdir-purge-";
+const TEMPORARY_PREFIXES: [&str; 1] = ["tmp_"];
+const PACK_TEMPORARY_PREFIXES: [&str; 3] = ["tmp_", ".tmp-", "pack_git2_"];
+const PACK_NAME_PREFIX: &str = "pack-";
+const DERIVED_EXTENSIONS: [&str; 4] = [INDEX_EXTENSION, "bitmap", "rev", "mtimes"];
+const MODULES_DIR: &str = "modules";
+const WORKTREES_DIR: &str = "worktrees";
+const WORKTREE_STATE: [&str; 4] = [HEAD, "index", REFLOGS_DIR, REFS_DIR];
+const REFS_DIR: &str = "refs";
+const PER_WORKTREE_REF_PREFIXES: [&[u8]; 3] =
+    [b"refs/bisect/", b"refs/worktree/", b"refs/rewritten/"];
 const GC_LOCK_FIELD_SEPARATOR: char = ' ';
 const HOST_NAME_BYTES: usize = 256;
 const PACK_EXTENSION: &str = "pack";
@@ -62,19 +79,21 @@ const REBASE_ROOT_FILES: [&str; 4] = [
     "rebase-apply/orig-head",
     "rebase-apply/autostash",
 ];
-const STATE_PATHS: [&str; 11] = [
+const OPERATION_PATHS: [&str; 11] = [
     "MERGE_HEAD",
-    "FETCH_HEAD",
-    "ORIG_HEAD",
+    "MERGE_AUTOSTASH",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
     "REBASE_HEAD",
-    "AUTO_MERGE",
-    "MERGE_AUTOSTASH",
+    "BISECT_HEAD",
+    "BISECT_EXPECTED_REV",
+    "BISECT_START",
     "rebase-merge",
     "rebase-apply",
     "sequencer",
 ];
+const AUTO_MERGE: &str = "AUTO_MERGE";
+const PSEUDO_REF_SUFFIX: &str = "_HEAD";
 const PRECIOUS_OBJECTS_EXTENSION: &str = "extensions.preciousObjects";
 const PRECIOUS_OBJECTS: &str = "extensions.preciousObjects is set; purge refuses destructive gc on preciousObjects repositories";
 const PARTIAL_CLONE_EXTENSION: &str = "extensions.partialClone";
@@ -94,6 +113,7 @@ const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
 const PARENT_HEADER: &[u8] = b"parent ";
 const COUNT_SEPARATOR: char = ' ';
 const ALTERNATES_FILE: &str = "info/alternates";
+const GRAFTED_PARENT: &str = "the parent of a commit that info/grafts hides";
 const REUC_SIGNATURE: &[u8; 4] = b"REUC";
 const CACHE_TREE_SIGNATURE: &[u8; 4] = b"TREE";
 const CACHE_TREE_INVALID_COUNT: &str = "-1";
@@ -130,6 +150,24 @@ fn local_hostname() -> Result<String, Error> {
     Ok(name.to_string_lossy().into_owned())
 }
 
+fn owner_line() -> Result<String, Error> {
+    Ok(format!("{}{GC_LOCK_FIELD_SEPARATOR}{}", std::process::id(), local_hostname()?))
+}
+
+pub(crate) fn owned_quarantine(parent: &Path, prefix: &str) -> Result<TempDir, Error> {
+    let quarantine = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(parent)
+        .map_err(|error| file_error(parent, &error))?;
+    let owner = quarantine.path().join(OWNER_FILE);
+    fs::write(&owner, owner_line()?).map_err(|error| file_error(&owner, &error))?;
+    Ok(quarantine)
+}
+
+fn is_recent(modified: SystemTime) -> bool {
+    SystemTime::now().checked_sub(STALE_AFTER).is_none_or(|oldest| modified > oldest)
+}
+
 fn claim_gc_lock(commondir: &Path) -> Result<TempPath, Error> {
     let path = commondir.join(GC_LOCK_FILE);
     let pending = commondir.join(GC_LOCK_FILE_LOCK);
@@ -153,8 +191,7 @@ fn claim_gc_lock(commondir: &Path) -> Result<TempPath, Error> {
     })?;
     let claimed =
         TempPath::try_from_path(&pending).map_err(|error| file_error(&pending, &error))?;
-    let hostname = local_hostname()?;
-    write!(file, "{}{GC_LOCK_FIELD_SEPARATOR}{hostname}", std::process::id())
+    file.write_all(owner_line()?.as_bytes())
         .and_then(|()| file.sync_all())
         .map_err(|error| file_error(&pending, &error))?;
     if gc_is_running(&path)? {
@@ -165,15 +202,25 @@ fn claim_gc_lock(commondir: &Path) -> Result<TempPath, Error> {
 }
 
 fn gc_is_running(path: &Path) -> Result<bool, Error> {
-    let modified = match fs::metadata(path).and_then(|metadata| metadata.modified()) {
-        Ok(modified) => modified,
-        Err(error) if is_absent(&error) => return Ok(false),
-        Err(error) => return Err(file_error(path, &error)),
-    };
-    let is_old = SystemTime::now()
-        .checked_sub(GC_LOCK_STALE_AFTER)
-        .is_some_and(|oldest_live| modified <= oldest_live);
-    Ok(!is_old && lock_owner_lives(path)? == Some(true))
+    Ok(changed_recently(path)? && lock_owner_lives(path)? == Some(true))
+}
+
+fn changed_recently(path: &Path) -> Result<bool, Error> {
+    match fs::metadata(path).and_then(|metadata| metadata.modified()) {
+        Ok(modified) => Ok(is_recent(modified)),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(error) => Err(file_error(path, &error)),
+    }
+}
+
+fn refuse_running_writer(lock: &Path) -> Result<(), Error> {
+    if changed_recently(lock)? {
+        return Err(refused(format!(
+            "{} exists: a git process may be writing in this repository; finalize again when it has ended, or remove the file if no git process runs",
+            lock.display()
+        )));
+    }
+    Ok(())
 }
 
 fn lock_owner_lives(path: &Path) -> Result<Option<bool>, Error> {
@@ -268,17 +315,40 @@ fn exists(path: &Path) -> Result<bool, Error> {
     path.try_exists().map_err(|error| file_error(path, &error))
 }
 
+fn is_present(path: &Path) -> Result<bool, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(error) => Err(file_error(path, &error)),
+    }
+}
+
+type Identity = (u64, u64);
+
+fn identity(path: &Path) -> Result<Option<Identity>, Error> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some((metadata.dev(), metadata.ino()))),
+        Err(error) if is_absent(&error) => Ok(None),
+        Err(error) => Err(file_error(path, &error)),
+    }
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, Error> {
+    fs::canonicalize(path).map_err(|error| file_error(path, &error))
+}
+
 struct FileSnapshot {
     path: PathBuf,
     modified: SystemTime,
     len: u64,
+    is_file: bool,
 }
 
 impl FileSnapshot {
     fn of(path: PathBuf) -> Result<Self, Error> {
         let metadata = fs::symlink_metadata(&path).map_err(|error| file_error(&path, &error))?;
         let modified = metadata.modified().map_err(|error| file_error(&path, &error))?;
-        Ok(Self { path, modified, len: metadata.len() })
+        Ok(Self { path, modified, len: metadata.len(), is_file: metadata.is_file() })
     }
 
     fn is_unchanged(&self) -> Result<bool, Error> {
@@ -337,11 +407,52 @@ impl PackIndex {
     }
 }
 
+fn checked_trailer<D: Digest + Write>(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut file = fs::File::open(path)?;
+    let width = <D as Digest>::output_size();
+    let Some(body) = file.metadata()?.len().checked_sub(width as u64) else {
+        return Ok(None);
+    };
+    let mut hasher = D::new();
+    std::io::copy(&mut (&mut file).take(body), &mut hasher)?;
+    let mut trailer = vec![0_u8; width];
+    file.read_exact(&mut trailer)?;
+    let is_intact = hasher.finalize()[..] == trailer[..];
+    Ok(is_intact.then_some(trailer))
+}
+
+fn verified_pack(repo: &Repository, pack: &Path) -> Result<PackIndex, Error> {
+    let trailer = |path: &Path| {
+        let checked = if repo.object_format() == ObjectFormat::Sha256 {
+            checked_trailer::<Sha256>(path)
+        } else {
+            checked_trailer::<Sha1>(path)
+        };
+        checked
+            .map_err(|error| file_error(path, &error))?
+            .ok_or_else(|| refused(format!("{}: the checksum does not match", path.display())))
+    };
+    let index = pack.with_extension(INDEX_EXTENSION);
+    let (pack_checksum, index_checksum) = (trailer(pack)?, trailer(&index)?);
+    let index = PackIndex::read(index, oid_byte_len(repo)?)?;
+    let recorded = [pack_checksum, index_checksum].concat();
+    if !index.bytes.ends_with(&recorded) {
+        return Err(refused(format!("{} belongs to another pack", index.path.display())));
+    }
+    Ok(index)
+}
+
 #[derive(Default)]
 struct Packs {
     replaced: Vec<FileSnapshot>,
     retained: Vec<(PackIndex, &'static str)>,
     objects: usize,
+}
+
+impl Packs {
+    fn has_promisor(&self) -> bool {
+        self.retained.iter().any(|(_, reason)| *reason == PROMISOR_REASON)
+    }
 }
 
 fn read_packs(repo: &Repository) -> Result<Packs, Error> {
@@ -367,11 +478,17 @@ fn read_packs(repo: &Repository) -> Result<Packs, Error> {
     Ok(packs)
 }
 
-fn read_loose(repo: &Repository) -> Result<Vec<(Oid, FileSnapshot)>, Error> {
+fn read_loose(
+    repo: &Repository,
+    objects: &Path,
+    skipped: &HashSet<Identity>,
+) -> Result<Vec<(Oid, FileSnapshot)>, Error> {
     let mut found = Vec::new();
-    for shard in directory_entries(&objects_directory(repo))? {
+    for shard in directory_entries(objects)? {
         let shard_name = shard.file_name();
-        if shard_name.len() != HEX_DIGITS_PER_BYTE {
+        if shard_name.len() != HEX_DIGITS_PER_BYTE
+            || identity(&shard.path())?.is_some_and(|shard| skipped.contains(&shard))
+        {
             continue;
         }
         for file in directory_entries(&shard.path())? {
@@ -384,6 +501,121 @@ fn read_loose(repo: &Repository) -> Result<Vec<(Oid, FileSnapshot)>, Error> {
     Ok(found)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeftoverKind {
+    Temporary,
+    PackWithoutIndex,
+    IndexWithoutPack,
+}
+
+struct Leftover {
+    path: PathBuf,
+    changed: SystemTime,
+    kind: LeftoverKind,
+}
+
+fn last_change(path: &Path) -> Result<Option<SystemTime>, Error> {
+    let mut latest: Option<SystemTime> = None;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if is_absent(&error) => continue,
+            Err(error) => return Err(file_error(&path, &error)),
+        };
+        let modified = metadata.modified().map_err(|error| file_error(&path, &error))?;
+        latest = latest.max(Some(modified));
+        if metadata.is_dir() {
+            pending.extend(directory_entries(&path)?.iter().map(fs::DirEntry::path));
+        }
+    }
+    Ok(latest)
+}
+
+impl Leftover {
+    fn is_in_use(&self) -> Result<bool, Error> {
+        Ok(self.kind != LeftoverKind::IndexWithoutPack
+            && is_recent(self.changed)
+            && lock_owner_lives(&self.path.join(OWNER_FILE))? != Some(false))
+    }
+
+    fn remove(&self) -> Result<(), Error> {
+        let is_complete_now = self.kind != LeftoverKind::Temporary
+            && exists(&self.path.with_extension(PACK_EXTENSION))?
+            && exists(&self.path.with_extension(INDEX_EXTENSION))?;
+        if is_complete_now || last_change(&self.path)? != Some(self.changed) {
+            return Ok(());
+        }
+        let metadata =
+            fs::symlink_metadata(&self.path).map_err(|error| file_error(&self.path, &error))?;
+        if metadata.is_dir() {
+            remove_dir_if_present(&self.path)
+        } else {
+            remove_file_if_present(&self.path)
+        }
+    }
+}
+
+fn starts_with_any(name: &OsStr, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|prefix| name.as_bytes().starts_with(prefix.as_bytes()))
+}
+
+fn read_leftovers(repo: &Repository) -> Result<Vec<Leftover>, Error> {
+    let objects = objects_directory(repo);
+    let mut found = Vec::new();
+    for entry in directory_entries(&objects)? {
+        if starts_with_any(&entry.file_name(), &TEMPORARY_PREFIXES) {
+            found.push((entry.path(), LeftoverKind::Temporary));
+        } else if entry.file_name().len() == HEX_DIGITS_PER_BYTE {
+            found.extend(
+                directory_entries(&entry.path())?
+                    .iter()
+                    .filter(|file| starts_with_any(&file.file_name(), &TEMPORARY_PREFIXES))
+                    .map(|file| (file.path(), LeftoverKind::Temporary)),
+            );
+        }
+    }
+    for entry in directory_entries(&objects.join(PACK_DIR))? {
+        let (name, path) = (entry.file_name(), entry.path());
+        let extension = path.extension().and_then(OsStr::to_str);
+        if starts_with_any(&name, &PACK_TEMPORARY_PREFIXES) {
+            found.push((path, LeftoverKind::Temporary));
+        } else if extension == Some(PACK_EXTENSION) {
+            if !exists(&path.with_extension(INDEX_EXTENSION))? {
+                found.push((path, LeftoverKind::PackWithoutIndex));
+            }
+        } else if starts_with_any(&name, &[PACK_NAME_PREFIX])
+            && extension.is_some_and(|extension| DERIVED_EXTENSIONS.contains(&extension))
+            && !exists(&path.with_extension(PACK_EXTENSION))?
+        {
+            found.push((path, LeftoverKind::IndexWithoutPack));
+        }
+    }
+    let mut leftovers = Vec::new();
+    for (path, kind) in found {
+        if let Some(changed) = last_change(&path)? {
+            leftovers.push(Leftover { path, changed, kind });
+        }
+    }
+    Ok(leftovers)
+}
+
+fn refuse_leftovers_in_use(leftovers: &[Leftover]) -> Result<(), Error> {
+    let mut used = Vec::new();
+    for leftover in leftovers {
+        if leftover.is_in_use()? {
+            used.push(leftover.path.display().to_string());
+        }
+    }
+    if used.is_empty() {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "temporary object files changed within the last 12 hours stay because a git process may still use them: {}; finalize again when it has ended, or remove them if no git process runs",
+        used.join(", ")
+    )))
+}
+
 fn hex_oid(repo: &Repository, field: &[u8]) -> Result<Option<Oid>, Error> {
     let width = repository_oid_hex_len(repo).map_err(|error| git_err(OPERATION, error))?;
     if field.len() != width || !field.iter().all(u8::is_ascii_hexdigit) {
@@ -391,6 +623,20 @@ fn hex_oid(repo: &Repository, field: &[u8]) -> Result<Option<Oid>, Error> {
     }
     let text = std::str::from_utf8(field).map_err(|error| refused(error.to_string()))?;
     parse_repository_oid(repo, text).map(Some).map_err(|error| git_err(OPERATION, error))
+}
+
+enum Adoption {
+    Adopted,
+    Incomplete,
+    Tainted,
+}
+
+fn mark(set: &mut HashSet<Oid>, oid: Oid, reached_from: &HashMap<Oid, Option<Oid>>) {
+    let mut next = Some(oid);
+    while let Some(oid) = next {
+        set.insert(oid);
+        next = reached_from.get(&oid).copied().flatten();
+    }
 }
 
 enum Lookup {
@@ -407,6 +653,7 @@ pub(crate) struct Walker<'repo> {
     reachable: HashSet<Oid>,
     commits: HashSet<Oid>,
     tainted: HashSet<Oid>,
+    incomplete: HashSet<Oid>,
     pending: Vec<(Oid, ObjectType)>,
     processed: usize,
 }
@@ -429,6 +676,7 @@ impl<'repo> Walker<'repo> {
             reachable: HashSet::new(),
             commits: HashSet::new(),
             tainted: HashSet::new(),
+            incomplete: HashSet::new(),
             pending: Vec::new(),
             processed: 0,
         }
@@ -476,30 +724,31 @@ impl<'repo> Walker<'repo> {
         &mut self,
         root: Oid,
         forbidden: &HashSet<Oid>,
+        rule: &ContentRule<'_>,
         checkpoint: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Adoption, Error> {
         let mut reached_from = HashMap::from([(root, None)]);
         let mut found = Vec::new();
         let mut pending = vec![root];
+        let (mut is_tainted, mut is_complete) = (false, true);
         while let Some(oid) = pending.pop() {
             if self.reachable.contains(&oid) {
                 continue;
             }
-            let lookup = if forbidden.contains(&oid) || self.tainted.contains(&oid) {
-                Lookup::Missing
-            } else {
-                self.lookup(oid)?
-            };
+            if forbidden.contains(&oid) || self.tainted.contains(&oid) {
+                mark(&mut self.tainted, oid, &reached_from);
+                is_tainted = true;
+                continue;
+            }
+            let lookup =
+                if self.incomplete.contains(&oid) { Lookup::Missing } else { self.lookup(oid)? };
             let kind = match lookup {
                 Lookup::Found(kind) => kind,
                 Lookup::Optional => continue,
                 Lookup::Missing => {
-                    let mut next = Some(oid);
-                    while let Some(oid) = next {
-                        self.tainted.insert(oid);
-                        next = reached_from.get(&oid).copied().flatten();
-                    }
-                    return Ok(false);
+                    mark(&mut self.incomplete, oid, &reached_from);
+                    is_complete = false;
+                    continue;
                 }
             };
             found.push((oid, kind));
@@ -511,13 +760,29 @@ impl<'repo> Walker<'repo> {
             }
             self.tick(checkpoint)?;
         }
+        if is_complete {
+            for (oid, kind) in &found {
+                let is_root_tree = *kind == ObjectType::Tree && *oid == root;
+                if (is_root_tree || *kind == ObjectType::Commit) && rule.examine(*oid, *kind)? {
+                    mark(&mut self.tainted, *oid, &reached_from);
+                    is_tainted = true;
+                }
+                self.tick(checkpoint)?;
+            }
+        }
+        if is_tainted {
+            return Ok(Adoption::Tainted);
+        }
+        if !is_complete {
+            return Ok(Adoption::Incomplete);
+        }
         for (oid, kind) in found {
             self.reachable.insert(oid);
             if kind == ObjectType::Commit {
                 self.commits.insert(oid);
             }
         }
-        Ok(true)
+        Ok(Adoption::Adopted)
     }
 
     fn tick(&mut self, checkpoint: &dyn Fn() -> Result<(), Error>) -> Result<(), Error> {
@@ -608,17 +873,23 @@ fn recorded_parents(repo: &Repository, oid: Oid) -> Result<Vec<Oid>, Error> {
 
 fn files_below(root: &Path) -> Result<Vec<PathBuf>, Error> {
     let mut found = Vec::new();
+    let mut visited = HashSet::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(path) = pending.pop() {
-        let file_type = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata.file_type(),
-            Err(error) if is_absent(&error) => continue,
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if is_absent(&error) => {
+                if is_present(&path)? {
+                    found.push(path);
+                }
+                continue;
+            }
             Err(error) => return Err(file_error(&path, &error)),
         };
-        if file_type.is_dir() {
-            pending.extend(directory_entries(&path)?.iter().map(fs::DirEntry::path));
-        } else if file_type.is_file() {
+        if metadata.is_file() {
             found.push(path);
+        } else if metadata.is_dir() && visited.insert((metadata.dev(), metadata.ino())) {
+            pending.extend(directory_entries(&path)?.iter().map(fs::DirEntry::path));
         }
     }
     Ok(found)
@@ -656,23 +927,31 @@ fn reflog_file_oids(repo: &Repository, path: &Path) -> Result<Vec<Oid>, Error> {
     file_oids(repo, path, |line| line.split(|byte| *byte == b' ').take(REFLOG_OID_FIELDS).collect())
 }
 
-type ReflogObjects = (Vec<u8>, Vec<Oid>);
+struct Reflog {
+    name: Vec<u8>,
+    file: Option<PathBuf>,
+    oids: Vec<Oid>,
+}
 
-fn reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
+fn reflogs(repo: &Repository) -> Result<Vec<Reflog>, Error> {
     if uses_reftable(repo)? {
         return reftable_reflogs(repo);
     }
     let root = repo.path().join(REFLOGS_DIR);
     files_below(&root)?
-        .iter()
+        .into_iter()
         .map(|path| {
             let name = path.strip_prefix(&root).map_err(|error| refused(error.to_string()))?;
-            Ok((name.as_os_str().as_bytes().to_vec(), reflog_file_oids(repo, path)?))
+            Ok(Reflog {
+                name: name.as_os_str().as_bytes().to_vec(),
+                oids: reflog_file_oids(repo, &path)?,
+                file: Some(path),
+            })
         })
         .collect()
 }
 
-fn reftable_reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
+fn reftable_reflogs(repo: &Repository) -> Result<Vec<Reflog>, Error> {
     let mut names = vec![HEAD.to_owned()];
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
@@ -684,7 +963,7 @@ fn reftable_reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
             Ok(reflog) => {
                 let oids =
                     reflog.iter().flat_map(|entry| [entry.id_old(), entry.id_new()]).collect();
-                found.push((name.into_bytes(), oids));
+                found.push(Reflog { name: name.into_bytes(), file: None, oids });
             }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
@@ -695,11 +974,26 @@ fn reftable_reflogs(repo: &Repository) -> Result<Vec<ReflogObjects>, Error> {
 
 fn each_worktree(repo: &Repository) -> Result<Vec<Repository>, Error> {
     let mut repositories = vec![open_repository_directory(repo.commondir(), OPERATION)?];
+    let mut opened = HashSet::new();
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
+        opened.insert(name.as_bytes().to_vec());
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         repositories.push(open_repository_from_worktree(&worktree, OPERATION)?);
+    }
+    for entry in directory_entries(&repo.commondir().join(WORKTREES_DIR))? {
+        if opened.contains(entry.file_name().as_bytes()) {
+            continue;
+        }
+        for state in WORKTREE_STATE {
+            if is_present(&entry.path().join(state))? {
+                return Err(refused(format!(
+                    "{} is a damaged worktree whose state cannot be read; repair it or run git worktree prune",
+                    entry.path().display()
+                )));
+            }
+        }
     }
     Ok(repositories)
 }
@@ -774,10 +1068,17 @@ fn read_nul_terminated(bytes: &[u8], cursor: usize) -> Result<(&str, usize), Err
     Ok((text, nul + 1))
 }
 
-fn collect_reuc_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> Result<(), Error> {
+fn collect_reuc_oids(
+    body: &[u8],
+    oid_len: usize,
+    rule: &ContentRule<'_>,
+    roots: &mut IndexRoots,
+) -> Result<(), Error> {
     let mut cursor = 0usize;
     while cursor < body.len() {
-        cursor = skip_nul_terminated(body, cursor)?;
+        let path = cursor..find_nul(body, cursor)?;
+        cursor = path.end + 1;
+        roots.undo_matches |= rule.matches_path(&body[path]);
         let mut stage_modes = [0u32; 3];
         for mode in &mut stage_modes {
             let (text, next) = read_nul_terminated(body, cursor)?;
@@ -792,7 +1093,7 @@ fn collect_reuc_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> Result
                 .checked_add(oid_len)
                 .ok_or_else(|| refused("REUC extension size overflow"))?;
             let raw = body.get(cursor..end).ok_or_else(|| refused("REUC extension truncated"))?;
-            oids.push(Oid::from_bytes(raw).map_err(|error| git_err(OPERATION, error))?);
+            roots.required.push(Oid::from_bytes(raw).map_err(|error| git_err(OPERATION, error))?);
             cursor = end;
         }
     }
@@ -861,21 +1162,32 @@ fn collect_cache_tree_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> 
 struct IndexRoots {
     required: Vec<Oid>,
     cached: Vec<Oid>,
+    entry_matches: bool,
+    undo_matches: bool,
 }
 
-fn index_roots(repo: &Repository) -> Result<IndexRoots, Error> {
+fn index_roots(repo: &Repository, rule: &ContentRule<'_>) -> Result<IndexRoots, Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
     let mut roots = match index.path() {
-        Some(path) => index_file_roots(path, oid_byte_len(repo)?)?,
+        Some(path) => index_file_roots(path, oid_byte_len(repo)?, rule)?,
         None => IndexRoots::default(),
     };
     let gitlink = u32::from(FileMode::Commit);
-    roots.required.extend(index.iter().filter(|entry| entry.mode != gitlink).map(|entry| entry.id));
+    for entry in index.iter() {
+        roots.entry_matches |= rule.matches_path(&entry.path);
+        if entry.mode != gitlink {
+            roots.required.push(entry.id);
+        }
+    }
     Ok(roots)
 }
 
-fn index_file_roots(path: &Path, oid_len: usize) -> Result<IndexRoots, Error> {
+fn index_file_roots(
+    path: &Path,
+    oid_len: usize,
+    rule: &ContentRule<'_>,
+) -> Result<IndexRoots, Error> {
     let mut roots = IndexRoots::default();
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -903,7 +1215,7 @@ fn index_file_roots(path: &Path, oid_len: usize) -> Result<IndexRoots, Error> {
         let end = start.checked_add(size).ok_or_else(|| refused(TRUNCATED))?;
         let body = bytes.get(start..end).ok_or_else(|| refused(TRUNCATED))?;
         if bytes[cursor..].starts_with(REUC_SIGNATURE) {
-            collect_reuc_oids(body, oid_len, &mut roots.required)?;
+            collect_reuc_oids(body, oid_len, rule, &mut roots)?;
         }
         if bytes[cursor..].starts_with(CACHE_TREE_SIGNATURE) {
             collect_cache_tree_oids(body, oid_len, &mut roots.cached)?;
@@ -927,7 +1239,7 @@ pub(crate) struct Dropped {
     pub(crate) reflogs: HashSet<Vec<u8>>,
     pub(crate) head_reflogs: bool,
     pub(crate) stash: Option<Oid>,
-    pub(crate) other_backups: Vec<Oid>,
+    pub(crate) other_backups: Vec<(Vec<u8>, Oid)>,
 }
 
 impl Dropped {
@@ -941,18 +1253,31 @@ impl Dropped {
 
 #[derive(Default)]
 struct Roots {
-    references: HashSet<Vec<u8>>,
     protected: Vec<(String, Vec<Oid>)>,
-    unprotected: Vec<Oid>,
+    paused: Vec<(String, Vec<Oid>)>,
+    unprotected: Vec<(Option<PathBuf>, Vec<Oid>)>,
+    matching: Vec<String>,
+}
+
+fn is_per_worktree(name: &[u8]) -> bool {
+    PER_WORKTREE_REF_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
 impl Roots {
-    fn collect(repo: &Repository, dropped: &Dropped) -> Result<Self, Error> {
+    fn collect(
+        repo: &Repository,
+        dropped: &Dropped,
+        rule: &ContentRule<'_>,
+    ) -> Result<Self, Error> {
         let mut roots = Self::default();
-        roots.add_references(repo, dropped)?;
         for worktree in &each_worktree(repo)? {
-            roots.add_worktree(worktree)?;
-            roots.add_reflogs(worktree, dropped, repo.is_worktree())?;
+            let mut listed = roots.add_references(worktree, dropped)?;
+            if !uses_reftable(worktree)? {
+                roots.add_unlisted_references(worktree, &mut listed)?;
+            }
+            roots.add_worktree(worktree, rule)?;
+            roots.add_pseudo_references(worktree)?;
+            roots.add_reflogs(worktree, dropped, &listed, repo)?;
         }
         Ok(roots)
     }
@@ -969,25 +1294,82 @@ impl Roots {
         Ok(())
     }
 
-    fn add_references(&mut self, repo: &Repository, dropped: &Dropped) -> Result<(), Error> {
-        for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+    fn add_references(
+        &mut self,
+        worktree: &Repository,
+        dropped: &Dropped,
+    ) -> Result<HashSet<Vec<u8>>, Error> {
+        let mut listed = HashSet::new();
+        for reference in worktree.references().map_err(|error| git_err(OPERATION, error))? {
             let reference = reference.map_err(|error| git_err(OPERATION, error))?;
             let name = reference.name_bytes();
-            if dropped.refs.contains(name) {
+            let is_shared = !is_per_worktree(name);
+            listed.insert(name.to_vec());
+            if is_shared && (worktree.is_worktree() || dropped.refs.contains(name)) {
                 continue;
             }
-            self.references.insert(name.to_vec());
-            if let Some(oid) = resolved_reference_target(&reference)? {
-                self.protected.push((String::from_utf8_lossy(name).into_owned(), vec![oid]));
+            self.add_reference(worktree, &reference)?;
+        }
+        Ok(listed)
+    }
+
+    fn add_reference(
+        &mut self,
+        worktree: &Repository,
+        reference: &git2::Reference<'_>,
+    ) -> Result<(), Error> {
+        let name = reference.name_bytes();
+        let mut source = String::from_utf8_lossy(name).into_owned();
+        if is_per_worktree(name) {
+            source = format!("{source} of {}", worktree.path().display());
+        }
+        if let Some(oid) = resolved_reference_target(reference)? {
+            self.protected.push((source, vec![oid]));
+        }
+        if let Some(replaced) = name.strip_prefix(REPLACE_REF_PREFIX) {
+            self.unprotected.push((None, hex_oid(worktree, replaced)?.into_iter().collect()));
+        }
+        Ok(())
+    }
+
+    fn add_unlisted_references(
+        &mut self,
+        worktree: &Repository,
+        listed: &mut HashSet<Vec<u8>>,
+    ) -> Result<(), Error> {
+        let gitdir = worktree.path();
+        for path in files_below(&gitdir.join(REFS_DIR))? {
+            let name = path.strip_prefix(gitdir).map_err(|error| refused(error.to_string()))?;
+            let is_hidden =
+                name.components().any(|part| part.as_os_str().as_bytes().starts_with(b"."));
+            let name = name.as_os_str().as_bytes();
+            if is_hidden
+                || name.ends_with(LOCK_SUFFIX)
+                || worktree.is_worktree() && !is_per_worktree(name)
+            {
+                continue;
             }
-            if let Some(replaced) = name.strip_prefix(REPLACE_REF_PREFIX) {
-                self.unprotected.extend(hex_oid(repo, replaced)?);
+            let found = std::str::from_utf8(name)
+                .map_err(|error| error.to_string())
+                .and_then(|name| worktree.find_reference(name).map_err(|error| error.to_string()));
+            let reference = match found {
+                Ok(reference) => reference,
+                Err(_) if !is_present(&path)? => continue,
+                Err(detail) => {
+                    return Err(refused(format!(
+                        "the reference {} cannot be read ({detail}); repair or delete it and finalize again",
+                        path.display()
+                    )));
+                }
+            };
+            if listed.insert(name.to_vec()) {
+                self.add_reference(worktree, &reference)?;
             }
         }
         Ok(())
     }
 
-    fn add_worktree(&mut self, worktree: &Repository) -> Result<(), Error> {
+    fn add_worktree(&mut self, worktree: &Repository, rule: &ContentRule<'_>) -> Result<(), Error> {
         let gitdir = worktree.path();
         let place = gitdir.display();
         match worktree.head() {
@@ -999,7 +1381,15 @@ impl Roots {
             }
             Err(error) => return Err(git_err(OPERATION, error)),
         }
-        let index = index_roots(worktree)?;
+        let index = index_roots(worktree, rule)?;
+        if index.entry_matches {
+            self.matching.push(format!("the index of {place}"));
+        }
+        if index.undo_matches {
+            self.matching.push(format!(
+                "the resolve-undo entries in the index of {place}, which git update-index --clear-resolve-undo removes"
+            ));
+        }
         self.protected.push((format!("the index of {place}"), index.required));
         self.add_present(worktree, format!("the cached trees of {place}"), index.cached)?;
         for name in REBASE_ROOT_FILES {
@@ -1007,9 +1397,37 @@ impl Roots {
             let oids = state_oids(worktree, &path)?;
             self.add_present(worktree, format!("the paused rebase in {}", path.display()), oids)?;
         }
-        for name in STATE_PATHS {
+        Ok(())
+    }
+
+    fn add_pseudo_references(&mut self, worktree: &Repository) -> Result<(), Error> {
+        let gitdir = worktree.path();
+        for name in OPERATION_PATHS {
             for path in files_below(&gitdir.join(name))? {
-                self.unprotected.extend(state_oids(worktree, &path)?);
+                let source = format!("the operation in progress in {}", path.display());
+                self.paused.push((source, state_oids(worktree, &path)?));
+            }
+        }
+        if uses_reftable(worktree)? {
+            let is_pseudo_ref = |name: &str| !name.contains(char::is_lowercase);
+            for name in OPERATION_PATHS.into_iter().filter(|name| is_pseudo_ref(name)) {
+                match worktree.find_reference(name) {
+                    Ok(reference) => self.paused.push((
+                        format!("the operation in progress in {name} of {}", gitdir.display()),
+                        reference.target().into_iter().collect(),
+                    )),
+                    Err(error) if error.code() == ErrorCode::NotFound => {}
+                    Err(error) => return Err(git_err(OPERATION, error)),
+                }
+            }
+        }
+        for entry in directory_entries(gitdir)? {
+            let name = entry.file_name();
+            let is_disposable = name == AUTO_MERGE
+                || name.as_bytes().ends_with(PSEUDO_REF_SUFFIX.as_bytes())
+                    && !OPERATION_PATHS.iter().any(|operation| name == *operation);
+            if is_disposable {
+                self.unprotected.push((None, state_oids(worktree, &entry.path())?));
             }
         }
         Ok(())
@@ -1019,19 +1437,22 @@ impl Roots {
         &mut self,
         worktree: &Repository,
         dropped: &Dropped,
-        finalizes_from_linked: bool,
+        listed: &HashSet<Vec<u8>>,
+        finalizing: &Repository,
     ) -> Result<(), Error> {
         let is_main = !worktree.is_worktree();
-        let is_other_main = is_main && finalizes_from_linked;
-        for (name, mut oids) in reflogs(worktree)? {
-            if dropped.drops_reflog(&name, is_other_main) {
+        let is_other_main = is_main && finalizing.is_worktree();
+        let is_finalizing = identity(worktree.path())? == identity(finalizing.path())?;
+        for Reflog { name, file, mut oids } in reflogs(worktree)? {
+            let is_own = is_per_worktree(&name);
+            if (is_finalizing || !is_own) && dropped.drops_reflog(&name, is_other_main) {
                 continue;
             }
             if name == STASH {
                 oids.retain(|oid| Some(*oid) != dropped.stash);
             }
-            if name != HEAD.as_bytes() && !(is_main && self.references.contains(&name)) {
-                self.unprotected.extend(oids);
+            if name != HEAD.as_bytes() && !(listed.contains(&name) && (is_main || is_own)) {
+                self.unprotected.push((file, oids));
                 continue;
             }
             let source = if is_other_main && name == HEAD.as_bytes() {
@@ -1073,146 +1494,364 @@ fn remove_dir_if_present(path: &Path) -> Result<(), Error> {
     }
 }
 
-fn alternate_object_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
-    let objects_dir = repo.commondir().join(OBJECTS_DIR);
-    let path = objects_dir.join(ALTERNATES_FILE);
-    let text = match fs::read_to_string(&path) {
+fn listed_alternates(objects: &Path) -> Result<Vec<PathBuf>, Error> {
+    let path = objects.join(ALTERNATES_FILE);
+    let text = match fs::read(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(refused(error.to_string())),
+        Err(error) if is_absent(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(file_error(&path, &error)),
     };
-    let mut directories = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    Ok(text
+        .split(|byte| matches!(byte, b'\n' | b'\r'))
+        .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
+        .map(|line| objects.join(OsStr::from_bytes(line)))
+        .collect())
+}
+
+fn alternate_closure(objects: &Path) -> Result<Vec<(PathBuf, Identity)>, Error> {
+    let mut visited = HashSet::new();
+    let mut found = Vec::new();
+    let mut pending = listed_alternates(objects)?;
+    while let Some(directory) = pending.pop() {
+        if let Some(store) = identity(&directory)?
+            && visited.insert(store)
+        {
+            pending.extend(listed_alternates(&directory)?);
+            found.push((directory, store));
         }
-        let candidate = Path::new(line);
-        let resolved = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            objects_dir.join(candidate)
-        };
-        directories.push(resolved);
     }
-    Ok(directories)
+    Ok(found)
+}
+
+fn own_directories(objects: &Path) -> Result<HashSet<Identity>, Error> {
+    let mut own: HashSet<Identity> = identity(objects)?.into_iter().collect();
+    own.extend(identity(&objects.join(PACK_DIR))?);
+    for entry in directory_entries(objects)? {
+        if entry.file_name().len() == HEX_DIGITS_PER_BYTE {
+            own.extend(identity(&entry.path())?);
+        }
+    }
+    Ok(own)
+}
+
+struct ForeignStore {
+    directory: PathBuf,
+    packs: Vec<PackIndex>,
+    loose: HashSet<Oid>,
+}
+
+impl ForeignStore {
+    fn read(repo: &Repository, directory: PathBuf, own: &HashSet<Identity>) -> Result<Self, Error> {
+        let id_bytes = oid_byte_len(repo)?;
+        let mut packs = Vec::new();
+        for entry in directory_entries(&directory.join(PACK_DIR))? {
+            let path = entry.path();
+            let index = path.with_extension(INDEX_EXTENSION);
+            if path.extension().and_then(OsStr::to_str) != Some(PACK_EXTENSION)
+                || !exists(&path)?
+                || !exists(&index)?
+            {
+                continue;
+            }
+            let holder = canonical(&path)?;
+            let holder = holder.parent().map(identity).transpose()?.flatten();
+            if holder.is_some_and(|holder| !own.contains(&holder)) {
+                packs.push(PackIndex::read(index, id_bytes)?);
+            }
+        }
+        let loose = read_loose(repo, &directory, own)?
+            .into_iter()
+            .filter(|(_, file)| file.is_file && file.len > 0)
+            .map(|(oid, _)| oid)
+            .collect();
+        Ok(Self { directory, packs, loose })
+    }
+
+    fn holds(&self, oid: Oid) -> bool {
+        self.loose.contains(&oid) || self.packs.iter().any(|index| index.contains(oid))
+    }
+}
+
+fn foreign_stores(repo: &Repository) -> Result<Vec<ForeignStore>, Error> {
+    let objects = objects_directory(repo);
+    let own = own_directories(&objects)?;
+    alternate_closure(&objects)?
+        .into_iter()
+        .filter(|(_, store)| !own.contains(store))
+        .map(|(directory, _)| ForeignStore::read(repo, directory, &own))
+        .collect()
+}
+
+fn refuse_shared_objects(repo: &Repository) -> Result<(), Error> {
+    let objects = canonical(&objects_directory(repo))?;
+    if let Some(owner) = objects.parent()
+        && identity(owner)? != identity(repo.commondir())?
+        && exists(&owner.join(HEAD))?
+    {
+        return Err(refused(format!(
+            "the objects folder is a link into {}, whose references are not known here",
+            owner.display()
+        )));
+    }
+    Ok(())
+}
+
+fn outermost_git_directory(commondir: &Path) -> Result<PathBuf, Error> {
+    let commondir = canonical(commondir)?;
+    let mut outermost = commondir.clone();
+    for ancestor in commondir.ancestors().filter(|path| path.ends_with(MODULES_DIR)) {
+        if let Some(parent) = ancestor.parent()
+            && exists(&parent.join(HEAD))?
+        {
+            outermost = parent.to_path_buf();
+        }
+    }
+    Ok(outermost)
+}
+
+fn submodule_git_directories(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut pending = vec![root.join(MODULES_DIR)];
+    for worktree in directory_entries(&root.join(WORKTREES_DIR))? {
+        pending.push(worktree.path().join(MODULES_DIR));
+    }
+    let mut found = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in directory_entries(&directory)? {
+            let path = entry.path();
+            if !entry.file_type().map_err(|error| file_error(&path, &error))?.is_dir() {
+                continue;
+            }
+            if exists(&path.join(HEAD))? && exists(&path.join(OBJECTS_DIR))? {
+                pending.push(path.join(MODULES_DIR));
+                found.push(path);
+            } else {
+                pending.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn refuse_known_borrowers(repo: &Repository, foreign: &[ForeignStore]) -> Result<(), Error> {
+    let own = identity(&objects_directory(repo))?;
+    let root = outermost_git_directory(repo.commondir())?;
+    let mut candidates = submodule_git_directories(&root)?;
+    candidates.push(root);
+    for store in foreign {
+        if let Some(owner) = canonical(&store.directory)?.parent()
+            && exists(&owner.join(HEAD))?
+        {
+            candidates.push(owner.to_path_buf());
+        }
+    }
+    for candidate in candidates {
+        let objects = candidate.join(OBJECTS_DIR);
+        if identity(&objects)? != own
+            && alternate_closure(&objects)?.iter().any(|(_, store)| Some(*store) == own)
+        {
+            return Err(refused(format!(
+                "{} borrows objects from this repository and could lose them; run git repack -a -d there and remove its objects/info/alternates first",
+                candidate.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn remove_stale_derived_indexes(repo: &Repository) -> Result<(), Error> {
-    let objects = repo.commondir().join(OBJECTS_DIR);
-    for relative in [MULTI_PACK_INDEX, COMMIT_GRAPH] {
-        remove_file_if_present(&objects.join(relative))?;
+    let objects = objects_directory(repo);
+    for entry in directory_entries(&objects.join(PACK_DIR))? {
+        let (name, path) = (entry.file_name(), entry.path());
+        if !starts_with_any(&name, &[MULTI_PACK_INDEX_PREFIX])
+            || name.as_bytes().ends_with(LOCK_SUFFIX)
+        {
+            continue;
+        }
+        if entry.file_type().map_err(|error| file_error(&path, &error))?.is_dir() {
+            remove_dir_if_present(&path)?;
+        } else {
+            remove_file_if_present(&path)?;
+        }
     }
-    for extension in MULTI_PACK_INDEX_SIDECAR_EXTENSIONS {
-        remove_file_if_present(&objects.join(format!("{MULTI_PACK_INDEX}.{extension}")))?;
-    }
-    remove_dir_if_present(&objects.join(COMMIT_GRAPH_CHAIN_DIR))?;
-    remove_dir_if_present(&objects.join(MULTI_PACK_INDEX_DIR))?;
-    Ok(())
+    remove_file_if_present(&objects.join(COMMIT_GRAPH))?;
+    remove_dir_if_present(&objects.join(COMMIT_GRAPH_CHAIN_DIR))
 }
 
 type Progress<'a> = &'a dyn Fn(usize, usize) -> Result<(), Error>;
 
-pub(crate) struct RepackPlan<'repo> {
-    repo: &'repo Repository,
-    walker: Walker<'repo>,
+struct Reached {
+    objects: HashSet<Oid>,
     doomed: HashSet<Oid>,
-    packs: Packs,
-    written: Vec<PackIndex>,
-    alternates: Vec<(PathBuf, Odb<'static>)>,
-    loose: Vec<(Oid, FileSnapshot)>,
-    walked: usize,
-    _lock: TempPath,
+    stale_reflogs: Vec<PathBuf>,
 }
 
-pub(crate) fn plan<'repo>(
-    repo: &'repo Repository,
+fn reach(
+    repo: &Repository,
     dropped: &Dropped,
-    purged: &HashSet<Oid>,
-    progress: Progress<'_>,
-) -> Result<RepackPlan<'repo>, Error> {
-    refuse_precious_objects(repo)?;
-    let lock = claim_gc_lock(repo.commondir())?;
-    let packs = read_packs(repo)?;
-    let loose = read_loose(repo)?;
+    rule: &ContentRule<'_>,
+    has_promisor: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Reached, Error> {
     let shallow = shallow_boundaries(repo)?;
     let grafted = grafted_commits(repo)?;
-    let partial_clone = is_partial_clone(repo)?
-        || packs.retained.iter().any(|(_, reason)| *reason == PROMISOR_REASON);
+    let partial_clone = has_promisor || is_partial_clone(repo)?;
+    let mut roots = Roots::collect(repo, dropped, rule)?;
+    if let Some(source) = roots.matching.first() {
+        return Err(still_reachable(source));
+    }
     let new_walker = || {
         let mut walker = Walker::with_partial_clone(repo, shallow.clone(), partial_clone);
         walker.grafted.clone_from(&grafted);
         walker
     };
-    let stored = packs.objects + loose.len();
-    let walked = Cell::new(0);
-    let tick = || {
-        walked.set(walked.get() + CHECKPOINT_STRIDE);
-        progress(walked.get(), stored.max(walked.get()))
-    };
-    let roots = Roots::collect(repo, dropped)?;
     let mut walker = new_walker();
     for oid in roots.protected.iter().flat_map(|(_, oids)| oids) {
         walker.enqueue(*oid)?;
     }
-    walker.drain(&tick)?;
-    if purged.iter().any(|oid| walker.reachable.contains(oid)) {
-        return Err(holder_of(&roots, purged, new_walker(), &tick)?);
+    walker.drain(checkpoint)?;
+    let mut tainted = HashSet::new();
+    for (step, commit) in walker.commits.iter().enumerate() {
+        if (step + 1).is_multiple_of(CHECKPOINT_STRIDE) {
+            checkpoint()?;
+        }
+        if rule.examine(*commit, ObjectType::Commit)? {
+            tainted.insert(*commit);
+        }
     }
-    for oid in &dropped.other_backups {
+    if !tainted.is_empty() || rule.blobs().iter().any(|oid| walker.reachable.contains(oid)) {
+        let mut fresh = new_walker();
+        fresh.tainted = tainted;
+        for commit in walker.commits.intersection(&grafted) {
+            roots
+                .protected
+                .insert(0, (GRAFTED_PARENT.to_owned(), recorded_parents(repo, *commit)?));
+        }
+        return Err(holder_of(&roots, rule, fresh, checkpoint)?);
+    }
+    for (_, oid) in &dropped.other_backups {
         walker.enqueue(*oid)?;
     }
-    walker.drain(&tick)?;
-    let doomed: HashSet<Oid> = purged.difference(&walker.reachable).copied().collect();
-    for oid in &roots.unprotected {
-        walker.adopt(*oid, &doomed, &tick)?;
+    walker.drain(checkpoint)?;
+    let purged: HashSet<Oid> = rule.blobs().difference(&walker.reachable).copied().collect();
+    for (source, oids) in &roots.paused {
+        for oid in oids {
+            if matches!(walker.adopt(*oid, &purged, rule, checkpoint)?, Adoption::Tainted) {
+                return Err(still_reachable(source));
+            }
+        }
     }
-    let plan = RepackPlan {
-        repo,
-        walker,
-        doomed,
-        packs,
-        written: Vec::new(),
-        alternates: open_alternates(repo)?,
-        loose,
-        walked: walked.get(),
-        _lock: lock,
-    };
-    plan.refuse_retained_purged_objects()?;
-    Ok(plan)
+    roots.unprotected.push((None, shallow.iter().copied().collect()));
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let mut stale_reflogs = Vec::new();
+    for (file, oids) in roots.unprotected {
+        let mut is_tainted = false;
+        for oid in oids {
+            is_tainted |= if rule.sees_every_version() {
+                matches!(walker.adopt(oid, &purged, rule, checkpoint)?, Adoption::Tainted)
+            } else {
+                !walker.reachable.contains(&oid) && !oid.is_zero() && odb.exists(oid)
+            };
+        }
+        stale_reflogs.extend(file.filter(|_| is_tainted));
+    }
+    let doomed = purged
+        .into_iter()
+        .chain(rule.versions())
+        .filter(|oid| !walker.reachable.contains(oid))
+        .collect();
+    Ok(Reached { objects: walker.reachable, doomed, stale_reflogs })
+}
+
+fn still_reachable(source: &str) -> Error {
+    refused(format!("purged content remains reachable from {source}"))
 }
 
 fn holder_of(
     roots: &Roots,
-    purged: &HashSet<Oid>,
+    rule: &ContentRule<'_>,
     mut walker: Walker<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Error, Error> {
     for (source, oids) in &roots.protected {
         for oid in oids {
-            if !walker.adopt(*oid, purged, checkpoint)? {
-                return Ok(refused(format!("purged content remains reachable from {source}")));
+            if matches!(walker.adopt(*oid, rule.blobs(), rule, checkpoint)?, Adoption::Tainted) {
+                return Ok(still_reachable(source));
             }
         }
     }
     Ok(refused(CHANGED))
 }
 
-fn open_alternates(repo: &Repository) -> Result<Vec<(PathBuf, Odb<'static>)>, Error> {
-    let format = repo.object_format();
-    alternate_object_directories(repo)?
-        .into_iter()
-        .map(|directory| {
-            let odb =
-                Odb::open_ext(&directory, format).map_err(|error| git_err(OPERATION, error))?;
-            Ok((directory, odb))
-        })
-        .collect()
+pub(crate) struct RepackPlan<'repo> {
+    repo: &'repo Repository,
+    rule: &'repo ContentRule<'repo>,
+    reached: Reached,
+    kept_backups: Dropped,
+    packs: Packs,
+    written: Vec<PackIndex>,
+    foreign: Vec<ForeignStore>,
+    loose: Vec<(Oid, FileSnapshot)>,
+    leftovers: Vec<Leftover>,
+    walked: usize,
+    quarantine: TempDir,
+    _lock: TempPath,
+}
+
+pub(crate) fn plan<'repo>(
+    repo: &'repo Repository,
+    dropped: &Dropped,
+    rule: &'repo ContentRule<'repo>,
+    progress: Progress<'_>,
+) -> Result<RepackPlan<'repo>, Error> {
+    refuse_precious_objects(repo)?;
+    let objects = objects_directory(repo);
+    refuse_running_writer(&objects.join(MAINTENANCE_LOCK))?;
+    for worktree in &each_worktree(repo)? {
+        refuse_running_writer(&worktree.path().join(INDEX_LOCK))?;
+    }
+    refuse_shared_objects(repo)?;
+    let foreign = foreign_stores(repo)?;
+    refuse_known_borrowers(repo, &foreign)?;
+    let lock = claim_gc_lock(repo.commondir())?;
+    let leftovers = read_leftovers(repo)?;
+    refuse_leftovers_in_use(&leftovers)?;
+    let packs = read_packs(repo)?;
+    let loose = read_loose(repo, &objects, &HashSet::new())?;
+    let stored = packs.objects + loose.len();
+    let walked = Cell::new(0);
+    let tick = || {
+        walked.set(walked.get() + CHECKPOINT_STRIDE);
+        progress(walked.get(), stored.max(walked.get()))
+    };
+    let reached = reach(repo, dropped, rule, packs.has_promisor(), &tick)?;
+    let kept_backups = Dropped {
+        refs: dropped.other_backups.iter().map(|(name, _)| name.clone()).collect(),
+        other_backups: dropped.other_backups.clone(),
+        ..Dropped::default()
+    };
+    let directory = objects.join(PACK_DIR);
+    fs::create_dir_all(&directory).map_err(|error| file_error(&directory, &error))?;
+    let plan = RepackPlan {
+        repo,
+        rule,
+        reached,
+        kept_backups,
+        packs,
+        written: Vec::new(),
+        foreign,
+        loose,
+        leftovers,
+        walked: walked.get(),
+        quarantine: owned_quarantine(&directory, QUARANTINE_PREFIX)?,
+        _lock: lock,
+    };
+    plan.refuse_retained_purged_objects()?;
+    Ok(plan)
 }
 
 impl RepackPlan<'_> {
     fn refuse_retained_purged_objects(&self) -> Result<(), Error> {
-        for oid in &self.doomed {
+        for oid in &self.reached.doomed {
             if let Some((index, reason)) =
                 self.packs.retained.iter().find(|(index, _)| index.contains(*oid))
             {
@@ -1222,14 +1861,10 @@ impl RepackPlan<'_> {
                     pack.display()
                 )));
             }
-            if let Some((directory, _)) = self
-                .alternates
-                .iter()
-                .find(|(_, odb)| odb.exists_ext(*oid, OdbLookupFlags::NO_REFRESH))
-            {
+            if let Some(store) = self.foreign.iter().find(|store| store.holds(*oid)) {
                 return Err(refused(format!(
                     "purged object {oid} is in the alternate object store {}, which belongs to another repository; purge it there first",
-                    directory.display()
+                    store.directory.display()
                 )));
             }
         }
@@ -1243,58 +1878,121 @@ impl RepackPlan<'_> {
             .any(|index| index.contains(oid))
     }
 
-    fn is_borrowed(&self, oid: Oid) -> bool {
-        self.alternates.iter().any(|(_, odb)| odb.exists_ext(oid, OdbLookupFlags::NO_REFRESH))
+    fn keeps_loose(&self, oid: Oid) -> bool {
+        self.reached.objects.contains(&oid) && !self.is_packed(oid)
     }
 
     pub(crate) fn write_pack(&mut self, progress: Progress<'_>) -> Result<(), Error> {
         let mut unpacked: Vec<Oid> = self
-            .walker
-            .reachable
+            .reached
+            .objects
             .iter()
             .copied()
-            .filter(|oid| !self.is_packed(*oid) && !self.is_borrowed(*oid))
+            .filter(|oid| {
+                !self.is_packed(*oid) && !self.foreign.iter().any(|store| store.holds(*oid))
+            })
             .collect();
-        if unpacked.is_empty() {
-            return Ok(());
-        }
-        unpacked.sort_unstable();
-        let directory = objects_directory(self.repo).join(PACK_DIR);
-        fs::create_dir_all(&directory).map_err(|error| file_error(&directory, &error))?;
         let total = self.walked + unpacked.len();
-        let name = build_pack(self.repo.commondir(), &directory, &unpacked, &|packed| {
-            progress(self.walked + packed.min(unpacked.len()), total)
-        })?;
-        let path = directory.join(format!("pack-{name}"));
-        settle_pack(self.repo, &path)?;
-        sync_path(&directory)?;
-        let index =
-            PackIndex::read(path.with_extension(INDEX_EXTENSION), oid_byte_len(self.repo)?)?;
-        if let Some(lost) = unpacked.iter().find(|oid| !index.contains(**oid)) {
-            return Err(refused(format!("object {lost} is missing from the new pack")));
+        if !unpacked.is_empty() {
+            unpacked.sort_unstable();
+            let directory = self.quarantine.path();
+            let name = build_pack(self.repo.commondir(), directory, &unpacked, &|packed| {
+                progress(self.walked + packed.min(unpacked.len()), total)
+            })?;
+            let pack = directory.join(format!("{PACK_NAME_PREFIX}{name}.{PACK_EXTENSION}"));
+            settle_pack(self.repo, &pack)?;
+            self.written.push(verified_pack(self.repo, &pack)?);
         }
-        self.written.push(index);
-        progress(total, total)
+        self.refuse_lost_objects()?;
+        if unpacked.is_empty() { Ok(()) } else { progress(total, total) }
+    }
+
+    fn refuse_lost_objects(&self) -> Result<(), Error> {
+        let objects = objects_directory(self.repo);
+        let id_bytes = oid_byte_len(self.repo)?;
+        let leaving: HashSet<&Path> =
+            self.packs.replaced.iter().map(|pack| pack.path.as_path()).collect();
+        let mut staying = Vec::new();
+        for entry in directory_entries(&objects.join(PACK_DIR))? {
+            let path = entry.path();
+            let index = path.with_extension(INDEX_EXTENSION);
+            if path.extension().and_then(OsStr::to_str) == Some(PACK_EXTENSION)
+                && !leaving.contains(path.as_path())
+                && exists(&index)?
+            {
+                staying.push(PackIndex::read(index, id_bytes)?);
+            }
+        }
+        let leaving: HashSet<Oid> =
+            self.loose.iter().map(|(oid, _)| *oid).filter(|oid| !self.keeps_loose(*oid)).collect();
+        let loose: HashSet<Oid> = read_loose(self.repo, &objects, &HashSet::new())?
+            .into_iter()
+            .filter(|(oid, file)| file.len > 0 && !leaving.contains(oid))
+            .map(|(oid, _)| oid)
+            .collect();
+        let foreign = foreign_stores(self.repo)?;
+        for store in &foreign {
+            let own = self
+                .quarantine
+                .path()
+                .file_name()
+                .map(|name| exists(&store.directory.join(PACK_DIR).join(name)));
+            if own.transpose()? == Some(true) {
+                return Err(refused(format!(
+                    "the alternate object store {} is this repository's own objects folder under another name",
+                    store.directory.display()
+                )));
+            }
+        }
+        let is_held = |oid: Oid| {
+            self.written.iter().chain(&staying).any(|index| index.contains(oid))
+                || loose.contains(&oid)
+                || foreign.iter().any(|store| store.holds(oid))
+        };
+        match self.reached.objects.iter().find(|oid| !is_held(**oid)) {
+            None => Ok(()),
+            Some(lost) => Err(refused(format!(
+                "object {lost} is still needed but would be left in no pack, loose file or alternate object store; no object was removed"
+            ))),
+        }
     }
 
     pub(crate) fn execute(mut self) -> Result<(), Error> {
-        let unattended = || Ok(());
-        let roots = Roots::collect(self.repo, &Dropped::default())?;
-        for oid in roots.protected.iter().flat_map(|(_, oids)| oids) {
-            self.walker.enqueue(*oid)?;
-        }
-        self.walker.drain(&unattended)?;
-        if self.doomed.iter().any(|oid| self.walker.reachable.contains(oid)) {
-            return Err(refused(CHANGED));
-        }
-        for oid in &roots.unprotected {
-            self.walker.adopt(*oid, &self.doomed, &unattended)?;
-        }
+        let has_promisor = self.packs.has_promisor();
+        let mut reached =
+            reach(self.repo, &self.kept_backups, self.rule, has_promisor, &|| Ok(()))?;
+        reached.objects.extend(&self.reached.objects);
+        self.reached = reached;
         self.write_pack(&|_, _| Ok(()))?;
+        self.install_packs()?;
         remove_stale_derived_indexes(self.repo)?;
+        for reflog in &self.reached.stale_reflogs {
+            remove_file_if_present(reflog)?;
+        }
         self.delete_replaced_packs()?;
         self.delete_loose()?;
-        self.require_purged_objects_gone()
+        self.leftovers.iter().try_for_each(Leftover::remove)?;
+        self.require_purged_objects_gone()?;
+        let quarantine = self.quarantine.path().to_path_buf();
+        self.quarantine.close().map_err(|error| file_error(&quarantine, &error))?;
+        refuse_leftovers_in_use(&read_leftovers(self.repo)?)
+    }
+
+    fn install_packs(&mut self) -> Result<(), Error> {
+        let directory = objects_directory(self.repo).join(PACK_DIR);
+        for index in &mut self.written {
+            let Some(name) = index.path.file_name() else {
+                return Err(refused(WRITER_STOPPED));
+            };
+            let installed = directory.join(name);
+            for extension in [INDEX_EXTENSION, PACK_EXTENSION] {
+                let target = installed.with_extension(extension);
+                fs::rename(index.path.with_extension(extension), &target)
+                    .map_err(|error| file_error(&target, &error))?;
+            }
+            index.path = installed;
+        }
+        sync_path(&directory)
     }
 
     fn delete_replaced_packs(&self) -> Result<(), Error> {
@@ -1315,8 +2013,7 @@ impl RepackPlan<'_> {
 
     fn delete_loose(&self) -> Result<(), Error> {
         for (oid, file) in &self.loose {
-            let is_needed = self.walker.reachable.contains(oid) && !self.is_packed(*oid);
-            if !is_needed && file.is_unchanged()? {
+            if !self.keeps_loose(*oid) && file.is_unchanged()? {
                 remove_file_if_present(&file.path)?;
             }
         }
@@ -1327,6 +2024,7 @@ impl RepackPlan<'_> {
         let odb = Odb::open_ext(&objects_directory(self.repo), self.repo.object_format())
             .map_err(|error| git_err(OPERATION, error))?;
         let remaining: Vec<&Oid> = self
+            .reached
             .doomed
             .iter()
             .filter(|oid| odb.exists_ext(**oid, OdbLookupFlags::NO_REFRESH))

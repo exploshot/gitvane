@@ -340,6 +340,15 @@ def test_runs(lane):
         yield (package, target, None), f'{package}/{target}', additional_source(package, target)
 
 
+def require_named_tests(lane, names_by_key):
+    for required in (lane.REQUIRED_TEST_NAMES, lane.ADDED_TEST_NAMES):
+        for package, expected in required.items():
+            target, _ = lane.CONSOLIDATED_TESTS[package]
+            missing = sorted(set(expected) - set(names_by_key[(package, target, None)]))
+            if missing:
+                raise ValueError(f'{package}: required tests absent: {", ".join(missing)}')
+
+
 def run_names(lane):
     return {key: checked_names(source_tests(source), label) for key, label, source in test_runs(lane)}
 
@@ -580,6 +589,7 @@ def updated_files(lane):
     source = add_missing_additional_targets(source)
     lane.ADDITIONAL_TESTS = assignment_value(source, 'ADDITIONAL_TESTS')
     names_by_key = run_names(lane)
+    require_named_tests(lane, names_by_key)
     values = populate(lane, names_by_key)
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)

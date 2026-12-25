@@ -572,6 +572,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadBody } => "team_document_empty_thread_body", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::RemoteNameTooLong } => "team_document_remote_name_too_long", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero } => "team_document_thread_line_zero", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::IdentityInUse } => "team_document_identity_in_use", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::OutsideRunScope } => "team_document_outside_run_scope", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists } => "team_document_exists", Conflict,
     Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere } => "team_document_owned_elsewhere", Refused,

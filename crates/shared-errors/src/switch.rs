@@ -46,6 +46,14 @@ pub enum SwitchMutationRefusal {
     StashOperationFailed { stash_oid: String, detail: String },
 }
 
+const CARRY_RULED_OUT: &str = "carry possible: false";
+
+impl SwitchMutationRefusal {
+    pub fn text_rules_out_carry(message: &str) -> bool {
+        message.contains(CARRY_RULED_OUT)
+    }
+}
+
 fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
         "Move the ignored files before retrying."

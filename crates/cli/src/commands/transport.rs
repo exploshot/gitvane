@@ -1,4 +1,6 @@
-use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
+use crate::reply::{
+    Failure, Output, expect_mutation, expect_read, expect_variant, with_files_in_the_way_hint,
+};
 use crate::target::{Target, TransportResponse};
 use crate::views;
 use clap::Args;
@@ -185,6 +187,11 @@ fn refused_by_daemon(failure: &Failure) -> bool {
     matches!(failure, Failure::Remote { code: SWITCH_REFUSED_CODE, .. })
 }
 
+fn carry_ruled_out(failure: &Failure, choice: SwitchChangesChoice) -> bool {
+    choice == SwitchChangesChoice::Carry
+        && SwitchMutationRefusal::text_rules_out_carry(&failure.message())
+}
+
 fn stash_goes_back(pulled: &Result<TransportResponse, Failure>, carry: bool) -> bool {
     let Ok(response) = pulled else {
         return true;
@@ -275,6 +282,9 @@ pub async fn pull(
                 };
                 let operation = TransportOperation::PullWithChanges { request, changes };
                 target.transport(operation, token).await?
+            }
+            None if refused_by_daemon(&failure) && carry_ruled_out(&failure, choice) => {
+                return Err(with_files_in_the_way_hint(failure));
             }
             None if refused_by_daemon(&failure) => {
                 pull_around_stash(target, request, &changes, token).await?

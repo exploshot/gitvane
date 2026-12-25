@@ -679,6 +679,7 @@ ipc_refusal!(
     PullRequestStartRejection {
         DisconnectedAccount,
         RemoteNotLinked,
+        RemoteAmbiguous,
         UnsupportedHost,
         MissingDefaultBranch,
         DefaultBranch,

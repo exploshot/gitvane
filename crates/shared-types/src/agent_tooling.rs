@@ -1,5 +1,6 @@
 use crate::AgentRunId;
 use crate::repository_configuration::{McpServerDefinition, McpServerTransport};
+use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use std::io::{self, Write};

@@ -1,0 +1,397 @@
+use gitvane_core::ai_help::AiHelpConsentRecord;
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, Stateful, div, px};
+use shared_types::account_registry::AccountProfile;
+use shared_types::ai_help::AiHelpProblem;
+
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
+    text_action, text_input,
+};
+use crate::copy;
+use crate::element_ids::{
+    AI_HELP_ACCOUNT_MENU_ID, AI_HELP_ACCOUNTS_LINK_ID, AI_HELP_ADDRESS_ID,
+    AI_HELP_ASSIGNMENT_MENU_ID, AI_HELP_EXPLAIN_MODEL_ID, AI_HELP_EXPLAIN_MODEL_MENU_ID,
+    AI_HELP_FIND_ID, AI_HELP_MESSAGE_MODEL_ID, AI_HELP_MESSAGE_MODEL_MENU_ID, AI_HELP_SAVE_ID,
+    AI_HELP_SERVICE_MENU_ID, AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID,
+    AI_HELP_SPLIT_MODEL_ID, AI_HELP_SPLIT_MODEL_MENU_ID, AI_HELP_TEST_ID,
+    ai_help_consent_revoke_id,
+};
+use crate::model::{
+    AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
+};
+use crate::molecules::{
+    DropdownAlign, SelectState, field_row, muted_row, select_control, select_row, settings_group,
+    settings_groups,
+};
+use crate::organisms::skeleton_rows;
+use crate::theme;
+
+pub struct AiHelpView<'a> {
+    pub form: &'a AiHelpForm,
+    pub accounts: &'a [AccountProfile],
+    pub load: AiHelpLoad,
+    pub problem: Option<AiHelpProblem>,
+    pub discovered_models: &'a [String],
+    pub finding: bool,
+    pub testing: bool,
+    pub test_line: Option<&'a str>,
+    pub test_failed: bool,
+    pub consents: Option<&'a [AiHelpConsentRecord]>,
+    pub dirty: bool,
+}
+
+fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let form = view.form;
+    let loading = view.load == AiHelpLoad::Loading;
+    select_row(
+        AI_HELP_SERVICE_MENU_ID,
+        copy::AI_HELP_SERVICE_LABEL,
+        if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
+        SelectState { open: form.service_menu(), enabled: !loading },
+        AiHelpAction::SetServiceMenu,
+        AiHelpServiceChoice::ALL
+            .into_iter()
+            .map(|choice| (choice.label(), AiHelpAction::SetChoice(choice)))
+            .collect(),
+        on_action,
+    )
+}
+
+fn local_rows(
+    form: &AiHelpForm,
+    view: &AiHelpView,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Div {
+    let address = AiHelpFormField::Address;
+    let input = text_input(
+        AI_HELP_ADDRESS_ID,
+        form.text(address),
+        address.placeholder(),
+        edit_action(on_action, move |text| AiHelpAction::Edit(address, text)),
+    )
+    .selector(AI_HELP_ADDRESS_ID)
+    .on_enter_action(on_action, AiHelpAction::CheckAddress);
+    let find = button(
+        ButtonKind::Secondary,
+        AI_HELP_FIND_ID,
+        copy::AI_HELP_FIND_BUTTON,
+        action_press_if(!view.finding, on_action, AiHelpAction::Find),
+    );
+    div().flex().flex_col().gap_2().child(
+        div()
+            .flex()
+            .items_end()
+            .gap_2()
+            .child(div().flex_1().child(field_row(
+                AI_HELP_ADDRESS_ID.into(),
+                address.label(),
+                input,
+            )))
+            .child(find),
+    )
+}
+
+fn account_row(
+    view: &AiHelpView,
+    form: &AiHelpForm,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Div {
+    let selected = match form.account_state(view.accounts) {
+        AiHelpAccountState::Unchosen => copy::AI_HELP_ACCOUNT_UNCHOSEN.to_owned(),
+        AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
+        AiHelpAccountState::Available(account) => copy::run_account_name(account, None),
+    };
+    let row = select_row(
+        AI_HELP_ACCOUNT_MENU_ID,
+        copy::AI_HELP_ACCOUNT_LABEL,
+        selected,
+        SelectState { open: form.account_menu(), enabled: !view.accounts.is_empty() },
+        AiHelpAction::SetAccountMenu,
+        view.accounts
+            .iter()
+            .map(|account| {
+                (
+                    copy::run_account_name(account, None),
+                    AiHelpAction::SetAccount(account.id.clone()),
+                )
+            })
+            .collect(),
+        on_action,
+    );
+    div().flex().flex_col().gap_2().child(row).child(text_action(
+        AI_HELP_ACCOUNTS_LINK_ID,
+        copy::AI_HELP_ACCOUNT_OPEN_PROVIDERS,
+        action_press(on_action, AiHelpAction::OpenModelProviders),
+    ))
+}
+
+fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    select_row(
+        AI_HELP_ASSIGNMENT_MENU_ID,
+        copy::AI_HELP_ASSIGNMENT_LABEL,
+        if form.per_function {
+            copy::AI_HELP_ASSIGNMENT_PER_FUNCTION
+        } else {
+            copy::AI_HELP_ASSIGNMENT_SHARED
+        },
+        SelectState { open: form.assignment_menu(), enabled: true },
+        AiHelpAction::SetAssignmentMenu,
+        vec![
+            (copy::AI_HELP_ASSIGNMENT_SHARED, AiHelpAction::SetPerFunction(false)),
+            (copy::AI_HELP_ASSIGNMENT_PER_FUNCTION, AiHelpAction::SetPerFunction(true)),
+        ],
+        on_action,
+    )
+}
+
+fn model_field(
+    id: &'static str,
+    field: AiHelpFormField,
+    view: &AiHelpView,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Div {
+    let form = view.form;
+    let input = text_input(
+        id,
+        form.text(field),
+        field.placeholder(),
+        edit_action(on_action, move |text| AiHelpAction::Edit(field, text)),
+    )
+    .selector(id)
+    .on_enter_action(on_action, AiHelpAction::Save);
+    if form.choice != AiHelpServiceChoice::Local {
+        return field_row(id.into(), field.label(), input);
+    }
+    let menu_id = match field {
+        AiHelpFormField::SharedModel => AI_HELP_SHARED_MODEL_MENU_ID,
+        AiHelpFormField::MessageModel => AI_HELP_MESSAGE_MODEL_MENU_ID,
+        AiHelpFormField::ExplainModel => AI_HELP_EXPLAIN_MODEL_MENU_ID,
+        AiHelpFormField::SplitModel => AI_HELP_SPLIT_MODEL_MENU_ID,
+        AiHelpFormField::Address => return field_row(id.into(), field.label(), input),
+    };
+    let menu = select_control(
+        menu_id,
+        copy::AI_HELP_MODEL_PICK,
+        SelectState {
+            open: form.model_menu() == Some(field),
+            enabled: !view.discovered_models.is_empty(),
+        },
+        move |open| AiHelpAction::SetModelMenu(open.then_some(field)),
+        view.discovered_models
+            .iter()
+            .map(|model| (model.clone(), AiHelpAction::PickDiscoveredModel(field, model.clone())))
+            .collect(),
+        DropdownAlign::Start,
+        on_action,
+    );
+    div()
+        .flex()
+        .items_end()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(field_row(id.into(), field.label(), input)))
+        .child(menu)
+}
+
+fn model_rows(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let form = view.form;
+    let row = if form.per_function {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(model_field(
+                AI_HELP_MESSAGE_MODEL_ID,
+                AiHelpFormField::MessageModel,
+                view,
+                on_action,
+            ))
+            .child(model_field(
+                AI_HELP_EXPLAIN_MODEL_ID,
+                AiHelpFormField::ExplainModel,
+                view,
+                on_action,
+            ))
+            .child(model_field(
+                AI_HELP_SPLIT_MODEL_ID,
+                AiHelpFormField::SplitModel,
+                view,
+                on_action,
+            ))
+    } else {
+        model_field(AI_HELP_SHARED_MODEL_ID, AiHelpFormField::SharedModel, view, on_action)
+    };
+    div().flex().flex_col().gap_3().child(assignment_row(form, on_action)).child(row)
+}
+
+fn destination_line(view: &AiHelpView) -> String {
+    let form = view.form;
+    if view.load == AiHelpLoad::Failed {
+        return copy::AI_HELP_LOAD_FAILED_LINE.to_owned();
+    }
+    if !view.dirty
+        && let Some(problem) = view.problem
+    {
+        return copy::ai_help_problem(problem).to_owned();
+    }
+    match form.choice {
+        AiHelpServiceChoice::Off if view.dirty => copy::AI_HELP_DESTINATION_OFF_UNSAVED.to_owned(),
+        AiHelpServiceChoice::Off => copy::AI_HELP_DESTINATION_OFF.to_owned(),
+        AiHelpServiceChoice::Local => {
+            match gitvane_core::ai_help::validate_ai_help_local_address(form.address.trim()) {
+                Ok(()) => copy::ai_help_destination_local(form.address.trim()),
+                Err(_) => copy::AI_HELP_DESTINATION_INVALID.to_owned(),
+            }
+        }
+        AiHelpServiceChoice::Account => match form.account_state(view.accounts) {
+            AiHelpAccountState::Unchosen => copy::AI_HELP_ACCOUNT_UNCHOSEN.to_owned(),
+            AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
+            AiHelpAccountState::Available(account) => {
+                match account.credential.service_url(account.tool) {
+                    Some(address) => copy::ai_help_destination_account(address),
+                    None => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
+                }
+            }
+        },
+    }
+}
+
+fn save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(button(
+            ButtonKind::Primary,
+            AI_HELP_SAVE_ID,
+            copy::AI_HELP_SAVE,
+            action_press_if(
+                view.dirty && view.form.submit_with_accounts(view.accounts).is_ok(),
+                on_action,
+                AiHelpAction::Save,
+            ),
+        ))
+        .when(view.dirty, |row| row.child(muted_text(copy::AI_HELP_UNSAVED)))
+}
+
+fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let placeholder: &str = match (view.testing, view.test_failed, view.test_line, view.dirty) {
+        (true, _, _, _) => copy::JOB_TESTING_AI_HELP,
+        (false, true, _, _) => copy::AI_HELP_TEST_FAILED_PLACEHOLDER,
+        (false, false, Some(line), _) => line,
+        (false, false, None, true) => copy::AI_HELP_TEST_DIRTY,
+        (false, false, None, false) => copy::AI_HELP_TEST_IDLE,
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(button(
+            ButtonKind::Secondary,
+            AI_HELP_TEST_ID,
+            copy::AI_HELP_TEST_BUTTON,
+            action_press_if(!view.testing && !view.dirty, on_action, AiHelpAction::Test),
+        ))
+        .child(muted_text(placeholder.to_owned()))
+}
+
+fn consent_service(record: &AiHelpConsentRecord) -> String {
+    copy::ai_help_consent_service(&record.address, &record.model, record.account_label.as_deref())
+}
+
+pub fn ai_help_consent_revoke(
+    record: &AiHelpConsentRecord,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Stateful<Div> {
+    text_action(
+        ai_help_consent_revoke_id(&record.repository_directory, &record.service_identity),
+        copy::AI_HELP_REVOKE_CONFIRM,
+        action_press(on_action, AiHelpAction::BeginRevoke(record.clone())),
+    )
+    .aria_label(copy::ai_help_consent_action(
+        &record.repository_directory,
+        &consent_service(record),
+    ))
+}
+
+fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let unused = copy::ai_help_consent_unused(record.made_for);
+    let answer =
+        if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .py_1()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(record.repository_directory.clone()))
+                .child(muted_text(consent_service(record)).truncate())
+                .children(unused.map(|unused| muted_text(unused).truncate())),
+        )
+        .when(unused.is_none(), |row| row.child(muted_text(answer)))
+        .child(ai_help_consent_revoke(record, on_action))
+}
+
+fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let rows: Vec<AnyElement> = match view.consents {
+        None => vec![muted_row(copy::AI_HELP_CONSENT_UNREAD).into_any_element()],
+        Some([]) => vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()],
+        Some(consents) => consents
+            .iter()
+            .map(|record| consent_row(record, on_action).into_any_element())
+            .collect(),
+    };
+    settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, None, rows)
+}
+
+pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let form = view.form;
+    if view.load == AiHelpLoad::Loading {
+        let loading = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .min_h(px(theme::AI_HELP_LOADING_HEIGHT_PX))
+            .child(service_row(view, on_action))
+            .child(skeleton_rows(theme::AI_HELP_LOADING_ROWS));
+        return settings_groups([settings_group(
+            copy::AI_HELP_SERVICE_LABEL,
+            None,
+            None,
+            [loading.into_any_element()],
+        )
+        .into_any_element()]);
+    }
+    let service = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(service_row(view, on_action))
+        .when(form.choice == AiHelpServiceChoice::Local, |column| {
+            column.child(local_rows(form, view, on_action))
+        })
+        .when(form.choice == AiHelpServiceChoice::Account, |column| {
+            column.child(account_row(view, form, on_action))
+        })
+        .when(form.choice != AiHelpServiceChoice::Off, |column| {
+            column.child(model_rows(view, on_action))
+        })
+        .child(muted_text(destination_line(view)))
+        .child(
+            muted_text(if form.saved_changed { copy::AI_HELP_SAVED_CHANGED } else { "" })
+                .h_5()
+                .flex_shrink_0()
+                .truncate(),
+        )
+        .child(save_row(view, on_action))
+        .child(test_row(view, on_action));
+    settings_groups([
+        settings_group(copy::AI_HELP_SERVICE_LABEL, None, None, [service.into_any_element()])
+            .into_any_element(),
+        consent_group(view, on_action).into_any_element(),
+    ])
+}

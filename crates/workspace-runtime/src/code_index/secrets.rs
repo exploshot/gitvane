@@ -97,6 +97,8 @@ const SECRET_KEYS: [&str; 15] = [
     "auth_token",
     "api_token",
 ];
+const ENVIRONMENT_KEYS: [&str; 4] = ["PASS", "PASSPHRASE", "PWD", "TOKEN"];
+const ENVIRONMENT_JOINER: char = '_';
 const SECRET_MIN_BYTES: usize = 8;
 const GENERATED_MIN_BYTES: usize = 20;
 const VALUE_SCAN_BYTES: usize = 256;
@@ -271,17 +273,40 @@ fn holds_assigned(line: &str) -> bool {
             return true;
         }
         let name = before.trim_end();
+        let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
+        if holds_environment_secret(name, bare, rest) {
+            return true;
+        }
         let key = name.trim_end_matches(QUOTES);
         let password = ends_with_key(key, &PASSWORD_KEYS);
         let secret = ends_with_key(key, &SECRET_KEYS);
         if !password && !secret {
             return false;
         }
-        let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
         let value = scanned(rest.trim_start());
         (bare && is_bare_password(scanned(rest)))
             || (password && is_literal_password(value))
             || (secret && is_literal_secret(key, value))
+    })
+}
+
+fn holds_environment_secret(name: &str, bare: bool, rest: &str) -> bool {
+    let word = name
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != ENVIRONMENT_JOINER)
+        .next()
+        .filter(|word| {
+            ENVIRONMENT_KEYS.iter().filter_map(|key| word.strip_suffix(key)).any(|before| {
+                (before.is_empty() || before.ends_with(ENVIRONMENT_JOINER))
+                    && !before.contains(|c: char| c.is_ascii_lowercase())
+            })
+        });
+    let value = scanned(rest.trim_start());
+    word.is_some_and(|word| {
+        if bare {
+            is_bare_password(scanned(rest)) || is_literal_password(value)
+        } else {
+            word.contains(ENVIRONMENT_JOINER) && is_literal_password(value) && has_digit(value)
+        }
     })
 }
 

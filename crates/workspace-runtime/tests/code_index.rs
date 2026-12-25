@@ -147,6 +147,32 @@ fn named_secret_shapes_are_kept_back() {
 }
 
 #[test]
+fn environment_names_for_passwords_and_tokens_are_kept_back() {
+    for line in [
+        "DB_PASS=correcthorse",
+        "-DB_PASS=correcthorse",
+        "export TOKEN=correcthorse # walnut",
+        "+DEPLOY_TOKEN=\"correcthorse\"",
+        "SMTP_PWD='hunter2'",
+        "KEY_PASSPHRASE=correcthorse",
+        "      DB_PASS: hunter2",
+    ] {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+    for line in [
+        "DB_PASS=",
+        "DB_PASS=$OTHER_PASS",
+        "COMPASS=northwards",
+        "--- PASS: TestLogin1 (0.00s)",
+        "const END_TOKEN: &str = \"finished\";",
+        "END_TOKEN = \"finished\"",
+        "token=next_token,",
+    ] {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
 fn a_typed_constant_is_kept_back_only_when_its_value_looks_like_a_secret() {
     let secrets = [
         "const API_KEY: &str = \"aK7MDENG9xQz4LwT\";",

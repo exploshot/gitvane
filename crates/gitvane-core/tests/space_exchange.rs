@@ -393,7 +393,8 @@ fn add_note(profile: &Profile) {
 
 fn noted(profile: &Profile) -> Vec<String> {
     let path = profile.path.to_str().unwrap();
-    let listing = CodeNotes::new(&profile.store, path).list(None).unwrap();
+    let listing = CodeNotes::new(&profile.store, path).list(profile.vault.as_ref(), None).unwrap();
+    assert!(listing.notes.iter().all(|entry| !entry.unknown_device));
     listing.notes.into_iter().map(|entry| entry.held.note.text).collect()
 }
 

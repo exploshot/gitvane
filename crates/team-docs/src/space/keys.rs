@@ -428,6 +428,14 @@ impl SpaceKeys {
         self.head.member(device).map(|member| member.role)
     }
 
+    pub fn past_and_present_devices(&self) -> impl Iterator<Item = DeviceId> + '_ {
+        self.earlier
+            .iter()
+            .chain([&self.head])
+            .flat_map(|epoch| &epoch.members)
+            .map(|member| member.device)
+    }
+
     pub fn was_admin(&self, device: DeviceId) -> bool {
         self.earlier
             .iter()

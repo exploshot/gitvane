@@ -166,3 +166,26 @@ fn a_note_deleted_by_somebody_else_is_refused() -> Result<()> {
     assert_eq!(document.notes()?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn a_full_document_refuses_a_note_below_the_author_cap() -> Result<()> {
+    let merged = CodeNotesDocument::named(DOCUMENT, 9)?;
+    let mut alone = 0;
+    for peer in 1..=5 {
+        let (document, count) = filled(peer, peer * 10_000)?;
+        merged.merge(&document.all_updates()?)?;
+        alone = count;
+    }
+    let key = device()?;
+    let text = "n".repeat(MAX_CODE_NOTE_TEXT_BYTES);
+    let mut added = 0;
+    let refused = loop {
+        match merged.state_note(&key, &note(90_000 + added, text.clone())) {
+            Ok(()) => added += 1,
+            Err(error) => break error,
+        }
+    };
+    assert!(matches!(refused, Error::TeamDocument { reason: TeamDocumentRejection::TooLarge }));
+    assert!(added < u64::try_from(alone).expect("count"));
+    Ok(())
+}

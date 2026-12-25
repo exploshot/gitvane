@@ -15,7 +15,7 @@ use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::code_index::CodeIndexService;
-use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNotes};
+use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNotes, KeyVault};
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
@@ -28,9 +28,11 @@ pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
 const CODE_NOTES_OPERATION: &str = "tool_code_notes";
 
 type NoteDocuments = Arc<Mutex<HashMap<String, String>>>;
+pub type NoteKeyVault = Arc<dyn KeyVault + Send + Sync>;
 
 fn attached_notes(
     store: &SqlStore,
+    vault: &dyn KeyVault,
     documents: &NoteDocuments,
     worktree: &str,
     path: &str,
@@ -52,7 +54,7 @@ fn attached_notes(
             document
         }
     };
-    notes.attached(&document, path).map(Some)
+    notes.attached(vault, &document, path).map(Some)
 }
 
 fn rejected(reason: AgentToolingRejection) -> Error {
@@ -125,7 +127,7 @@ pub struct WorkspaceToolReadSource<S> {
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
-    notes: Option<Arc<SqlStore>>,
+    notes: Option<(Arc<SqlStore>, NoteKeyVault)>,
     note_documents: NoteDocuments,
 }
 
@@ -141,8 +143,8 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         Self { tooling, scope, scheduler, services, notes: None, note_documents }
     }
 
-    pub fn with_code_notes(mut self, store: Arc<SqlStore>) -> Self {
-        self.notes = Some(store);
+    pub fn with_code_notes(mut self, store: Arc<SqlStore>, vault: NoteKeyVault) -> Self {
+        self.notes = Some((store, vault));
         self
     }
 }
@@ -172,7 +174,7 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         grant: &RunToolGrant,
         path: &str,
     ) -> Result<Option<Vec<AuthoredCodeNote>>> {
-        let Some(store) = &self.notes else {
+        let Some((store, vault)) = &self.notes else {
             return Ok(Some(Vec::new()));
         };
         let context = self.tooling.context(grant.run_id()).await?;
@@ -183,10 +185,11 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
             .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?
             .to_owned();
         let store = Arc::clone(store);
+        let vault = Arc::clone(vault);
         let documents = Arc::clone(&self.note_documents);
         let path = path.to_owned();
         run_blocking(CODE_NOTES_OPERATION, move || {
-            attached_notes(&store, &documents, &worktree, &path)
+            attached_notes(&store, vault.as_ref(), &documents, &worktree, &path)
         })
         .await
     }

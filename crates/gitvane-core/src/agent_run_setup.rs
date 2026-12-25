@@ -480,6 +480,7 @@ pub fn build_local_run_services(
         Arc::clone(&store),
         bus.clone(),
         Arc::new(CodeIndexService::new(root.clone())),
+        Arc::new(crate::team_document_endpoint::local_key_vault()),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;

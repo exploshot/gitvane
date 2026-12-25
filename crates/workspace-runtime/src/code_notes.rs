@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
@@ -8,17 +8,18 @@ use shared_types::text_safety::revealed;
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
-    CodeNote, CodeNotesDocument, DocumentIdentity, KeyVault, TeamDocumentKind, ThreadAnchor,
-    rejected,
+    CodeNote, CodeNotesDocument, DeviceId, DeviceKey, DocumentIdentity, SpaceIdentity,
+    TeamDocumentKind, ThreadAnchor, rejected,
 };
 
-pub use team_docs::AuthoredCodeNote;
+pub use team_docs::{AuthoredCodeNote, KeyVault};
 
 use crate::local_review_quality::timestamp;
 use crate::random_hex::random_hex;
 use crate::space_link::CODE_NOTES_SCOPE;
+use crate::space_replica::space_devices;
 use crate::team_document_access::{claim_document, require_claimable_document};
-use crate::team_identity::{local_device_key, trust_scope_at};
+use crate::team_identity::{local_device_key, trust_scope_at, trusted_device_set};
 
 const HEAD: &str = "HEAD";
 const WORKING_TREE: &str = "working tree";
@@ -42,6 +43,7 @@ pub struct CodeNoteEntry {
     #[serde(flatten)]
     pub held: AuthoredCodeNote,
     pub older_version: bool,
+    pub unknown_device: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,23 +80,23 @@ impl<'a> CodeNotes<'a> {
         Self { store, path }
     }
 
-    pub fn list(&self, within: Option<&str>) -> Result<CodeNoteListing> {
+    pub fn list(&self, vault: &dyn KeyVault, within: Option<&str>) -> Result<CodeNoteListing> {
         let document = self.document_name()?;
+        let known = self.known_devices(vault)?;
         let mut current: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut notes = Vec::new();
         for mut held in self.visible(&document, within)? {
+            let unknown_device = !known.contains(&DeviceId::from_hex(&held.device_id)?);
             let anchor = &mut held.note.anchor.anchor;
             let present = match current.entry(anchor.file_path.clone()) {
                 Entry::Occupied(known) => known.into_mut(),
-                Entry::Vacant(slot) => {
-                    slot.insert(git_engine::working_blob_oid(self.path, &anchor.file_path)?)
-                }
+                Entry::Vacant(slot) => slot.insert(self.comparable_oid(&anchor.file_path)?),
             };
             let older_version = present.as_ref() != Some(&anchor.head_oid);
             if older_version {
                 (anchor.line_start, anchor.line_end) = (0, 0);
             }
-            notes.push(CodeNoteEntry { held, older_version });
+            notes.push(CodeNoteEntry { held, older_version, unknown_device });
         }
         Ok(CodeNoteListing { document, trust: RetrievalTrust::Untrusted, notes })
     }
@@ -165,10 +167,39 @@ impl<'a> CodeNotes<'a> {
         self.document_name().map(Some)
     }
 
-    pub fn attached(&self, document: &str, file: &str) -> Result<Vec<AuthoredCodeNote>> {
-        let mut notes = self.visible(document, Some(file))?;
-        notes.retain(|held| held.note.anchor.anchor.file_path == file);
+    pub fn attached(
+        &self,
+        vault: &dyn KeyVault,
+        document: &str,
+        file: &str,
+    ) -> Result<Vec<AuthoredCodeNote>> {
+        let known = self.known_devices(vault)?;
+        let mut notes = Vec::new();
+        for held in self.visible(document, Some(file))? {
+            let author = DeviceId::from_hex(&held.device_id)?;
+            if held.note.anchor.anchor.file_path == file && known.contains(&author) {
+                notes.push(held);
+            }
+        }
         Ok(notes)
+    }
+
+    fn known_devices(&self, vault: &dyn KeyVault) -> Result<HashSet<DeviceId>> {
+        let trust_scope = trust_scope_at(self.store, self.path)?;
+        let mut known = trusted_device_set(self.store, &trust_scope)?;
+        if let Some(key) = DeviceKey::load_existing(vault)? {
+            known.insert(key.device_id());
+            known.extend(space_devices(self.store, &SpaceIdentity::of_device(&key)?)?);
+        }
+        Ok(known)
+    }
+
+    fn comparable_oid(&self, file: &str) -> Result<Option<String>> {
+        match git_engine::working_blob_oid(self.path, file) {
+            Ok(oid) => Ok(oid),
+            Err(Error::Git { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     fn visible(&self, document: &str, within: Option<&str>) -> Result<Vec<AuthoredCodeNote>> {

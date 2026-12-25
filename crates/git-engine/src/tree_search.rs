@@ -1,9 +1,6 @@
 use std::path::Path;
 
-use git2::{
-    AttrCheckFlags, AttrValue, ErrorClass, ObjectType, Oid, Pathspec, PathspecFlags, Repository,
-    Tree,
-};
+use git2::{AttrCheckFlags, AttrValue, ObjectType, Oid, Pathspec, PathspecFlags, Repository, Tree};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -142,11 +139,7 @@ pub fn working_blob_oid(repo_path: &str, file: &str) -> Result<Option<String>, E
     let stored = if names_a_converter(&repo, relative)? {
         content
     } else {
-        match repo.filter_to_odb(relative, &content) {
-            Ok(stored) => stored,
-            Err(error) if error.class() == ErrorClass::Filter => return Ok(None),
-            Err(error) => return Err(git_err(OPERATION, error)),
-        }
+        repo.filter_to_odb(relative, &content).map_err(|error| git_err(OPERATION, error))?
     };
     Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
         .map(|id| Some(id.to_string()))

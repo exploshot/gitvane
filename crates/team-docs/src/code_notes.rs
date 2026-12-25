@@ -253,7 +253,9 @@ impl CodeNotesDocument {
             authors.get(author).is_none_or(|own| {
                 own.versions <= MAX_LOCAL_CODE_NOTE_VERSIONS
                     && own.bytes <= MAX_LOCAL_CODE_NOTES_STORED_BYTES
-            }) && (!adds || live.len() <= MAX_CODE_NOTES)
+            }) && authors.values().map(|held| held.bytes).sum::<usize>()
+                <= MAX_DOCUMENT_CODE_NOTES_BYTES
+                && (!adds || live.len() <= MAX_CODE_NOTES)
                 && live.iter().sum::<usize>() <= MAX_CODE_NOTES_BYTES,
             TeamDocumentRejection::TooLarge,
         )

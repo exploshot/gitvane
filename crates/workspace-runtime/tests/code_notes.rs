@@ -60,18 +60,19 @@ fn a_code_note_is_added_listed_edited_and_removed() -> Result<()> {
     let vault = MemoryVault::default();
     let notes = CodeNotes::new(&store, path);
     let added = notes.add(&vault, draft())?;
-    let current = CodeNoteEntry { held: added.clone(), older_version: false };
-    assert_eq!(notes.list(Some("src"))?.notes, vec![current]);
-    assert!(notes.list(Some("sr"))?.notes.is_empty());
+    let current =
+        CodeNoteEntry { held: added.clone(), older_version: false, unknown_device: false };
+    assert_eq!(notes.list(&vault, Some("src"))?.notes, vec![current]);
+    assert!(notes.list(&vault, Some("sr"))?.notes.is_empty());
     let edited = notes.edit(&vault, &added.note.id, "second".to_owned())?;
     std::fs::write(checkout.join(FILE), "changed\n").expect("changed");
-    let older = notes.list(None)?.notes;
+    let older = notes.list(&vault, None)?.notes;
     assert_eq!(older.len(), 1);
     assert!(older[0].older_version);
     assert_eq!(older[0].held.note.text, edited.note.text);
     assert_eq!(older[0].held.note.anchor.anchor.line_start, 0);
     notes.remove(&vault, &added.note.id)?;
-    assert!(notes.list(None)?.notes.is_empty());
+    assert!(notes.list(&vault, None)?.notes.is_empty());
     assert!(matches!(
         notes.remove(&vault, &added.note.id),
         Err(Error::TeamDocument { reason: TeamDocumentRejection::UnknownNote })
@@ -92,11 +93,11 @@ fn a_second_checkout_neither_writes_nor_reads_the_notes_of_the_first() -> Result
     let vault = MemoryVault::default();
     let notes = CodeNotes::new(&store, path);
     notes.add(&vault, draft())?;
-    let document = notes.list(None)?.document;
+    let document = notes.list(&vault, None)?.document;
     let changes = store::list_team_changes(&store, &document)?;
     let other = CodeNotes::new(&store, clone.to_str().expect("path"));
     elsewhere(other.add(&vault, draft()));
-    elsewhere(other.list(None));
+    elsewhere(other.list(&vault, None));
     assert_eq!(store::list_team_changes(&store, &document)?, changes);
     Ok(())
 }

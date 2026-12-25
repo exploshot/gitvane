@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -172,6 +172,22 @@ fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {
         },
         other => return Err(other),
     })
+}
+
+pub(crate) fn space_devices(
+    store: &SqlStore,
+    identity: &SpaceIdentity,
+) -> Result<HashSet<DeviceId>> {
+    let mut devices = HashSet::new();
+    for (space, record) in store::list_spaces(store)? {
+        let rows = store::list_space_entries(store, &space)?;
+        let started = record.space.admin_work.as_ref().and_then(|work| work.record.as_deref());
+        let records = rows.iter().filter_map(|(_, row)| accepted_record(row)).chain(started);
+        let head = RecordId::from_bytes(record.space.head);
+        let keys = SpaceKeys::pinned(SpaceId::from_bytes(space), head, identity, records)?;
+        devices.extend(keys.past_and_present_devices());
+    }
+    Ok(devices)
 }
 
 pub(crate) fn document_identity(

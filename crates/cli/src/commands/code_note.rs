@@ -14,6 +14,7 @@ const EDIT_COMPLETE: &str = "Edited note";
 const REMOVE_COMPLETE: &str = "Removed note";
 const DOCUMENT_LABEL: &str = "document";
 const OLDER_VERSION: &str = "written for an older version";
+const UNKNOWN_DEVICE: &str = "unknown device";
 const PATH_HELP: &str = "Repository-relative file path";
 const ID_HELP: &str = "Note identifier";
 const TEXT_HELP: &str = "Note text";
@@ -68,6 +69,9 @@ fn listing_text(listing: &CodeNoteListing) -> String {
         if entry.older_version {
             text.push_str(&format!("  ({OLDER_VERSION})\n"));
         }
+        if entry.unknown_device {
+            text.push_str(&format!("  ({UNKNOWN_DEVICE})\n"));
+        }
         for line in held.note.text.lines() {
             text.push_str(&format!("  {line}\n"));
         }
@@ -88,7 +92,7 @@ pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Fa
     let vault = gitvane_core::team_document_endpoint::local_key_vault();
     match command {
         CodeNoteCommand::List { path } => {
-            let listing = notes.list(path.as_deref())?;
+            let listing = notes.list(&vault, path.as_deref())?;
             let text = listing_text(&listing);
             Output::new(LIST_COMMAND, &listing, text)
         }

@@ -52,6 +52,8 @@ const PROVIDER_REMOTE_CASES: [(&str, &str, &str); 4] = [
     (SCP_REMOTE, "git@gitlab.com:exploshot/gitvane.git", "gitlab.com:exploshot/gitvane.git"),
 ];
 const FETCH_FIXTURE: &str = "remotes-fetch";
+const RELATIVE_FIXTURE: &str = "remotes-relative";
+const RELATIVE_BARE_CLONE: &str = "relative-bare.git";
 const PUSH_FIXTURE: &str = "remotes-push";
 const REFUSAL_FIXTURE: &str = "remotes-refusal";
 const FORCE_FIXTURE: &str = "remotes-force";
@@ -1212,4 +1214,38 @@ fn overwrite_refuses_a_local_tip_moved_after_the_comparison() {
     let outcome = overwrite(&fixture, &request).unwrap();
     assert_eq!(outcome.local_oid, report.local_oid);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), pinned);
+}
+
+#[test]
+fn a_relative_remote_resolves_against_the_repository_like_git() {
+    let fixture = BareRemoteFixture::new(RELATIVE_FIXTURE);
+    let name = fixture.remote.path().file_name().unwrap().to_str().unwrap();
+    let url = format!("../{name}");
+    let local = fixture.local.workdir().unwrap();
+    test_support::git(local, &["remote", "set-url", ORIGIN, &url]);
+    let linked = fixture.root().join(LINKED_REMOTE_WORKTREE);
+    test_support::git(local, &["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let bare = fixture.root().join(RELATIVE_BARE_CLONE);
+    test_support::git(fixture.root(), &["clone", "--bare", name, RELATIVE_BARE_CLONE]);
+    test_support::git(&bare, &["remote", "set-url", ORIGIN, &url]);
+    let tip = fixture.advance_remote().to_string();
+    let source = CountingCredentialSource::default();
+
+    for repository in [local, linked.as_path(), bare.as_path()] {
+        test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
+        fetch_remote(
+            repository.to_str().unwrap(),
+            &fetch_request(),
+            &source,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        assert_eq!(test_support::git(repository, &["rev-parse", TRACKING_REF]), tip);
+    }
+    test_support::git(local, &["reset", "--hard", TRACKING_REF]);
+    advance_local(&fixture);
+    let pushed = source.push(&fixture).unwrap();
+    assert_eq!(test_support::git(local, &["ls-remote", ORIGIN, MAIN_REF]), {
+        format!("{}\t{MAIN_REF}", pushed.local_oid)
+    });
 }

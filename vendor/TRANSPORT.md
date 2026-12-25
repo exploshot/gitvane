@@ -8,6 +8,12 @@ connection has an explicit redirect policy through
 `Remote::connect_auth_with_checkpoint`; GitVane selects `None`. Credential scope
 includes scheme, host and port, with no same-host exception for another port.
 
+## Relative local remotes
+
+The local transport resolves a relative remote path against the repository that
+owns the remote: its worktree, or its git directory when bare. A detached remote
+keeps the process directory, as a clone does (NGG-3720).
+
 ## UTF-8 callbacks
 
 Certificate hostnames, updated reference names, push reference names and push

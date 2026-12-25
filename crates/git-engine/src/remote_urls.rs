@@ -2,9 +2,9 @@ use std::process::{Command, Output, Stdio};
 
 use shared_errors::Error;
 
+use super::is_filesystem_url;
 use super::ssh_session::{classify_failure, transport_failed};
-use super::{RemoteEndpoint, classify_remote_url};
-use crate::credentials::RemoteScheme;
+use crate::credentials::{RemoteIdentity, RemoteScheme};
 
 const GIT: &str = "git";
 const LS_REMOTE: &str = "ls-remote";
@@ -46,9 +46,7 @@ const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
 const REMOTE_URL_LINE_END: char = '\n';
 
 pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
-    Ok(
-        matches!(classify_remote_url(url)?, RemoteEndpoint::Network(identity) if identity.scheme() == RemoteScheme::Ssh),
-    )
+    Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)
 }
 
 pub(super) fn effective_fetch_url(

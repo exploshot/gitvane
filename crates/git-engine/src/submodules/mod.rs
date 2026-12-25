@@ -28,7 +28,7 @@ use crate::GitEnvironmentPolicy;
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{
     RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
-    download_and_disconnect, filesystem_remote_path, is_ssh,
+    download_and_disconnect, filesystem_remote_path, is_ssh, remote_base,
 };
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
@@ -393,7 +393,7 @@ where
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?
         .to_string();
-    let endpoint = classify_remote_url(&url)?;
+    let endpoint = classify_remote_url(&url, Some(remote_base(&repository)))?;
     match bound_source {
         Some(source) => {
             let status = repository
@@ -418,9 +418,10 @@ where
         None => {
             require_parent_source_url(&repository, &url)?;
             if matches!(endpoint, RemoteEndpoint::Local) {
-                let source_path = filesystem_remote_path(&url)?.ok_or_else(|| {
-                    Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() }
-                })?;
+                let source_path = filesystem_remote_path(&url, Some(remote_base(&repository)))?
+                    .ok_or_else(|| Error::Validation {
+                        reason: SUBMODULE_URL_MISSING_REASON.to_owned(),
+                    })?;
                 let source = source_path.to_str().ok_or_else(|| {
                     Error::RepositoryPathUnavailable { path: source_path.clone() }
                 })?;
@@ -467,8 +468,12 @@ where
                 match submodule.update(false, None) {
                     Ok(()) => return Ok(()),
                     Err(error) => {
-                        let classified = RemoteSession::classifier(&url, &MissingCredentialSource)?
-                            .error(SUBMODULE_UPDATE_OPERATION, error);
+                        let classified = RemoteSession::classifier(
+                            &url,
+                            &MissingCredentialSource,
+                            Some(remote_base(&repository)),
+                        )?
+                        .error(SUBMODULE_UPDATE_OPERATION, error);
                         if !matches!(classified, Error::Authentication { .. }) {
                             return Err(classified);
                         }
@@ -669,8 +674,9 @@ fn download_missing_recorded_objects(
         let Err(error) = anonymous.download(&SUBMODULE_FETCH_REFS, None) else {
             return Ok(());
         };
-        let classified = RemoteSession::classifier(url, &MissingCredentialSource)?
-            .error(SUBMODULE_UPDATE_OPERATION, error);
+        let classified =
+            RemoteSession::classifier(url, &MissingCredentialSource, Some(remote_base(child)))?
+                .error(SUBMODULE_UPDATE_OPERATION, error);
         if !matches!(classified, Error::Authentication { .. }) {
             return Err(classified);
         }

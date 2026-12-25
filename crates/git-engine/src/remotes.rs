@@ -2223,9 +2223,8 @@ pub fn delete_remote_branch_with_checkpoint(
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
-    let branch_name = validated_branch_name(&request.branch_name)?;
+    let (branch_ref, branch_name) = deletion_target(&request.branch_name)?;
     let expected_oid = expected_remote_oid(request.expected_remote_oid.as_deref())?;
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
@@ -2325,6 +2324,19 @@ pub fn delete_remote_branch_with_checkpoint(
             .to_string(),
         warnings,
     })
+}
+
+fn deletion_target(name: &str) -> Result<(String, String), Error> {
+    if let Some(tag) = name.strip_prefix(LOCAL_TAG_REF_PREFIX) {
+        validated_tag_name(tag)?;
+        return Ok((name.to_owned(), name.to_owned()));
+    }
+    let short_name = match name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(short_name) => short_name,
+        None => name,
+    };
+    let branch_name = validated_branch_name(short_name)?;
+    Ok((format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"), branch_name))
 }
 
 fn advertise<'repo, 'source>(

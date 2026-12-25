@@ -87,6 +87,7 @@ pub use stash::saved as stash_saved;
 pub use status::{RENAME_ARROW, engine_metrics, letter, profile_writer, render as status};
 pub use submodule::{inspect as submodule_inspect, list as submodules};
 pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
+pub use switch::local_changes as switch_local_changes;
 pub use switch::render as switch;
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};

@@ -248,6 +248,23 @@ pub enum CommitCause {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramRole {
+    Hook,
+    Signer,
+    MergeDriver,
+}
+
+impl std::fmt::Display for ProgramRole {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Hook => "hook",
+            Self::Signer => "signer",
+            Self::MergeDriver => "merge driver",
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RebasedLeft {
     #[error("your uncommitted changes conflict with it; they are kept in the stash")]
@@ -1049,6 +1066,15 @@ pub enum Error {
     Commit { detail: String, cause: CommitCause },
     #[error("commit or tag signing failed: {detail}")]
     Signing { detail: String },
+
+    #[error("configured {role} program '{program}' is not available (set by {configured_by})")]
+    ProgramMissing { role: ProgramRole, program: String, configured_by: String },
+    #[error("the {hook} hook refused with status {status}{}", hook_output_display(output))]
+    HookRejected { hook: String, status: i32, output: String },
+    #[error("signing with '{program}' failed: {detail}")]
+    SigningFailed { program: String, detail: String },
+    #[error("merge driver '{driver}' failed on '{path}': {detail}")]
+    MergeDriverFailed { driver: String, path: String, detail: String },
 
     #[error(
         "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",

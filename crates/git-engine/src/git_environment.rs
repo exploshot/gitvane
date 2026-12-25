@@ -2,7 +2,6 @@ use git2::{Config, ErrorCode, Repository};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
-use std::cell::Cell;
 use std::io::{ErrorKind, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -295,9 +294,7 @@ fn capture_output(
     Ok(Output { status, stdout, stderr })
 }
 
-thread_local! {
-    static PROCESS_LIMIT: Cell<Option<Duration>> = const { Cell::new(None) };
-}
+use crate::programs::PROCESS_LIMIT;
 
 struct RestoreProcessLimit(Option<Duration>);
 

@@ -146,7 +146,7 @@ fn a_quit_waits_for_the_running_checkout_to_finish() {
 
     let runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let settler = CacheSettler::new(data.path().to_path_buf(), cache);
-    let mut quitting = drain(&remote, &runtime, scheduler.clone(), settler, DEADLINE);
+    let mut quitting = drain(&remote, &runtime, scheduler.clone(), settler, DEADLINE, Vec::new());
     let early = tokio.block_on(async { tokio::time::timeout(STILL_RUNNING, &mut quitting).await });
     assert!(early.is_err(), "the quit cut a running checkout");
     let read = named_job("read-while-quitting").expect("job");

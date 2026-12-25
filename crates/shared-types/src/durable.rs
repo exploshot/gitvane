@@ -656,6 +656,8 @@ pub struct AppSettings {
     pub presence: PresenceSettings,
     #[serde(default)]
     pub notifications: crate::notifications::NotificationSettings,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_offered: bool,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
@@ -787,6 +789,8 @@ pub struct WorkspaceTab {
 pub struct WorkspaceSession {
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub palette_uses: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

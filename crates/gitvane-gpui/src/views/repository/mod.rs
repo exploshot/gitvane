@@ -209,6 +209,7 @@ mod management;
 pub(crate) mod modal_focus;
 pub(super) mod operations;
 mod ownership;
+mod palette;
 mod pin;
 mod pull_requests;
 mod ref_menu;
@@ -1656,7 +1657,16 @@ fn guarded_destructive_overlay(
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    deferred(modal_frame(panel).trap_focus(focus).on_key_down(cx.listener(
+    guarded_overlay(modal_frame(panel), focus, cx, on_cancel_key)
+}
+
+fn guarded_overlay(
+    frame: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    deferred(frame.trap_focus(focus).on_key_down(cx.listener(
         move |this, event: &KeyDownEvent, window, cx| {
             if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
                 on_cancel_key(this, window, cx);

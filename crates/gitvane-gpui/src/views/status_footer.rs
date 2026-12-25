@@ -491,7 +491,7 @@ impl Render for StatusFooter {
                 },
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_jobs(window, cx)),
             ),
-            profile_writer: self.profile_writer.map(profile_writer_badge),
+            profile_writer: self.profile_writer.and_then(profile_writer_badge),
             engine_metrics: self.engine_metrics.as_ref().map(engine_metrics_badge),
             shortcuts_label: cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID),
             open_shortcuts: Box::new(

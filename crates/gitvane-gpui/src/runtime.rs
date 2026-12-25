@@ -949,7 +949,8 @@ impl DashboardRuntime {
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         let store = session.store();
         let credentials = clone_credentials(Box::new(move || Ok(Arc::clone(&store))));
-        let registry = LocalCloneRegistry::new(session.repository_scope(), credentials);
+        let registry = LocalCloneRegistry::new(session.repository_scope(), credentials)
+            .creating_missing_folders();
         let clones = LocalClones::new(registry, session.store());
         Self::new(
             handle,

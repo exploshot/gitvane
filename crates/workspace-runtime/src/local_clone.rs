@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +28,61 @@ pub struct LocalCloneRegistry {
     jobs: Arc<CloneJobRegistry>,
     scope: Arc<RepositoryScope>,
     credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    missing_folders: MissingFolders,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MissingFolders {
+    Refuse,
+    Create,
+}
+
+struct CreatedFolders(Vec<PathBuf>);
+
+impl CreatedFolders {
+    fn create(folder: &str) -> Result<Self> {
+        let path = Path::new(folder);
+        if path.components().any(|part| part == Component::ParentDir) {
+            return Err(invalid_destination());
+        }
+        let refused = || Error::CloneFolderMissing { folder: folder.to_owned() };
+        let mut missing = Vec::new();
+        for ancestor in path.ancestors() {
+            if ancestor.try_exists().map_err(|_| refused())? {
+                break;
+            }
+            missing.push(ancestor);
+        }
+        let mut created = Self(Vec::new());
+        for folder in missing.into_iter().rev() {
+            match fs::create_dir(folder) {
+                Ok(()) => created.0.push(folder.to_path_buf()),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(refused()),
+            }
+        }
+        Ok(created)
+    }
+
+    fn keep(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for CreatedFolders {
+    fn drop(&mut self) {
+        for folder in self.0.iter().rev() {
+            if let Err(error) = fs::remove_dir(folder) {
+                eprintln!("clone folder {} stays: {error}", folder.display());
+                break;
+            }
+        }
+    }
+}
+
+pub fn clone_folder_is_missing(folder: &str) -> bool {
+    let path = Path::new(folder);
+    path.is_absolute() && matches!(path.try_exists(), Ok(false))
 }
 
 impl LocalCloneRegistry {
@@ -34,14 +90,28 @@ impl LocalCloneRegistry {
         scope: Arc<RepositoryScope>,
         credentials: Arc<dyn git_engine::RepositoryCredentials>,
     ) -> Self {
-        Self { jobs: Arc::new(CloneJobRegistry::new(Arc::clone(&credentials))), scope, credentials }
+        Self {
+            jobs: Arc::new(CloneJobRegistry::new(Arc::clone(&credentials))),
+            scope,
+            credentials,
+            missing_folders: MissingFolders::Refuse,
+        }
+    }
+
+    pub fn creating_missing_folders(self) -> Self {
+        Self { missing_folders: MissingFolders::Create, ..self }
     }
 
     pub fn with_credentials(
         &self,
         credentials: Arc<dyn git_engine::RepositoryCredentials>,
     ) -> Self {
-        Self { jobs: Arc::clone(&self.jobs), scope: Arc::clone(&self.scope), credentials }
+        Self {
+            jobs: Arc::clone(&self.jobs),
+            scope: Arc::clone(&self.scope),
+            credentials,
+            missing_folders: self.missing_folders,
+        }
     }
 
     pub fn start(
@@ -74,6 +144,10 @@ impl LocalCloneRegistry {
         if consent != LocalCloneConsent::Granted {
             return Err(consent_declined());
         }
+        let mut created = match self.missing_folders {
+            MissingFolders::Create => CreatedFolders::create(request.destination().parent())?,
+            MissingFolders::Refuse => CreatedFolders(Vec::new()),
+        };
         if destination_overlaps_granted_checkout(&self.scope, request.destination())? {
             return Err(invalid_destination());
         }
@@ -101,6 +175,9 @@ impl LocalCloneRegistry {
                 ) = (&completion, persisted_grant.as_ref())
                 {
                     grant_cloned_repository(&scope, sql_store, destination, *grantee)?;
+                }
+                if matches!(completion, CloneCompletion::Succeeded { .. }) {
+                    created.keep();
                 }
                 Ok(completion)
             },

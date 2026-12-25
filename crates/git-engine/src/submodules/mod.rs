@@ -598,7 +598,6 @@ fn require_no_agent_git_directory(
     path: &str,
 ) -> Result<bool, Error> {
     let refused = || Error::Validation { reason: SUBMODULE_AGENT_GITDIR.to_owned() };
-    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     if !crate::agent_worktrees::is_managed_filter_worktree(repository)? {
         for outer in workdir.ancestors().skip(1) {
             if holds_agent_marker(outer)? {

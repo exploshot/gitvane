@@ -11,6 +11,7 @@ pub const CLONE_URL_PLACEHOLDER: &str = "https://host/owner/repository.git";
 pub const CLONE_DESTINATION: &str = "Destination folder";
 pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/folder";
 pub const CLONE_DEFAULT_FOLDER: &str = "Development";
+pub const CLONE_FOLDER_WILL_BE_CREATED: &str = "This folder will be created";
 pub const CLONE_NAME: &str = "Repository name";
 pub const CLONE_NAME_PLACEHOLDER: &str = "Derived from the URL";
 pub const CLONE_HOME_UNAVAILABLE: &str =

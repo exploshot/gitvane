@@ -30,19 +30,18 @@ const UPLOAD_POLL: Duration = Duration::from_millis(10);
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 async fn connect(root: &Path) -> Client {
-    Client::connect_private_stream(
+    let connecting = Client::connect_private_stream(
         UnixStream::connect(root.join("gitvane.sock")).await.unwrap(),
         &AuthSecret::from_bytes(TOKEN),
         hello(),
         TransportLimits::default(),
-    )
-    .await
-    .unwrap()
+    );
+    Box::pin(connecting).await.unwrap()
 }
 
 async fn ask(client: &Client, operation: RepositoryOperation) -> Result<RepositoryResult, String> {
     let grant = client.repository_grants().repositories[0].grant_id.clone();
-    match client.request(grant, operation).await.unwrap() {
+    match Box::pin(client.request(grant, operation)).await.unwrap() {
         RpcResponse::Success(success) => Ok(success.result),
         RpcResponse::Failure(failure) => {
             Err(failure.error.typed.unwrap().code().unwrap().to_owned())
@@ -105,7 +104,8 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
     leftover.set_modified(SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60)).unwrap();
 
     let _daemon = start_daemon(root.path()).await;
-    let reply = gv_remote(root.path(), &["checkout", "--commit", &target.to_string()]).await;
+    let commit = target.to_string();
+    let reply = Box::pin(gv_remote(root.path(), &["checkout", "--commit", &commit])).await;
 
     assert_eq!(reply["status"], REPLY_SUCCESS, "{reply}");
     assert_eq!(uploads(&repository), 0);
@@ -132,8 +132,9 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
     let filled = RepositoryOperation::Mutation(MutationOperation::FillLfsPointers {});
     ask(&client, filled).await.unwrap();
     let arguments = ["gv", "--remote", root.path().to_str().unwrap(), "--grant", GRANT, "status"];
-    let agent = Target::open(&Cli::try_parse_from(arguments).unwrap().global).await.unwrap();
-    load_remote_files(&agent, true).await;
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let agent = Box::pin(Target::open(&cli.global)).await.unwrap();
+    Box::pin(load_remote_files(&agent, true)).await;
     agent.close().await.unwrap();
     let message = take_left_files().unwrap();
     assert!(message.contains(LARGE_FILE) && message.contains("use Download"), "{message}");

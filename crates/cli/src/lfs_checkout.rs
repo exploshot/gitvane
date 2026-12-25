@@ -182,7 +182,7 @@ async fn load_named_files(
 }
 
 pub async fn load_remote_files(target: &Target, is_agent: bool) {
-    if let Err(failure) = load_named_files(target, None, is_agent).await {
+    if let Err(failure) = Box::pin(load_named_files(target, None, is_agent)).await {
         eprintln!("{NOT_NAMED}: {}", crate::output::terminal_safe_field(&failure.message()));
     }
 }

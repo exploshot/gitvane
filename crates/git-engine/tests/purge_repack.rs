@@ -944,9 +944,7 @@ fn a_replaced_text_purge_drops_disposable_roots_it_cannot_examine() {
     let path = &directory.path().join("own");
     init_repo(path);
     add_scratch_commit(path);
-    let mut request = scrub_request();
-    request.paths = Vec::new();
-    request.replace_text = vec![SecretPattern::Literal { bytes: b"scrub".to_vec() }];
+    let request = text_request(SecretPattern::Literal { bytes: b"scrub".to_vec() });
     let report = purge_history(path, &request, ENV).unwrap();
     let (_, blob) = fetched_other_version(directory.path(), path);
     finalize_history_purge(path, &report.purge_id, ENV).unwrap();
@@ -1043,11 +1041,131 @@ fn references_of_every_worktree_keep_their_commits() {
                 held.push(commit);
             }
         }
+        if finalizes_from_linked {
+            assert_refused_untouched(path, from, &id, "main checkout");
+            git(path, &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "HEAD"]);
+        }
         finalize_history_purge(from, &id, ENV).unwrap();
         assert_eq!(held.len(), 9);
         assert!(held.iter().all(|commit| object_exists(path, commit)));
         assert_strict_fsck_is_clean(path);
     }
+}
+
+fn leftover_reflog(path: &Path, name: &str, commit: &str) -> PathBuf {
+    let log = path.join(".git/logs/refs/heads").join(name);
+    let zero = "0".repeat(commit.len());
+    fs::write(&log, format!("{zero} {commit} Fixture <fixture@example.test> 1 +0000\tgone\n"))
+        .unwrap();
+    log
+}
+
+fn commit_of_a_deleted_branch(path: &Path) -> String {
+    git(path, &["checkout", "-q", "-b", "side"]);
+    fs::write(path.join("extra"), b"work of a deleted branch").unwrap();
+    git(path, &["add", "extra"]);
+    git(path, &["commit", "-qm", "extra"]);
+    let commit = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "-q", "-"]);
+    git(path, &["branch", "-qD", "side"]);
+    commit
+}
+
+fn text_request(pattern: SecretPattern) -> PurgeRequest {
+    PurgeRequest { paths: Vec::new(), replace_text: vec![pattern], ..scrub_request() }
+}
+
+#[test]
+fn a_regex_secret_in_another_file_does_not_survive_through_fetch_head() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    let other = &directory.path().join("other");
+    for (repository, file) in [(path, "scratch.txt"), (other, "config.yml")] {
+        init_repo(repository);
+        add_base_commit(repository);
+        fs::write(repository.join(file), format!("AKIA0123456789ABCDEF {file}")).unwrap();
+        git(repository, &["add", file]);
+        git(repository, &["commit", "-qm", file]);
+    }
+    let mut request = scrub_request();
+    request.replace_text = vec![SecretPattern::Regex { pattern: b"AKIA[0-9A-Z]{16}".to_vec() }];
+    let id = purge_history(path, &request, ENV).unwrap().purge_id;
+    git(path, &["fetch", "-q", other.to_str().unwrap(), "HEAD"]);
+    let blob = git(other, &["rev-parse", "HEAD:config.yml"]);
+    assert!(object_exists(path, &blob));
+    let clean = clean_commit(path, "only known content");
+    fs::write(path.join(".git/ORIG_HEAD"), format!("{clean}\n")).unwrap();
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert!(!object_exists(path, &blob));
+    assert!(object_exists(path, &clean));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn a_leftover_reflog_keeps_its_commits_unless_they_hold_purged_content() {
+    for resumes in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = &directory.path().join("own");
+        let (id, blob) = purged_fixture(path);
+        let kept = commit_of_a_deleted_branch(path);
+        let old = git(path, &["for-each-ref", "--format=%(objectname)", "refs/gitvane/purge"]);
+        let kept_log = leftover_reflog(path, "kept", &kept);
+        let purged_log = leftover_reflog(path, "purged", &old);
+        if resumes {
+            let marker = path.join(format!(".git/gitvane/purges/{id}.finalizing"));
+            fs::write(marker, format!("{id}\n{blob}\n")).unwrap();
+        }
+        let removed = finalize_history_purge(path, &id, ENV).unwrap().removed_reflogs;
+        assert_eq!(removed.len(), 1, "{removed:?}");
+        assert!(removed[0].ends_with("logs/refs/heads/purged"), "{removed:?}");
+        assert!(kept_log.exists() && !purged_log.exists());
+        assert_eq!(git(path, &["show", &format!("{kept}:extra")]), "work of a deleted branch");
+        assert!(!object_exists(path, &blob) && !object_exists(path, &old));
+        assert_strict_fsck_is_clean(path);
+    }
+}
+
+#[test]
+fn a_leftover_reflog_a_text_purge_cannot_check_is_named_and_its_commits_stay() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    init_repo(path);
+    add_base_commit(path);
+    add_scratch_commit(path);
+    let request = text_request(SecretPattern::Regex { pattern: b"scr[a-z]b".to_vec() });
+    let id = purge_history(path, &request, ENV).unwrap().purge_id;
+    let commit = commit_of_a_deleted_branch(path);
+    leftover_reflog(path, "deleted", &commit);
+    assert_refused_untouched(path, path, &id, "logs/refs/heads/deleted");
+    git(path, &["branch", "rescued", &commit]);
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert!(object_exists(path, &commit));
+    assert_strict_fsck_is_clean(path);
+}
+
+#[test]
+fn a_missing_parent_does_not_stop_finalize_while_a_graft_hides_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = &directory.path().join("own");
+    init_repo(path);
+    add_base_commit(path);
+    let root = git(path, &["rev-parse", "HEAD"]);
+    fs::write(path.join("readme"), b"child").unwrap();
+    git(path, &["commit", "-qam", "child"]);
+    let child = git(path, &["rev-parse", "HEAD"]);
+    add_scratch_commit(path);
+    let grafts = path.join(".git/info/grafts");
+    fs::write(&grafts, format!("{child}\n")).unwrap();
+    let (shard, name) = root.split_at(2);
+    fs::remove_file(path.join(".git/objects").join(shard).join(name)).unwrap();
+    let id = purge_history(path, &scrub_request(), ENV).unwrap().purge_id;
+    fs::remove_file(&grafts).unwrap();
+    finalize_history_purge(path, &id, ENV).unwrap_err();
+    assert_eq!(backup_refs(path), 1);
+    fs::write(&grafts, format!("{child}\n")).unwrap();
+    finalize_history_purge(path, &id, ENV).unwrap();
+    assert_eq!(git(path, &["rev-list", "HEAD"]), child);
+    assert_strict_fsck_is_clean(path);
 }
 
 #[test]

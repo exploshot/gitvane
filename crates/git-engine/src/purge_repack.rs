@@ -109,6 +109,7 @@ const PACK_POLL: Duration = Duration::from_millis(250);
 const REFLOGS_DIR: &str = "logs";
 const REFLOG_OID_FIELDS: usize = 2;
 const MAIN_HEAD_REFLOG: &str = "the HEAD reflog of the main checkout; finalize this purge from the main checkout, which clears that reflog";
+const UNEXAMINED_REFLOG: &str = "is the reflog of a deleted reference and names commits whose content this purge cannot check, because the replaced text is not stored; create a branch at the commits to keep them, or delete that file to let them go, and finalize again";
 const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
 const PARENT_HEADER: &[u8] = b"parent ";
 const COUNT_SEPARATOR: char = ' ';
@@ -628,6 +629,7 @@ fn hex_oid(repo: &Repository, field: &[u8]) -> Result<Option<Oid>, Error> {
 enum Adoption {
     Adopted,
     Incomplete,
+    Unexamined,
     Tainted,
 }
 
@@ -654,6 +656,8 @@ pub(crate) struct Walker<'repo> {
     commits: HashSet<Oid>,
     tainted: HashSet<Oid>,
     incomplete: HashSet<Oid>,
+    adopts_only_known_blobs: bool,
+    unexamined: HashSet<Oid>,
     pending: Vec<(Oid, ObjectType)>,
     processed: usize,
 }
@@ -677,6 +681,8 @@ impl<'repo> Walker<'repo> {
             commits: HashSet::new(),
             tainted: HashSet::new(),
             incomplete: HashSet::new(),
+            adopts_only_known_blobs: false,
+            unexamined: HashSet::new(),
             pending: Vec::new(),
             processed: 0,
         }
@@ -730,7 +736,7 @@ impl<'repo> Walker<'repo> {
         let mut reached_from = HashMap::from([(root, None)]);
         let mut found = Vec::new();
         let mut pending = vec![root];
-        let (mut is_tainted, mut is_complete) = (false, true);
+        let (mut is_tainted, mut is_complete, mut is_examined) = (false, true, true);
         while let Some(oid) = pending.pop() {
             if self.reachable.contains(&oid) {
                 continue;
@@ -752,6 +758,10 @@ impl<'repo> Walker<'repo> {
                 }
             };
             found.push((oid, kind));
+            if self.adopts_only_known_blobs && kind == ObjectType::Blob {
+                self.unexamined.insert(oid);
+                is_examined = false;
+            }
             for link in self.links(oid, kind)? {
                 if let Entry::Vacant(entry) = reached_from.entry(link) {
                     entry.insert(Some(oid));
@@ -775,6 +785,9 @@ impl<'repo> Walker<'repo> {
         }
         if !is_complete {
             return Ok(Adoption::Incomplete);
+        }
+        if !is_examined {
+            return Ok(Adoption::Unexamined);
         }
         for (oid, kind) in found {
             self.reachable.insert(oid);
@@ -832,7 +845,11 @@ impl<'repo> Walker<'repo> {
         }
         links.extend(commit.parent_ids());
         if self.grafted.contains(&oid) {
-            links.extend(recorded_parents(self.repo, oid)?);
+            for parent in recorded_parents(self.repo, oid)? {
+                if !links.contains(&parent) && !matches!(self.lookup(parent)?, Lookup::Missing) {
+                    links.push(parent);
+                }
+            }
         }
         Ok(links)
     }
@@ -1741,22 +1758,25 @@ fn reach(
         }
     }
     roots.unprotected.push((None, shallow.iter().copied().collect()));
-    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    walker.adopts_only_known_blobs = !rule.sees_every_version();
     let mut stale_reflogs = Vec::new();
     for (file, oids) in roots.unprotected {
         let mut is_tainted = false;
         for oid in oids {
-            is_tainted |= if rule.sees_every_version() {
-                matches!(walker.adopt(oid, &purged, rule, checkpoint)?, Adoption::Tainted)
-            } else {
-                !walker.reachable.contains(&oid) && !oid.is_zero() && odb.exists(oid)
-            };
+            match (walker.adopt(oid, &purged, rule, checkpoint)?, &file) {
+                (Adoption::Tainted, _) => is_tainted = true,
+                (Adoption::Unexamined, Some(file)) => {
+                    return Err(refused(format!("{} {UNEXAMINED_REFLOG}", file.display())));
+                }
+                (Adoption::Unexamined, None) | (Adoption::Adopted | Adoption::Incomplete, _) => {}
+            }
         }
         stale_reflogs.extend(file.filter(|_| is_tainted));
     }
     let doomed = purged
         .into_iter()
         .chain(rule.versions())
+        .chain(walker.unexamined)
         .filter(|oid| !walker.reachable.contains(oid))
         .collect();
     Ok(Reached { objects: walker.reachable, doomed, stale_reflogs })
@@ -1857,13 +1877,13 @@ impl RepackPlan<'_> {
             {
                 let pack = index.path.with_extension(PACK_EXTENSION);
                 return Err(refused(format!(
-                    "purged object {oid} is in {}, {reason}",
+                    "object {oid}, which this purge has to remove, is in {}, {reason}",
                     pack.display()
                 )));
             }
             if let Some(store) = self.foreign.iter().find(|store| store.holds(*oid)) {
                 return Err(refused(format!(
-                    "purged object {oid} is in the alternate object store {}, which belongs to another repository; purge it there first",
+                    "object {oid}, which this purge has to remove, is in the alternate object store {}, which belongs to another repository; purge it there first",
                     store.directory.display()
                 )));
             }
@@ -1957,7 +1977,7 @@ impl RepackPlan<'_> {
         }
     }
 
-    pub(crate) fn execute(mut self) -> Result<(), Error> {
+    pub(crate) fn execute(mut self) -> Result<Vec<PathBuf>, Error> {
         let has_promisor = self.packs.has_promisor();
         let mut reached =
             reach(self.repo, &self.kept_backups, self.rule, has_promisor, &|| Ok(()))?;
@@ -1975,7 +1995,8 @@ impl RepackPlan<'_> {
         self.require_purged_objects_gone()?;
         let quarantine = self.quarantine.path().to_path_buf();
         self.quarantine.close().map_err(|error| file_error(&quarantine, &error))?;
-        refuse_leftovers_in_use(&read_leftovers(self.repo)?)
+        refuse_leftovers_in_use(&read_leftovers(self.repo)?)?;
+        Ok(self.reached.stale_reflogs)
     }
 
     fn install_packs(&mut self) -> Result<(), Error> {

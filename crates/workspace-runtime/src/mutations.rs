@@ -8,7 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::history_purge::{PurgeReport, PurgeRequest};
+use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
     BranchRemovalOutcome, BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
@@ -513,7 +513,7 @@ pub enum MutationResult {
     HistoryEdit(RebaseExecution),
     PurgeHistory(PurgeReport),
     UndoHistoryPurge(PurgeReport),
-    FinalizeHistoryPurge(()),
+    FinalizeHistoryPurge(PurgeFinalized),
 
     StageFile(()),
     UnstageFile(()),
@@ -792,7 +792,7 @@ impl MutationResult {
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_purge_history => PurgeHistory: PurgeReport,
         into_undo_history_purge => UndoHistoryPurge: PurgeReport,
-        into_finalize_history_purge => FinalizeHistoryPurge: (),
+        into_finalize_history_purge => FinalizeHistoryPurge: PurgeFinalized,
         into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
         into_stage_file => StageFile: (),
         into_unstage_file => UnstageFile: (),

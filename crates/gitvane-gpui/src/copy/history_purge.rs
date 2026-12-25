@@ -75,6 +75,8 @@ pub const HISTORY_PURGE_FINALIZE_FAILED: &str = "Could not finalize the history 
 pub const HISTORY_PURGE_DONE: &str = "History purge complete. Backup references were kept.";
 pub const HISTORY_PURGE_UNDONE: &str = "History purge undone";
 pub const HISTORY_PURGE_FINALIZED: &str = "History purge finalized";
+pub const HISTORY_PURGE_REMOVED_REFLOGS: &str =
+    "Removed the reflogs of deleted references that named purged content";
 
 pub const REFUSAL_PURGE_NO_NAME: &str = "The repository has no name to confirm";
 pub const REFUSAL_PURGE_NO_INPUT: &str = "Enter at least one path or literal secret";
@@ -115,6 +117,14 @@ pub fn history_purge_remote(remote: &str, branch: &str, oid: &str) -> String {
 
 pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> String {
     format!("{id} \u{b7} {} \u{b7} {timestamp}", super::plural(refs, "ref", "refs"))
+}
+
+pub fn history_purge_finalized(finalized: &shared_types::history_purge::PurgeFinalized) -> String {
+    if finalized.removed_reflogs.is_empty() {
+        return HISTORY_PURGE_FINALIZED.to_owned();
+    }
+    let reflogs = shared_types::text_safety::sanitize(&finalized.removed_reflogs.join(", "));
+    format!("{HISTORY_PURGE_FINALIZED}. {HISTORY_PURGE_REMOVED_REFLOGS}: {reflogs}")
 }
 
 pub fn history_purge_paths_remainder(remaining: usize) -> String {

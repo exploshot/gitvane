@@ -18,8 +18,8 @@ use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{
-    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest,
-    RefChange, RefScope, RemoteRef, SecretPattern,
+    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeFinalized, PurgeManifest, PurgeReport,
+    PurgeRequest, RefChange, RefScope, RemoteRef, SecretPattern,
 };
 
 use crate::{
@@ -49,28 +49,25 @@ const FINALIZE_CHECKPOINT_STRIDE: usize = 64;
 const EMPTY: usize = 0;
 const ONE: usize = 1;
 
-struct PurgedBlobs {
-    blobs: HashSet<Oid>,
-    is_every_version_known: bool,
-}
-
 type PathTree = (Oid, Vec<u8>);
 
 pub(crate) struct ContentRule<'a> {
     repo: &'a Repository,
     request: &'a PurgeRequest,
-    purged: &'a PurgedBlobs,
+    purged: &'a HashSet<Oid>,
+    sees_every_version: bool,
     trees: RefCell<HashMap<PathTree, bool>>,
     recorded: RefCell<HashSet<(Oid, Vec<u8>, bool)>>,
     versions: RefCell<HashSet<Oid>>,
 }
 
 impl<'a> ContentRule<'a> {
-    fn new(repo: &'a Repository, request: &'a PurgeRequest, purged: &'a PurgedBlobs) -> Self {
+    fn new(repo: &'a Repository, manifest: &'a PurgeManifest, purged: &'a HashSet<Oid>) -> Self {
         Self {
             repo,
-            request,
+            request: &manifest.request,
             purged,
+            sees_every_version: manifest.replaces_text == Some(false),
             trees: RefCell::default(),
             recorded: RefCell::default(),
             versions: RefCell::default(),
@@ -78,7 +75,7 @@ impl<'a> ContentRule<'a> {
     }
 
     pub(crate) fn blobs(&self) -> &HashSet<Oid> {
-        &self.purged.blobs
+        self.purged
     }
 
     pub(crate) fn versions(&self) -> HashSet<Oid> {
@@ -86,7 +83,7 @@ impl<'a> ContentRule<'a> {
     }
 
     pub(crate) fn sees_every_version(&self) -> bool {
-        self.purged.is_every_version_known
+        self.sees_every_version
     }
 
     pub(crate) fn matches_path(&self, path: &[u8]) -> bool {
@@ -332,6 +329,7 @@ fn purge_history_inner(
         request: recorded_request,
         timestamp_unix_seconds,
         signed_commit_count: rewrite.unsigned,
+        replaces_text: Some(!request.replace_text.is_empty()),
     };
     write_manifest(&repo, &manifest)?;
     if let Err(error) = checkpoint(scanned, total) {
@@ -467,7 +465,7 @@ pub fn finalize_history_purge(
     path: &Path,
     id: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+) -> Result<PurgeFinalized, Error> {
     finalize_history_purge_with_publication(path, id, environment, &|_, _| Ok(()), &|| Ok(()))
 }
 
@@ -477,7 +475,7 @@ pub fn finalize_history_purge_with_publication(
     environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<PurgeFinalized, Error> {
     let steps = Cell::new(EMPTY);
     let tick = || -> Result<(), Error> {
         steps.set(steps.get() + ONE);
@@ -496,7 +494,7 @@ pub fn finalize_history_purge_with_publication(
         Some(recorded) => recorded,
         None => purged_path_blobs(&repo, &manifest, &tick)?,
     };
-    let purged_blobs = &purged.blobs;
+    let purged_blobs = &purged;
     ensure_no_remaining_purge_references(&repo, &manifest, purged_blobs, &tick)?;
     if !resuming {
         for change in &manifest.refs {
@@ -512,7 +510,7 @@ pub fn finalize_history_purge_with_publication(
     }
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, purged_blobs, &tick)?;
     let dropped = dropped_by_finalize(&repo, &manifest, &expire_names)?;
-    let rule = ContentRule::new(&repo, &manifest.request, &purged);
+    let rule = ContentRule::new(&repo, &manifest, purged_blobs);
     let mut repack = purge_repack::plan(&repo, &dropped, &rule, checkpoint)?;
     repack.write_pack(checkpoint)?;
     begin_publication()?;
@@ -550,9 +548,12 @@ pub fn finalize_history_purge_with_publication(
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         clear_reflog(&linked, HEAD)?;
     }
-    repack.execute()?;
+    let removed = repack.execute()?;
     remove_manifest(&repo, id)?;
-    fs::remove_file(marker).map_err(|error| refused(error.to_string()))
+    fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
+    Ok(PurgeFinalized {
+        removed_reflogs: removed.iter().map(|path| path.display().to_string()).collect(),
+    })
 }
 
 fn read_finalize_marker(
@@ -560,7 +561,7 @@ fn read_finalize_marker(
     manifest: &PurgeManifest,
     marker: &Path,
     tick: &dyn Fn() -> Result<(), Error>,
-) -> Result<Option<PurgedBlobs>, Error> {
+) -> Result<Option<HashSet<Oid>>, Error> {
     let text = match fs::read_to_string(marker) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -573,11 +574,11 @@ fn read_finalize_marker(
         .strip_prefix(&manifest.purge_id)
         .and_then(|rest| rest.strip_prefix('\n'))
         .ok_or_else(|| refused("finalize marker mismatch"))?;
-    let blobs = recorded
+    recorded
         .lines()
         .map(|oid| parse_repository_oid(repo, oid).map_err(|error| git_err(OPERATION, error)))
-        .collect::<Result<_, _>>()?;
-    Ok(Some(PurgedBlobs { blobs, is_every_version_known: false }))
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 fn write_finalize_marker(marker: &Path, id: &str, purged: &HashSet<Oid>) -> Result<(), Error> {
@@ -829,7 +830,7 @@ fn purged_path_blobs(
     repo: &Repository,
     manifest: &PurgeManifest,
     tick: &dyn Fn() -> Result<(), Error>,
-) -> Result<PurgedBlobs, Error> {
+) -> Result<HashSet<Oid>, Error> {
     let mut blobs = HashSet::new();
     let mut old_blobs = HashSet::new();
     let mut new_blobs = HashSet::new();
@@ -843,9 +844,8 @@ fn purged_path_blobs(
     }
     blobs.extend(old_blobs.difference(&new_blobs).copied());
     if manifest.request.paths.is_empty() {
-        return Ok(PurgedBlobs { blobs, is_every_version_known: false });
+        return Ok(blobs);
     }
-    let is_every_version_known = new_blobs.is_subset(&old_blobs);
     let mut trees = HashSet::new();
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     for change in &manifest.refs {
@@ -869,7 +869,7 @@ fn purged_path_blobs(
             &mut blobs,
         )?;
     }
-    Ok(PurgedBlobs { blobs, is_every_version_known })
+    Ok(blobs)
 }
 
 fn collect_history_blobs(

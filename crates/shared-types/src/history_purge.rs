@@ -96,4 +96,12 @@ pub struct PurgeManifest {
     pub request: PurgeRequest,
     pub timestamp_unix_seconds: i64,
     pub signed_commit_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_text: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeFinalized {
+    pub removed_reflogs: Vec<String>,
 }

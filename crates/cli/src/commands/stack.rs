@@ -1590,11 +1590,11 @@ async fn land_preview(
         Ok((preview, rehearsal))
     })
     .await?;
-    let approval = StackLandApproval { preview, writes: rehearsal.writes };
+    let approval = StackLandApproval { preview, writes: rehearsal.writes, queued: None };
     let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
     let text =
         views::stack::land_preview(&approval, rehearsal.stop.as_deref(), &confirmation_token);
-    let StackLandApproval { preview, writes } = approval;
+    let StackLandApproval { preview, writes, .. } = approval;
     Output::new(
         LAND_PREVIEW_COMMAND,
         &StackResult::LandPreview { preview, writes, confirmation_token },

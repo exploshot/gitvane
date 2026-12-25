@@ -248,7 +248,17 @@ impl GithubAdapter {
             });
         }
         if let Some(merge_commit) = pull.merge_commit {
-            return Ok(MergeQueueStanding::Merged { commit: merge_commit.oid });
+            use standing::PullRequestQueueStandingRepositoryPullRequestQueueEventsNodes as Queue;
+            let commit = merge_commit.oid;
+            let events =
+                pull.queue_events.nodes.ok_or_else(|| wire::rejected("queueEvents.nodes"))?;
+            return Ok(match events.into_iter().flatten().last() {
+                Some(Queue::AddedToMergeQueueEvent) => MergeQueueStanding::Merged { commit },
+                Some(Queue::RemovedFromMergeQueueEvent(event)) => {
+                    MergeQueueStanding::MergedUnproven { commit, removal: event.reason }
+                }
+                _ => MergeQueueStanding::MergedUnproven { commit, removal: None },
+            });
         }
         let events =
             pull.timeline_items.nodes.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;

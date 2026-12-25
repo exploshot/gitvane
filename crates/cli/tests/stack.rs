@@ -2034,7 +2034,8 @@ fn land_preview_says_that_it_moves_bases_and_merges_through_the_queue() {
         merge_queue: true,
         requests_bottom_to_top: Vec::new(),
     };
-    let mut approval = gitvane_core::stack_land::StackLandApproval { preview, writes: Vec::new() };
+    let mut approval =
+        gitvane_core::stack_land::StackLandApproval { preview, writes: Vec::new(), queued: None };
     let shown = |approval: &_| gitvane_cli::views::stack::land_preview(approval, None, "token");
     assert!(shown(&approval).contains("merge queue"));
     approval.preview.merge_queue = false;

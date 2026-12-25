@@ -21,6 +21,7 @@ const REHEARSAL_UNAVAILABLE: &str = "the stack land rehearsal could not be read"
 const PREVIEW_COMMAND: &str = "preview_stack_land";
 const CONFIRM_COMMAND: &str = "confirm_stack_land";
 const RECOVER_COMMAND: &str = "recover_stack_land";
+const NO_QUEUE_EVENT: &str = "none recorded";
 const REQUEST_CHANGED: &str = "stack land pull request changed since its binding was recorded";
 const REQUEST_NOT_OPEN: &str = "stack land pull request is neither open nor merged";
 const QUEUE_NOT_REQUIRED: &str =
@@ -681,6 +682,7 @@ fn queue_step(
             let landed = contains(&repository, &trunk_tip, &plan.binding.last_seen_head_oid)?
                 || match standing {
                     MergeQueueStanding::Merged { commit }
+                    | MergeQueueStanding::MergedUnproven { commit, .. }
                     | MergeQueueStanding::MergedOutsideQueue { commit } => {
                         contains(&repository, &trunk_tip, &commit)?
                     }
@@ -746,7 +748,9 @@ fn queue_step(
                 trunk_branch: preview.trunk_branch.clone(),
             }));
         }
-        MergeQueueStanding::Merged { .. } | MergeQueueStanding::MergedOutsideQueue { .. } => {
+        MergeQueueStanding::Merged { .. }
+        | MergeQueueStanding::MergedUnproven { .. }
+        | MergeQueueStanding::MergedOutsideQueue { .. } => {
             return Err(changed());
         }
         MergeQueueStanding::Queued { position } => completed.queue_position = Some(position),
@@ -848,6 +852,7 @@ fn stopped_before_an_unknown_outcome(error: &Error) -> bool {
                 | StackRejection::LandLayerNotOnTrunk { .. }
                 | StackRejection::LandWriteNotListed { .. }
                 | StackRejection::LandStopped { .. }
+                | StackRejection::LandMergedPastQueue { .. }
         }
     )
 }
@@ -875,6 +880,7 @@ pub struct StackLandWrite {
 pub struct StackLandApproval {
     pub preview: StackLandPreview,
     pub writes: Vec<StackLandWrite>,
+    pub queued: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1030,6 +1036,7 @@ struct ListedProvider<'a> {
     inner: &'a dyn StackLandProvider,
     remaining: Mutex<Vec<StackLandWrite>>,
     stop: &'a StackLandStop,
+    queued: Option<u64>,
 }
 
 impl ListedProvider<'_> {
@@ -1087,7 +1094,20 @@ impl StackLandProvider for ListedProvider<'_> {
         binding: &StackProviderBinding,
         trunk_branch: &str,
     ) -> Result<MergeQueueStanding> {
-        self.inner.queue_standing(binding, trunk_branch)
+        let standing = self.inner.queue_standing(binding, trunk_branch)?;
+        let number = binding.change_request_number;
+        if self.queued != Some(number) {
+            return Ok(standing);
+        }
+        let event = match &standing {
+            MergeQueueStanding::MergedUnproven { removal: Some(reason), .. } => {
+                format!("removed, {reason}")
+            }
+            MergeQueueStanding::MergedUnproven { removal: None, .. }
+            | MergeQueueStanding::MergedOutsideQueue { .. } => NO_QUEUE_EVENT.to_owned(),
+            _ => return Ok(standing),
+        };
+        Err(rejection(StackRejection::LandMergedPastQueue { number, event }))
     }
 
     fn retarget(
@@ -1111,14 +1131,20 @@ fn run_listed(
     stop: &StackLandStop,
     run: impl FnOnce(&StackLandPreview, &dyn StackLandProvider) -> Result<StackLandReceipt>,
 ) -> Result<StackLandRun> {
-    let StackLandApproval { preview, writes } = approval;
-    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes), stop };
+    let StackLandApproval { preview, writes, queued } = approval;
+    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes), stop, queued };
     let receipt = run(&preview, &held)?;
     let writes = held
         .remaining
         .into_inner()
         .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
-    Ok(StackLandRun { receipt, approval: StackLandApproval { preview, writes } })
+    let queued = receipt
+        .results_bottom_to_top
+        .iter()
+        .find(|result| result.state == StackLandState::Queued)
+        .map(|result| result.change_request_number)
+        .or(queued);
+    Ok(StackLandRun { receipt, approval: StackLandApproval { preview, writes, queued } })
 }
 
 pub fn confirm_listed_with_provider(
@@ -1176,6 +1202,7 @@ pub fn require_layer_merged_into_trunk(
     }
     let commit = match provider.queue_standing(binding, &stack.trunk_branch)? {
         MergeQueueStanding::Merged { commit }
+        | MergeQueueStanding::MergedUnproven { commit, .. }
         | MergeQueueStanding::MergedOutsideQueue { commit } => commit,
         _ => return Err(not_on_trunk()),
     };
@@ -1273,7 +1300,8 @@ pub fn confirm_rehearsed_stack_land_impl(
     if now != offer.rehearsal {
         return Err(preview_stale(&offer.preview));
     }
-    let approval = StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes };
+    let approval =
+        StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes, queued: None };
     confirm_stack_land_impl(store, provider, canonical, working_path, approval, stop)
 }
 

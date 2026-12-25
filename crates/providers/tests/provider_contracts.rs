@@ -1880,7 +1880,8 @@ mod github_merge_controls {
                     "headRefOid":HEAD,"mergeable":mergeable,"mergeQueueEntry":entry,
                     "mergeCommit":null,
                     "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":checks}}}]},
-                    "timelineItems":{"nodes":events}}}}})
+                    "timelineItems":{"nodes":events},
+                    "queueEvents":{"nodes":events}}}}})
         };
         let queue = json!({"id":"MQ_test"});
         let removed =
@@ -1912,6 +1913,39 @@ mod github_merge_controls {
         let query = String::from_utf8(sent).unwrap();
         assert!(query.contains("HEAD_REF_FORCE_PUSHED_EVENT"));
         assert!(query.contains("PULL_REQUEST_COMMIT"));
+        transport.assert_exhausted(expected.len());
+    }
+
+    #[tokio::test]
+    async fn a_merged_pull_request_counts_as_queue_merged_only_after_an_addition() {
+        let database_id = probe()["data"]["repository"]["databaseId"].clone();
+        let reply = |events: Value| {
+            json!({"data":{"repository":{"databaseId":database_id,"mergeQueue":{"id":"MQ_test"},
+                "pullRequest":{
+                    "headRefOid":HEAD,"mergeable":"UNKNOWN","mergeQueueEntry":null,
+                    "mergeCommit":{"oid":HEAD},
+                    "commits":{"nodes":[]},
+                    "timelineItems":{"nodes":[]},
+                    "queueEvents":{"nodes":events}}}}})
+        };
+        let (github, repo, transport) = adapter(vec![
+            reply(json!([{"__typename":"AddedToMergeQueueEvent"}])),
+            reply(json!([{"__typename":"RemovedFromMergeQueueEvent","reason":"manual"}])),
+            reply(json!([])),
+        ]);
+        let commit = HEAD.to_owned();
+        let expected = [
+            MergeQueueStanding::Merged { commit: commit.clone() },
+            MergeQueueStanding::MergedUnproven {
+                commit: commit.clone(),
+                removal: Some("manual".to_owned()),
+            },
+            MergeQueueStanding::MergedUnproven { commit, removal: None },
+        ];
+        for standing in &expected {
+            let observed = github.merge_queue_standing(&repo, 7, HEAD, "main").await.unwrap();
+            assert_eq!(&observed, standing);
+        }
         transport.assert_exhausted(expected.len());
     }
 

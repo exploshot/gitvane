@@ -655,7 +655,7 @@ async fn land_entries_refuse_a_foreign_working_repository_identity() {
             &UnboundProvider,
             &identity,
             &foreign_path,
-            StackLandApproval { preview: plan.clone(), writes: Vec::new() },
+            StackLandApproval { preview: plan.clone(), writes: Vec::new(), queued: None },
             &Default::default(),
         );
         let recover = recover_stack_land_impl(
@@ -663,7 +663,7 @@ async fn land_entries_refuse_a_foreign_working_repository_identity() {
             &UnboundProvider,
             &identity,
             &foreign_path,
-            StackLandApproval { preview: plan, writes: Vec::new() },
+            StackLandApproval { preview: plan, writes: Vec::new(), queued: None },
             &Default::default(),
         );
         [preview.err(), confirm.err(), recover.err()]
@@ -1625,7 +1625,7 @@ async fn a_write_that_is_not_on_the_confirmed_list_is_not_made() {
     let (fixture, provider) = queued_stack();
     let (store, plan) = queued_store(&fixture, &provider).await;
     let path = plan.repository_identity.clone();
-    let approval = StackLandApproval { preview: plan, writes: Vec::new() };
+    let approval = StackLandApproval { preview: plan, writes: Vec::new(), queued: None };
     let receipt =
         confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default())
             .unwrap()
@@ -1653,7 +1653,7 @@ async fn approved_queue_landing() -> (Fixture, FakeProvider, Arc<store::SqlStore
     let (store, plan) = queued_store(&fixture, &provider).await;
     let path = plan.repository_identity.clone();
     let writes = rehearse_with_provider(&path, &plan, &provider).unwrap().writes;
-    let approval = StackLandApproval { preview: plan, writes };
+    let approval = StackLandApproval { preview: plan, writes, queued: None };
     let started =
         confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default())
             .unwrap();
@@ -1711,4 +1711,28 @@ async fn a_stop_between_retarget_and_enqueue_leaves_the_layer_out_of_the_queue()
     let run = recover_listed_with_provider(&path, &store, approval, &provider, &stop).unwrap();
     assert_eq!(provider.writes(), ["enqueue:11", "retarget:12"]);
     assert!(run.receipt.failure.is_some_and(|failure| failure.contains("was stopped")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_layer_merged_past_the_queue_ends_the_landing() {
+    for removal in [Some("manual".to_owned()), None] {
+        let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+        let path = approval.preview.repository_identity.clone();
+        assert_eq!(approval.queued, Some(FIRST_NUMBER));
+        merged_by_queue(&mut provider, FIRST_NUMBER);
+        let commit = provider.live_trunk_tip.clone();
+        provider
+            .queue
+            .lock()
+            .unwrap()
+            .insert(FIRST_NUMBER, MergeQueueStanding::MergedUnproven { commit, removal });
+        let outcome =
+            recover_listed_with_provider(&path, &store, approval, &provider, &Default::default());
+        let message = match outcome {
+            Ok(run) => format!("{:?}", run.receipt.failure),
+            Err(error) => error.to_string(),
+        };
+        assert!(message.contains("does not show that the merge queue merged it"), "{message}");
+        assert_eq!(provider.writes(), ["enqueue:11"]);
+    }
 }

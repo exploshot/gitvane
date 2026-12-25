@@ -520,8 +520,7 @@ const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
 const LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. Confirming, and each later \
     land-recover, handles one layer from the bottom: it leaves the native stack, moves the pull \
     request's base onto the trunk and adds it to the queue, which merges it. \
-    `gv pr dequeue` takes a queued pull request out of the queue; if the app is waiting on this \
-    landing, press Stop landing there as well.";
+    `gv pr dequeue` takes a queued pull request out again and so stops the landing.";
 const LAND_RESULT_TITLE: &str = "Stack land result";
 const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
 

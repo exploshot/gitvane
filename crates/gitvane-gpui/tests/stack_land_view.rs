@@ -120,7 +120,11 @@ fn run(bottom: StackLandState, top: StackLandState) -> StackLandRun {
     let offer = offer();
     StackLandRun {
         receipt: receipt(bottom, top),
-        approval: StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes },
+        approval: StackLandApproval {
+            preview: offer.preview,
+            writes: offer.rehearsal.writes,
+            queued: None,
+        },
     }
 }
 

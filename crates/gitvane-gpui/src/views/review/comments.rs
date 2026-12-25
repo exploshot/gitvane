@@ -366,6 +366,12 @@ impl ReviewView {
                             view.restore_review(unsent);
                         }
                         view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                        if let Some(line) =
+                            view.model.local_comment_refusal(&error, &view.drafts.comment_paths())
+                        {
+                            let summary = copy::REVIEW_DIAGNOSTICS;
+                            view.report_diagnostics(REVIEW_DIAGNOSTICS_GROUP, summary, &[line], cx);
+                        }
                         view.reload_drafts_if_pending(cx);
                         cx.emit(ReviewEvent::OfflineStateChanged);
                     }

@@ -576,7 +576,7 @@ fn progress_line(active: bool) -> Div {
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     match row {
-        ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved } => {
+        ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved, local } => {
             changed_file_row(
                 review_file_id(*index),
                 label.clone(),
@@ -593,6 +593,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             .children(
                 hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)),
             )
+            .children(local.then(|| badge(copy::REVIEW_FILE_LOCAL, BadgeTone::Neutral)))
             .children(props.marks_available.then(|| reviewed_check(*reviewed)))
             .into_any_element()
         }

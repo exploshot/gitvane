@@ -167,6 +167,8 @@ mod repository_settings;
 mod review_blame;
 #[path = "../review_drafts_model.rs"]
 mod review_drafts_model;
+#[path = "../review_local_comparison.rs"]
+mod review_local_comparison;
 #[path = "../review_mark_unavailable.rs"]
 mod review_mark_unavailable;
 #[path = "../review_panes.rs"]

@@ -175,6 +175,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "store.import",
     "review.submit",
     "review.provider.submit",
+    "review.provider.files",
     "review.provider.reply",
     "review.provider.resolve",
     "review.provider.unresolve",

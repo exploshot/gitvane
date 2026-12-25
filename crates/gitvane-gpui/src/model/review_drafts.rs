@@ -282,6 +282,10 @@ impl ReviewDrafts {
         self.draft.iter().flat_map(|draft| &draft.comments).zip(&self.locations)
     }
 
+    pub fn comment_paths(&self) -> Vec<&str> {
+        self.located_comments().map(|(_, location)| location.path.as_str()).collect()
+    }
+
     pub fn rows(&self) -> Vec<PendingRow> {
         self.located_comments()
             .map(|(comment, location)| PendingRow {

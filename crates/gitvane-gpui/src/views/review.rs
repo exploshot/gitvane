@@ -4,6 +4,7 @@ mod file_diff;
 mod loading;
 mod rendering;
 
+use super::pull_request_preview::PreviewPreflightRefreshed;
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -235,6 +236,7 @@ pub struct ReviewView {
     bar: PullRequestBarState,
     repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
+    preflight_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
     blame: BlameModel,
@@ -372,6 +374,7 @@ impl ReviewView {
             bar: PullRequestBarState::default(),
             repository: None,
             repository_watch: None,
+            preflight_watch: None,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
             blame: BlameModel::default(),
@@ -1409,6 +1412,11 @@ impl ReviewView {
             }
             cx.notify();
         }));
+        let host = repository.read(cx).preview_host.clone();
+        self.preflight_watch =
+            Some(cx.subscribe(&host, |view, _, _: &PreviewPreflightRefreshed, cx| {
+                view.probe_preview_runtime(cx)
+            }));
         self.repository = Some(repository.downgrade());
         self.share_reviewed_files(cx);
         cx.notify();

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use gitvane_core::check_watch::{HeadKey, HeadState, HeadWatches, PushedHead, pushed_head};
 use gitvane_core::notifications::{
@@ -325,11 +325,11 @@ fn call(run_id: AgentRunId, call_id: &str) -> WaitingToolCall {
 #[test]
 fn agent_runs_and_questions_open_their_run() {
     let mut watch = AgentRunWatch::default();
-    assert!(watch.observe_runs(watched(RunState::Running), 1).is_empty());
+    assert!(watch.observe_runs(watched(RunState::Running), 1, &HashSet::new()).is_empty());
     assert!(watch.observe_calls(&[], &[]).is_empty());
     let run_id = run(RunState::Running).run_id;
     let asked = watch.observe_calls(&[call(run_id, "here")], &[call(run_id, "there")]);
-    let failed = watch.observe_runs(watched(RunState::Failed), 2);
+    let failed = watch.observe_runs(watched(RunState::Failed), 2, &HashSet::new());
     let target = NotificationTarget::AgentRun { repository: REPOSITORY.to_owned(), run_id };
     assert_eq!(
         kinds(&asked),
@@ -394,9 +394,9 @@ async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
 fn a_run_is_reported_when_it_started_and_ended_between_two_scans() {
     let mut watch = AgentRunWatch::default();
     assert_eq!(watch.ended_since_ms(), None);
-    assert!(watch.observe_runs(Vec::new(), 100_000).is_empty());
+    assert!(watch.observe_runs(Vec::new(), 100_000, &HashSet::new()).is_empty());
     assert_eq!(watch.ended_since_ms(), Some(100_000));
-    let ended = watch.observe_runs(watched(RunState::Completed), 200_000);
+    let ended = watch.observe_runs(watched(RunState::Completed), 200_000, &HashSet::new());
     assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
     assert_eq!(watch.ended_since_ms(), Some(140_000));
     let mut sign_in = watched(RunState::Failed);
@@ -404,7 +404,7 @@ fn a_run_is_reported_when_it_started_and_ended_between_two_scans() {
         watched.run.run_id = AgentRunId::from_bytes([8; 16]);
         watched.run.kind = RunKind::AccountSignIn;
     }
-    assert!(watch.observe_runs(sign_in, 300_000).is_empty());
+    assert!(watch.observe_runs(sign_in, 300_000, &HashSet::new()).is_empty());
 }
 
 #[test]
@@ -431,4 +431,26 @@ fn night_builds_are_summed_up_once_a_day() {
     tally.add(&report());
     assert_eq!(tally.take_due("2026-03-29", at + 1, at), None);
     assert!(tally.take_due("2026-03-30", at, at).is_some());
+}
+
+#[test]
+fn an_automatic_review_run_gives_no_finished_event() {
+    let mut watch = AgentRunWatch::default();
+    let ordinary = run(RunState::Running);
+    let automatic = AgentRun { run_id: AgentRunId::from_bytes([8; 16]), ..ordinary.clone() };
+    let both = |state| {
+        [ordinary.run_id, automatic.run_id]
+            .map(|run_id| WatchedRun {
+                run: AgentRun { run_id, ..run(state) },
+                repository: Some(REPOSITORY.to_owned()),
+            })
+            .to_vec()
+    };
+    let skipped = HashSet::from([automatic.run_id]);
+    assert!(watch.observe_runs(both(RunState::Running), 1, &skipped).is_empty());
+    let ended = watch.observe_runs(both(RunState::Completed), 2, &skipped);
+    let target =
+        NotificationTarget::AgentRun { repository: REPOSITORY.to_owned(), run_id: ordinary.run_id };
+    assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
+    assert_eq!(ended[0].target, target);
 }

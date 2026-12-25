@@ -29,6 +29,8 @@ use crate::stack_submission_session::session_credentials;
 
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
+const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
+const TRACKING_PREFIX: &str = "refs/remotes/";
 
 pub async fn fetch_pull_request(
     session: &DashboardSession,
@@ -93,6 +95,44 @@ pub async fn ensure_pull_request_head(
     let plan = plan_pull_request_fetch(session, &path, provider.await?, number, None, head).await?;
     fetch_pull_request(session, path.clone(), plan.fetch).await?;
     resolve_revision(session, path, plan.expected_head).await.map(drop)
+}
+
+pub async fn fetch_tracking_branches<'a>(
+    session: &DashboardSession,
+    path: &Path,
+    provider: ProviderKind,
+    number: u64,
+    head: &str,
+    branches: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let mut fetch: Option<FetchRequest> = None;
+    for branch in branches {
+        let plan = plan_pull_request_fetch(
+            session,
+            path,
+            provider,
+            number,
+            Some(branch.to_owned()),
+            head.to_owned(),
+        )
+        .await?;
+        let remote = plan.fetch.remote_name;
+        let branch = plan.branch_name;
+        let refspec = format!("{BRANCH_SOURCE_PREFIX}{branch}:{TRACKING_PREFIX}{remote}/{branch}");
+        fetch
+            .get_or_insert_with(|| FetchRequest {
+                remote_name: remote,
+                refspecs: Vec::new(),
+                prune: false,
+                download_tags: false,
+            })
+            .refspecs
+            .push(refspec);
+    }
+    if let Some(request) = fetch {
+        fetch_pull_request(session, path.to_path_buf(), request).await?;
+    }
+    Ok(())
 }
 
 pub struct DraftSubmission {

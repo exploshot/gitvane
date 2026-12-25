@@ -793,6 +793,9 @@ pub enum Error {
     #[error("an issue cache is already attached to this store")]
     IssueCacheAlreadyAttached,
 
+    #[error("no explain answer cache is attached to this session")]
+    ExplainCacheUnavailable,
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 

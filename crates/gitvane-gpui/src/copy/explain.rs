@@ -1,5 +1,4 @@
 pub const MENU_EXPLAIN: &str = "Explain";
-pub const MENU_EXPLAIN_RANGE: &str = "Explain these commits";
 
 pub const EXPLAIN_MODAL_TITLE: &str = "Explain";
 pub const EXPLAIN_WAITING: &str = "Asking…";

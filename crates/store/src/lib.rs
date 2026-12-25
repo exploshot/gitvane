@@ -296,7 +296,10 @@ pub use durable::{
     put_review_panes, put_window_bounds, put_workspace_session, store_identity,
     update_app_settings,
 };
-pub use explain_cache::{get_explain_answer, put_explain_answer};
+pub use explain_cache::{
+    EXPLAIN_ANSWER_REPOSITORIES_BUDGET, EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET,
+    forget_explain_answers, get_explain_answer, put_explain_answer,
+};
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
 pub use local_task_launch_profile::{

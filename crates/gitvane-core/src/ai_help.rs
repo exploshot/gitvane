@@ -429,6 +429,19 @@ pub(crate) fn repository_directory(folder: &Path) -> Result<String> {
     utf8_path(&git_engine::discover_repository_root(folder, false)?)
 }
 
+pub(crate) fn repository_cache_identity(folder: &Path) -> Result<String> {
+    let text = utf8_path(folder)?;
+    utf8_path(&git_engine::repository_identity(&text)?)
+}
+
+pub(crate) fn text_candidate(entry: &str, text: String) -> Option<MaterialCandidate> {
+    (!text.is_empty()).then(|| MaterialCandidate {
+        path: entry.to_owned(),
+        content: text.into_bytes(),
+        omission: None,
+    })
+}
+
 fn consent_state(
     store: &SqlStore,
     clone: &RepositoryClone,

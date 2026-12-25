@@ -17,6 +17,7 @@ fn basis() -> ExplainBasis {
     ExplainBasis {
         repository: PathBuf::from("/repo"),
         repository_directory: "/repo".to_owned(),
+        repository_identity: "/repo/.git".to_owned(),
         scope: ExplainScope::Commit { sha: COMMIT_SHA.to_owned() },
         path: None,
         merge: false,
@@ -73,9 +74,20 @@ fn nothing_is_sent_before_the_yes() {
     assert_eq!(step.expect("decided"), ExplainStep::Confirm);
     assert_eq!(model.phase(), ExplainPhase::Confirming);
 
-    let step = model.allow(run, Ok(basis()));
-    assert_eq!(step.expect("allowed"), ExplainStep::Send);
+    assert!(model.begin_send(run));
     assert_eq!(model.phase(), ExplainPhase::Running);
+
+    let step = model.confirm_unmoved(run, Ok(basis()));
+    assert_eq!(step.expect("confirmed"), ExplainStep::Send);
+    assert_eq!(model.phase(), ExplainPhase::Running);
+}
+
+#[test]
+fn begin_send_is_a_noop_outside_confirming() {
+    let mut model = ExplainModel::default();
+    let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
+    assert!(!model.begin_send(run));
+    assert_eq!(model.phase(), ExplainPhase::Preparing);
 }
 
 #[test]
@@ -83,9 +95,11 @@ fn a_declined_consent_ends_the_run_without_a_question() {
     let mut model = ExplainModel::default();
     let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
     let refusal = model.decide(run, basis(), AiHelpConsentState::Declined, false);
-    assert!(matches!(refusal, Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined })));
-    assert!(model.fail(run));
-    assert_eq!(model.phase(), ExplainPhase::Idle);
+    assert!(matches!(&refusal, Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined })));
+    let message = refusal.expect_err("declined").to_string();
+    assert!(model.fail(run, message));
+    assert_eq!(model.phase(), ExplainPhase::Failed);
+    assert!(model.error().is_some());
 }
 
 #[test]
@@ -124,11 +138,9 @@ fn a_selection_or_repository_change_refuses_the_stale_basis() {
     let step = model.decide(run, basis(), AiHelpConsentState::NeedsConsent, false);
     assert_eq!(step.expect("decided"), ExplainStep::Confirm);
 
-    assert_selection_changed(model.allow(run, Ok(moved_basis())));
-    assert_eq!(model.phase(), ExplainPhase::Confirming);
-
-    let step = model.allow(run, Ok(basis()));
-    assert_eq!(step.expect("allowed"), ExplainStep::Send);
+    assert!(model.begin_send(run));
+    assert_eq!(model.phase(), ExplainPhase::Running);
+    assert_selection_changed(model.confirm_unmoved(run, Ok(moved_basis())));
     assert_selection_changed(model.complete(run, Ok(moved_basis()), answer("model-a")));
 }
 

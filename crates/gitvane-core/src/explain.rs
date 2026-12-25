@@ -19,7 +19,8 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentQuestion, AiHelpPreparedRequest,
-    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, now_ms, prepare, send,
+    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, now_ms, prepare,
+    repository_cache_identity, send, text_candidate,
 };
 
 const RANGE_SEPARATOR: &str = "..";
@@ -72,6 +73,7 @@ fn parse_range(revision: &str) -> Option<(&str, &str)> {
 async fn resolve_scope<E, F, Fut>(
     path: PathBuf,
     revision: &str,
+    include_oldest: bool,
     read: &F,
 ) -> std::result::Result<ExplainScope, E>
 where
@@ -82,11 +84,16 @@ where
     match parse_range(revision) {
         Some((from, to)) => {
             let from_sha = resolve_revision_sha(path.clone(), from, read).await?;
-            let to_sha = resolve_revision_sha(path, to, read).await?;
+            let to_sha = resolve_revision_sha(path.clone(), to, read).await?;
             if from_sha == to_sha {
                 return Err(refused(ExplainRefusal::NothingToExplain).into());
             }
-            Ok(ExplainScope::Range { from: from_sha, to: to_sha })
+            let from = if include_oldest {
+                commit_node_for_sha(path, &from_sha, read).await?.parents.into_iter().next()
+            } else {
+                Some(from_sha)
+            };
+            Ok(ExplainScope::Range { from, to: to_sha })
         }
         None => {
             let sha = resolve_revision_sha(path, revision, read).await?;
@@ -98,7 +105,9 @@ where
 pub fn explain_scope_key(scope: &ExplainScope, path: Option<&str>) -> String {
     let scope_part = match scope {
         ExplainScope::Commit { sha } => format!("commit:{sha}"),
-        ExplainScope::Range { from, to } => format!("range:{from}..{to}"),
+        ExplainScope::Range { from, to } => {
+            format!("range:{}..{to}", from.as_deref().unwrap_or(""))
+        }
     };
     match path {
         Some(path) => format!("{scope_part}|path:{path}"),
@@ -110,12 +119,14 @@ pub fn explain_scope_key(scope: &ExplainScope, path: Option<&str>) -> String {
 pub struct ExplainMaterialRequest {
     pub revision: String,
     pub path: Option<String>,
+    pub include_oldest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExplainBasis {
     pub repository: PathBuf,
     pub repository_directory: String,
+    pub repository_identity: String,
     pub scope: ExplainScope,
     pub path: Option<String>,
     pub merge: bool,
@@ -136,14 +147,6 @@ pub struct ExplainMaterial {
     pub material: Vec<MaterialCandidate>,
     pub known_commits: Vec<String>,
     pub known_paths: Vec<String>,
-}
-
-fn text_entry(entry: &str, text: String) -> Option<MaterialCandidate> {
-    (!text.is_empty()).then(|| MaterialCandidate {
-        path: entry.to_owned(),
-        content: text.into_bytes(),
-        omission: None,
-    })
 }
 
 fn secret_like_paths(file: &DiffFile) -> bool {
@@ -215,7 +218,7 @@ where
         ExplainScope::Range { from, to } => {
             let request = GraphPageRequest {
                 seed_filter: Some(GraphSeedFilter {
-                    hidden_refs: vec![from.clone()],
+                    hidden_refs: from.clone().into_iter().collect(),
                     solo_ref: Some(to.clone()),
                 }),
                 pinned_sha: None,
@@ -231,18 +234,100 @@ where
     }
 }
 
-fn diff_target(scope: &ExplainScope, commits: &[CommitNode]) -> DiffTarget {
+fn bounded_diff_target(newest_sha: &str, oldest: &CommitNode) -> DiffTarget {
+    match oldest.parents.first() {
+        Some(parent) => {
+            DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: newest_sha.to_owned() }
+        }
+        None => DiffTarget::EmptyTreeToTree { new_sha: newest_sha.to_owned() },
+    }
+}
+
+fn diff_target(scope: &ExplainScope, commits: &[CommitNode]) -> Result<DiffTarget> {
+    let nothing_to_explain = || refused(ExplainRefusal::NothingToExplain);
     match scope {
-        ExplainScope::Commit { sha } => match commits[0].parents.first() {
-            Some(parent) => {
-                DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha.clone() }
-            }
-            None => DiffTarget::EmptyTreeToTree { new_sha: sha.clone() },
-        },
-        ExplainScope::Range { from, to } => {
-            DiffTarget::TreeToTree { old_sha: from.clone(), new_sha: to.clone() }
+        ExplainScope::Commit { sha } => {
+            Ok(bounded_diff_target(sha, commits.first().ok_or_else(nothing_to_explain)?))
+        }
+        ExplainScope::Range { to, .. } => {
+            Ok(bounded_diff_target(to, commits.last().ok_or_else(nothing_to_explain)?))
         }
     }
+}
+
+fn is_merge(scope: &ExplainScope, commits: &[CommitNode]) -> bool {
+    matches!(scope, ExplainScope::Commit { .. })
+        && commits.first().is_some_and(|commit| commit.parents.len() > 1)
+}
+
+struct ExplainIdentity {
+    repository: PathBuf,
+    repository_directory: String,
+    repository_identity: String,
+}
+
+fn explain_identity(path: PathBuf) -> Result<ExplainIdentity> {
+    let repository_directory = crate::ai_help::repository_directory(&path)?;
+    let repository_identity = repository_cache_identity(&path)?;
+    Ok(ExplainIdentity { repository: path, repository_directory, repository_identity })
+}
+
+fn basis_of(
+    identity: ExplainIdentity,
+    request_path: Option<String>,
+    scope: ExplainScope,
+    merge: bool,
+    commit_count: usize,
+    truncated: bool,
+) -> ExplainBasis {
+    ExplainBasis {
+        repository: identity.repository,
+        repository_directory: identity.repository_directory,
+        repository_identity: identity.repository_identity,
+        scope,
+        path: request_path,
+        merge,
+        commit_count,
+        truncated,
+    }
+}
+
+async fn resolve_scope_and_commits<E, F, Fut>(
+    path: PathBuf,
+    request: &ExplainMaterialRequest,
+    read: &F,
+) -> std::result::Result<(ExplainScope, Vec<CommitNode>, bool), E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let scope =
+        resolve_scope(path.clone(), &request.revision, request.include_oldest, read).await?;
+    let (commits, truncated) = commits_for_scope(path, &scope, read).await?;
+    if commits.is_empty() {
+        return Err(refused(ExplainRefusal::NothingToExplain).into());
+    }
+    Ok((scope, commits, truncated))
+}
+
+/// Resolves only the basis (scope, commit count, truncation) without
+/// reading the diff; used to detect a moved selection cheaply (NGG-4382).
+pub async fn explain_basis<E, F, Fut>(
+    path: PathBuf,
+    request: ExplainMaterialRequest,
+    read: F,
+) -> std::result::Result<ExplainBasis, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let identity = explain_identity(path.clone())?;
+    let (scope, commits, truncated) = resolve_scope_and_commits(path, &request, &read).await?;
+    let merge = is_merge(&scope, &commits);
+    let commit_count = commits.len();
+    Ok(basis_of(identity, request.path, scope, merge, commit_count, truncated))
 }
 
 pub async fn gather_explain_material<E, F, Fut>(
@@ -255,15 +340,12 @@ where
     F: Fn(PathBuf, ReadOperation) -> Fut,
     Fut: Future<Output = std::result::Result<ReadResult, E>>,
 {
-    let repository_directory = crate::ai_help::repository_directory(&path)?;
-    let scope = resolve_scope(path.clone(), &request.revision, &read).await?;
-    let (commits, truncated) = commits_for_scope(path.clone(), &scope, &read).await?;
-    if commits.is_empty() {
-        return Err(refused(ExplainRefusal::NothingToExplain).into());
-    }
-    let merge = matches!(&scope, ExplainScope::Commit { .. }) && commits[0].parents.len() > 1;
+    let identity = explain_identity(path.clone())?;
+    let (scope, commits, truncated) =
+        resolve_scope_and_commits(path.clone(), &request, &read).await?;
+    let merge = is_merge(&scope, &commits);
 
-    let target = diff_target(&scope, &commits);
+    let target = diff_target(&scope, &commits)?;
     let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
     let (mut material, known_paths) = explain_material_from_diff(&files, request.path.as_deref());
     if material.is_empty() {
@@ -277,7 +359,7 @@ where
         });
     }
     let messages = commits.iter().map(commit_message_entry).collect::<Vec<_>>().join("\n\n");
-    if let Some(entry) = text_entry(COMMIT_ENTRY_PREFIX, messages) {
+    if let Some(entry) = text_candidate(COMMIT_ENTRY_PREFIX, messages) {
         material.push(entry);
     }
     if truncated {
@@ -288,24 +370,24 @@ where
         });
     }
     if let Some(path_filter) = &request.path {
-        material.push(MaterialCandidate {
-            path: PATH_ENTRY.to_owned(),
-            content: path_note(path_filter).into_bytes(),
-            omission: None,
+        material.push(if is_secret_path(path_filter) {
+            MaterialCandidate {
+                path: PATH_ENTRY.to_owned(),
+                content: Vec::new(),
+                omission: Some(MaterialOmission::SecretLooking),
+            }
+        } else {
+            MaterialCandidate {
+                path: PATH_ENTRY.to_owned(),
+                content: path_note(path_filter).into_bytes(),
+                omission: None,
+            }
         });
     }
 
-    let known_commits: Vec<String> = commits.into_iter().map(|commit| commit.sha).collect();
-    let commit_count = known_commits.len();
-    let basis = ExplainBasis {
-        repository: path,
-        repository_directory,
-        scope,
-        path: request.path,
-        merge,
-        commit_count,
-        truncated,
-    };
+    let known_commits: Vec<String> = commits.iter().map(|commit| commit.sha.clone()).collect();
+    let commit_count = commits.len();
+    let basis = basis_of(identity, request.path, scope, merge, commit_count, truncated);
     Ok(ExplainMaterial {
         basis,
         instruction: INSTRUCTION.to_owned(),
@@ -427,31 +509,46 @@ pub async fn send_explain(
 pub async fn cached_explain_answer(
     cache: Arc<Engine>,
     repository_id: String,
+    service: String,
     scope_key: String,
     model: String,
     language: String,
 ) -> Result<Option<StoredExplainAnswer>> {
     blocking(move || {
-        store::get_explain_answer(&cache, &repository_id, &scope_key, &model, &language)
+        store::get_explain_answer(&cache, &repository_id, &service, &scope_key, &model, &language)
     })
     .await
+}
+
+pub fn explain_answer_view(answer: ExplainAnswer) -> Result<StoredExplainAnswer> {
+    Ok(StoredExplainAnswer {
+        spans: answer.spans,
+        model: answer.model,
+        language: EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
+        set_at_ms: now_ms()?,
+    })
 }
 
 pub async fn store_explain_answer(
     cache: Arc<Engine>,
     repository_id: String,
+    service: String,
     scope_key: String,
     answer: ExplainAnswer,
 ) -> Result<StoredExplainAnswer> {
-    let stored = StoredExplainAnswer {
-        spans: answer.spans,
-        model: answer.model,
-        language: EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-        set_at_ms: now_ms()?,
-    };
+    let stored = explain_answer_view(answer)?;
     blocking({
         let stored = stored.clone();
-        move || store::put_explain_answer(&cache, &repository_id, &scope_key, &stored)
+        move || {
+            store::put_explain_answer(
+                &cache,
+                &repository_id,
+                &service,
+                &scope_key,
+                &stored,
+                stored.set_at_ms,
+            )
+        }
     })
     .await?;
     Ok(stored)

@@ -89,18 +89,39 @@ fn waiting_body() -> AnyElement {
     div().p_3().child(muted_text(copy::EXPLAIN_WAITING)).into_any_element()
 }
 
+fn preparing_body() -> AnyElement {
+    div().p_3().child(muted_text(copy::JOB_EXPLAINING)).into_any_element()
+}
+
+fn failed_body(message: &str) -> AnyElement {
+    div()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(section_title(copy::EXPLAIN_FAILED))
+        .child(muted_text(message.to_owned()))
+        .into_any_element()
+}
+
 pub fn explain_answer_modal(
     model: &ExplainModel,
     focus: &FocusHandle,
     on_navigate: &ExplainNavigate,
     on_action: &ActionHandler<ExplainModalAction>,
 ) -> Option<AnyElement> {
-    let body = match (model.phase(), model.answer()) {
-        (ExplainPhase::Running, _) => waiting_body(),
-        (ExplainPhase::Answered, Some(answer)) => answer_body(model, answer, on_navigate),
-        _ => return None,
+    let body = match model.phase() {
+        ExplainPhase::Preparing => preparing_body(),
+        ExplainPhase::Running => waiting_body(),
+        ExplainPhase::Answered => match model.answer() {
+            Some(answer) => answer_body(model, answer, on_navigate),
+            None => return None,
+        },
+        ExplainPhase::Failed => failed_body(model.error().unwrap_or(copy::EXPLAIN_FAILED)),
+        ExplainPhase::Idle | ExplainPhase::Confirming => return None,
     };
     let answered = matches!(model.phase(), ExplainPhase::Answered);
+    let retryable = matches!(model.phase(), ExplainPhase::Answered | ExplainPhase::Failed);
     let close = on_action.clone();
     Some(modal_shell(
         &ModalShell {
@@ -124,7 +145,7 @@ pub fn explain_answer_modal(
                     ButtonKind::Primary,
                     EXPLAIN_ASK_AGAIN_ID,
                     copy::EXPLAIN_ASK_AGAIN,
-                    action_press_if(answered, on_action, ExplainModalAction::AskAgain),
+                    action_press_if(retryable, on_action, ExplainModalAction::AskAgain),
                 ))
                 .child(button(
                     ButtonKind::Secondary,

@@ -31,6 +31,10 @@ impl ExplainTarget {
             Self::Range { new, .. } => new,
         }
     }
+
+    pub fn include_oldest(&self) -> bool {
+        matches!(self, Self::Range { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +45,7 @@ pub enum ExplainPhase {
     Confirming,
     Running,
     Answered,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -66,6 +71,7 @@ pub struct ExplainModel {
     target: Option<ExplainTarget>,
     basis: Option<ExplainBasis>,
     answer: Option<StoredExplainAnswer>,
+    error: Option<String>,
 }
 
 impl ExplainModel {
@@ -85,6 +91,10 @@ impl ExplainModel {
         self.answer.as_ref()
     }
 
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
     fn at(&self, run: ExplainRun, phase: ExplainPhase) -> bool {
         self.run == run && self.phase == phase
     }
@@ -95,6 +105,7 @@ impl ExplainModel {
         self.target = Some(target);
         self.basis = None;
         self.answer = None;
+        self.error = None;
         self.run
     }
 
@@ -136,12 +147,23 @@ impl ExplainModel {
         Ok(())
     }
 
-    pub fn allow(&mut self, run: ExplainRun, now: Result<ExplainBasis>) -> Result<ExplainStep> {
+    pub fn begin_send(&mut self, run: ExplainRun) -> bool {
         if !self.at(run, ExplainPhase::Confirming) {
+            return false;
+        }
+        self.phase = ExplainPhase::Running;
+        true
+    }
+
+    pub fn confirm_unmoved(
+        &mut self,
+        run: ExplainRun,
+        now: Result<ExplainBasis>,
+    ) -> Result<ExplainStep> {
+        if !self.at(run, ExplainPhase::Running) {
             return Ok(ExplainStep::Stale);
         }
         self.require_unmoved(now)?;
-        self.phase = ExplainPhase::Running;
         Ok(ExplainStep::Send)
     }
 
@@ -149,17 +171,15 @@ impl ExplainModel {
         self.phase = ExplainPhase::Idle;
         self.target = None;
         self.basis = None;
-    }
-
-    pub fn close(&mut self) {
-        self.cancel();
         self.answer = None;
+        self.error = None;
     }
 
-    pub fn fail(&mut self, run: ExplainRun) -> bool {
+    pub fn fail(&mut self, run: ExplainRun, message: String) -> bool {
         let current = self.run == run && self.is_open();
         if current {
-            self.cancel();
+            self.phase = ExplainPhase::Failed;
+            self.error = Some(message);
         }
         current
     }

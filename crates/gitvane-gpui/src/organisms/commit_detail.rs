@@ -38,7 +38,7 @@ pub enum DetailIntent {
     Navigate(String),
     CopyHash(String),
     Explain(String),
-    ExplainFile(String),
+    ExplainFile { sha: String, path: String },
     ToggleTree,
     ToggleDirectory(String),
     ToggleInspector,

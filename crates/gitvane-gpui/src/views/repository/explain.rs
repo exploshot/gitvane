@@ -1,11 +1,11 @@
 use std::future::Future;
 
 use gitvane_core::ai_help::AiHelpAskResponse;
-use gitvane_core::explain::{ExplainBasis, ExplainMaterialRequest, gather_explain_material};
-use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::explain::{
-    EXPLAIN_DEFAULT_LANGUAGE, ExplainAnswer, ExplainSpan, StoredExplainAnswer,
+use gitvane_core::explain::{
+    ExplainBasis, ExplainMaterialRequest, explain_basis, gather_explain_material,
 };
+use shared_errors::{AiHelpRefusal, Error, Result};
+use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainAnswer, ExplainSpan};
 use tokio::sync::watch;
 
 use super::*;
@@ -16,6 +16,21 @@ use crate::model::{ExplainPhase, ExplainRun};
 enum ExplainConsentAction {
     Allow,
     NotNow,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ExplainCacheKey {
+    repository_id: String,
+    service: String,
+    scope_key: String,
+}
+
+struct FinishExplainArgs {
+    run: ExplainRun,
+    cache_key: ExplainCacheKey,
+    target: ExplainTarget,
+    sent: Result<(ExplainAnswer, AiHelpAskResponse)>,
+    backend: ManagedBackend,
 }
 
 impl RepositoryView {
@@ -53,12 +68,12 @@ impl RepositoryView {
             let request = ExplainMaterialRequest {
                 revision: target.revision(),
                 path: target.path().map(str::to_owned),
+                include_oldest: target.include_oldest(),
             };
-            let material = gather_explain_material(path, request, move |path, operation| {
+            explain_basis(path, request, move |path, operation| {
                 runtime.read_operation(path, operation, Ok)
             })
-            .await?;
-            Ok(material.basis)
+            .await
         }
     }
 
@@ -85,6 +100,7 @@ impl RepositoryView {
             let request = ExplainMaterialRequest {
                 revision: target.revision(),
                 path: target.path().map(str::to_owned),
+                include_oldest: target.include_oldest(),
             };
             let gathered = async {
                 let material = gather_explain_material(path, request, move |path, operation| {
@@ -92,16 +108,19 @@ impl RepositoryView {
                 })
                 .await?;
                 let basis = material.basis.clone();
-                let repository_id = basis.repository_directory.clone();
-                let scope_key = basis.scope_key();
                 let prepared = backend.explain_prepare(material).await?;
-                Ok::<_, Error>((basis, repository_id, scope_key, prepared))
+                let cache_key = ExplainCacheKey {
+                    repository_id: basis.repository_identity.clone(),
+                    service: prepared.details().service.address.clone(),
+                    scope_key: basis.scope_key(),
+                };
+                Ok::<_, Error>((basis, cache_key, prepared))
             }
             .await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let (basis, repository_id, scope_key, prepared) = match gathered {
+            let (basis, cache_key, prepared) = match gathered {
                 Ok(ready) => ready,
                 Err(error) => {
                     view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
@@ -111,8 +130,9 @@ impl RepositoryView {
             if !force {
                 let cached = match backend
                     .explain_cached(
-                        repository_id.clone(),
-                        scope_key.clone(),
+                        cache_key.repository_id.clone(),
+                        cache_key.service.clone(),
+                        cache_key.scope_key.clone(),
                         prepared.details().model.clone(),
                         EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
                     )
@@ -144,7 +164,7 @@ impl RepositoryView {
                 Ok(ExplainStep::Send) => {}
                 Ok(ExplainStep::Confirm) => {
                     view.update(cx, |view, _| {
-                        view.explain_prepared = Some((repository_id, scope_key, prepared));
+                        view.explain_prepared = Some((cache_key, prepared));
                     });
                     return;
                 }
@@ -155,18 +175,21 @@ impl RepositoryView {
                 }
             }
             let sent = backend.explain_send(prepared, receiver).await;
-            Self::finish_explain(&this, run, repository_id, scope_key, target, sent, backend, cx)
-                .await;
+            Self::finish_explain(
+                &this,
+                FinishExplainArgs { run, cache_key, target, sent, backend },
+                cx,
+            )
+            .await;
         })
         .detach();
         cx.notify();
     }
 
     fn fail_explain(&mut self, run: ExplainRun, error: &Error, cx: &mut Context<Self>) {
-        if self.explain.fail(run) {
-            self.explain_cancel = None;
-            push_failure(&self.messages, copy::EXPLAIN_FAILED, error, cx);
-        }
+        self.explain.fail(run, error.to_string());
+        self.explain_cancel = None;
+        cx.notify();
     }
 
     fn explain_consent_action(&mut self, action: ExplainConsentAction, cx: &mut Context<Self>) {
@@ -180,13 +203,17 @@ impl RepositoryView {
         let Some(backend) = self.managed_backend() else {
             return;
         };
-        let Some((repository_id, scope_key, prepared)) = self.explain_prepared.take() else {
+        let Some((cache_key, prepared)) = self.explain_prepared.take() else {
             return;
         };
         let Some(target) = self.explain.target().cloned() else {
             return;
         };
         let run = self.explain.current_run();
+        if !self.explain.begin_send(run) {
+            return;
+        }
+        cx.notify();
         let now = self.explain_basis_now(target.clone());
         let (sender, receiver) = watch::channel(false);
         self.explain_cancel = Some(sender);
@@ -195,15 +222,15 @@ impl RepositoryView {
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let allowed = view.update(cx, |view, cx| {
-                let step = view.explain.allow(run, now);
+            let proceed = view.update(cx, |view, cx| {
+                let step = view.explain.confirm_unmoved(run, now);
                 if let Err(error) = &step {
                     view.fail_explain(run, error, cx);
                 }
                 cx.notify();
                 matches!(step, Ok(ExplainStep::Send))
             });
-            if !allowed {
+            if !proceed {
                 return;
             }
             let sent = async {
@@ -213,11 +240,14 @@ impl RepositoryView {
                 backend.explain_send(prepared.size_shown(), receiver).await
             }
             .await;
-            Self::finish_explain(&this, run, repository_id, scope_key, target, sent, backend, cx)
-                .await;
+            Self::finish_explain(
+                &this,
+                FinishExplainArgs { run, cache_key, target, sent, backend },
+                cx,
+            )
+            .await;
         })
         .detach();
-        cx.notify();
     }
 
     pub(super) fn cancel_explain(&mut self, cx: &mut Context<Self>) {
@@ -229,16 +259,8 @@ impl RepositoryView {
         cx.notify();
     }
 
-    async fn finish_explain(
-        this: &WeakEntity<Self>,
-        run: ExplainRun,
-        repository_id: String,
-        scope_key: String,
-        target: ExplainTarget,
-        sent: Result<(ExplainAnswer, AiHelpAskResponse)>,
-        backend: ManagedBackend,
-        cx: &mut AsyncApp,
-    ) {
+    async fn finish_explain(this: &WeakEntity<Self>, args: FinishExplainArgs, cx: &mut AsyncApp) {
+        let FinishExplainArgs { run, cache_key, target, sent, backend } = args;
         let Some(view) = this.upgrade() else {
             return;
         };
@@ -249,15 +271,11 @@ impl RepositoryView {
                 return;
             }
         };
-        let stored = match backend.explain_store(repository_id, scope_key, answer.clone()).await {
-            Ok(Some(stored)) => stored,
-            Ok(None) => StoredExplainAnswer {
-                spans: answer.spans,
-                model: answer.model,
-                language: EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-                set_at_ms: crate::model::times::epoch_seconds(std::time::SystemTime::now())
-                    * crate::model::times::MILLIS_PER_SECOND,
-            },
+        let stored = match backend
+            .explain_store(cache_key.repository_id, cache_key.service, cache_key.scope_key, answer)
+            .await
+        {
+            Ok(stored) => stored,
             Err(error) => {
                 view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
                 return;
@@ -278,7 +296,7 @@ impl RepositoryView {
         match action {
             ExplainModalAction::Copy => self.copy_explain_answer(cx),
             ExplainModalAction::AskAgain => self.ask_explain_again(cx),
-            ExplainModalAction::Close => self.close_explain(cx),
+            ExplainModalAction::Close => self.cancel_explain(cx),
         }
     }
 
@@ -295,21 +313,11 @@ impl RepositoryView {
         let Some(target) = self.explain.target().cloned() else {
             return;
         };
-        self.explain.close();
         self.start_explain(target, true, cx);
     }
 
-    fn close_explain(&mut self, cx: &mut Context<Self>) {
-        if self.explain.phase() == ExplainPhase::Running {
-            self.cancel_explain(cx);
-        } else {
-            self.explain.close();
-            cx.notify();
-        }
-    }
-
     pub(super) fn explain_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, _, prepared) = self.explain_prepared.as_ref()?;
+        let (_, prepared) = self.explain_prepared.as_ref()?;
         let on_action = Self::bind(&cx.entity(), Self::explain_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),

@@ -452,39 +452,50 @@ impl ManagedBackend {
         run_on(&self.handle, explain::send_explain(Arc::clone(&self.store), prepared, cancel))
     }
 
-    fn explain_cache(&self) -> Option<Arc<store::engine::Engine>> {
-        self.engine.as_ref().and_then(RepositoryRuntime::cache_engine)
+    fn explain_cache(&self) -> Result<Arc<store::engine::Engine>> {
+        self.engine
+            .as_ref()
+            .and_then(RepositoryRuntime::cache_engine)
+            .ok_or(Error::ExplainCacheUnavailable)
     }
 
     pub fn explain_cached(
         &self,
         repository_id: String,
+        service: String,
         scope_key: String,
         model: String,
         language: String,
     ) -> RuntimeFuture<Option<StoredExplainAnswer>> {
         match self.explain_cache() {
-            Some(cache) => run_on(
+            Ok(cache) => run_on(
                 &self.handle,
-                explain::cached_explain_answer(cache, repository_id, scope_key, model, language),
+                explain::cached_explain_answer(
+                    cache,
+                    repository_id,
+                    service,
+                    scope_key,
+                    model,
+                    language,
+                ),
             ),
-            None => Box::pin(async { Ok(None) }),
+            Err(error) => Box::pin(async move { Err(error) }),
         }
     }
 
     pub fn explain_store(
         &self,
         repository_id: String,
+        service: String,
         scope_key: String,
         answer: ExplainAnswer,
-    ) -> RuntimeFuture<Option<StoredExplainAnswer>> {
+    ) -> RuntimeFuture<StoredExplainAnswer> {
         match self.explain_cache() {
-            Some(cache) => run_on(&self.handle, async move {
-                Ok(Some(
-                    explain::store_explain_answer(cache, repository_id, scope_key, answer).await?,
-                ))
-            }),
-            None => Box::pin(async { Ok(None) }),
+            Ok(cache) => run_on(
+                &self.handle,
+                explain::store_explain_answer(cache, repository_id, service, scope_key, answer),
+            ),
+            Err(error) => Box::pin(async move { Err(error) }),
         }
     }
 

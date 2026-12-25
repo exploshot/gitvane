@@ -77,10 +77,8 @@ impl RepositoryView {
                 cx.notify();
             }
             DetailIntent::Explain(sha) => self.explain_commit(&sha, cx),
-            DetailIntent::ExplainFile(sha) => {
-                if let Some((path, _)) = self.revision_file() {
-                    self.explain_file_history_entry(sha, path, cx);
-                }
+            DetailIntent::ExplainFile { sha, path } => {
+                self.explain_file_history_entry(sha, path, cx);
             }
             DetailIntent::OpenAgentRun(run) => cx.emit(RepositoryEvent::OpenAgentRun(run)),
             DetailIntent::ToggleInspector => {

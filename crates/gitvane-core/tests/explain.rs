@@ -133,7 +133,11 @@ fn read_fn(
 }
 
 fn request(revision: &str) -> ExplainMaterialRequest {
-    ExplainMaterialRequest { revision: revision.to_owned(), path: None }
+    ExplainMaterialRequest { revision: revision.to_owned(), path: None, include_oldest: false }
+}
+
+fn request_including_oldest(revision: &str) -> ExplainMaterialRequest {
+    ExplainMaterialRequest { revision: revision.to_owned(), path: None, include_oldest: true }
 }
 
 fn repository_path() -> (tempfile::TempDir, PathBuf) {
@@ -319,6 +323,7 @@ async fn the_cache_is_keyed_by_model_and_language() {
     store_explain_answer(
         Arc::clone(&engine),
         "repo-id".to_owned(),
+        "service-a".to_owned(),
         "commit:sha".to_owned(),
         answer,
     )
@@ -328,6 +333,7 @@ async fn the_cache_is_keyed_by_model_and_language() {
     let hit = cached_explain_answer(
         Arc::clone(&engine),
         "repo-id".to_owned(),
+        "service-a".to_owned(),
         "commit:sha".to_owned(),
         "model-a".to_owned(),
         EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
@@ -339,6 +345,7 @@ async fn the_cache_is_keyed_by_model_and_language() {
     let different_model = cached_explain_answer(
         Arc::clone(&engine),
         "repo-id".to_owned(),
+        "service-a".to_owned(),
         "commit:sha".to_owned(),
         "model-b".to_owned(),
         EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
@@ -348,8 +355,9 @@ async fn the_cache_is_keyed_by_model_and_language() {
     assert!(different_model.is_none());
 
     let different_language = cached_explain_answer(
-        engine,
+        Arc::clone(&engine),
         "repo-id".to_owned(),
+        "service-a".to_owned(),
         "commit:sha".to_owned(),
         "model-a".to_owned(),
         "de".to_owned(),
@@ -357,4 +365,81 @@ async fn the_cache_is_keyed_by_model_and_language() {
     .await
     .expect("get");
     assert!(different_language.is_none());
+
+    let different_service = cached_explain_answer(
+        engine,
+        "repo-id".to_owned(),
+        "service-b".to_owned(),
+        "commit:sha".to_owned(),
+        "model-a".to_owned(),
+        EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
+    )
+    .await
+    .expect("get");
+    assert!(different_service.is_none());
+}
+
+#[tokio::test]
+async fn a_range_explains_the_oldest_commit_against_its_own_parent() {
+    let repo = Repository {
+        commits: HashMap::from([(
+            "old-sha".to_owned(),
+            commit_node("old-sha", vec!["older-parent"]),
+        )]),
+        range_nodes: vec![
+            commit_node("new-sha", vec!["old-sha"]),
+            commit_node("old-sha", vec!["older-parent"]),
+        ],
+        files: vec![diff_file(
+            Some("a.rs"),
+            Some("a.rs"),
+            DiffFileStatus::Modified,
+            false,
+            vec![hunk(vec![(DiffLineOrigin::Addition, "x")])],
+        )],
+        expected_target: Some(DiffTarget::TreeToTree {
+            old_sha: "older-parent".to_owned(),
+            new_sha: "new-sha".to_owned(),
+        }),
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request_including_oldest("old-sha..new-sha"), read_fn(repo))
+            .await
+            .expect("material");
+    assert_eq!(gathered.basis.commit_count, 2);
+    assert!(gathered.known_commits.contains(&"old-sha".to_owned()));
+}
+
+#[tokio::test]
+async fn a_secret_looking_path_filter_is_not_named_in_the_material() {
+    let repo = Repository {
+        commits: HashMap::from([("sha".to_owned(), commit_node("sha", vec!["parent"]))]),
+        files: vec![diff_file(
+            Some(".env"),
+            Some(".env"),
+            DiffFileStatus::Modified,
+            false,
+            vec![hunk(vec![(DiffLineOrigin::Addition, "API_KEY=x")])],
+        )],
+        ..Default::default()
+    };
+    let (_directory, path) = repository_path();
+    let mut request = request("sha");
+    request.path = Some(".env".to_owned());
+    let gathered = gather_explain_material(path, request, read_fn(repo)).await.expect("material");
+    let candidate = gathered
+        .material
+        .iter()
+        .find(|candidate| candidate.path == "/explain/path")
+        .expect("path note entry");
+    assert_eq!(candidate.omission, Some(MaterialOmission::SecretLooking));
+    assert!(candidate.content.is_empty());
+    assert!(
+        gathered
+            .material
+            .iter()
+            .all(|candidate| !String::from_utf8_lossy(&candidate.content).contains(".env"))
+    );
 }

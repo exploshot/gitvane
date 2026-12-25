@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpConsentQuestion, AiHelpConsentRecord, AiHelpConsents, AiHelpStatus,
-    AiHelpTestReport, UnreadableAiHelpConsent, ai_help_consent_question, ai_help_status,
-    forget_ai_help_consent, list_ai_help_consents, list_ai_help_models, set_ai_help_consent,
-    set_ai_help_settings, test_ai_help_connection,
+    AiHelpConsentClone, AiHelpConsentQuestion, AiHelpConsentRecord, AiHelpConsents,
+    AiHelpRequestDetails, AiHelpStatus, AiHelpTestReport, UnreadableAiHelpConsent,
+    ai_help_consent_question, ai_help_status, forget_ai_help_consent, list_ai_help_consents,
+    list_ai_help_models, set_ai_help_consent, set_ai_help_settings, test_ai_help_connection,
 };
 use serde::Serialize;
 use shared_errors::Error;
@@ -103,6 +103,59 @@ pub(crate) fn service_model_text(service: &AiHelpServiceIdentity, model: &str) -
         views::sanitize(&service.address),
         views::sanitize(model)
     )
+}
+
+const REQUEST_PAID_NOTE: &str = "this request may cost money\n";
+const REQUEST_LOCAL_NOTE: &str = "this request costs nothing (local service)\n";
+const REQUEST_LEFT_OUT: &str = "left out";
+const REQUEST_SHORTENED: &str = "shortened";
+const REQUEST_LEFT_OUT_NONE: &str = "nothing was left out\n";
+pub(crate) const SIZE_CONFIRM_PROMPT: &str = "Send this much? [y/N] ";
+pub(crate) const SIZE_CONFIRM_REQUIRED: &str =
+    "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
+pub(crate) const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
+
+pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
+    let cost = if details.local {
+        REQUEST_LOCAL_NOTE
+    } else if details.may_cost_money {
+        REQUEST_PAID_NOTE
+    } else {
+        ""
+    };
+    let omitted = details
+        .omitted
+        .iter()
+        .map(|entry| (REQUEST_LEFT_OUT, &entry.path, entry.reason.to_string()));
+    let shortened = details
+        .shortened
+        .iter()
+        .map(|entry| (REQUEST_SHORTENED, &entry.path, entry.reason.to_string()));
+    let mut left_out: String = omitted
+        .chain(shortened)
+        .map(|(label, path, reason)| {
+            format!("{label}: {} ({})\n", views::sanitize(path), views::sanitize(&reason))
+        })
+        .collect();
+    if left_out.is_empty() {
+        left_out.push_str(REQUEST_LEFT_OUT_NONE);
+    }
+    format!(
+        "{}size: {} bytes, about {} estimated tokens\n{cost}{left_out}",
+        service_model_text(&details.service, &details.model),
+        details.request_bytes,
+        details.estimated_tokens
+    )
+}
+
+pub(crate) async fn confirm(prompt: &str, required: &str, declined: &str) -> Result<(), Failure> {
+    history::require_terminal(required)?;
+    eprint!("{prompt}");
+    let answer = companion::read_answer().await?;
+    if answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM) {
+        return Ok(());
+    }
+    Err(Error::Validation { reason: declined.to_owned() }.into())
 }
 
 fn repository_text(question: &AiHelpConsentQuestion) -> String {

@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::explain::{
     ExplainMaterialRequest, cached_explain_answer, gather_explain_material, prepare_explain,
     send_explain, store_explain_answer,
@@ -11,54 +10,16 @@ use shared_types::ai_help::AiHelpConsentState;
 use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainSpan, StoredExplainAnswer};
 use workspace_runtime::reads::ReadOperation;
 
-use super::{ai, companion, history};
+use super::ai;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 
 const COMMAND: &str = "explain";
-const SIZE_CONFIRM_PROMPT: &str = "Send this much? [y/N] ";
-const SIZE_CONFIRM_REQUIRED: &str =
-    "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
-const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
-const PAID_NOTE: &str = "this request may cost money\n";
-const LOCAL_NOTE: &str = "this request costs nothing (local service)\n";
-const LEFT_OUT: &str = "left out";
-const SHORTENED: &str = "shortened";
-const LEFT_OUT_NONE: &str = "nothing was left out\n";
 
 fn refused(reason: ExplainRefusal) -> Failure {
     Error::Explain { reason }.into()
-}
-
-fn request_text(details: &AiHelpRequestDetails) -> String {
-    let cost = if details.local {
-        LOCAL_NOTE
-    } else if details.may_cost_money {
-        PAID_NOTE
-    } else {
-        ""
-    };
-    let omitted =
-        details.omitted.iter().map(|entry| (LEFT_OUT, &entry.path, entry.reason.to_string()));
-    let shortened =
-        details.shortened.iter().map(|entry| (SHORTENED, &entry.path, entry.reason.to_string()));
-    let mut left_out: String = omitted
-        .chain(shortened)
-        .map(|(label, path, reason)| {
-            format!("{label}: {} ({})\n", views::sanitize(path), views::sanitize(&reason))
-        })
-        .collect();
-    if left_out.is_empty() {
-        left_out.push_str(LEFT_OUT_NONE);
-    }
-    format!(
-        "{}size: {} bytes, about {} estimated tokens\n{cost}{left_out}",
-        ai::service_model_text(&details.service, &details.model),
-        details.request_bytes,
-        details.estimated_tokens
-    )
 }
 
 fn render_text(stored: &StoredExplainAnswer) -> String {
@@ -77,11 +38,14 @@ pub async fn run(
     };
     let read =
         |_path: PathBuf, operation: ReadOperation| async move { target.read(operation).await };
-    let request =
-        ExplainMaterialRequest { revision: revision.to_owned(), path: path.map(str::to_owned) };
+    let request = ExplainMaterialRequest {
+        revision: revision.to_owned(),
+        path: path.map(str::to_owned),
+        include_oldest: false,
+    };
     let material = gather_explain_material(local.path().to_path_buf(), request, read).await?;
     let basis = material.basis.clone();
-    let repository_id = basis.repository_directory.clone();
+    let repository_id = basis.repository_identity.clone();
     let scope_key = basis.scope_key();
 
     let data_dir = data_dir::app_data_dir()?;
@@ -90,11 +54,13 @@ pub async fn run(
     let prepared = prepare_explain(Arc::clone(&store), material).await?;
     let details = prepared.details();
     let model = details.model.clone();
+    let service = details.service.address.clone();
 
     if !again {
         let cached = cached_explain_answer(
             Arc::clone(&cache),
             repository_id.clone(),
+            service.clone(),
             scope_key.clone(),
             model.clone(),
             EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
@@ -115,9 +81,10 @@ pub async fn run(
             return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentRequired }.into());
         }
     }
-    eprint!("{}", request_text(details));
+    eprint!("{}", ai::request_text(details));
     let prepared = if details.size_must_be_shown {
-        confirm(SIZE_CONFIRM_PROMPT, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
+        ai::confirm(ai::SIZE_CONFIRM_PROMPT, ai::SIZE_CONFIRM_REQUIRED, ai::SIZE_CONFIRM_DECLINED)
+            .await?;
         prepared.size_shown()
     } else {
         prepared
@@ -133,17 +100,7 @@ pub async fn run(
     if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
         eprintln!("{}", views::sanitize(paid_use_unsaved));
     }
-    let stored = store_explain_answer(cache, repository_id, scope_key, answer).await?;
+    let stored = store_explain_answer(cache, repository_id, service, scope_key, answer).await?;
     let text = render_text(&stored);
     Output::new(COMMAND, &stored, text)
-}
-
-async fn confirm(prompt: &str, required: &str, declined: &str) -> Result<(), Failure> {
-    history::require_terminal(required)?;
-    eprint!("{prompt}");
-    let answer = companion::read_answer().await?;
-    if answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM) {
-        return Ok(());
-    }
-    Err(Error::Validation { reason: declined.to_owned() }.into())
 }

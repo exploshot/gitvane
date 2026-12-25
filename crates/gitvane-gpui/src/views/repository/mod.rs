@@ -518,7 +518,8 @@ pub struct RepositoryView {
     commit_suggestion_focus: FocusHandle,
     commit_suggestion_file_scroll: ScrollHandle,
     explain: ExplainModel,
-    explain_prepared: Option<(String, String, gitvane_core::explain::PreparedExplainRequest)>,
+    explain_prepared:
+        Option<(explain::ExplainCacheKey, gitvane_core::explain::PreparedExplainRequest)>,
     explain_cancel: Option<tokio::sync::watch::Sender<bool>>,
     explain_focus: FocusHandle,
     explain_file_scroll: ScrollHandle,

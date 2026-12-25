@@ -7,7 +7,7 @@ pub const EXPLAIN_DEFAULT_LANGUAGE: &str = "en";
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExplainScope {
     Commit { sha: String },
-    Range { from: String, to: String },
+    Range { from: Option<String>, to: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

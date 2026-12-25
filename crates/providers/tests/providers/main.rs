@@ -78,8 +78,6 @@ mod providers_pr_inbox_github;
 mod providers_pr_inbox_gitlab;
 #[path = "../providers_pr_sync.rs"]
 mod providers_pr_sync;
-#[path = "../providers_stack_navigation.rs"]
-mod providers_stack_navigation;
 #[path = "../providers_stack_retarget.rs"]
 mod providers_stack_retarget;
 #[path = "../providers_viewer_teams.rs"]

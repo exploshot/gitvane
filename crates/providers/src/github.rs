@@ -18,10 +18,7 @@ use crate::contract::{
         Capability, CapabilityOutcome, CapabilitySet, GITHUB_REVIEW_COMMENT_CAPABILITIES,
         ServerVersion,
     },
-    description::{
-        DescriptionUpdate, confirm_title, prepare_description,
-        update_description as update_description_workflow, validate_outgoing_description,
-    },
+    description::{confirm_title, validate_outgoing_description},
     dto::*,
     identity::*,
     inbox::PullRequestInboxPage,
@@ -1497,47 +1494,6 @@ impl GithubAdapter {
         map_write(outcome, |value| {
             parse_change_request(value, self.scope().instance(), repository.remote_id())
         })
-    }
-
-    // PATCH body; re-read the PR and compare rather than retry.
-    pub async fn update_description(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        expected_head: &str,
-        expected_body: &str,
-        body: &str,
-    ) -> Result<WriteOutcome<ChangeRequest>> {
-        let (expected_head, body) = prepare_description(expected_head, body)?;
-        let mut path = self.repository_path(repository).await?;
-        let number_path = positive_number(number)?;
-        path.extend(["pulls".into(), number_path]);
-        let current = parse_change_request(
-            &self.client.get(&borrow_path(&path)).await?,
-            self.scope().instance(),
-            repository.remote_id(),
-        )?;
-        if current.number != number {
-            return Err(wire::rejected("pull request number"));
-        }
-        let provider = self.scope().instance().kind().label();
-        update_description_workflow(
-            current,
-            DescriptionUpdate {
-                expected_head: &expected_head,
-                expected_body,
-                body: &body,
-                number,
-                provider,
-            },
-            move |body| async move {
-                let mut path = self.repository_path(repository).await?;
-                path.extend(["pulls".into(), positive_number(number)?]);
-                self.client.patch(&borrow_path(&path), json!({ "body": body })).await
-            },
-            move || async move { self.change_request(repository, number).await },
-        )
-        .await
     }
 
     // Capability probe (404/422 on GET /stacks means unavailable).

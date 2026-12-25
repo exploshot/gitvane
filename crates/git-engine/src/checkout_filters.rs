@@ -33,6 +33,7 @@ const OPERATION: &str = "checkout_filters";
 const RESTORED_COPY: &str = "restored";
 const CHANGED_MEANWHILE: &str = "changed while the files were written, kept as it is";
 const EXECUTE_BITS: u32 = 0o111;
+const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
@@ -298,8 +299,9 @@ pub(crate) fn restoring_on_failure(
         if staged_ids(repo, diff)? != staged {
             return Err(error);
         }
-        let written = written_ids(diff, also_written);
-        let failures = put_back(repo, &backup, &written, environment);
+        let ignores_case = ignores_case(repo)?;
+        let written = written_ids(diff, also_written, ignores_case);
+        let failures = put_back(repo, &backup, &written, environment, ignores_case);
         if !failures.is_empty() {
             return Err(Error::CheckoutFilterPartial {
                 detail: format!(
@@ -323,7 +325,16 @@ pub(crate) fn restoring_on_failure(
 
 type Written = HashMap<String, Vec<Oid>>;
 
-fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)]) -> Written {
+fn ignores_case(repo: &Repository) -> Result<bool, Error> {
+    let failed = |error| git_err(OPERATION, error);
+    match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_KEY) {
+        Ok(ignores) => Ok(ignores),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)], ignores_case: bool) -> Written {
     let targets = diff
         .deltas()
         .filter_map(|delta| {
@@ -333,13 +344,16 @@ fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)]) -> Written {
         .chain(also_written.iter().cloned());
     let mut written = Written::new();
     for (path, id) in targets.filter(|(_, id)| !id.is_zero()) {
-        written.entry(folded(&encode(path.as_os_str().as_bytes()))).or_default().push(id);
+        written
+            .entry(folded(&encode(path.as_os_str().as_bytes()), ignores_case))
+            .or_default()
+            .push(id);
     }
     written
 }
 
-fn folded(relative: &str) -> String {
-    relative.to_lowercase()
+fn folded(relative: &str, ignores_case: bool) -> String {
+    if ignores_case { relative.to_lowercase() } else { relative.to_owned() }
 }
 
 type Copies<'backup> = HashMap<String, Vec<&'backup Path>>;
@@ -378,12 +392,13 @@ fn found_after_write(
     copies: &Copies<'_>,
     written: &Written,
     environment: GitEnvironmentPolicy,
+    ignores_case: bool,
 ) -> Result<Found, Error> {
     let current = content_of(&recovery_path(repo, relative)?).map_err(io_error)?;
     let Some(current) = current else {
         return Ok(Found::Untouched);
     };
-    let name = folded(relative);
+    let name = folded(relative, ignores_case);
     for copy in copies.get(&name).into_iter().flatten() {
         if content_of(copy).map_err(io_error)?.as_ref() == Some(&current) {
             return Ok(Found::Untouched);
@@ -428,6 +443,7 @@ fn put_back(
     backup: &Backup,
     written: &Written,
     environment: GitEnvironmentPolicy,
+    ignores_case: bool,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     let mut note = |relative: &str, outcome: Result<(), Error>| {
@@ -442,12 +458,12 @@ fn put_back(
     let mut copies = Copies::new();
     for (relative, before) in backup {
         if let Before::Saved(saved) = before {
-            copies.entry(folded(relative)).or_default().push(saved);
+            copies.entry(folded(relative, ignores_case)).or_default().push(saved);
         }
     }
     let mut decided = Vec::new();
     for (relative, before) in backup {
-        match found_after_write(repo, relative, &copies, written, environment) {
+        match found_after_write(repo, relative, &copies, written, environment, ignores_case) {
             Ok(Found::Changed) => note(relative, Err(kept())),
             Ok(found) => decided.push((relative, before, found)),
             Err(error) => note(relative, Err(error)),

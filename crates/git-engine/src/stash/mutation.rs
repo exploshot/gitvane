@@ -41,6 +41,7 @@ const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the 
 const GITLINK_MODE: u32 = 0o160000;
 const LINK_MODE: u32 = 0o120000;
 const INDEX_MODE_MASK: u32 = 0o170000;
+const REGULAR_FILE_MODE: u32 = 0o100000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
 const ANCESTOR_LABEL: &str = "ancestor";
@@ -527,12 +528,22 @@ fn conflict_marker_blobs(
             else {
                 continue;
             };
+            let sides = [&ancestor, &our, &their];
+            if sides.iter().any(|side| side.mode & INDEX_MODE_MASK != REGULAR_FILE_MODE) {
+                continue;
+            }
             let result = repository
                 .merge_file_from_index(&ancestor, &our, &their, Some(&mut options))
                 .map_err(failed)?;
             let path = PathBuf::from(OsString::from_vec(our.path));
-            let stored = repository.filter_to_odb(&path, result.content()).map_err(failed)?;
-            for content in [result.content(), stored.as_slice()] {
+            let cleaned = match repository.filter_to_odb(&path, result.content()) {
+                Ok(cleaned) => Some(cleaned),
+                Err(error) => {
+                    tracing::warn!(%error, "conflict markers could not be cleaned");
+                    None
+                }
+            };
+            for content in [Some(result.content()), cleaned.as_deref()].into_iter().flatten() {
                 let id =
                     Oid::hash_object_ext(ObjectType::Blob, content, repository.object_format())
                         .map_err(failed)?;

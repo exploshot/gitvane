@@ -635,3 +635,44 @@ fn saving_and_applying_a_stash_run_the_smudge_filter() {
     .unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"CHANGED\n");
 }
+
+#[test]
+fn stash_save_and_apply_keep_lfs_content_tracked_and_untracked() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "Checkout filter").unwrap();
+    config.set_str("user.email", "checkout@example.test").unwrap();
+    config.set_str("filter.lfs.clean", "git-lfs clean -- %f").unwrap();
+    config.set_str("filter.lfs.smudge", "git-lfs smudge -- %f").unwrap();
+    config.set_bool("filter.lfs.required", true).unwrap();
+    let root = directory.path().to_str().unwrap();
+    let tracked = directory.path().join("tracked.psd");
+    let untracked = directory.path().join("untracked.psd");
+    fs::write(directory.path().join(".gitattributes"), b"*.psd filter=lfs\n").unwrap();
+    fs::write(&tracked, b"committed image").unwrap();
+    test_support::git(directory.path(), &["add", ".gitattributes"]);
+    test_support::git(directory.path(), &["-c", "filter.lfs.clean=cat", "add", "tracked.psd"]);
+    test_support::git(directory.path(), &["commit", "--quiet", "-m", "base"]);
+    fs::write(&tracked, b"changed image").unwrap();
+    fs::write(&untracked, b"new image").unwrap();
+
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: true,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    assert!(!untracked.exists());
+    git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap();
+
+    assert_eq!(fs::read(&tracked).unwrap(), b"changed image");
+    assert_eq!(fs::read(&untracked).unwrap(), b"new image");
+}

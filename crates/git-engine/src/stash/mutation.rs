@@ -99,13 +99,16 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         flags |= StashFlags::KEEP_INDEX;
     }
     let filters = open_repository(repo_path)?;
-    let oid = writing_through_filters(&filters, GitEnvironmentPolicy::ScrubInherited, || {
-        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
-    })?
-    .map_err(|error| Error::Git {
+    let interrupted = |error: String| Error::Git {
         operation: SAVE_OPERATION,
         detail: format!("{error}; changes may be in the stash list"),
-    })?;
+    };
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let oid = writing_through_filters(&filters, environment, FilterUse::Stash, || {
+        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
+    })
+    .map_err(|error| interrupted(error.to_string()))?
+    .map_err(|error| interrupted(error.to_string()))?;
     let saved = || {
         crate::stash::list_stashes(repo_path)?
             .entries
@@ -390,9 +393,10 @@ pub(crate) fn pop_stash_reporting_removal(
 fn writing_through_filters<T>(
     filters: &Repository,
     environment: GitEnvironmentPolicy,
+    filter_use: FilterUse,
     write: impl FnOnce() -> Result<T, git2::Error>,
 ) -> Result<Result<T, git2::Error>, Error> {
-    with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || Ok(write()))
+    with_filters(filters, environment, filter_use, &|| Ok(()), || Ok(write()))
 }
 
 fn apply_without_conflict(
@@ -406,7 +410,8 @@ fn apply_without_conflict(
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
-    let applied = writing_through_filters(filters, GitEnvironmentPolicy::ScrubInherited, || {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let applied = writing_through_filters(filters, environment, FilterUse::Checkout, || {
         repository.stash_apply(index, Some(&mut options))
     })?;
     match applied {

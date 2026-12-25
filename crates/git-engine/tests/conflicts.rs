@@ -948,3 +948,23 @@ fn a_failing_required_smudge_filter_leaves_the_conflict_and_the_file() {
     index.read(true).expect("index must reload");
     assert!(index.has_conflicts());
 }
+
+#[test]
+fn a_conflict_file_edited_while_the_filter_runs_keeps_the_edit() {
+    let fixture = filtered_fixture("filtered-edited", "cat; echo edited > conflict.txt");
+    let conflict = single_conflict(&fixture);
+    let resolutions = vec![ConflictResolution {
+        workdir_oid: conflict.workdir_oid,
+        path: conflict.path,
+        choice: ConflictResolutionChoice::Theirs,
+    }];
+
+    let outcome = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions);
+
+    assert!(matches!(outcome, Err(Error::Conflict { .. })), "{outcome:?}");
+    let written = std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("file must be readable");
+    assert_eq!(written, b"edited\n");
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload");
+    assert!(index.has_conflicts());
+}

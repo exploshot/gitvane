@@ -50,8 +50,9 @@ pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
 pub const PULL_REQUEST_APPROVE_ID: &str = "pull-requests-approve";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
+pub const TOGGLE_TERMINAL_ID: &str = "workspace-toggle-terminal";
 
-pub const SHORTCUT_IDS: [&str; 52] = [
+pub const SHORTCUT_IDS: [&str; 53] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,
@@ -104,6 +105,7 @@ pub const SHORTCUT_IDS: [&str; 52] = [
     PULL_REQUEST_APPROVE_ID,
     ISSUE_START_WORK_ID,
     ISSUE_OPEN_IN_PROVIDER_ID,
+    TOGGLE_TERMINAL_ID,
 ];
 
 pub const RETIRED_SHORTCUT_IDS: [&str; 6] = [

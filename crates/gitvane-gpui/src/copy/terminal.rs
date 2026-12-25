@@ -23,6 +23,8 @@ pub fn terminal_signaled_message(signal: i32) -> String {
     format!("Ended by signal {signal}")
 }
 
+pub const TERMINAL_SHELL_FAILED: &str = "The shell stopped unexpectedly";
+
 pub const TERMINAL_CLOSE_TAB_WARNING: &str =
     "A program is still attached to this tab. Closing it ends that program.";
 pub const TERMINAL_CLOSE_TAB_CONFIRM: &str = "Close tab";
@@ -47,6 +49,25 @@ pub const TERMINAL_SEARCH_NEXT: &str = "Next match";
 pub const TERMINAL_SEARCH_PREVIOUS: &str = "Previous match";
 pub const TERMINAL_SEARCH_CLOSE: &str = "Close search";
 pub const TERMINAL_SEARCH_NO_MATCH: &str = "No matches";
+
+pub const TERMINAL_FOOTER_LABEL: &str = "Terminal";
+pub const TERMINAL_UNAVAILABLE_NO_REPOSITORY: &str = "Open a repository to use the terminal";
+pub const TERMINAL_UNAVAILABLE_REMOTE: &str =
+    "The terminal is not available on a remote repository";
+pub const TERMINAL_UNAVAILABLE_AGENT_WORKTREE: &str =
+    "The terminal is not available in an agent worktree";
+pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
+
+pub const TERMINAL_QUIT_TITLE: &str = "Programs are still running in the terminal";
+pub const TERMINAL_QUIT_WARNING: &str =
+    "Closing the window ends every program still running in a terminal tab.";
+pub const TERMINAL_QUIT_CONFIRM: &str = "Close all";
+
+pub const TERMINAL_LINK_REPOSITORY_CLOSED: &str =
+    "That repository tab is closed, so the link could not be opened";
+
+pub const TERMINAL_PANEL_HEIGHT_LOAD_FAILED: &str = "The terminal panel size could not be loaded";
+pub const TERMINAL_PANEL_HEIGHT_SAVE_FAILED: &str = "The terminal panel size could not be saved";
 
 pub fn terminal_error_message(error: &Error) -> &'static str {
     let Error::Terminal { reason } = error else {

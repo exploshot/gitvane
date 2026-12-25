@@ -16,9 +16,14 @@ impl AppShell {
 
     pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
         let open = self.tabs.tabs().len();
-        if !(0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
-            cx.propagate();
+        if (0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
+            return;
         }
+        if self.terminal_busy() {
+            self.request_terminal_quit_confirmation(cx);
+            return;
+        }
+        cx.propagate();
     }
 
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -31,6 +36,9 @@ impl AppShell {
         };
         self.review_origins.remove(&closed.key());
         self.foreign_active = None;
+        if let Some(path) = closed.path() {
+            self.close_terminal_tabs_for_repository(path);
+        }
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);
             self.history.record(ShellPage::Dashboard);

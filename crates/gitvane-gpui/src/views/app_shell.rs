@@ -1,6 +1,7 @@
 mod rendering;
 mod source_dialog;
 mod tabs;
+mod terminal;
 
 mod account_watch;
 mod palette;
@@ -14,21 +15,25 @@ use std::sync::Arc;
 
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::remote_repository_events::RepositoryEvents;
+use gitvane_terminal::{FindDirection, GridSize, TerminalLinkKind, TerminalPalette};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Point, Render, ScrollHandle, SharedString,
-    StyleRefinement, Subscription, WeakEntity, Window, deferred, div, px, rgb,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, Render,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, WeakEntity, Window,
+    deferred, div, px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{ActionHandler, FocusRing, SearchInput};
+use crate::atoms::{ActionHandler, FocusRing, SearchInput, split_gutter, split_pane_handle};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
+    TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, TERMINAL_QUIT_CONFIRMATION,
+    TERMINAL_RESIZE_HANDLE_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -42,8 +47,10 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
     ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, WizardStep,
-    default_clone_folder, local_listing_error, repository_display, unavailable_line,
+    SourceKind, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
+    TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab,
+    TerminalTabId, TerminalTabStatus, TerminalTabs, WizardStep, default_clone_folder, is_browsable,
+    local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
     unavailable_reason,
 };
 use crate::molecules::{
@@ -51,9 +58,11 @@ use crate::molecules::{
     perform_window_control, window_resize_edges,
 };
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    ModalSections, ModalShell, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
+    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, discard_confirmation,
+    icon_rail, modal_shell, repository_recovery, shortcuts_modal, source_dialog, tab_strip,
+    terminal_close_tab_confirmation, terminal_end_message, terminal_paste_confirmation,
+    terminal_search_bar, terminal_tab_bar,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
@@ -71,8 +80,8 @@ use crate::shortcuts::{
     ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
     ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ReviewToggleTree, ShortcutRegistry,
     ShowAgents, ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
-    rebind_keys,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, ToggleTerminal, UnstageSelected, ZoomIn, ZoomOut,
+    ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -83,6 +92,7 @@ use crate::views::{
     ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
     RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
     SettingsClosed, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
+    TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -273,6 +283,7 @@ pub struct AppShell {
     palette_ranking: Option<gpui::Task<()>>,
     palette_debounce: Option<gpui::Task<()>>,
     palette_watch: Vec<gpui::Subscription>,
+    terminal: terminal::TerminalPanelState,
 }
 
 impl AppShell {
@@ -373,6 +384,7 @@ impl AppShell {
             palette_ranking: None,
             palette_debounce: None,
             palette_watch: Vec::new(),
+            terminal: terminal::TerminalPanelState::new(cx),
         }
     }
 
@@ -476,6 +488,7 @@ impl AppShell {
         }
         self.first_run_wizard(&runtime, cx);
         self.repository_runtime = Some(runtime);
+        self.load_terminal_panel_height(cx);
         self
     }
 
@@ -767,6 +780,10 @@ impl AppShell {
         if let Some(settings) = self.stored_settings(cx) {
             self.apply_footer_settings(&settings, cx);
         }
+        cx.observe(&self.feedback, |this, feedback, cx| {
+            this.set_terminal_redacted(feedback.read(cx).is_open(), cx);
+        })
+        .detach();
         self
     }
 
@@ -877,6 +894,7 @@ impl AppShell {
             Err(error) => return self.report(copy::SETTINGS_APPLY_FAILED, error, cx),
         };
         theme::apply(&settings.appearance, cx);
+        self.refresh_terminal_palette(cx);
         self.apply_footer_settings(&settings, cx);
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {

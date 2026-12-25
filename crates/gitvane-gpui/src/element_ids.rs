@@ -2686,3 +2686,16 @@ formatted_id!(terminal_tab_rename_commit_id(tab: TerminalTabId) -> SharedString,
 formatted_id!(terminal_tab_rename_cancel_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-cancel-{tab}");
 formatted_id!(terminal_surface_id(tab: TerminalTabId) -> SharedString, "terminal-surface-{tab}");
 formatted_id!(terminal_restart_id(tab: TerminalTabId) -> SharedString, "terminal-restart-{tab}");
+
+pub const TERMINAL_PANEL_SELECTOR: &str = "terminal-panel";
+pub const TERMINAL_FOOTER_TOGGLE_ID: &str = "terminal-footer-toggle";
+pub const TERMINAL_RESIZE_HANDLE_ID: &str = "terminal-resize-handle";
+
+pub const TERMINAL_QUIT_CONFIRM_ID: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CANCEL_ID: &str = "terminal-quit-cancel";
+pub const TERMINAL_QUIT_SELECTOR: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: TERMINAL_QUIT_CONFIRM_ID,
+    cancel_id: TERMINAL_QUIT_CANCEL_ID,
+    selector: TERMINAL_QUIT_SELECTOR,
+};

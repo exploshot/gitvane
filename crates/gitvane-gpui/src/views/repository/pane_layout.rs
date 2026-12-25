@@ -102,6 +102,7 @@ impl RepositoryView {
             SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
                 self.review_panes.reset(side)
             }
+            SplitSide::Terminal => {}
         }
         cx.notify();
     }
@@ -124,6 +125,7 @@ impl RepositoryView {
             SplitSide::ReviewTree | SplitSide::ReviewPreview => {
                 self.review_panes.layout(side).width()
             }
+            SplitSide::Terminal => side.default_size(),
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
@@ -165,6 +167,7 @@ impl RepositoryView {
                 side @ (SplitSide::ReviewTree
                 | SplitSide::ReviewSide
                 | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).set_width(size),
+                SplitSide::Terminal => {}
             }
             self.diff_pane_touched = true;
         } else {

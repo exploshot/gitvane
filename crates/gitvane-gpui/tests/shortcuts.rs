@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::TERMINAL_KEY_CONTEXT;
 use gitvane_gpui::model::ReviewTarget;
 use gitvane_gpui::shortcuts::{
     CANCEL_DIALOG_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
@@ -10,8 +11,8 @@ use gitvane_gpui::shortcuts::{
     REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
     REVIEW_SHORTCUT_SHEET_ID, REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID,
     REVIEW_TOGGLE_NODE_ID, REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID,
-    ShortcutRegistry, TOGGLE_BLAME_ID, UNSTAGE_SELECTED_ID, capture_component_bindings,
-    rebind_keys,
+    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID,
+    capture_component_bindings, rebind_keys,
 };
 use gpui::{App, KeyContext, Keystroke, TestAppContext};
 use pull_request_support::pull_request;
@@ -233,4 +234,45 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
     crate::support::redraw(window);
     window.simulate_keystrokes("escape");
     assert_eq!(observed.get(), 3);
+}
+
+fn bound_in_context(cx: &App, keystroke: &str, stack: &[KeyContext]) -> bool {
+    let (bindings, _) = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_input(&[Keystroke::parse(keystroke).expect("keystroke")], stack);
+    !bindings.is_empty()
+}
+
+#[test]
+fn terminal_focus_suppresses_an_ordinary_shortcut_but_not_its_own_toggle() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        let registry = ShortcutRegistry::defaults(Platform::Other);
+        let bindings = registry.bindings(cx).expect("registry bindings");
+        rebind_keys(bindings, cx).expect("bound");
+
+        let toggle_keystroke = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.id == TOGGLE_TERMINAL_ID)
+            .and_then(|entry| entry.chord.clone())
+            .expect("toggle terminal is bound")
+            .keystroke(Platform::Other);
+        let refresh_keystroke = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.id == REFRESH_REPOSITORY_ID)
+            .and_then(|entry| entry.chord.clone())
+            .expect("refresh repository is bound")
+            .keystroke(Platform::Other);
+
+        let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
+        let empty_stack: [KeyContext; 0] = [];
+
+        assert!(bound_in_context(cx, &toggle_keystroke, &terminal_stack));
+        assert!(bound_in_context(cx, &refresh_keystroke, &empty_stack));
+        assert!(!bound_in_context(cx, &refresh_keystroke, &terminal_stack));
+    });
 }

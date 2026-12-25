@@ -47,6 +47,12 @@ super::enum_metadata! {
             Axis::Horizontal,
             -1.0,
         ),
+        Terminal => (
+            (theme::TERMINAL_PANEL_MIN_PX, theme::TERMINAL_PANEL_MAX_PX),
+            theme::TERMINAL_PANEL_DEFAULT_PX,
+            Axis::Vertical,
+            -1.0,
+        ),
     }
     bounds: (f32, f32) = 0;
     default_size: f32 = 1;

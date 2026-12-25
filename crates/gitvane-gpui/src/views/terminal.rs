@@ -35,6 +35,7 @@ pub struct TerminalView {
     selecting: bool,
     search_hit: Option<FindHit>,
     font_size_px: f32,
+    redacted: bool,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -74,9 +75,8 @@ impl TerminalView {
             loop {
                 watched.changed().await;
                 let Some(view) = this.upgrade() else { return };
-                match view.update(cx, |view, cx| view.pull_change(cx)) {
-                    Ok(true) => {}
-                    _ => return,
+                if !view.update(cx, |view, cx| view.pull_change(cx)) {
+                    return;
                 }
             }
         })
@@ -92,6 +92,14 @@ impl TerminalView {
             selecting: false,
             search_hit: None,
             font_size_px,
+            redacted: false,
+        }
+    }
+
+    pub fn set_redacted(&mut self, redacted: bool, cx: &mut Context<Self>) {
+        if self.redacted != redacted {
+            self.redacted = redacted;
+            cx.notify();
         }
     }
 
@@ -113,6 +121,22 @@ impl TerminalView {
         }
         self.search_hit = hit;
         cx.notify();
+    }
+
+    pub fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.set_search_hit(None, cx);
+    }
+
+    pub fn step_search(
+        &mut self,
+        query: &str,
+        direction: gitvane_terminal::FindDirection,
+        cx: &mut Context<Self>,
+    ) {
+        match self.session.find(query, direction, self.search_hit) {
+            Ok(hit) => self.set_search_hit(hit, cx),
+            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+        }
     }
 
     fn pull_change(&mut self, cx: &mut Context<Self>) -> bool {
@@ -170,6 +194,7 @@ impl Render for TerminalView {
         let search_hit = self.search_hit;
         let entity = cx.entity();
         let selector_id = self.id;
+        let redacted = self.redacted;
         div()
             .id(terminal_surface_id(selector_id))
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
@@ -183,9 +208,12 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::handle_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::handle_scroll_wheel))
-            .child(terminal_canvas(snapshot, palette, style, search_hit))
-            .child(input_overlay(entity))
+            .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .when(!redacted, |element| {
+                element
+                    .child(terminal_canvas(snapshot, palette, style, search_hit))
+                    .child(input_overlay(entity))
+            })
     }
 }
 

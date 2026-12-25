@@ -1,9 +1,8 @@
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gitvane_terminal::{
-    GridSize, KeyCode, KeyPress, Session, SessionChange, SessionEndReason, SpawnRequest,
-};
+use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
 use shared_errors::Error;
 
 use crate::copy;
@@ -26,6 +25,7 @@ impl fmt::Display for TerminalTabId {
 pub enum TerminalEndReason {
     Exited { code: i32 },
     Signaled { signal: i32 },
+    Failed { kind: std::io::ErrorKind },
 }
 
 impl From<SessionEndReason> for TerminalEndReason {
@@ -33,6 +33,7 @@ impl From<SessionEndReason> for TerminalEndReason {
         match reason {
             SessionEndReason::Exited { code } => TerminalEndReason::Exited { code },
             SessionEndReason::Signaled { signal } => TerminalEndReason::Signaled { signal },
+            SessionEndReason::Failed { kind } => TerminalEndReason::Failed { kind },
         }
     }
 }
@@ -42,6 +43,7 @@ impl TerminalEndReason {
         match self {
             TerminalEndReason::Exited { code } => copy::terminal_exited_message(code),
             TerminalEndReason::Signaled { signal } => copy::terminal_signaled_message(signal),
+            TerminalEndReason::Failed { .. } => copy::TERMINAL_SHELL_FAILED.to_owned(),
         }
     }
 
@@ -61,7 +63,7 @@ pub struct TerminalOpenRequest {
     pub directory: PathBuf,
     pub size: GridSize,
     pub descriptor_limit: Option<u64>,
-    pub environment: Vec<(String, String)>,
+    pub environment: Vec<(OsString, OsString)>,
 }
 
 fn default_tab_name(directory: &Path) -> String {
@@ -123,8 +125,9 @@ impl TerminalTab {
     }
 
     pub fn is_busy(&self) -> bool {
-        matches!(self.status, TerminalTabStatus::Running)
-            && self.session.as_ref().is_some_and(|session| !session.is_ended())
+        self.session
+            .as_ref()
+            .is_some_and(|session| matches!(session.running_program(), Ok(Some(_))))
     }
 
     pub fn poll(&mut self) -> Option<SessionChange> {
@@ -275,13 +278,5 @@ pub enum TerminalPanelAction {
 }
 
 pub fn send_text(session: &Session, text: &str) -> Result<(), Error> {
-    for character in text.chars() {
-        let key = if character == '\n' {
-            KeyPress { code: KeyCode::Enter, modifiers: Default::default() }
-        } else {
-            KeyPress { code: KeyCode::Char(character), modifiers: Default::default() }
-        };
-        session.send_key(key)?;
-    }
-    Ok(())
+    session.send_text(text)
 }

@@ -9,6 +9,7 @@ impl Render for AppShell {
             window.focus(&self.root_focus, cx);
         }
         self.sync_footer_review(cx);
+        self.sync_terminal_footer(cx);
         let content: AnyElement =
             match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
                 (ShellPage::Settings, Some(settings), _, _) => settings.clone().into_any_element(),
@@ -222,6 +223,17 @@ impl Render for AppShell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.tab_drag_finished(cx)),
             )
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.terminal_drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.terminal_drag_end(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.terminal_drag_end(cx)),
+            )
             .on_action(cx.listener(|this, action: &crate::atoms::OpenMarkdownLink, _, cx| {
                 this.open_markdown_link(&action.0, cx)
             }))
@@ -374,6 +386,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &quit::QuitApplication, _, cx| this.quit_or_ask(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                    this.toggle_terminal(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
             .on_action(Self::zoom_listener::<ZoomIn>(ReviewAction::Zoom(1), InterfaceZoom::In, cx))
@@ -438,6 +455,7 @@ impl Render for AppShell {
                             .child(content),
                     ),
             )
+            .children(self.terminal_panel(cx))
             .child(
                 div()
                     .absolute()
@@ -453,6 +471,7 @@ impl Render for AppShell {
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .child(self.feedback.clone())
+            .children(self.terminal_quit_overlay(cx))
             .children(window_resize_edges(window))
     }
 }

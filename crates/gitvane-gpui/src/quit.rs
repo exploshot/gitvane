@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};
+use gpui::{App, AsyncApp, Entity, KeyBinding, KeyBindingContextPredicate, Window, actions};
 use shared_errors::{Error, Result};
 use store::{CacheCompaction, CacheInstance, StoreHandle, compact_cache_store, seal_cache_store};
 use tokio::runtime::Handle;
@@ -36,6 +36,7 @@ const CACHE_COMPACTION_OPERATION: &str = "cache_compaction";
 const CACHE_NOT_SEALED: &str = "the cache was not sealed; the next start repairs it";
 const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
+const OUTSIDE_TERMINAL_CONTEXT: &str = "!Terminal";
 
 pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(budget, work)
@@ -213,8 +214,17 @@ pub fn route_window_close_through_drain(window: &Window, cx: &App) {
     });
 }
 
+fn quit_context() -> Result<Option<Rc<KeyBindingContextPredicate>>> {
+    match Platform::current() {
+        Platform::Mac => Ok(None),
+        Platform::Other => KeyBindingContextPredicate::parse(OUTSIDE_TERMINAL_CONTEXT)
+            .map(|predicate| Some(Rc::new(predicate)))
+            .map_err(|error| Error::Validation { reason: error.to_string() }),
+    }
+}
+
 pub fn binding(keystroke: &str, cx: &App) -> Result<KeyBinding> {
-    KeyBinding::load(keystroke, Box::new(QuitApplication), None, false, None, cx)
+    KeyBinding::load(keystroke, Box::new(QuitApplication), quit_context()?, false, None, cx)
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 

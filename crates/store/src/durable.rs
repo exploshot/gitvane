@@ -30,6 +30,7 @@ const IDENTITY_OPERATION: &str = "durable_store_identity";
 const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
 const PULL_REQUEST_PANES_KEY: &str = "pull_request_panes";
 const REVIEW_PANES_KEY: &str = "review_panes";
+const TERMINAL_PANEL_HEIGHT_KEY: &str = "terminal_panel_height";
 const PASSWORD_VAULT_KEY_PREFIX: &str = "password_vault/";
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
 const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
@@ -73,6 +74,14 @@ pub fn get_review_panes(store: &SqlStore) -> Result<Option<SavedPaneWidths>, Err
 
 pub fn put_review_panes(store: &SqlStore, panes: &SavedPaneWidths) -> Result<(), Error> {
     write_record(store, &APP_SETTINGS, REVIEW_PANES_KEY, panes)
+}
+
+pub fn get_terminal_panel_height(store: &SqlStore) -> Result<Option<f32>, Error> {
+    read_record(store, &APP_SETTINGS, TERMINAL_PANEL_HEIGHT_KEY)
+}
+
+pub fn put_terminal_panel_height(store: &SqlStore, height: f32) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, TERMINAL_PANEL_HEIGHT_KEY, &height)
 }
 
 pub fn get_scheduled_advisory_corpus_snapshot(

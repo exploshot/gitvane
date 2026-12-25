@@ -167,6 +167,10 @@ impl FeedbackView {
         .detach();
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn show(&mut self, cx: &mut Context<Self>) {
         let capture =
             !self.open && self.form.pending() == FeedbackPending::Idle && !self.form.has_view();

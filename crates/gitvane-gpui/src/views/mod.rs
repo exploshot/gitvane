@@ -52,7 +52,7 @@ pub use settings::{
     SettingsClosed, SettingsView,
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
-pub use status_footer::StatusFooter;
+pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
 
 fn stage_width(window: &gpui::Window) -> f32 {

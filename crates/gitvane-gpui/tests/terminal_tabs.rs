@@ -29,12 +29,12 @@ fn open_close_activates_the_remaining_tab() {
 }
 
 #[test]
-fn newly_opened_tab_is_running_and_busy() {
+fn newly_opened_tab_is_running_but_not_busy() {
     let mut tabs = TerminalTabs::new();
     let id = tabs.open(request()).expect("tab opens");
     let tab = tabs.tab(id).expect("tab exists");
     assert_eq!(tab.status(), &TerminalTabStatus::Running);
-    assert!(tab.is_busy());
+    assert!(!tab.is_busy(), "an idle shell prompt is not a running program");
 }
 
 #[test]
@@ -80,4 +80,22 @@ fn exiting_the_shell_marks_the_tab_ended() {
     tabs.poll(id);
     assert!(matches!(tabs.tab(id).expect("tab exists").status(), TerminalTabStatus::Ended(_)));
     assert!(!tabs.tab(id).expect("tab exists").is_busy());
+}
+
+#[test]
+fn a_running_foreground_program_makes_the_tab_busy() {
+    let mut tabs = TerminalTabs::new();
+    let id = tabs.open(request()).expect("tab opens");
+    let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
+    gitvane_gpui::model::terminal_send_text(&session, "sleep 2\n")
+        .expect("sleep is accepted as input");
+
+    let deadline = Instant::now() + POLL_BUDGET;
+    while Instant::now() < deadline && !tabs.tab(id).expect("tab exists").is_busy() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        tabs.tab(id).expect("tab exists").is_busy(),
+        "a running foreground program was not detected as busy"
+    );
 }

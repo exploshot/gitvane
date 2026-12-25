@@ -205,6 +205,14 @@ mod support;
 mod switch_dialog;
 #[path = "../tab_model.rs"]
 mod tab_model;
+#[path = "../terminal_canvas.rs"]
+mod terminal_canvas;
+#[path = "../terminal_colors.rs"]
+mod terminal_colors;
+#[path = "../terminal_panel.rs"]
+mod terminal_panel;
+#[path = "../terminal_tabs.rs"]
+mod terminal_tabs;
 #[path = "../triage_l3715.rs"]
 mod triage_l3715;
 #[path = "../uasset_preview.rs"]

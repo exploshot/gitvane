@@ -1,6 +1,39 @@
+use gitvane_terminal::TerminalLinkKind;
+
 use super::*;
 
 impl RepositoryView {
+    pub fn open_terminal_link(&mut self, link: TerminalLinkKind, cx: &mut Context<Self>) {
+        match link {
+            TerminalLinkKind::CommitId(sha) => self.reveal_commit(&sha, cx),
+            TerminalLinkKind::FilePath { path, line, .. } => {
+                self.open_terminal_file_link(path, line, cx)
+            }
+            TerminalLinkKind::WebAddress(_) => {}
+        }
+    }
+
+    fn open_terminal_file_link(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
+        let absolute = Path::new(&path);
+        let relative = match absolute.strip_prefix(&self.path) {
+            Ok(relative) => relative.to_string_lossy().into_owned(),
+            Err(_) => path.clone(),
+        };
+        let head = match &self.state {
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
+            _ => None,
+        };
+        let Some(repo_path) = self.path.to_str() else {
+            cx.reveal_path(absolute);
+            return;
+        };
+        match (head, git_engine::resolve_workdir_file(repo_path, &relative)) {
+            (Some(head), Ok(_)) => {
+                self.open_revision_file_at_line(head, relative, line.map(|line| line as usize), cx)
+            }
+            _ => cx.reveal_path(absolute),
+        }
+    }
     pub(super) fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         if self.code_search.scope() == scope {
             return;

@@ -79,7 +79,9 @@ fn main() {
     if let Err(error) = gitvane_core::feedback_log::initialize() {
         fail(STAGE_LOGGING, error);
     }
-    let descriptor_failure = raise_descriptor_limit().err();
+    let descriptor_raise = raise_descriptor_limit();
+    let descriptor_limit_previous = descriptor_raise.as_ref().ok().map(|raise| raise.previous);
+    let descriptor_failure = descriptor_raise.err();
     let tokio_runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),
@@ -432,7 +434,8 @@ fn main() {
             cx.new(|cx| {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)
                     .with_repository(repository_runtime, cx)
-                    .with_settings(settings_store, managed_backend.clone(), cx);
+                    .with_settings(settings_store, managed_backend.clone(), cx)
+                    .with_terminal_descriptor_limit(descriptor_limit_previous);
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell

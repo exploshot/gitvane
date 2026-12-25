@@ -374,11 +374,16 @@ async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
             .await
             .unwrap();
     }
-    let head =
-        pushed_head(&store, repository.path(), "fork", "pushed".to_owned(), "topic".to_owned())
-            .await
-            .unwrap()
-            .unwrap();
+    let head = pushed_head(
+        &store,
+        repository.workdir().unwrap(),
+        "fork",
+        "pushed".to_owned(),
+        "topic".to_owned(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(
         (head.key.repository_remote_id.as_str(), head.key.full_path.as_str()),
         ("20", "me/project")

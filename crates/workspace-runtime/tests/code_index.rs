@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{
-    CodeIndexReport, CodeIndexService, CodeSearchReport, secret_lines,
+    CodeIndexReport, CodeIndexService, CodeSearchReport, holds_config_secret, secret_lines,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -156,12 +156,17 @@ fn environment_names_for_passwords_and_tokens_are_kept_back() {
         "SMTP_PWD='hunter2'",
         "KEY_PASSPHRASE=correcthorse",
         "      DB_PASS: hunter2",
+        "  \"DB_PASS\": \"hunter2\",",
     ] {
         assert_eq!(secret_lines(&[line]), [true], "{line}");
     }
     for line in [
         "DB_PASS=",
         "DB_PASS=$OTHER_PASS",
+        "DB_PASS=\"$OTHER_PASS\"",
+        "TOKEN=\"$GITHUB_TOKEN\"",
+        "TOKEN=\"${GITHUB_TOKEN}\"",
+        "PWD=\"$(pwd)\"",
         "COMPASS=northwards",
         "--- PASS: TestLogin1 (0.00s)",
         "const END_TOKEN: &str = \"finished\";",
@@ -169,6 +174,27 @@ fn environment_names_for_passwords_and_tokens_are_kept_back() {
         "token=next_token,",
     ] {
         assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
+fn lower_case_names_count_only_in_configuration_files() {
+    for line in ["db_pass: hunter2", "+token = \"walnut42\"", "spring.mail.pwd=hunter2"] {
+        for path in ["deploy/app.yaml", "app.toml", ".env.example"] {
+            assert!(holds_config_secret(path, &[line]), "{path}: {line}");
+        }
+        assert!(!holds_config_secret("src/lexer.rs", &[line]), "{line}");
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+    for line in [
+        "token: ${{ secrets.DEPLOY_TOKEN_2 }}",
+        "token = \"$TOKEN_2\"",
+        "id-token: write",
+        "max_token: 128000",
+        "pwd: /home/app1",
+        "bypass: release2",
+    ] {
+        assert!(!holds_config_secret("app.yaml", &[line]), "{line}");
     }
 }
 

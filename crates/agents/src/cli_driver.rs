@@ -14,7 +14,7 @@ use shared_errors::{
     AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{AccountId, AccountToolKind};
-use shared_types::agent_runtime::AgentRunInput;
+use shared_types::agent_runtime::{AgentRunInput, IsolationClass};
 use shared_types::agent_tooling::{
     AGENT_CLI_TOOL_TIMEOUT, AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField,
     ResetTime, ToolIdentifier,
@@ -34,6 +34,7 @@ pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 pub(crate) const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CLAUDE_TOOLS_FLAG: &str = "--tools";
 const CLAUDE_BUNDLE_TOOL: &str = "mcp__gitvane_conflict_bundle__read_chunk";
 pub(crate) const CONFLICT_BUNDLE_SERVER: &str = "gitvane_conflict_bundle";
 const GUEST_BUNDLE_READER: &str = "/etc/gitvane/conflict-bundle-reader.py";
@@ -1104,9 +1105,16 @@ impl GuestCommandSpec {
             .collect()
     }
 
-    pub fn restricted_to_reading(mut self) -> Result<Self> {
-        if self.program != CODEX_PROGRAM {
-            return Ok(self);
+    pub fn restricted_to_reading(mut self, isolation: IsolationClass) -> Result<Self> {
+        let without_tools = self
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == CLAUDE_TOOLS_FLAG && pair[1].is_empty());
+        match (self.program, isolation) {
+            (CLAUDE_PROGRAM, _) if without_tools => return Ok(self),
+            (ANTIGRAVITY_PROGRAM, IsolationClass::MicroVm) => return Ok(self),
+            (CODEX_PROGRAM, IsolationClass::MicroVm) => {}
+            _ => return Err(rejected(AgentToolingRejection::Denied)),
         }
         let sandbox = self
             .arguments
@@ -1325,7 +1333,7 @@ impl AgentCliDriver for ClaudeCodeDriver {
             arguments.push(CLAUDE_BUNDLE_TOOL.to_owned());
         }
         arguments.extend([
-            "--tools".to_owned(),
+            CLAUDE_TOOLS_FLAG.to_owned(),
             String::new(),
             "--permission-mode".to_owned(),
             "dontAsk".to_owned(),

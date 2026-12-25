@@ -235,11 +235,8 @@ impl PreparedLaneLaunch {
     }
 
     pub fn restricted_to_reading(self, isolation: IsolationClass) -> Result<Self> {
-        let command = self.command().clone();
-        if isolation == IsolationClass::Host && command.program != CLAUDE_PROGRAM {
-            return Err(rejected(AgentToolingRejection::Denied));
-        }
-        Ok(self.with_command(command.restricted_to_reading()?))
+        let command = self.command().clone().restricted_to_reading(isolation)?;
+        Ok(self.with_command(command))
     }
 
     pub fn with_command(self, command: GuestCommandSpec) -> Self {

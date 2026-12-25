@@ -13,7 +13,7 @@ use shared_errors::{
     AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountToolKind;
-use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText};
+use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText, IsolationClass};
 use shared_types::agent_tooling::{
     AgentStreamEvent, CliSessionId, LimitKind, ModelField, ResetTime,
 };
@@ -451,7 +451,8 @@ fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> 
     let command = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request(CODEX_MODEL)?)?;
     let writes = "workspace-write".to_owned();
     assert!(command.arguments.contains(&writes));
-    let restricted = command.restricted_to_reading()?.arguments;
+    assert!(command.clone().restricted_to_reading(IsolationClass::Host).is_err());
+    let restricted = command.restricted_to_reading(IsolationClass::MicroVm)?.arguments;
     let sandboxes: Vec<_> = restricted
         .windows(2)
         .filter(|pair| pair[0] == "--sandbox")
@@ -462,7 +463,15 @@ fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> 
     assert!(!restricted.contains(&writes));
     let claude =
         ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request(CLAUDE_MODEL)?)?;
-    assert!(claude.clone().restricted_to_reading()? == claude);
+    assert!(claude.clone().restricted_to_reading(IsolationClass::Host)? == claude);
+    let with_tools = GuestCommandSpec { arguments: Vec::new(), ..claude.clone() };
+    let unknown = GuestCommandSpec { program: "/bin/other", ..claude.clone() };
+    let antigravity = GuestCommandSpec { program: "/bin/agy", ..claude };
+    assert!(antigravity.clone().restricted_to_reading(IsolationClass::MicroVm).is_ok());
+    assert!(antigravity.restricted_to_reading(IsolationClass::Host).is_err());
+    for refused in [with_tools, unknown] {
+        assert!(refused.restricted_to_reading(IsolationClass::MicroVm).is_err());
+    }
     Ok(())
 }
 

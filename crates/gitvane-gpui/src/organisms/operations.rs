@@ -416,11 +416,10 @@ fn hunk_choice_buttons(
     hunk_choices(ours, theirs).into_iter().map(move |(slug, label, pick)| {
         text_action(
             conflict_hunk_id(index, slug),
-            label.clone(),
+            middle_ellipsis(&label, theme::CONFLICT_TAKE_LABEL_MAX_CHARS),
             press(action_click(&on_action, OperationAction::ChooseHunk(index, pick))),
         )
-        .min_w_0()
-        .truncate()
+        .flex_none()
         .hint(label)
     })
 }
@@ -435,16 +434,19 @@ fn hunk_rows<'a>(
     (0..editor.hunks()).filter_map(move |index| {
         let state = editor.hunk_state(index)?;
         Some(
-            layout::inline(layout::LOOSE)
+            layout::wrap(layout::LOOSE)
+                .items_center()
                 .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
                 .child(
                     muted_text(SharedString::from(copy::conflict_hunk_label(
                         index,
-                        hunk_state_label(state, ours, theirs),
+                        hunk_state_label(
+                            state,
+                            &middle_ellipsis(ours, theme::CONFLICT_TAKE_LABEL_MAX_CHARS),
+                            &middle_ellipsis(theirs, theme::CONFLICT_TAKE_LABEL_MAX_CHARS),
+                        ),
                     )))
-                    .w(px(theme::CONFLICT_HUNK_LABEL_WIDTH_PX))
-                    .flex_none()
-                    .truncate(),
+                    .flex_none(),
                 )
                 .children(hunk_choice_buttons(index, ours, theirs, on_action)),
         )

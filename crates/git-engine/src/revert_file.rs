@@ -15,7 +15,7 @@ use crate::diff::resolve_tree;
 use crate::discard::{
     DiscardRequest, Files, GITLINK_MODE, capture_around, holds_repository, index_entry,
 };
-use crate::external_filter::with_clean_filters;
+use crate::external_filter::{FilterUse, with_clean_filters, with_filters};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::lfs_pointer::{PointerContent, is_lfs_pointer, resolve_pointer_content};
 use crate::repository::{core_symlinks_enabled, enabled_by_default, git_err, open_repository};
@@ -208,7 +208,9 @@ pub fn revert_file(
         }
         Ok(())
     };
-    if old.is_some_and(|(_, mode)| mode != LINK_MODE) {
+    if old.is_some_and(|(_, mode)| mode != LINK_MODE)
+        && crate::agent_worktrees::is_managed_filter_worktree(&repo)?
+    {
         for path in &paths {
             check_filters(&repo, path)?;
         }
@@ -226,11 +228,13 @@ pub fn revert_file(
                 match resolve_pointer_content(&repo, blob.content(), MAX_REVERT_FILE_BYTES)? {
                     PointerContent::Found { bytes } => bytes,
                     PointerContent::NotAPointer if !is_lfs_pointer(blob.content()) => {
-                        worktree_blob_content(
+                        let entry = index_entry(previous.as_bytes().to_vec(), oid, mode);
+                        with_filters(
                             &repo,
-                            previous,
-                            &index_entry(previous.as_bytes().to_vec(), oid, mode),
-                            blob.content(),
+                            GitEnvironmentPolicy::ScrubInherited,
+                            FilterUse::Checkout,
+                            &|| Ok(()),
+                            || worktree_blob_content(&repo, previous, &entry, blob.content()),
                         )?
                     }
                     PointerContent::NotOnComputer { .. } => {

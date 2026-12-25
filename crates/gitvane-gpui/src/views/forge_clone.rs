@@ -25,12 +25,13 @@ use crate::jobs::{BackgroundJobs, tracked_view};
 use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{ForgeAction, ForgeBrowser, WizardStep};
 use crate::organisms::{
-    ForgeRowMode, ModalSections, ModalShell, forge_repositories, modal_bar, modal_footer,
-    modal_shell,
+    ForgeRowMode, ModalSections, ModalShell, clone_folder_note, forge_repositories, modal_bar,
+    modal_footer, modal_shell,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
+use workspace_runtime::local_clone::clone_folder_is_missing;
 
 pub enum ForgeCloneEvent {
     Close,
@@ -301,6 +302,7 @@ impl ForgeCloneView {
                     copy::FORGE_FOLDER,
                     copy::home_relative(&self.folder)
                 )))
+                .child(clone_folder_note(clone_folder_is_missing(&self.folder)))
                 .child(layout::inline(layout::NORMAL).child(tab_reachable(button(
                     ButtonKind::Secondary,
                     FORGE_BROWSE_ID,

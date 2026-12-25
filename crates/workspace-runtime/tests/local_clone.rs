@@ -178,3 +178,31 @@ fn runtime_clone_publishes_progress_and_records_cli_grant() {
     let gui = store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(gui.grants.len(), 0);
 }
+
+#[test]
+fn a_failed_clone_removes_only_the_folders_it_made() {
+    let root = tempfile::tempdir().unwrap();
+    let canonical_root = root.path().canonicalize().unwrap();
+    let kept = canonical_root.join("kept");
+    fs::create_dir(&kept).unwrap();
+    let destination = kept.join("made/deeper/dest");
+    let registry = LocalCloneRegistry::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::new(NoStoredCredentials),
+    )
+    .creating_missing_folders();
+    let publisher = Arc::new(RecordingPublisher::default());
+    let source = canonical_root.join("no-source");
+    let publisher_for_registry: Arc<dyn CloneProgressPublisher> = publisher.clone();
+    registry
+        .start(
+            request_from(source.to_str().unwrap(), &destination),
+            publisher_for_registry,
+            LocalCloneConsent::Granted,
+        )
+        .unwrap();
+    let (completion, _) = publisher.finished();
+    assert!(matches!(completion, CloneCompletion::Failed { .. }));
+    assert!(kept.is_dir());
+    assert!(!kept.join("made").exists());
+}

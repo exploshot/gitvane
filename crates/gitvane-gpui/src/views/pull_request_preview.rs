@@ -29,8 +29,8 @@ use crate::jobs::{
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
-    PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewViewport,
-    RepositoryPullRequestsAction, preview_export_result, preview_pair_refusal,
+    PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewTarget,
+    PreviewViewport, RepositoryPullRequestsAction, preview_export_result, preview_pair_refusal,
     preview_rejection_line,
 };
 use crate::organisms::{
@@ -294,7 +294,7 @@ impl PullRequestPreviewHost {
         let run = PreviewRun { side, stopping: action == PreviewAction::Stop };
         let model = self.preview_side_mut(side);
         match action {
-            PreviewAction::AskInstallRuntime => self.install_confirm = !self.installing,
+            PreviewAction::AskInstallRuntime => self.install_confirm = !self.preview.installing,
             PreviewAction::CancelInstallRuntime => self.install_confirm = false,
             PreviewAction::InstallRuntime => self.install_runtime(cx),
             PreviewAction::Inspect => {
@@ -405,12 +405,17 @@ impl PullRequestPreviewHost {
             PreviewAction::Refresh => {
                 if let Some(identity) = model.begin_refresh() {
                     self.preview_pages.side_mut(side).take_if(|page| page.view.is_none());
+                    cx.emit(PreviewPreflightRefreshed);
+                    let target = PreviewTarget {
+                        pull_request_id: identity.pull_request_id,
+                        revision: identity.revision,
+                    };
                     self.finish_preview(
                         run,
                         copy::JOB_REFRESHING_PREVIEW,
                         copy::PREVIEW_REFRESH_FAILED,
-                        runtime.preview_session(path, identity),
-                        PreviewModel::apply_session,
+                        runtime.preview_open(path, target),
+                        PreviewModel::apply_open,
                         cx,
                     );
                 }
@@ -457,16 +462,24 @@ impl PullRequestPreviewHost {
         cx.notify();
     }
 
+    fn set_installing(&mut self, installing: bool) {
+        for side in PREVIEW_SIDES {
+            self.preview_side_mut(side).installing = installing;
+        }
+    }
+
     fn install_runtime(&mut self, cx: &mut Context<Self>) {
         self.install_confirm = false;
-        self.installing = true;
+        self.set_installing(true);
         let installing = self.runtime.preview_guest_install();
         self.spawn_tracked(
             copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
             installing,
             cx,
             |view, outcome, cx| {
-                view.installing = false;
+                view.set_installing(false);
+                cx.emit(PreviewPreflightRefreshed);
+                cx.notify();
                 match outcome {
                     Ok(()) => {
                         for side in PREVIEW_SIDES {
@@ -1058,8 +1071,11 @@ pub(crate) struct PullRequestPreviewHost {
     modal: super::repository::modal_focus::ModalFocus,
     preview_modal_open: bool,
     install_confirm: bool,
-    installing: bool,
 }
+
+pub(crate) struct PreviewPreflightRefreshed;
+
+impl gpui::EventEmitter<PreviewPreflightRefreshed> for PullRequestPreviewHost {}
 
 crate::jobs::tracked_view!(PullRequestPreviewHost);
 
@@ -1133,7 +1149,6 @@ impl PullRequestPreviewHost {
             modal: super::repository::modal_focus::ModalFocus::new(cx),
             preview_modal_open: false,
             install_confirm: false,
-            installing: false,
         }
     }
 

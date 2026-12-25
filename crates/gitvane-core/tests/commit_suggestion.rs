@@ -1,14 +1,19 @@
+use std::future::ready;
+use std::path::PathBuf;
+
 use gitvane_core::commit_suggestion::{
-    AmendDiffPlan, amend_diff_plan, amend_old_message, author_style, check_not_merging,
-    linked_issue, material_from_diff, parse_previous_suggestion, parse_suggested_message,
+    AmendDiffPlan, CommitSuggestionMaterialRequest, amend_diff_plan, amend_old_message,
+    author_style, check_not_merging, gather_commit_suggestion_material, linked_issue,
+    material_from_diff, parse_previous_suggestion, parse_suggested_message,
     stored_ticket_from_branch, ticket_from_branch, validate_hint,
 };
 use shared_errors::{CommitSuggestionRefusal, Error};
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
-    RepositoryTrackerBinding, Signature,
+    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, GraphPage,
+    MessageInsights, MessageUnavailableReason, RepositoryTrackerBinding, Signature,
 };
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 fn signature(email: &str) -> Signature {
     Signature {
@@ -275,15 +280,20 @@ fn linked_issue_prefers_a_bound_prefix_over_the_branch_sample() {
         prefixes: vec!["NGG".to_owned()],
     }];
     assert_eq!(
-        linked_issue("feat/4380-suggest-message", &bindings, &["OTHER".to_owned()]),
+        linked_issue(Some("feat/4380-suggest-message"), &bindings, &["OTHER".to_owned()]),
         Some("NGG-4380".to_owned())
     );
     assert_eq!(
-        linked_issue("feat/4380-suggest-message", &[], &["NGG".to_owned()]),
+        linked_issue(Some("feat/4380-suggest-message"), &[], &["NGG".to_owned()]),
         Some("NGG-4380".to_owned()),
         "falls back to the sampled ticket keys when nothing is bound"
     );
-    assert_eq!(linked_issue("feat/4380-suggest-message", &[], &[]), None);
+    assert_eq!(linked_issue(Some("feat/4380-suggest-message"), &[], &[]), None);
+    assert_eq!(
+        linked_issue(None, &bindings, &["NGG".to_owned()]),
+        None,
+        "a detached HEAD has no branch to read a ticket from"
+    );
 }
 
 #[test]
@@ -303,6 +313,143 @@ fn amend_diff_plan_picks_the_parent_when_one_exists() {
         amend_diff_plan("head-sha", None),
         AmendDiffPlan::NoParent { new_sha: "head-sha".to_owned() }
     );
+}
+
+fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
+    GraphPage {
+        snapshot_id: String::new(),
+        refs: Vec::new(),
+        nodes,
+        layout: Vec::new(),
+        opening_rails: Vec::new(),
+        open_lanes: Default::default(),
+        next_cursor: None,
+        has_more: false,
+    }
+}
+
+fn no_rules_insights(ticket_keys: Vec<String>) -> MessageInsights {
+    MessageInsights {
+        ticket_keys,
+        ..MessageInsights::unavailable(MessageUnavailableReason::Repository)
+    }
+}
+
+fn material_request(amend: bool, head_sha: Option<&str>) -> CommitSuggestionMaterialRequest {
+    CommitSuggestionMaterialRequest {
+        amend,
+        head_sha: head_sha.map(str::to_owned),
+        identity_email: Some("a@example.test".to_owned()),
+        branch: Some("feat/4380-suggest-message".to_owned()),
+        bindings: Vec::new(),
+        hint: CommitSuggestionHint {
+            kind: CommitSuggestionHintKind::New,
+            typed_text: None,
+            previous: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn gathering_plain_material_reads_the_working_diff_and_skips_the_amend_history() {
+    let files = vec![diff_file(
+        Some("src/lib.rs"),
+        Some("src/lib.rs"),
+        DiffFileStatus::Modified,
+        vec![hunk(vec![(DiffLineOrigin::Addition, "fn added() {}")])],
+    )];
+    let read = move |_path: PathBuf, operation: ReadOperation| {
+        let result = match operation {
+            ReadOperation::CommitMessageRules {} => ReadResult::CommitMessageRules(Vec::new()),
+            ReadOperation::MessageInsights { .. } => {
+                ReadResult::MessageInsights(no_rules_insights(vec!["NGG".to_owned()]))
+            }
+            ReadOperation::GraphPage { .. } => ReadResult::GraphPage(empty_graph_page(Vec::new())),
+            ReadOperation::Diff { target } => {
+                assert_eq!(target, shared_types::DiffTarget::IndexToHead);
+                ReadResult::Diff(files.clone())
+            }
+            other => panic!("unexpected read in a plain-change gather: {other:?}"),
+        };
+        ready(Ok::<ReadResult, Error>(result))
+    };
+    let material = gather_commit_suggestion_material(
+        PathBuf::from("/repo"),
+        material_request(false, None),
+        read,
+    )
+    .await
+    .expect("plain material gathers");
+    assert!(material.instruction.contains("NGG-4380"));
+    assert_eq!(material.material.len(), 1);
+    assert_eq!(material.material[0].path, "src/lib.rs");
+    assert!(String::from_utf8_lossy(&material.material[0].content).contains("fn added() {}"));
+}
+
+#[tokio::test]
+async fn gathering_amend_material_without_a_head_commit_is_refused() {
+    let read = |_path: PathBuf, _operation: ReadOperation| {
+        ready(Ok::<ReadResult, Error>(ReadResult::GraphPage(empty_graph_page(Vec::new()))))
+    };
+    let outcome = gather_commit_suggestion_material(
+        PathBuf::from("/repo"),
+        material_request(true, None),
+        read,
+    )
+    .await;
+    expect_refusal(
+        outcome.expect_err("amend needs a head commit"),
+        CommitSuggestionRefusal::NoCommitToAmend,
+    );
+}
+
+#[tokio::test]
+async fn gathering_amend_material_reads_the_single_parent_diff_and_the_old_message() {
+    let head_commit = CommitNode {
+        sha: "head-sha".to_owned(),
+        parents: vec!["parent-sha".to_owned()],
+        author: signature("a@example.test"),
+        committer: signature("a@example.test"),
+        summary: "fix: old summary".to_owned(),
+        body: Some("why it was done".to_owned()),
+    };
+    let amend_files = vec![diff_file(
+        Some("src/lib.rs"),
+        Some("src/lib.rs"),
+        DiffFileStatus::Modified,
+        vec![hunk(vec![(DiffLineOrigin::Addition, "fn amended() {}")])],
+    )];
+    let read = move |_path: PathBuf, operation: ReadOperation| {
+        let result = match operation {
+            ReadOperation::CommitMessageRules {} => ReadResult::CommitMessageRules(Vec::new()),
+            ReadOperation::MessageInsights { .. } => {
+                ReadResult::MessageInsights(no_rules_insights(Vec::new()))
+            }
+            ReadOperation::GraphPage { request } if request.seed_filter.is_some() => {
+                ReadResult::GraphPage(empty_graph_page(vec![head_commit.clone()]))
+            }
+            ReadOperation::GraphPage { .. } => ReadResult::GraphPage(empty_graph_page(Vec::new())),
+            ReadOperation::Diff { target } => {
+                assert_eq!(
+                    target,
+                    shared_types::DiffTarget::TreeToIndex { old_sha: "parent-sha".to_owned() }
+                );
+                ReadResult::Diff(amend_files.clone())
+            }
+            other => panic!("unexpected read in an amend gather: {other:?}"),
+        };
+        ready(Ok::<ReadResult, Error>(result))
+    };
+    let material = gather_commit_suggestion_material(
+        PathBuf::from("/repo"),
+        material_request(true, Some("head-sha")),
+        read,
+    )
+    .await
+    .expect("amend material gathers");
+    assert!(material.instruction.contains("fix: old summary"));
+    assert!(material.instruction.contains("why it was done"));
+    assert_eq!(material.material[0].path, "src/lib.rs");
 }
 
 #[test]

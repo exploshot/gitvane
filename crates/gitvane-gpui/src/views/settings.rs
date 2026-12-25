@@ -148,6 +148,10 @@ pub struct ProviderAccountsChanged;
 
 impl EventEmitter<ProviderAccountsChanged> for SettingsView {}
 
+pub struct AiHelpSettingsChanged;
+
+impl EventEmitter<AiHelpSettingsChanged> for SettingsView {}
+
 pub struct AgentSetupRequested;
 
 impl EventEmitter<AgentSetupRequested> for SettingsView {}
@@ -759,6 +763,7 @@ impl SettingsView {
                 }
                 if let ManagedCommand::SetAiHelpSettings(settings) = &command {
                     view.ai_help_saved(settings);
+                    cx.emit(AiHelpSettingsChanged);
                 }
                 if command.changes_provider_accounts() {
                     cx.emit(ProviderAccountsChanged);

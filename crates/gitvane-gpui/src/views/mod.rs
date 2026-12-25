@@ -52,8 +52,8 @@ pub use pull_requests::{
 pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
-    AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,
-    SettingsClosed, SettingsView,
+    AgentSetupRequested, AiHelpSettingsChanged, ForgeWizardRequested, ProviderAccountsChanged,
+    SettingsApplied, SettingsClosed, SettingsView,
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::StatusFooter;

@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -10,12 +12,13 @@ use shared_types::commit_suggestion::{
 };
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{
-    CommitMessageRule, CommitNode, DiffFile, DiffFileStatus, DiffLineOrigin, MessageInsights,
-    RepositoryTrackerBinding,
+    CommitMessageRule, CommitNode, DiffFile, DiffFileStatus, DiffLineOrigin, DiffTarget,
+    GraphPageRequest, GraphSeedFilter, MessageInsights, RepositoryTrackerBinding,
 };
 use store::SqlStore;
 use tokio::sync::watch;
 use workspace_runtime::message_insights;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, prepare, send,
@@ -225,10 +228,11 @@ pub fn stored_ticket_from_branch(
 }
 
 pub fn linked_issue(
-    branch: &str,
+    branch: Option<&str>,
     bindings: &[RepositoryTrackerBinding],
     ticket_keys: &[String],
 ) -> Option<String> {
+    let branch = branch?;
     stored_ticket_from_branch(branch, bindings).or_else(|| ticket_from_branch(branch, ticket_keys))
 }
 
@@ -436,4 +440,140 @@ pub async fn send_commit_suggestion(
     let response = send(store, prepared, cancel).await?;
     let message = parse_suggested_message(&response.text)?;
     Ok((message, response))
+}
+
+/// The commit-suggestion material request, shared by `gv commit --suggest` and
+/// the GPUI composer so the reads it takes exist in exactly one place.
+#[derive(Debug, Clone)]
+pub struct CommitSuggestionMaterialRequest {
+    pub amend: bool,
+    pub head_sha: Option<String>,
+    pub identity_email: Option<String>,
+    pub branch: Option<String>,
+    pub bindings: Vec<RepositoryTrackerBinding>,
+    pub hint: CommitSuggestionHint,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommitSuggestionMaterial {
+    pub instruction: String,
+    pub material: Vec<MaterialCandidate>,
+}
+
+async fn amend_material<E, F, Fut>(
+    path: &PathBuf,
+    head_sha: &str,
+    read: &F,
+) -> std::result::Result<(Vec<DiffFile>, String), E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let amend_request = GraphPageRequest {
+        seed_filter: Some(GraphSeedFilter {
+            hidden_refs: Vec::new(),
+            solo_ref: Some(head_sha.to_owned()),
+        }),
+        pinned_sha: None,
+        cursor: None,
+        limit: 1,
+    };
+    let page = read(path.clone(), ReadOperation::GraphPage { request: amend_request })
+        .await?
+        .into_graph_page()?;
+    let commit = page
+        .nodes
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::RevisionNotFound { revision: head_sha.to_owned() })?;
+    let old_message = amend_old_message(&commit.summary, commit.body.as_deref());
+    let plan = amend_diff_plan(head_sha, commit.parents.first().map(String::as_str));
+    let files = match plan {
+        AmendDiffPlan::SingleParent { old_sha } => {
+            read(path.clone(), ReadOperation::Diff { target: DiffTarget::TreeToIndex { old_sha } })
+                .await?
+                .into_diff()?
+        }
+        AmendDiffPlan::NoParent { new_sha } => {
+            let old_files = read(
+                path.clone(),
+                ReadOperation::Diff { target: DiffTarget::EmptyTreeToTree { new_sha } },
+            )
+            .await?
+            .into_diff()?;
+            let new_files =
+                read(path.clone(), ReadOperation::Diff { target: DiffTarget::IndexToHead })
+                    .await?
+                    .into_diff()?;
+            let mut files = old_files;
+            files.extend(new_files);
+            files
+        }
+    };
+    Ok((files, old_message))
+}
+
+/// Collects commit-rules, author-style, linked-issue, amend-diff and sample
+/// material in one place so `gv commit --suggest` and the composer only keep
+/// what is theirs (questions and output) on top of this read.
+pub async fn gather_commit_suggestion_material<E, F, Fut>(
+    path: PathBuf,
+    request: CommitSuggestionMaterialRequest,
+    read: F,
+) -> std::result::Result<CommitSuggestionMaterial, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    check_amend_target(request.amend, request.head_sha.as_deref())?;
+    let rules = read(path.clone(), ReadOperation::CommitMessageRules {})
+        .await?
+        .into_commit_message_rules()?;
+    let insights = read(path.clone(), ReadOperation::MessageInsights { message: None })
+        .await?
+        .into_message_insights()?;
+    let sample_request = GraphPageRequest {
+        seed_filter: None,
+        pinned_sha: None,
+        cursor: None,
+        limit: message_insights::SAMPLE_LIMIT,
+    };
+    let sample = read(path.clone(), ReadOperation::GraphPage { request: sample_request })
+        .await?
+        .into_graph_page()?;
+    let author_commits: Vec<CommitNode> = sample
+        .nodes
+        .into_iter()
+        .filter(|node| Some(node.author.email.as_str()) == request.identity_email.as_deref())
+        .collect();
+    let style = author_style(&author_commits);
+    let ticket = linked_issue(request.branch.as_deref(), &request.bindings, &insights.ticket_keys);
+
+    let (files, amend_old_message_text) = if request.amend {
+        let head_sha = request.head_sha.as_deref().ok_or_else(|| Error::CommitSuggestion {
+            reason: CommitSuggestionRefusal::NoCommitToAmend,
+        })?;
+        let (files, old_message) = amend_material(&path, head_sha, &read).await?;
+        (files, Some(old_message))
+    } else {
+        let files = read(path.clone(), ReadOperation::Diff { target: DiffTarget::IndexToHead })
+            .await?
+            .into_diff()?;
+        (files, None)
+    };
+
+    let mut material = material_from_diff(&files);
+    let has_commit_rules = !rules.is_empty();
+    material.extend(material_from_commit_rules(&rules));
+    let instruction = build_instruction(
+        &insights,
+        &style,
+        ticket.as_deref(),
+        &request.hint,
+        amend_old_message_text.as_deref(),
+        has_commit_rules,
+    );
+    Ok(CommitSuggestionMaterial { instruction, material })
 }

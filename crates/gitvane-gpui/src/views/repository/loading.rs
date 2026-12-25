@@ -167,6 +167,8 @@ impl RepositoryView {
                     self.commit_suggestion.repository_changed(&CommitSuggestionScope {
                         repository: self.path.to_string_lossy().into_owned(),
                         branch,
+                        amend: self.composer.amend(),
+                        staged_signature: self.commit_suggestion_staged_signature(),
                     });
                 }
                 if !self.open_deferred {

@@ -1,19 +1,18 @@
-use gitvane_core::ai_help::{AiHelpAskResponse, MaterialCandidate};
+use gitvane_core::ai_help::AiHelpAskResponse;
 use gitvane_core::commit_suggestion::{
-    AmendDiffPlan, amend_diff_plan, amend_old_message, author_style, build_instruction,
-    linked_issue, material_from_commit_rules, material_from_diff,
+    CommitSuggestionMaterialRequest, gather_commit_suggestion_material,
 };
-use shared_errors::AiHelpRefusal;
-use shared_types::ai_help::AiHelpService;
+use shared_errors::{AiHelpRefusal, Error, Result};
+use shared_types::ai_help::{AiHelpConsentState, AiHelpService};
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 use shared_types::endpoint::RepositoryEndpoint;
 use tokio::sync::watch;
-use workspace_runtime::message_insights::SAMPLE_LIMIT;
+use workspace_runtime::reads::ReadOperation;
 
 use super::*;
 use crate::model::{
-    CommitSuggestionAvailability, CommitSuggestionOutcome, CommitSuggestionStep, ComposerSnapshot,
-    commit_suggestion_availability,
+    CommitSuggestionAvailability, CommitSuggestionOutcome, CommitSuggestionPhase,
+    CommitSuggestionScope, CommitSuggestionStep, ComposerSnapshot, commit_suggestion_availability,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -22,8 +21,10 @@ enum CommitSuggestionConsentAction {
     NotNow,
 }
 
+const STAGED_SIGNATURE_SEPARATOR: char = '\u{1}';
+
 impl RepositoryView {
-    pub(super) fn load_ai_help_off(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_ai_help_off(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.managed_backend() else {
             return;
         };
@@ -33,12 +34,13 @@ impl RepositoryView {
             copy::JOB_LOADING_AI_HELP,
             overview,
             cx,
-            move |view, outcome, cx| {
-                if let Ok(overview) = outcome {
+            move |view, outcome, cx| match outcome {
+                Ok(overview) => {
                     view.ai_help_off =
                         Some(matches!(overview.status.settings.service, AiHelpService::Off));
                     cx.notify();
                 }
+                Err(error) => push_failure(&view.messages, copy::AI_HELP_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -52,10 +54,18 @@ impl RepositoryView {
         }
     }
 
-    fn commit_suggestion_scope(&self) -> CommitSuggestionScope {
+    pub(super) fn commit_suggestion_staged_signature(&self) -> String {
+        let mut staged = self.shown().staged_paths();
+        staged.sort();
+        staged.join(&STAGED_SIGNATURE_SEPARATOR.to_string())
+    }
+
+    pub(super) fn commit_suggestion_scope(&self) -> CommitSuggestionScope {
         CommitSuggestionScope {
             repository: self.path.to_string_lossy().into_owned(),
             branch: self.commit_suggestion_branch(),
+            amend: self.composer.amend(),
+            staged_signature: self.commit_suggestion_staged_signature(),
         }
     }
 
@@ -73,7 +83,7 @@ impl RepositoryView {
         let availability = commit_suggestion_availability(
             remote,
             operation.is_some(),
-            self.ai_help_off.unwrap_or(false),
+            self.ai_help_off == Some(true),
             nothing_staged,
         );
         let disabled_reason: Option<SharedString> = match availability {
@@ -128,135 +138,69 @@ impl RepositoryView {
         let amend = self.composer.amend();
         let head_sha = self.shown().head_sha().map(str::to_owned);
         let identity_email = self.identity.as_ref().map(|identity| identity.email.clone());
-        let branch = scope.branch.clone().unwrap_or_default();
-        let repository = RepositoryEndpoint::Local { path: path.clone() };
-
-        let rules_future = runtime.commit_message_rules(path.clone());
-        let insights_future = runtime.message_insights(path.clone(), None);
+        let branch = scope.branch.clone();
         let bindings_future = backend.tracker_bindings(path.clone());
-        let sample_request = PageRequest {
-            generation: 0,
-            cursor: None,
-            limit: SAMPLE_LIMIT as u32,
-            pinned_sha: None,
-            seed_filter: None,
-        };
-        let sample_future = runtime.graph_page(path.clone(), sample_request, None);
-        let amend_commit_future = amend.then(|| {
-            let request = PageRequest {
-                generation: 0,
-                cursor: None,
-                limit: 1,
-                pinned_sha: None,
-                seed_filter: Some(shared_types::GraphSeedFilter {
-                    hidden_refs: Vec::new(),
-                    solo_ref: Some(head_sha.clone().unwrap_or_default()),
-                }),
-            };
-            runtime.graph_page(path.clone(), request, None)
-        });
-        let plain_diff_future =
-            (!amend).then(|| runtime.working_diff(path.clone(), DiffTarget::IndexToHead));
 
         let (sender, receiver) = watch::channel(false);
         self.commit_suggestion_cancel = Some(sender);
 
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let prepared = async {
-                let rules = rules_future.await?;
-                let insights = insights_future.await?;
                 let bindings = bindings_future.await?;
-                let sample = sample_future.await?;
-                let author_commits: Vec<_> = sample
-                    .nodes
-                    .into_iter()
-                    .filter(|node| identity_email.as_deref() == Some(node.author.email.as_str()))
-                    .collect();
-                let style = author_style(&author_commits);
-                let ticket = linked_issue(&branch, &bindings, &insights.ticket_keys);
-
-                let (files, amend_old_message_text) = match amend_commit_future {
-                    Some(amend_commit_future) => {
-                        let page = amend_commit_future.await?;
-                        let commit = page.nodes.into_iter().next();
-                        let old_message = commit.as_ref().map(|commit| {
-                            amend_old_message(&commit.summary, commit.body.as_deref())
-                        });
-                        let plan = amend_diff_plan(
-                            head_sha.as_deref().unwrap_or_default(),
-                            commit
-                                .as_ref()
-                                .and_then(|commit| commit.parents.first())
-                                .map(String::as_str),
-                        );
-                        let files = match plan {
-                            AmendDiffPlan::SingleParent { old_sha } => {
-                                runtime
-                                    .working_diff(path.clone(), DiffTarget::TreeToIndex { old_sha })
-                                    .await?
-                            }
-                            AmendDiffPlan::NoParent { new_sha } => {
-                                let old_files = runtime
-                                    .working_diff(
-                                        path.clone(),
-                                        DiffTarget::EmptyTreeToTree { new_sha },
-                                    )
-                                    .await?;
-                                let new_files = runtime
-                                    .working_diff(path.clone(), DiffTarget::IndexToHead)
-                                    .await?;
-                                let mut files = old_files;
-                                files.extend(new_files);
-                                files
-                            }
-                        };
-                        (files, old_message)
-                    }
-                    None => {
-                        let future =
-                            plain_diff_future.expect("a non-amend run always reads a plain diff");
-                        (future.await?, None)
-                    }
+                let request = CommitSuggestionMaterialRequest {
+                    amend,
+                    head_sha,
+                    identity_email,
+                    branch,
+                    bindings,
+                    hint,
                 };
-
-                let mut material: Vec<MaterialCandidate> = material_from_diff(&files);
-                let has_commit_rules = !rules.is_empty();
-                material.extend(material_from_commit_rules(&rules));
-                let instruction = build_instruction(
-                    &insights,
-                    &style,
-                    ticket.as_deref(),
-                    &hint,
-                    amend_old_message_text.as_deref(),
-                    has_commit_rules,
-                );
-                backend.commit_suggestion_prepare(repository, instruction, material).await
+                let material = gather_commit_suggestion_material(
+                    path.clone(),
+                    request,
+                    move |read_path, operation: ReadOperation| {
+                        runtime.read_operation(read_path, operation, Ok)
+                    },
+                )
+                .await?;
+                let repository = RepositoryEndpoint::Local { path: path.clone() };
+                backend
+                    .commit_suggestion_prepare(repository, material.instruction, material.material)
+                    .await
             }
             .await;
 
             let prepared = match prepared {
                 Ok(prepared) => prepared,
                 Err(error) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.commit_suggestion.cancel();
-                        push_failure(&view.messages, copy::COMMIT_SUGGESTION_FAILED, &error, cx);
-                        cx.notify();
-                    });
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |view, cx| {
+                            view.commit_suggestion.cancel();
+                            push_failure(
+                                &view.messages,
+                                copy::COMMIT_SUGGESTION_FAILED,
+                                &error,
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    }
                     return;
                 }
             };
             let details = prepared.details();
             let consent = details.consent;
             let size_must_be_shown = details.size_must_be_shown;
-            let Ok(step) = this.update(cx, |view, _| {
-                view.commit_suggestion.decide(&scope, consent, size_must_be_shown)
-            }) else {
+            let Some(view) = this.upgrade() else {
                 return;
             };
+            let step = view.update(cx, |view, _| {
+                view.commit_suggestion.decide(&scope, consent, size_must_be_shown)
+            });
             match step {
                 CommitSuggestionStep::Stale => {}
                 CommitSuggestionStep::Refused(reason) => {
-                    let _ = this.update(cx, |view, cx| {
+                    view.update(cx, |view, cx| {
                         push_failure(
                             &view.messages,
                             copy::COMMIT_SUGGESTION_FAILED,
@@ -267,14 +211,36 @@ impl RepositoryView {
                     });
                 }
                 CommitSuggestionStep::Confirm => {
-                    let _ = this.update(cx, |view, cx| {
+                    let question = if matches!(consent, AiHelpConsentState::NeedsConsent) {
+                        let repository = RepositoryEndpoint::Local { path: path.clone() };
+                        match backend.ai_help_consent_question(repository).await {
+                            Ok(question) => Some(question),
+                            Err(error) => {
+                                view.update(cx, |view, cx| {
+                                    view.commit_suggestion.cancel();
+                                    push_failure(
+                                        &view.messages,
+                                        copy::COMMIT_SUGGESTION_FAILED,
+                                        &error,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    view.update(cx, |view, cx| {
+                        view.commit_suggestion_consent_question = question;
                         view.commit_suggestion_prepared = Some(prepared);
                         cx.notify();
                     });
                 }
                 CommitSuggestionStep::Send => {
                     let sent = backend.commit_suggestion_send(prepared, receiver).await;
-                    let _ = this.update(cx, |view, cx| {
+                    view.update(cx, |view, cx| {
                         view.apply_commit_suggestion_result(&scope, sent, cx);
                     });
                 }
@@ -298,20 +264,36 @@ impl RepositoryView {
         let Some(prepared) = self.commit_suggestion_prepared.take() else {
             return;
         };
-        if !self.commit_suggestion.confirm_allow() {
+        let question = self.commit_suggestion_consent_question.take();
+        let scope = self.commit_suggestion_scope();
+        if !self.commit_suggestion.confirm_allow(&scope) {
+            push_note(
+                &self.messages,
+                copy::COMMIT_SUGGESTION_FAILED,
+                Some(copy::COMMIT_SUGGESTION_CHANGED.to_owned()),
+                cx,
+            );
+            cx.notify();
             return;
         }
         let Some(backend) = self.managed_backend() else {
             return;
         };
-        let scope = self.commit_suggestion_scope();
         let (sender, receiver) = watch::channel(false);
         self.commit_suggestion_cancel = Some(sender);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let sent = backend.commit_suggestion_send(prepared.size_shown(), receiver).await;
-            let _ = this.update(cx, |view, cx| {
-                view.apply_commit_suggestion_result(&scope, sent, cx);
-            });
+            let outcome: Result<(SuggestedCommitMessage, AiHelpAskResponse)> = async {
+                if let Some(question) = question {
+                    backend.set_ai_help_consent(question, true).await?;
+                }
+                backend.commit_suggestion_send(prepared.size_shown(), receiver).await
+            }
+            .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.apply_commit_suggestion_result(&scope, outcome, cx)
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -319,6 +301,7 @@ impl RepositoryView {
 
     fn decline_commit_suggestion(&mut self, cx: &mut Context<Self>) {
         self.commit_suggestion_prepared = None;
+        self.commit_suggestion_consent_question = None;
         self.commit_suggestion.decline();
         cx.notify();
     }
@@ -328,6 +311,7 @@ impl RepositoryView {
             cancel.send_replace(true);
         }
         self.commit_suggestion_prepared = None;
+        self.commit_suggestion_consent_question = None;
         self.commit_suggestion.cancel();
         cx.notify();
     }
@@ -355,7 +339,11 @@ impl RepositoryView {
         self.composer.focus(ComposerField::Summary);
         self.composer.set_active_text(message.title.clone());
         self.composer.focus(ComposerField::Description);
-        self.composer.set_active_text(message.body.clone().unwrap_or_default());
+        if let Some(body) = message.body.clone() {
+            self.composer.set_active_text(body);
+        } else {
+            self.composer.set_active_text(String::new());
+        }
         self.composer.focus(ComposerField::Summary);
     }
 
@@ -395,10 +383,13 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let prepared = self.commit_suggestion_prepared.as_ref()?;
+        let size_only = self.commit_suggestion_consent_question.is_none();
         let on_action = Self::bind(&cx.entity(), Self::commit_suggestion_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),
+            size_only,
             &self.commit_suggestion_focus,
+            &self.commit_suggestion_file_scroll,
             &on_action,
             CommitSuggestionConsentAction::Allow,
             CommitSuggestionConsentAction::NotNow,

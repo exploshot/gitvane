@@ -816,6 +816,7 @@ pub const COMMIT_SUGGEST_OFF_SETTINGS_ID: &str = "commit-suggest-off-settings";
 pub const AI_HELP_CONSENT_SELECTOR: &str = "ai-help-consent";
 pub const AI_HELP_CONSENT_ALLOW_ID: &str = "ai-help-consent-allow";
 pub const AI_HELP_CONSENT_NOT_NOW_ID: &str = "ai-help-consent-not-now";
+pub const AI_HELP_CONSENT_FILE_LIST_ID: &str = "ai-help-consent-file-list";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";

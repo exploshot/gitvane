@@ -12,6 +12,8 @@ pub const COMMIT_SUGGESTION_OFF: &str = "Turn on AI help to suggest a message.";
 pub const COMMIT_SUGGESTION_OFF_SETTINGS: &str = "Settings";
 pub const COMMIT_SUGGESTION_NOTHING_STAGED: &str = "Stage a change first.";
 pub const COMMIT_SUGGESTION_FAILED: &str = "The commit message could not be suggested";
+pub const COMMIT_SUGGESTION_CHANGED: &str =
+    "The staged change, branch or amend choice moved on since this was shown; suggest again.";
 
 pub fn commit_suggestion_operation_blocked(operation_label: &'static str) -> String {
     format!("{operation_label}; suggest a message once it is resolved.")

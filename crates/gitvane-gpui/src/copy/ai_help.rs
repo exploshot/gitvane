@@ -179,6 +179,9 @@ pub const AI_HELP_REVOKE_WARNING: &str =
 pub const AI_HELP_REVOKE_CONFIRM: &str = "Forget consent";
 
 pub const AI_HELP_CONSENT_MODAL_TITLE: &str = "Send this to AI help?";
+pub const AI_HELP_SIZE_MODAL_TITLE: &str = "Send this much?";
+pub const AI_HELP_CONSENT_ALREADY_GRANTED: &str =
+    "Already allowed for this repository and service; only the size needs a look.";
 pub const AI_HELP_CONSENT_ALLOW: &str = "Allow";
 pub const AI_HELP_CONSENT_NOT_NOW: &str = "Not now";
 pub const AI_HELP_CONSENT_INCLUDED_TITLE: &str = "Sent:";

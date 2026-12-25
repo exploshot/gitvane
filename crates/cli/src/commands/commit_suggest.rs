@@ -1,18 +1,16 @@
 use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::commit_suggestion::{
-    AmendDiffPlan, amend_diff_plan, amend_old_message, author_style, build_instruction,
-    check_amend_target, check_not_merging, linked_issue, material_from_commit_rules,
-    material_from_diff, parse_previous_suggestion, prepare_commit_suggestion,
-    send_commit_suggestion, validate_hint,
+    CommitSuggestionMaterialRequest, check_not_merging, gather_commit_suggestion_material,
+    parse_previous_suggestion, prepare_commit_suggestion, send_commit_suggestion, validate_hint,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
+use shared_types::CommitRequest;
 use shared_types::ai_help::AiHelpConsentState;
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
 use shared_types::endpoint::RepositoryEndpoint;
-use shared_types::{CommitRequest, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
-use workspace_runtime::message_insights::{self, SAMPLE_LIMIT};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
@@ -48,7 +46,6 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     };
     let status = target.read(ReadOperation::Status {}).await?.into_status()?;
     check_not_merging(status.merge_state.is_some())?;
-    check_amend_target(args.amend, status.head_sha.as_deref())?;
     let identity_result = target.read(ReadOperation::CommitIdentity {}).await?;
     expect_read!(&identity_result, CommitIdentity(identity), COMMAND);
     let identity = match identity {
@@ -64,53 +61,32 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     let hint = CommitSuggestionHint { kind, typed_text: args.suggest_hint.clone(), previous };
     validate_hint(&hint)?;
 
-    let (files, amend_old_message) = if args.amend {
-        amend_material(target).await?
-    } else {
-        let diff = target
-            .read(ReadOperation::Diff { target: DiffTarget::IndexToHead })
-            .await?
-            .into_diff()?;
-        (diff, None)
-    };
-    let mut material = material_from_diff(&files);
-    let staged_paths = material.iter().map(|candidate| candidate.path.clone()).collect();
-
-    let rules =
-        target.read(ReadOperation::CommitMessageRules {}).await?.into_commit_message_rules()?;
-    let has_commit_rules = !rules.is_empty();
-    material.extend(material_from_commit_rules(&rules));
-
-    let history_request =
-        GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: SAMPLE_LIMIT };
-    let page = target
-        .read(ReadOperation::GraphPage { request: history_request })
-        .await?
-        .into_graph_page()?;
-    let author_commits: Vec<_> =
-        page.nodes.into_iter().filter(|node| node.author.email == identity.email).collect();
-    let style = author_style(&author_commits);
-    let sample = message_insights::sample(&author_commits, staged_paths, true);
-    let insights = message_insights::analyze_sample(&sample, None);
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let bindings = store::get_repository_tracker_bindings(&store, local.path())?;
-    let ticket = status
-        .head
-        .as_deref()
-        .and_then(|branch| linked_issue(branch, &bindings, &insights.ticket_keys));
-    let instruction = build_instruction(
-        &insights,
-        &style,
-        ticket.as_deref(),
-        &hint,
-        amend_old_message.as_deref(),
-        has_commit_rules,
-    );
+    let material_request = CommitSuggestionMaterialRequest {
+        amend: args.amend,
+        head_sha: status.head_sha.clone(),
+        identity_email: Some(identity.email.clone()),
+        branch: status.head.clone(),
+        bindings,
+        hint,
+    };
+    let material = gather_commit_suggestion_material(
+        local.path().to_path_buf(),
+        material_request,
+        |_path: PathBuf, operation: ReadOperation| async move { target.read(operation).await },
+    )
+    .await?;
 
     let repository = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
     let (_sender, cancel) = tokio::sync::watch::channel(false);
-    let prepared =
-        prepare_commit_suggestion(Arc::clone(&store), repository, instruction, material).await?;
+    let prepared = prepare_commit_suggestion(
+        Arc::clone(&store),
+        repository,
+        material.instruction,
+        material.material,
+    )
+    .await?;
     let details = prepared.details();
     match details.consent {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
@@ -195,46 +171,6 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     };
     text.push_str(&views::commit(args.amend, outcome));
     Output::new(COMMAND, &result, text)
-}
-
-async fn amend_material(target: &Target) -> Result<(Vec<DiffFile>, Option<String>), Failure> {
-    let head_sha = resolve_revision(target, COMMAND, "HEAD").await?;
-    let request = GraphPageRequest {
-        seed_filter: Some(GraphSeedFilter {
-            hidden_refs: Vec::new(),
-            solo_ref: Some(head_sha.clone()),
-        }),
-        pinned_sha: None,
-        cursor: None,
-        limit: 1,
-    };
-    let page = target.read(ReadOperation::GraphPage { request }).await?.into_graph_page()?;
-    let commit = page
-        .nodes
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::RevisionNotFound { revision: head_sha.clone() })?;
-    let files = match amend_diff_plan(&head_sha, commit.parents.first().map(String::as_str)) {
-        AmendDiffPlan::SingleParent { old_sha } => target
-            .read(ReadOperation::Diff { target: DiffTarget::TreeToIndex { old_sha } })
-            .await?
-            .into_diff()?,
-        AmendDiffPlan::NoParent { new_sha } => {
-            let old_files = target
-                .read(ReadOperation::Diff { target: DiffTarget::EmptyTreeToTree { new_sha } })
-                .await?
-                .into_diff()?;
-            let new_files = target
-                .read(ReadOperation::Diff { target: DiffTarget::IndexToHead })
-                .await?
-                .into_diff()?;
-            let mut files = old_files;
-            files.extend(new_files);
-            files
-        }
-    };
-    let old_message = amend_old_message(&commit.summary, commit.body.as_deref());
-    Ok((files, Some(old_message)))
 }
 
 fn format_left_out(

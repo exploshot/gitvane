@@ -30,6 +30,8 @@ impl ComposerSnapshot {
 pub struct CommitSuggestionScope {
     pub repository: String,
     pub branch: Option<String>,
+    pub amend: bool,
+    pub staged_signature: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,9 +174,12 @@ impl CommitSuggestionModel {
     }
 
     /// Moves from the confirmation step to `Running`; `false` when nothing was
-    /// awaiting confirmation (a stale click, or already cancelled).
-    pub fn confirm_allow(&mut self) -> bool {
-        if !matches!(self.phase, CommitSuggestionPhase::Confirming) {
+    /// awaiting confirmation (a stale click, already cancelled, or the staged
+    /// change, branch or amend state moved on since the modal was shown).
+    pub fn confirm_allow(&mut self, scope: &CommitSuggestionScope) -> bool {
+        if self.scope.as_ref() != Some(scope)
+            || !matches!(self.phase, CommitSuggestionPhase::Confirming)
+        {
             return false;
         }
         self.phase = CommitSuggestionPhase::Running;

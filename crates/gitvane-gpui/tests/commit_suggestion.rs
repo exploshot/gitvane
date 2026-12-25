@@ -7,11 +7,29 @@ use shared_types::ai_help::AiHelpConsentState;
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 
 fn scope() -> CommitSuggestionScope {
-    CommitSuggestionScope { repository: "/repo".to_owned(), branch: Some("main".to_owned()) }
+    CommitSuggestionScope {
+        repository: "/repo".to_owned(),
+        branch: Some("main".to_owned()),
+        amend: false,
+        staged_signature: "a.rs".to_owned(),
+    }
 }
 
 fn other_branch() -> CommitSuggestionScope {
-    CommitSuggestionScope { repository: "/repo".to_owned(), branch: Some("other".to_owned()) }
+    CommitSuggestionScope {
+        repository: "/repo".to_owned(),
+        branch: Some("other".to_owned()),
+        amend: false,
+        staged_signature: "a.rs".to_owned(),
+    }
+}
+
+fn amend_scope() -> CommitSuggestionScope {
+    CommitSuggestionScope { amend: true, ..scope() }
+}
+
+fn restaged_scope() -> CommitSuggestionScope {
+    CommitSuggestionScope { staged_signature: "b.rs".to_owned(), ..scope() }
 }
 
 fn typed(summary: &str) -> ComposerSnapshot {
@@ -142,9 +160,22 @@ fn consent_is_asked_for_the_service_shown_and_allow_only_then_proceeds() {
     assert_eq!(step, CommitSuggestionStep::Confirm);
     assert!(model.awaiting_consent());
 
-    assert!(model.confirm_allow());
+    assert!(model.confirm_allow(&scope()));
     assert_eq!(model.phase(), CommitSuggestionPhase::Running);
     assert!(!model.awaiting_consent());
+}
+
+#[test]
+fn allow_refuses_when_the_staged_change_moved_on_since_the_modal_was_shown() {
+    let mut model = CommitSuggestionModel::default();
+    model.start(scope(), CommitSuggestionHintKind::New, blank());
+    let step = model.decide(&scope(), AiHelpConsentState::NeedsConsent, false);
+    assert_eq!(step, CommitSuggestionStep::Confirm);
+
+    assert!(!model.confirm_allow(&restaged_scope()), "the staged set changed since showing");
+    assert!(!model.confirm_allow(&amend_scope()), "the amend toggle changed since showing");
+    assert!(model.awaiting_consent(), "still awaiting the original request");
+    assert!(model.confirm_allow(&scope()), "the unchanged scope is still allowed");
 }
 
 #[test]
@@ -165,7 +196,7 @@ fn a_first_paid_use_is_confirmed_even_when_consent_is_not_required() {
     model.start(scope(), CommitSuggestionHintKind::New, blank());
     let step = model.decide(&scope(), AiHelpConsentState::NotRequired, true);
     assert_eq!(step, CommitSuggestionStep::Confirm);
-    assert!(model.confirm_allow());
+    assert!(model.confirm_allow(&scope()));
     assert_eq!(model.phase(), CommitSuggestionPhase::Running);
 }
 
@@ -203,4 +234,36 @@ fn a_service_failure_reports_its_message_and_returns_to_idle() {
         other => panic!("expected Failed, got {other:?}"),
     }
     assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
+}
+
+#[test]
+fn cancelling_while_the_material_is_still_being_collected_discards_the_result() {
+    let mut model = CommitSuggestionModel::default();
+    model.start(scope(), CommitSuggestionHintKind::New, typed("my own draft"));
+    assert_eq!(model.phase(), CommitSuggestionPhase::Preparing);
+
+    model.cancel();
+    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
+    assert!(model.can_bring_back(), "cancelling during collection keeps the earlier draft");
+
+    let step = model.decide(&scope(), AiHelpConsentState::NotRequired, false);
+    assert_eq!(step, CommitSuggestionStep::Stale, "a late prepare never resumes a cancelled run");
+}
+
+#[test]
+fn bringing_back_after_again_restores_the_first_typed_text_not_the_latest_suggestion() {
+    let mut model = CommitSuggestionModel::default();
+    run_to_ready(&mut model, typed("my own draft"));
+    model.complete(&scope(), Ok(message("feat: add thing")));
+
+    model.start(scope(), CommitSuggestionHintKind::Again, typed("feat: add thing"));
+    assert_eq!(
+        model.decide(&scope(), AiHelpConsentState::NotRequired, false),
+        CommitSuggestionStep::Send
+    );
+    model.complete(&scope(), Ok(message("feat: add a better thing")));
+
+    let restored = model.bring_back().expect("the original draft is still stashed");
+    assert_eq!(restored.summary, "my own draft");
+    assert!(model.applied().is_none());
 }

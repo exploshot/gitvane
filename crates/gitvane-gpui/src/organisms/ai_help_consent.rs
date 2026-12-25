@@ -1,14 +1,19 @@
 use gitvane_core::ai_help::AiHelpRequestDetails;
 use gpui::prelude::*;
-use gpui::{AnyElement, FocusHandle};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px, rgb};
 use gpui_base::v_flex;
 
 use super::modal_overlay::{FormDialog, form_dialog};
-use crate::atoms::{ActionHandler, ButtonKind, action_press, button, meta_text, muted_text};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_press, button, meta_text, muted_text, scrolled_rows,
+    virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
-    AI_HELP_CONSENT_ALLOW_ID, AI_HELP_CONSENT_NOT_NOW_ID, AI_HELP_CONSENT_SELECTOR,
+    AI_HELP_CONSENT_ALLOW_ID, AI_HELP_CONSENT_FILE_LIST_ID, AI_HELP_CONSENT_NOT_NOW_ID,
+    AI_HELP_CONSENT_SELECTOR,
 };
+use crate::theme;
 
 fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -37,13 +42,43 @@ fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
     lines
 }
 
+fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> Div {
+    let lines = material_lines(details);
+    let window = scrolled_rows(scroll, lines.len(), theme::AI_HELP_CONSENT_FILE_ROW_PX);
+    let rows = lines[window.clone()]
+        .iter()
+        .cloned()
+        .map(|line| muted_text(line).into_any_element())
+        .collect();
+    v_flex()
+        .h(px(theme::AI_HELP_CONSENT_FILE_LIST_HEIGHT_PX))
+        .flex_shrink_0()
+        .px_2()
+        .rounded(px(theme::RADIUS_MD_PX))
+        .border_1()
+        .border_color(rgb(theme::palette().control_border))
+        .bg(rgb(theme::palette().surface_sunken))
+        .child(virtual_list(
+            AI_HELP_CONSENT_FILE_LIST_ID,
+            scroll,
+            lines.len(),
+            window,
+            theme::AI_HELP_CONSENT_FILE_ROW_PX,
+            rows,
+        ))
+}
+
 pub fn ai_help_consent_dialog<A: Clone + 'static>(
     details: &AiHelpRequestDetails,
+    size_only: bool,
     focus: &FocusHandle,
+    file_scroll: &ScrollHandle,
     on_action: &ActionHandler<A>,
     allow: A,
     not_now: A,
 ) -> AnyElement {
+    let title =
+        if size_only { copy::AI_HELP_SIZE_MODAL_TITLE } else { copy::AI_HELP_CONSENT_MODAL_TITLE };
     let body = v_flex()
         .gap_2()
         .child(muted_text(copy::ai_help_consent_request_service(details)))
@@ -51,11 +86,12 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
             details.request_bytes,
             details.estimated_tokens,
         )))
-        .children(material_lines(details).into_iter().map(muted_text));
+        .children(size_only.then(|| muted_text(copy::AI_HELP_CONSENT_ALREADY_GRANTED)))
+        .child(material_file_list(details, file_scroll));
     form_dialog(
         FormDialog {
             selector: AI_HELP_CONSENT_SELECTOR,
-            title: copy::AI_HELP_CONSENT_MODAL_TITLE,
+            title,
             body,
             cancel: button(
                 ButtonKind::Secondary,

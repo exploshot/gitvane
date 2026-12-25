@@ -1,0 +1,157 @@
+use gitvane_core::remote_stacks::RemoteStackReadout;
+use gitvane_core::stack_land::{
+    StackLandAction, StackLandOffer, StackLandPreview, StackLandReceipt, StackLandRehearsal,
+    StackLandRequest, StackLandResult, StackLandState, StackLandWrite,
+};
+use gitvane_core::stack_panel::StackPanelData;
+use gitvane_gpui::model::{StackBody, StackModel, StackPlan, StackSections};
+use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::{Stack, StackDiscoveryState, StackListing, StackProviderBinding};
+
+use crate::stack_order::{edge, node, stack};
+
+const BOTTOM: &str = "feature/first";
+const TOP: &str = "feature/second";
+const TRUNK: &str = "main";
+
+fn binding(number: u64, target: &str) -> StackProviderBinding {
+    StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: "account".to_owned(),
+        remote_repository_id: "repository".to_owned(),
+        source_repository_id: None,
+        change_request_number: number,
+        last_seen_head_oid: format!("head-{number}"),
+        target_branch: target.to_owned(),
+        state: ProviderRequestState::Open,
+    }
+}
+
+fn bound_stack() -> Stack {
+    let mut bottom = node(BOTTOM);
+    bottom.provider_binding = Some(binding(11, TRUNK));
+    let mut top = node(TOP);
+    top.provider_binding = Some(binding(12, BOTTOM));
+    stack(vec![bottom, top], vec![edge(BOTTOM, TRUNK), edge(TOP, BOTTOM)])
+}
+
+fn model() -> StackModel {
+    let selected = bound_stack();
+    let mut model = StackModel::default();
+    model.set_data(
+        StackPanelData {
+            listing: StackListing {
+                stacks: vec![selected.clone()],
+                candidates: Vec::new(),
+                rejected: Vec::new(),
+                discovery_state: StackDiscoveryState::Available,
+            },
+            operations: Vec::new(),
+            recoverable_operations: Vec::new(),
+            latest_operation: None,
+            selected: Some(selected),
+            summaries: Vec::new(),
+            reconciliations: Vec::new(),
+            restore_points: Vec::new(),
+            remote: RemoteStackReadout::default(),
+        },
+        0,
+    );
+    model
+}
+
+fn sections(model: &StackModel) -> Box<StackSections> {
+    match model.body(0, &[], true, None) {
+        StackBody::Sections(sections) => sections,
+        other => panic!("expected sections, got {other:?}"),
+    }
+}
+
+fn request(branch: &str, number: u64, base: &str) -> StackLandRequest {
+    StackLandRequest {
+        branch_name: branch.to_owned(),
+        binding: binding(number, base),
+        parent_branch: base.to_owned(),
+        fork_oid: "fork".to_owned(),
+        source_repository_id: "repository".to_owned(),
+        current_base: base.to_owned(),
+        native_stack_number: None,
+        state: ProviderRequestState::Open,
+    }
+}
+
+fn preview() -> StackLandPreview {
+    let selected = bound_stack();
+    StackLandPreview {
+        stack_id: selected.id,
+        repository_identity: selected.repository_identity,
+        remote_name: "origin".to_owned(),
+        trunk_branch: TRUNK.to_owned(),
+        trunk_tip_oid: "trunk".to_owned(),
+        store_revision: None,
+        merge_queue: true,
+        requests_bottom_to_top: vec![request(BOTTOM, 11, TRUNK), request(TOP, 12, BOTTOM)],
+    }
+}
+
+fn receipt(bottom: StackLandState, top: StackLandState) -> StackLandReceipt {
+    let result = |branch: &str, number, state| StackLandResult {
+        branch_name: branch.to_owned(),
+        change_request_number: number,
+        state,
+        unstacked: false,
+        retargeted: false,
+        queue_position: matches!(state, StackLandState::Queued).then_some(2),
+    };
+    StackLandReceipt {
+        stack_id: bound_stack().id,
+        results_bottom_to_top: vec![result(BOTTOM, 11, bottom), result(TOP, 12, top)],
+        recoverable: true,
+        failure: None,
+    }
+}
+
+fn offer() -> StackLandOffer {
+    StackLandOffer {
+        preview: preview(),
+        rehearsal: StackLandRehearsal {
+            writes: vec![StackLandWrite {
+                branch_name: BOTTOM.to_owned(),
+                change_request_number: 11,
+                action: StackLandAction::Enqueue,
+            }],
+            stop: None,
+        },
+    }
+}
+
+#[test]
+fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
+    let mut model = model();
+    assert!(sections(&model).can_land);
+    model.set_land_offer(offer(), "repository".to_owned());
+    let dialog = sections(&model).land_dialog.expect("dialog");
+    assert!(dialog.subject.starts_with("repository"));
+    assert_eq!(dialog.trunk, TRUNK);
+    assert_eq!(dialog.writes.len(), 1);
+    assert!(matches!(model.confirm_land(), Some(StackPlan::Land(_))));
+    assert!(sections(&model).land_dialog.is_none());
+
+    model.set_landed(receipt(StackLandState::Queued, StackLandState::Pending));
+    let shown = sections(&model);
+    assert!(shown.can_continue_land);
+    let states: Vec<&str> = shown.table.iter().map(|row| row.sync.label.as_str()).collect();
+    assert!(states.contains(&"Queued, place 2"));
+    assert!(states.contains(&"Waiting"));
+    assert!(matches!(model.land_plan(), Ok(StackPlan::PreviewLand(_))));
+}
+
+#[test]
+fn discarding_previews_and_a_landed_stack_offer_no_continue() {
+    let mut model = model();
+    model.set_landed(receipt(StackLandState::Uncertain, StackLandState::Pending));
+    model.clear_preview();
+    assert!(!sections(&model).can_continue_land);
+    model.set_landed(receipt(StackLandState::Merged, StackLandState::Merged));
+    assert!(!sections(&model).can_continue_land);
+}

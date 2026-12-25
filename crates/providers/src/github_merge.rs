@@ -4,13 +4,18 @@ use shared_types::provider::{
     ProviderPullRequestAction as Action,
 };
 
-use crate::contract::{dto::WriteOutcome, identity::RepositoryIdentity, sync::checked_pr_number};
+use crate::contract::{
+    dto::{MergeQueueStanding, WriteOutcome},
+    identity::RepositoryIdentity,
+    sync::checked_pr_number,
+};
 use crate::github::GithubAdapter;
 use crate::github_graphql::{
     DequeuePullRequest, DisablePullRequestAutoMerge, EnablePullRequestAutoMerge,
-    EnqueuePullRequest, PullRequestMergeOptions, dequeue_pull_request as dequeue,
-    disable_pull_request_auto_merge as disable, enable_pull_request_auto_merge as enable,
-    enqueue_pull_request as enqueue, pull_request_merge_options as options,
+    EnqueuePullRequest, PullRequestMergeOptions, PullRequestQueueStanding,
+    dequeue_pull_request as dequeue, disable_pull_request_auto_merge as disable,
+    enable_pull_request_auto_merge as enable, enqueue_pull_request as enqueue,
+    pull_request_merge_options as options, pull_request_queue_standing as standing,
 };
 use crate::github_mutations::node_id;
 use crate::wire;
@@ -197,6 +202,70 @@ impl GithubAdapter {
         expected_head: &str,
     ) -> Result<ProviderMergeOptions> {
         Ok(self.merge_target(repository, number, expected_head).await?.options)
+    }
+
+    pub async fn merge_queue_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        base_branch: &str,
+    ) -> Result<MergeQueueStanding> {
+        use standing::PullRequestQueueStandingRepositoryPullRequestTimelineItemsNodes as Event;
+        use standing::{MergeableState as Mergeable, StatusState};
+
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        let (owner, name) = repository.locator().require_flat()?;
+        let data = self
+            .client()
+            .execute_github_query::<PullRequestQueueStanding>(standing::Variables {
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+                number: i64::from(checked_pr_number(number)?),
+                branch: wire::ref_name(base_branch, "base_branch")?,
+            })
+            .await?;
+        let repo = data.repository.ok_or_else(|| wire::rejected("repository"))?;
+        let database_id = repo.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
+        if database_id.to_string() != repository.remote_id().as_str() {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        let pull = repo.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
+        if pull.head_ref_oid != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        if let Some(entry) = pull.merge_queue_entry {
+            return Ok(MergeQueueStanding::Queued { position: entry.position });
+        }
+        if repo.merge_queue.is_none() {
+            return Ok(match pull.merge_commit {
+                Some(merge_commit) => {
+                    MergeQueueStanding::MergedOutsideQueue { commit: merge_commit.oid }
+                }
+                None => MergeQueueStanding::NotRequired,
+            });
+        }
+        if let Some(merge_commit) = pull.merge_commit {
+            return Ok(MergeQueueStanding::Merged { commit: merge_commit.oid });
+        }
+        let events =
+            pull.timeline_items.nodes.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
+        if let Some(Event::RemovedFromMergeQueueEvent(event)) = events.into_iter().flatten().last()
+        {
+            return Ok(MergeQueueStanding::Removed { reason: event.reason });
+        }
+        if matches!(pull.mergeable, Mergeable::CONFLICTING) {
+            return Ok(MergeQueueStanding::Conflicting);
+        }
+        let commits = pull.commits.nodes.ok_or_else(|| wire::rejected("commits.nodes"))?;
+        let rollup =
+            commits.into_iter().flatten().last().and_then(|node| node.commit.status_check_rollup);
+        Ok(match rollup.map(|rollup| rollup.state) {
+            Some(StatusState::PENDING | StatusState::EXPECTED) => MergeQueueStanding::ChecksPending,
+            _ => MergeQueueStanding::Absent,
+        })
     }
 
     pub(crate) async fn merge_action(

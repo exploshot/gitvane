@@ -1778,6 +1778,7 @@ fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
 
 mod github_merge_controls {
     use super::*;
+    use providers::contract::dto::MergeQueueStanding;
     use shared_types::provider::{
         ProviderMergeMethod as MergeMethod, ProviderMergeMode as Mode,
         ProviderPullRequestAction as Action,
@@ -1868,6 +1869,50 @@ mod github_merge_controls {
         assert!(!denied.admin_direct);
         assert_eq!(denied.mode, Mode::Blocked);
         transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn queue_standing_names_the_place_the_removal_and_a_missing_queue() {
+        let database_id = probe()["data"]["repository"]["databaseId"].clone();
+        let reply = |queue: Value, entry: Value, events: Value, mergeable: &str, checks: &str| {
+            json!({"data":{"repository":{"databaseId":database_id,"mergeQueue":queue,
+                "pullRequest":{
+                    "headRefOid":HEAD,"mergeable":mergeable,"mergeQueueEntry":entry,
+                    "mergeCommit":null,
+                    "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":checks}}}]},
+                    "timelineItems":{"nodes":events}}}}})
+        };
+        let queue = json!({"id":"MQ_test"});
+        let removed =
+            json!([{"__typename":"RemovedFromMergeQueueEvent","reason":"failing checks"}]);
+        let added = json!([{"__typename":"AddedToMergeQueueEvent"}]);
+        let none = json!([]);
+        let (github, repo, transport) = adapter(vec![
+            reply(queue.clone(), json!({"position":3}), added.clone(), "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, removed, "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, added, "MERGEABLE", "SUCCESS"),
+            reply(queue.clone(), Value::Null, none.clone(), "MERGEABLE", "PENDING"),
+            reply(queue, Value::Null, none.clone(), "CONFLICTING", "SUCCESS"),
+            reply(Value::Null, Value::Null, none, "MERGEABLE", "SUCCESS"),
+        ]);
+        let expected = [
+            MergeQueueStanding::Queued { position: 3 },
+            MergeQueueStanding::Removed { reason: Some("failing checks".to_owned()) },
+            MergeQueueStanding::Absent,
+            MergeQueueStanding::ChecksPending,
+            MergeQueueStanding::Conflicting,
+            MergeQueueStanding::NotRequired,
+        ];
+        for standing in &expected {
+            let observed = github.merge_queue_standing(&repo, 7, HEAD, "main").await.unwrap();
+            assert_eq!(&observed, standing);
+        }
+        let sent =
+            transport.requests.lock().unwrap()[0].body().unwrap().as_bytes().unwrap().to_vec();
+        let query = String::from_utf8(sent).unwrap();
+        assert!(query.contains("HEAD_REF_FORCE_PUSHED_EVENT"));
+        assert!(query.contains("PULL_REQUEST_COMMIT"));
+        transport.assert_exhausted(expected.len());
     }
 
     #[tokio::test]

@@ -42,6 +42,7 @@ use crate::stack_submission_session::session_credentials;
 const MAX_SHOWN_FILES: usize = 100;
 const MAX_SHOWN_COMMITS: usize = 20;
 const BRANCH_PREFIX: &str = "refs/heads/";
+const LEAVES_STACK_SUFFIX: &str = " (merged, leaves the stack)";
 const TAG_PREFIX: &str = "refs/tags/";
 const RESTACK_JOB_KEY: &str = "companion-restack";
 const RUN_PAGE: u32 = 100;
@@ -481,6 +482,7 @@ impl RestackSource {
             .map(|node| format!("{} {}", node.branch_name, node.tip_oid))
             .chain(moved.iter().map(|held| format!("{} {}", held.ref_name, held.current_oid)))
             .chain(preview.nodes.iter().map(|node| format!("{:?}", node.verdict)))
+            .chain(preview.leaving_branches.iter().cloned())
             .collect();
         let branches: Vec<String> = moved
             .iter()
@@ -488,6 +490,15 @@ impl RestackSource {
                 Some(name) => name.to_owned(),
                 None => held.ref_name.clone(),
             })
+            .collect();
+        let branches: Vec<String> = branches
+            .into_iter()
+            .chain(
+                preview
+                    .leaving_branches
+                    .iter()
+                    .map(|branch| format!("{branch}{LEAVES_STACK_SUFFIX}")),
+            )
             .collect();
         let name = head_of(path)?.1.as_deref().map(text).ok_or_else(gone)?;
         let planned = Shown::files(name, branches).planned(

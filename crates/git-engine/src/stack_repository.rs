@@ -292,7 +292,7 @@ impl StackRepository {
         Ok(trunk_tip)
     }
 
-    fn remote_trunk_tip(&self, remote: &str, trunk_branch: &str) -> Result<String, Error> {
+    pub fn remote_trunk_tip(&self, remote: &str, trunk_branch: &str) -> Result<String, Error> {
         let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote}/{trunk_branch}");
         if !git2::Reference::is_valid_name(&ref_name) {
             return Err(rejected(StackRejection::LandTrunkUnavailable {

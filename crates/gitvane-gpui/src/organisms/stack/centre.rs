@@ -15,9 +15,10 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_ALERT_PREVIEW_ID, STACK_ALERT_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID,
-    STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR,
-    STACK_IMPORT_ID, STACK_MENU_ID, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR,
-    STACK_NAME_ID, STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
+    STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID,
+    STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_LAND_ID, STACK_MENU_ID,
+    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
+    STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
     STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
@@ -108,9 +109,11 @@ fn stack_menu(sections: &StackSections, on_action: &StackHandler) -> Option<Div>
                 ),
                 item(STACK_RENAME_ID, copy::STACK_ACTION_RENAME, StackAction::OpenRename),
                 item(STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW, StackAction::Preview),
+                item(STACK_LAND_ID, copy::STACK_ACTION_LAND, StackAction::PreviewLand),
             ]
             .into_iter()
             .filter(|entry| sections.can_preview || &*entry.id != STACK_PREVIEW_ID)
+            .filter(|entry| sections.can_land || &*entry.id != STACK_LAND_ID)
             .collect(),
             open,
             focus: None,
@@ -154,6 +157,8 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
+    let continues_landing =
+        !sections.can_apply && !sections.can_submit && !restack && sections.can_continue_land;
     let primary: Option<(&'static str, SharedString, StackAction)> = if sections.can_apply {
         Some((STACK_APPLY_ID, copy::STACK_ACTION_APPLY.into(), StackAction::Apply))
     } else if sections.can_submit {
@@ -163,6 +168,12 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             STACK_RESTACK_ID,
             copy::stack_restack_layers(sections.out_of_sync).into(),
             StackAction::Preview,
+        ))
+    } else if sections.can_continue_land {
+        Some((
+            STACK_CONTINUE_LAND_ID,
+            copy::STACK_ACTION_CONTINUE_LAND.into(),
+            StackAction::ContinueLand,
         ))
     } else if sections.can_preview {
         Some((
@@ -178,7 +189,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .children(primary.map(|(id, label, action)| {
             kind_button(ButtonKind::Primary, id, label, action_press(on_action, action))
         }))
-        .children(restack.then(|| {
+        .children((restack || continues_landing).then(|| {
             stack_button(
                 STACK_PREVIEW_SUBMISSION_ID,
                 copy::STACK_ACTION_SUBMIT_MORE,

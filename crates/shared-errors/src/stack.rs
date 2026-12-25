@@ -9,7 +9,7 @@ pub enum StackRejection {
     #[error("stack '{stack_id}' has no nodes to land")]
     LandEmpty { stack_id: String },
     #[error(
-        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable; fetch it before landing"
+        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable or out of date; run `gv fetch` before landing"
     )]
     LandTrunkUnavailable { remote: String, trunk_branch: String },
     #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
@@ -32,6 +32,22 @@ pub enum StackRejection {
     LandPreviewStale { stack_id: String },
     #[error("pull request {number} for '{branch_name}' has a different source repository")]
     LandSourceRepositoryMismatch { branch_name: String, number: u64 },
+    #[error(
+        "checks of pull request {number} for '{branch_name}' are still running; continue the land when they are done"
+    )]
+    LandChecksPending { branch_name: String, number: u64 },
+    #[error(
+        "pull request {number} for '{branch_name}' conflicts with '{trunk_branch}'; restack the stack, submit it and preview the land again"
+    )]
+    LandLayerConflicts { branch_name: String, number: u64, trunk_branch: String },
+    #[error(
+        "pull request {number} for '{branch_name}' is merged, but neither its head nor its merge commit is on '{trunk_branch}'; run `gv fetch` and preview the land again, or bring the change to the trunk if it was merged into another branch"
+    )]
+    LandLayerNotOnTrunk { branch_name: String, number: u64, trunk_branch: String },
+    #[error(
+        "'{branch_name}' still carries commits of '{lower_branch}' that are not on the trunk; update the local trunk, run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, `gv stack submit`, then `gv stack land-preview {stack_id}`"
+    )]
+    LandLayerCarriesLower { stack_id: String, branch_name: String, lower_branch: String },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]
@@ -122,6 +138,20 @@ pub enum StackRejection {
         commit_oid: String,
         secondary_oid: String,
     },
+    #[error(
+        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: if {trunk_branch} already has it, run `gv stack update <stack> --mark-merged {branch_name}` and restack"
+    )]
+    RestackTrunkBehind { branch_name: String, trunk_branch: String },
+    #[error(
+        "'{branch_name}' was merged, but its branch differs from the merged head by {count} later commits; move them to another branch or reset it to the merged head first"
+    )]
+    RestackMergedLayerChanged { branch_name: String, count: usize },
+    #[error(
+        "stopped before a write that was not on the confirmed list ({write} of pull request {number}); preview the land again"
+    )]
+    LandWriteNotListed { number: u64, write: String },
+    #[error("'{branch_name}' is not a merged layer at the bottom of its stack")]
+    LayerNotMergedAtBottom { branch_name: String },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]

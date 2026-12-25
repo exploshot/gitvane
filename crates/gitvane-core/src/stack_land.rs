@@ -77,6 +77,7 @@ pub struct StackLandResult {
     pub unstacked: bool,
     pub retargeted: bool,
     pub queue_position: Option<i64>,
+    pub settling: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -425,6 +426,7 @@ fn result(plan: &StackLandRequest, state: StackLandState) -> StackLandResult {
         unstacked: false,
         retargeted: false,
         queue_position: None,
+        settling: false,
     }
 }
 
@@ -654,6 +656,11 @@ fn move_onto_trunk(
     Ok(())
 }
 
+fn await_provider(completed: &mut StackLandResult) {
+    completed.settling = true;
+    completed.state = StackLandState::Queued;
+}
+
 fn queue_step(
     repo_path: &str,
     preview: &StackLandPreview,
@@ -678,6 +685,15 @@ fn queue_step(
     })?;
     let mut standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
     match request.state {
+        ChangeRequestState::Merged
+            if matches!(
+                standing,
+                MergeQueueStanding::Merging | MergeQueueStanding::MergedUnsettled { .. }
+            ) =>
+        {
+            await_provider(completed);
+            return Ok(());
+        }
         ChangeRequestState::Merged => {
             let landed = contains(&repository, &trunk_tip, &plan.binding.last_seen_head_oid)?
                 || match standing {
@@ -710,6 +726,9 @@ fn queue_step(
         MergeQueueStanding::NotRequired
             | MergeQueueStanding::Removed { .. }
             | MergeQueueStanding::Queued { .. }
+            | MergeQueueStanding::Merging
+            | MergeQueueStanding::Merged { .. }
+            | MergeQueueStanding::MergedUnsettled { .. }
     );
     if movable {
         ensure_only_own_commits(&repository, preview, plan, &trunk_tip)?;
@@ -748,8 +767,13 @@ fn queue_step(
                 trunk_branch: preview.trunk_branch.clone(),
             }));
         }
-        MergeQueueStanding::Merged { .. }
-        | MergeQueueStanding::MergedUnproven { .. }
+        MergeQueueStanding::Merging
+        | MergeQueueStanding::Merged { .. }
+        | MergeQueueStanding::MergedUnsettled { .. } => {
+            await_provider(completed);
+            return Ok(());
+        }
+        MergeQueueStanding::MergedUnproven { .. }
         | MergeQueueStanding::MergedOutsideQueue { .. } => {
             return Err(changed());
         }
@@ -1097,7 +1121,12 @@ impl StackLandProvider for ListedProvider<'_> {
         let standing = self.inner.queue_standing(binding, trunk_branch)?;
         let number = binding.change_request_number;
         if self.queued != Some(number) {
-            return Ok(standing);
+            return Ok(match standing {
+                MergeQueueStanding::MergedUnsettled { commit } => {
+                    MergeQueueStanding::Merged { commit }
+                }
+                standing => standing,
+            });
         }
         let event = match &standing {
             MergeQueueStanding::MergedUnproven { removal: Some(reason), .. } => {
@@ -1202,6 +1231,7 @@ pub fn require_layer_merged_into_trunk(
     }
     let commit = match provider.queue_standing(binding, &stack.trunk_branch)? {
         MergeQueueStanding::Merged { commit }
+        | MergeQueueStanding::MergedUnsettled { commit }
         | MergeQueueStanding::MergedUnproven { commit, .. }
         | MergeQueueStanding::MergedOutsideQueue { commit } => commit,
         _ => return Err(not_on_trunk()),
@@ -1502,6 +1532,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
                 unstacked: plan.native_stack_number.is_some(),
                 retargeted: false,
                 queue_position: None,
+                settling: false,
             })
             .collect(),
         recoverable: false,

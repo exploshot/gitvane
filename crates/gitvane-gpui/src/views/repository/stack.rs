@@ -540,11 +540,15 @@ impl RepositoryView {
                     }
                 }
                 Ok(StackOutcome::Landed(run)) => {
+                    let settling =
+                        run.receipt.results_bottom_to_top.iter().any(|result| result.settling);
                     view.report_landing(&run, cx);
                     if let Some(stop) = &landing {
                         view.stack.set_landed(stop, *run);
                     }
-                    view.reload(cx);
+                    if !settling {
+                        view.reload(cx);
+                    }
                 }
                 Ok(StackOutcome::Recovered) => {
                     view.announce(copy::STACK_RECOVERED, cx);

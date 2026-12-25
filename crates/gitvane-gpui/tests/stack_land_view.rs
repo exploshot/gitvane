@@ -105,6 +105,7 @@ fn receipt(bottom: StackLandState, top: StackLandState) -> StackLandReceipt {
         unstacked: false,
         retargeted: false,
         queue_position: matches!(state, StackLandState::Queued).then_some(2),
+        settling: false,
     };
     StackLandReceipt {
         stack_id: bound_stack().id,

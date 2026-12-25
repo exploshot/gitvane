@@ -1736,3 +1736,29 @@ async fn a_queued_layer_merged_past_the_queue_ends_the_landing() {
         assert_eq!(provider.writes(), ["enqueue:11"]);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_merge_the_provider_has_not_finished_showing_keeps_the_landing_waiting() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let path = approval.preview.repository_identity.clone();
+    let settle = |provider: &FakeProvider, standing| {
+        provider.queue.lock().unwrap().insert(FIRST_NUMBER, standing);
+    };
+    settle(&provider, MergeQueueStanding::Merging);
+    let open =
+        recover_listed_with_provider(&path, &store, approval, &provider, &Default::default())
+            .unwrap();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    let commit = provider.live_trunk_tip.clone();
+    settle(&provider, MergeQueueStanding::MergedUnsettled { commit });
+    let merged =
+        recover_listed_with_provider(&path, &store, open.approval, &provider, &Default::default())
+            .unwrap();
+    for run in [&open.receipt, &merged.receipt] {
+        assert_eq!(run.failure, None);
+        assert!(run.results_bottom_to_top[0].settling);
+        assert_eq!(run.results_bottom_to_top[0].state, StackLandState::Queued);
+    }
+    assert_eq!(merged.approval.queued, Some(FIRST_NUMBER));
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}

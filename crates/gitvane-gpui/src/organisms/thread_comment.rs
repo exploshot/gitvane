@@ -213,12 +213,11 @@ impl ThreadFace<'_> {
             .children(trailing)
     }
 
-    fn actions(&self, index: usize, comment: &ReviewThreadComment) -> AnyElement {
+    fn actions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
         let at = self.reference(index);
         row()
             .min_w_0()
-            .id(format!("thread-actions-{}-{}-{index}", self.side_pane, self.id))
-            .overflow_x_scroll()
+            .flex_wrap()
             .children(comment.can_edit().then(|| {
                 self.icon_control(
                     index,
@@ -300,7 +299,6 @@ impl ThreadFace<'_> {
                     ThreadIntent::SendToAgent(at),
                 )
             }))
-            .into_any_element()
     }
 
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Option<Div> {
@@ -346,7 +344,7 @@ impl ThreadFace<'_> {
         let prompt = self.display.prompt_for(index);
         let controls = comment.shows_actions().then(|| {
             match prompt.and_then(|kind| self.prompt(index, kind)) {
-                Some(prompt) => prompt.into_any_element(),
+                Some(prompt) => prompt,
                 None => self.actions(index, comment),
             }
         });

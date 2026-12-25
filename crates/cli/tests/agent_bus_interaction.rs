@@ -327,3 +327,43 @@ fn seed_note_thread(root: &Path) {
     seed.put_thread(&StoredBusThread::note(NOTE_THREAD, NOTE_THREAD_CREATED_AT_MS))
         .expect("note thread");
 }
+
+#[test]
+fn bridge_uses_provider_pull_request_arguments_and_saves_lookup_failures() {
+    let directory = fixture();
+    let repository = common::repository();
+    let checkout = repository.path;
+    let output = invoke_scoped(
+        directory.path(),
+        &checkout,
+        &[
+            "bridge",
+            REVIEW_REF,
+            FIRST_COMMENT,
+            "--body",
+            BRIDGE_BODY,
+            "--repository",
+            "invalid-json",
+            "--number",
+            "12",
+        ],
+        false,
+    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("text");
+    assert!(text.contains("Saved in your messages only; agent lookup failed"));
+    assert!(text.contains("provider review repository is invalid"));
+    let inbox = json_success(directory.path(), &["inbox"], "agent.bus.inbox");
+    let rows = inbox["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["message"]["body"], BRIDGE_BODY);
+    let head = invoke(
+        directory.path(),
+        &["bridge", REVIEW_REF, SECOND_COMMENT, "--body", BRIDGE_BODY, "--head", "abc123"],
+        false,
+    );
+    assert!(!head.status.success());
+    let help = invoke(directory.path(), &["bridge", "--help"], false);
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout).expect("help").contains("as your own comment"));
+}

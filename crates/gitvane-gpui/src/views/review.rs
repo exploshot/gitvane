@@ -1288,7 +1288,7 @@ impl ReviewView {
             }
             ThreadIntent::SendToAgent(at) => self.bridge_comment_to_agent(at, cx),
             ThreadIntent::OpenAgentThread(at) => match self.model.agent_bridge_fields(at) {
-                Ok((_, id, _, _)) => {
+                Ok((_, id, ..)) => {
                     let destination =
                         self.model.diff().thread_ui().agent_thread(&id).and_then(|bridge| {
                             Some((bridge, bridge.receiving_run?, self.linked.as_ref()?))

@@ -557,17 +557,13 @@ impl ReviewView {
             Ok(fields) => fields,
             Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
         };
-        let target = self
-            .linked
-            .as_ref()
-            .zip(self.current_head())
-            .map(|(linked, head)| (linked.path.clone(), head));
+        let target = self.linked.as_ref().map(|linked| linked.path.clone());
         let comment_id = comment.1.clone();
         let review = self.model.target().clone();
         let key = review.key();
         let bridging = self.runtime.bridge_review_comment(
             target,
-            (review.connection_id, review.provider_kind),
+            (review.connection_id, review.remote_id, review.provider_kind, review.number),
             comment,
         );
         self.spawn_tracked(
@@ -575,21 +571,29 @@ impl ReviewView {
             bridging,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok((bridge, own)) => {
-                    let text = match (bridge.duplicate, bridge.receiving_run, bridge.held, own) {
-                        (true, Some(_), true, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_HELD,
-                        (true, Some(_), false, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SENT,
-                        (true, None, _, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SAVED,
-                        (false, Some(_), true, _) => copy::REVIEW_AGENT_BRIDGE_HELD,
-                        (false, Some(_), false, _) => copy::REVIEW_AGENT_BRIDGE_SENT,
-                        (false, None, _, false) => copy::REVIEW_AGENT_BRIDGE_OTHER,
-                        (false, None, _, true) => copy::REVIEW_AGENT_BRIDGE_SAVED,
+                Ok((bridge, reason)) => {
+                    let text = match (bridge.duplicate, bridge.receiving_run, bridge.held) {
+                        (true, Some(_), true) => copy::REVIEW_AGENT_BRIDGE_ALREADY_HELD,
+                        (true, Some(_), false) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SENT,
+                        (true, None, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SAVED,
+                        (false, Some(_), true) => copy::REVIEW_AGENT_BRIDGE_HELD,
+                        (false, Some(_), false) => copy::REVIEW_AGENT_BRIDGE_SENT,
+                        (false, None, _) => match reason.as_deref() {
+                            Some(reason) => reason,
+                            None => copy::REVIEW_AGENT_BRIDGE_SAVED,
+                        },
                     };
                     if view.model.target().key() == key {
                         view.model.diff_mut().bridge_comment(comment_id, bridge);
                     }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
+                        messages.push_severity(
+                            MessageSeverity::Info,
+                            text.to_owned(),
+                            None,
+                            None,
+                            cx,
+                        )
                     });
                     cx.notify();
                 }

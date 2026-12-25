@@ -407,6 +407,14 @@ pub const REVIEW_AGENT_BRIDGE_ALREADY_SENT: &str =
     "Already sent to the agent and saved in your messages";
 pub const REVIEW_AGENT_BRIDGE_ALREADY_SAVED: &str =
     "Previously saved in your messages only; no new message was sent";
-pub const REVIEW_AGENT_BRIDGE_OTHER: &str = "Someone else's comment: saved in your messages only";
+pub const REVIEW_AGENT_BRIDGE_OTHER: &str =
+    "Comment ownership or edit authorship is unverified; saved in your messages only";
 pub const REVIEW_AGENT_THREAD_UNAVAILABLE: &str =
     "The agent thread requires a receiving run and a linked repository";
+
+pub const REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP: &str =
+    "Saved in your messages only; no linked repository to look up an agent";
+
+pub fn review_agent_bridge_lookup_failed(error: &shared_errors::Error) -> String {
+    format!("Saved in your messages only; agent lookup failed: {error}")
+}

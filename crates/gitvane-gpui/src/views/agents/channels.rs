@@ -34,9 +34,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.runs.set_detail_tab(DETAIL_TAB_BUS);
-        self.channels.model.open(run);
-        self.channels.model.select_thread(Some(thread));
-        self.show_run(run, cx);
+        self.show_run_with_thread(run, Some(thread), cx);
     }
 
     pub(super) fn channel_panels(
@@ -80,7 +78,7 @@ impl AgentsView {
             DETAIL_TAB_TOOLING => Self::load_tooling,
             _ => return,
         };
-        self.channels.model.open(run);
+        self.channels.model.ensure_run(run);
         load(self, run, cx);
     }
 

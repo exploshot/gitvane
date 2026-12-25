@@ -105,6 +105,11 @@ fn labelled(label: &str, value: &str) -> SharedString {
 
 impl AgentChannelsModel {
     pub fn open(&mut self, run: AgentRunId) {
+        self.ensure_run(run);
+        self.select_thread(None);
+    }
+
+    pub fn ensure_run(&mut self, run: AgentRunId) {
         let previous = self.run.replace(run);
         if previous == Some(run) {
             return;
@@ -121,6 +126,11 @@ impl AgentChannelsModel {
         if previous.is_some() {
             self.draft.clear();
         }
+    }
+
+    pub fn show_thread(&mut self, run: AgentRunId, thread: BusThreadId) {
+        self.ensure_run(run);
+        self.select_thread(Some(thread));
     }
 
     pub fn select_thread(&mut self, thread: Option<BusThreadId>) {

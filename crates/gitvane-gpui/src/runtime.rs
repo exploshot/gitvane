@@ -1332,36 +1332,62 @@ impl RepositoryRuntime {
 
     pub fn bridge_review_comment(
         &self,
-        target: Option<(PathBuf, String)>,
-        review: (String, Option<ProviderKind>),
-        comment: (String, String, String, String),
-    ) -> RuntimeFuture<(BusReviewBridge, bool)> {
+        target: Option<PathBuf>,
+        review: (String, String, Option<ProviderKind>, u64),
+        comment: (String, String, String, String, bool),
+    ) -> RuntimeFuture<(BusReviewBridge, Option<String>)> {
         let bus = self.run_services.bus.clone();
         let store = self.session.store();
         let providers = self.providers();
         run_on(&self.handle, async move {
             let bus = bus.ok_or_else(agent_bus_unavailable)?;
-            let (review_ref, comment_id, body, author) = comment;
-            let accounts = providers?.environment.provider().accounts().await?;
-            let own = workspace_runtime::agent_bus::review_comment_is_own(
-                &accounts.accounts,
-                &review.0,
-                review.1,
-                &author,
-            );
-            let found = match target {
-                Some((repository, head)) => {
-                    workspace_runtime::agent_bus::review_comment_runs(
-                        &store,
-                        repository_text(&repository)?.to_owned(),
-                        head,
-                        own,
-                    )
-                    .await?
+            let (review_ref, comment_id, body, author, edited) = comment;
+            let mut reason = None;
+            let lookup = async {
+                let Some(repository) = target else {
+                    reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP.to_owned());
+                    return Ok(Vec::new());
+                };
+                let accounts = providers?.environment.provider().accounts().await?;
+                if !workspace_runtime::agent_bus::review_comment_is_own(
+                    &accounts.accounts,
+                    &review.0,
+                    review.2,
+                    &author,
+                    edited,
+                ) {
+                    reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_OTHER.to_owned());
+                    return Ok(Vec::new());
                 }
-                None => Vec::new(),
-            };
-            Ok((bus.bridge_review_comment(review_ref, comment_id, body, found).await?, own))
+                let account = accounts
+                    .accounts
+                    .iter()
+                    .find(|account| {
+                        account.connection_id == review.0 && Some(account.kind) == review.2
+                    })
+                    .ok_or_else(agent_bus_unavailable)?;
+                workspace_runtime::agent_bus::review_comment_runs(
+                    &store,
+                    repository_text(&repository)?.to_owned(),
+                    workspace_runtime::pull_request_offline::OfflineSelection {
+                        provider_account_id: account.provider_account_id.clone(),
+                        repository_remote_id: review.1,
+                        pull_request:
+                            workspace_runtime::pull_request_offline::OfflinePullRequestRef::Number(
+                                review.3,
+                            ),
+                    },
+                )
+                .await
+            }
+            .await;
+            let (bridge, failure) = bus
+                .bridge_review_comment_after_lookup(review_ref, comment_id, body, lookup)
+                .await?;
+            if let Some(error) = failure {
+                reason = Some(crate::copy::review_agent_bridge_lookup_failed(&error));
+            }
+            Ok((bridge, reason))
         })
     }
 

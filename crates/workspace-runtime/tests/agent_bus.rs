@@ -706,11 +706,12 @@ async fn review_comment_retry_keeps_first_recipients() {
 }
 
 #[tokio::test]
-async fn head_lookup_holds_own_comments_excludes_others_and_refuses_unreadable_runs() {
+async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrelated_runs() {
     use shared_types::provider::{
         ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderKind,
     };
     use workspace_runtime::agent_bus::{review_comment_is_own, review_comment_runs};
+    use workspace_runtime::pull_request_offline::{OfflinePullRequestRef, OfflineSelection};
 
     let fixture = fixture();
     let human = fixture.service.register_gui_human().await.expect("human");
@@ -732,28 +733,51 @@ async fn head_lookup_holds_own_comments_excludes_others_and_refuses_unreadable_r
     );
     let repository_path = path.to_str().expect("repository path").to_owned();
     let common = git_engine::repository_identity(&repository_path).expect("common directory");
-    let run_id = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
-    let mut run = stored_run(&run_id.to_hex(), GROUP_ONE, RUN_QUEUED, false, None);
-    run.kind = "author".to_owned();
-    run.task_ref = format!("author:{base}:Review");
-    run.repository_id = common.to_str().expect("common path").to_owned();
-    fixture.connection.put_run(&run).expect("matching author run");
-    assert!(matches!(
-        git_engine::create_local_pull_request(
-            &repository_path,
-            &git_engine::CreateLocalPullRequestRequest {
-                id: git_engine::LocalPullRequestId::parse(&format!("local-{run_id}"))
-                    .expect("PR id"),
-                title: "Review".to_owned(),
-                base: base.to_string(),
-                head: head.to_string(),
-            },
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .expect("matching PR"),
-        git_engine::CreateLocalPullRequestOutcome::Created(_)
-    ));
-    let account = ProviderAccountView::new(
+    let cache = fixture
+        .store
+        .register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "own".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:own")
+                .expect("credential"),
+            login: Some("me".to_owned()),
+            remote_repository_id: "origin".to_owned(),
+            display_name: "repository".to_owned(),
+            full_path: "acme/repository".to_owned(),
+        })
+        .await
+        .expect("cache");
+    let mut request = store::PullRequestRecord {
+        id: store::RecordId::generate().expect("PR id"),
+        provider_repository_id: cache.repository.id.clone(),
+        remote_pull_request_id: "pr-12".to_owned(),
+        number: 12,
+        title: "Published".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&head.to_string()).expect("head"),
+        fetched_at: BASE_TIME,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    };
+    fixture.store.upsert_pull_request(request.clone()).await.expect("published PR");
+    request.id = store::RecordId::generate().expect("fork PR id");
+    request.remote_pull_request_id = "pr-40".to_owned();
+    request.number = 40;
+    fixture.store.upsert_pull_request(request.clone()).await.expect("fork PR with identical head");
+    let selection = |number| OfflineSelection {
+        provider_account_id: cache.account.id.as_str().to_owned(),
+        repository_remote_id: cache.repository.remote_repository_id.clone(),
+        pull_request: OfflinePullRequestRef::Number(number),
+    };
+    let accounts = vec![ProviderAccountView::new(
         ProviderAccount {
             connection_id: "github-own".to_owned(),
             kind: ProviderKind::GitHub,
@@ -764,77 +788,164 @@ async fn head_lookup_holds_own_comments_excludes_others_and_refuses_unreadable_r
             web_origin: "https://github.com".to_owned(),
             server_version: None,
         },
-        "registered-own".to_owned(),
-    );
-    let accounts = vec![account];
-    assert_eq!(accounts.len(), 1);
-    let own = review_comment_is_own(&accounts, "github-own", Some(ProviderKind::GitHub), "me");
-    assert!(own);
-    assert!(!review_comment_is_own(&accounts, "github-own", Some(ProviderKind::GitLab), "me"));
-    assert!(!review_comment_is_own(&accounts, "github-other", Some(ProviderKind::GitHub), "me"));
-    assert!(!review_comment_is_own(&accounts, "github-own", None, "me"));
-    assert!(!review_comment_is_own(&[], "github-own", Some(ProviderKind::GitHub), "me"));
-    let other = review_comment_is_own(&accounts, "github-own", Some(ProviderKind::GitHub), "other");
-    assert!(!other);
-    let found = review_comment_runs(&fixture.store, repository_path.clone(), head.to_string(), own)
-        .await
-        .expect("head lookup");
-    assert_eq!(found, vec![run_id]);
-    let sent = bridge(&fixture, found).await;
-    assert_eq!(sent.receiving_run, Some(run_id));
-    assert!(sent.held);
-    let found =
-        review_comment_runs(&fixture.store, repository_path.clone(), head.to_string(), other)
+        cache.account.id.as_str().to_owned(),
+    )];
+    let own = |connection, kind, author, edited| {
+        review_comment_is_own(&accounts, connection, kind, author, edited)
+    };
+    assert!(own("github-own", Some(ProviderKind::GitHub), "me", false));
+    assert!(!own("github-own", Some(ProviderKind::GitHub), "me", true));
+    assert!(!own("github-own", Some(ProviderKind::GitHub), "other", false));
+    assert!(!own("github-own", Some(ProviderKind::GitLab), "me", false));
+    assert!(!own("github-other", Some(ProviderKind::GitHub), "me", false));
+    assert!(!own("github-own", None, "me", false));
+    assert!(!review_comment_is_own(&[], "github-own", Some(ProviderKind::GitHub), "me", false));
+    let older = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
+    let newer = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
+    for (run_id, created) in [(older, BASE_TIME), (newer, BASE_TIME + 1)] {
+        let mut run = stored_run(&run_id.to_hex(), GROUP_ONE, RUN_QUEUED, false, None);
+        run.kind = "author".to_owned();
+        run.task_ref = format!("author:{base}:Published");
+        run.repository_id = common.to_str().expect("common path").to_owned();
+        run.created_at_ms = created;
+        run.updated_at_ms = created;
+        fixture.connection.put_run(&run).expect("run");
+        assert!(matches!(
+            git_engine::create_local_pull_request(
+                &repository_path,
+                &git_engine::CreateLocalPullRequestRequest {
+                    id: git_engine::LocalPullRequestId::parse(&format!("local-{run_id}"))
+                        .expect("local PR id"),
+                    title: "Published".to_owned(),
+                    base: base.to_string(),
+                    head: head.to_string(),
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("local PR"),
+            git_engine::CreateLocalPullRequestOutcome::Created(_)
+        ));
+    }
+    assert!(
+        review_comment_runs(&fixture.store, repository_path.clone(), selection(12))
             .await
-            .expect("someone else's comment");
+            .expect("local PRs without stored delivery")
+            .is_empty()
+    );
+    for (run_id, created) in [(older, BASE_TIME), (newer, BASE_TIME + 1)] {
+        fixture
+            .store
+            .record_agent_run_delivery(store::StoredAgentRunDelivery {
+                run_id: run_id.to_hex(),
+                repository_id: common.to_str().expect("common path").to_owned(),
+                local_pull_request_id: format!("local-{run_id}"),
+                delivered_at_ms: created,
+                commits: Some(store::StoredDeliveredCommits {
+                    base_oid: head.to_string(),
+                    head_oid: head.to_string(),
+                }),
+                local_merge: None,
+                pull_request: Some(store::StoredDeliveredPullRequest {
+                    provider_repository_id: cache.repository.id.as_str().to_owned(),
+                    remote_id: "pr-12".to_owned(),
+                    number: 12,
+                    merge: None,
+                }),
+            })
+            .await
+            .expect("delivery");
+    }
+    let deliveries = fixture
+        .store
+        .list_agent_run_deliveries(common.to_str().expect("common path").to_owned())
+        .await
+        .expect("deliveries");
+    assert_eq!(deliveries.len(), 2);
+    let found = review_comment_runs(&fixture.store, repository_path.clone(), selection(12))
+        .await
+        .expect("published lookup");
+    assert_eq!(found, vec![newer]);
+    let sent = bridge(&fixture, found).await;
+    assert_eq!(sent.receiving_run, Some(newer));
+    assert!(sent.held);
+    let found = review_comment_runs(&fixture.store, repository_path.clone(), selection(40))
+        .await
+        .expect("fork lookup");
     assert!(found.is_empty());
-    let saved = fixture
+    let (fork, failure) = fixture
         .service
-        .bridge_review_comment(
-            sent.review_ref,
-            "comment-other".to_owned(),
-            "Someone else's text".to_owned(),
-            found,
+        .bridge_review_comment_after_lookup(
+            "fork-pr-40".to_owned(),
+            "fork-comment".to_owned(),
+            "Fork feedback".to_owned(),
+            Ok(found),
         )
         .await
-        .expect("save only for the human");
-    assert_eq!(saved.receiving_run, None);
-    let deliveries = fixture.connection.deliveries().expect("deliveries");
-    assert_eq!(deliveries.len(), 3);
-    assert_eq!(deliveries.iter().filter(|delivery| delivery.recipient_id == human.0).count(), 2);
+        .expect("fork saved");
+    assert_eq!(fork.receiving_run, None);
+    assert!(failure.is_none());
+    let unrelated = AgentRunId::generate().expect("unrelated id");
+    let mut corrupt = stored_run(&unrelated.to_hex(), GROUP_ONE, RUN_QUEUED, false, None);
+    corrupt.repository_id = common.to_str().expect("common path").to_owned();
+    corrupt.kind = "unreadable-kind".to_owned();
+    fixture.connection.put_run(&corrupt).expect("corrupt unrelated record");
+    let mut delivery = deliveries[0].clone();
+    delivery.run_id = unrelated.to_hex();
+    delivery.pull_request.as_mut().expect("PR").number = 40;
+    delivery.pull_request.as_mut().expect("PR").remote_id = "pr-40".to_owned();
+    fixture.store.record_agent_run_delivery(delivery).await.expect("unrelated delivery");
     assert_eq!(
-        deliveries
-            .iter()
-            .filter(|delivery| delivery.recipient_id == run_id.to_hex() && delivery.state == "held")
-            .count(),
-        1
+        review_comment_runs(&fixture.store, repository_path.clone(), selection(12))
+            .await
+            .expect("unrelated corruption ignored"),
+        vec![newer]
     );
+    let lookup = review_comment_runs(&fixture.store, repository_path.clone(), selection(40)).await;
+    assert!(lookup.is_err());
+    let (saved, failure) = fixture
+        .service
+        .bridge_review_comment_after_lookup(
+            "fork-pr-40".to_owned(),
+            "corrupt-comment".to_owned(),
+            "Saved despite unreadable run".to_owned(),
+            lookup,
+        )
+        .await
+        .expect("saved with corrupt run");
+    assert_eq!(saved.receiving_run, None);
+    assert!(failure.is_some());
     workspace_runtime::agent_runs::set_repository_choice(
         &fixture.store,
         &common,
         shared_types::RepositoryAgentChoice::NotAllowed,
     )
     .expect("disable agents");
+    let lookup = review_comment_runs(&fixture.store, repository_path, selection(12)).await;
     assert!(matches!(
-        review_comment_runs(&fixture.store, repository_path.clone(), head.to_string(), own).await,
+        &lookup,
         Err(Error::AgentRun { reason: shared_errors::AgentRunError::RunsNotAllowed { .. } })
     ));
-    workspace_runtime::agent_runs::set_repository_choice(
-        &fixture.store,
-        &common,
-        shared_types::RepositoryAgentChoice::InMicroVm,
-    )
-    .expect("enable agents");
-    run.run_id = AgentRunId::generate().expect("unreadable run id").to_hex();
-    run.kind = "unreadable-kind".to_owned();
-    run.created_at_ms += 1;
-    run.updated_at_ms += 1;
-    fixture.connection.put_run(&run).expect("unreadable newer run");
-    let records =
-        fixture.store.agent_run_records([run.repository_id].into()).await.expect("records");
-    assert_eq!(records.len(), 2);
-    assert_eq!(records.iter().filter(|record| record.is_err()).count(), 1);
-    assert!(matches!(review_comment_runs(&fixture.store, repository_path, head.to_string(), own)
-        .await, Err(Error::Validation { reason }) if reason.contains("not sent to anyone")));
-    assert_eq!(fixture.connection.deliveries().expect("unchanged deliveries"), deliveries);
+    let (saved, failure) = fixture
+        .service
+        .bridge_review_comment_after_lookup(
+            sent.review_ref,
+            "refused-comment".to_owned(),
+            "Saved despite refusal".to_owned(),
+            lookup,
+        )
+        .await
+        .expect("saved with lookup refused");
+    assert_eq!(saved.receiving_run, None);
+    assert!(failure.is_some());
+    let receipts = fixture.connection.deliveries().expect("receipts");
+    assert_eq!(receipts.len(), 5);
+    assert_eq!(receipts.iter().filter(|delivery| delivery.recipient_id == human.0).count(), 4);
+    assert_eq!(
+        receipts.iter().filter(|delivery| delivery.recipient_id == newer.to_hex()).count(),
+        1
+    );
+    assert_eq!(
+        receipts.iter().filter(|delivery| delivery.recipient_id == older.to_hex()).count(),
+        0
+    );
 }

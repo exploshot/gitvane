@@ -23,7 +23,8 @@ const SEND_ABOUT: &str = "Send a bus message from a JSON request";
 const ACK_ABOUT: &str = "Acknowledge a claimed bus delivery";
 const MODE_ABOUT: &str = "Show or set the human mailbox mode";
 const RELEASE_ABOUT: &str = "Release a held bus delivery";
-const BRIDGE_ABOUT: &str = "Bridge a review comment to the bus";
+const BRIDGE_ABOUT: &str =
+    "Save text in your messages and send it to the agent as your own comment";
 const MAILBOXES_ABOUT: &str = "List mailboxes for an admitted agent run";
 const MAILBOX_MODE_ABOUT: &str = "Set a run principal's mailbox mode";
 const CONVERSATION_ABOUT: &str = "Show the message threads that involve an agent run";
@@ -42,8 +43,10 @@ const GENERATION_HELP: &str = "Claim generation required for acknowledgment";
 const MODE_HELP: &str = "Set the human mailbox mode";
 const REVIEW_REF_HELP: &str = "Review reference to bridge";
 const COMMENT_ID_HELP: &str = "Stable review comment identifier";
-const HEAD_HELP: &str = "Pull request head commit to find its author runs";
-const HEAD_VALUE: &str = "COMMIT";
+const REPOSITORY_HELP: &str = "Provider repository as JSON, as in gv review provider show";
+const NUMBER_HELP: &str = "Pull request or issue number";
+const INVALID_REPOSITORY: &str = "provider review repository is invalid";
+const NUMBER_REQUIRED: &str = "A provider pull request lookup requires --number";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
 const REQUEST_INVALID: &str = "bus send request is invalid";
@@ -68,8 +71,8 @@ const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
 const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
+const BRIDGE_LOOKUP_FAILED: &str = "Saved in your messages only; agent lookup failed";
 const BRIDGE_HUMAN_ONLY: &str = "Saved in your messages only";
-const BRIDGE_REPOSITORY_REQUIRED: &str = "A head commit lookup requires a local repository";
 const BRIDGE_HELD: &str = "Saved in your messages; the agent message waits until you release it";
 const BRIDGE_ALREADY_HELD: &str = "Already saved; the agent message waits until you release it";
 const BRIDGE_ALREADY_SENT: &str = "Already sent to the agent and saved in your messages";
@@ -122,8 +125,10 @@ pub enum BusCommand {
     },
     #[command(about = BRIDGE_ABOUT)]
     Bridge {
-        #[arg(long, value_name = HEAD_VALUE, value_parser = crate::parse_text, help = HEAD_HELP)]
-        head: Option<String>,
+        #[arg(long, value_name = JSON_VALUE, requires = "number", value_parser = crate::parse_text, help = REPOSITORY_HELP)]
+        repository: Option<String>,
+        #[arg(long, requires = "repository", help = NUMBER_HELP)]
+        number: Option<u64>,
         #[arg(value_parser = crate::parse_text, help = REVIEW_REF_HELP)]
         review_ref: String,
         #[arg(value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
@@ -178,7 +183,7 @@ impl BusCommand {
     pub fn requires_repository(&self) -> bool {
         matches!(
             self,
-            Self::Bridge { head: Some(_), .. }
+            Self::Bridge { repository: Some(_), .. }
                 | Self::Mailboxes { .. }
                 | Self::MailboxMode { .. }
                 | Self::Conversation { .. }
@@ -203,8 +208,58 @@ pub async fn run_scoped(
     let store = Arc::new(store::open_cli_bus_sql_store(root)?);
     let service = BusService::new(store.bus()?);
     service.register_gui_human().await?;
-    if matches!(command, BusCommand::Bridge { .. }) {
-        return run_with_services(command, &service, None, Some((&store, local))).await;
+    if let BusCommand::Bridge {
+        repository: Some(repository),
+        number,
+        review_ref,
+        comment_id,
+        body,
+    } = command
+    {
+        let lookup = async {
+            let repository: shared_types::provider::ProviderRepository =
+                crate::commands::json_payload::parse(&repository, INVALID_REPOSITORY, None)?;
+            let number =
+                number.ok_or_else(|| Error::Validation { reason: NUMBER_REQUIRED.to_owned() })?;
+            let providers = crate::commands::pr::provider_service(&store)?;
+            providers.restore().await?;
+            let accounts = providers.accounts().await?;
+            let account = accounts
+                .accounts
+                .iter()
+                .find(|account| account.connection_id == repository.connection_id)
+                .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
+            workspace_runtime::agent_bus::review_comment_runs(
+                &store,
+                local
+                    .path()
+                    .to_str()
+                    .ok_or_else(|| Error::RepositoryPathUnavailable {
+                        path: local.path().to_path_buf(),
+                    })?
+                    .to_owned(),
+                workspace_runtime::pull_request_offline::OfflineSelection {
+                    provider_account_id: account.provider_account_id.clone(),
+                    repository_remote_id: repository.remote_id,
+                    pull_request:
+                        workspace_runtime::pull_request_offline::OfflinePullRequestRef::Number(
+                            number,
+                        ),
+                },
+            )
+            .await
+        }
+        .await;
+        let (bridge, failure) = service
+            .bridge_review_comment_after_lookup(review_ref, comment_id, body, lookup)
+            .await?;
+        let mut text = bridge_text(&bridge);
+        if !bridge.duplicate
+            && let Some(error) = failure
+        {
+            text = format!("{text}\t{}", field(&format!("{BRIDGE_LOOKUP_FAILED}: {error}")));
+        }
+        return Output::new(BRIDGE_COMMAND, &bridge, text);
     }
     let leases =
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
@@ -218,21 +273,20 @@ pub async fn run_scoped(
         DEFAULT_RUN_CAPACITY,
         launch,
     )?;
-    run_with_services(command, &service, Some(&runs), None).await
+    run_with_services(command, &service, Some(&runs)).await
 }
 
 pub async fn run_with_service(
     command: BusCommand,
     service: &BusService,
 ) -> Result<Output, Failure> {
-    run_with_services(command, service, None, None).await
+    run_with_services(command, service, None).await
 }
 
 async fn run_with_services(
     command: BusCommand,
     service: &BusService,
     runs: Option<&RunServices>,
-    repository: Option<(&store::SqlStore, &Local)>,
 ) -> Result<Output, Failure> {
     match command {
         BusCommand::Inbox { after_seq, limit } => {
@@ -283,23 +337,9 @@ async fn run_with_services(
                 format!("{}\t{}\t{PENDING_STATE_LABEL}", field(&delivery_id.0), field(&human.0)),
             )
         }
-        BusCommand::Bridge { head, review_ref, comment_id, body } => {
-            let found = match head {
-                Some(head) => {
-                    let (store, local) = repository.ok_or(Error::Validation {
-                        reason: BRIDGE_REPOSITORY_REQUIRED.to_owned(),
-                    })?;
-                    workspace_runtime::agent_bus::review_comment_runs(
-                        store,
-                        local.repository_path()?.to_owned(),
-                        head,
-                        true,
-                    )
-                    .await?
-                }
-                None => Vec::new(),
-            };
-            let bridge = service.bridge_review_comment(review_ref, comment_id, body, found).await?;
+        BusCommand::Bridge { review_ref, comment_id, body, .. } => {
+            let bridge =
+                service.bridge_review_comment(review_ref, comment_id, body, Vec::new()).await?;
             Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge))
         }
         BusCommand::Mailboxes { run_id } => {

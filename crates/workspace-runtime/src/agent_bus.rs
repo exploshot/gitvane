@@ -44,32 +44,29 @@ const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 const BUS_PAGE_PROBE: u32 = 1;
 
-const REVIEW_RUNS_UNREADABLE: &str =
-    "Agent run records could not be read; the comment was not sent to anyone";
+const REVIEW_PULL_REQUEST_UNAVAILABLE: &str = "The provider pull request is not cached";
 
 pub fn review_comment_is_own(
     accounts: &[shared_types::provider::ProviderAccountView],
     connection_id: &str,
     provider_kind: Option<shared_types::provider::ProviderKind>,
     author: &str,
+    edited: bool,
 ) -> bool {
-    accounts.iter().any(|account| {
-        account.connection_id == connection_id
-            && Some(account.kind) == provider_kind
-            && !account.login.is_empty()
-            && account.login == author
-    })
+    !edited
+        && accounts.iter().any(|account| {
+            account.connection_id == connection_id
+                && Some(account.kind) == provider_kind
+                && !account.login.is_empty()
+                && account.login == author
+        })
 }
 
 pub async fn review_comment_runs(
     store: &store::SqlStore,
     repository: String,
-    head: String,
-    own: bool,
+    selection: crate::pull_request_offline::OfflineSelection,
 ) -> Result<Vec<AgentRunId>> {
-    if !own || shared_types::endpoint::is_remote_endpoint(&repository) {
-        return Ok(Vec::new());
-    }
     let common = git_engine::repository_identity(&repository)?;
     if crate::agent_runs::show_repository_choice(store, &common)?
         == Some(shared_types::RepositoryAgentChoice::NotAllowed)
@@ -78,18 +75,36 @@ pub async fn review_comment_runs(
             reason: shared_errors::AgentRunError::RunsNotAllowed { repository_id: repository },
         });
     }
-    let found = crate::agent_author::runs_behind_pull_request(
-        store,
-        repository,
-        crate::agent_author::PullRequestRef::Head(head),
-        None,
-    )
-    .await?
-    .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
-    if found.unreadable > 0 {
-        return Err(Error::Validation { reason: REVIEW_RUNS_UNREADABLE.to_owned() });
+    let key = crate::pull_request_offline::resolve_offline_key(store, &selection).await?;
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(
+            store::RecordId::parse(&key.provider_repository_id)?,
+            i32::try_from(key.number).map_err(|_| Error::Validation {
+                reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned(),
+            })?,
+        )
+        .await?
+        .ok_or_else(|| Error::Validation { reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned() })?;
+    let repository_id = common
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: common.clone() })?
+        .to_owned();
+    let mut runs = Vec::new();
+    for delivery in store.list_agent_run_deliveries(repository_id.clone()).await? {
+        if delivery.pull_request.as_ref().is_some_and(|published| {
+            published.provider_repository_id == key.provider_repository_id
+                && published.remote_id == pull_request.remote_pull_request_id
+                && published.number == pull_request.number
+        }) {
+            let run = store.get_agent_run(AgentRunId::try_from(delivery.run_id)?).await?.run;
+            if run.repository_id != repository_id {
+                return Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable });
+            }
+            runs.push(run);
+        }
     }
-    Ok(found.runs.into_iter().map(|run| run.run_id).collect())
+    runs.sort_by_key(|run| (std::cmp::Reverse(run.created_at_ms), run.run_id.to_hex()));
+    Ok(runs.into_iter().next().map(|run| run.run_id).into_iter().collect())
 }
 
 struct BusSignals {
@@ -183,6 +198,21 @@ impl BusService {
             thread_id: BusThreadId(thread_id),
             review_ref,
         })
+    }
+
+    pub async fn bridge_review_comment_after_lookup(
+        &self,
+        review_ref: String,
+        comment_id: String,
+        body: String,
+        lookup: Result<Vec<AgentRunId>>,
+    ) -> Result<(BusReviewBridge, Option<Error>)> {
+        let (runs, failure) = match lookup {
+            Ok(runs) => (runs, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        let bridge = self.bridge_review_comment(review_ref, comment_id, body, runs).await?;
+        Ok((bridge, failure))
     }
 
     pub async fn bridge_review_comment(

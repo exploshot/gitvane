@@ -248,6 +248,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-discard",
     "pr.outbox-resolve",
     "pr.defer",
+    "pr.start-stack",
     "pr.undefer",
     "push",
     "subtree.push",

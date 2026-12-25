@@ -14,7 +14,7 @@ use shared_types::provider::{
 use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
-    LabelView, ManagementConfirmation, PullRequestBarAction, PullRequestRowView,
+    LabelView, ManagementConfirmation, PlanSeed, PullRequestBarAction, PullRequestRowView,
     REVIEWER_QUERY_MIN_CHARS, ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool,
     ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
 };
@@ -223,6 +223,7 @@ pub enum PullRequestBarEffect {
     None,
     OpenReview(ReviewTarget),
     OpenInBrowser(ReviewTarget),
+    StartStack(PlanSeed),
     Copy(String),
     Run(PullRequestCommand),
     SearchReviewers(String),
@@ -563,6 +564,18 @@ impl PullRequestBarState {
             PullRequestBarAction::OpenInBrowser => {
                 self.overflow_open = false;
                 PullRequestBarEffect::OpenInBrowser(ReviewTarget::from_row(row))
+            }
+            PullRequestBarAction::StartStack => {
+                self.overflow_open = false;
+                match row.head.as_ref().and_then(|head| head.branch.clone()) {
+                    Some(branch) if row.is_open() && view.local_repository_open => {
+                        PullRequestBarEffect::StartStack(PlanSeed {
+                            branch,
+                            title: row.title.clone(),
+                        })
+                    }
+                    _ => PullRequestBarEffect::Refused(copy::PR_START_STACK_UNAVAILABLE),
+                }
             }
             PullRequestBarAction::OpenChecks
             | PullRequestBarAction::TakeOffline

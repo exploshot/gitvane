@@ -23,6 +23,8 @@ const LAYER_COMMITS_MISSING: &str = "Pick at least one commit";
 const INVALID_STACK_NAME: &str = "stack name must be nonempty, within the length limit, \
      and contain no controls";
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
+const PLAN_DRAFT_KEPT: &str = "a stack plan draft already exists without this branch; \
+     add the branch there or discard the draft";
 const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
 
 pub fn create_stack_from_plan_impl(
@@ -133,6 +135,26 @@ fn validated_display_name(display_name: &str) -> Result<String> {
         return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
     }
     Ok(display_name.trim().to_string())
+}
+
+pub fn seeded_draft(
+    current: Option<store::StackPlanDraft>,
+    branch: &str,
+    title: &str,
+) -> Result<store::StackPlanDraft> {
+    match current {
+        None => Ok(store::StackPlanDraft {
+            display_name: title.trim().chars().take(STACK_NAME_MAX_CHARS).collect(),
+            layers: vec![store::StackPlanLayer {
+                id: 1,
+                branch_name: String::new(),
+                title: title.trim().to_string(),
+                source: store::StackPlanLayerSource::Existing { branch: branch.to_string() },
+            }],
+        }),
+        Some(draft) if draft.layers.iter().any(|layer| layer_branch(layer) == branch) => Ok(draft),
+        Some(_) => Err(Error::Validation { reason: PLAN_DRAFT_KEPT.to_string() }),
+    }
 }
 
 pub fn layer_branch(layer: &store::StackPlanLayer) -> &str {

@@ -1242,6 +1242,9 @@ impl PullRequestPanel {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_in_browser(row.web_url.clone(), cx),
+            PullRequestBarEffect::StartStack(_) => self.messages.update(cx, |messages, cx| {
+                messages.push_warning(copy::PR_START_STACK_REPOSITORY_CLOSED, cx)
+            }),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

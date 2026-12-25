@@ -4,7 +4,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
     GraphModel, Listing, PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect,
-    RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
+    PlanSeed, RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
 use gitvane_core::stack_plan::local_branch_names;
@@ -55,6 +55,14 @@ impl RepositoryView {
         self.stack_plan_action(StackPlanAction::Open, cx);
     }
 
+    pub(crate) fn start_stack(&mut self, seed: PlanSeed, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx);
+        }
+        self.stack_plan.seed(seed);
+        self.open_stack_plan(cx);
+    }
+
     pub(super) fn stack_plan_action(&mut self, action: StackPlanAction, cx: &mut Context<Self>) {
         let context = plan_context(&self.state, &self.graph, &self.stack, &self.stack_plan);
         let effect = self.stack_plan.apply(action, &context);
@@ -69,7 +77,11 @@ impl RepositoryView {
             PlanEffect::Load => self.load_plan(cx),
             PlanEffect::ResolveTrunk => match self.repository_data().map(|data| data.trunk.clone())
             {
-                Some(Listing::Listed(trunk)) => self.stack_plan.opened(trunk),
+                Some(Listing::Listed(trunk)) => {
+                    if let Err(error) = self.stack_plan.opened(trunk) {
+                        self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
+                    }
+                }
                 Some(Listing::Unavailable(error)) => {
                     self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx)
                 }

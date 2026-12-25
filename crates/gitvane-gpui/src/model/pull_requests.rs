@@ -415,6 +415,7 @@ pub enum PullRequestBarAction {
     OpenReview,
     OpenChecks,
     OpenInBrowser,
+    StartStack,
     TakeOffline,
     Defer,
     SetOverflow(bool),

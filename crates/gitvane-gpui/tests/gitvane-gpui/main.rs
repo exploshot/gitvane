@@ -137,6 +137,8 @@ mod pull_request_comment_composer;
 mod pull_request_labels;
 #[path = "../pull_request_poll_backoff.rs"]
 mod pull_request_poll_backoff;
+#[path = "../pull_request_start_stack.rs"]
+mod pull_request_start_stack;
 #[path = "../pull_request_support/mod.rs"]
 mod pull_request_support;
 #[path = "../queue_check_items.rs"]

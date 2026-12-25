@@ -1325,6 +1325,7 @@ impl RepositoryView {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarEffect::StartStack(seed) => self.start_stack(seed, cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

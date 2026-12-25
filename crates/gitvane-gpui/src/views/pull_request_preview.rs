@@ -15,7 +15,7 @@ use workspace_runtime::preview::PreviewPairStart;
 use workspace_runtime::preview_adapter::{
     PREVIEW_ADAPTER_CHANNEL, adapter_script, files_script, focus_script,
 };
-use workspace_runtime::preview_routes::PreviewFileRoute;
+use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 use super::RepositoryView;
 use super::external_browser::open_external;
@@ -45,7 +45,7 @@ struct PreviewPage {
     view: Option<WebViewHandle>,
     components: PreviewComponents,
     loaded: bool,
-    routes: Option<(String, Vec<PreviewFileRoute>)>,
+    routes: Option<(String, PreviewFileRoutes)>,
     indexing: Arc<AtomicBool>,
 }
 
@@ -207,7 +207,7 @@ impl PullRequestPreviewHost {
         if page.routes.as_ref().is_some_and(|(asked, _)| *asked == path) {
             return;
         }
-        page.routes = Some((path.clone(), Vec::new()));
+        page.routes = Some((path.clone(), PreviewFileRoutes::default()));
         let key = page.key.clone();
         let prefix = page.components.source_prefix().to_owned();
         let revision = key.0.revision.clone();
@@ -1139,7 +1139,7 @@ impl PullRequestPreviewHost {
         let page = shown.and_then(|page| page.view.clone());
         let routes = shown
             .and_then(|page| page.routes.as_ref())
-            .map_or_else(Vec::new, |(_, routes)| routes.clone());
+            .map_or_else(Default::default, |(_, routes)| routes.clone());
         let viewport = self.preview_pages.viewport;
         Some(PreviewDock { side, panel, compared, comparison, page, file, routes, viewport })
     }

@@ -171,6 +171,7 @@ fn routes(files: &[(&str, &str)], changed: &str) -> Vec<(String, bool)> {
     RouteIndex::read(path, &revision, "web/", &|| Ok(()))
         .expect("routes")
         .showing(changed)
+        .routes
         .into_iter()
         .map(|found| (found.route, found.openable))
         .collect()

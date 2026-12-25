@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, WebViewHandle, WebViewNavigation, div, px, web_view};
 
 use shared_types::preview::MAX_PREVIEW_ADAPTER_INSTANCES;
-use workspace_runtime::preview_routes::PreviewFileRoute;
+use workspace_runtime::preview_routes::{PreviewFileRoute, PreviewFileRoutes};
 
 use super::preview_comparison_panel::{comparison_controls, preview_comparison_panel};
 use super::provider_review::pane;
@@ -36,7 +36,7 @@ pub struct PreviewDock {
     pub comparison: Option<ComparisonView>,
     pub page: Option<WebViewHandle>,
     pub file: Option<PreviewFileView>,
-    pub routes: Vec<PreviewFileRoute>,
+    pub routes: PreviewFileRoutes,
     pub viewport: PreviewViewport,
 }
 
@@ -109,7 +109,7 @@ fn viewports(current: PreviewViewport, on_action: &RepositoryPullRequestsHandler
 }
 
 fn route_row(
-    routes: &[PreviewFileRoute],
+    routes: &PreviewFileRoutes,
     side: PreviewSide,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
@@ -131,7 +131,10 @@ fn route_row(
     layout::inline(layout::NORMAL)
         .h(px(theme::PREVIEW_ROUTES_ROW_HEIGHT_PX))
         .overflow_hidden()
-        .children(routes.iter().enumerate().map(entry))
+        .children(
+            routes.incomplete.then(|| muted_text(copy::PREVIEW_ROUTES_INCOMPLETE).flex_none()),
+        )
+        .children(routes.routes.iter().enumerate().map(entry))
 }
 
 fn file_places(

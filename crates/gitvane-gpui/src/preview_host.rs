@@ -17,7 +17,7 @@ use workspace_runtime::preview::{
     PreviewLaunch, PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::read_report;
-use workspace_runtime::preview_routes::PreviewFileRoute;
+use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 use crate::model::{preview_edit_result, preview_rejection_line};
 
@@ -197,7 +197,7 @@ pub async fn file_routes(
     source_prefix: String,
     file: String,
     cancel: Arc<AtomicBool>,
-) -> Result<Vec<PreviewFileRoute>> {
+) -> Result<PreviewFileRoutes> {
     service.file_routes(repository_text(&path)?, revision, source_prefix, file, cancel).await
 }
 

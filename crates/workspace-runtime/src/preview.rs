@@ -26,13 +26,13 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore};
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 
 use crate::blocking::run_blocking;
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
-use crate::preview_routes::{PreviewFileRoute, RouteIndex};
+use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const INVALID_REQUEST: &str = "invalid preview request";
@@ -286,7 +286,7 @@ pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
     stops: Arc<watch::Sender<()>>,
-    route_indexes: Arc<tokio::sync::Mutex<BTreeMap<RouteIndexKey, Arc<RouteIndex>>>>,
+    route_indexes: Arc<tokio::sync::Mutex<RouteIndexes>>,
     recovery: Result<BTreeMap<PreviewIdentity, PreviewUnavailable>>,
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
@@ -298,7 +298,9 @@ pub struct PreviewService {
     guest_layers: Arc<dyn PreviewGuestLayers>,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+type RouteIndexes = VecDeque<(RouteIndexKey, Arc<OnceCell<RouteIndex>>)>;
+
+#[derive(Clone, PartialEq, Eq)]
 struct RouteIndexKey {
     repository_path: String,
     revision: String,
@@ -1022,24 +1024,27 @@ impl PreviewService {
         source_prefix: String,
         path: String,
         cancel: Arc<AtomicBool>,
-    ) -> Result<Vec<PreviewFileRoute>> {
+    ) -> Result<PreviewFileRoutes> {
         if let Some(scope) = &self.repository_scope {
             scope.require_granted_repository_path(Path::new(repository_path))?;
         }
         let repository_path = repository_path.to_owned();
         let key = RouteIndexKey { repository_path, revision, source_prefix };
-        let mut indexes = self.route_indexes.lock().await;
-        let index = match indexes.get(&key) {
-            Some(index) => Arc::clone(index),
-            None => {
-                let index = Arc::new(self.route_index(key.clone(), &cancel).await?);
-                if indexes.len() >= MAX_CACHED_ROUTE_INDEXES {
-                    indexes.pop_first();
+        let cell = {
+            let mut indexes = self.route_indexes.lock().await;
+            match indexes.iter().find(|(held, _)| *held == key) {
+                Some((_, cell)) => Arc::clone(cell),
+                None => {
+                    let cell = Arc::<OnceCell<RouteIndex>>::default();
+                    indexes.push_back((key.clone(), Arc::clone(&cell)));
+                    if indexes.len() > MAX_CACHED_ROUTE_INDEXES {
+                        indexes.pop_front();
+                    }
+                    cell
                 }
-                indexes.insert(key, Arc::clone(&index));
-                index
             }
         };
+        let index = cell.get_or_try_init(|| self.route_index(key, &cancel)).await?;
         Ok(index.showing(&path))
     }
 

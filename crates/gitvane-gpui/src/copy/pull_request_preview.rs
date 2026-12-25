@@ -127,6 +127,7 @@ pub const PREVIEW_VIEWPORT_TABLET: &str = "Tablet";
 pub const PREVIEW_VIEWPORT_PHONE: &str = "Phone";
 pub const PREVIEW_DETAILS: &str = "Show preview details and logs";
 pub const PREVIEW_LINK_FAILED: &str = "Could not open the link from the preview";
+pub const PREVIEW_ROUTES_INCOMPLETE: &str = "Page list incomplete";
 pub const PREVIEW_DYNAMIC_ROUTE_PREFIX: &str = "Dynamic page: ";
 pub const PREVIEW_ROUTES_FAILED: &str = "Could not find the pages that show this file";
 pub const JOB_FINDING_PREVIEW_PAGES: &str = "Finding pages that show the file";

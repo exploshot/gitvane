@@ -8,6 +8,7 @@ use shared_types::preview::validate_preview_route;
 pub const MAX_PREVIEW_FILE_ROUTES: usize = 8;
 const MAX_ROUTE_SOURCE_FILES: usize = 5000;
 const MAX_ROUTE_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ROUTE_EDGES: usize = 100_000;
 const INTERNAL_ROUTE_PREFIX: &str = "/__gitvane";
 const MANIFEST: &str = "package.json";
 const DEPENDENCY_GROUPS: [&str; 2] = ["dependencies", "devDependencies"];
@@ -37,6 +38,13 @@ enum Framework {
 }
 
 type Sources = BTreeMap<String, String>;
+type Importers = BTreeMap<usize, BTreeSet<usize>>;
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PreviewFileRoutes {
+    pub routes: Vec<PreviewFileRoute>,
+    pub incomplete: bool,
+}
 
 pub fn shared_route(route: &str) -> bool {
     validate_preview_route(route).is_ok() && !route.starts_with(INTERNAL_ROUTE_PREFIX)
@@ -45,8 +53,10 @@ pub fn shared_route(route: &str) -> bool {
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct RouteIndex {
     source_prefix: String,
-    importers: BTreeMap<String, BTreeSet<String>>,
-    routes: BTreeMap<String, String>,
+    files: Vec<String>,
+    importers: Importers,
+    routes: BTreeMap<usize, String>,
+    incomplete: bool,
 }
 
 impl RouteIndex {
@@ -58,58 +68,79 @@ impl RouteIndex {
     ) -> Result<Self> {
         let mut sources = Sources::new();
         let mut bytes_read = 0;
-        git_engine::scan_tree(
-            repository_path,
-            Some(revision),
-            &[],
-            &mut git_engine::TreeScan::default(),
-            &|file| file.strip_prefix(source_prefix).is_some_and(read_for_routes),
-            checkpoint,
-            &mut |file, bytes| {
-                bytes_read += bytes.len();
-                if let Some(file) = file.strip_prefix(source_prefix) {
-                    sources.insert(file.to_owned(), String::from_utf8_lossy(bytes).into_owned());
-                }
-                sources.len() < MAX_ROUTE_SOURCE_FILES && bytes_read < MAX_ROUTE_SOURCE_BYTES
-            },
-        )?;
+        let mut incomplete = false;
+        for manifest in [true, false] {
+            let mut scan = git_engine::TreeScan::default();
+            git_engine::scan_tree(
+                repository_path,
+                Some(revision),
+                &[],
+                &mut scan,
+                &|file| {
+                    file.strip_prefix(source_prefix)
+                        .is_some_and(|file| (file == MANIFEST) == manifest && read_for_routes(file))
+                },
+                checkpoint,
+                &mut |file, bytes| {
+                    bytes_read += bytes.len();
+                    if let Some(file) = file.strip_prefix(source_prefix) {
+                        sources
+                            .insert(file.to_owned(), String::from_utf8_lossy(bytes).into_owned());
+                    }
+                    let more = sources.len() < MAX_ROUTE_SOURCE_FILES
+                        && bytes_read < MAX_ROUTE_SOURCE_BYTES;
+                    incomplete |= !more;
+                    more
+                },
+            )?;
+            incomplete |= scan.truncated;
+        }
+        let source_prefix = source_prefix.to_owned();
         let Some(framework) = framework(&sources) else {
-            return Ok(Self { source_prefix: source_prefix.to_owned(), ..Self::default() });
+            return Ok(Self { source_prefix, incomplete, ..Self::default() });
         };
         let routes = sources
             .keys()
-            .filter_map(|file| Some((file.clone(), route_of(framework, file, &sources)?)))
+            .enumerate()
+            .filter_map(|(number, file)| Some((number, route_of(framework, file, &sources)?)))
             .collect();
-        let importers = importers(&sources, framework, checkpoint)?;
-        Ok(Self { source_prefix: source_prefix.to_owned(), importers, routes })
+        let (importers, edges_left_out) = importers(&sources, framework, checkpoint)?;
+        let incomplete = incomplete || edges_left_out;
+        let files = sources.into_keys().collect();
+        Ok(Self { source_prefix, files, importers, routes, incomplete })
     }
 
-    pub fn showing(&self, path: &str) -> Vec<PreviewFileRoute> {
-        let Some(target) = path.strip_prefix(self.source_prefix.as_str()) else {
-            return Vec::new();
+    pub fn showing(&self, path: &str) -> PreviewFileRoutes {
+        let incomplete = self.incomplete;
+        let target = path
+            .strip_prefix(self.source_prefix.as_str())
+            .and_then(|path| self.files.binary_search_by(|file| file.as_str().cmp(path)).ok());
+        let Some(target) = target else {
+            return PreviewFileRoutes { routes: Vec::new(), incomplete };
         };
         let mut found = BTreeSet::new();
         let mut seen = BTreeSet::from([target]);
         let mut waiting = VecDeque::from([target]);
         while let Some(file) = waiting.pop_front() {
-            if let Some(route) = self.routes.get(file) {
+            if let Some(route) = self.routes.get(&file) {
                 found.insert(route);
                 continue;
             }
-            for importer in self.importers.get(file).into_iter().flatten() {
+            for &importer in self.importers.get(&file).into_iter().flatten() {
                 if seen.insert(importer) {
                     waiting.push_back(importer);
                 }
             }
         }
-        found
+        let routes = found
             .into_iter()
             .take(MAX_PREVIEW_FILE_ROUTES)
             .map(|route| PreviewFileRoute {
                 openable: !route.contains('[') && shared_route(route),
                 route: route.clone(),
             })
-            .collect()
+            .collect();
+        PreviewFileRoutes { routes, incomplete }
     }
 }
 
@@ -211,7 +242,7 @@ fn importers(
     sources: &Sources,
     framework: Framework,
     checkpoint: &dyn Fn() -> Result<()>,
-) -> Result<BTreeMap<String, BTreeSet<String>>> {
+) -> Result<(Importers, bool)> {
     let components: BTreeMap<String, &str> = sources
         .keys()
         .filter(|_| matches!(framework, Framework::Nuxt))
@@ -222,16 +253,21 @@ fn importers(
         })
         .flatten()
         .collect();
-    let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (file, source) in sources {
+    let numbers: BTreeMap<&str, usize> = sources.keys().map(String::as_str).zip(0..).collect();
+    let mut importers = Importers::new();
+    let mut edges = 0;
+    for (number, (file, source)) in sources.iter().enumerate() {
         checkpoint()?;
         let imported = specifiers(source).filter_map(|found| resolve(sources, file, found));
         let used = tags(source).filter_map(|tag| components.get(tag).copied());
-        for target in imported.chain(used) {
-            importers.entry(target.to_owned()).or_default().insert(file.clone());
+        for target in imported.chain(used).filter_map(|target| numbers.get(target)) {
+            if edges == MAX_ROUTE_EDGES {
+                return Ok((importers, true));
+            }
+            edges += usize::from(importers.entry(*target).or_default().insert(number));
         }
     }
-    Ok(importers)
+    Ok((importers, false))
 }
 
 fn joined<'a>(segments: impl Iterator<Item = &'a str>) -> String {

@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use providers::contract::{
     auth::{ApiCredentialStore, OsApiCredentialStore},
@@ -254,6 +255,11 @@ async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Resu
     Ok(())
 }
 
+pub use providers::credential_store::{
+    announce_answer as announce_keychain_answer, answers as keychain_answers,
+    ask_again as ask_keychain_again,
+};
+
 pub struct ProviderConnections {
     pub connections: HashMap<String, Arc<Connection>>,
     pub account_ids: HashMap<String, String>,
@@ -289,11 +295,10 @@ fn check_connection_capacity(state: &ProviderConnections, id: &str) -> Result<()
     Ok(())
 }
 
-fn is_waiting_reason(reason: CredentialStoreUnavailableReason) -> bool {
-    matches!(
-        reason,
-        CredentialStoreUnavailableReason::PromptPending | CredentialStoreUnavailableReason::Slow
-    )
+fn has_waiting_account(listing: &ProviderAccountListing) -> bool {
+    listing.unavailable.iter().any(|account| {
+        account.credential_store_reason.is_some_and(CredentialStoreUnavailableReason::is_waiting)
+    })
 }
 
 fn credential_store_reason(error: &Error) -> Option<CredentialStoreUnavailableReason> {
@@ -420,6 +425,8 @@ pub struct ProviderService {
     pub state: tokio::sync::Mutex<ProviderConnections>,
     mutation_lock: tokio::sync::Mutex<()>,
     restore_lock: tokio::sync::Mutex<()>,
+    reread_lock: tokio::sync::Mutex<()>,
+    rereads: AtomicU64,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
@@ -470,6 +477,8 @@ impl ProviderService {
             }),
             mutation_lock: tokio::sync::Mutex::new(()),
             restore_lock: tokio::sync::Mutex::new(()),
+            reread_lock: tokio::sync::Mutex::new(()),
+            rereads: AtomicU64::new(0),
             fact_refresh,
             restore_gate: ProviderRestoreGate::default(),
             caller,
@@ -546,7 +555,7 @@ impl ProviderService {
             return Ok(ProviderRestoreOutcome::AlreadyClaimed);
         };
         let restored = self.restore().await;
-        claim.settle(restored.is_ok());
+        claim.settle(restored.as_ref().is_ok_and(|listing| !has_waiting_account(listing)));
         restored.map(ProviderRestoreOutcome::Restored)
     }
 
@@ -562,7 +571,9 @@ impl ProviderService {
             )
             .await;
         }
-        for account in &listing.unavailable {
+        for account in
+            listing.unavailable.iter().filter(|account| account.credential_store_reason.is_none())
+        {
             emit_sync_failed(&emit, dismissal_group(account), &account.error_code);
         }
     }
@@ -631,7 +642,9 @@ impl ProviderService {
                 connection_id,
                 provider_account_id,
                 credential_pending: unavailable.is_none_or(|account| {
-                    account.credential_store_reason.is_some_and(is_waiting_reason)
+                    account
+                        .credential_store_reason
+                        .is_some_and(CredentialStoreUnavailableReason::is_waiting)
                 }),
             });
         }
@@ -720,6 +733,10 @@ impl ProviderService {
         provider_account_id: String,
         emit: FactRefreshEmitter,
     ) {
+        let account = self.require_registered_provider_account(&provider_account_id).await;
+        if matches!(account, Err(Error::CredentialStoreUnavailable { .. })) {
+            return;
+        }
         let connection = {
             let state = self.state.lock().await;
             state
@@ -742,7 +759,24 @@ impl ProviderService {
         }
     }
 
+    async fn reread_waiting(&self, connection_id: Option<&str>) -> Result<(), Error> {
+        let seen = self.rereads.load(Ordering::Acquire);
+        let waiting = self.state.lock().await.credential_unavailable.iter().any(|(id, reason)| {
+            connection_id.is_none_or(|wanted| wanted == id) && reason.is_waiting()
+        });
+        if !waiting {
+            return Ok(());
+        }
+        let _reread = self.reread_lock.lock().await;
+        if self.rereads.load(Ordering::Acquire) == seen {
+            self.restore().await?;
+            self.rereads.fetch_add(1, Ordering::Release);
+        }
+        Ok(())
+    }
+
     pub async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+        self.reread_waiting(Some(id)).await?;
         let connection = {
             let state = self.state.lock().await;
             state
@@ -799,6 +833,7 @@ impl ProviderService {
         &self,
         provider_account_id: &str,
     ) -> Result<Arc<Connection>, Error> {
+        self.require_registered_provider_account(provider_account_id).await?;
         let connection_id = {
             let state = self.state.lock().await;
             state
@@ -832,6 +867,7 @@ impl ProviderService {
                 return Err(Error::ProviderAccountNotConnected);
             }
         }
+        self.reread_waiting(None).await?;
         let reconnect = self.reconnect_required().await?;
         let state = self.state.lock().await;
         if state.account_ids.iter().any(|(connection_id, stored)| {
@@ -847,6 +883,33 @@ impl ProviderService {
             }
         }
         Err(Error::ProviderAccountNotConnected)
+    }
+
+    pub async fn stored_account_id(&self, connection_id: &str) -> Result<store::RecordId, Error> {
+        if let Some(stored) = self.connected_account_id(connection_id).await {
+            return store::RecordId::parse(&stored);
+        }
+        let loaded = self.profile_load().await?;
+        let profile = loaded
+            .profiles
+            .iter()
+            .find(|profile| profile.account.connection_id == connection_id)
+            .ok_or(Error::ProviderAccountNotConnected)?;
+        self.registered_account_id(profile).await?.ok_or(Error::ProviderAccountNotConnected)
+    }
+
+    pub async fn stored_instances(
+        &self,
+    ) -> Result<HashMap<String, identity::ProviderInstance>, Error> {
+        self.profile_load()
+            .await?
+            .profiles
+            .iter()
+            .map(|profile| {
+                let scope = profile_scope(profile)?;
+                Ok((profile.account.connection_id.clone(), scope.instance().clone()))
+            })
+            .collect()
     }
 
     pub async fn require_connection_registered_account(

@@ -344,13 +344,17 @@ impl PullRequestPanel {
                 }
                 None => restoring.await,
             };
-            if let Err(error) = restored {
-                deliver_from_task(
+            match restored {
+                Ok(Some(reason)) => {
+                    initial_messages.update(cx, |messages, cx| messages.push_keychain(reason, cx));
+                }
+                Ok(None) => {}
+                Err(error) => deliver_from_task(
                     &initial_messages,
                     copy::PR_RESTORE_FAILED,
                     Some(failure_detail(&error)),
                     cx,
-                );
+                ),
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {

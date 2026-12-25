@@ -599,7 +599,7 @@ impl Render for ReviewView {
                     .is_none()
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
-                credential_pending: self.credential_pending,
+                blocked: self.blocked,
                 issues: &issue_keys,
                 on_issue: ticketed.as_ref().map(|(_, _, _, on_open, _)| on_open),
                 link_available: self.repository_unlinked(),

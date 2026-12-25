@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_errors::{AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite};
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
@@ -24,6 +24,7 @@ use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
+pub const KEYCHAIN_GROUP: &str = "keychain";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 
@@ -73,7 +74,9 @@ pub fn failure_detail(error: &Error) -> String {
     ) {
         return detail;
     }
-    if is_endpoint_unsupported(error) {
+    if let Error::CredentialStoreUnavailable { reason } = error {
+        copy::credential_note(*reason).to_owned()
+    } else if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
     } else if matches!(
         error,
@@ -192,6 +195,7 @@ pub enum MessageKind {
     OwnershipUnavailable,
     StackRemoteNotice,
     LfsDownloadFailed,
+    KeychainUnavailable,
 }
 
 impl MessageKind {
@@ -438,6 +442,7 @@ pub struct MessageCentre {
     next_id: u64,
     open_requested: bool,
     acknowledged: Vec<MessageKey>,
+    ask_again: Option<ToastAction>,
 }
 
 impl MessageCentre {
@@ -447,6 +452,7 @@ impl MessageCentre {
             toasts: Vec::new(),
             next_id: 0,
             open_requested: false,
+            ask_again: None,
             acknowledged: Vec::new(),
         }
     }
@@ -586,7 +592,9 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if !is_superseded(error) {
+        if let Error::CredentialStoreUnavailable { reason } = error {
+            self.push_keychain(*reason, cx);
+        } else if !is_superseded(error) {
             self.push_severity(
                 MessageSeverity::Error,
                 summary,
@@ -595,6 +603,32 @@ impl MessageCentre {
                 cx,
             );
         }
+    }
+
+    pub fn offer_ask_again(&mut self, action: ToastAction) {
+        self.ask_again = Some(action);
+    }
+
+    pub fn push_keychain(
+        &mut self,
+        reason: CredentialStoreUnavailableReason,
+        cx: &mut Context<Self>,
+    ) {
+        let note = copy::credential_note(reason);
+        self.dismiss_group_except(KEYCHAIN_GROUP, &[note], cx);
+        let key = MessageKey {
+            group: KEYCHAIN_GROUP.to_owned(),
+            kind: MessageKind::KeychainUnavailable,
+            code: Some(note.to_owned()),
+        };
+        let (severity, action) = if reason.is_waiting() {
+            (MessageSeverity::Warning, None)
+        } else {
+            (MessageSeverity::Error, self.ask_again.clone())
+        };
+        let origin = MessageOrigin::keyed(key, None);
+        let detail = Some(note.to_owned());
+        self.publish(origin, severity, copy::KEYCHAIN_SUMMARY.into(), detail, action, cx);
     }
 
     pub fn push_batch_errors(

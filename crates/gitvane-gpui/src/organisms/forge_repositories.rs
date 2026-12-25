@@ -143,7 +143,10 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
         ForgeListing::Loading => skeleton_rows(theme::PR_SKELETON_ROWS)
             .debug_selector(|| FORGE_LOADING_SELECTOR.to_owned()),
         ForgeListing::Failed => prompt(
-            copy::FORGE_NOT_LOADED,
+            match browser.blocked() {
+                Some(reason) => copy::credential_note(reason),
+                None => copy::FORGE_NOT_LOADED,
+            },
             FORGE_FAILED_SELECTOR,
             FORGE_RETRY_ID,
             copy::RETRY,

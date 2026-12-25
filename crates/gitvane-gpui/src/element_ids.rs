@@ -1827,6 +1827,7 @@ pub const REVIEW_HEADER_SELECTOR: &str = "review-header";
 pub const REVIEW_TREE_SELECTOR: &str = "review-tree";
 pub const REVIEW_LOADING_SELECTOR: &str = "review-loading";
 pub const REVIEW_UNAVAILABLE_SELECTOR: &str = "review-unavailable";
+pub const REVIEW_SIGN_IN_RETRY_ID: &str = "review-sign-in-retry";
 pub const REVIEW_SIDE_SELECTOR: &str = "review-side";
 pub const REVIEW_SIDE_TABS_ID: &str = "review-side-tabs";
 pub const REVIEW_PROGRESS_SELECTOR: &str = "review-progress";

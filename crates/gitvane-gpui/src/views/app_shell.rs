@@ -35,7 +35,8 @@ use crate::element_ids::{
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
+    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction,
+    deliver_from_task,
 };
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
@@ -58,10 +59,11 @@ use crate::organisms::{
     source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
+use crate::pull_requests::blocked_credential;
 use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::index_ready::IndexSubscription;
-use crate::runtime::{RepositoryRuntime, is_remote_path};
+use crate::runtime::{RepositoryRuntime, is_remote_path, on_keychain_answer};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
@@ -392,6 +394,7 @@ impl AppShell {
     }
 
     pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
+        self.follow_keychain(cx);
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
             DashboardEvent::Opened(path) => {
                 this.open_repository(path.clone(), cx);
@@ -924,6 +927,62 @@ impl AppShell {
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.reload_accounts(cx));
         }
+    }
+
+    fn follow_keychain(&mut self, cx: &mut Context<Self>) {
+        let shell = cx.weak_entity();
+        let ask_again = ToastAction::new(copy::KEYCHAIN_ASK_AGAIN, move |_, cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |shell, cx| shell.ask_keychain_again(cx));
+            }
+        });
+        self.messages.update(cx, |messages, _| messages.offer_ask_again(ask_again));
+        on_keychain_answer(cx, Self::reread_accounts);
+    }
+
+    fn ask_keychain_again(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = &self.repository_runtime else {
+            return;
+        };
+        let asking = runtime.ask_keychain_again();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let asked =
+                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, asking, cx).await;
+            if let Err(error) = asked {
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::PR_RESTORE_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reread_accounts(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = &self.repository_runtime else {
+            return;
+        };
+        let reading = runtime.reread_provider_accounts();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        messages.update(cx, |messages, cx| messages.dismiss_group(KEYCHAIN_GROUP, cx));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let read =
+                track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, reading, cx).await;
+            messages.update(cx, |messages, cx| match read {
+                Ok(listing) => {
+                    if let Some(reason) = blocked_credential(&listing) {
+                        messages.push_keychain(reason, cx);
+                    }
+                }
+                Err(error) => messages.push_error(copy::PR_RESTORE_FAILED, &error, cx),
+            });
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.provider_accounts_changed(cx));
+            }
+        })
+        .detach();
     }
 
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {

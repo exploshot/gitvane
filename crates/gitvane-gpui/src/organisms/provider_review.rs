@@ -23,10 +23,10 @@ use crate::element_ids::{
     REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
-    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID,
-    REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX,
-    review_directory_id, review_file_id, verdict_id,
+    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID,
+    REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
@@ -39,9 +39,10 @@ use crate::molecules::{
     open_on_arrows, review_header_controls, untitled_panel_header,
 };
 use crate::organisms::ThreadIntent;
-use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
+use crate::organisms::review_side_pane::{ReviewSide, pending_preview, review_side_pane};
 use crate::theme;
 use gpui_base::v_flex;
+use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::provider::ProviderReviewAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub enum ReviewAction {
     Runs(ReviewRunsIntent),
     Back,
     Refresh,
+    RetrySignIn,
     OpenProvider,
     CopyOid,
     CopyLink,
@@ -167,7 +169,7 @@ pub struct ReviewWorkspace<'a> {
     pub preview_block: Option<&'static str>,
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
-    pub credential_pending: bool,
+    pub blocked: Option<CredentialStoreUnavailableReason>,
     pub issues: &'a [SharedString],
     pub on_issue: Option<&'a IssueOpen>,
     pub verdict_menu_open: bool,
@@ -514,7 +516,9 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             }))
             .child(stack_strip(props, on_action))
             .child(review_header_controls(&ReviewHeaderControls {
-                credential_pending: props.credential_pending,
+                credential_pending: props
+                    .blocked
+                    .is_some_and(CredentialStoreUnavailableReason::is_waiting),
                 issues: props.issues,
                 on_issue: props.on_issue,
             }))
@@ -765,6 +769,34 @@ pub(super) fn unavailable_body() -> Div {
     ))
 }
 
+fn signed_out_body(
+    props: &ReviewWorkspace<'_>,
+    reason: CredentialStoreUnavailableReason,
+    on_action: &ReviewHandler,
+) -> Div {
+    let retry = (!reason.is_waiting()).then(|| {
+        action_button(
+            REVIEW_SIGN_IN_RETRY_ID,
+            IconName::RefreshCw,
+            copy::RETRY,
+            (true, copy::RETRY),
+            action_click(on_action, ReviewAction::RetrySignIn),
+        )
+    });
+    let drafts = props.side.pending.iter().enumerate();
+    let column = v_flex()
+        .id(REVIEW_UNAVAILABLE_SELECTOR)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_3()
+        .gap_2()
+        .child(empty_state(copy::credential_note(reason), None, REVIEW_UNAVAILABLE_SELECTOR))
+        .children(retry)
+        .children(drafts.map(|(index, row)| pending_preview(index, row)));
+    div().flex().flex_1().min_h_0().child(column)
+}
+
 pub(super) fn review_frame(header: Div, active: bool, body: Div) -> Div {
     div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
@@ -790,7 +822,10 @@ pub fn review_workspace(
         Some(canvas) if props.availability != ReviewAvailability::Unavailable => {
             div().flex().flex_1().min_h_0().child(canvas.flex_1().min_w_0()).children(preview)
         }
-        _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
+        _ if props.availability == ReviewAvailability::Unavailable => match props.blocked {
+            Some(reason) => signed_out_body(props, reason, on_action),
+            None => unavailable_body(),
+        },
         _ => panes(props, diff, gutters, preview, overview, on_action),
     };
     review_frame(

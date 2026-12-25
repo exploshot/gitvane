@@ -96,12 +96,17 @@ pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
 pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";
-pub const ACCOUNT_CREDENTIAL_PENDING: &str = "Keychain access is waiting for approval.";
-pub const ACCOUNT_CREDENTIAL_SLOW: &str =
-    "The keychain is responding slowly. Retrying automatically.";
+#[cfg(target_os = "macos")]
+pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
+    sign-in. Choose Always Allow. This comes once after each update of a test version.";
+#[cfg(not(target_os = "macos"))]
+pub const ACCOUNT_CREDENTIAL_WAITING: &str = "Your keyring is asking before GitVane may read your \
+    saved sign-in. Answer it, for example with your keyring password.";
+pub const KEYCHAIN_SUMMARY: &str = "Saved sign-in not read yet";
+pub const KEYCHAIN_ASK_AGAIN: &str = "Ask again";
 pub const ACCOUNT_CREDENTIAL_LOCKED: &str =
     "Keychain access is locked. Unlock the keychain and retry.";
-pub const ACCOUNT_CREDENTIAL_DENIED: &str = "Keychain access was denied. Allow access and retry.";
+pub const ACCOUNT_CREDENTIAL_DENIED: &str = "Keychain access was denied. Ask again to allow it.";
 pub const ACCOUNT_CREDENTIAL_SERVICE_MISSING: &str = "No credential service is running. \
     Start a Secret Service provider such as GNOME Keyring or KWallet, then try again.";
 pub const ACCOUNT_CREDENTIAL_UNRECOGNISED: &str =
@@ -192,8 +197,8 @@ pub fn compatibility_verdict(verdict: ProviderCompatibilityVerdict, minimum: &st
 
 pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str {
     match reason {
-        CredentialStoreUnavailableReason::PromptPending => ACCOUNT_CREDENTIAL_PENDING,
-        CredentialStoreUnavailableReason::Slow => ACCOUNT_CREDENTIAL_SLOW,
+        CredentialStoreUnavailableReason::PromptPending
+        | CredentialStoreUnavailableReason::Slow => ACCOUNT_CREDENTIAL_WAITING,
         CredentialStoreUnavailableReason::Locked => ACCOUNT_CREDENTIAL_LOCKED,
         CredentialStoreUnavailableReason::Denied => ACCOUNT_CREDENTIAL_DENIED,
         CredentialStoreUnavailableReason::ServiceMissing => ACCOUNT_CREDENTIAL_SERVICE_MISSING,

@@ -1,6 +1,21 @@
 use super::*;
 
 impl RepositoryRuntime {
+    pub fn reread_provider_accounts(&self) -> RuntimeFuture<ProviderAccountListing> {
+        self.on_providers(
+            |providers| async move { providers?.environment.provider().restore().await },
+        )
+    }
+
+    pub fn ask_keychain_again(&self) -> RuntimeFuture<()> {
+        self.on_providers(|providers| async move {
+            ask_keychain_again()?;
+            providers?.environment.provider().restore().await?;
+            announce_keychain_answer();
+            Ok(())
+        })
+    }
+
     pub fn forge_repositories(
         &self,
         connection_id: String,

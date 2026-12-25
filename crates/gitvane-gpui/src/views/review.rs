@@ -91,7 +91,7 @@ use crate::organisms::{
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture, on_keychain_answer};
 use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
@@ -203,7 +203,7 @@ pub struct ReviewView {
     loading: bool,
     linked: Option<LinkedRepository>,
     noticed: HashSet<&'static str>,
-    credential_pending: bool,
+    blocked: Option<CredentialStoreUnavailableReason>,
     overflow_open: bool,
     verdict_menu_open: bool,
     issue_read: u64,
@@ -340,7 +340,7 @@ impl ReviewView {
             loading: false,
             linked: None,
             noticed: HashSet::new(),
-            credential_pending: false,
+            blocked: None,
             overflow_open: false,
             verdict_menu_open: false,
             issue_read: 0,
@@ -385,6 +385,11 @@ impl ReviewView {
         if let Some(feed) = cx.try_global::<SharedReviewFeed>().map(|shared| shared.feed.clone()) {
             cx.observe(&feed, |view, _, cx| view.load_automatic_review(cx)).detach();
         }
+        on_keychain_answer(cx, |view: &mut Self, cx| {
+            if view.blocked.is_some() {
+                view.load(cx);
+            }
+        });
         cx.on_release(|view, cx| {
             if let Some(key) = view.snapshot_key.take() {
                 view.close_snapshot_stream(&key, cx);
@@ -1882,6 +1887,7 @@ impl ReviewView {
             }
             ReviewAction::CancelDeleteProviderPending => self.confirming_pending_delete = false,
             ReviewAction::CancelDraftComment => self.cancel_draft_composer(cx),
+            ReviewAction::RetrySignIn => self.retry_sign_in(cx),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),

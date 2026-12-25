@@ -29,7 +29,7 @@ use crate::organisms::{
     modal_footer, modal_shell,
 };
 use crate::picker::{directory_options, picked_paths};
-use crate::runtime::RepositoryRuntime;
+use crate::runtime::{RepositoryRuntime, on_keychain_answer};
 use crate::theme;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 
@@ -82,6 +82,11 @@ impl ForgeCloneView {
             take_focus: true,
         };
         view.refresh_accounts(cx);
+        on_keychain_answer(cx, |view, cx| {
+            if view.browser.blocked().is_some() {
+                view.refresh_accounts(cx);
+            }
+        });
         view
     }
 
@@ -136,6 +141,9 @@ impl ForgeCloneView {
                         }
                         Err(error) => {
                             view.browser.fail(generation);
+                            if let Error::CredentialStoreUnavailable { reason } = &error {
+                                view.browser.block(Some(*reason));
+                            }
                             view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },
@@ -147,7 +155,14 @@ impl ForgeCloneView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.browser.accounts().is_empty() {
+        if self.browser.blocked().is_some() {
+            let asking = self.runtime.ask_keychain_again();
+            self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, asking, cx, |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+                }
+            });
+        } else if self.browser.accounts().is_empty() {
             self.refresh_accounts(cx);
         } else {
             self.query(false, cx);

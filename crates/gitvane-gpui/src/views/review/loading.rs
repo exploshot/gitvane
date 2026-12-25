@@ -17,12 +17,10 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
             if view.model.admits(generation) {
                 view.loading = false;
-                view.credential_pending = matches!(
-                    &outcome,
-                    Err(Error::CredentialStoreUnavailable {
-                        reason: CredentialStoreUnavailableReason::PromptPending
-                    })
-                );
+                view.blocked = match &outcome {
+                    Err(Error::CredentialStoreUnavailable { reason }) => Some(*reason),
+                    _ => None,
+                };
             }
             match outcome {
                 Ok(detail) => {
@@ -67,6 +65,15 @@ impl ReviewView {
             }
         });
         cx.notify();
+    }
+
+    pub(super) fn retry_sign_in(&mut self, cx: &mut Context<Self>) {
+        let asking = self.runtime.ask_keychain_again();
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW, asking, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+            }
+        });
     }
 
     fn load_status(&mut self, generation: u64, attempt: u32, cx: &mut Context<Self>) {

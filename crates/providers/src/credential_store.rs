@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use CredentialStoreUnavailableReason::{Slow, Unrecognised};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
+use tokio::sync::watch;
 
 pub const CREDENTIAL_STORE_DEADLINE: Duration = Duration::from_secs(3);
 pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
@@ -94,6 +95,23 @@ impl Keychain for SystemKeychain {
             Err(error) => Err(error),
         }
     }
+}
+
+static ANSWERS: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::new(0));
+
+pub fn answers() -> watch::Receiver<u64> {
+    ANSWERS.subscribe()
+}
+
+pub fn announce_answer() {
+    ANSWERS.send_modify(|answers| *answers += 1);
+}
+
+pub fn ask_again() -> Result<()> {
+    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
+    let now = Instant::now();
+    state.values_mut().for_each(|gate| gate.retry_at = now);
+    Ok(())
 }
 
 fn gates() -> &'static Mutex<HashMap<String, Gate>> {
@@ -393,12 +411,16 @@ where
                     }
                     gate.pending = false;
                     gate.cached = cached;
+                    let late = Instant::now() >= gate.deadline_at;
                     if let Err(Error::CredentialStoreUnavailable { reason }) = &result {
                         gate.reason = *reason;
                         gate.retry_at = Instant::now() + cooldown(*reason);
                     }
                     drop(sender.send(result));
                     GATE_SETTLED.notify_all();
+                    if late {
+                        announce_answer();
+                    }
                 }
             }
             Err(error) => drop(sender.send(Err(error))),

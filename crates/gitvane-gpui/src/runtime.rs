@@ -72,7 +72,9 @@ use gitvane_core::provider_commands::{
     write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::provider_service::{Connection, ProviderService};
+use gitvane_core::provider_service::{
+    Connection, ProviderService, announce_keychain_answer, ask_keychain_again, keychain_answers,
+};
 use gitvane_core::pull_request_issue_links::{
     connected_pull_request_scope, set_pull_request_issue,
 };
@@ -132,7 +134,7 @@ use shared_types::preview::{
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
-    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
+    ProviderAccountListing, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
@@ -2390,4 +2392,19 @@ impl RepositoryRuntime {
             move |intake| async move { intake?.jira_queue(connection, action).await },
         )
     }
+}
+
+pub fn on_keychain_answer<V: 'static>(
+    cx: &mut gpui::Context<V>,
+    answered: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) {
+    let mut answers = keychain_answers();
+    cx.spawn(async move |this: gpui::WeakEntity<V>, cx: &mut gpui::AsyncApp| {
+        while answers.changed().await.is_ok() {
+            if this.update(cx, |view, cx| answered(view, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }

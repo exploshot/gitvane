@@ -538,9 +538,11 @@ async fn poll_account<S: PullRequestInboxSource>(
             rate_limit_reset: latest_rate_limit_reset(&states),
         });
     }
+    let failed_before = states.iter().any(|state| state.failure.is_some());
     let sweeps = sweep_account(store, account, source, clock).await?;
-    let changed = sweeps.iter().any(|sweep| sweep.changed);
-    if sweeps.iter().all(|sweep| settled(sweep.state.status)) {
+    let settled_now = sweeps.iter().all(|sweep| settled(sweep.state.status));
+    let changed = sweeps.iter().any(|sweep| sweep.changed) || failed_before && settled_now;
+    if settled_now {
         source.commit_signal(&polled.pending)?;
         persist_validators(store, &polled.pending).await?;
     }

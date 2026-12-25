@@ -880,6 +880,18 @@ fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Di
         ))
 }
 
+fn pending_heading(row: &PendingRow) -> Div {
+    side_card().gap_2().p_2().child(
+        layout::inline(layout::NORMAL)
+            .child(layout::flexible().truncate().child(row.location.clone()))
+            .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+    )
+}
+
+pub(super) fn pending_preview(index: usize, row: &PendingRow) -> Div {
+    pending_heading(row).child(plain_comment_body(review_pending_body_id(index), &row.body))
+}
+
 fn pending_card(
     index: usize,
     row: &PendingRow,
@@ -890,18 +902,12 @@ fn pending_card(
         && props.pending_controls.recovery.is_none()
         && props.pending_edit.is_none();
     let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
-    let card = side_card().gap_2().p_2().child(
-        layout::inline(layout::NORMAL)
-            .child(layout::flexible().truncate().child(row.location.clone()))
-            .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
-    );
+    let card = pending_heading(row);
     match editing {
         Some(edit) => {
             card.child(pending_editor(index, edit, props.pending_controls.busy, on_action))
         }
-        None => card
-            .child(plain_comment_body(review_pending_body_id(index), &row.body))
-            .child(pending_actions(index, enabled, on_action)),
+        None => pending_preview(index, row).child(pending_actions(index, enabled, on_action)),
     }
 }
 

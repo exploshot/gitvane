@@ -6,8 +6,8 @@ use gitvane_core::stack_commands::{
 };
 use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandApproval, StackLandProvider, StackLandState, StackLandWrite,
-    confirm_listed_with_provider, confirm_stack_land_impl, confirm_with_provider,
+    StackLandAction, StackLandApproval, StackLandProvider, StackLandState, StackLandStop,
+    StackLandWrite, confirm_listed_with_provider, confirm_stack_land_impl, confirm_with_provider,
     land_with_provider, preview_stack_land_impl, preview_with_provider,
     recover_listed_with_provider, recover_stack_land_impl, recover_with_provider,
     recover_with_store, rehearse_with_provider, require_layer_merged_into_trunk,

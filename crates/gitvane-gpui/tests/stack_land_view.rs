@@ -2,7 +2,7 @@ use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_land::{
     StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview, StackLandReceipt,
     StackLandRehearsal, StackLandRequest, StackLandResult, StackLandRun, StackLandState,
-    StackLandWrite,
+    StackLandStop, StackLandWrite,
 };
 use gitvane_core::stack_panel::StackPanelData;
 use gitvane_gpui::model::{
@@ -153,7 +153,8 @@ fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
     assert!(dialog.subject.starts_with("repository"));
     assert_eq!(dialog.trunk, TRUNK);
     assert_eq!(dialog.writes.len(), 1);
-    let stop = model.confirm_land().and_then(|plan| plan.landing_stop()).expect("stop");
+    let confirmed = model.confirm_land().and_then(Result::ok);
+    let stop = confirmed.and_then(|plan| plan.landing_stop()).expect("stop");
     assert!(sections(&model).land_dialog.is_none());
     assert!(sections(&model).can_stop_landing);
 
@@ -170,7 +171,8 @@ fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
 fn waiting_model() -> (StackModel, StackLandStop) {
     let mut model = model();
     model.set_land_offer(offer(), "repository".to_owned());
-    let stop = model.confirm_land().and_then(|plan| plan.landing_stop()).expect("stop");
+    let confirmed = model.confirm_land().and_then(Result::ok);
+    let stop = confirmed.and_then(|plan| plan.landing_stop()).expect("stop");
     model.set_landed(&stop, run(StackLandState::Queued, StackLandState::Pending));
     (model, stop)
 }
@@ -199,7 +201,10 @@ fn a_stopped_landing_is_not_brought_back_by_its_late_run() {
     assert!(!model.awaits_landing());
 
     model.set_land_offer(offer(), "repository".to_owned());
-    let next = model.confirm_land().and_then(|plan| plan.landing_stop()).expect("stop");
+    let confirmed = model.confirm_land().and_then(Result::ok);
+    let next = confirmed.and_then(|plan| plan.landing_stop()).expect("stop");
+    model.set_land_offer(offer(), "repository".to_owned());
+    assert!(matches!(model.confirm_land(), Some(Err(StackRefusal::LandingWaiting))));
     model.fail_landing(&stop);
     model.set_landed(&stop, run(StackLandState::Merged, StackLandState::Queued));
     assert!(model.awaits_landing());

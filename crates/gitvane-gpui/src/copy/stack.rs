@@ -793,6 +793,8 @@ pub const STACK_REFUSAL_LANDING_WAITING: &str = "A landing is still waiting. Ope
 pub const STACK_ACTION_STOP_LANDING: &str = "Stop landing";
 pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request already in the merge \
     queue stays there";
+pub const STACK_LANDING_STOPPED_BY_DEQUEUE: &str = "Landing stopped, because its pull request is \
+    being taken out of the merge queue";
 pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
 pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
 pub const STACK_LAND_TITLE: &str = "Land this stack?";

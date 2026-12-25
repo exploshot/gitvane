@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
-use gitvane_core::stack_land::StackLandRun;
+use gitvane_core::stack_land::{StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -101,7 +101,7 @@ impl RepositoryView {
             }
             StackAction::ConfirmLand => {
                 if let Some(plan) = self.stack.confirm_land() {
-                    self.spawn_stack_plan(plan, cx);
+                    self.run_stack(plan, cx);
                 }
             }
             StackAction::CancelLand => self.stack.cancel_land(),
@@ -453,9 +453,20 @@ impl RepositoryView {
         }
     }
 
-    fn report_landing(&mut self, run: &StackLandRun, cx: &mut Context<Self>) {
+    fn report_landing(
+        &mut self,
+        run: &StackLandRun,
+        waited_on: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(detail) = run.receipt.failure.clone() else {
-            self.announce(copy::STACK_DONE, cx);
+            let still_waiting = run.receipt.results_bottom_to_top.iter().any(|result| {
+                result.state == StackLandState::Queued
+                    && waited_on == Some(result.change_request_number)
+            });
+            if !still_waiting {
+                self.announce(copy::STACK_DONE, cx);
+            }
             return;
         };
         if !run.receipt.restack_needed {
@@ -494,6 +505,7 @@ impl RepositoryView {
                 | StackPlan::ContinueLanding(..)
         );
         let landing = plan.landing_stop();
+        let waited_on = plan.waited_on();
         let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
             copy::STACK_ADOPT_BIND_WARNING
         } else {
@@ -542,7 +554,7 @@ impl RepositoryView {
                 Ok(StackOutcome::Landed(run)) => {
                     let settling =
                         run.receipt.results_bottom_to_top.iter().any(|result| result.settling);
-                    view.report_landing(&run, cx);
+                    view.report_landing(&run, waited_on, cx);
                     if let Some(stop) = &landing {
                         view.stack.set_landed(stop, *run);
                     }

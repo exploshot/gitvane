@@ -167,6 +167,13 @@ impl StackPlan {
         }
     }
 
+    pub fn waited_on(&self) -> Option<u64> {
+        match self {
+            Self::ContinueLanding(approval, _) => approval.queued,
+            _ => None,
+        }
+    }
+
     pub fn closes_form(&self) -> bool {
         matches!(self, Self::Rename(..))
     }

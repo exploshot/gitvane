@@ -1358,7 +1358,7 @@ impl RepositoryView {
             && matches!(request.action, ProviderPullRequestAction::Dequeue)
             && self.stack.stop_landing_of(request.number)
         {
-            self.announce(copy::STACK_LANDING_STOPPED_HERE, cx);
+            self.announce(copy::STACK_LANDING_STOPPED_BY_DEQUEUE, cx);
         }
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
             Ok(work) => spawn_pull_request_command(

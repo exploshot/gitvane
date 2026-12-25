@@ -109,8 +109,11 @@ impl StackModel {
         self.land_offer = None;
     }
 
-    pub fn confirm_land(&mut self) -> Option<StackPlan> {
+    pub fn confirm_land(&mut self) -> Option<Result<StackPlan, StackRefusal>> {
         let (offer, _) = self.land_offer.take()?;
+        if self.landing.is_some() {
+            return Some(Err(StackRefusal::LandingWaiting));
+        }
         let stop = StackLandStop::default();
         self.landing = Some(Landing {
             stack_id: offer.preview.stack_id.clone(),
@@ -118,7 +121,7 @@ impl StackModel {
             stop: stop.clone(),
             waiting: None,
         });
-        Some(StackPlan::Land(Box::new(offer), stop))
+        Some(Ok(StackPlan::Land(Box::new(offer), stop)))
     }
 
     pub fn set_landed(&mut self, stop: &StackLandStop, run: StackLandRun) {

@@ -847,6 +847,9 @@ impl RepositoryView {
                 Ok(line) => {
                     view.announce(line, cx);
                     view.load_dependency_policies(cx);
+                    if let Some((generation, rows)) = view.history_deps_mut().begin_reevaluation() {
+                        view.load_dependency_releases(generation, rows, cx);
+                    }
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }

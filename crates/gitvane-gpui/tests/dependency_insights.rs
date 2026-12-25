@@ -304,6 +304,20 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         fetch(vec![release(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)]),
     );
     check(&model, RiskGroup::MinorBehind, StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED);
+    let (generation, rows) = model.begin_reevaluation().expect("a policy change reads again");
+    assert_eq!(rows.len(), 1);
+    let _ = model.apply_releases(
+        reload.generation,
+        fetch(vec![release(UpdateStatus::UpToDate, RiskGroup::UpToDate)]),
+    );
+    check(&model, RiskGroup::MinorBehind, StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED);
+    let _ = model.apply_releases(
+        generation,
+        fetch(vec![release(UpdateStatus::Cooling { days_left: Some(4) }, RiskGroup::Cooling)]),
+    );
+    check(&model, RiskGroup::Cooling, StatusFacet::Cooling, copy::DEPENDENCY_STATUS_COOLING);
+    model.begin_inventory();
+    assert!(model.begin_reevaluation().is_none(), "the running read already uses the new policy");
 }
 
 #[test]

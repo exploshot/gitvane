@@ -1268,10 +1268,15 @@ struct InventoryData {
     advisory_npm_packages: BTreeSet<String>,
     shape: RefCell<Option<Arc<InventoryShape>>>,
     loaded: LoadedRows,
+    transitive: Vec<DependencyInsight>,
     risk: BTreeMap<RiskGroup, usize>,
 }
 
 impl InventoryData {
+    fn release_rows(&self) -> Vec<DependencyInsight> {
+        self.loaded.direct.iter().chain(&self.transitive).cloned().collect()
+    }
+
     fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
         let key = *self.by_identity.get(identity)?;
         let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
@@ -2260,6 +2265,14 @@ impl DependencyInsightsModel {
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
+    pub fn begin_reevaluation(&mut self) -> Option<(u64, Vec<DependencyInsight>)> {
+        if self.inventory.matching {
+            return None;
+        }
+        let rows = self.inventory.data().filter(|data| data.advisories_matched)?.release_rows();
+        Some((self.inventory.loads.begin(), rows))
+    }
+
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
         self.inventory.loads.latest_handle()
     }
@@ -2339,8 +2352,6 @@ impl DependencyInsightsModel {
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
                 let loaded = LoadedRows::from(read);
-                let direct: Vec<DependencyInsight> =
-                    loaded.direct.iter().cloned().chain(transitive).collect();
                 let mut data = InventoryData {
                     advisory_npm_packages,
                     by_identity: Arc::new(by_identity),
@@ -2355,10 +2366,12 @@ impl DependencyInsightsModel {
                     releases_unchecked: 0,
                     shape: RefCell::default(),
                     loaded,
+                    transitive,
                     risk: BTreeMap::new(),
                 };
                 data.refresh_risk();
-                (InventoryLoad::Ready(Box::new(data)), Some(direct))
+                let rows = data.release_rows();
+                (InventoryLoad::Ready(Box::new(data)), Some(rows))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)

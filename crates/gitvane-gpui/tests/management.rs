@@ -637,12 +637,27 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
         model.confirmation(&[]).map(|text| text.title),
         Some(copy::CHECKOUT_SUBMODULE_TITLE)
     );
+    let listing = |entry: SubmoduleEntry| {
+        let other = SubmoduleEntry { path: "newer".to_owned(), ..entry.clone() };
+        Listing::Listed(SubmoduleListing {
+            entries: vec![other, entry],
+            truncation: None,
+            issues: Vec::new(),
+        })
+    };
+    model.set_submodules(listing(submodule_entry(SubmodulePresence::Present)));
     match model.confirm(&[]).map(|plan| plan.operation) {
-        Some(MutationOperation::CheckoutSubmoduleCommit { commit_oid, .. }) => {
+        Some(MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid }) => {
+            assert_eq!(submodule_path, SUBMODULE_PATH);
             assert_eq!(commit_oid, OTHER_OID)
         }
         other => panic!("unexpected plan {other:?}"),
     }
+
+    model.request_submodule_checkout(1);
+    assert!(model.has_pending());
+    model.set_submodules(listing(submodule_entry(SubmodulePresence::Missing)));
+    assert!(!model.has_pending(), "a changed entry drops its pending checkout");
 }
 
 #[test]
@@ -681,5 +696,34 @@ fn a_pending_removal_keeps_its_subject_when_the_list_is_reloaded() {
     model.request_remote_removal(0);
     model.set_remotes(vec![remote("origin")]);
     model.retire_pending(&[]);
+    assert!(!model.has_pending());
+}
+
+#[test]
+fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
+    let listing = |paths: &[&str]| {
+        Listing::Listed(SubmoduleListing {
+            entries: paths
+                .iter()
+                .map(|path| SubmoduleEntry {
+                    path: (*path).to_owned(),
+                    ..submodule_entry(SubmodulePresence::Present)
+                })
+                .collect(),
+            truncation: None,
+            issues: Vec::new(),
+        })
+    };
+    let mut model = submodule_model(SubmodulePresence::Present);
+    model.set_submodules(listing(&["first", "second"]));
+    model.request_submodule_removal(1);
+    model.set_submodules(listing(&["newer", "first", "second"]));
+    assert!(matches!(
+        model.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveSubmodule { submodule_path }) if submodule_path == "second"
+    ));
+
+    model.request_submodule_removal(0);
+    model.set_submodules(listing(&["first"]));
     assert!(!model.has_pending());
 }

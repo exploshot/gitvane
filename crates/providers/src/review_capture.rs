@@ -99,12 +99,6 @@ pub enum ReviewPatchProvenance {
     GitlabDiffs,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewInventoryCountProvenance {
-    GithubPullChangedFiles,
-    GitlabMergeRequestAndVersion,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedReviewFile {
     pub collector_id: String,
@@ -116,7 +110,6 @@ pub struct CapturedReviewFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInventoryProvenance {
     pub expected_file_count: usize,
-    pub expected_file_count_provenance: ReviewInventoryCountProvenance,
     pub observed_file_count: usize,
     pub page_count: usize,
     pub terminal_page_observed: bool,
@@ -285,13 +278,7 @@ async fn gitlab_truncated_capture(
     if !same_acquisition(&before, &after) {
         return Ok(changed_during_capture(before.tuple, after.tuple));
     }
-    Ok(truncated_capture(
-        before,
-        after.tuple,
-        comparison_candidate,
-        ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
-        truncation,
-    ))
+    Ok(truncated_capture(before, after.tuple, comparison_candidate, truncation))
 }
 
 fn same_acquisition(before: &CaptureStart, after: &CaptureStart) -> bool {
@@ -347,20 +334,13 @@ async fn github_truncated_capture(
     if !same_acquisition(&before, &after) {
         return Ok(changed_during_capture(before.tuple, after.tuple));
     }
-    Ok(truncated_capture(
-        before,
-        after.tuple,
-        comparison_candidate,
-        ReviewInventoryCountProvenance::GithubPullChangedFiles,
-        truncation,
-    ))
+    Ok(truncated_capture(before, after.tuple, comparison_candidate, truncation))
 }
 
 fn truncated_capture(
     before: CaptureStart,
     after: ReviewCaptureTuple,
     comparison_candidate: ReviewComparisonCandidate,
-    expected_file_count_provenance: ReviewInventoryCountProvenance,
     truncation: ReviewInventoryTruncation,
 ) -> ReviewCaptureOutcome {
     let expected_file_count = match before.expected_inventory {
@@ -376,7 +356,6 @@ fn truncated_capture(
         inventory_completeness: ReviewInventoryCompleteness::Truncated(truncation),
         inventory_provenance: ReviewInventoryProvenance {
             expected_file_count,
-            expected_file_count_provenance,
             observed_file_count: 0,
             page_count: 0,
             terminal_page_observed: false,
@@ -685,14 +664,8 @@ async fn collect_github_files(
             Ok(Some((page, next)))
         }
     });
-    collect_pages(
-        pages,
-        expected_file_count,
-        ReviewInventoryCountProvenance::GithubPullChangedFiles,
-        ReviewPatchProvenance::GithubFiles,
-        parse_github_file,
-    )
-    .await
+    collect_pages(pages, expected_file_count, ReviewPatchProvenance::GithubFiles, parse_github_file)
+        .await
 }
 
 async fn collect_gitlab_files(
@@ -722,17 +695,12 @@ async fn collect_gitlab_files(
         return Ok(refused_collection(
             Vec::new(),
             expected_file_count,
-            ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
             1,
             ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::ProviderTruncated),
         ));
     }
     let items = gitlab_version_diffs(&value)?;
-    collect_version_files(
-        items,
-        expected_file_count,
-        ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
-    )
+    collect_version_files(items, expected_file_count)
 }
 
 fn gitlab_version_diffs(value: &Value) -> Result<&Vec<Value>> {
@@ -742,30 +710,19 @@ fn gitlab_version_diffs(value: &Value) -> Result<&Vec<Value>> {
     Ok(diffs)
 }
 
-fn collect_version_files(
-    items: &Vec<Value>,
-    expected_file_count: usize,
-    expected_file_count_provenance: ReviewInventoryCountProvenance,
-) -> Result<CollectedFiles> {
+fn collect_version_files(items: &Vec<Value>, expected_file_count: usize) -> Result<CollectedFiles> {
     let mut collector = FileCollector::default();
     for value in items {
         let (file, coverage) = parse_gitlab_file(value)?;
         if let Some(refusal) =
             collector.admit(value, file, coverage, ReviewPatchProvenance::GitlabDiffs)
         {
-            return Ok(refused_collection(
-                collector.files,
-                expected_file_count,
-                expected_file_count_provenance,
-                1,
-                refusal,
-            ));
+            return Ok(refused_collection(collector.files, expected_file_count, 1, refusal));
         }
     }
     let files = collector.files;
     let provenance = ReviewInventoryProvenance {
         expected_file_count,
-        expected_file_count_provenance,
         observed_file_count: files.len(),
         page_count: 1,
         terminal_page_observed: true,
@@ -779,7 +736,6 @@ fn collect_version_files(
 async fn collect_pages<S>(
     pages: S,
     expected_file_count: usize,
-    expected_file_count_provenance: ReviewInventoryCountProvenance,
     patch_provenance: ReviewPatchProvenance,
     parse: fn(&Value) -> Result<(ChangedFile, ReviewPatchCoverage)>,
 ) -> Result<CollectedFiles>
@@ -803,7 +759,6 @@ where
                 return Ok(refused_collection(
                     collector.files,
                     expected_file_count,
-                    expected_file_count_provenance,
                     pages,
                     refusal,
                 ));
@@ -820,7 +775,6 @@ where
                     return Ok(refused_collection(
                         collector.files,
                         expected_file_count,
-                        expected_file_count_provenance,
                         pages,
                         ReviewCaptureRefusal::InventoryTruncated(
                             ReviewInventoryTruncation::RepeatedCursor,
@@ -835,7 +789,6 @@ where
                     return Ok(refused_collection(
                         collector.files,
                         expected_file_count,
-                        expected_file_count_provenance,
                         pages,
                         ReviewCaptureRefusal::InventoryTruncated(
                             ReviewInventoryTruncation::ProviderTruncated,
@@ -844,7 +797,6 @@ where
                 }
                 let provenance = ReviewInventoryProvenance {
                     expected_file_count,
-                    expected_file_count_provenance,
                     observed_file_count: collector.files.len(),
                     page_count: pages,
                     terminal_page_observed: true,
@@ -921,14 +873,12 @@ fn capture_inventory_bytes(
 fn refused_collection(
     files: Vec<CapturedReviewFile>,
     expected_file_count: usize,
-    expected_file_count_provenance: ReviewInventoryCountProvenance,
     pages: usize,
     refusal: ReviewCaptureRefusal,
 ) -> CollectedFiles {
     CollectedFiles {
         provenance: ReviewInventoryProvenance {
             expected_file_count,
-            expected_file_count_provenance,
             observed_file_count: files.len(),
             page_count: pages,
             terminal_page_observed: false,

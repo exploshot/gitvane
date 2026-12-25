@@ -82,13 +82,8 @@ async fn create(local: &Local, submit: bool, token: TokenArgs) -> Result<Output,
     }
     let store = open_store().await?;
     let created = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            gitvane_core::stack_plan::create_stack_from_plan_impl(
-                &STACK_SERVICES,
-                store,
-                canonical,
-                &job_context,
-            )
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            gitvane_core::stack_plan::create_stack_from_plan_impl(&STACK_SERVICES, store, canonical)
         })
         .await?;
     let mut text = views::stack::create(&created);

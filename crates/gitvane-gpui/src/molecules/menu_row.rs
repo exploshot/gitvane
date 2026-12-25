@@ -31,23 +31,28 @@ fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructiv
         }))
 }
 
+fn menu_item(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    body: Div,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let selector = id.clone();
+    let enabled = on_click.is_some();
+    named(pressable(body, id, on_click), Role::MenuItem, label)
+        .debug_selector(move || selector.to_string())
+        .when(enabled, keyboard_row)
+}
+
 pub fn menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     destructive: bool,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    let id: ElementId = id.into();
-    let selector = id.clone();
     let label = label.into();
-    let enabled = on_click.is_some();
-    named(
-        pressable(menu_body(label.clone(), None, destructive), id, on_click),
-        Role::MenuItem,
-        label,
-    )
-    .debug_selector(move || selector.to_string())
-    .when(enabled, keyboard_row)
+    menu_item(id, label.clone(), menu_body(label, None, destructive), on_click)
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
@@ -62,13 +67,8 @@ pub fn icon_menu_row(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
-    let enabled = on_click.is_some();
-    named(
-        pressable(menu_body(icon_label(glyph, label.clone()), None, destructive), id, on_click),
-        Role::MenuItem,
-        label,
-    )
-    .when(enabled, keyboard_row)
+    let body = menu_body(icon_label(glyph, label.clone()), None, destructive);
+    menu_item(id, label, body, on_click)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
@@ -83,18 +83,10 @@ pub fn reason_menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let id: ElementId = id.into();
-    let selector = id.clone();
-    let enabled = reason.is_none();
     let label = label.into();
-    named(
-        pressable(menu_body(label.clone(), shortcut, destructive), id, press_if(enabled, on_click)),
-        Role::MenuItem,
-        label,
-    )
-    .debug_selector(move || selector.to_string())
-    .when(enabled, keyboard_row)
-    .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
+    let body = menu_body(label.clone(), shortcut, destructive);
+    menu_item(id, label, body, press_if(reason.is_none(), on_click))
+        .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {

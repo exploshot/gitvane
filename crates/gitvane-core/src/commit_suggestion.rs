@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::iter::once;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use git_engine::{CodeIndexReader, is_raw_path_identity};
 use shared_errors::{CommitSuggestionRefusal, Error, Result};
-use shared_types::ai_help::AiHelpFunction;
+use shared_types::ai_help::{AiHelpFunction, MaterialOmission};
 use shared_types::commit_suggestion::{
     COMMIT_SUGGESTION_MAX_BODY_BYTES, COMMIT_SUGGESTION_MAX_TITLE_CHARS, CommitSuggestionHint,
     CommitSuggestionHintKind, SuggestedCommitMessage,
@@ -11,21 +14,25 @@ use shared_types::commit_suggestion::{
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
-    CommitMessageRule, CommitNode, DiffFile, DiffFileStatus, DiffLineOrigin, DiffTarget,
-    EMPTY_TREE_SHA, GraphPageRequest, GraphSeedFilter, MessageInsights, RepositoryTrackerBinding,
+    CommitMessageRule, CommitNode, DiffFile, DiffTarget, EMPTY_TREE_SHA, GraphPageRequest,
+    GraphSeedFilter, MessageInsights, RepositoryTrackerBinding,
 };
 use store::SqlStore;
 use tokio::sync::watch;
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::code_index::is_secret_path;
 use workspace_runtime::message_insights;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
-    AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, prepare, send,
+    AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, RepositoryClone,
+    material_from_diff, prepare_collected, send, text_candidate,
 };
 
+const LEAVE_OUT_IGNORED: &str = "leave_out_ignored_material";
+const RAW_PATH: &str = "its name is not UTF-8";
+const NOTE_MARK: char = '/';
 const EMPTY_AMEND: &str = "the amended commit would have no changes";
-const BINARY_MARKER: [u8; 1] = [0];
-const RENAME_ARROW: &str = " -> ";
 const RARE_BODY_PERCENT: usize = 25;
 const PERCENT: usize = 100;
 const AUTHOR_TITLE_LIMIT: usize = 20;
@@ -66,72 +73,18 @@ fn joined_message(title: &str, body: Option<&str>) -> String {
     }
 }
 
-fn diff_candidate_path(file: &DiffFile) -> Option<String> {
-    file.new_path.clone().or_else(|| file.old_path.clone())
-}
-
-fn rename_note(file: &DiffFile) -> Option<String> {
-    let (old, new) = (file.old_path.as_deref()?, file.new_path.as_deref()?);
-    matches!(file.status, DiffFileStatus::Renamed)
-        .then(|| format!("renamed {old}{RENAME_ARROW}{new}"))
-}
-
-fn rendered_hunks(file: &DiffFile) -> String {
-    let mut text = String::new();
-    for hunk in &file.hunks {
-        text.push_str(&hunk.header);
-        text.push('\n');
-        for line in &hunk.lines {
-            text.push(match line.origin {
-                DiffLineOrigin::Context => ' ',
-                DiffLineOrigin::Addition => '+',
-                DiffLineOrigin::Deletion => '-',
-            });
-            text.push_str(&line.content);
-            if !line.content.ends_with('\n') {
-                text.push('\n');
-            }
-        }
-    }
-    text
-}
-
-fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
-    files
-        .iter()
-        .filter_map(|file| {
-            let path = diff_candidate_path(file)?;
-            if file.binary {
-                return Some(MaterialCandidate {
-                    path,
-                    content: BINARY_MARKER.to_vec(),
-                    omission: None,
-                });
-            }
-            let content = match rename_note(file) {
-                Some(note) if file.hunks.is_empty() => note,
-                Some(note) => format!("{note}\n{}", rendered_hunks(file)),
-                None => rendered_hunks(file),
-            };
-            Some(MaterialCandidate { path, content: content.into_bytes(), omission: None })
-        })
-        .collect()
+fn former_path(file: &DiffFile) -> Option<(String, String)> {
+    let (old, new) = (file.old_path.clone()?, file.new_path.clone()?);
+    (old != new).then_some((new, old))
 }
 
 fn rule_candidate(rule: CommitMessageRule) -> MaterialCandidate {
+    let secret = is_secret_path(&rule.source).then_some(MaterialOmission::SecretLooking);
     MaterialCandidate {
         path: format!("{RULE_ENTRY_PREFIX}{}", rule.source),
         content: rule.content.into_bytes(),
-        omission: rule.omission,
+        omission: rule.omission.or(secret),
     }
-}
-
-fn text_candidate(entry: &str, text: String) -> Option<MaterialCandidate> {
-    (!text.is_empty()).then(|| MaterialCandidate {
-        path: entry.to_owned(),
-        content: text.into_bytes(),
-        omission: None,
-    })
 }
 
 fn rarely_writes_a_body(commits: &[CommitNode]) -> bool {
@@ -333,17 +286,55 @@ pub fn parse_previous_suggestion(text: &str) -> Result<SuggestedCommitMessage> {
     clean_message(title, body, CommitSuggestionRefusal::PreviousSuggestionMalformed)
 }
 
+fn path_omission(reader: &CodeIndexReader, path: &str) -> Result<Option<MaterialOmission>> {
+    if is_raw_path_identity(path)? {
+        return Ok(Some(MaterialOmission::Unreadable { detail: RAW_PATH.to_owned() }));
+    }
+    Ok(reader.is_ignored(path)?.then_some(MaterialOmission::Ignored))
+}
+
+fn leave_out_ignored(
+    repository: &Path,
+    material: &mut [MaterialCandidate],
+    former_paths: &HashMap<String, String>,
+) -> Result<()> {
+    let repository =
+        repository.to_str().ok_or_else(|| Error::Validation { reason: RAW_PATH.to_owned() })?;
+    let reader = CodeIndexReader::open(repository)?;
+    for candidate in material {
+        if candidate.omission.is_some() || candidate.path.starts_with(NOTE_MARK) {
+            continue;
+        }
+        for path in once(&candidate.path).chain(former_paths.get(&candidate.path)) {
+            if let Some(omission) = path_omission(&reader, path)? {
+                candidate.omission = Some(omission);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn prepare_commit_suggestion(
     store: Arc<SqlStore>,
+    collected_from: RepositoryClone,
     suggestion: CommitSuggestionMaterial,
 ) -> Result<AiHelpPreparedRequest> {
-    let CommitSuggestionMaterial { basis, instruction, material } = suggestion;
+    let CommitSuggestionMaterial { basis, instruction, mut material, former_paths } = suggestion;
+    let path = basis.repository.clone();
+    let material = run_blocking(LEAVE_OUT_IGNORED, move || {
+        leave_out_ignored(&path, &mut material, &former_paths)?;
+        Ok(material)
+    })
+    .await?;
     let repository = RepositoryEndpoint::Local { path: basis.repository };
-    prepare(
-        store,
-        AiHelpAskRequest { repository, function: AiHelpFunction::Message, instruction, material },
-    )
-    .await
+    let function = AiHelpFunction::Message;
+    let request = AiHelpAskRequest { repository, function, instruction, material };
+    let prepared = prepare_collected(store, request, collected_from).await?;
+    if prepared.details().included.iter().all(|path| path.starts_with(NOTE_MARK)) {
+        return Err(refused(CommitSuggestionRefusal::EverythingLeftOut));
+    }
+    Ok(prepared)
 }
 
 pub async fn send_commit_suggestion(
@@ -378,6 +369,7 @@ pub struct CommitSuggestionMaterial {
     pub basis: CommitSuggestionBasis,
     pub instruction: String,
     pub material: Vec<MaterialCandidate>,
+    pub former_paths: HashMap<String, String>,
 }
 
 struct StagedWork {
@@ -509,6 +501,7 @@ where
         .as_deref()
         .and_then(|branch| linked_issue(branch, &bindings, &insights.ticket_keys));
 
+    let former_paths = files.iter().filter_map(former_path).collect();
     let mut material = material_from_diff(&files);
     material.extend(rules.into_iter().map(rule_candidate));
     material.extend(
@@ -529,5 +522,6 @@ where
         .into_iter()
         .filter_map(|(entry, text)| text_candidate(entry, text?)),
     );
-    Ok(CommitSuggestionMaterial { basis, instruction: instruction(hint.kind), material })
+    let instruction = instruction(hint.kind);
+    Ok(CommitSuggestionMaterial { basis, instruction, material, former_paths })
 }

@@ -37,6 +37,7 @@ pub(super) enum LoadKind {
     DependencyOrigin,
     DependencyExplore(ExploreKind),
     AiHelpOff,
+    CodeNotes,
 }
 
 tracked_view!(RepositoryView);
@@ -146,6 +147,7 @@ impl RepositoryView {
             LoadKind::Repository => self.start_reload(cx),
             LoadKind::Listings => self.load_listings(cx),
             LoadKind::Identity => self.load_identity(cx),
+            LoadKind::CodeNotes => self.load_code_notes(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),
             LoadKind::WorktreeStatus => self.pump_worktree_reads(cx),
             LoadKind::Working => self.load_working(self.working_target(), cx),

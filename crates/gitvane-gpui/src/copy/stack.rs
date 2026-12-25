@@ -1,3 +1,4 @@
+use super::DOT_SEPARATOR;
 use shared_errors::{Error, StackRejection};
 
 pub const STACK_TOGGLE: &str = "Stacks";
@@ -148,7 +149,6 @@ pub const STACK_IMPORT_UNSUPPORTED: &str = "A stack tool version cannot be impor
 pub const STACK_IMPORT_DETECT_FAILED: &str = "Could not look for importable stacks";
 pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
-pub const STACK_BRANCH_SEPARATOR: &str = ", ";
 pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "On its parent";
@@ -385,9 +385,9 @@ pub fn stack_provenance_discovered(provider: &str) -> String {
 }
 
 pub fn stack_built_on(trunk: &str, count: usize, fork: Option<&str>) -> String {
-    let base = format!("Built on {trunk}{STACK_DETAIL_SEPARATOR}{}", stack_branch_count(count));
+    let base = format!("Built on {trunk}{DOT_SEPARATOR}{}", stack_branch_count(count));
     match fork {
-        Some(fork) => format!("{base}{STACK_DETAIL_SEPARATOR}fork point {fork}"),
+        Some(fork) => format!("{base}{DOT_SEPARATOR}fork point {fork}"),
         None => base,
     }
 }
@@ -409,7 +409,7 @@ pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {
 }
 
 pub fn stack_operation_chip(kind: &str, state: &str) -> String {
-    format!("{kind}{STACK_DETAIL_SEPARATOR}{state}")
+    format!("{kind}{DOT_SEPARATOR}{state}")
 }
 
 pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
@@ -486,8 +486,6 @@ pub fn stack_remote_detail(count: usize) -> String {
 pub fn stack_candidate_overlap(names: &str) -> String {
     format!("Overlaps saved stack: {names}")
 }
-
-pub const STACK_DETAIL_SEPARATOR: &str = " · ";
 
 pub const STACK_MODE_NATIVE: &str = "Layers";
 pub const STACK_MODE_TREE: &str = "Tree";
@@ -788,6 +786,13 @@ pub fn stack_preview_leaving(branch: &str) -> String {
 }
 
 pub const STACK_ACTION_LAND: &str = "Land stack";
+pub const STACK_REFUSAL_LANDING_WAITING: &str = "A landing is still waiting. Open its stack and \
+    press Stop landing before you start another";
+pub const STACK_ACTION_STOP_LANDING: &str = "Stop landing";
+pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request already in the merge \
+    queue stays there";
+pub const STACK_LANDING_STOPPED_BY_DEQUEUE: &str = "Landing stopped, because its pull request is \
+    being taken out of the merge queue";
 pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
 pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
 pub const STACK_LAND_TITLE: &str = "Land this stack?";
@@ -837,6 +842,10 @@ pub fn stack_land_subject(repository: &str, stack: &str) -> String {
     format!("{repository}: {stack}")
 }
 
+pub fn stack_land_later(action: &str) -> String {
+    format!("{action}, after the layer below")
+}
+
 pub fn stack_land_stop(reason: &str) -> String {
     format!("Then it stops: {reason}")
 }
@@ -861,7 +870,7 @@ pub fn stack_retarget_step(branch: &str, target: &str) -> String {
 
 pub fn stack_merge_summary(kind: &str, matched: usize, unmatched: usize) -> String {
     format!(
-        "Merge kind: {kind}{STACK_DETAIL_SEPARATOR}{matched} matched{STACK_DETAIL_SEPARATOR}{unmatched} unmatched"
+        "Merge kind: {kind}{DOT_SEPARATOR}{matched} matched{DOT_SEPARATOR}{unmatched} unmatched"
     )
 }
 

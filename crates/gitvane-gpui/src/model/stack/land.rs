@@ -1,4 +1,8 @@
+use gitvane_core::stack_land::StackLandPreview;
+use shared_types::provider::ProviderRequestState;
+
 use super::*;
+use crate::model::OpenPullRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackLandLine {
@@ -14,6 +18,57 @@ pub struct StackLandDialog {
     pub note: &'static str,
     pub writes: Vec<StackLandLine>,
     pub stop: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct Landing {
+    stack_id: StackId,
+    numbers: Vec<u64>,
+    stop: StackLandStop,
+    waiting: Option<Waiting>,
+}
+
+#[derive(Debug)]
+struct Waiting {
+    approval: StackLandApproval,
+    number: u64,
+    head: String,
+    updated_at: Option<i64>,
+}
+
+fn numbers_of(preview: &StackLandPreview) -> Vec<u64> {
+    preview
+        .requests_bottom_to_top
+        .iter()
+        .map(|request| request.binding.change_request_number)
+        .collect()
+}
+
+fn landing_after(run: StackLandRun, stop: &StackLandStop) -> Option<Landing> {
+    if run.receipt.failure.is_some() {
+        return None;
+    }
+    let number = run
+        .receipt
+        .results_bottom_to_top
+        .iter()
+        .find(|result| result.state == StackLandState::Queued)?
+        .change_request_number;
+    let head = run
+        .approval
+        .preview
+        .requests_bottom_to_top
+        .iter()
+        .find(|request| request.binding.change_request_number == number)?
+        .binding
+        .last_seen_head_oid
+        .clone();
+    Some(Landing {
+        stack_id: run.approval.preview.stack_id.clone(),
+        numbers: numbers_of(&run.approval.preview),
+        stop: stop.clone(),
+        waiting: Some(Waiting { approval: run.approval, number, head, updated_at: None }),
+    })
 }
 
 fn state_chip(state: StackLandState, position: Option<i64>) -> StackChip {
@@ -40,6 +95,9 @@ fn action_line(action: StackLandAction, trunk: &str) -> String {
 
 impl StackModel {
     pub fn land_plan(&self) -> Result<StackPlan, StackRefusal> {
+        if self.landing.is_some() {
+            return Err(StackRefusal::LandingWaiting);
+        }
         Ok(StackPlan::PreviewLand(self.selected()?.id.clone()))
     }
 
@@ -51,12 +109,77 @@ impl StackModel {
         self.land_offer = None;
     }
 
-    pub fn confirm_land(&mut self) -> Option<StackPlan> {
-        self.land_offer.take().map(|(offer, _)| StackPlan::Land(Box::new(offer)))
+    pub fn confirm_land(&mut self) -> Option<Result<StackPlan, StackRefusal>> {
+        let (offer, _) = self.land_offer.take()?;
+        if self.landing.is_some() {
+            return Some(Err(StackRefusal::LandingWaiting));
+        }
+        let stop = StackLandStop::default();
+        self.landing = Some(Landing {
+            stack_id: offer.preview.stack_id.clone(),
+            numbers: numbers_of(&offer.preview),
+            stop: stop.clone(),
+            waiting: None,
+        });
+        Some(Ok(StackPlan::Land(Box::new(offer), stop)))
     }
 
-    pub fn set_landed(&mut self, receipt: StackLandReceipt) {
-        self.landed = Some(receipt);
+    pub fn set_landed(&mut self, stop: &StackLandStop, run: StackLandRun) {
+        let current = self.landing.as_ref().map(|landing| landing.stop == *stop);
+        if current == Some(false) {
+            return;
+        }
+        self.landed = Some(run.receipt.clone());
+        if current == Some(true) {
+            self.landing = landing_after(run, stop);
+        }
+    }
+
+    pub fn fail_landing(&mut self, stop: &StackLandStop) {
+        if self.landing.as_ref().is_some_and(|landing| landing.stop == *stop) {
+            self.landing = None;
+        }
+    }
+
+    pub fn awaits_landing(&self) -> bool {
+        self.landing.is_some()
+    }
+
+    pub fn stop_landing(&mut self) {
+        if let Some(landing) = self.landing.take() {
+            landing.stop.stop();
+        }
+    }
+
+    pub fn stop_landing_of(&mut self, number: u64) -> bool {
+        let covered =
+            self.landing.as_ref().is_some_and(|landing| landing.numbers.contains(&number));
+        if covered {
+            self.stop_landing();
+        }
+        covered
+    }
+
+    pub fn landing_step(
+        &mut self,
+        observe: impl FnOnce(u64) -> OpenPullRequest,
+    ) -> Option<StackPlan> {
+        let landing = self.landing.as_mut()?;
+        let waiting = landing.waiting.as_mut()?;
+        let moved = match observe(waiting.number) {
+            OpenPullRequest::Unknown => false,
+            OpenPullRequest::Gone => true,
+            OpenPullRequest::Open { head, updated_at } => {
+                let touched = waiting.updated_at.is_some() && waiting.updated_at != updated_at;
+                waiting.updated_at = updated_at;
+                head != waiting.head || touched
+            }
+        };
+        if !moved {
+            return None;
+        }
+        let waiting = landing.waiting.take()?;
+        Some(StackPlan::ContinueLanding(Box::new(waiting.approval), landing.stop.clone()))
     }
 
     pub fn request_mark_merged(&mut self, branch_name: &str) -> Result<(), StackRefusal> {
@@ -79,13 +202,26 @@ impl StackModel {
         Ok(())
     }
 
-    pub(super) fn can_continue_land(&self, stack_id: &StackId) -> bool {
-        self.landed.as_ref().is_some_and(|receipt| {
-            receipt.stack_id == *stack_id
+    pub(super) fn can_stop_landing(&self, stack_id: &StackId) -> bool {
+        self.landing.as_ref().is_some_and(|landing| landing.stack_id == *stack_id)
+    }
+
+    pub(super) fn can_continue_land(&self, stack: &Stack) -> bool {
+        if self.can_stop_landing(&stack.id) {
+            return false;
+        }
+        let unfinished = self.landed.as_ref().is_some_and(|receipt| {
+            receipt.stack_id == stack.id
                 && receipt.results_bottom_to_top.iter().any(|result| {
                     !matches!(result.state, StackLandState::Merged | StackLandState::Closed)
                 })
-        })
+        });
+        let merged = |node: &StackNode| {
+            node.provider_binding
+                .as_ref()
+                .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
+        };
+        unfinished || stack.nodes.iter().any(merged) && !stack.nodes.iter().all(merged)
     }
 
     pub(super) fn land_state_chip(&self, stack_id: &StackId, branch: &str) -> Option<StackChip> {
@@ -116,7 +252,13 @@ impl StackModel {
                 .map(|write| StackLandLine {
                     branch: write.branch_name.clone(),
                     pull_request: copy::stack_land_number(write.change_request_number),
-                    detail: action_line(write.action, &preview.trunk_branch),
+                    detail: match write.later {
+                        true => copy::stack_land_later(&action_line(
+                            write.action,
+                            &preview.trunk_branch,
+                        )),
+                        false => action_line(write.action, &preview.trunk_branch),
+                    },
                 })
                 .collect(),
             stop: offer.rehearsal.stop.clone(),

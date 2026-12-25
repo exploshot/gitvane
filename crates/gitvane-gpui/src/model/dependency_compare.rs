@@ -274,6 +274,14 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     }
 }
 
+fn declared_in(delta: &DependencyDelta) -> String {
+    let manifest = &delta.identity.manifest_path;
+    match &delta.section {
+        Some(section) => copy::dependency_manifest_section(manifest, section),
+        None => manifest.clone(),
+    }
+}
+
 pub fn delta_body(
     result: &CompareResult,
     filter: &DeltaFilter,
@@ -305,11 +313,11 @@ pub fn delta_body(
         .skip(range.start)
         .take(range.len())
         .map(|&(key, entry)| DependencyDeltaRowView {
-            key: PackageId::of(&entry.delta.identity),
+            key: PackageId::of_delta(&entry.delta),
             name: entry.delta.identity.name.clone(),
             ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
             ecosystem_tone: ecosystem_tone(entry.delta.identity.ecosystem),
-            manifest: entry.delta.identity.manifest_path.clone(),
+            manifest: declared_in(&entry.delta),
             kind: entry.kind,
             from: entry.delta.from.clone(),
             to: entry.delta.to.clone(),

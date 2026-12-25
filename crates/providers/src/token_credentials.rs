@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::contract::auth::ApiToken;
+use crate::git_config_credentials::missing;
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
@@ -261,13 +262,6 @@ fn username<'a>(profile: &'a ProviderProfile, request: &'a CredentialRequest) ->
     match request.username_from_url() {
         Some(username) => username,
         None => token_username(profile),
-    }
-}
-
-fn missing(request: &CredentialRequest) -> Error {
-    Error::MissingCredential {
-        host: request.remote().host().to_owned(),
-        username: request.username_from_url().map(str::to_owned),
     }
 }
 

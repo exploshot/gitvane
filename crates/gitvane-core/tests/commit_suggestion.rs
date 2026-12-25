@@ -1,17 +1,21 @@
+use std::collections::HashMap;
 use std::future::ready;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::ai_help::{MaterialCandidate, set_ai_help_settings};
+use gitvane_core::ai_help::{
+    AiHelpPreparedRequest, MaterialCandidate, RepositoryClone, repository_clone,
+    set_ai_help_settings,
+};
 use gitvane_core::commit_suggestion::{
     CommitSuggestionBasis, CommitSuggestionMaterial, CommitSuggestionMaterialRequest,
     commit_suggestion_basis, gather_commit_suggestion_material, parse_previous_suggestion,
     prepare_commit_suggestion, send_commit_suggestion,
 };
-use shared_errors::{CommitSuggestionRefusal, Error};
+use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AiHelpModelAssignment, AiHelpService, AiHelpSettings,
     MaterialOmission,
@@ -19,6 +23,7 @@ use shared_types::ai_help::{
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
+use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{
     CommitMessageRule, CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine,
     DiffLineOrigin, DiffTarget, EMPTY_TREE_SHA, GraphPage, MergeState, MessageInsights,
@@ -114,6 +119,88 @@ async fn a_rename_becomes_a_note_before_its_content_changes() {
 }
 
 #[tokio::test]
+async fn a_file_that_was_or_becomes_a_secret_file_is_left_out() {
+    let blanked = || {
+        vec![hunk(vec![
+            (DiffLineOrigin::Deletion, "GREETING=walnut"),
+            (DiffLineOrigin::Addition, "GREETING="),
+        ])]
+    };
+    let renamed = DiffFileStatus::Renamed;
+    let repository = Repository {
+        files: vec![
+            diff_file(Some(".env"), Some(".env.example"), renamed, blanked()),
+            diff_file(Some(".env"), Some("env.sample"), DiffFileStatus::Copied, blanked()),
+            diff_file(Some("settings"), Some("deploy/.env"), renamed, blanked()),
+        ],
+        ..Repository::staged(DiffTarget::IndexToHead)
+    };
+    let gathered = repository.gather(false, new_hint()).await.expect("material");
+    let collected =
+        gitvane_core::ai_help::collect_material(gathered.material, AI_HELP_MAX_MATERIAL_BYTES)
+            .expect("collected");
+    for path in [".env.example", "env.sample", "deploy/.env"] {
+        assert!(
+            collected
+                .omitted
+                .iter()
+                .any(|entry| entry.path == path && entry.reason == MaterialOmission::SecretLooking),
+            "{path}"
+        );
+    }
+    assert!(!collected.text.contains("walnut"));
+}
+
+#[tokio::test]
+async fn a_file_whose_old_or_new_path_is_ignored_is_left_out() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root) = local_service(scratch.path(), "http://127.0.0.1:9/v1").await;
+    std::fs::write(root.join(".gitignore"), "private/\n").expect("ignore rules");
+    let line = |text| vec![hunk(vec![(DiffLineOrigin::Addition, text)])];
+    let renamed = DiffFileStatus::Renamed;
+    let repository = Repository {
+        files: vec![
+            diff_file(Some("private/a.txt"), Some("a.txt"), renamed, line("walnut")),
+            diff_file(None, Some("private/b.txt"), DiffFileStatus::Added, line("walnut")),
+            diff_file(None, Some("open.txt"), DiffFileStatus::Added, line("oak")),
+        ],
+        ..Repository::staged(DiffTarget::IndexToHead)
+    };
+    let mut gathered = repository.gather(false, new_hint()).await.expect("material");
+    gathered.basis.repository = root;
+    let prepared = prepare_at(store, gathered).await.expect("prepared");
+    let details = prepared.details();
+    let ignored: Vec<_> = details
+        .omitted
+        .iter()
+        .filter(|entry| entry.reason == MaterialOmission::Ignored)
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert_eq!(ignored, ["a.txt", "private/b.txt"]);
+    assert!(details.prompt.contains("oak") && !details.prompt.contains("walnut"));
+}
+
+#[tokio::test]
+async fn nothing_is_sent_when_every_changed_file_is_left_out() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root) = local_service(scratch.path(), "http://127.0.0.1:9/v1").await;
+    let lines = vec![(DiffLineOrigin::Addition, "GREETING=walnut")];
+    let image = diff_file(None, Some("logo.png"), DiffFileStatus::Added, Vec::new());
+    let repository = Repository {
+        files: vec![
+            diff_file(None, Some(".env"), DiffFileStatus::Added, vec![hunk(lines)]),
+            DiffFile { binary: true, ..image },
+        ],
+        ..Repository::staged(DiffTarget::IndexToHead)
+    };
+    let hint = CommitSuggestionHint { typed_text: Some("my wish".to_owned()), ..new_hint() };
+    let mut gathered = repository.gather(false, hint).await.expect("material");
+    gathered.basis.repository = root;
+    let refusal = prepare_at(store, gathered).await.expect_err("refused");
+    expect_refusal(refusal, CommitSuggestionRefusal::EverythingLeftOut);
+}
+
+#[tokio::test]
 async fn a_staged_file_named_like_a_note_stays_a_changed_file() {
     let names = [
         "commit message/typed by the person",
@@ -140,19 +227,51 @@ async fn a_staged_file_named_like_a_note_stays_a_changed_file() {
     assert!(gathered.instruction.contains("starts with a slash"));
 }
 
-async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let root = scratch.path().join("repo");
+async fn local_service(scratch: &Path, address: &str) -> (Arc<store::SqlStore>, PathBuf) {
+    let root = scratch.join("repo");
     git2::Repository::init(&root).expect("create repository");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let store = Arc::new(store::open_app_sql_store(scratch).expect("store"));
     let settings = AiHelpSettings {
-        service: AiHelpService::Local {
-            address: format!("http://{}/v1", listener.local_addr().expect("address")),
-        },
+        service: AiHelpService::Local { address: address.to_owned() },
         models: AiHelpModelAssignment::Shared { model: "local".to_owned() },
     };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("settings");
+    (store, root.canonicalize().expect("canonical repository"))
+}
+
+async fn clone_at(root: &Path) -> RepositoryClone {
+    let endpoint = RepositoryEndpoint::Local { path: root.to_path_buf() };
+    repository_clone(endpoint).await.expect("clone")
+}
+
+async fn prepare_at(
+    store: Arc<store::SqlStore>,
+    suggestion: CommitSuggestionMaterial,
+) -> Result<AiHelpPreparedRequest, Error> {
+    let clone = clone_at(&suggestion.basis.repository).await;
+    prepare_commit_suggestion(store, clone, suggestion).await
+}
+
+#[tokio::test]
+async fn content_of_a_replaced_clone_is_refused() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root) = local_service(scratch.path(), "http://127.0.0.1:9/v1").await;
+    let before = clone_at(&root).await;
+    let staged = Repository::staged(DiffTarget::IndexToHead);
+    let mut gathered = staged.gather(false, new_hint()).await.expect("material");
+    gathered.basis.repository = root.clone();
+    std::fs::remove_dir_all(root.join(".git")).expect("remove the clone");
+    git2::Repository::init(&root).expect("clone again");
+    let refusal = prepare_commit_suggestion(store, before, gathered).await.expect_err("replaced");
+    let expected = AiHelpRefusal::RepositoryChanged;
+    assert!(matches!(&refusal, Error::AiHelp { reason } if *reason == expected), "{refusal:?}");
+}
+
+async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let (store, root) = local_service(scratch.path(), &address).await;
     let answer =
         serde_json::json!({"choices":[{"message":{"content":raw},"finish_reason":"stop"}]})
             .to_string();
@@ -178,17 +297,21 @@ async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
     });
     let suggestion = CommitSuggestionMaterial {
         basis: CommitSuggestionBasis {
-            repository: root.canonicalize().expect("canonical repository"),
+            repository: root,
             branch: None,
             head_sha: None,
             amend: false,
             staged: Vec::new(),
         },
         instruction: "suggest".to_owned(),
-        material: Vec::new(),
+        material: vec![MaterialCandidate {
+            path: "src/lib.rs".to_owned(),
+            content: b"+fn added() {}".to_vec(),
+            omission: None,
+        }],
+        former_paths: HashMap::new(),
     };
-    let prepared =
-        prepare_commit_suggestion(Arc::clone(&store), suggestion).await.expect("prepared");
+    let prepared = prepare_at(Arc::clone(&store), suggestion).await.expect("prepared");
     let (_sender, cancel) = watch::channel(false);
     let outcome = send_commit_suggestion(store, prepared, cancel).await;
     server.join().expect("server");
@@ -218,7 +341,7 @@ async fn only_trailers_are_dropped_and_text_about_models_or_ai_stays() {
 
 #[tokio::test]
 async fn control_bidi_and_zero_width_characters_never_reach_the_message() {
-    let raw = "TITLE: fix: a\u{202e}b\u{200b}c\u{7}\nBODY: one\u{2066}\ntwo\u{feff}";
+    let raw = "TITLE: fix: a\u{202e}b\u{200b}c\u{7}\nBODY: one\u{2066}\u{ad}\ntwo\u{feff}\u{e0041}";
     let message = answered(raw).await.expect("parsed");
     assert_eq!(message.title, "fix: abc");
     assert_eq!(message.body.as_deref(), Some("one\ntwo"));
@@ -532,18 +655,28 @@ async fn untrusted_messages_are_fenced_filtered_and_bounded_instead_of_instructi
 #[tokio::test]
 async fn an_unusable_rules_file_is_left_out_with_its_reason() {
     let repository = Repository {
-        rules: vec![CommitMessageRule {
-            source: ".gitmessage".to_owned(),
-            content: String::new(),
-            omission: Some(MaterialOmission::TooLarge),
-        }],
+        rules: vec![
+            CommitMessageRule {
+                source: ".gitmessage".to_owned(),
+                content: String::new(),
+                omission: Some(MaterialOmission::TooLarge),
+            },
+            CommitMessageRule {
+                source: ".env".to_owned(),
+                content: "GREETING=walnut".to_owned(),
+                omission: None,
+            },
+        ],
         ..Repository::staged(DiffTarget::IndexToHead)
     };
     let gathered = repository.gather(false, new_hint()).await.expect("material");
     let collected =
         gitvane_core::ai_help::collect_material(gathered.material, AI_HELP_MAX_MATERIAL_BYTES)
             .expect("collected");
-    assert_eq!(collected.omitted.len(), 1);
+    assert_eq!(collected.omitted.len(), 2);
     assert_eq!(collected.omitted[0].path, "/commit message/rules: .gitmessage");
     assert_eq!(collected.omitted[0].reason, MaterialOmission::TooLarge);
+    assert_eq!(collected.omitted[1].path, "/commit message/rules: .env");
+    assert_eq!(collected.omitted[1].reason, MaterialOmission::SecretLooking);
+    assert!(!collected.text.contains("walnut"));
 }

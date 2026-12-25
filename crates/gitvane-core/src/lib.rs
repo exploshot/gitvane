@@ -118,3 +118,10 @@ pub mod user_layers;
 pub mod waiting_tool_calls;
 
 pub use agent_mcp::rpc;
+
+pub(crate) fn recover_lock<T>(state: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}

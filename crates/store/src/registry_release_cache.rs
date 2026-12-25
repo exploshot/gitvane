@@ -1,11 +1,10 @@
-use redb::ReadableDatabase;
 use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::ReleaseAvailability;
 
 use crate::StoreHandle;
-use crate::cache_retention::{REGISTRY_RELEASE_CACHE_KIND, digest_key};
+use crate::cache_retention::{REGISTRY_RELEASE_CACHE_KIND, commit_entry, digest_key, read_entry};
 use crate::error::store_err;
 use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
 
@@ -29,18 +28,13 @@ pub fn get_registry_release_cache(
     max_age_seconds: u64,
 ) -> Result<Option<ReleaseAvailability>, Error> {
     let table_name = REGISTRY_RELEASE_CACHE_TABLE.name();
-    let transaction = database.begin_read().map_err(store_err("begin_read", table_name))?;
-    let table = transaction
-        .open_table(REGISTRY_RELEASE_CACHE_TABLE)
-        .map_err(store_err("open_table", table_name))?;
-    let value = table.get(cache_key(key_parts).as_slice()).map_err(store_err("get", table_name))?;
-    let Some(value) = value else { return Ok(None) };
-    let cached: CachedReleases =
-        serde_json::from_slice(value.value()).map_err(store_err("decode", table_name))?;
-    if now_unix.saturating_sub(cached.fetched_at_unix) > max_age_seconds {
-        return Ok(None);
-    }
-    Ok(Some(cached.releases))
+    let cached =
+        read_entry(database, REGISTRY_RELEASE_CACHE_TABLE, &cache_key(key_parts), |value| {
+            serde_json::from_slice::<CachedReleases>(value).map_err(store_err("decode", table_name))
+        })?;
+    Ok(cached
+        .filter(|cached| now_unix.saturating_sub(cached.fetched_at_unix) <= max_age_seconds)
+        .map(|cached| cached.releases))
 }
 
 pub fn put_registry_release_cache(
@@ -49,19 +43,17 @@ pub fn put_registry_release_cache(
     now_unix: u64,
     releases: &ReleaseAvailability,
 ) -> Result<(), Error> {
-    let table_name = REGISTRY_RELEASE_CACHE_TABLE.name();
     let value = serde_json::to_vec(&CachedReleases {
         fetched_at_unix: now_unix,
         releases: releases.clone(),
     })
-    .map_err(store_err("encode", table_name))?;
-    let transaction = database.begin_write().map_err(store_err("begin_write", table_name))?;
-    crate::cache_retention::put(
-        &transaction,
+    .map_err(store_err("encode", REGISTRY_RELEASE_CACHE_TABLE.name()))?;
+    commit_entry(
+        database,
+        REGISTRY_RELEASE_CACHE_TABLE,
         REGISTRY_RELEASE_CACHE_KIND,
         CACHE_SCOPE,
         &cache_key(key_parts),
         &value,
-    )?;
-    transaction.commit().map_err(store_err("commit", table_name))
+    )
 }

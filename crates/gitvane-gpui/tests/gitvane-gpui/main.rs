@@ -26,6 +26,8 @@ mod ci_runs;
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../code_notes_model.rs"]
+mod code_notes_model;
 #[path = "../command_palette.rs"]
 mod command_palette;
 #[path = "../commit_composer_layout.rs"]
@@ -88,6 +90,10 @@ mod forge_listing;
 mod git_fixture;
 #[path = "../graph_seed_filter.rs"]
 mod graph_seed_filter;
+#[path = "../history_purge_runtime.rs"]
+mod history_purge_runtime;
+#[path = "../history_purge_scroll.rs"]
+mod history_purge_scroll;
 #[path = "../history_scroll_scope.rs"]
 mod history_scroll_scope;
 #[path = "../idle_support/mod.rs"]

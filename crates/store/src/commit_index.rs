@@ -1,5 +1,5 @@
 use redb::ReadableDatabase;
-use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata};
+use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata, WriteTransaction};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
@@ -461,9 +461,9 @@ where
         CommitIndexStatus { snapshot: snapshot.into(), indexed_count: 0, is_complete: false };
     let bytes = encode(&status, MAX_METADATA_BYTES)?;
     checkpoint()?;
-    evict_commit_index_over_namespace_cap(db, &key, &mut checkpoint)?;
-    evict_commit_index_if_full(db, &key, &mut checkpoint)?;
-    evict_commit_index_over_aggregate(db, &key, &mut checkpoint)?;
+    evict_commit_indexes_while(db, &key, CommitIndexPressure::NamespaceCap, &mut checkpoint)?;
+    evict_commit_indexes_while(db, &key, CommitIndexPressure::NamespaceCount, &mut checkpoint)?;
+    evict_commit_indexes_while(db, &key, CommitIndexPressure::AggregateBytes, &mut checkpoint)?;
     checkpoint()?;
     let write = begin_rebuildable_write(db)?;
     let mut resumed = None;
@@ -1057,16 +1057,7 @@ pub fn evict_pinned_layouts_except_many(
                     let mut coverage = write.open_table(PIN_COVERAGE).map_err(failure)?;
                     coverage.remove((key.as_slice(), stale_pin.as_slice())).map_err(failure)?;
                 }
-                let mut budgets = write.open_table(BYTES).map_err(failure)?;
-                let used = budgets
-                    .get(key.as_slice())
-                    .map_err(failure)?
-                    .ok_or_else(|| failure("commit index byte accounting missing"))?
-                    .value();
-                let remaining = used
-                    .checked_sub(removed_bytes)
-                    .ok_or_else(|| failure("commit index byte accounting underflow"))?;
-                budgets.insert(key.as_slice(), remaining).map_err(failure)?;
+                release_index_bytes(&write, key.as_slice(), removed_bytes)?;
             }
             write.commit().map_err(failure)?;
             if done {
@@ -1816,19 +1807,7 @@ pub fn finish_commit_index(
                     .ok_or_else(|| failure("commit index byte accounting overflow"))?;
             }
         }
-        let mut budgets = write.open_table(BYTES).map_err(failure)?;
-        let used = budgets
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index byte accounting missing"))?
-            .value();
-        budgets
-            .insert(
-                key.as_slice(),
-                used.checked_sub(reclaimed)
-                    .ok_or_else(|| failure("commit index byte accounting underflow"))?,
-            )
-            .map_err(failure)?;
+        release_index_bytes(&write, key.as_slice(), reclaimed)?;
         if let Some(coverage) = coverage {
             positions
                 .insert((key.as_slice(), ""), coverage.min(current.indexed_count))
@@ -2103,16 +2082,7 @@ fn cleanup_commit_index_key(
         for coverage_key in coverage_keys {
             coverage.remove((key.as_slice(), coverage_key.as_slice())).map_err(failure)?;
         }
-        let mut budgets = write.open_table(BYTES).map_err(failure)?;
-        let used = budgets
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index byte accounting missing"))?
-            .value();
-        let remaining = used
-            .checked_sub(removed)
-            .ok_or_else(|| failure("commit index byte accounting underflow"))?;
-        budgets.insert(key.as_slice(), remaining).map_err(failure)?;
+        release_index_bytes(&write, key.as_slice(), removed)?;
         if snapshot.is_none() {
             write.open_table(TIPS).map_err(failure)?.remove(key.as_slice()).map_err(failure)?;
             origins.remove(key.as_slice()).map_err(failure)?;
@@ -2193,7 +2163,12 @@ fn make_room_for_append(
         return Ok(());
     }
     let mut checkpoint = || Ok(());
-    evict_commit_index_for_append(db, incoming, required, &mut checkpoint)
+    evict_commit_indexes_while(
+        db,
+        incoming,
+        CommitIndexPressure::AppendBytes { required },
+        &mut checkpoint,
+    )
 }
 
 fn other_namespace_bytes<T>(budgets: &T, excluded: &[u8]) -> Result<u64, Error>
@@ -2254,57 +2229,30 @@ where
     Ok(incomplete)
 }
 
-fn evict_commit_index_if_full<C>(
+fn evict_commit_indexes_while<C>(
     db: &StoreHandle,
     incoming: &[u8; 32],
+    pressure: CommitIndexPressure<'_>,
     checkpoint: &mut C,
 ) -> Result<(), Error>
 where
     C: FnMut() -> Result<(), Error>,
 {
-    while evict_one_commit_index(db, incoming, CommitIndexPressure::NamespaceCount, checkpoint)? {}
+    while evict_one_commit_index(db, incoming, pressure, checkpoint)? {}
     Ok(())
 }
 
-fn evict_commit_index_over_aggregate<C>(
-    db: &StoreHandle,
-    incoming: &[u8; 32],
-    checkpoint: &mut C,
-) -> Result<(), Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
-    while evict_one_commit_index(db, incoming, CommitIndexPressure::AggregateBytes, checkpoint)? {}
-    Ok(())
-}
-
-fn evict_commit_index_over_namespace_cap<C>(
-    db: &StoreHandle,
-    incoming: &[u8; 32],
-    checkpoint: &mut C,
-) -> Result<(), Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
-    while evict_one_commit_index(db, incoming, CommitIndexPressure::NamespaceCap, checkpoint)? {}
-    Ok(())
-}
-
-fn evict_commit_index_for_append<C>(
-    db: &StoreHandle,
-    incoming: &[u8; 32],
-    required: u64,
-    checkpoint: &mut C,
-) -> Result<(), Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
-    while evict_one_commit_index(
-        db,
-        incoming,
-        CommitIndexPressure::AppendBytes { required },
-        checkpoint,
-    )? {}
+fn release_index_bytes(write: &WriteTransaction, key: &[u8], released: u64) -> Result<(), Error> {
+    let mut budgets = write.open_table(BYTES).map_err(failure)?;
+    let used = budgets
+        .get(key)
+        .map_err(failure)?
+        .ok_or_else(|| failure("commit index byte accounting missing"))?
+        .value();
+    let remaining = used
+        .checked_sub(released)
+        .ok_or_else(|| failure("commit index byte accounting underflow"))?;
+    budgets.insert(key, remaining).map_err(failure)?;
     Ok(())
 }
 

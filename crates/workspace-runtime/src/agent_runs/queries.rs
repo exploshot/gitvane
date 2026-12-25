@@ -375,22 +375,34 @@ impl RunServices {
         Ok(())
     }
 
-    pub async fn get_run_bus_mailboxes(
+    async fn in_bus_worktree<T, F>(
         &self,
-        bus: BusService,
         run_id: AgentRunId,
-    ) -> Result<Vec<BusMailbox>> {
+        operation: impl FnOnce() -> F + Send + 'static,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = Result<T>>,
+    {
         let (admission, record) = self.bus_admission(run_id).await?;
         let scope = Arc::clone(&self.scope);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
                 Self::validate_bus_worktree(&admission, &record)?;
-                runtime.block_on(bus.run_mailboxes(run_id))
+                runtime.block_on(operation())
             })
         })
         .await
         .map_err(|_| persistence())?
+    }
+
+    pub async fn get_run_bus_mailboxes(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+    ) -> Result<Vec<BusMailbox>> {
+        self.in_bus_worktree(run_id, move || async move { bus.run_mailboxes(run_id).await }).await
     }
 
     pub async fn instruct(
@@ -427,17 +439,10 @@ impl RunServices {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        let (admission, record) = self.bus_admission(run_id).await?;
-        let scope = Arc::clone(&self.scope);
-        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
-        tokio::task::spawn_blocking(move || {
-            scope.with_valid_admission(&admission, || {
-                Self::validate_bus_worktree(&admission, &record)?;
-                runtime.block_on(bus.set_run_mailbox_mode(run_id, principal, mode))
-            })
+        self.in_bus_worktree(run_id, move || async move {
+            bus.set_run_mailbox_mode(run_id, principal, mode).await
         })
         .await
-        .map_err(|_| persistence())?
     }
 
     pub async fn held_run_bus_page(
@@ -446,18 +451,12 @@ impl RunServices {
         run_id: AgentRunId,
         request: BusPageRequest,
     ) -> Result<BusPage> {
-        let (admission, record) = self.bus_admission(run_id).await?;
-        let scope = Arc::clone(&self.scope);
         let bus = bus.clone();
-        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
-        tokio::task::spawn_blocking(move || {
-            scope.with_valid_admission(&admission, || {
-                Self::validate_bus_worktree(&admission, &record)?;
-                runtime.block_on(bus.held_run_page(run_id, request))
-            })
-        })
+        self.in_bus_worktree(
+            run_id,
+            move || async move { bus.held_run_page(run_id, request).await },
+        )
         .await
-        .map_err(|_| persistence())?
     }
 
     pub async fn release_held_run_bus_delivery(
@@ -467,17 +466,10 @@ impl RunServices {
         principal: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        let (admission, record) = self.bus_admission(run_id).await?;
-        let scope = Arc::clone(&self.scope);
-        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
-        tokio::task::spawn_blocking(move || {
-            scope.with_valid_admission(&admission, || {
-                Self::validate_bus_worktree(&admission, &record)?;
-                runtime.block_on(bus.release_held_run_delivery(run_id, principal, delivery_id))
-            })
+        self.in_bus_worktree(run_id, move || async move {
+            bus.release_held_run_delivery(run_id, principal, delivery_id).await
         })
         .await
-        .map_err(|_| persistence())?
     }
 
     pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {

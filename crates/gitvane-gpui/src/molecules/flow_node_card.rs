@@ -49,7 +49,7 @@ impl<'a> FlowNodeCard<'a> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(copy::FLOW_RUN_SEPARATOR);
+            .join(copy::DOT_SEPARATOR);
         Self {
             selector: flow_step_id(&card.id),
             kind: card.kind,

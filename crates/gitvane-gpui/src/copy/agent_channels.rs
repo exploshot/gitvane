@@ -109,7 +109,6 @@ pub const AGENT_TOOLING_ACTIVATE_CONFIRM: &str = "Activate server";
 pub const AGENT_CHANNELS_SEPARATOR: &str = " - ";
 pub const AGENT_CHANNELS_DETAIL_SEPARATOR: &str = " / ";
 pub const AGENT_CHANNELS_LABEL_SEPARATOR: &str = ": ";
-pub const AGENT_CHANNELS_LIST_SEPARATOR: &str = ", ";
 pub const AGENT_TOOLING_MS_UNIT: &str = " ms";
 
 pub fn bus_kind(kind: BusMessageKind) -> &'static str {

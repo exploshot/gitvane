@@ -54,10 +54,15 @@ pub const SPACE_UNLINKED: &str =
     "This repository was unlinked. Reviews that were shared stay out of Git until you allow it.";
 pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
 pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
+pub const SPACE_NOTES_ELSEWHERE: &str = "Notes on code are not shared from this repository: \
+    another clone with the same history owns them.";
 pub const SPACE_LINKED_LINE: &str = "All branch reviews, local pull request reviews and programmes \
-    (title, goal, groups, steps, pull request state) are shared with every member.";
+    (title, goal, groups, steps, pull request state) are shared with every member. Notes on code \
+    are shared with every member too, once the repository is linked again if it was linked before \
+    notes on code existed.";
 pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull request reviews are \
-    shared with every member. Programmes are not shared.";
+    shared with every member. Programmes are not shared. Notes on code are shared with every \
+    member too, once the repository is linked again if it was linked before notes on code existed.";
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
@@ -263,7 +268,9 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
         SpaceStep::Link { moves_from, clones, .. } => {
             let link = step(SPACE_LINK, SPACE_LINK).text(LINK_CONSEQUENCE);
             if moves_from.is_some() || !clones.is_empty() {
-                link.confirm("I read this and want to share the reviews and programmes")
+                link.confirm(
+                    "I read this and want to share the reviews, programmes and notes on code",
+                )
             } else {
                 link
             }

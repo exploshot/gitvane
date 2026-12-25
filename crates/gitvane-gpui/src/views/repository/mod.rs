@@ -4,8 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -23,9 +21,8 @@ use gpui_component::input::{MoveDown, MoveEnd, MoveHome, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, LfsDownloadRequest, LfsPreviewUse, MessageInsights, RefKind, RepositoryStatus,
-    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
-    WorktreeStateRead, WorktreeUnavailableReason,
+    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -70,8 +67,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled,
-    is_live_duplicate, is_scheduler_shutdown, is_superseded, track, track_lfs_download, track_read,
+    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
+    is_scheduler_shutdown, is_superseded, track, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -93,22 +90,21 @@ use crate::model::{
     IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate,
     LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
     ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PictureId,
-    PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind,
-    RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SavedRow, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropPrompt,
-    StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PullRequestKey,
+    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
+    RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
+    StashCommand, StashDropPrompt, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
@@ -155,7 +151,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::BlameHost;
-use crate::views::diff_images::{load_diff_images, load_diff_uassets};
+use crate::views::diff_images::DiffMediaHost;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WatchSignal, WorkingTarget};
@@ -180,6 +176,7 @@ mod forward;
 mod amend_notices;
 mod bisect;
 mod code_index;
+mod code_notes;
 mod commands;
 mod commit_card;
 mod commit_suggestion;
@@ -244,7 +241,6 @@ mod write_queue;
 
 pub(super) use self::write_queue::WriteQueue;
 use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
-use gpui_component::scroll::Scrollable;
 
 struct BaseSections {
     revision: u64,
@@ -594,6 +590,7 @@ pub struct RepositoryView {
     switch_dialog_focus: FocusHandle,
     switch_dialog_focus_pending: bool,
     history_purge: HistoryPurgeModel,
+    history_purge_scroll: ScrollHandle,
     release: ReleaseModel,
     branch_review: BranchReviewModel,
     stack: StackModel,
@@ -620,6 +617,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     discards_modal: discards_modal::DiscardsModalState,
+    code_notes: code_notes::CodeNotesState,
     submodule_modal: modal_focus::ModalFocus,
     rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
@@ -894,6 +892,7 @@ impl RepositoryView {
             switch_dialog_focus: cx.focus_handle(),
             switch_dialog_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
+            history_purge_scroll: ScrollHandle::new(),
             release: ReleaseModel::default(),
             branch_review: BranchReviewModel::default(),
             stack: StackModel::default(),
@@ -920,6 +919,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             discards_modal: discards_modal::DiscardsModalState::new(cx),
+            code_notes: code_notes::CodeNotesState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
             rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
@@ -1008,9 +1008,11 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
-    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<Scrollable<Div>> {
+    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.history_purge.is_open() && !self.operations.panel_open() {
+            return self.history_purge_panel(cx).map(IntoElement::into_any_element);
+        }
         (self.operations.panel_open()
-            || self.history_purge.is_open()
             || self.release.is_open()
             || self.branch_review.is_open()
             || self.settings.tab().is_some())
@@ -1027,6 +1029,7 @@ impl RepositoryView {
                 .children(self.history_purge_panel(cx).map(fill_overlay))
                 .children(self.release_panel(cx).map(fill_overlay))
                 .children(self.branch_review_panel(cx).map(fill_overlay))
+                .into_any_element()
         })
     }
 
@@ -1094,6 +1097,7 @@ impl RepositoryView {
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.discards_modal_open()
+            || self.code_notes_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
@@ -1725,6 +1729,16 @@ fn guarded_overlay(
     )
 }
 
+fn confirmation_overlay(
+    panel: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    let frame = modal_frame(panel).bg(gpui::transparent_black());
+    guarded_overlay(frame, focus, cx, on_cancel_key)
+}
+
 struct ShownCompare {
     subject: String,
     workdir: Option<WorkdirCompare>,
@@ -1736,7 +1750,7 @@ enum WorkdirCompare {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DiffSlot {
+pub(super) enum DiffSlot {
     History = 0,
     Review = 1,
 }

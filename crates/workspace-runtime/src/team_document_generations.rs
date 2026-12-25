@@ -504,7 +504,7 @@ impl OpenSpace {
     pub(crate) fn hand_over_reviews(&self, now_ms: i64) -> Result<HandedOver> {
         let mut bases = BTreeSet::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            let identity = document_identity(&document)?;
+            let Some(identity) = document_identity(&document)? else { continue };
             if identity.kind().rotates_as_review() {
                 let base = match identity.review_generation_of() {
                     Some((_, base)) => base.to_owned(),
@@ -624,7 +624,7 @@ impl OpenSpace {
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             if generations.is_retired(&document.name) {
                 let current = generations.current(&document.name).to_owned();
-                retired.entry(current).or_default().push(document_identity(&document)?);
+                retired.entry(current).or_default().extend(document_identity(&document)?);
             }
         }
         Ok(retired.into_iter().collect())

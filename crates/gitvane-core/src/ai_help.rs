@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_identity::clone_identity;
-use workspace_runtime::code_index::{is_secret_path, secret_lines};
+use workspace_runtime::code_index::{holds_config_secret, is_secret_path, secret_lines};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
@@ -86,6 +86,10 @@ pub(crate) fn diff_candidate_path(file: &DiffFile) -> Option<String> {
     file.new_path.clone().or_else(|| file.old_path.clone())
 }
 
+pub(crate) fn file_has_secret_path(file: &DiffFile) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_secret_path(path))
+}
+
 fn rename_note(file: &DiffFile) -> Option<String> {
     let (old, new) = (file.old_path.as_deref()?, file.new_path.as_deref()?);
     matches!(file.status, DiffFileStatus::Renamed)
@@ -125,6 +129,13 @@ pub fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
         .iter()
         .filter_map(|file| {
             let path = diff_candidate_path(file)?;
+            if file_has_secret_path(file) {
+                return Some(MaterialCandidate {
+                    path,
+                    content: Vec::new(),
+                    omission: Some(MaterialOmission::SecretLooking),
+                });
+            }
             if file.binary {
                 return Some(MaterialCandidate {
                     path,
@@ -392,12 +403,16 @@ fn consent_key(service: &AiHelpServiceIdentity, model: &str) -> Result<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RepositoryClone {
+pub struct RepositoryClone {
     directory: String,
     identity: Option<String>,
 }
 
 impl RepositoryClone {
+    fn of(repository: &RepositoryEndpoint) -> Result<Self> {
+        Self::read(repository_directory(local_folder(repository)?)?)
+    }
+
     fn read(directory: String) -> Result<Self> {
         let identity = clone_identity(Path::new(&directory))?;
         Ok(Self { directory, identity })
@@ -413,6 +428,10 @@ impl RepositoryClone {
         }
         Ok(())
     }
+}
+
+pub async fn repository_clone(repository: RepositoryEndpoint) -> Result<RepositoryClone> {
+    blocking(move || RepositoryClone::of(&repository)).await
 }
 
 fn local_folder(repository: &RepositoryEndpoint) -> Result<&Path> {
@@ -724,7 +743,8 @@ pub fn collect_material(
         }
         let text = String::from_utf8(candidate.content)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        if secret_lines(&text.lines().collect::<Vec<_>>()).into_iter().any(|secret| secret) {
+        let lines: Vec<&str> = text.lines().collect();
+        if secret_lines(&lines).contains(&true) || holds_config_secret(&candidate.path, &lines) {
             omitted.push(OmittedMaterial {
                 path: candidate.path,
                 reason: MaterialOmission::SecretLooking,
@@ -889,16 +909,31 @@ pub async fn prepare(
     store: Arc<SqlStore>,
     request: AiHelpAskRequest,
 ) -> Result<AiHelpPreparedRequest> {
-    blocking(move || prepared(&store, request)).await
+    blocking(move || prepared(&store, request, None)).await
 }
 
-fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPreparedRequest> {
+pub(crate) async fn prepare_collected(
+    store: Arc<SqlStore>,
+    request: AiHelpAskRequest,
+    collected_from: RepositoryClone,
+) -> Result<AiHelpPreparedRequest> {
+    blocking(move || prepared(&store, request, Some(collected_from))).await
+}
+
+fn prepared(
+    store: &SqlStore,
+    request: AiHelpAskRequest,
+    collected_from: Option<RepositoryClone>,
+) -> Result<AiHelpPreparedRequest> {
     if request.instruction.len() > AI_HELP_MAX_QUESTION_BYTES {
         return Err(refused(AiHelpRefusal::InstructionTooLarge));
     }
     let service = connection(store, &store::get_ai_help_settings(store)?)?.service;
     let model = service.models.model_for(request.function).to_owned();
-    let clone = RepositoryClone::read(repository_directory(local_folder(&request.repository)?)?)?;
+    let clone = RepositoryClone::of(&request.repository)?;
+    if collected_from.is_some_and(|before| before != clone) {
+        return Err(refused(AiHelpRefusal::RepositoryChanged));
+    }
     let may_cost_money = may_cost_money(&service.address)?;
     let (consent, size_must_be_shown) = if service.account.is_none() {
         (AiHelpConsentState::NotRequired, may_cost_money)

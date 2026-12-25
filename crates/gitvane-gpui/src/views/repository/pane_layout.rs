@@ -1,4 +1,6 @@
 use super::*;
+use crate::organisms::{ChoiceAction, LineMenuAction, LineNotes};
+use gpui_component::scroll::Scrollable;
 
 impl RepositoryView {
     fn centre_bar(&self, find_panel: Div, cx: &mut Context<Self>) -> Div {
@@ -235,6 +237,18 @@ impl RepositoryView {
         let (_, on_issue, _) = self.card_actions(&entity);
         let on_ticket = Self::ticket_hover(&entity);
         let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
+        let on_notes: ChoiceAction<String> = {
+            let entity = entity.clone();
+            Rc::new(move |path: String, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_code_notes(path, None, cx))
+            })
+        };
+        let on_line_menu: LineMenuAction = {
+            let entity = entity.clone();
+            Rc::new(move |file: usize, line: u32, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_diff_line_menu(file, line, position, cx))
+            })
+        };
         let viewer = DiffViewer {
             model: self.shown_diff(),
             scroll: &self.diff_scroll,
@@ -278,6 +292,11 @@ impl RepositoryView {
                 suggestions: self.local_review.pending_suggestions(),
                 on_open: &on_open_agent_tab,
                 label: Some(copy::DIFF_AGENT_MARKER_LABEL),
+            }),
+            notes: (self.shown_slot() == DiffSlot::History).then_some(LineNotes {
+                model: &self.code_notes.model,
+                on_open: &on_notes,
+                on_menu: &on_line_menu,
             }),
             on_thread: None,
             tickets: Some(TicketLinks {
@@ -1109,7 +1128,7 @@ impl RepositoryView {
 
     pub(super) fn ready(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let content = match self.overlay_stack(cx) {
-            Some(overlay) => overlay.into_any_element(),
+            Some(overlay) => overlay,
             None => match self.subview {
                 RepositorySubview::History => self.history_columns(cx).into_any_element(),
                 RepositorySubview::PullRequests => {

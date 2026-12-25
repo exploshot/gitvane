@@ -761,6 +761,7 @@ const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
 formatted_id!(working_row_selector => working_row_id(index: usize), "{WORKING_ROW_PREFIX}{index}");
 formatted_id!(working_action_selector => working_action_id(index: usize), "{WORKING_ACTION_PREFIX}{index}");
+formatted_id!(working_group_selector(group: &str) -> String, "{WORKING_GROUP_PREFIX}{group}");
 prefixed_id!(working_group_id, WORKING_GROUP_PREFIX = "working-group-", &str);
 prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX = "working-bulk-", &str);
 formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_STAGE_PREFIX}{file}-{hunk}");
@@ -817,6 +818,7 @@ pub const COMMIT_SUGGEST_MORE_DETAIL_ID: &str = "commit-suggest-more-detail";
 pub const COMMIT_SUGGEST_BRING_BACK_ID: &str = "commit-suggest-bring-back";
 pub const COMMIT_SUGGEST_OFFER_USE_ID: &str = "commit-suggest-offer-use";
 pub const COMMIT_SUGGEST_OFFER_DISMISS_ID: &str = "commit-suggest-offer-dismiss";
+pub const COMMIT_SUGGEST_NOTE_ID: &str = "commit-suggest-note";
 pub const COMMIT_SUGGEST_REASON_ID: &str = "commit-suggest-reason";
 pub const COMMIT_SUGGEST_OFF_SETTINGS_ID: &str = "commit-suggest-off-settings";
 pub const AI_HELP_CONSENT_SELECTOR: &str = "ai-help-consent";
@@ -1289,6 +1291,28 @@ pub const DISCARDS_EMPTY_SELECTOR: &str = "discards-empty";
 pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
 pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
 pub const DISCARDS_CLOSE_ID: &str = "discards-close";
+pub const CODE_NOTES_MODAL_SELECTOR: &str = "code-notes-modal";
+pub const CODE_NOTES_EMPTY_SELECTOR: &str = "code-notes-empty";
+pub const CODE_NOTES_CLOSE_ID: &str = "code-notes-close";
+pub const CODE_NOTES_LIST_ID: &str = "code-notes-list";
+pub const CODE_NOTES_FIELD_ID: &str = "code-notes-field";
+pub const CODE_NOTES_ADD_ID: &str = "code-notes-add";
+pub const CODE_NOTES_SAVE_ID: &str = "code-notes-save";
+pub const CODE_NOTES_CANCEL_ID: &str = "code-notes-cancel";
+pub const CODE_NOTES_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "code-notes-remove-confirm",
+    cancel_id: "code-notes-remove-cancel",
+    selector: "code-notes-remove-confirmation",
+};
+pub const CODE_NOTES_DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "code-notes-discard-confirm",
+    cancel_id: "code-notes-discard-cancel",
+    selector: "code-notes-discard-confirmation",
+};
+formatted_id!(code_note_card_id(id: &str) -> SharedString, "code-note-{id}");
+formatted_id!(code_note_edit_id(id: &str) -> SharedString, "code-note-edit-{id}");
+formatted_id!(code_note_remove_id(id: &str) -> SharedString, "code-note-remove-{id}");
+formatted_id!(diff_note_marker_id(file: usize, line: u32) -> SharedString, "diff-note-marker-{file}-{line}");
 pub const DISCARDS_LIST_ID: &str = "discards-list";
 pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
 pub const DISCARD_ACTION_RESTORE: &str = "restore";
@@ -1507,6 +1531,8 @@ pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
 pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
 pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
 pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
+pub const CONTEXT_SLUG_ADD_NOTE: &str = "add-note";
+pub const CONTEXT_SLUG_FILE_NOTES: &str = "file-notes";
 pub const CONTEXT_SLUG_INSPECT_WORKTREE: &str = "inspect-worktree";
 pub const CONTEXT_SLUG_OPEN_WORKTREE_TAB: &str = "open-worktree-tab";
 pub const CONTEXT_SLUG_REMOVE_WORKTREE: &str = "remove-worktree";
@@ -1728,6 +1754,7 @@ pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
 pub const STACK_SUBMIT_ID: &str = "stack-submit";
 pub const STACK_LAND_ID: &str = "stack-land";
 pub const STACK_CONTINUE_LAND_ID: &str = "stack-continue-land";
+pub const STACK_STOP_LANDING_ID: &str = "stack-stop-landing";
 pub const STACK_LAND_DIALOG_SELECTOR: &str = "stack-land-dialog";
 pub const STACK_LAND_CONFIRM_ID: &str = "stack-land-confirm";
 pub const STACK_LAND_CANCEL_ID: &str = "stack-land-cancel";
@@ -2245,6 +2272,7 @@ pub const RELEASE_SLUG_TO: &str = "to";
 const RELEASE_PICK_PREFIX: &str = "release-pick-";
 formatted_id!(release_pick_id(end_slug: &str, index: usize) -> SharedString, "{RELEASE_PICK_PREFIX}{end_slug}-{index}");
 pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
+pub const PURGE_PANEL_SCROLL_ID: &str = "history-purge-scroll";
 pub const PURGE_CLOSE_ID: &str = "history-purge-close";
 pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";
 pub const PURGE_BACK_ID: &str = "history-purge-back";

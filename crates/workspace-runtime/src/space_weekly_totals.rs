@@ -173,7 +173,7 @@ pub(crate) fn state_weekly_totals(
     };
     let mut held = Vec::new();
     for document in store::list_space_documents(&open.store, open.space.as_bytes())? {
-        let identity = document_identity(&document)?;
+        let Some(identity) = document_identity(&document)? else { continue };
         if identity.kind() == TeamDocumentKind::WeeklyTotals && !linked.contains(identity.root()) {
             held.extend(restate(open, &identity, None)?);
         }

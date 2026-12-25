@@ -19,8 +19,8 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentQuestion, AiHelpPreparedRequest,
-    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, now_ms, prepare,
-    repository_cache_identity, send, text_candidate,
+    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, file_has_secret_path,
+    now_ms, prepare, repository_cache_identity, send, text_candidate,
 };
 
 const RANGE_SEPARATOR: &str = "..";
@@ -149,11 +149,6 @@ pub struct ExplainMaterial {
     pub known_paths: Vec<String>,
 }
 
-fn secret_like_paths(file: &DiffFile) -> bool {
-    file.old_path.as_deref().is_some_and(is_secret_path)
-        || file.new_path.as_deref().is_some_and(is_secret_path)
-}
-
 fn explain_material_from_diff(
     files: &[DiffFile],
     path_filter: Option<&str>,
@@ -167,7 +162,7 @@ fn explain_material_from_diff(
         if !matches_filter {
             continue;
         }
-        if secret_like_paths(file) {
+        if file_has_secret_path(file) {
             material.push(MaterialCandidate {
                 path,
                 content: Vec::new(),

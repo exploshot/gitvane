@@ -104,7 +104,7 @@ pub use status_icon::{StatusKind, status_icon};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,
-    surface, surface_style, toolbar_divider,
+    surface, surface_style, toolbar_divider, vertical_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab, underline_tab};
 pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};

@@ -18,6 +18,7 @@ pub mod cherry_pick;
 pub mod ci;
 pub mod clone;
 pub mod code;
+pub mod code_note;
 pub mod commit;
 pub mod commit_suggest;
 pub mod companion;
@@ -112,6 +113,7 @@ const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
 const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const BRANCH_REVIEW_ABOUT: &str = "Review a branch with team documents, no provider needed";
 const TEAM_DOCUMENT_ABOUT: &str = "Create and sync team documents over refs/gitvane";
+const CODE_NOTE_ABOUT: &str = "Keep notes on files and lines in a team document";
 const LOG_ABOUT: &str = "Show commit history";
 const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions";
 const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
@@ -425,6 +427,11 @@ pub enum Command {
     BranchReview {
         #[command(subcommand)]
         command: branch_review::BranchReviewCommand,
+    },
+    #[command(about = CODE_NOTE_ABOUT)]
+    CodeNote {
+        #[command(subcommand)]
+        command: code_note::CodeNoteCommand,
     },
     #[command(about = TEAM_DOCUMENT_ABOUT)]
     TeamDocument {
@@ -1174,6 +1181,7 @@ async fn dispatch(
         Command::Subtree { command } => Box::pin(subtree::run(command, target, mcp)).await,
         Command::BranchReview { command } => Box::pin(branch_review::run(command, target)).await,
         Command::TeamDocument { command } => Box::pin(team_document::run(command, target)).await,
+        Command::CodeNote { command } => Box::pin(code_note::run(command, target)).await,
         Command::Log {
             limit,
             cursor,

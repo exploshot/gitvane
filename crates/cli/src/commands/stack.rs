@@ -7,7 +7,9 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::remote_stacks::{self, RemoteStack, RemoteStackReadout};
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
-use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt};
+use gitvane_core::stack_land::{
+    StackLandApproval, StackLandPreview, StackLandReceipt, StackLandStop, StackLandWrite,
+};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::SubmissionProvider;
 use gitvane_core::stack_submission_session::{
@@ -520,6 +522,7 @@ enum StackResult {
     },
     LandPreview {
         preview: StackLandPreview,
+        writes: Vec<StackLandWrite>,
         confirmation_token: String,
     },
     Land {
@@ -722,6 +725,15 @@ fn identity_path(local: &Local) -> Result<PathBuf, Failure> {
     Ok(local.admission()?.common().to_path_buf())
 }
 
+async fn saved_stack(
+    identity: PathBuf,
+    stack_id: String,
+) -> Result<(Arc<store::SqlStore>, Stack), Failure> {
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    Ok((store, stack))
+}
+
 async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
     let directory = data_dir::app_data_dir()?;
     let opened = blocking(move || store::open_peer_sql_store(&directory)).await?;
@@ -911,9 +923,7 @@ async fn adopt_remote(
 
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stored =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let (_, stored) = saved_stack(identity, stack_id).await?;
     let repo_path = repo_path_string(local)?;
     let shown = blocking(move || stack_commands::resolve_live_tips(&repo_path, stored)).await?;
     let text = views::stack::show(&shown.stack) + &views::stack::stale_lines(&shown.stale_tips);
@@ -924,9 +934,12 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
 async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     let stack: Stack = serde_json::from_str(&payload)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
-    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let created = stack_mutation!(local, create_stack_impl, store, repo_path, stack).await?;
+    let created = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::create_stack_impl(&STACK_SERVICES, store, stack, canonical)
+        })
+        .await?;
     let text = views::stack::create(&created);
     let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
@@ -991,8 +1004,7 @@ async fn mark_layer_merged(
 
 async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let (store, stack) = saved_stack(identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
             stack_commands::rename_stack_impl(&STACK_SERVICES, store, stack, name, canonical)
@@ -1004,10 +1016,13 @@ async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output,
 }
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let deleted_id = stack_id.clone();
-    stack_mutation!(local, delete_stack_impl, store, repo_path, stack_id).await?;
+    local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::delete_stack_impl(store, stack_id, canonical)
+        })
+        .await?;
     let text = views::stack::delete(&deleted_id);
     let result = StackResult::Delete(());
     Output::new(DELETE_COMMAND, &result, text)
@@ -1057,19 +1072,11 @@ async fn preview(
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let (_, stack) = saved_stack(identity.clone(), stack_id).await?;
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {
-        stack_commands::preview_stack_restack_impl(
-            &STACK_SERVICES,
-            repo_path,
-            stack,
-            identity,
-            &data_dir,
-        )
+        stack_commands::preview_stack_restack_impl(repo_path, stack, identity, &data_dir)
     })
     .await
     .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
@@ -1081,13 +1088,9 @@ async fn preview(
 async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
-    let reconciliations = blocking(move || {
-        stack_commands::reconcile_stack_impl(&STACK_SERVICES, repo_path, stack, identity)
-    })
-    .await?;
+    let (_, stack) = saved_stack(identity.clone(), stack_id).await?;
+    let reconciliations =
+        blocking(move || stack_commands::reconcile_stack_impl(repo_path, stack, identity)).await?;
     let text = format!("{reconciliations:#?}");
     let result = StackResult::Reconcile(reconciliations);
     Output::new(RECONCILE_COMMAND, &result, text)
@@ -1100,13 +1103,21 @@ async fn sync(
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
-    let updated =
-        stack_mutation!(local, sync_stack_impl, store, repo_path, stack, &adopt_rewritten)
-            .await
-            .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    let (store, stack) = saved_stack(identity, stack_id).await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::sync_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                &adopt_rewritten,
+                canonical,
+            )
+        })
+        .await
+        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let text = views::stack::show(&updated);
     let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)
@@ -1115,15 +1126,12 @@ async fn sync(
 async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let (store, stack) = saved_stack(identity.clone(), stack_id).await?;
     let stack_for_preview = stack.clone();
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {
         stack_commands::preview_stack_restack_impl(
-            &STACK_SERVICES,
             repo_path,
             stack_for_preview,
             identity,
@@ -1542,12 +1550,12 @@ async fn bind_provider(
     Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(Box::new(bound)), text)
 }
 
-fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandPreview, Failure> {
-    let preview: StackLandPreview = decode_confirmation(token, LAND_TOKEN_INVALID)?;
-    if preview.stack_id.as_str() != stack_id {
+fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandApproval, Failure> {
+    let approval: StackLandApproval = decode_confirmation(token, LAND_TOKEN_INVALID)?;
+    if approval.preview.stack_id.as_str() != stack_id {
         return Err(Error::Validation { reason: LAND_TOKEN_MISMATCH.to_owned() }.into());
     }
-    Ok(preview)
+    Ok(approval)
 }
 
 async fn land_preview(
@@ -1569,21 +1577,32 @@ async fn land_preview(
         return Err(Error::Stack { reason: StackRejection::LandEmpty { stack_id } }.into());
     }
     let provider = submission_provider(local, &store, &token).await?;
-    let preview = blocking(move || {
-        gitvane_core::stack_land::preview_stack_land_impl(
+    let (preview, rehearsal) = blocking(move || {
+        let preview = gitvane_core::stack_land::preview_stack_land_impl(
             &store,
             provider.as_ref(),
             &canonical,
             Path::new(&repo_path),
             &stack_id,
-        )
+        )?;
+        let rehearsal = gitvane_core::stack_land::rehearse_stack_land_impl(
+            &store,
+            provider.as_ref(),
+            &canonical,
+            Path::new(&repo_path),
+            &preview,
+        )?;
+        Ok((preview, rehearsal))
     })
     .await?;
-    let confirmation_token = encode_confirmation(&preview, LAND_TOKEN_INVALID)?;
-    let text = views::stack::land_preview(&preview, &confirmation_token);
+    let approval = StackLandApproval { preview, writes: rehearsal.writes, queued: None };
+    let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
+    let text =
+        views::stack::land_preview(&approval, rehearsal.stop.as_deref(), &confirmation_token);
+    let StackLandApproval { preview, writes, .. } = approval;
     Output::new(
         LAND_PREVIEW_COMMAND,
-        &StackResult::LandPreview { preview, confirmation_token },
+        &StackResult::LandPreview { preview, writes, confirmation_token },
         text,
     )
 }
@@ -1595,7 +1614,7 @@ async fn land(
     token: TokenArgs,
     recover: bool,
 ) -> Result<Output, Failure> {
-    let preview = decode_land_confirmation(&confirm, &stack_id)?;
+    let approval = decode_land_confirmation(&confirm, &stack_id)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
     let provider = submission_provider(local, &store, &token).await?;
@@ -1609,13 +1628,18 @@ async fn land(
     } else {
         gitvane_core::stack_land::confirm_stack_land_impl
     };
-    let receipt = local
+    let run = local
         .stack_mutation(interruption, move |canonical, context| {
             context.checkpoint()?;
-            land_operation(store, provider.as_ref(), &identity, &canonical, preview)
+            let stop = StackLandStop::default();
+            land_operation(store, provider.as_ref(), &identity, &canonical, approval, &stop)
         })
         .await?;
-    let recovery_token = receipt.recoverable.then_some(confirm);
+    let recovery_token = match run.receipt.recoverable {
+        true => Some(encode_confirmation(&run.approval, LAND_TOKEN_INVALID)?),
+        false => None,
+    };
+    let receipt = run.receipt;
     let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
     let (command, result) = if recover {
         (LAND_RECOVER_COMMAND, StackResult::LandRecover { receipt, recovery_token })

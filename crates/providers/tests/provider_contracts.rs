@@ -1880,7 +1880,8 @@ mod github_merge_controls {
                     "headRefOid":HEAD,"mergeable":mergeable,"mergeQueueEntry":entry,
                     "mergeCommit":null,
                     "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":checks}}}]},
-                    "timelineItems":{"nodes":events}}}}})
+                    "timelineItems":{"nodes":events},
+                    "queueEvents":{"nodes":events}}}}})
         };
         let queue = json!({"id":"MQ_test"});
         let removed =
@@ -1912,6 +1913,49 @@ mod github_merge_controls {
         let query = String::from_utf8(sent).unwrap();
         assert!(query.contains("HEAD_REF_FORCE_PUSHED_EVENT"));
         assert!(query.contains("PULL_REQUEST_COMMIT"));
+        transport.assert_exhausted(expected.len());
+    }
+
+    #[tokio::test]
+    async fn the_queue_record_tells_a_queue_merge_from_a_merge_by_hand() {
+        let database_id = probe()["data"]["repository"]["databaseId"].clone();
+        let reply = |merge_commit: Value, events: Value| {
+            json!({"data":{"repository":{"databaseId":database_id,"mergeQueue":{"id":"MQ_test"},
+                "pullRequest":{
+                    "headRefOid":HEAD,"mergeable":"UNKNOWN","mergeQueueEntry":null,
+                    "mergeCommit":merge_commit,
+                    "commits":{"nodes":[]},
+                    "timelineItems":{"nodes":events},
+                    "queueEvents":{"nodes":events}}}}})
+        };
+        let added = json!({"__typename":"AddedToMergeQueueEvent"});
+        let merged = json!({"__typename":"RemovedFromMergeQueueEvent","reason":"merged"});
+        let manual = json!({"__typename":"RemovedFromMergeQueueEvent","reason":"manual"});
+        let commit = json!({"oid":HEAD});
+        let (github, repo, transport) = adapter(vec![
+            reply(commit.clone(), json!([added, merged])),
+            reply(commit.clone(), json!([added, manual, added, merged])),
+            reply(commit.clone(), json!([added, manual])),
+            reply(Value::Null, json!([added, merged])),
+            reply(commit.clone(), json!([added])),
+            reply(commit, json!([])),
+        ]);
+        let oid = HEAD.to_owned();
+        let expected = [
+            MergeQueueStanding::Merged { commit: oid.clone() },
+            MergeQueueStanding::Merged { commit: oid.clone() },
+            MergeQueueStanding::MergedUnproven {
+                commit: oid.clone(),
+                removal: Some("manual".to_owned()),
+            },
+            MergeQueueStanding::Merging,
+            MergeQueueStanding::MergedUnsettled { commit: oid.clone() },
+            MergeQueueStanding::MergedUnproven { commit: oid, removal: None },
+        ];
+        for standing in &expected {
+            let observed = github.merge_queue_standing(&repo, 7, HEAD, "main").await.unwrap();
+            assert_eq!(&observed, standing);
+        }
         transport.assert_exhausted(expected.len());
     }
 

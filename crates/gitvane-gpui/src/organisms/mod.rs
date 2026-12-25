@@ -24,6 +24,7 @@ mod check_log_modal;
 mod ci_insights;
 mod ci_runs;
 mod ci_start_dialog;
+mod code_notes_modal;
 mod code_search;
 mod command_palette;
 mod commit_composer;
@@ -186,9 +187,10 @@ pub use dependency_insights::{
 pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, BlameTools, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer,
-    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LfsDownloadAction, LineAction,
-    ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    AgentMarkers, BlameTools, ChoiceAction, CloseAction, ComposerBuilder, DependencyLens,
+    DiffTools, DiffViewer, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction,
+    LfsDownloadAction, LineAction, LineMenuAction, LineNotes, ModeAction, ReviewMarkControl,
+    diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
@@ -230,7 +232,7 @@ pub use management::{
 pub use message_list::message_list;
 pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
-    modal_footer, modal_frame, modal_frame_sized, modal_shell, scrim_modal,
+    modal_footer, modal_frame, modal_frame_sized, modal_shell, modal_title_bar, scrim_modal,
 };
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
@@ -341,6 +343,9 @@ mod image_compare;
 mod inline_thread;
 mod thread_comment;
 mod uasset_compare;
+pub use code_notes_modal::{
+    CodeNotesHandler, code_note_discard_panel, code_note_removal_panel, code_notes_modal,
+};
 pub use comment_body::{comment_body, plain_comment_body};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,

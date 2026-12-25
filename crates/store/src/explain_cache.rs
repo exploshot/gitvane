@@ -51,11 +51,6 @@ pub fn put_explain_answer(
     })
 }
 
-pub fn forget_explain_answers(engine: &Engine, repository_id: &str) -> Result<()> {
-    let key = repository_prefix(repository_id);
-    engine.update(|_, writes| forget_repository(writes, &key))
-}
-
 fn forget_repository(writes: &mut WriteSet, repository_key: &RecordKey) -> Result<()> {
     writes.delete_prefix(&EXPLAIN_ANSWERS, repository_key)?;
     writes.delete(&EXPLAIN_ANSWER_USES, repository_key)?;

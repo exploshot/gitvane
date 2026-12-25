@@ -42,7 +42,7 @@ pub fn ai_help_search_lines(silent: &[String], problems: &[LocalAiHelpProblem]) 
         .map(|problem| format!("{}: {}.", problem.address, problem.reason))
         .chain(silent.iter().map(|address| format!("{address}: nothing is running there.")))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join(" ")
 }
 
 pub const AI_HELP_ACCOUNT_LABEL: &str = "Account";

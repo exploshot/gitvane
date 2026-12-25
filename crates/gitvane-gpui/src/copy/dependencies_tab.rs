@@ -138,6 +138,10 @@ pub fn dependency_version_span(from: Option<&str>, to: Option<&str>) -> String {
     format!("{} \u{2192} {}", side(from), side(to))
 }
 
+pub fn dependency_manifest_section(manifest: &str, section: &str) -> String {
+    format!("{manifest} · {section}")
+}
+
 pub fn dependency_delta_count(label: &str, count: usize) -> String {
     format!("{count} {label}")
 }
@@ -402,6 +406,5 @@ pub const DEPENDENCY_VIEW_TABLE: &str = "Table";
 pub const DEPENDENCY_VIEW_TREE: &str = "Tree";
 pub const DEPENDENCY_TREE_LOADING: &str = "Loading dependency tree…";
 pub const DEPENDENCY_TREE_REFERENCE: &str = "↩";
-pub const DEPENDENCY_LICENSE_SEPARATOR: &str = ", ";
 
 pub const DEPENDENCY_COLUMN_LICENSE: &str = "Licence";

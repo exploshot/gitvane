@@ -68,6 +68,12 @@ pub const MENU_COPY_PATH: &str = "Copy path";
 pub const MENU_OPEN_DEFAULT: &str = "Open in default program";
 pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
 pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
+pub const MENU_ADD_NOTE: &str = "Add note...";
+pub const MENU_FILE_NOTES: &str = "Notes...";
+
+pub fn menu_file_notes(count: usize) -> String {
+    format!("Notes ({count})...")
+}
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
 pub const MENU_COMPARE_WORKTREE: &str = "Compare WIP with ref";

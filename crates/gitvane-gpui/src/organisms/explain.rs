@@ -3,12 +3,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, FocusHandle, HighlightStyle, InteractiveText, SharedString, StyledText,
+    AnyElement, App, Div, FocusHandle, HighlightStyle, InteractiveText, SharedString, StyledText,
     Window, div, rgb,
 };
 use shared_types::explain::StoredExplainAnswer;
 
-use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use super::modal_overlay::{ModalSections, ModalShell, modal_footer, modal_shell, modal_title_bar};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, muted_text, scroll_column,
     section_title,
@@ -131,7 +131,13 @@ pub fn explain_answer_modal(
             focus,
         },
         ModalSections {
-            header: modal_bar().child(section_title(copy::EXPLAIN_MODAL_TITLE)),
+            header: modal_title_bar(
+                copy::EXPLAIN_MODAL_TITLE,
+                None::<Div>,
+                EXPLAIN_CLOSE_ID,
+                copy::EXPLAIN_CLOSE,
+                action_press(on_action, ExplainModalAction::Close),
+            ),
             toolbar: div(),
             body: div().flex_1().min_h_0().child(body),
             footer: modal_footer()
@@ -146,12 +152,6 @@ pub fn explain_answer_modal(
                     EXPLAIN_ASK_AGAIN_ID,
                     copy::EXPLAIN_ASK_AGAIN,
                     action_press_if(retryable, on_action, ExplainModalAction::AskAgain),
-                ))
-                .child(button(
-                    ButtonKind::Secondary,
-                    EXPLAIN_CLOSE_ID,
-                    copy::EXPLAIN_CLOSE,
-                    action_press(on_action, ExplainModalAction::Close),
                 )),
         },
         move |_, _, cx| close(ExplainModalAction::Close, cx),

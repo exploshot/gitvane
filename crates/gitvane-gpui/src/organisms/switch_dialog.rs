@@ -35,9 +35,7 @@ pub fn switch_dialog(
             focus,
         },
         ModalSections {
-            header: modal_bar().child(
-                div().type_primary().font_weight(gpui::FontWeight::SEMIBOLD).child(state.title()),
-            ),
+            header: modal_bar().child(section_title(state.title())),
             toolbar: div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
                 div()
                     .debug_selector(|| SWITCH_DIALOG_NOTICE_ID.to_owned())

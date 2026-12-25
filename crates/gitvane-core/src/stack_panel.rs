@@ -22,7 +22,7 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_land::{self, StackLandOffer, StackLandReceipt};
+use crate::stack_land::{self, StackLandApproval, StackLandOffer, StackLandRun, StackLandStop};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -212,12 +212,8 @@ pub async fn read_stack_panel(
     let (mut summaries, reconciliations, restore_points) =
         run_blocking(STACK_PANEL_READ, move || {
             let summaries = stack_commands::read_stack_branch_summaries_impl(&repo_path, &reading)?;
-            let reconciliations = stack_commands::reconcile_stack_impl(
-                &STACK_SERVICES,
-                repo_path.clone(),
-                reading.clone(),
-                identity,
-            )?;
+            let reconciliations =
+                stack_commands::reconcile_stack_impl(repo_path.clone(), reading.clone(), identity)?;
             let restore_points = stack_commands::list_stack_restore_points_for_stack_impl(
                 &STACK_SERVICES,
                 reading_store.as_ref(),
@@ -252,7 +248,6 @@ pub async fn preview_restack(
     let data_dir = workspace_runtime::app_data::app_data_dir()?;
     run_blocking(STACK_PANEL_READ, move || {
         stack_commands::preview_stack_subtree_restack_impl(
-            &STACK_SERVICES,
             repo_path,
             stack,
             identity,
@@ -439,8 +434,8 @@ pub async fn discard_stack_plan(session: &DashboardSession, path: PathBuf) -> Re
 pub async fn create_stack_from_plan(session: &DashboardSession, path: PathBuf) -> Result<Stack> {
     let store = session.store();
     session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_plan::create_stack_from_plan_impl(&STACK_SERVICES, store, canonical, &context)
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            stack_plan::create_stack_from_plan_impl(&STACK_SERVICES, store, canonical)
         })
         .await
 }
@@ -538,7 +533,7 @@ pub async fn check_upstream_merges(
     summaries: Vec<StackBranchSummary>,
     scan: std::ops::Range<usize>,
 ) -> Result<StackUpstreamMergeCheck> {
-    let identity = session.stack_identity(&path)?;
+    session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     run_blocking(STACK_PANEL_READ, move || {
         let branch_tips = branch_tip_map(&summaries);
@@ -552,13 +547,11 @@ pub async fn check_upstream_merges(
         let mut incomplete = unresolved_edges > 0 || probes.len() > scan.end;
         for (stack_id, probe) in probes.into_iter().skip(scan.start).take(scan.len()) {
             let detection = stack_commands::detect_stack_merge_impl(
-                &STACK_SERVICES,
                 repo_path.clone(),
                 probe.parent_tip_oid.clone(),
                 probe.fork_oid.clone(),
                 probe.upstream_tip_oid.clone(),
                 StackMergeProviderHint::Unknown,
-                identity.clone(),
             )?;
             if detection == StackMergeDetection::NotMerged {
                 continue;
@@ -735,8 +728,9 @@ pub async fn land_stack(
     session: &DashboardSession,
     path: PathBuf,
     offer: StackLandOffer,
+    stop: StackLandStop,
     warnings: CredentialWarningSink,
-) -> Result<StackLandReceipt> {
+) -> Result<StackLandRun> {
     let store = session.store();
     let (provider, _) = submission_route(session, path.clone(), warnings).await?;
     let identity = session.stack_identity(&path)?;
@@ -752,9 +746,35 @@ pub async fn land_stack(
                     &identity,
                     &canonical,
                     offer,
+                    &stop,
                 )
             },
         )
+        .await
+}
+
+pub async fn continue_land(
+    session: &DashboardSession,
+    path: PathBuf,
+    approval: StackLandApproval,
+    stop: StackLandStop,
+    warnings: CredentialWarningSink,
+) -> Result<StackLandRun> {
+    let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
+    let identity = session.stack_identity(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            stack_land::recover_stack_land_impl(
+                store,
+                provider.as_ref(),
+                &identity,
+                &canonical,
+                approval,
+                &stop,
+            )
+        })
         .await
 }
 

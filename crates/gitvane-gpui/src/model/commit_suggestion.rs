@@ -1,6 +1,7 @@
+use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
-use shared_types::ai_help::AiHelpConsentState;
+use shared_types::ai_help::{AiHelpConsentState, OmittedMaterial, ShortenedMaterial};
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
@@ -33,6 +34,23 @@ pub enum CommitSuggestionOutcome {
     Apply(ComposerSnapshot),
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitSuggestionFacts {
+    pub cut_off: bool,
+    pub omitted: Vec<OmittedMaterial>,
+    pub shortened: Vec<ShortenedMaterial>,
+}
+
+impl From<&AiHelpRequestDetails> for CommitSuggestionFacts {
+    fn from(details: &AiHelpRequestDetails) -> Self {
+        Self {
+            cut_off: false,
+            omitted: details.omitted.clone(),
+            shortened: details.shortened.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CommitSuggestionModel {
     run: CommitSuggestionRun,
@@ -41,6 +59,7 @@ pub struct CommitSuggestionModel {
     started_with: ComposerSnapshot,
     applied: Option<SuggestedCommitMessage>,
     offer: Option<SuggestedCommitMessage>,
+    facts: CommitSuggestionFacts,
     typed: Vec<ComposerSnapshot>,
 }
 
@@ -65,6 +84,10 @@ impl CommitSuggestionModel {
         self.offer.as_ref()
     }
 
+    pub fn facts(&self) -> &CommitSuggestionFacts {
+        &self.facts
+    }
+
     fn at(&self, run: CommitSuggestionRun, phase: CommitSuggestionPhase) -> bool {
         self.run == run && self.phase == phase
     }
@@ -82,7 +105,7 @@ impl CommitSuggestionModel {
         self.run.0 += 1;
         self.phase = CommitSuggestionPhase::Preparing;
         self.basis = None;
-        self.offer = None;
+        self.dismiss_offer();
         let typed_text = self.holds_typed_text(&form).then(|| form.message());
         self.started_with = form;
         (self.run, CommitSuggestionHint { kind, typed_text, previous: self.applied.clone() })
@@ -149,13 +172,14 @@ impl CommitSuggestionModel {
         run: CommitSuggestionRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
-        message: SuggestedCommitMessage,
+        (message, facts): (SuggestedCommitMessage, CommitSuggestionFacts),
     ) -> Result<CommitSuggestionOutcome> {
         if !self.at(run, CommitSuggestionPhase::Running) {
             return Ok(CommitSuggestionOutcome::Stale);
         }
         self.require_unmoved(now)?;
         self.phase = CommitSuggestionPhase::Idle;
+        self.facts = facts;
         if form != self.started_with {
             self.offer = Some(message);
             return Ok(CommitSuggestionOutcome::Offered);
@@ -194,6 +218,7 @@ impl CommitSuggestionModel {
 
     pub fn dismiss_offer(&mut self) {
         self.offer = None;
+        self.facts = CommitSuggestionFacts::default();
     }
 
     pub fn current_run(&self) -> CommitSuggestionRun {
@@ -206,7 +231,7 @@ impl CommitSuggestionModel {
             self.typed.insert(0, form);
         }
         self.applied = None;
-        self.offer = None;
+        self.dismiss_offer();
         Some(typed)
     }
 

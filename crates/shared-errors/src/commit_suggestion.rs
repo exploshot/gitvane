@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 pub enum CommitSuggestionRefusal {
     #[error("a merge is in progress; suggest a message once it is resolved")]
     MergeInProgress,
+    #[error(
+        "every changed file was left out because it is secret, ignored, binary or too large, so nothing was sent"
+    )]
+    EverythingLeftOut,
     #[error("the repository has no commit to amend")]
     NoCommitToAmend,
     #[error(
@@ -13,7 +17,7 @@ pub enum CommitSuggestionRefusal {
     StagedChangeMoved,
     #[error("the service answered with a title or body GitVane could not use")]
     AnswerMalformed,
-    #[error("commit suggestions run only against a local repository; see NGG-4380")]
+    #[error("commit suggestions work only with a repository on this computer")]
     RemoteWorkspaceUnsupported,
     #[error("--suggest-previous needs a title, a blank line, then an optional body")]
     PreviousSuggestionMalformed,

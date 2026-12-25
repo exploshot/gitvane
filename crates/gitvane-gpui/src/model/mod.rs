@@ -48,6 +48,7 @@ mod check_log;
 mod check_log_parse;
 mod ci_insights;
 mod ci_runs;
+mod code_notes;
 mod code_search;
 mod command_palette;
 mod comment_body;
@@ -299,6 +300,10 @@ pub use ci_runs::{
     CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm,
     CiViewAction, job_scene,
 };
+pub use code_notes::{
+    CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteComposer, NoteConfirmation, NoteLine,
+    NoteTarget, NotesDialog,
+};
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
 };
@@ -312,8 +317,8 @@ pub use commit_card::{
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use commit_suggestion::{
-    CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
-    CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
+    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionModel,
+    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
     commit_suggestion_availability,
 };
 pub use companion::{
@@ -652,10 +657,10 @@ pub use repository_commands::{
     policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    local_listing_error, not_linked_line, replay_held, sync_outcome,
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
+    PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts,
+    SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,

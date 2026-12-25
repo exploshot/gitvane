@@ -1,5 +1,8 @@
 use std::sync::LazyLock;
 
+pub const DOT_SEPARATOR: &str = " · ";
+pub const LIST_SEPARATOR: &str = ", ";
+
 const HOME_VARIABLE: &str = "HOME";
 const HOME_MARK: char = '~';
 
@@ -39,7 +42,7 @@ pub fn model_cli_missing(name: &str) -> String {
     format!(
         "{name} {}{}{}",
         super::MODEL_CLI_MISSING,
-        super::MODEL_SEPARATOR,
+        super::DOT_SEPARATOR,
         super::MODEL_INSTALL_GUIDANCE
     )
 }
@@ -48,7 +51,7 @@ pub fn model_disabled_running(running: usize) -> String {
     format!(
         "{}{}{}",
         super::EFFECT_DISABLED,
-        super::MODEL_SEPARATOR,
+        super::DOT_SEPARATOR,
         super::model_count(running, super::MODEL_RUNNING)
     )
 }

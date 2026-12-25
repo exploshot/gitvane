@@ -403,10 +403,7 @@ pub fn tracker_detail(
         TrackerSource::Jira => copy::ACCOUNT_JIRA,
     };
     let keys = binding.map(|binding| {
-        copy::labelled(
-            copy::REPO_SETTINGS_PREFIXES,
-            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR),
-        )
+        copy::labelled(copy::REPO_SETTINGS_PREFIXES, binding.prefixes.join(copy::LIST_SEPARATOR))
     });
     [kind, tracker.base_url.as_str()]
         .into_iter()
@@ -569,7 +566,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         }
         Some(false) => {
             let (state, actions) = missing_tool(tile.tool);
-            let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
+            let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
             return row(tile.id, name, detail, actions);
         }
         None => copy::MODEL_CLI_CHECK_FAILED,
@@ -586,7 +583,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
         }
     };
-    let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
+    let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
     row(tile.id, name, detail, actions)
 }
 
@@ -848,7 +845,7 @@ fn account_row(
         ..row(
             &account.id,
             &account.label,
-            fields.join(copy::MODEL_SEPARATOR),
+            fields.join(copy::DOT_SEPARATOR),
             account_actions(snapshot, account, index, login),
         )
     })

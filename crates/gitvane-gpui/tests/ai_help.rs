@@ -214,7 +214,7 @@ fn an_unnamed_model_and_an_unusable_address_are_said_as_they_are() {
     let problem = LocalAiHelpProblem { address: "one".to_owned(), reason: "refused".to_owned() };
     assert_eq!(
         copy::ai_help_search_lines(&["two".to_owned()], &[problem]),
-        "one: refused.\ntwo: nothing is running there."
+        "one: refused. two: nothing is running there."
     );
 }
 

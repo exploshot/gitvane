@@ -25,7 +25,7 @@ use crate::engine::{
 use crate::sql::error::sql_failure;
 use crate::sql::multiplan_flow_executions::is_building;
 use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
-use crate::sql::types::RecordId;
+use crate::sql::types::{RecordId, column_labels};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const GROUP_ENTITY: &str = "multiplan_group";
@@ -512,123 +512,49 @@ fn local_clock_ok(value: &str) -> bool {
         && minutes.parse::<u8>().is_ok_and(|minute| minute < MINUTES_PER_HOUR)
 }
 
-pub(crate) fn status_text(value: MultiplanPrStatus) -> &'static str {
-    match value {
-        MultiplanPrStatus::NotStarted => "not-started",
-        MultiplanPrStatus::WaitsYou => "waits-you",
-        MultiplanPrStatus::NeedsFix => "needs-fix",
-        MultiplanPrStatus::ReadyMerge => "ready-merge",
-        MultiplanPrStatus::InProgress => "in-progress",
-        MultiplanPrStatus::Merged => "merged",
-        MultiplanPrStatus::Closed => "closed",
-    }
-}
+column_labels!(pub(crate) status_text(MultiplanPrStatus), status_from -> MultiplanPrStatus, |_value| invalid(), {
+    NotStarted => "not-started",
+    WaitsYou => "waits-you",
+    NeedsFix => "needs-fix",
+    ReadyMerge => "ready-merge",
+    InProgress => "in-progress",
+    Merged => "merged",
+    Closed => "closed",
+});
 
-pub(crate) fn status_from(value: &str) -> Result<MultiplanPrStatus> {
-    match value {
-        "not-started" => Ok(MultiplanPrStatus::NotStarted),
-        "waits-you" => Ok(MultiplanPrStatus::WaitsYou),
-        "needs-fix" => Ok(MultiplanPrStatus::NeedsFix),
-        "ready-merge" => Ok(MultiplanPrStatus::ReadyMerge),
-        "in-progress" => Ok(MultiplanPrStatus::InProgress),
-        "merged" => Ok(MultiplanPrStatus::Merged),
-        "closed" => Ok(MultiplanPrStatus::Closed),
-        _ => Err(invalid()),
-    }
-}
+column_labels!(ci_text(MultiplanCiStatus), ci_from -> MultiplanCiStatus, |_value| invalid(), {
+    Green => "green",
+    Red => "red",
+    Running => "running",
+    Flaky => "flaky",
+    Unknown => "unknown",
+});
 
-fn ci_text(value: MultiplanCiStatus) -> &'static str {
-    match value {
-        MultiplanCiStatus::Green => "green",
-        MultiplanCiStatus::Red => "red",
-        MultiplanCiStatus::Running => "running",
-        MultiplanCiStatus::Flaky => "flaky",
-        MultiplanCiStatus::Unknown => "unknown",
-    }
-}
+column_labels!(size_text(MultiplanSize), size_from -> MultiplanSize, |_value| invalid(), {
+    S => "S",
+    M => "M",
+    L => "L",
+});
 
-fn ci_from(value: &str) -> Result<MultiplanCiStatus> {
-    match value {
-        "green" => Ok(MultiplanCiStatus::Green),
-        "red" => Ok(MultiplanCiStatus::Red),
-        "running" => Ok(MultiplanCiStatus::Running),
-        "flaky" => Ok(MultiplanCiStatus::Flaky),
-        "unknown" => Ok(MultiplanCiStatus::Unknown),
-        _ => Err(invalid()),
-    }
-}
+column_labels!(dependency_text(MultiplanDependencyKind), dependency_from -> MultiplanDependencyKind, |_value| invalid(), {
+    Stack => "stack",
+    Production => "production",
+    MergeFirst => "merge-first",
+    Relates => "relates",
+});
 
-fn size_text(value: MultiplanSize) -> &'static str {
-    match value {
-        MultiplanSize::S => "S",
-        MultiplanSize::M => "M",
-        MultiplanSize::L => "L",
-    }
-}
+column_labels!(question_source_text(MultiplanQuestionSource), question_source_from -> MultiplanQuestionSource, |_value| invalid(), {
+    Rule => "rule",
+    Manual => "manual",
+    Agent => "agent",
+});
 
-fn size_from(value: &str) -> Result<MultiplanSize> {
-    match value {
-        "S" => Ok(MultiplanSize::S),
-        "M" => Ok(MultiplanSize::M),
-        "L" => Ok(MultiplanSize::L),
-        _ => Err(invalid()),
-    }
-}
-
-fn dependency_text(value: MultiplanDependencyKind) -> &'static str {
-    match value {
-        MultiplanDependencyKind::Stack => "stack",
-        MultiplanDependencyKind::Production => "production",
-        MultiplanDependencyKind::MergeFirst => "merge-first",
-        MultiplanDependencyKind::Relates => "relates",
-    }
-}
-
-fn dependency_from(value: &str) -> Result<MultiplanDependencyKind> {
-    match value {
-        "stack" => Ok(MultiplanDependencyKind::Stack),
-        "production" => Ok(MultiplanDependencyKind::Production),
-        "merge-first" => Ok(MultiplanDependencyKind::MergeFirst),
-        "relates" => Ok(MultiplanDependencyKind::Relates),
-        _ => Err(invalid()),
-    }
-}
-
-fn question_source_text(value: MultiplanQuestionSource) -> &'static str {
-    match value {
-        MultiplanQuestionSource::Rule => "rule",
-        MultiplanQuestionSource::Manual => "manual",
-        MultiplanQuestionSource::Agent => "agent",
-    }
-}
-
-fn question_source_from(value: &str) -> Result<MultiplanQuestionSource> {
-    match value {
-        "rule" => Ok(MultiplanQuestionSource::Rule),
-        "manual" => Ok(MultiplanQuestionSource::Manual),
-        "agent" => Ok(MultiplanQuestionSource::Agent),
-        _ => Err(invalid()),
-    }
-}
-
-fn question_state_text(value: MultiplanQuestionState) -> &'static str {
-    match value {
-        MultiplanQuestionState::Open => "open",
-        MultiplanQuestionState::Suggested => "suggested",
-        MultiplanQuestionState::Answered => "answered",
-        MultiplanQuestionState::Withdrawn => "withdrawn",
-    }
-}
-
-fn question_state_from(value: &str) -> Result<MultiplanQuestionState> {
-    match value {
-        "open" => Ok(MultiplanQuestionState::Open),
-        "suggested" => Ok(MultiplanQuestionState::Suggested),
-        "answered" => Ok(MultiplanQuestionState::Answered),
-        "withdrawn" => Ok(MultiplanQuestionState::Withdrawn),
-        _ => Err(invalid()),
-    }
-}
+column_labels!(question_state_text(MultiplanQuestionState), question_state_from -> MultiplanQuestionState, |_value| invalid(), {
+    Open => "open",
+    Suggested => "suggested",
+    Answered => "answered",
+    Withdrawn => "withdrawn",
+});
 
 pub fn validate_multiplan_build_window(window: &MultiplanBuildWindow) -> Result<()> {
     if !id_ok(&window.zone)

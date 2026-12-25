@@ -14,7 +14,7 @@ use store::{
     SqlStore, load_multiplan, refresh_multiplan_content_hashes, save_multiplan_at_revision,
 };
 
-use crate::multiplan::{pr_by_key, rejected};
+use crate::multiplan::{pr_by_id, pr_by_key, rejected};
 
 const MAX_PROMPT_BYTES: usize = 4_096;
 pub(crate) const MAX_OPTION_BYTES: usize = 1_024;
@@ -230,11 +230,7 @@ fn commit(
     let pr_id = question.pr_id.clone();
     let changed_build = match pr_id.as_deref() {
         Some(pr_id) => {
-            let pr = snapshot
-                .prs
-                .iter()
-                .find(|pr| pr.id == pr_id)
-                .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+            let pr = pr_by_id(&snapshot, pr_id)?;
             pr.content_hash != store::pr_content_hash(&snapshot, pr_id)?
         }
         None => false,
@@ -260,11 +256,7 @@ fn commit(
         snapshot.decisions.iter().find(|decision| decision.question_id == question_id).cloned();
     let (pr_content_hash, repository_state) = match question.pr_id.as_deref() {
         Some(pr_id) => {
-            let pr = snapshot
-                .prs
-                .iter()
-                .find(|pr| pr.id == pr_id)
-                .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+            let pr = pr_by_id(&snapshot, pr_id)?;
             (Some(pr.content_hash.clone()), Some(pr.repository_state.clone()))
         }
         None => (None, None),

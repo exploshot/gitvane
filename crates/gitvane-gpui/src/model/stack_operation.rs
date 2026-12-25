@@ -52,7 +52,7 @@ pub fn agent_entries(lane: AgentLane, track: Option<&AgentTrack>) -> Vec<StackEn
                 .iter()
                 .map(resolution_line)
                 .collect::<Vec<_>>()
-                .join(copy::STACK_DETAIL_SEPARATOR),
+                .join(copy::DOT_SEPARATOR),
             actions: vec![
                 (StackAction::AcceptAgentProposal, copy::STACK_ACTION_ACCEPT_PROPOSAL),
                 (StackAction::RejectAgentProposal, copy::STACK_ACTION_REJECT_PROPOSAL),
@@ -113,7 +113,7 @@ pub fn pause_entries(
 fn path_entry(label: &'static str, paths: &[String]) -> Option<StackEntry> {
     (!paths.is_empty()).then(|| StackEntry {
         label: label.to_owned(),
-        detail: paths.join(copy::STACK_BRANCH_SEPARATOR),
+        detail: paths.join(copy::LIST_SEPARATOR),
         actions: Vec::new(),
     })
 }
@@ -217,7 +217,7 @@ pub fn step_entries(operation: &StackOperation) -> Vec<StackEntry> {
             parts.extend(step.resolution.map(|tier| tier_label(tier).to_owned()));
             StackEntry {
                 label: format!("{} {}", step.ordinal + 1, step.branch_name),
-                detail: parts.join(copy::STACK_DETAIL_SEPARATOR),
+                detail: parts.join(copy::DOT_SEPARATOR),
                 actions: Vec::new(),
             }
         })

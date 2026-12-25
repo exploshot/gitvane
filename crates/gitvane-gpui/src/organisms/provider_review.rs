@@ -12,7 +12,7 @@ use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
     action_click, action_press, action_press_if, back_action, badge, button, control_button,
     heading, icon, meta_text, muted_text, press, press_if, scroll_column, scrolled_rows,
-    skeleton_line, surface, text_action, virtual_list,
+    skeleton_line, surface, text_action, vertical_divider, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -212,20 +212,12 @@ pub(super) fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div
     layout::inline(px(theme::SPACE_8_PX)).children(buttons)
 }
 
-fn hairline() -> Div {
-    div()
-        .flex_none()
-        .w(px(theme::PANEL_BORDER_PX))
-        .h(px(theme::REVIEW_ACTION_HAIRLINE_HEIGHT_PX))
-        .bg(rgb(theme::palette().border))
-}
-
 pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
     let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_8_PX));
-    groups
-        .into_iter()
-        .enumerate()
-        .fold(row, |row, (index, group)| row.children((index > 0).then(hairline)).child(group))
+    groups.into_iter().enumerate().fold(row, |row, (index, group)| {
+        let divider = || vertical_divider(theme::REVIEW_ACTION_HAIRLINE_HEIGHT_PX);
+        row.children((index > 0).then(divider)).child(group)
+    })
 }
 
 fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

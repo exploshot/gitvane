@@ -1,7 +1,6 @@
 use shared_types::account_registry::AccountId;
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
-use super::enum_metadata;
 use crate::copy;
 use crate::model::ManagedCommand;
 

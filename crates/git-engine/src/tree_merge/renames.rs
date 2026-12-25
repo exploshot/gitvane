@@ -196,11 +196,11 @@ fn similarity_score(left: &[u8], right: &[u8]) -> f32 {
     }
     let mut common = 0usize;
     for line in &right_lines {
-        if let Some(count) = counts.get_mut(line) {
-            if *count > 0 {
-                *count -= 1;
-                common += 1;
-            }
+        if let Some(count) = counts.get_mut(line)
+            && *count > 0
+        {
+            *count -= 1;
+            common += 1;
         }
     }
     common as f32 / denom as f32
@@ -516,10 +516,9 @@ fn inferred_directory_renames(renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<
     for (old_dir, candidates) in per_old_dir {
         let total: usize = candidates.values().sum();
         if let Some((best_dir, best_count)) = candidates.into_iter().max_by_key(|(_, count)| *count)
+            && best_count * 2 > total
         {
-            if best_count * 2 > total {
-                result.insert(old_dir, best_dir);
-            }
+            result.insert(old_dir, best_dir);
         }
     }
     result

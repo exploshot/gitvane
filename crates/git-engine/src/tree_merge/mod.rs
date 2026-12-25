@@ -408,33 +408,33 @@ fn handle_conflict(
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
     let PathEntries { ours, theirs, .. } = entries;
-    if let Some(theirs_entry) = theirs {
-        if ours.is_none() {
-            let message = format!(
-                "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
-                path_text(path),
-                ctx.our_label,
-                ctx.their_label,
-                ctx.their_label,
-                path_text(path),
-            );
-            record_conflict(ctx, path, entries, Some(theirs_entry), message, acc);
-            return Ok(());
-        }
+    if let Some(theirs_entry) = theirs
+        && ours.is_none()
+    {
+        let message = format!(
+            "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
+            path_text(path),
+            ctx.our_label,
+            ctx.their_label,
+            ctx.their_label,
+            path_text(path),
+        );
+        record_conflict(ctx, path, entries, Some(theirs_entry), message, acc);
+        return Ok(());
     }
-    if let Some(ours_entry) = ours {
-        if theirs.is_none() {
-            let message = format!(
-                "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
-                path_text(path),
-                ctx.their_label,
-                ctx.our_label,
-                ctx.our_label,
-                path_text(path),
-            );
-            record_conflict(ctx, path, entries, Some(ours_entry), message, acc);
-            return Ok(());
-        }
+    if let Some(ours_entry) = ours
+        && theirs.is_none()
+    {
+        let message = format!(
+            "CONFLICT (modify/delete): {} deleted in {} and modified in {}. Version {} of {} left in tree.",
+            path_text(path),
+            ctx.their_label,
+            ctx.our_label,
+            ctx.our_label,
+            path_text(path),
+        );
+        record_conflict(ctx, path, entries, Some(ours_entry), message, acc);
+        return Ok(());
     }
     let (Some((ours_oid, ours_mode)), Some((theirs_oid, theirs_mode))) = (ours, theirs) else {
         return Ok(());
@@ -581,10 +581,10 @@ fn handle_driver_conflict(
     };
     let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
     let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
-    let base_bytes = match entries.base {
-        Some((oid, _)) => blob_bytes(ctx.repo, oid)?,
-        None => Vec::new(),
-    };
+    let mut base_bytes = Vec::new();
+    if let Some((oid, _)) = entries.base {
+        base_bytes.extend(blob_bytes(ctx.repo, oid)?);
+    }
     let marker_size = effective_marker_size(ctx, path)?;
     let request = DriverRequest {
         name: driver_name,

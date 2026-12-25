@@ -48,7 +48,6 @@ const TARGET_SYNTAX: &str = "branch name does not satisfy Git branch name syntax
 const TARGET_MISSING: &str = "local branch reference does not exist";
 const TARGET_SYMBOLIC: &str = "local branch reference must be direct, not symbolic";
 const UNRELATED_HISTORIES: &str = "refusing to merge unrelated histories";
-const COMMENT_CHAR: &str = "#";
 const SQUASH_MSG_FILE: &str = "SQUASH_MSG";
 const FORCE_OVERRIDE_DIRTY_WORKTREE: u8 = 1;
 
@@ -409,10 +408,10 @@ fn commit_local_merge(
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let MergeCommit { base_oid, head_oid, tree_oid, strategy, message, target_worktree } = merge;
-    let overrides = match target_worktree {
-        Some(path) => target_worktree_commit_config(path, environment)?,
-        None => Vec::new(),
-    };
+    let mut overrides = Vec::new();
+    if let Some(path) = target_worktree {
+        overrides.extend(target_worktree_commit_config(path, environment)?);
+    }
     let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
     let name = directory
         .path()

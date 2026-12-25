@@ -416,9 +416,12 @@ fn write(repo: &Repository, name: &str, content: &[u8]) -> Result<(), Error> {
 }
 
 fn append(repo: &Repository, content: &[u8]) -> Result<(), Error> {
-    let mut log = match read::read_bounded_bisect_file(repo, LOG, read::BISECT_LOG_MAX_BYTES)? {
-        Some(bytes) => bytes,
-        None => Vec::new(),
+    let Some(mut log) = read::read_bounded_bisect_file(repo, LOG, read::BISECT_LOG_MAX_BYTES)?
+    else {
+        if content.len() as u64 > read::BISECT_LOG_MAX_BYTES {
+            return Err(invalid("BISECT_LOG exceeds the bounded read limit"));
+        }
+        return write(repo, LOG, content);
     };
     log.extend(content);
     if log.len() as u64 > read::BISECT_LOG_MAX_BYTES {

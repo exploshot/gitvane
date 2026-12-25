@@ -18,22 +18,6 @@ pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
 const MAX_RECOVERY_PATH_CHARS: usize = 200;
 
-pub(crate) fn recovery_failure_detail(
-    repo: &Repository,
-    operation: &'static str,
-    detail: String,
-) -> Result<String, Error> {
-    let paths = repo
-        .index()
-        .map_err(|error| git_err(operation, error))
-        .and_then(|index| recovery_conflict_paths(operation, &index));
-    match paths {
-        Ok(paths) => Ok(recovery_paths_detail(detail, &paths)),
-        Err(Error::Git { .. } | Error::GitContention { .. }) => Ok(detail),
-        Err(error) => Err(error),
-    }
-}
-
 pub(crate) fn recovery_conflict_paths(
     operation: &'static str,
     index: &git2::Index,

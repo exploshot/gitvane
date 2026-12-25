@@ -12,7 +12,6 @@ use std::time::Duration;
 use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
-const MAX_LIMITED_OUTPUT_BYTES: usize = 1024 * 1024;
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const OUTPUT_READS_PER_POLL: usize = 128;
 const TERMINATION_GRACE: Duration = Duration::from_secs(3);
@@ -35,10 +34,6 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-const SUBPROCESS_DIRECTORY_FLAG: &str = "-C";
-const GIT_EDITOR_VAR: &str = "GIT_EDITOR";
-const NONINTERACTIVE_EDITOR_VALUE: &str = "true";
-const GIT_COMMAND_REQUIRES_WORKTREE: &str = "git subprocess requires a repository worktree";
 const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
@@ -114,21 +109,6 @@ pub(crate) fn select_repository_location_without_selection(
 ) {
     remove_repository_location(command);
     apply_environment_policy(command, environment);
-}
-
-pub(crate) fn git_command(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    let mut command = worktree_git_command();
-    let workdir = repo
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: GIT_COMMAND_REQUIRES_WORKTREE.to_owned() })?;
-    command.arg(SUBPROCESS_DIRECTORY_FLAG).arg(workdir);
-    select_repository_location(&mut command, repo, environment)?;
-    command.env(GIT_EDITOR_VAR, NONINTERACTIVE_EDITOR_VALUE);
-    command.stdin(Stdio::null());
-    Ok(command)
 }
 
 pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<String>, Error> {
@@ -307,17 +287,6 @@ impl Drop for RestoreProcessLimit {
 pub fn with_process_limit<T>(limit: Option<Duration>, run: impl FnOnce() -> T) -> T {
     let _restore = RestoreProcessLimit(PROCESS_LIMIT.replace(limit));
     run()
-}
-
-pub(crate) fn output_within_limit(
-    command: &mut Command,
-    operation: &'static str,
-) -> Result<Output, Error> {
-    if PROCESS_LIMIT.get().is_none() {
-        return command.output().map_err(|error| spawn_error(operation, &error));
-    }
-    let limit = Some(MAX_LIMITED_OUTPUT_BYTES);
-    Ok(capture_drained_output(command, operation, limit, MAX_LIMITED_OUTPUT_BYTES)?.output)
 }
 
 pub(crate) struct CapturedOutput {

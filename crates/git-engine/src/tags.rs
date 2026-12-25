@@ -4,7 +4,8 @@ use git2::{ErrorCode, Object, ObjectType, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{TagCreateOutcome, TagCreateRequest};
 
-use crate::git_environment::{GitEnvironmentPolicy, optional_config};
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::programs::signer::{SignedObject, signing_wanted};
 use crate::repository::{git_err, open_repository};
 use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
@@ -17,7 +18,6 @@ const LIST_TAGS: &str = "list_tags";
 const DELETE_TAG: &str = "delete_tag";
 const CREATE_TAG: &str = "create_tag";
 const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
-const TAG_GPG_SIGN: &str = "tag.gpgSign";
 const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
@@ -129,10 +129,10 @@ pub fn create_tag(
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
 
     let sign = request.sign
-        || optional_config(
-            repo.config().map_err(|error| git_err(CREATE_TAG, error))?.get_bool(TAG_GPG_SIGN),
-            CREATE_TAG,
-        )? == Some(true);
+        || signing_wanted(
+            &repo.config().map_err(|error| git_err(CREATE_TAG, error))?,
+            SignedObject::Tag,
+        )?;
     ensure_tag_absent(&repo, &request.tag_name)?;
     if sign && request.annotation.is_none() {
         return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });

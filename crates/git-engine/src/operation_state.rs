@@ -127,11 +127,11 @@ impl MergeState {
             heads.push('\n');
         }
         publish(&state_path(repo, MERGE_HEAD_FILE), heads.as_bytes())?;
-        let mode: &str = match self.mode {
-            Some(mode) => mode,
-            None => "",
-        };
-        publish(&state_path(repo, MERGE_MODE_FILE), mode.as_bytes())?;
+        if let Some(mode) = self.mode {
+            publish(&state_path(repo, MERGE_MODE_FILE), mode.as_bytes())?;
+        } else {
+            publish(&state_path(repo, MERGE_MODE_FILE), b"")?;
+        }
         publish(&state_path(repo, MERGE_MSG_FILE), &self.message)?;
         Ok(())
     }
@@ -154,11 +154,11 @@ impl MergeState {
             Some(bytes) if bytes.trim_ascii() == NO_FF_MODE.as_bytes() => Some(NO_FF_MODE),
             _ => None,
         };
-        let message = match read_optional(&state_path(repo, MERGE_MSG_FILE))? {
-            Some(bytes) => bytes,
-            None => Vec::new(),
-        };
-        Ok(Some(Self { heads, mode, message }))
+        let mut state = Self { heads, mode, message: Vec::new() };
+        if let Some(message) = read_optional(&state_path(repo, MERGE_MSG_FILE))? {
+            state.message.extend(message);
+        }
+        Ok(Some(state))
     }
 }
 
@@ -215,10 +215,10 @@ pub(crate) fn remove_branch_state(
     for name in [WorktreeRef::AutoMerge, WorktreeRef::CherryPickHead, WorktreeRef::RevertHead] {
         remove_worktree_ref(repo, policy, name)?;
     }
-    if let Some(files) = SequencerFiles::read(repo)? {
-        if sequencer_exhausted(&files.todo) {
-            SequencerFiles::remove(repo)?;
-        }
+    if let Some(files) = SequencerFiles::read(repo)?
+        && sequencer_exhausted(&files.todo)
+    {
+        SequencerFiles::remove(repo)?;
     }
     Ok(())
 }
@@ -259,15 +259,14 @@ impl SequencerFiles {
             }
             _ => None,
         };
-        let todo = match read_optional(&directory.join(SEQUENCER_TODO_FILE))? {
-            Some(bytes) => bytes,
-            None => Vec::new(),
-        };
-        let options = match read_optional(&directory.join(SEQUENCER_OPTS_FILE))? {
-            Some(bytes) => bytes,
-            None => Vec::new(),
-        };
-        Ok(Some(Self { head, abort_safety, todo, options }))
+        let mut files = Self { head, abort_safety, todo: Vec::new(), options: Vec::new() };
+        if let Some(todo) = read_optional(&directory.join(SEQUENCER_TODO_FILE))? {
+            files.todo.extend(todo);
+        }
+        if let Some(options) = read_optional(&directory.join(SEQUENCER_OPTS_FILE))? {
+            files.options.extend(options);
+        }
+        Ok(Some(files))
     }
 
     pub(crate) fn write(&self, repo: &Repository) -> Result<(), Error> {

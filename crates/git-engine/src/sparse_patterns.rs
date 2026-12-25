@@ -233,14 +233,13 @@ fn parse_class(bytes: &[u8]) -> Option<(Token, usize)> {
             break;
         }
         first = false;
-        if bytes.get(index + 1) == Some(&b'-') {
-            if let Some(&end) = bytes.get(index + 2) {
-                if end != b']' {
-                    items.push(ClassItem::Range(byte, end));
-                    index += 3;
-                    continue;
-                }
-            }
+        if bytes.get(index + 1) == Some(&b'-')
+            && let Some(&end) = bytes.get(index + 2)
+            && end != b']'
+        {
+            items.push(ClassItem::Range(byte, end));
+            index += 3;
+            continue;
         }
         items.push(ClassItem::Char(byte));
         index += 1;

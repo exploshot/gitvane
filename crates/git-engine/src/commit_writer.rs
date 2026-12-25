@@ -245,13 +245,12 @@ pub(crate) fn identity(
     let role = if author { "author" } else { "committer" };
     let environment_role = if author { "AUTHOR" } else { "COMMITTER" };
     let field = |field: &str| -> Result<Vec<u8>, Error> {
-        if policy == GitEnvironmentPolicy::HonourCaller {
-            if let Some(value) =
+        if policy == GitEnvironmentPolicy::HonourCaller
+            && let Some(value) =
                 std::env::var_os(format!("GIT_{environment_role}_{}", field.to_ascii_uppercase()))
-            {
-                use std::os::unix::ffi::OsStringExt;
-                return Ok(value.into_vec());
-            }
+        {
+            use std::os::unix::ffi::OsStringExt;
+            return Ok(value.into_vec());
         }
         for key in [format!("{role}.{field}"), format!("user.{field}")] {
             match config.get_entry(&key) {

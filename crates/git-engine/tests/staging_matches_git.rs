@@ -11,7 +11,7 @@ use crate::status_matches_git::{Setup, TABLE_FLOOR, git, seed, table, write};
 const WORKERS: usize = 8;
 const NO_GIT_CHILD: &str = "GITVANE_STAGING_WITHOUT_GIT";
 const NO_GIT_TEST: &str = "staging_matches_git::staging_and_worktree_creation_need_no_git_program";
-const REQUESTS: [(&[&str], bool); 13] = [
+const REQUESTS: [(&[&str], bool); 16] = [
     (&["."], false),
     (&["."], true),
     (&["dir"], false),
@@ -25,6 +25,9 @@ const REQUESTS: [(&[&str], bool); 13] = [
     (&["dir", "missing.txt"], false),
     (&["dir/*"], false),
     (&["di*", "dir/one.txt"], false),
+    (&["dir/tw*"], false),
+    (&[":!dir/*"], false),
+    (&["module/*"], false),
 ];
 
 fn stage(root: &Path, pathspecs: &[&str], force: bool) -> Result<(), shared_errors::Error> {
@@ -95,6 +98,25 @@ fn staging_gives_the_index_git_add_gives() {
         workers.into_iter().map(|worker| worker.join().unwrap()).sum()
     });
     assert_eq!(compared, table.len() * REQUESTS.len());
+}
+
+#[test]
+fn a_file_outside_the_sparse_checkout_is_not_staged_as_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    seed(root);
+    git(root, &["config", "core.sparseCheckout", "true"]);
+    write(root, ".git/info/sparse-checkout", "/*\n!/dir/\n");
+    git(root, &["read-tree", "-mu", "HEAD"]);
+    let before = index_of(root);
+    for path in ["dir/one.txt", "dir"] {
+        assert!(!root.join(path).exists());
+        assert!(git_engine::stage_file(root.to_str().unwrap(), path).is_err(), "{path}");
+        assert_eq!(index_of(root), before, "{path}");
+    }
+    fs::remove_file(root.join("b.txt")).unwrap();
+    git_engine::stage_file(root.to_str().unwrap(), "b.txt").unwrap();
+    assert!(!index_of(root).contains("b.txt"));
 }
 
 #[test]

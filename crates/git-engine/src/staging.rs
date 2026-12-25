@@ -22,7 +22,7 @@ use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
     external_filter::commit_index,
-    index_add::{AddOptions, add_to_index},
+    index_add::{AddOptions, add_to_index, remove_from_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
     pathspecs::Pathspec,
@@ -110,34 +110,11 @@ pub fn stage_file_with_retry(
                 let Some((mut index, lock)) = IndexLock::try_take(&repo, INDEX_WRITE)? else {
                     return Ok(IndexAttempt::Locked);
                 };
-                let indexed =
-                    INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some());
-                let tracked = match head_commit(&repo)? {
-                    Some(commit) => {
-                        let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
-                        match tree.get_path(&relative) {
-                            Ok(entry) => Some(entry.kind() == Some(git2::ObjectType::Tree)),
-                            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-                            Err(error) => return Err(git_err("head_tree_path", error)),
-                        }
-                    }
-                    None => None,
-                };
-                let mut directory_prefix = relative.as_os_str().as_encoded_bytes().to_vec();
-                directory_prefix.push(b'/');
-                let indexed_directory =
-                    index.iter().any(|entry| entry.path.starts_with(directory_prefix.as_slice()));
-                if !indexed && tracked.is_none() && !indexed_directory {
+                let path_bytes = relative.as_os_str().as_bytes();
+                if !remove_from_index(&repo, &mut index, path_bytes)?
+                    && !is_in_head(&repo, &relative)?
+                {
                     return Err(Error::StagePathspecUnmatched { path: path.to_owned() });
-                }
-                if tracked == Some(true) || indexed_directory {
-                    for stage in INDEX_STAGES {
-                        index
-                            .remove_dir(&relative, stage)
-                            .map_err(|err| staging_err("remove_dir", err))?;
-                    }
-                } else {
-                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
                 }
                 checkpoint()?;
                 write_index(&repo, lock, ())
@@ -145,6 +122,18 @@ pub fn stage_file_with_retry(
             Err(err) => Err(snapshot_io(err)),
         }
     })
+}
+
+fn is_in_head(repo: &Repository, path: &Path) -> Result<bool, Error> {
+    let Some(commit) = head_commit(repo)? else {
+        return Ok(false);
+    };
+    let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
+    match tree.get_path(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err("head_tree_path", error)),
+    }
 }
 
 pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {

@@ -64,6 +64,9 @@ pub(crate) fn add_to_index(
     }
     let sparse = SparsePatterns::read(repo, index)?;
     let addition = Addition { repo, root, options, conventions, sparse };
+    for spec in &pathspecs {
+        addition.refuse_unreachable(index, spec.text())?;
+    }
     let mut selected = match addition.named_files(index, &pathspecs)? {
         Some(selected) => selected,
         None => addition.matching_paths(index, &pathspecs, checkpoint)?,
@@ -84,6 +87,35 @@ pub(crate) fn add_to_index(
         }
         Ok(())
     })
+}
+
+pub(crate) fn remove_from_index(
+    repo: &Repository,
+    index: &mut Index,
+    path: &[u8],
+) -> Result<bool, Error> {
+    let mut paths = if is_indexed(index, path) {
+        BTreeSet::from([path.to_vec()])
+    } else {
+        indexed_below(index, path)
+    };
+    if paths.is_empty() {
+        return Ok(false);
+    }
+    let sparse = SparsePatterns::read(repo, index)?;
+    retain_visible(index, &sparse, &mut paths);
+    if paths.is_empty() {
+        return Err(refused(path, OUTSIDE_SPARSE));
+    }
+    for path in &paths {
+        index.remove_path(relative(path)).map_err(staging_failed)?;
+    }
+    Ok(true)
+}
+
+fn retain_visible(index: &Index, sparse: &SparsePatterns, paths: &mut BTreeSet<Vec<u8>>) {
+    paths
+        .retain(|path| indexed_entry(index, path).is_none_or(|entry| !sparse.hides(&entry, false)));
 }
 
 fn relative(path: &[u8]) -> &Path {
@@ -108,8 +140,12 @@ fn staging_failed(error: git2::Error) -> Error {
     Error::Staging { operation: INDEX_ADD_PATH, detail: error.message().to_owned() }
 }
 
+fn indexed_entry(index: &Index, path: &[u8]) -> Option<IndexEntry> {
+    INDEX_STAGES.iter().find_map(|stage| index.get_path(relative(path), *stage))
+}
+
 fn is_indexed(index: &Index, path: &[u8]) -> bool {
-    INDEX_STAGES.iter().any(|stage| index.get_path(relative(path), *stage).is_some())
+    indexed_entry(index, path).is_some()
 }
 
 fn indexed_below(index: &Index, path: &[u8]) -> BTreeSet<Vec<u8>> {
@@ -148,18 +184,16 @@ impl Addition<'_> {
         let mut folded: Option<HashSet<Vec<u8>>> = None;
         for spec in pathspecs {
             let path = spec.text();
-            self.refuse_unreachable(index, path)?;
             let metadata = self.metadata(path)?;
             if metadata.as_ref().is_some_and(Metadata::is_dir) {
                 return Ok(None);
             }
-            if is_indexed(index, path) {
-                let entry = index.get_path(relative(path), 0);
-                if entry.as_ref().is_some_and(|entry| self.is_skipped(entry, metadata.is_some())) {
+            if let Some(entry) = indexed_entry(index, path) {
+                if self.sparse.hides(&entry, metadata.is_some()) {
                     return Err(refused(path, OUTSIDE_SPARSE));
                 }
                 let assumed = IndexEntryFlag::VALID.bits();
-                if entry.is_none_or(|entry| entry.flags & assumed == 0) {
+                if entry.flags & assumed == 0 {
                     selected.tracked.push(path.to_vec());
                 }
             } else if metadata.is_some() {
@@ -177,11 +211,7 @@ impl Addition<'_> {
                 if below.is_empty() {
                     return Err(Error::StagePathspecUnmatched { path: spec.raw.clone() });
                 }
-                below.retain(|path| {
-                    index
-                        .get_path(relative(path), 0)
-                        .is_none_or(|entry| !self.is_skipped(&entry, false))
-                });
+                retain_visible(index, &self.sparse, &mut below);
                 if below.is_empty() {
                     return Err(refused(path, OUTSIDE_SPARSE));
                 }
@@ -197,9 +227,6 @@ impl Addition<'_> {
         pathspecs: &[Pathspec],
         checkpoint: &dyn Fn() -> Result<(), Error>,
     ) -> Result<Unstaged, Error> {
-        for spec in pathspecs.iter().filter(|spec| spec.names_one_path()) {
-            self.refuse_unreachable(index, spec.text())?;
-        }
         let all = unstaged_paths(self.repo, self.options.force, checkpoint)?;
         let (excluded, included): (Vec<_>, Vec<_>) =
             pathspecs.iter().partition(|spec| spec.is_exclusion());
@@ -215,36 +242,40 @@ impl Addition<'_> {
                 }
             }
         }
+        if included.is_empty() && all.untracked.is_empty() {
+            self.finds_visible(index, &[], |_| Ok(true))?;
+        }
         for spec in included {
-            let named = spec.text();
-            if named.is_empty() || self.any_covered(spec, &all.untracked)? {
+            if self.any_covered(spec, &all.untracked)? {
                 continue;
             }
-            let mut found = false;
-            let mut hidden = false;
-            for entry in index.iter() {
-                if !spec.matches(self.repo, &entry.path)? {
-                    continue;
-                }
-                if !self.is_skipped(&entry, self.metadata(&entry.path)?.is_some()) {
-                    found = true;
-                    break;
-                }
-                hidden = true;
-            }
-            if !found && hidden {
-                return Err(refused(named, OUTSIDE_SPARSE));
-            }
-            if !found && (spec.must_match() || self.metadata(named)?.is_none()) {
+            let named = spec.text();
+            let found = self.finds_visible(index, named, |path| spec.matches(self.repo, path))?;
+            if !found && !named.is_empty() && (spec.must_match() || self.metadata(named)?.is_none())
+            {
                 return Err(Error::StagePathspecUnmatched { path: spec.raw.clone() });
             }
         }
         Ok(selected)
     }
 
-    fn is_skipped(&self, entry: &IndexEntry, present: bool) -> bool {
-        entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
-            && !(present && self.sparse.is_configured())
+    fn finds_visible(
+        &self,
+        index: &Index,
+        named: &[u8],
+        matches: impl Fn(&[u8]) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        let mut hidden = false;
+        for entry in index.iter() {
+            if !matches(&entry.path)? {
+                continue;
+            }
+            if !self.sparse.hides(&entry, self.metadata(&entry.path)?.is_some()) {
+                return Ok(true);
+            }
+            hidden = true;
+        }
+        if hidden { Err(refused(named, OUTSIDE_SPARSE)) } else { Ok(false) }
     }
 
     fn any_matches(&self, specs: &[&Pathspec], path: &[u8]) -> Result<bool, Error> {
@@ -288,7 +319,8 @@ impl Addition<'_> {
                 continue;
             }
             if ancestor.as_os_str().len() < without_separator(path).len()
-                && index.get_path(ancestor, 0).is_some_and(|entry| entry.mode == GITLINK_MODE)
+                && indexed_entry(index, ancestor.as_os_str().as_bytes())
+                    .is_some_and(|entry| entry.mode == GITLINK_MODE)
             {
                 return Err(refused(path, IN_SUBMODULE));
             }
@@ -305,7 +337,7 @@ impl Addition<'_> {
 
     fn refuse_ignored(&self, index: &Index, pathspecs: &[Pathspec]) -> Result<(), Error> {
         let mut ignored = BTreeSet::new();
-        for spec in pathspecs.iter().filter(|spec| !spec.is_exclusion()) {
+        for spec in pathspecs {
             let named = without_separator(spec.fixed_prefix());
             if named.is_empty() {
                 continue;

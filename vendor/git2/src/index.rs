@@ -180,6 +180,23 @@ impl Index {
     /// given 'source_entry', it will be replaced. Otherwise, the 'source_entry'
     /// will be added.
     pub fn add(&mut self, entry: &IndexEntry) -> Result<(), Error> {
+        self.with_raw_entry(entry, |index, raw| unsafe { raw::git_index_add(index, raw) })
+    }
+
+    /// Record what the file of an entry looks like now, for a file whose
+    /// content was compared. An entry with another id or another mode is left
+    /// as it is.
+    pub fn refresh_stat(&mut self, entry: &IndexEntry) -> Result<(), Error> {
+        self.with_raw_entry(entry, |index, raw| unsafe {
+            raw::git_index_refresh_stat(index, raw)
+        })
+    }
+
+    fn with_raw_entry(
+        &mut self,
+        entry: &IndexEntry,
+        call: impl FnOnce(*mut raw::git_index, *const raw::git_index_entry) -> c_int,
+    ) -> Result<(), Error> {
         let path = CString::new(&entry.path[..])?;
 
         // libgit2 encodes the length of the path in the lower bits of the
@@ -213,10 +230,7 @@ impl Index {
                 nanoseconds: entry.ctime.nanoseconds(),
             },
         };
-        unsafe {
-            try_call!(raw::git_index_add(self.raw, &raw));
-        }
-        Ok(())
+        crate::call::c_try(call(self.raw, &raw)).map(|_| ())
     }
 
     /// Add or update an index entry from a buffer in memory

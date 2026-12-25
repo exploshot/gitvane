@@ -3,17 +3,29 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use git2::Oid;
+use git2::{Config, ErrorCode, IndexTime, Oid, Repository};
 use shared_errors::Error;
 
-use super::STATUSES_OPERATION;
-use super::index_file::Stat;
+use super::index_file::{Stat, is_plain_index};
+use super::{STATUS_CONFIG_OPERATION, STATUS_INDEX_OPERATION, STATUSES_OPERATION};
+use crate::GitEnvironmentPolicy;
+use crate::discard::index_entry;
+use crate::external_filter::commit_index;
+use crate::repository::{git_err, index_path};
 
 const MAX_REPOSITORIES: usize = 64;
 const SETTLED_AFTER: Duration = Duration::from_secs(2);
+const OPTIONAL_LOCKS: &str = "GIT_OPTIONAL_LOCKS";
 const POISONED: &str = "the refreshed file times are unavailable";
 
-pub(super) type RefreshedStats = HashMap<Vec<u8>, (Oid, Stat)>;
+pub(super) type RefreshedStats = HashMap<Vec<u8>, Refreshed>;
+
+#[derive(Clone, Copy)]
+pub(super) struct Refreshed {
+    pub(super) id: Oid,
+    pub(super) mode: u32,
+    pub(super) stat: Stat,
+}
 
 // Reads never write the index: see NGG-3276, NGG-3278, NGG-4263
 static REFRESHED: LazyLock<Mutex<HashMap<PathBuf, Arc<RefreshedStats>>>> =
@@ -52,4 +64,40 @@ pub(super) fn settled_seconds() -> Result<u32, Error> {
 
 pub(super) fn is_settled(stat: &Stat, settled: u32) -> bool {
     stat.mtime.0 < settled && stat.ctime.0 < settled
+}
+
+pub(super) fn write_to_index(repo: &Repository) -> Result<(), Error> {
+    if let Some(setting) = std::env::var_os(OPTIONAL_LOCKS) {
+        let allowed =
+            Config::parse_bool(setting).map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+        if !allowed {
+            return Ok(());
+        }
+    }
+    let Some(refreshed) = known(repo.path())? else {
+        return Ok(());
+    };
+    let failed = |error| git_err(STATUS_INDEX_OPERATION, error);
+    let mut index = repo.index().map_err(failed)?;
+    let lock = match index.transaction() {
+        Ok(lock) => lock,
+        Err(error) if error.code() == ErrorCode::Locked => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    };
+    if !is_plain_index(&index_path(repo), repo.object_format())? {
+        return Ok(());
+    }
+    index.read(true).map_err(failed)?;
+    for (path, Refreshed { id, mode, stat }) in refreshed.iter() {
+        let mut entry = index_entry(path.clone(), *id, *mode);
+        entry.mtime = IndexTime::new(stat.mtime.0 as i32, stat.mtime.1);
+        entry.ctime = IndexTime::new(stat.ctime.0 as i32, stat.ctime.1);
+        entry.dev = stat.dev;
+        entry.ino = stat.ino;
+        entry.uid = stat.uid;
+        entry.gid = stat.gid;
+        entry.file_size = stat.size;
+        index.refresh_stat(&entry).map_err(failed)?;
+    }
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)
 }

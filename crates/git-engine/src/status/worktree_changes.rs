@@ -11,7 +11,7 @@ use shared_errors::Error;
 use shared_types::WorkingTreeStatus;
 
 use super::index_file::{Entry, IndexFile, Stat};
-use super::stat_memory::{RefreshedStats, is_settled, known, replace, settled_seconds};
+use super::stat_memory::{Refreshed, RefreshedStats, is_settled, known, replace, settled_seconds};
 use super::workers::{run_workers, worker_count};
 use super::{
     BlobHasher, Conventions, EXECUTABLE_MODE, FILE_MODE, GITLINK_MODE, LINK_MODE,
@@ -112,7 +112,8 @@ pub(super) fn worktree_changes(
         let (status, added) = match verdict {
             Verdict::Refreshed(stat) => {
                 let known = &index.entries[entry];
-                refreshed.insert(known.path.clone(), (known.id, stat));
+                let (id, mode) = (known.id, known.mode);
+                refreshed.insert(known.path.clone(), Refreshed { id, mode, stat });
                 continue;
             }
             Verdict::Changed(status) => (status, None),
@@ -231,7 +232,7 @@ impl Scan<'_> {
         }
         let verified = self.remembered.and_then(|remembered| remembered.get(&entry.path));
         Ok(match verified {
-            Some((id, known)) if *id == entry.id && *known == stat => Verdict::Refreshed(stat),
+            Some(known) if known.id == entry.id && known.stat == stat => Verdict::Refreshed(stat),
             _ => Verdict::CompareContent,
         })
     }

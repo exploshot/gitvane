@@ -271,7 +271,7 @@ registry_sha256 = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8
 local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes; build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md; per-operation ssh exec options and monitor; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits; CheckoutBuilder::checkout_probe copies the options as a dry run; caller config overlay: parse and expand config from memory, identity config; remote handshake cancellation shared by fetch, push and remote show; scoped external clean and smudge filter with working-tree-encoding; precompose_unicode for file names on macOS and Time::parse_seconds; Index::transaction (lock on the index file from read to write), CheckoutBuilder::write_index and Repository::has_filters_to_odb"
 
 [crate.patched_files]
-"src/index.rs" = "85e4236e34fb07e17b958d1b6849c2c0d9788eb5d4612725b3d8501b77f7c950"
+"src/index.rs" = "3d862a8f4761fabfc952f9003dff2ffcda5b552882b824119411e65fd5dd0627"
 "src/build.rs" = "2e08a9b393f0a297a63093810b75a3bbc67397a9fc323e5db1fe9d5ae55006f0"
 "src/config.rs" = "6d5bdd9f120830ed42e1a5113574a4be59d6c6c25cb97bb53557624c11713ae5"
 "src/filter.rs" = "622ac7a2bf02d1a381de1d112b517cf3d99996665f37914861f4180e3aeb5cfb"
@@ -294,11 +294,11 @@ local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip re
 
 [crate.patched_files]
 "libgit2/src/libgit2/index.h" = "3a713b5485ad02b8ab30296e7ed13c4f9045691a0e0ed35f4682e42a410a8715"
-"libgit2/src/libgit2/index.c" = "39c750ad5eb2a41e3493bf1dd8a62199a58a306546bdde4e3dc2ebf25a951242"
-"libgit2/include/git2/sys/index.h" = "19eaed98e1404e93f4e3e7f82f89171cc95e53c59a139d04a22ec70aab551048"
+"libgit2/src/libgit2/index.c" = "7d2317232e112ab8b2e3d923b0f270e2a384fe22edeb0d4834c8b8020c92f29c"
+"libgit2/include/git2/sys/index.h" = "ac40c7a7cfb24ff8c2025668b21a2d8ea4c1090bff33ed978d9e234fcedc9e85"
 "Cargo.toml" = "fabf26b651ee0116d246465a8ae5f29c9073ab24e21d1076cb4d64c220fe37f0"
 "build.rs" = "2ecbfe8a0f9abc5c663ae997aa99281fc210896af6ca6dba1521df409ac3b491"
-"lib.rs" = "7507893498c80bf7b272ebc7b736cdb5b0563b0c152984db48c9242a962c2ce6"
+"lib.rs" = "5e668a951dba98732a900316c16e1dd6937dd518e2f15ef86121dadfb59990bf"
 "libgit2/include/git2/remote.h" = "70c8d72c0c5c73268fecb9d4c3c397c5bb0c6771250627f6a1b7efbf58ae7016"
 "libgit2/include/git2/repository.h" = "5bcaf4aa1071ecb53cc5a75ba0addec9a30351fc0aa79c11dc305485098804b3"
 "libgit2/include/git2/sys/transport.h" = "a99ded4f24437eda6ab950550bb01e8bffd7d66fb4ae630202789ddbe903fdb6"

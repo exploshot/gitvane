@@ -311,6 +311,17 @@ pub fn get_repository_status_with_checkpoint(
     repository_status(repo_path, None, checkpoint)
 }
 
+pub fn get_refreshing_repository_status(
+    repo_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RepositoryStatus, Error> {
+    let status = repository_status(repo_path, None, checkpoint)?;
+    if let Err(error) = with_read_repository(repo_path, stat_memory::write_to_index) {
+        tracing::warn!(%error, "the refreshed file times were not written to the index");
+    }
+    Ok(status)
+}
+
 fn repository_status(
     repo_path: &str,
     untracked_mode: Option<UntrackedFilesMode>,

@@ -211,6 +211,18 @@ GIT_EXTERN(int) git_index_transaction_commit(git_index_transaction *transaction)
  */
 GIT_EXTERN(void) git_index_transaction_free(git_index_transaction *transaction);
 
+/**
+ * Record what the file of an entry looks like now, for a file whose content
+ * was compared. The entry keeps its content, the tree cache stays valid.
+ *
+ * @param index the index
+ * @param source the path, the id, the mode and the new file data; an entry
+ *  that has another id or another mode is left as it is
+ * @return 0 or an error code
+ */
+GIT_EXTERN(int) git_index_refresh_stat(
+	git_index *index, const git_index_entry *source);
+
 /** @} */
 GIT_END_DECL
 #endif

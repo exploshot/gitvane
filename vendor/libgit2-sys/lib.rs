@@ -3790,6 +3790,7 @@ extern "C" {
     ) -> c_int;
     pub fn git_index_transaction_commit(transaction: *mut git_index_transaction) -> c_int;
     pub fn git_index_transaction_free(transaction: *mut git_index_transaction);
+    pub fn git_index_refresh_stat(index: *mut git_index, source: *const git_index_entry) -> c_int;
     pub fn git_index_write_tree(out: *mut git_oid, index: *mut git_index) -> c_int;
     pub fn git_index_write_tree_to(
         out: *mut git_oid,

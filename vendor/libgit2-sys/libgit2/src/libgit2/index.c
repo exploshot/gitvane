@@ -4561,6 +4561,31 @@ void git_indexwriter_cleanup(git_indexwriter *writer)
 	writer->index = NULL;
 }
 
+int git_index_refresh_stat(git_index *index, const git_index_entry *source)
+{
+	git_index_entry *entry;
+
+	GIT_ASSERT_ARG(index);
+	GIT_ASSERT_ARG(source && source->path);
+
+	entry = (git_index_entry *)git_index_get_bypath(index, source->path, 0);
+	if (!entry || entry->mode != source->mode || !git_oid_equal(&entry->id, &source->id)) {
+		git_error_clear();
+		return 0;
+	}
+
+	entry->ctime = source->ctime;
+	entry->mtime = source->mtime;
+	entry->dev = source->dev;
+	entry->ino = source->ino;
+	entry->uid = source->uid;
+	entry->gid = source->gid;
+	entry->file_size = source->file_size;
+	entry->flags_extended |= GIT_INDEX_ENTRY_UPTODATE;
+	index->dirty = 1;
+	return 0;
+}
+
 struct git_index_transaction {
 	git_indexwriter writer;
 };

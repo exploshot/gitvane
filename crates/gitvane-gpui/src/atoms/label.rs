@@ -1,8 +1,9 @@
 use gpui::prelude::*;
 use std::ops::Range;
 
-use gpui::{Div, FontWeight, HighlightStyle, SharedString, StyledText, div, px, rgb};
+use gpui::{Div, FontWeight, HighlightStyle, SharedString, Stateful, StyledText, div, px, rgb};
 
+use crate::atoms::tooltip::TooltipExt;
 use crate::theme::{self, ThemeStyle};
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
@@ -11,6 +12,15 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
 
 pub fn section_title(text: impl Into<SharedString>) -> Div {
     div().type_primary().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+
+pub fn clamped_text(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    lines: usize,
+) -> Stateful<Div> {
+    let text = text.into();
+    div().id(id).min_w_0().line_clamp(lines).text_ellipsis().hint(text.clone()).child(text)
 }
 
 pub fn caps_title(text: &str) -> Div {

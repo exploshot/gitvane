@@ -1225,6 +1225,7 @@ pub const STACK_RAIL_BADGE_LIMIT: usize = 2;
 pub const STACK_SKELETON_ROWS: usize = 9;
 pub const STACK_RAIL_SKELETON_ROWS: usize = 4;
 pub const STACK_TITLE_MAX_LINES: usize = 2;
+pub const DASHBOARD_RECENTS_GROW: f32 = 1.5;
 pub const STACK_PULL_REQUEST_DETAIL_HEIGHT_PX: f32 = 640.0;
 pub const STACK_EMPTY_HERO_TEXT_MAX_PX: f32 = 520.0;
 pub const STACK_PLAN_MAX_WIDTH_PX: f32 = 720.0;

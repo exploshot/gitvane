@@ -192,6 +192,10 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let reasons = self.history_deps_mut().apply_releases(generation, fetch);
+        self.show_dependency_statuses(reasons, cx);
+    }
+
+    fn show_dependency_statuses(&mut self, reasons: Option<Vec<String>>, cx: &mut Context<Self>) {
         self.report_dependency_failure(reasons, cx);
         self.settle_dependency_selection(cx);
         self.load_dependency_forest(cx);
@@ -235,6 +239,8 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
+                    let reasons = view.history_deps_mut().fail_releases(generation);
+                    view.show_dependency_statuses(reasons, cx);
                 }
             },
         );
@@ -848,6 +854,8 @@ impl RepositoryView {
                     view.announce(line, cx);
                     view.load_dependency_policies(cx);
                     if let Some((generation, rows)) = view.history_deps_mut().begin_reevaluation() {
+                        let reasons = view.history_deps_mut().republish_statuses();
+                        view.show_dependency_statuses(reasons, cx);
                         view.load_dependency_releases(generation, rows, cx);
                     }
                 }

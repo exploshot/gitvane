@@ -1,4 +1,4 @@
-use git2::{Config, ConfigLevel, ErrorCode, ObjectType};
+use git2::{Config, ErrorCode, ObjectType};
 use shared_errors::Error;
 
 use super::{RemoteEndpoint, classify_remote_url};
@@ -80,10 +80,7 @@ pub(crate) fn blob_config_url(
     }
     let contents = std::str::from_utf8(object.data())
         .map_err(|error| Error::Git { operation: CONFIG, detail: error.to_string() })?;
-    let mut config = Config::new().map_err(|error| git_err(CONFIG, error))?;
-    config
-        .add_buffer_with_repo(contents, ConfigLevel::App, None)
-        .map_err(|error| git_err(CONFIG, error))?;
+    let config = Config::create_from_str(contents).map_err(|error| git_err(CONFIG, error))?;
     match config.get_string(key) {
         Ok(value) => {
             validate_url(&value)?;

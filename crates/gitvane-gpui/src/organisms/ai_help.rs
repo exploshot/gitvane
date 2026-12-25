@@ -1,4 +1,4 @@
-use gitvane_core::ai_help::AiHelpConsentRecord;
+use gitvane_core::ai_help::{AiHelpConsentRecord, AiHelpConsents, UnreadableAiHelpConsent};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Stateful, div, px};
 use shared_types::account_registry::AccountProfile;
@@ -37,7 +37,7 @@ pub struct AiHelpView<'a> {
     pub testing: bool,
     pub test_line: Option<&'a str>,
     pub test_failed: bool,
-    pub consents: Option<&'a [AiHelpConsentRecord]>,
+    pub consents: Option<&'a AiHelpConsents>,
     pub dirty: bool,
 }
 
@@ -299,25 +299,39 @@ fn consent_service(record: &AiHelpConsentRecord) -> String {
     copy::ai_help_consent_service(&record.address, &record.model, record.account_label.as_deref())
 }
 
+fn revoke_action(
+    id: &str,
+    subject: String,
+    label: String,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> Stateful<Div> {
+    text_action(
+        ai_help_consent_revoke_id(id),
+        copy::AI_HELP_REVOKE_CONFIRM,
+        action_press(on_action, AiHelpAction::BeginRevoke { id: id.to_owned(), subject }),
+    )
+    .aria_label(label)
+}
+
 pub fn ai_help_consent_revoke(
     record: &AiHelpConsentRecord,
     on_action: &ActionHandler<AiHelpAction>,
 ) -> Stateful<Div> {
-    text_action(
-        ai_help_consent_revoke_id(&record.repository_directory, &record.service_identity),
-        copy::AI_HELP_REVOKE_CONFIRM,
-        action_press(on_action, AiHelpAction::BeginRevoke(record.clone())),
+    let service = consent_service(record);
+    revoke_action(
+        &record.id,
+        copy::ai_help_consent_subject(&record.repository_directory, &service),
+        copy::ai_help_consent_action(&record.repository_directory, &service),
+        on_action,
     )
-    .aria_label(copy::ai_help_consent_action(
-        &record.repository_directory,
-        &consent_service(record),
-    ))
 }
 
-fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    let unused = copy::ai_help_consent_unused(record.made_for);
-    let answer =
-        if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
+fn consent_row(
+    directory: String,
+    details: impl IntoIterator<Item = String>,
+    answer: Option<&'static str>,
+    revoke: Stateful<Div>,
+) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -328,21 +342,55 @@ fn consent_row(record: &AiHelpConsentRecord, on_action: &ActionHandler<AiHelpAct
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().child(record.repository_directory.clone()))
-                .child(muted_text(consent_service(record)).truncate())
-                .children(unused.map(|unused| muted_text(unused).truncate())),
+                .child(div().truncate().child(directory))
+                .children(details.into_iter().map(|detail| muted_text(detail).truncate())),
         )
-        .when(unused.is_none(), |row| row.child(muted_text(answer)))
-        .child(ai_help_consent_revoke(record, on_action))
+        .children(answer.map(muted_text))
+        .child(revoke)
+        .into_any_element()
+}
+
+fn readable_consent_row(
+    record: &AiHelpConsentRecord,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> AnyElement {
+    let unused = copy::ai_help_consent_unused(record.made_for);
+    let answer =
+        if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
+    consent_row(
+        record.repository_directory.clone(),
+        std::iter::once(consent_service(record)).chain(unused.map(str::to_owned)),
+        unused.is_none().then_some(answer),
+        ai_help_consent_revoke(record, on_action),
+    )
+}
+
+fn unreadable_consent_row(
+    record: &UnreadableAiHelpConsent,
+    on_action: &ActionHandler<AiHelpAction>,
+) -> AnyElement {
+    let directory = copy::ai_help_consent_folder(record.repository_directory.as_deref());
+    let revoke = revoke_action(
+        &record.id,
+        directory.clone(),
+        copy::ai_help_unreadable_consent_action(&directory),
+        on_action,
+    );
+    consent_row(directory, [copy::AI_HELP_CONSENT_UNREADABLE.to_owned()], None, revoke)
 }
 
 fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let rows: Vec<AnyElement> = match view.consents {
         None => vec![muted_row(copy::AI_HELP_CONSENT_UNREAD).into_any_element()],
-        Some([]) => vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()],
-        Some(consents) => consents
+        Some(AiHelpConsents { readable, unreadable })
+            if readable.is_empty() && unreadable.is_empty() =>
+        {
+            vec![muted_row(copy::AI_HELP_CONSENT_EMPTY).into_any_element()]
+        }
+        Some(AiHelpConsents { readable, unreadable }) => readable
             .iter()
-            .map(|record| consent_row(record, on_action).into_any_element())
+            .map(|record| readable_consent_row(record, on_action))
+            .chain(unreadable.iter().map(|record| unreadable_consent_row(record, on_action)))
             .collect(),
     };
     settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, None, rows)

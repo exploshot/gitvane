@@ -20,6 +20,8 @@ mod agent_settings;
 mod agent_tool_interaction;
 #[path = "../agent_tooling_error_redaction.rs"]
 mod agent_tooling_error_redaction;
+#[path = "../ai_consent.rs"]
+mod ai_consent;
 #[path = "../bisect.rs"]
 mod bisect;
 #[path = "../branch.rs"]

@@ -126,7 +126,7 @@ pub enum ManagedCommand {
     Fetch(String),
     Push(String),
     SetAiHelpSettings(AiHelpSettings),
-    RevokeAiHelpConsent { directory: String, service_identity: String },
+    RevokeAiHelpConsent { id: String },
 }
 
 impl ManagedCommand {

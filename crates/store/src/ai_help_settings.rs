@@ -1,8 +1,9 @@
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{AiHelpSettings, StoredAiHelpConsent};
 
 use crate::SqlStore;
-use crate::engine::{AI_HELP_CONSENT, AI_HELP_PAID_USE, AI_HELP_SETTINGS, RecordKey};
+use crate::engine::{AI_HELP_CONSENT, AI_HELP_PAID_USE, AI_HELP_SETTINGS, RecordKey, WriteSet};
 
 fn settings_key() -> RecordKey {
     RecordKey::new()
@@ -84,28 +85,49 @@ pub fn record_ai_help_paid_use(
 }
 
 const CONSENT_KEY_MALFORMED: &str = "AI help consent key missing its repository directory";
+const CONSENT_ID_CHARACTERS: usize = 16;
 
-pub fn list_ai_help_consents(store: &SqlStore) -> Result<Vec<(String, StoredAiHelpConsent)>> {
-    store
-        .durable()
-        .scan(&AI_HELP_CONSENT)?
-        .into_iter()
-        .map(|(key, record)| {
-            let repository_directory =
-                key.texts()?.into_iter().next().ok_or_else(|| Error::Validation {
-                    reason: CONSENT_KEY_MALFORMED.to_owned(),
-                })?;
-            Ok((repository_directory, record.value))
-        })
-        .collect()
+fn consent_id(key: &RecordKey) -> String {
+    format!("{:x}", Sha256::digest(key.as_bytes())).chars().take(CONSENT_ID_CHARACTERS).collect()
 }
 
-pub fn delete_ai_help_consent(
-    store: &SqlStore,
-    repository_directory: &str,
-    service_identity: &str,
-) -> Result<bool> {
-    let key = consent_key(repository_directory, service_identity);
-    store.durable().delete_if_present(&AI_HELP_PAID_USE, &key)?;
-    store.durable().delete_if_present(&AI_HELP_CONSENT, &key)
+#[derive(Debug, Clone)]
+pub struct SavedAiHelpConsent {
+    pub id: String,
+    pub repository_directory: Result<String>,
+    pub consent: Result<StoredAiHelpConsent>,
+}
+
+pub fn list_ai_help_consents(store: &SqlStore) -> Result<Vec<SavedAiHelpConsent>> {
+    let records = store
+        .durable()
+        .with_engine(|engine| engine.snapshot()?.scan_each(&AI_HELP_CONSENT, &RecordKey::new()))?;
+    Ok(records
+        .into_iter()
+        .map(|(key, record)| SavedAiHelpConsent {
+            id: consent_id(&key),
+            repository_directory: key.texts().and_then(|texts| {
+                texts
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| Error::Validation { reason: CONSENT_KEY_MALFORMED.to_owned() })
+            }),
+            consent: record.map(|record| record.value),
+        })
+        .collect())
+}
+
+pub fn forget_ai_help_consent(store: &SqlStore, id: &str) -> Result<bool> {
+    store.durable().commit_optimistic(|snapshot| {
+        let key = snapshot
+            .keys_in_prefix(&AI_HELP_CONSENT, &RecordKey::new())?
+            .into_iter()
+            .find(|key| consent_id(key) == id);
+        let mut writes = WriteSet::new();
+        if let Some(key) = &key {
+            writes.delete(&AI_HELP_PAID_USE, key)?;
+            writes.delete(&AI_HELP_CONSENT, key)?;
+        }
+        Ok((writes, key.is_some()))
+    })
 }

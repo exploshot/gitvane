@@ -48,6 +48,10 @@ pub enum AiHelpRefusal {
     #[error("the AI help service was changed after it was shown; look at it again")]
     ServiceChanged,
     #[error(
+        "the repository in this folder was replaced by another copy after it was shown; look at it again"
+    )]
+    RepositoryChanged,
+    #[error(
         "AI help account is missing, disabled or incompatible; choose an enabled OpenRouter or OpenAI-compatible account and grant consent again"
     )]
     AccountUnavailable,

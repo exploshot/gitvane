@@ -137,19 +137,19 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1261),
     'agents': ('agents_integration', 215),
     'gitvane-core': ('issue_tracker_origin', 10),
-    'store': ('store_integration', 447),
+    'store': ('store_integration', 448),
     'providers': ('providers_integration', 495),
     'shared-errors': ('shared_errors_integration', 16),
     'shared-types': ('shared_types_integration', 228),
     'workspace-runtime': ('workspace_runtime_integration', 741),
-    'gitvane-cli': ('gitvane_cli_integration', 631),
+    'gitvane-cli': ('gitvane_cli_integration', 632),
     'gitvane-gpui': ('gitvane_gpui_integration', 607),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 215,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 212, 'git-engine': 1257, 'shared-types': 229, 'workspace-runtime': 743, 'gitvane-cli': 628, 'providers': 494}
+MACOS_CONSOLIDATED_TESTS = {'agents': 212, 'git-engine': 1257, 'shared-types': 229, 'workspace-runtime': 743, 'gitvane-cli': 629, 'providers': 494}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 8),
@@ -211,12 +211,12 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '03a8b7353be97bbc56c3b0a0cf8dcb7ed8f785b29c5dd5eed6e7d84d3c924bcd',
     'gitvane-daemon/daemon_unit': '3356e4e609db3aec52e933c3ba9eb2093ee8f5c95b73dc88bbaed48951880606',
     'gitvane-daemon/owned_process': 'c339df8a305dcb9dd0342a987d1e803a3a77549d162252d11bba63dac2ff052a',
-    'store': '2524b4f936fae345a11162dffece5d072f5a12c1060b5c9e72724695539a4569',
+    'store': '3c415dc3225e3e45d4c5147666273f24989fe8913d94b3425da37b803eda8291',
     'providers': 'd649d57d7f9a057d063a97fa9b31ce642f4a03c2d45f9aafc80558d5f0aa4234',
     'shared-errors': '28cc5f67b0908cb84589823508771a7881f158b2de828340b8d927a9f17750bc',
     'shared-types': '4c98874fc7d43fd8bea311a3b86f5519f2341f07915a0ca8e73890bcdfde5b30',
-    'gitvane-cli': 'a833906522d1f6ad52d84d7c4070b2da8ea3f09e917be525020105cf6582a1c5',
-    'gitvane-gpui': '97faf5d0452d14c6a71cd10561eb5a6f41ccc7a0cc92796e86c80c2fdd9c556b',
+    'gitvane-cli': '489dd04f25649ae32459c44685d86579b4a577368fdcdda79d58614b81050be7',
+    'gitvane-gpui': 'c63fc7c77a35f042a92795eeed482f996cfbef187daf4d1523c8a09e26c8d83b',
     'workspace-runtime': '0e1582b23f26278eeb3a1c52ddfd10f1d52e577baac7af99e0e8053ce47f27fa',
     'review-analysis/ordering': '1ac1573b2828fb8169e561928bc40343320f752674308af6e712d842a44169e7',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
@@ -232,11 +232,11 @@ MACOS_NAME_DIGESTS = {
     'git-engine': 'bacae00fa39453756bee7449138191f9ebc7bc3ab9e27c6ee844ec0cb5011256',
     'agents': '3892b42d25c3d200b003340d94cb75dd90dea79a65ef0cae4287990b0da1d914',
     'shared-types': 'ca4d80131eac6e2d4b0a72ce8b180513fdb848c978e9922e9562b25c53d52851',
-    'gitvane-cli': '86aa932d0c7e780d682ec1c43774885ce0f9c8164ef093c92bdcf49363c4705e',
+    'gitvane-cli': 'a3f00d7462309844a156548778954e42c13c71ea74e9c70ff0aa9a58e5897605',
     'workspace-runtime': '347dba1a2a6833d9a316fe51a377691377aac381fbece2935199b1c657653dab',
 }
 FILTERED_TESTS = {
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 446),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 447),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

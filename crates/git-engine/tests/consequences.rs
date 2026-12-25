@@ -217,3 +217,24 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     assert_eq!(default.touches_default_branch, Some(true));
     assert!(!default.own_branch);
 }
+
+#[test]
+fn the_short_note_names_the_consequence_before_the_shortened_branches() {
+    let rewrite = shared_types::RemoteRewrite {
+        published_commits: 1,
+        capped: false,
+        incomplete: false,
+        branches: ["origin/feature", "origin/main", "origin/release"]
+            .map(|name| (name.to_owned(), 1))
+            .into(),
+        last_fetched_at: None,
+        touches_default_branch: Some(true),
+        own_branch: false,
+        rewritten_branch: Some("main".to_owned()),
+    };
+    assert_eq!(
+        rewrite.summary_text(),
+        "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
+         this. 1 commit is already on origin/main and 2 more."
+    );
+}

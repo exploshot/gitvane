@@ -571,7 +571,9 @@ impl BisectRunModel {
     }
 
     pub fn state_for_run<'a>(&'a self, states: &'a [BisectState]) -> Option<&'a BisectState> {
-        let state = states.iter().find(|state| state.worktree_path == self.worktree_path)?;
+        let state = states.iter().find(|state| {
+            state.origin == BisectOrigin::Own && state.worktree_path == self.worktree_path
+        })?;
         match &self.returned_state {
             Some(returned) => Some(returned),
             None => Some(state),

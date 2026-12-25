@@ -4,6 +4,7 @@ use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
     FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus,
 };
+use gpui::prelude::*;
 use gpui::{App, Context, IntoElement, Render, TestAppContext, Window, div, px};
 
 use gitvane_gpui::atoms::{ActionHandler, BadgeTone, FocusRing, IconName};

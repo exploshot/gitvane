@@ -782,12 +782,13 @@ pub fn conflicts_panel(
                                     ConflictSide::Ours => CONFLICT_PANE_OURS_SLUG,
                                     ConflictSide::Theirs => CONFLICT_PANE_THEIRS_SLUG,
                                 };
+                                let title = copy::conflict_pick_lines(selected.title(side));
                                 layout::flexible()
+                                    .id(SharedString::from(conflict_pick_lines_selector(slug)))
                                     .truncate()
                                     .debug_selector(move || conflict_pick_lines_selector(slug))
-                                    .child(section_title(copy::conflict_pick_lines(
-                                        selected.title(side),
-                                    )))
+                                    .hint(title.clone())
+                                    .child(section_title(title))
                             }),
                         ))
                         .child(div().flex_1().min_h_0().children(

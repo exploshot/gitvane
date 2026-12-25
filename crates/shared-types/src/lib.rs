@@ -2277,7 +2277,7 @@ impl RemoteRewrite {
             return self.warning_text();
         }
         let published = self.published_sentence(self.places_text_short());
-        format!("{published}. {}", self.consequence_sentence())
+        format!("Rewriting needs a remote overwrite. {} {published}.", self.consequence_sentence())
     }
 }
 

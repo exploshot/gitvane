@@ -740,6 +740,7 @@ fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(repository_runtime, cx)
     });
     support::redraw(window);
+    assert!(support::bounds(window, PR_NAV_SELECTOR.to_owned()).is_none());
     click_support::click(window, QUEUE_FOOTER_ID.to_owned());
     support::redraw(window);
     assert!(

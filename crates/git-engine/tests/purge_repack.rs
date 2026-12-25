@@ -119,6 +119,61 @@ fn precious_objects_extension_refuses_the_finalize_gc_step() {
 }
 
 #[test]
+fn reuc_index_extension_protects_the_unmerged_stage_blobs() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    fs::write(path.join("c.txt"), b"base\n").unwrap();
+    git(path, &["add", "c.txt"]);
+    git(path, &["commit", "-qm", "base"]);
+    let default_branch = git(path, &["symbolic-ref", "--short", "HEAD"]);
+    git(path, &["checkout", "-qb", "branch-a"]);
+    fs::write(path.join("c.txt"), b"a-side\n").unwrap();
+    git(path, &["commit", "-qam", "a-side"]);
+    git(path, &["checkout", "-qb", "branch-b", &default_branch]);
+    fs::write(path.join("c.txt"), b"b-side\n").unwrap();
+    git(path, &["commit", "-qam", "b-side"]);
+    git(path, &["checkout", "-q", "branch-a"]);
+    test_support::git_command(path).args(["merge", "branch-b"]).output().unwrap();
+    fs::write(path.join("c.txt"), b"resolved\n").unwrap();
+    git(path, &["add", "c.txt"]);
+    git(path, &["commit", "-qm", "resolved merge"]);
+    let reuc =
+        test_support::git_command(path).args(["ls-files", "--resolve-undo"]).output().unwrap();
+    assert!(reuc.status.success(), "{}", String::from_utf8_lossy(&reuc.stderr));
+    let reuc_text = String::from_utf8(reuc.stdout).unwrap();
+    let stage_oids: Vec<String> =
+        reuc_text.lines().map(|line| line.split_whitespace().nth(1).unwrap().to_owned()).collect();
+    assert_eq!(stage_oids.len(), 3, "{reuc_text}");
+    git(path, &["branch", "-D", "branch-b"]);
+    add_scratch_commit(path);
+    run_purge_and_finalize(path);
+    for oid in &stage_oids {
+        assert!(object_exists(path, oid), "REUC stage blob {oid} must survive the purge");
+    }
+    let output =
+        test_support::git_command(path).args(["fsck", "--full", "--no-dangling"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_killed_process_leaves_a_stale_gc_lock_that_purge_recovers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    add_scratch_commit(path);
+    let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+    let dead_pid = child.id();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    fs::write(path.join(".git/gc.pid"), dead_pid.to_string()).unwrap();
+    run_purge_and_finalize(path);
+    let output =
+        test_support::git_command(path).args(["fsck", "--full", "--no-dangling"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
 fn alternate_object_survives_and_is_never_copied_into_the_borrower() {
     let directory = tempfile::tempdir().unwrap();
     let donor = directory.path().join("donor");

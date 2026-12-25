@@ -56,6 +56,8 @@ const KNOWN_SAFE_EXTENSIONS: [&str; 6] = [
 ];
 const PRECIOUS_OBJECTS_EXTENSION: &str = "extensions.preciousobjects";
 const PARTIAL_CLONE_EXTENSION: &str = "extensions.partialclone";
+const REFSTORAGE_EXTENSION: &str = "extensions.refstorage";
+const REFTABLE_VALUE: &str = "reftable";
 const EXTENSIONS_GLOB: &str = "extensions.*";
 const CHECKPOINT_STRIDE: usize = 512;
 const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
@@ -78,11 +80,13 @@ const MAX_INDEX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const OID_BYTES_SHA1: usize = 20;
 const OID_BYTES_SHA256: usize = 32;
 
+type PackSnapshot = (PathBuf, SystemTime, u64);
+
 pub(crate) struct RepackPlan {
     pub reachable: Vec<Oid>,
     pub old_packs: Vec<PathBuf>,
     pub loose: Vec<Oid>,
-    pack_snapshots: Vec<(PathBuf, SystemTime, u64)>,
+    pack_snapshots: Vec<PackSnapshot>,
     loose_snapshots: HashMap<Oid, (SystemTime, u64)>,
     _lock: GcLock,
 }
@@ -197,6 +201,7 @@ fn collect_graft_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(),
 
 struct RepositoryMode {
     partial_clone: bool,
+    reftable: bool,
 }
 
 fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
@@ -204,6 +209,7 @@ fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
     let mut entries =
         config.entries(Some(EXTENSIONS_GLOB)).map_err(|error| git_err(OPERATION, error))?;
     let mut partial_clone = false;
+    let mut reftable = false;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|error| git_err(OPERATION, error))?;
         let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
@@ -218,6 +224,10 @@ fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
         if name.eq_ignore_ascii_case(PARTIAL_CLONE_EXTENSION) {
             partial_clone = true;
         }
+        if name.eq_ignore_ascii_case(REFSTORAGE_EXTENSION) {
+            reftable =
+                entry.value().is_some_and(|value| value.eq_ignore_ascii_case(REFTABLE_VALUE));
+        }
     }
     let sparse_index = match config.get_bool(SPARSE_INDEX_CONFIG) {
         Ok(value) => value,
@@ -227,16 +237,14 @@ fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
     if sparse_index {
         return Err(refused("core.sparseIndex is set; purge does not support sparse indexes yet"));
     }
-    Ok(RepositoryMode { partial_clone })
+    Ok(RepositoryMode { partial_clone, reftable })
 }
 
 fn pack_directory(repo: &Repository) -> PathBuf {
     repo.commondir().join(OBJECTS_DIR).join(PACK_DIR)
 }
 
-fn snapshot_packs(
-    repo: &Repository,
-) -> Result<(Vec<PathBuf>, Vec<(PathBuf, SystemTime, u64)>), Error> {
+fn snapshot_packs(repo: &Repository) -> Result<(Vec<PathBuf>, Vec<PackSnapshot>), Error> {
     let directory = pack_directory(repo);
     let mut candidates = Vec::new();
     let mut snapshots = Vec::new();
@@ -337,10 +345,6 @@ impl<'repo> Walker<'repo> {
         }
     }
 
-    pub(crate) fn into_reachable(self) -> HashSet<Oid> {
-        self.reachable
-    }
-
     pub(crate) fn into_reachable_commits(self) -> (HashSet<Oid>, HashSet<Oid>) {
         (self.reachable, self.commits)
     }
@@ -396,7 +400,7 @@ impl<'repo> Walker<'repo> {
 
     fn tick(&mut self, checkpoint: &dyn Fn() -> Result<(), Error>) -> Result<(), Error> {
         self.processed += 1;
-        if self.processed % CHECKPOINT_STRIDE == 0 {
+        if self.processed.is_multiple_of(CHECKPOINT_STRIDE) {
             checkpoint()?;
         }
         Ok(())
@@ -478,7 +482,7 @@ fn read_multi_oid_file(
     let mut oids = Vec::new();
     for line in text.lines().filter(|line| !line.is_empty()) {
         let field = if first_field_only {
-            let mut parts = line.splitn(2, |byte: char| byte == '\t' || byte == ' ');
+            let mut parts = line.splitn(2, ['\t', ' ']);
             match parts.next() {
                 Some(field) => field,
                 None => line,
@@ -715,14 +719,17 @@ fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<Vec<Oid
 fn collect_worktree_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
     for (worktree_repo, gitdir) in each_worktree_gitdir(repo)? {
         if !worktree_repo.is_bare() {
-            let head = worktree_repo.head();
-            match head {
+            match worktree_repo.head() {
                 Ok(head) if !head.is_branch() => {
                     if let Some(oid) = head.target() {
                         walker.enqueue(oid)?;
                     }
                 }
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                Err(error)
+                    if error.code() == git2::ErrorCode::UnbornBranch
+                        || error.code() == git2::ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(OPERATION, error)),
             }
         }
         for name in SINGLE_OID_STATE_FILES {
@@ -805,11 +812,26 @@ fn walk_reflog_bytes(
     Ok(())
 }
 
-fn collect_ref_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
+fn resolved_reference_target(reference: &git2::Reference<'_>) -> Result<Option<Oid>, Error> {
+    if let Some(oid) = reference.target() {
+        return Ok(Some(oid));
+    }
+    match reference.resolve() {
+        Ok(resolved) => Ok(resolved.target()),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn collect_ref_roots(
+    walker: &mut Walker<'_>,
+    repo: &Repository,
+    reftable: bool,
+) -> Result<(), Error> {
     let gitdir = repo.path().to_path_buf();
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-        if let Some(oid) = reference.target() {
+        if let Some(oid) = resolved_reference_target(&reference)? {
             walker.enqueue(oid)?;
         }
         let name_bytes = reference.name_bytes().to_vec();
@@ -831,6 +853,11 @@ fn collect_ref_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), E
                     }
                 }
             }
+            Err(_) if reftable => {
+                return Err(refused(
+                    "reftable repositories with a non-UTF-8 ref name are not supported by purge",
+                ));
+            }
             Err(_) => walk_reflog_bytes(walker, repo, &gitdir, &name_bytes)?,
         }
     }
@@ -847,7 +874,7 @@ pub(crate) fn plan(
     let loose_candidates = snapshot_loose(repo)?;
     let shallow = shallow_boundaries(repo)?;
     let mut walker = Walker::with_partial_clone(repo, shallow, mode.partial_clone);
-    collect_ref_roots(&mut walker, repo)?;
+    collect_ref_roots(&mut walker, repo, mode.reftable)?;
     collect_worktree_roots(&mut walker, repo)?;
     collect_graft_roots(&mut walker, repo)?;
     walker.drain(checkpoint)?;
@@ -984,10 +1011,7 @@ fn remove_stale_derived_indexes(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn delete_old_packs(
-    old_packs: &[PathBuf],
-    snapshots: &[(PathBuf, SystemTime, u64)],
-) -> Result<(), Error> {
+fn delete_old_packs(old_packs: &[PathBuf], snapshots: &[PackSnapshot]) -> Result<(), Error> {
     for pack in old_packs {
         let Some((_, modified, len)) = snapshots.iter().find(|(path, _, _)| path == pack) else {
             continue;

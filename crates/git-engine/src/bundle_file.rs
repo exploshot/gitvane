@@ -56,27 +56,51 @@ fn peel_to_commit(object: &Object<'_>, revision: &str, file: &str) -> Result<Oid
         .map_err(|_| refused(file, format!("revision {revision} does not resolve to a commit")))
 }
 
-fn resolve_all(repo: &Repository, _file: &str) -> Result<Wanted, Error> {
+fn resolve_head_line(repo: &Repository, file: &str) -> Result<Option<(Oid, Vec<u8>)>, Error> {
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(error)
+            if error.code() == git2::ErrorCode::UnbornBranch
+                || error.code() == git2::ErrorCode::NotFound =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(refused(file, format!("HEAD is unresolvable: {error}"))),
+    };
+    let Some(oid) = head.target() else { return Ok(None) };
+    Ok(Some((oid, HEAD_REVISION.as_bytes().to_vec())))
+}
+
+fn resolve_all(repo: &Repository, file: &str) -> Result<Wanted, Error> {
     let mut wanted = Wanted::default();
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-        let name_bytes = reference.name_bytes();
-        if is_recovery_ref_bytes(name_bytes) {
+        let name_bytes = reference.name_bytes().to_vec();
+        if is_recovery_ref_bytes(&name_bytes) {
             continue;
         }
-        let Some(oid) = reference.target() else { continue };
+        let resolved = match reference.resolve() {
+            Ok(resolved) => resolved,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        let Some(oid) = resolved.target() else { continue };
         wanted.include.push(oid);
-        wanted.named.push((name_bytes.to_vec(), oid));
+        wanted.named.push((name_bytes, oid));
     }
-    if let Ok(head) = repo.head() {
-        if !head.is_branch() {
-            if let Some(oid) = head.target() {
-                wanted.include.push(oid);
-                wanted.named.push((HEAD_REVISION.as_bytes().to_vec(), oid));
-            }
-        }
+    if let Some((oid, name)) = resolve_head_line(repo, file)? {
+        wanted.include.push(oid);
+        wanted.named.push((name, oid));
     }
     Ok(wanted)
+}
+
+fn glob_pattern(namespace: &str, pattern: Option<&str>) -> String {
+    match pattern {
+        Some(pattern) if pattern.contains(['?', '*', '[']) => format!("{namespace}{pattern}"),
+        Some(pattern) => format!("{namespace}{pattern}/*"),
+        None => format!("{namespace}*"),
+    }
 }
 
 fn glob_refs(
@@ -85,15 +109,12 @@ fn glob_refs(
     pattern: Option<&str>,
     file: &str,
 ) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
-    let glob = match pattern {
-        Some(pattern) => format!("{namespace}{pattern}"),
-        None => format!("{namespace}*"),
-    };
-    let mut refs = repo
+    let glob = glob_pattern(namespace, pattern);
+    let refs = repo
         .references_glob(&glob)
         .map_err(|_| refused(file, format!("unreadable ref pattern {glob}")))?;
     let mut found = Vec::new();
-    while let Some(reference) = refs.next() {
+    for reference in refs {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let Some(oid) = reference.target() else { continue };
         found.push((reference.name_bytes().to_vec(), oid));
@@ -108,25 +129,36 @@ fn split_flag_argument<'a>(argument: &'a str, flag: &str) -> Option<Option<&'a s
     argument.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')).map(Some)
 }
 
-fn resolve_endpoint(
-    repo: &Repository,
-    text: &str,
-    file: &str,
-) -> Result<(Oid, Option<Vec<u8>>), Error> {
+struct Endpoint {
+    tip: Oid,
+    commit: Oid,
+    name: Option<Vec<u8>>,
+}
+
+fn resolve_endpoint(repo: &Repository, text: &str, file: &str) -> Result<Endpoint, Error> {
     if text == HEAD_REVISION {
         let head =
             repo.head().map_err(|error| refused(file, format!("HEAD is unresolvable: {error}")))?;
         let oid = head
             .target()
             .ok_or_else(|| refused(file, "HEAD does not resolve to a direct target"))?;
-        return Ok((oid, Some(HEAD_REVISION.as_bytes().to_vec())));
+        return Ok(Endpoint {
+            tip: oid,
+            commit: oid,
+            name: Some(HEAD_REVISION.as_bytes().to_vec()),
+        });
     }
     let (object, reference) = repo
         .revparse_ext(text)
         .map_err(|_| refused(file, format!("unreadable revision {text}")))?;
-    let oid = peel_to_commit(&object, text, file)?;
+    let tip = object.id();
+    let commit = peel_to_commit(&object, text, file)?;
     let name = reference.map(|reference| reference.name_bytes().to_vec());
-    Ok((oid, name))
+    Ok(Endpoint { tip, commit, name })
+}
+
+fn non_empty_side(side: &str) -> &str {
+    if side.is_empty() { HEAD_REVISION } else { side }
 }
 
 fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wanted, Error> {
@@ -155,21 +187,40 @@ fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wan
         }
         return Ok(wanted);
     }
+    if let Some(base) = argument.strip_suffix("^!") {
+        let endpoint = resolve_endpoint(repo, base, file)?;
+        let commit =
+            repo.find_commit(endpoint.commit).map_err(|error| git_err(OPERATION, error))?;
+        wanted.include.push(endpoint.tip);
+        if let Some(name) = endpoint.name {
+            wanted.named.push((name, endpoint.tip));
+        }
+        for parent in commit.parent_ids() {
+            wanted.exclude.push(parent);
+        }
+        return Ok(wanted);
+    }
+    if let Some(rest) = argument.strip_prefix('^') {
+        let endpoint = resolve_endpoint(repo, rest, file)?;
+        wanted.exclude.push(endpoint.tip);
+        return Ok(wanted);
+    }
     if argument.starts_with('-') {
         return Err(refused(file, format!("unsupported bundle revision argument {argument}")));
     }
     if let Some((left, right)) = argument.split_once(TRIPLE_DOT) {
-        let (left_oid, left_name) = resolve_endpoint(repo, left, file)?;
-        let (right_oid, right_name) = resolve_endpoint(repo, right, file)?;
-        let bases =
-            repo.merge_bases(left_oid, right_oid).map_err(|error| git_err(OPERATION, error))?;
-        wanted.include.push(left_oid);
-        wanted.include.push(right_oid);
-        if let Some(name) = left_name {
-            wanted.named.push((name, left_oid));
+        let left = resolve_endpoint(repo, non_empty_side(left), file)?;
+        let right = resolve_endpoint(repo, non_empty_side(right), file)?;
+        let bases = repo
+            .merge_bases(left.commit, right.commit)
+            .map_err(|error| git_err(OPERATION, error))?;
+        wanted.include.push(left.tip);
+        wanted.include.push(right.tip);
+        if let Some(name) = left.name {
+            wanted.named.push((name, left.tip));
         }
-        if let Some(name) = right_name {
-            wanted.named.push((name, right_oid));
+        if let Some(name) = right.name {
+            wanted.named.push((name, right.tip));
         }
         for base in bases.iter() {
             wanted.exclude.push(*base);
@@ -177,19 +228,19 @@ fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wan
         return Ok(wanted);
     }
     if let Some((left, right)) = argument.split_once(DOUBLE_DOT) {
-        let (left_oid, _left_name) = resolve_endpoint(repo, left, file)?;
-        let (right_oid, right_name) = resolve_endpoint(repo, right, file)?;
-        wanted.include.push(right_oid);
-        wanted.exclude.push(left_oid);
-        if let Some(name) = right_name {
-            wanted.named.push((name, right_oid));
+        let left = resolve_endpoint(repo, non_empty_side(left), file)?;
+        let right = resolve_endpoint(repo, non_empty_side(right), file)?;
+        wanted.include.push(right.tip);
+        wanted.exclude.push(left.tip);
+        if let Some(name) = right.name {
+            wanted.named.push((name, right.tip));
         }
         return Ok(wanted);
     }
-    let (oid, name) = resolve_endpoint(repo, argument, file)?;
-    wanted.include.push(oid);
-    if let Some(name) = name {
-        wanted.named.push((name, oid));
+    let endpoint = resolve_endpoint(repo, argument, file)?;
+    wanted.include.push(endpoint.tip);
+    if let Some(name) = endpoint.name {
+        wanted.named.push((name, endpoint.tip));
     }
     Ok(wanted)
 }
@@ -220,10 +271,23 @@ fn ref_lines(
     pack_objects: &HashSet<Oid>,
     file: &str,
 ) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
-    let mut heads: Vec<(Vec<u8>, Oid)> =
-        named.iter().filter(|(_, oid)| pack_objects.contains(oid)).cloned().collect();
+    let mut heads: Vec<(Vec<u8>, Oid)> = Vec::new();
+    let mut head_line: Option<(Vec<u8>, Oid)> = None;
+    for (name, oid) in named {
+        if !pack_objects.contains(oid) {
+            continue;
+        }
+        if name.as_slice() == HEAD_REVISION.as_bytes() {
+            head_line.get_or_insert_with(|| (name.clone(), *oid));
+            continue;
+        }
+        heads.push((name.clone(), *oid));
+    }
     heads.sort();
     heads.dedup();
+    if let Some(head_line) = head_line {
+        heads.push(head_line);
+    }
     if heads.is_empty() {
         return Err(refused(file, "no ref in the repository points at a requested revision"));
     }
@@ -251,9 +315,8 @@ fn prerequisite_lines(
 
 fn truncated_subject(repo: &Repository, oid: Oid) -> Result<String, Error> {
     let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-    let subject = match commit.summary().map_err(|error| git_err(OPERATION, error))? {
-        Some(subject) => subject,
-        None => "",
+    let Some(subject) = commit.summary().map_err(|error| git_err(OPERATION, error))? else {
+        return Ok(String::new());
     };
     let mut bytes = subject.as_bytes();
     if bytes.len() > MAX_SUBJECT_BYTES {

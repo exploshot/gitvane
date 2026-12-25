@@ -5,8 +5,8 @@ use git_engine::{bundle_create, bundle_fetch, bundle_verify};
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest};
-use std::path::Path;
-use test_support::stage_all;
+use std::path::{Path, PathBuf};
+use test_support::{commit_staged_to, stage_all, test_signature};
 
 const FILE: &str = "bundled.txt";
 const CONTENT: &str = "bundled\n";
@@ -245,9 +245,221 @@ fn verify_refuses_a_bundle_with_a_corrupted_trailing_checksum() {
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
 }
 
+fn run_real_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git binary available for comparison");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn real_git_bundle_header(
+    dir: &Path,
+    bundle_name: &str,
+    args: &[&str],
+) -> (Vec<String>, Vec<(String, String)>) {
+    let path = dir.join(bundle_name);
+    let mut full_args = vec!["bundle", "create", bundle_name];
+    full_args.extend(args);
+    run_real_git(dir, &full_args);
+    read_bundle_header(&path)
+}
+
+fn mine_bundle_header(
+    repo_path: &str,
+    dir: &Path,
+    bundle_name: &str,
+    revisions: Vec<String>,
+    all: bool,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let path = dir.join(bundle_name);
+    let request = BundleCreateRequest { file: path.to_str().unwrap().to_owned(), revisions, all };
+    bundle_create(repo_path, &request).unwrap();
+    read_bundle_header(&path)
+}
+
+struct ArgumentFormCase {
+    label: &'static str,
+    revisions: Vec<String>,
+    all: bool,
+    git_args: Vec<String>,
+}
+
+#[test]
+fn create_matches_real_git_header_for_every_argument_form() {
+    let source = scratch_repo_path("bundle-real-git-table");
+    let repo = Repository::init(&source).unwrap();
+    write_file(&source, FILE, CONTENT);
+    stage_all(&repo);
+    let base = commit_all(&repo, "base", None);
+    let base_commit = repo.find_commit(base).unwrap();
+    let main_ref = repo.head().unwrap().name().unwrap().to_owned();
+    let main_short = main_ref.strip_prefix("refs/heads/").unwrap().to_owned();
+    repo.branch("feature", &base_commit, false).unwrap();
+    repo.branch("feat/sub", &base_commit, false).unwrap();
+    repo.tag_lightweight("v1-light", base_commit.as_object(), false).unwrap();
+    repo.tag("v1", base_commit.as_object(), &test_signature(), "annotated", false).unwrap();
+    repo.reference("refs/remotes/origin/main", base, true, "seed").unwrap();
+    repo.reference_symbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/main", true, "seed")
+        .unwrap();
+    commit_staged_to(&repo, Some("refs/heads/ahead"), &[base], "ahead", &test_signature());
+
+    let cases = vec![
+        ArgumentFormCase {
+            label: "all",
+            revisions: Vec::new(),
+            all: true,
+            git_args: vec!["--all".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "branches",
+            revisions: vec!["--branches".to_owned()],
+            all: false,
+            git_args: vec!["--branches".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "branches_prefix",
+            revisions: vec!["--branches=feat".to_owned()],
+            all: false,
+            git_args: vec!["--branches=feat".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "branches_glob",
+            revisions: vec!["--branches=feat*".to_owned()],
+            all: false,
+            git_args: vec!["--branches=feat*".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "tags",
+            revisions: vec!["--tags".to_owned()],
+            all: false,
+            git_args: vec!["--tags".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "remotes",
+            revisions: vec!["--remotes".to_owned()],
+            all: false,
+            git_args: vec!["--remotes".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "double_dot_range",
+            revisions: vec![format!("{main_short}..ahead")],
+            all: false,
+            git_args: vec![format!("{main_short}..ahead")],
+        },
+        ArgumentFormCase {
+            label: "triple_dot_range",
+            revisions: vec![format!("{main_short}...ahead")],
+            all: false,
+            git_args: vec![format!("{main_short}...ahead")],
+        },
+        ArgumentFormCase {
+            label: "empty_left_side_is_head",
+            revisions: vec!["..ahead".to_owned()],
+            all: false,
+            git_args: vec!["..ahead".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "caret_exclusion",
+            revisions: vec![main_short.clone(), "^feature".to_owned()],
+            all: false,
+            git_args: vec![main_short.clone(), "^feature".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "caret_bang_parents",
+            revisions: vec!["ahead^!".to_owned()],
+            all: false,
+            git_args: vec!["ahead^!".to_owned()],
+        },
+    ];
+    assert_eq!(cases.len(), 11, "argument-form table must cover every case under review");
+
+    for case in cases {
+        let mine = mine_bundle_header(
+            source.to_str().unwrap(),
+            &source,
+            &format!("mine-{}.bundle", case.label),
+            case.revisions,
+            case.all,
+        );
+        let real = real_git_bundle_header(
+            &source,
+            &format!("real-{}.bundle", case.label),
+            &case.git_args.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert_eq!(mine, real, "argument form {} diverges from real git", case.label);
+    }
+}
+
+#[test]
+fn create_all_matches_real_git_for_a_detached_head() {
+    let source = scratch_repo_path("bundle-real-git-detached");
+    let repo = Repository::init(&source).unwrap();
+    write_file(&source, FILE, CONTENT);
+    stage_all(&repo);
+    let base = commit_all(&repo, "base", None);
+    repo.set_head_detached(base).unwrap();
+    let mine = mine_bundle_header(
+        source.to_str().unwrap(),
+        &source,
+        "mine-detached.bundle",
+        Vec::new(),
+        true,
+    );
+    let real = real_git_bundle_header(&source, "real-detached.bundle", &["--all"]);
+    assert_eq!(mine, real);
+}
+
+#[test]
+fn create_all_matches_real_git_for_an_unborn_head_beside_other_refs() {
+    let source = scratch_repo_path("bundle-real-git-unborn");
+    let repo = Repository::init(&source).unwrap();
+    write_file(&source, FILE, CONTENT);
+    stage_all(&repo);
+    commit_staged_to(&repo, Some("refs/heads/other"), &[], "other", &test_signature());
+    repo.set_head("refs/heads/unborn-branch").unwrap();
+    let mine = mine_bundle_header(
+        source.to_str().unwrap(),
+        &source,
+        "mine-unborn.bundle",
+        Vec::new(),
+        true,
+    );
+    let real = real_git_bundle_header(&source, "real-unborn.bundle", &["--all"]);
+    assert_eq!(mine, real);
+}
+
+#[test]
+fn create_all_bundle_clones_and_passes_real_git_fsck() {
+    let source = scratch_repo_path("bundle-real-git-fsck");
+    let repo = Repository::init(&source).unwrap();
+    write_file(&source, FILE, CONTENT);
+    stage_all(&repo);
+    commit_all(&repo, "base", None);
+    let file = source.join(BUNDLE_FILE).to_str().unwrap().to_owned();
+    let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
+    bundle_create(source.to_str().unwrap(), &request).unwrap();
+
+    let clone_dir: PathBuf = scratch_repo_path("bundle-real-git-fsck-clone");
+    std::fs::remove_dir_all(&clone_dir).ok();
+    run_real_git(&source, &["clone", "--quiet", file.as_str(), clone_dir.to_str().unwrap()]);
+    run_real_git(&clone_dir, &["fsck", "--full"]);
+}
+
 #[test]
 fn verify_reads_back_an_untouched_bundle() {
     let pair = pair("bundle-verify-untouched");
     let report = bundle_verify(&pair.target, &pair.file).unwrap();
-    assert_eq!(report.heads.len(), 1);
+    assert_eq!(report.heads.len(), 2, "{:?}", report.heads);
+    let branch_heads =
+        report.heads.iter().filter(|head| head.ref_name.starts_with("refs/heads/")).count();
+    let head_lines = report.heads.iter().filter(|head| head.ref_name == "HEAD").count();
+    assert_eq!(branch_heads, 1, "{:?}", report.heads);
+    assert_eq!(head_lines, 1, "{:?}", report.heads);
 }

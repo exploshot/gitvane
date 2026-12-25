@@ -1,7 +1,7 @@
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
-use crate::model::{PaletteCommit, PaletteRepository};
+use crate::model::{PaletteEntry, PaletteRepository};
 use crate::runtime::index_ready::IndexRead;
 
 impl RepositoryView {
@@ -25,8 +25,8 @@ impl RepositoryView {
     pub fn palette_commit_search(
         &self,
         term: String,
-        updates: UnboundedSender<Vec<PaletteCommit>>,
-    ) -> Option<IndexRead<Vec<PaletteCommit>>> {
+        updates: UnboundedSender<Vec<PaletteEntry>>,
+    ) -> Option<IndexRead<Vec<PaletteEntry>>> {
         self.repository_data()?;
         let filter = self.graph.seed_filter();
         Some(self.runtime.palette_commits(self.path.clone(), term, filter, updates))

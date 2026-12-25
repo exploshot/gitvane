@@ -1,7 +1,7 @@
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
-use crate::model::{CommitRanking, PaletteCommit};
+use crate::model::{CommitRanking, PaletteEntry};
 
 impl RepositoryRuntime {
     pub fn palette_commits(
@@ -9,8 +9,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         term: String,
         seed_filter: Option<GraphSeedFilter>,
-        updates: UnboundedSender<Vec<PaletteCommit>>,
-    ) -> index_ready::IndexRead<Vec<PaletteCommit>> {
+        updates: UnboundedSender<Vec<PaletteEntry>>,
+    ) -> index_ready::IndexRead<Vec<PaletteEntry>> {
         let session = Arc::clone(&self.session);
         index_ready::subscribed(&self.handle, async move {
             let operation = ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false };

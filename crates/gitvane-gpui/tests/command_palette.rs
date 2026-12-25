@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandPalette, CommitRanking, FileRanking, Needle, PaletteCommit, PaletteEntry,
-    PaletteRepository, PaletteScope, PaletteSources, PaletteStep, PaletteTarget, RefRowKind,
-    RefRowView, palette_entries,
+    CommandPalette, CommitRanking, FileRanking, Needle, PaletteEntry, PaletteRepository,
+    PaletteScope, PaletteSources, PaletteStep, PaletteTarget, RefRowKind, RefRowView,
+    palette_entries,
 };
 use gitvane_gpui::shortcuts::{FETCH_REPOSITORY_ID, Platform, ShortcutRegistry};
 use shared_types::{CommitNode, Signature};
@@ -142,15 +142,12 @@ fn answers_for_an_older_input_are_dropped() {
     palette.set_query("#old".to_owned());
     let older = palette.generation();
     palette.set_query("#new".to_owned());
-    let commit = PaletteCommit {
-        sha: "a".repeat(40),
-        summary: "old".to_owned(),
-        author: "Ada".to_owned(),
-        matched: Default::default(),
-    };
-    assert!(!palette.apply_commits(older, vec![commit.clone()]));
+    let mut ranking = CommitRanking::new("old");
+    ranking.take(&[node(&"a".repeat(40), "old")]);
+    let commits = ranking.hits();
+    assert!(!palette.apply_commits(older, commits.clone()));
     assert!(palette.commits().is_empty());
-    assert!(palette.apply_commits(palette.generation(), vec![commit]));
+    assert!(palette.apply_commits(palette.generation(), commits));
     assert_eq!(palette.commits().len(), 1);
 }
 
@@ -171,7 +168,7 @@ fn exact_file_matches_come_before_misspelled_ones() {
     let paths = ["src/palete.rs".to_owned(), "src/palette.rs".to_owned()];
     let mut ranking = FileRanking::new("palette");
     ranking.take(&paths);
-    let found: Vec<_> = ranking.hits().into_iter().map(|file| file.path).collect();
+    let found: Vec<_> = ranking.hits().into_iter().map(|file| file.label).collect();
     assert_eq!(found, ["src/palette.rs", "src/palete.rs"]);
 }
 
@@ -194,7 +191,9 @@ fn exact_hits_of_any_kind_come_before_misspelled_ones() {
         "setings",
     );
     assert_eq!(labels(&found).first(), Some(&"setings"));
-    assert!(found.iter().any(|entry| entry.misspelled));
+    let mut sections: Vec<_> = found.iter().map(|entry| entry.section).collect();
+    sections.dedup();
+    assert_eq!(sections, [copy::PALETTE_SECTION_REFS, copy::PALETTE_SECTION_SIMILAR]);
 }
 
 #[test]

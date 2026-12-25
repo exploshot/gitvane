@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, Needle, PaletteCommit, PaletteFile, PaletteMatch, PullRequestRowView, Ranked,
-    RefRowView, RepositorySurface, RowView, short_oid,
+    AgentsMode, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView, RepositorySurface,
+    RowView,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -38,8 +38,8 @@ pub struct CommandPalette {
     session: u64,
     uses: BTreeMap<String, u32>,
     listing: FileListing,
-    files: Vec<PaletteFile>,
-    commits: Vec<PaletteCommit>,
+    files: Vec<PaletteEntry>,
+    commits: Vec<PaletteEntry>,
     searching: bool,
     entries: Vec<PaletteEntry>,
     repository: Option<PaletteRepository>,
@@ -120,11 +120,11 @@ impl CommandPalette {
         self.session
     }
 
-    pub fn files(&self) -> &[PaletteFile] {
+    pub fn files(&self) -> &[PaletteEntry] {
         &self.files
     }
 
-    pub fn commits(&self) -> &[PaletteCommit] {
+    pub fn commits(&self) -> &[PaletteEntry] {
         &self.commits
     }
 
@@ -136,7 +136,7 @@ impl CommandPalette {
         self.searching = true;
     }
 
-    pub fn apply_commits(&mut self, generation: u64, commits: Vec<PaletteCommit>) -> bool {
+    pub fn apply_commits(&mut self, generation: u64, commits: Vec<PaletteEntry>) -> bool {
         let current = generation == self.generation;
         if current {
             self.commits = commits;
@@ -150,7 +150,7 @@ impl CommandPalette {
         }
     }
 
-    pub fn apply_files(&mut self, generation: u64, files: Vec<PaletteFile>) -> bool {
+    pub fn apply_files(&mut self, generation: u64, files: Vec<PaletteEntry>) -> bool {
         let current = generation == self.generation;
         if current {
             self.files = files;
@@ -438,29 +438,31 @@ pub struct PaletteSources<'a> {
     pub repositories: &'a [RowView],
     pub refs: &'a [RefRowView],
     pub pull_requests: &'a [&'a PullRequestRowView],
-    pub files: &'a [PaletteFile],
-    pub commits: &'a [PaletteCommit],
+    pub files: &'a [PaletteEntry],
+    pub commits: &'a [PaletteEntry],
     pub uses: &'a BTreeMap<String, u32>,
     pub repository: Option<PaletteRepository>,
 }
 
-fn entry(
-    key: &str,
-    section: &'static str,
-    label: String,
-    matched: PaletteMatch,
-    target: PaletteTarget,
-) -> PaletteEntry {
-    PaletteEntry {
-        key: key.to_owned(),
-        section,
-        label,
-        misspelled: matched.errors > 0,
-        matched: matched.ranges,
-        detail: None,
-        tokens: Vec::new(),
-        target,
-        disabled_reason: None,
+impl PaletteEntry {
+    pub(super) fn new(
+        key: &str,
+        section: &'static str,
+        label: String,
+        matched: PaletteMatch,
+        target: PaletteTarget,
+    ) -> Self {
+        Self {
+            key: key.to_owned(),
+            section,
+            label,
+            misspelled: matched.errors > 0,
+            matched: matched.ranges,
+            detail: None,
+            tokens: Vec::new(),
+            target,
+            disabled_reason: None,
+        }
     }
 }
 
@@ -489,41 +491,54 @@ fn command_need(id: &str, group: &str, context: Option<&str>) -> PaletteNeed {
     }
 }
 
+struct CommandRow {
+    key: String,
+    label: String,
+    group: Option<&'static str>,
+    target: PaletteTarget,
+    tokens: Vec<String>,
+    need: PaletteNeed,
+}
+
 fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> {
     let platform = sources.registry.platform();
-    let section = copy::PALETTE_SECTION_COMMANDS;
-    let registered = sources.registry.commands("").into_iter().filter_map(|command| {
-        let matched = matched_any(needle, command.label, &[command.group], true)?;
-        let errors = matched.errors;
-        let mut found = entry(
-            command.id,
-            section,
-            command.label.to_owned(),
-            matched,
-            PaletteTarget::Command(command.id),
-        );
-        found.tokens = command.tokens(platform).iter().map(ToString::to_string).collect();
-        found.disabled_reason =
-            command_need(command.id, command.group, command.context).unmet(sources.repository);
-        Some((errors, found))
+    let registered = sources.registry.commands().into_iter().map(|command| CommandRow {
+        key: command.id.to_owned(),
+        label: command.label.to_owned(),
+        group: Some(command.group),
+        target: PaletteTarget::Command(command.id),
+        tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
+        need: command_need(command.id, command.group, command.context),
     });
-    let actions = ACTIONS.iter().filter_map(|spec| {
-        let matched = needle.find(spec.label)?;
-        let errors = matched.errors;
-        let target = PaletteTarget::Action(spec.action);
-        let mut found = entry(spec.key, section, spec.label.to_owned(), matched, target);
-        found.disabled_reason = spec.need.unmet(sources.repository);
-        Some((errors, found))
+    let actions = ACTIONS.iter().map(|spec| CommandRow {
+        key: spec.key.to_owned(),
+        label: spec.label.to_owned(),
+        group: None,
+        target: PaletteTarget::Action(spec.action),
+        tokens: Vec::new(),
+        need: spec.need,
     });
-    let agents = AgentsMode::EVERY.into_iter().filter_map(|mode| {
-        let label = format!("{}{}", copy::PALETTE_ACTION_AGENTS_PREFIX, mode.label());
-        let matched = needle.find(&label)?;
-        let errors = matched.errors;
-        let key = agents_key(mode);
-        let target = PaletteTarget::Action(PaletteAction::Agents(mode));
-        Some((errors, entry(&key, section, label, matched, target)))
+    let agents = AgentsMode::EVERY.into_iter().map(|mode| CommandRow {
+        key: agents_key(mode),
+        label: format!("{}{}", copy::PALETTE_ACTION_AGENTS_PREFIX, mode.label()),
+        group: None,
+        target: PaletteTarget::Action(PaletteAction::Agents(mode)),
+        tokens: Vec::new(),
+        need: PaletteNeed::Nothing,
     });
-    let mut ranked: Vec<_> = registered.chain(actions).chain(agents).collect();
+    let mut ranked: Vec<_> = registered
+        .chain(actions)
+        .chain(agents)
+        .filter_map(|row| {
+            let matched = matched_any(needle, &row.label, row.group.as_slice(), true)?;
+            let errors = matched.errors;
+            let section = copy::PALETTE_SECTION_COMMANDS;
+            let mut found = PaletteEntry::new(&row.key, section, row.label, matched, row.target);
+            found.tokens = row.tokens;
+            found.disabled_reason = row.need.unmet(sources.repository);
+            Some((errors, found))
+        })
+        .collect();
     ranked.sort_by_key(|(errors, found)| (*errors, Reverse(sources.uses.get(&found.key))));
     ranked.into_iter().map(|(_, found)| found).collect()
 }
@@ -557,7 +572,8 @@ fn repositories(rows: &[RowView], needle: &Needle) -> Vec<PaletteEntry> {
         |row, matched| {
             let target = PaletteTarget::Repository(PathBuf::from(&row.path));
             let section = copy::PALETTE_SECTION_REPOSITORIES;
-            let mut found = entry(&row.path, section, row.title.clone(), matched, target);
+            let mut found =
+                PaletteEntry::new(&row.path, section, row.title.clone(), matched, target);
             found.detail = Some(row.display_path.clone());
             found
         },
@@ -570,7 +586,13 @@ fn refs(rows: &[RefRowView], needle: &Needle) -> Vec<PaletteEntry> {
         |row, misspellings| needle.search(&row.label, misspellings),
         |row, matched| {
             let target = PaletteTarget::Ref(row.id.clone());
-            entry(&row.id, copy::PALETTE_SECTION_REFS, row.label.clone(), matched, target)
+            PaletteEntry::new(
+                &row.id,
+                copy::PALETTE_SECTION_REFS,
+                row.label.clone(),
+                matched,
+                target,
+            )
         },
     )
 }
@@ -588,41 +610,16 @@ fn pull_requests(rows: &[&PullRequestRowView], needle: &Needle) -> Vec<PaletteEn
         |row, matched| {
             let target = PaletteTarget::PullRequest(Box::new(row.clone()));
             let section = copy::PALETTE_SECTION_PULL_REQUESTS;
-            let mut found = entry(&row.key, section, pull_request_label(row), matched, target);
+            let mut found =
+                PaletteEntry::new(&row.key, section, pull_request_label(row), matched, target);
             found.detail = Some(row.repository.clone());
             found
         },
     )
 }
 
-fn files(files: &[PaletteFile]) -> impl Iterator<Item = PaletteEntry> {
-    files.iter().map(|file| {
-        entry(
-            &format!("file-{}", file.path),
-            copy::PALETTE_SECTION_FILES,
-            file.path.clone(),
-            file.matched.clone(),
-            PaletteTarget::File(file.path.clone()),
-        )
-    })
-}
-
-fn commits(commits: &[PaletteCommit]) -> impl Iterator<Item = PaletteEntry> {
-    commits.iter().map(|commit| {
-        let mut found = entry(
-            &format!("commit-{}", commit.sha),
-            copy::PALETTE_SECTION_COMMITS,
-            commit.summary.clone(),
-            commit.matched.clone(),
-            PaletteTarget::Commit(commit.sha.clone()),
-        );
-        found.detail = Some(format!("{} {}", short_oid(&commit.sha), commit.author));
-        found
-    })
-}
-
 fn history_search(term: &str) -> PaletteEntry {
-    entry(
+    PaletteEntry::new(
         "history-search",
         copy::PALETTE_SECTION_COMMITS,
         copy::PALETTE_SHOW_ALL_IN_HISTORY.to_owned(),
@@ -648,15 +645,25 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
         entries.extend(pull_requests(sources.pull_requests, &needle));
     }
     if scope.searches_files(term) {
-        entries.extend(files(sources.files));
+        entries.extend_from_slice(sources.files);
     }
     if scope.searches_commits(term) {
-        entries.extend(commits(sources.commits));
+        entries.extend_from_slice(sources.commits);
     }
     entries.sort_by_key(|entry| entry.misspelled);
     let ready = matches!(sources.repository, Some(PaletteRepository::Ready { .. }));
+    let exact = entries.partition_point(|entry| !entry.misspelled);
+    for entry in &mut entries[exact..] {
+        entry.section = copy::PALETTE_SECTION_SIMILAR;
+    }
     if scope.searches_commits(term) && !term.is_empty() && ready {
-        entries.push(history_search(term));
+        let mut search = history_search(term);
+        if exact == 0 && !entries.is_empty() {
+            search.section = copy::PALETTE_SECTION_SIMILAR;
+            entries.push(search);
+        } else {
+            entries.insert(exact, search);
+        }
     }
     entries
 }

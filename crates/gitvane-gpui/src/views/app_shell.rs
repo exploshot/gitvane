@@ -1873,7 +1873,7 @@ impl AppShell {
     fn run_command(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let action = cx
             .global::<ShortcutRegistry>()
-            .commands("")
+            .commands()
             .into_iter()
             .find(|entry| entry.id == id)
             .map(|entry| entry.action());

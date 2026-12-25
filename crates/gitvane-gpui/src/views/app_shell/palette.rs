@@ -4,8 +4,8 @@ use super::*;
 use crate::element_ids::KEY_ENTER;
 use crate::jobs::{JobOutcome, discard, settle};
 use crate::model::{
-    FileListing, FileRanking, PaletteCommit, PaletteEntry, PaletteRepository, PaletteScope,
-    PaletteSources, PaletteTarget, palette_entries,
+    FileListing, FileRanking, PaletteEntry, PaletteRepository, PaletteScope, PaletteSources,
+    PaletteTarget, palette_entries,
 };
 use crate::organisms::palette_child_index;
 use crate::runtime::index_ready::forward_updates;
@@ -204,7 +204,7 @@ impl AppShell {
     fn show_palette_commits(
         &mut self,
         generation: u64,
-        commits: Vec<PaletteCommit>,
+        commits: Vec<PaletteEntry>,
         cx: &mut Context<Self>,
     ) {
         if self.palette.apply_commits(generation, commits) {

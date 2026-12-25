@@ -1082,7 +1082,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         if let Some(reason) = self.refusal(input).await {
             return Ok(UserDecision::Refused(reason));
         }
-        let mut wait = self.waiting.register(&self.grant, sequence, input)?;
+        let mut wait = self.waiting.register(&self.grant, sequence, input).await?;
         let _paused = activity.wait_for_user();
         let asking = self.asking.begin(request_id);
         loop {

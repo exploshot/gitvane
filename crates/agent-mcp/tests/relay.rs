@@ -350,6 +350,7 @@ fn approval(call: &WaitingToolCall) -> ToolCallAnswer {
         argument_sha256: call.argument_sha256.clone(),
         approve: true,
         by: ToolCallAnswerer::App,
+        device: None,
     }
 }
 
@@ -365,16 +366,16 @@ async fn an_approved_call_runs_once_and_other_arguments_wait_again() {
     let run = AskingRun::start().await;
     let first = run.call(2, "first.txt").await;
     let other_arguments = ToolCallAnswer { argument_sha256: DIGEST.to_owned(), ..approval(&first) };
-    no_longer_waits(run.waiting.answer(&other_arguments));
-    run.waiting.answer(&approval(&first)).unwrap();
+    no_longer_waits(run.waiting.answer(other_arguments).await);
+    run.waiting.answer(approval(&first)).await.unwrap();
     assert!(!run.is_error(2).await);
     let approved = ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true };
     assert_eq!(run.last_decision().await, approved);
-    no_longer_waits(run.waiting.answer(&approval(&first)));
+    no_longer_waits(run.waiting.answer(approval(&first)).await);
 
     let second = run.call(3, "second.txt").await;
     assert_ne!(second.argument_sha256, first.argument_sha256);
-    run.waiting.answer(&ToolCallAnswer { approve: false, ..approval(&second) }).unwrap();
+    run.waiting.answer(ToolCallAnswer { approve: false, ..approval(&second) }).await.unwrap();
     assert!(run.is_error(3).await);
     assert!(run.refused_at_once(5, "commit_diff", json!({"path": "second.txt"})).await);
     let same = run.call(4, "first.txt").await;
@@ -394,7 +395,7 @@ async fn a_call_without_an_answer_is_denied_when_its_time_runs_out() {
     let denied = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
     assert_eq!(run.last_decision().await, denied);
     assert!(run.refused_at_once(3, "commit_diff", json!({"path": "second.txt"})).await);
-    no_longer_waits(run.waiting.answer(&approval(&call)));
+    no_longer_waits(run.waiting.answer(approval(&call)).await);
     assert!(run.executor.0.lock().await.is_empty());
 }
 
@@ -407,7 +408,7 @@ async fn a_changed_fence_denies_a_waiting_call() {
         ToolDecision::Denied { source: ToolDecisionSource::RunFence };
     assert!(run.is_error(2).await);
     assert!(started.elapsed() < TOOL_CALL_WAIT);
-    no_longer_waits(run.waiting.answer(&approval(&call)));
+    no_longer_waits(run.waiting.answer(approval(&call)).await);
     assert!(run.executor.0.lock().await.is_empty());
 }
 
@@ -446,7 +447,7 @@ async fn an_allowed_call_runs_while_another_waits_and_a_cancelled_call_cannot_be
         tokio::time::sleep(CHECK_INTERVAL).await;
     }
     assert!(started.elapsed() < TOOL_CALL_WAIT);
-    no_longer_waits(run.waiting.answer(&approval(&call)));
+    no_longer_waits(run.waiting.answer(approval(&call)).await);
     assert_eq!(run.executor.0.lock().await.len(), 1);
 }
 
@@ -472,7 +473,7 @@ async fn the_time_two_calls_wait_side_by_side_is_added_to_the_run_once() {
     let calls = run.waiting.list().unwrap();
     assert_eq!(calls.len(), 2);
     for call in &calls {
-        run.waiting.answer(&approval(call)).unwrap();
+        run.waiting.answer(approval(call)).await.unwrap();
     }
     let ended = ended.await.unwrap();
     assert!(ended >= limit + waited && ended < limit + 2 * waited, "{ended:?}");
@@ -483,7 +484,7 @@ async fn a_resumed_run_keeps_its_once_approved_retrieval_apart_from_document_edg
     let first = AskingRun::start().await;
     first.request(2, "code_tree", json!({})).await;
     let call = first.waiting_call().await;
-    first.waiting.answer(&approval(&call)).unwrap();
+    first.waiting.answer(approval(&call)).await.unwrap();
     assert!(!first.is_error(2).await);
 
     let resumed = AskingRun::resume(first.audit.clone()).await;

@@ -166,11 +166,12 @@ async fn permit(grant: &RunToolGrant, input: &ToolCallInput) -> ToolCallPermit {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     let waiting = WaitingToolCalls::observing(&store).unwrap();
-    let mut wait = waiting.register(grant, 1, input).unwrap();
+    let mut wait = waiting.register(grant, 1, input).await.unwrap();
     let call = waiting.list().unwrap().remove(0);
     let (call_id, argument_sha256) = (call.call_id, call.argument_sha256);
     let by = ToolCallAnswerer::App;
-    waiting.answer(&ToolCallAnswer { call_id, argument_sha256, approve: true, by }).unwrap();
+    let answer = ToolCallAnswer { call_id, argument_sha256, approve: true, by, device: None };
+    waiting.answer(answer).await.unwrap();
     match wait.answer_within(NORMAL_DEADLINE).await.unwrap() {
         CallAnswer::Approved(permit, _) => permit,
         CallAnswer::Denied(_)

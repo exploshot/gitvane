@@ -528,7 +528,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
         serde_json::from_value(json!({"name": "commit_diff", "arguments": {"path": ONLY_SHOWN}}))
             .unwrap();
     let waiting = services.waiting_tool_calls();
-    let mut wait = waiting.register(&grant, 1, &input).unwrap();
+    let mut wait = waiting.register(&grant, 1, &input).await.unwrap();
     let answer = |call_id: &str, argument_sha256: &str| CompanionAction::DecideToolCall {
         call_id: call_id.to_owned(),
         argument_sha256: argument_sha256.to_owned(),
@@ -3409,7 +3409,7 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
         }))
         .unwrap();
         let waiting = services.waiting_tool_calls();
-        let mut wait = waiting.register(&grant, 1, &input).unwrap();
+        let mut wait = waiting.register(&grant, 1, &input).await.unwrap();
         let listed = waiting.list_for_companion().unwrap();
         assert_eq!(listed.len(), 1);
         match loss {
@@ -3436,8 +3436,9 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
             argument_sha256: call.argument_sha256.clone(),
             approve: true,
             by: ToolCallAnswerer::Phone,
+            device: Some(device),
         };
-        assert!(waiting.answer(&late).is_err());
+        assert!(waiting.answer(late).await.is_err());
     }
 }
 
@@ -3449,8 +3450,8 @@ async fn another_phone_or_a_desktop_that_has_the_question_keeps_the_wait_answera
         let device = phone.to_hex();
         allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
             .unwrap();
+        let other = DeviceId::from_bytes([2; 32]);
         if !desktop_answers {
-            let other = DeviceId::from_bytes([2; 32]);
             let mut paired = store::companion_device(&desktop.store, &device).unwrap().unwrap();
             paired.id = other.to_hex();
             paired.fingerprint = other.fingerprint();
@@ -3463,7 +3464,7 @@ async fn another_phone_or_a_desktop_that_has_the_question_keeps_the_wait_answera
             "name": "commit_diff", "arguments": {"path": ONLY_SHOWN}
         }))
         .unwrap();
-        let mut wait = waiting.register(&grant, 1, &input).unwrap();
+        let mut wait = waiting.register(&grant, 1, &input).await.unwrap();
         let calls =
             if desktop_answers { waiting.list() } else { waiting.list_for_companion() }.unwrap();
         assert_eq!(calls.len(), 1);
@@ -3471,14 +3472,18 @@ async fn another_phone_or_a_desktop_that_has_the_question_keeps_the_wait_answera
         assert!(matches!(wait.answer_within(Duration::ZERO).await.unwrap(), CallAnswer::Pending));
         let call = &calls[0];
         let by = if desktop_answers { ToolCallAnswerer::App } else { ToolCallAnswerer::Phone };
-        waiting
-            .answer(&shared_types::agent_tooling::ToolCallAnswer {
-                call_id: call.call_id.clone(),
-                argument_sha256: call.argument_sha256.clone(),
-                approve: true,
-                by,
-            })
-            .unwrap();
+        let answer = |device| shared_types::agent_tooling::ToolCallAnswer {
+            call_id: call.call_id.clone(),
+            argument_sha256: call.argument_sha256.clone(),
+            approve: true,
+            by,
+            device,
+        };
+        if !desktop_answers {
+            let refused = waiting.answer(answer(Some(device))).await.unwrap_err();
+            assert!(matches!(refused, Error::Companion { reason: CompanionRejection::NotPaired }));
+        }
+        waiting.answer(answer((!desktop_answers).then(|| other.to_hex()))).await.unwrap();
         assert!(
             matches!(wait.answer_within(Duration::ZERO).await.unwrap(), CallAnswer::Approved(_, answerer) if answerer == by)
         );
@@ -3498,7 +3503,7 @@ async fn a_phone_right_removed_through_another_store_handle_refuses_the_wait() {
         "name": "commit_diff", "arguments": {"path": ONLY_SHOWN}
     }))
     .unwrap();
-    let mut wait = waiting.register(&grant, 1, &input).unwrap();
+    let mut wait = waiting.register(&grant, 1, &input).await.unwrap();
     assert_eq!(waiting.list_for_companion().unwrap().len(), 1);
     let peer = store::open_peer_sql_store(desktop._directory.path()).unwrap();
     let answer = async {

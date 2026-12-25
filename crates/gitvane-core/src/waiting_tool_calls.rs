@@ -26,10 +26,18 @@ impl HostedToolCall {
     }
 
     pub async fn answer(self, approve: bool, by: ToolCallAnswerer) -> Result<()> {
+        self.send(approve, by, None).await
+    }
+
+    pub async fn answer_from_phone(self, approve: bool, device: String) -> Result<()> {
+        self.send(approve, ToolCallAnswerer::Phone, Some(device)).await
+    }
+
+    async fn send(self, approve: bool, by: ToolCallAnswerer, device: Option<String>) -> Result<()> {
         let WaitingToolCall { call_id, argument_sha256, .. } = self.call;
-        let answer = ToolCallAnswer { call_id, argument_sha256, approve, by };
+        let answer = ToolCallAnswer { call_id, argument_sha256, approve, by, device };
         match self.host {
-            ToolCallHost::Here(services) => services.waiting_tool_calls().answer(&answer),
+            ToolCallHost::Here(services) => services.waiting_tool_calls().answer(answer).await,
             ToolCallHost::Elsewhere(host) => {
                 host.agent_run(AgentRunOperation::AnswerToolCall(answer)).await.map(drop)
             }

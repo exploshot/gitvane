@@ -429,7 +429,7 @@ pub async fn execute(
             if !calls.iter().any(|call| call.call_id == answer.call_id) {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting });
             }
-            services.waiting_tool_calls().answer(&answer)?;
+            services.waiting_tool_calls().answer(answer).await?;
             Ok(AgentRunResult::ToolCallAnswered)
         }
     }

@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
-use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::companion::{
     COMPANION_AGENT_START_TARGET, COMPANION_FILE_STAGING_TARGET, CompanionAction,
     CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
@@ -903,7 +903,7 @@ impl CompanionHost {
         let shown = shown_call(waiting, call_id, argument_sha256)?;
         Ok(Box::pin(async move {
             right.require()?;
-            shown.answer(approve, ToolCallAnswerer::Phone).await
+            shown.answer_from_phone(approve, right.device).await
         }))
     }
 

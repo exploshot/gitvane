@@ -95,8 +95,8 @@ pub fn history_purge_confirm_hint(name: &str) -> String {
 
 pub fn history_purge_size_estimate(bytes: u64) -> String {
     format!(
-        "Blobs still in history but not in the current commit could recover up to {} before \
-         compression and retained references. Blobs still at HEAD are not counted.",
+        "The listed blobs that are not in the current commit could recover up to {} before \
+         compression and retained references. Listed blobs still at HEAD are not counted.",
         super::managed::scaled_bytes(u128::from(bytes))
     )
 }

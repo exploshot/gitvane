@@ -980,7 +980,7 @@ impl RepositoryView {
     }
 
     fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.history_purge.is_open() {
+        if self.history_purge.is_open() && !self.operations.panel_open() {
             return self.history_purge_panel(cx).map(IntoElement::into_any_element);
         }
         (self.operations.panel_open()
@@ -997,6 +997,7 @@ impl RepositoryView {
                 .scroll_y(REPOSITORY_OVERLAY_ID)
                 .children(self.operation_panels(cx).into_iter().map(fill_overlay))
                 .children(self.settings_panel(cx).map(fill_overlay))
+                .children(self.history_purge_panel(cx).map(fill_overlay))
                 .children(self.release_panel(cx).map(fill_overlay))
                 .children(self.branch_review_panel(cx).map(fill_overlay))
                 .into_any_element()

@@ -54,7 +54,7 @@ fn find_select_and_preview_a_purge_through_the_real_scheduler() {
     let preview = tokio.block_on(session.mutate_with_job(
         canonical,
         MutationOperation::PurgeHistory { request },
-        purge_job_id(0),
+        purge_job_id().expect("job id"),
     ));
     assert!(preview.is_ok(), "{preview:?}");
 }

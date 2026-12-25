@@ -6,11 +6,14 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use git2::{
     Delta, Diff, DiffFile, DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime,
     ObjectType, Oid, Reference, Repository, RepositoryState, Signature, Tree,
 };
+use rustix::fs::Access;
+use rustix::io::Errno;
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
     DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
@@ -35,6 +38,8 @@ pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const CLEANUP_STAMP: &str = "last-cleanup";
 const DISCARD_MESSAGE_VERSION: u32 = 1;
 const REMOVED_WORKTREE_IN_OPERATION: &str =
     "a merge, rebase or similar operation is still in progress in this worktree";
@@ -874,14 +879,52 @@ pub(crate) fn delete_all_discards(
     Ok(removed)
 }
 
+fn cleanup_due(path: &Path, now: SystemTime) -> Result<bool, Error> {
+    let last = match fs::symlink_metadata(path).and_then(|stamp| stamp.modified()) {
+        Ok(last) => last,
+        Err(error) if is_absent(&error) => return Ok(true),
+        Err(error) => return Err(io_error(path, error)),
+    };
+    Ok(last > now || last + CLEANUP_INTERVAL <= now)
+}
+
+fn is_writable(directory: &Path) -> Result<bool, Error> {
+    match rustix::fs::access(directory, Access::WRITE_OK) {
+        Ok(()) => Ok(true),
+        Err(Errno::ACCESS | Errno::PERM | Errno::ROFS) => Ok(false),
+        Err(error) => Err(io_error(directory, error.into())),
+    }
+}
+
+pub fn expire_discards(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<usize, Error> {
+    let repo = open_repository(repo_path)?;
+    if repo.is_bare() || discard_refs(&repo)?.is_empty() || !is_writable(repo.commondir())? {
+        return Ok(0);
+    }
+    let stamp = marker_path(&repo, CLEANUP_STAMP);
+    if !cleanup_due(&stamp, SystemTime::now())? {
+        return Ok(0);
+    }
+    let Some(_lease) = crate::checkout_reservations::try_lock_common(repo.commondir())? else {
+        return Ok(0);
+    };
+    if !cleanup_due(&stamp, SystemTime::now())? {
+        return Ok(0);
+    }
+    crate::ref_ledger::remove_marker(OPERATION, &repo, DISCARD_FAMILY, CLEANUP_STAMP)?;
+    mark(&repo, CLEANUP_STAMP)?;
+    cleanup(&repo, None, environment, &mut 0)
+}
+
 // NGG-4365: oldest evicted first; a blob shared by entries counts once.
 fn cleanup(
     repo: &Repository,
     kept: Option<&str>,
     environment: GitEnvironmentPolicy,
     evicted: &mut usize,
-) -> Result<(), Error> {
+) -> Result<usize, Error> {
     let now = unix_now()?;
+    let mut removed = 0;
     let mut unreadable = Ok(());
     let mut entries = Vec::new();
     let glob = format!("{DISCARD_REF_PREFIX}*");
@@ -911,12 +954,14 @@ fn cleanup(
             Ok(reference) => {
                 remove_entry(repo, &reference, environment)?;
                 *evicted += usize::from(!expired);
+                removed += 1;
             }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_error(error)),
         }
     }
-    unreadable
+    unreadable?;
+    Ok(removed)
 }
 
 pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcome, Error> {

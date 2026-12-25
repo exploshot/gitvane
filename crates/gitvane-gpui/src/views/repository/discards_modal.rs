@@ -58,7 +58,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_discards(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_discards(&mut self, cx: &mut Context<Self>) {
         let listing = self.runtime.list_discards(self.discards_modal.path.clone());
         self.spawn_tracked(copy::DISCARDS_LOADING, listing, cx, |view, outcome, cx| {
             if let Err(error) = &outcome {

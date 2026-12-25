@@ -351,6 +351,33 @@ impl DashboardSession {
         self.mutate_scheduled(path, operation, None).await
     }
 
+    pub async fn expire_discards(&self, path: PathBuf) -> Result<usize> {
+        let scope = Arc::clone(&self.scope);
+        let gate = Arc::clone(&self.gate);
+        run_blocking(SESSION_OPERATION, move || {
+            let admission = Arc::new(scope.admit(&path)?);
+            let guard = match gate.try_acquire_shared(Arc::clone(&admission)) {
+                Ok(guard) => guard,
+                Err(error) if error.class() == shared_errors::ErrorClass::Busy => return Ok(0),
+                Err(error) => return Err(error),
+            };
+            let mut removed = 0;
+            guard.execute_with_publication(&mut |checkpoint| {
+                scope.validate_repository_admission(&admission)?;
+                checkpoint()?;
+                removed = admission.with_binding(|| {
+                    git_engine::expire_discards(
+                        utf8_path(admission.canonical())?,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    )
+                })?;
+                Ok(())
+            })?;
+            Ok(removed)
+        })
+        .await
+    }
+
     pub async fn mutate_with_job(
         &self,
         path: PathBuf,

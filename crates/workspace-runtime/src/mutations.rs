@@ -994,6 +994,11 @@ pub trait MutationAdmission: Send + Sync {
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error>;
 
+    fn try_acquire_shared(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error>;
+
     fn acquire(&self, admission: Arc<RepositoryAdmission>)
     -> Result<Box<dyn MutationGuard>, Error>;
 

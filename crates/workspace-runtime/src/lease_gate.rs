@@ -257,6 +257,18 @@ impl MutationAdmission for LeaseMutationAdmission {
         )
     }
 
+    fn try_acquire_shared(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Shared,
+            MutationLeaseScope::Repository,
+            Duration::ZERO,
+        )
+    }
+
     fn acquire_for_operation(
         &self,
         admission: Arc<RepositoryAdmission>,

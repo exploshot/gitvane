@@ -442,6 +442,21 @@ impl RepositoryView {
         );
     }
 
+    fn expire_discards(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_path() {
+            return;
+        }
+        let expiring = self.runtime.expire_discards(self.path.clone());
+        self.spawn_restore(expiring, cx, |view, outcome, cx| match outcome {
+            Ok(removed) => {
+                if removed > 0 && view.discards_modal_open() {
+                    view.load_discards(cx);
+                }
+            }
+            Err(error) => view.report_operation_error(copy::DISCARD_CLEANUP_WARNING, &error, cx),
+        });
+    }
+
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
         self.load_branch_protection(cx);
         self.load_identity(cx);
@@ -479,6 +494,7 @@ impl RepositoryView {
             self.resolve_picture_origin(cx);
             self.load_attached_tracker_bindings(false, cx);
             self.refresh_code_index(cx);
+            self.expire_discards(cx);
         }
     }
 

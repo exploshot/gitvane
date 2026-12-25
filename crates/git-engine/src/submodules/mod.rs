@@ -338,13 +338,18 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
+    let folder = workdir.join(&exact);
+    let store = match has_git_entry(&folder)? {
+        true => None,
+        false => stored_module(&repository, &name, &exact)?,
+    };
+    if let Some(store) = &store {
+        require_store_of_folder(store, &folder)?;
+    }
     // git2's sync() only overwrites an existing config entry.
     submodule.init(false).map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
-    if has_git_entry(&workdir.join(&exact))? {
-        return Ok(());
-    }
-    let Some(store) = stored_module(&repository, &name, &exact)? else {
+    let Some(store) = store else {
         return Ok(());
     };
     let config = store.join(STORE_CONFIG_FILE);
@@ -738,7 +743,6 @@ fn relink_module_store(
     link_git_directory(&folder, &store)?;
     require_owned_child_gitdir(repository, workdir, path)?;
     require_store_address(repository, &store, url, source)?;
-    require_store_of_folder(&store, &folder)?;
     adopt_module_store(&store, &folder)?;
     Ok(true)
 }
@@ -765,32 +769,57 @@ fn require_store_address(
     }
 }
 
-fn require_store_of_folder(store: &Path, folder: &Path) -> Result<(), Error> {
+fn require_store_of_folder(store: &Path, folder: &Path) -> Result<Option<Config>, Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     for file in [STORE_WORKTREE_CONFIG_FILE, STORE_CONFIG_FILE] {
-        let mut config = Config::open(&store.join(file)).map_err(failed)?;
+        let config = Config::open(&store.join(file)).map_err(failed)?;
         let recorded = match config.get_path(WORKTREE_CONFIG_KEY) {
             Ok(recorded) => store.join(recorded),
             Err(error) if error.code() == ErrorCode::NotFound => continue,
             Err(error) => return Err(failed(error)),
         };
         return match recorded.canonicalize() {
-            Ok(real) if real == folder => Ok(()),
+            Ok(real) if real == folder => Ok(None),
             Ok(_) => Err(Error::Validation { reason: SUBMODULE_STORE_FOREIGN.to_owned() }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let moved = folder.to_str().ok_or_else(|| Error::RepositoryPathUnavailable {
-                    path: folder.to_path_buf(),
-                })?;
-                config.set_str(WORKTREE_CONFIG_KEY, moved).map_err(failed)
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Some(config)),
             Err(error) => Err(repository_directory_error(&recorded, error)),
         };
+    }
+    Ok(None)
+}
+
+fn require_nothing_staged(store: &Path) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let index = store.join(STORE_INDEX_FILE);
+    match index.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(repository_directory_error(&index, error)),
+    }
+    let child = Repository::open_bare(store).map_err(failed)?;
+    let head = match child.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(failed)?),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(failed(error)),
+    };
+    let staged = child.diff_tree_to_index(head.as_ref(), None, None).map_err(failed)?;
+    if staged.deltas().len() > 0 {
+        return Err(Error::Validation { reason: SUBMODULE_STORE_STAGED.to_owned() });
     }
     Ok(())
 }
 
 fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
-    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let moved = require_store_of_folder(store, folder)?;
+    require_nothing_staged(store)?;
+    if let Some(mut config) = moved {
+        let target = folder
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: folder.to_path_buf() })?;
+        config
+            .set_str(WORKTREE_CONFIG_KEY, target)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    }
     let child = open_repository_path(folder)?;
     let real = child
         .workdir()
@@ -801,21 +830,11 @@ fn adopt_module_store(store: &Path, folder: &Path) -> Result<(), Error> {
         return Err(Error::Validation { reason: SUBMODULE_STORE_FOREIGN.to_owned() });
     }
     let index = store.join(STORE_INDEX_FILE);
-    match index.symlink_metadata() {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(repository_directory_error(&index, error)),
+    match std::fs::remove_file(&index) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(repository_directory_error(&index, error)),
     }
-    let head = match child.head() {
-        Ok(head) => Some(head.peel_to_tree().map_err(failed)?),
-        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
-        Err(error) => return Err(failed(error)),
-    };
-    let staged = child.diff_tree_to_index(head.as_ref(), None, None).map_err(failed)?;
-    if staged.deltas().len() > 0 {
-        return Err(Error::Validation { reason: SUBMODULE_STORE_STAGED.to_owned() });
-    }
-    std::fs::remove_file(&index).map_err(|error| repository_directory_error(&index, error))
 }
 
 fn require_no_agent_git_directory(

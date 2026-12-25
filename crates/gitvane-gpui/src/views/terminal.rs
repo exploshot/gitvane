@@ -41,6 +41,8 @@ pub enum TerminalViewEvent {
     PanelAction(TerminalPanelAction),
 }
 
+type SearchSummary = (Option<usize>, usize);
+
 pub struct TerminalView {
     id: TerminalTabId,
     session: Session,
@@ -251,7 +253,7 @@ impl TerminalView {
     fn apply_search_step(
         &mut self,
         generation: u64,
-        outcome: Result<(Option<FindHit>, (Option<usize>, usize)), Error>,
+        outcome: Result<(Option<FindHit>, SearchSummary), Error>,
         cx: &mut Context<Self>,
     ) {
         if !self.search_gate.admits(generation) {
@@ -298,7 +300,7 @@ impl TerminalView {
     fn apply_search_summary(
         &mut self,
         generation: u64,
-        outcome: Result<(Option<usize>, usize), Error>,
+        outcome: Result<SearchSummary, Error>,
         cx: &mut Context<Self>,
     ) {
         self.search_refreshing = false;

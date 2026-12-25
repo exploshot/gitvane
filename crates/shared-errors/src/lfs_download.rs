@@ -54,4 +54,16 @@ pub enum LfsDownloadRefusal {
     RemoteNeedsConsent,
     #[error("downloading a Git LFS file is not available for remote workspaces yet")]
     RemoteWorkspace,
+    #[error("the .lfsconfig file of this repository could not be read, so nothing is downloaded")]
+    SettingsUnreadable,
+    #[error(
+        "the Git configuration only allows Git LFS transfers over SSH, which GitVane does not have"
+    )]
+    TransferUnsupported,
+    #[error(
+        "the address is on this computer or in a private network that is not the one of the repository's server"
+    )]
+    AddressNotAllowed,
+    #[error("the server only accepts a Negotiate or NTLM sign-in, which GitVane does not have")]
+    SignInUnsupported,
 }

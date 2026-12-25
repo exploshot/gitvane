@@ -108,28 +108,36 @@ fn add_entries(
     Ok(())
 }
 
+pub(crate) type Specificity = (usize, usize, bool);
+
 pub(crate) fn applies_to(pattern: &str, remote: &Url) -> bool {
+    specificity(pattern, remote).is_some()
+}
+
+pub(crate) fn specificity(pattern: &str, remote: &Url) -> Option<Specificity> {
     let parsed = if pattern.contains(SCHEME_SEPARATOR) {
         Url::parse(pattern)
     } else {
         Url::parse(&format!("{}{SCHEME_SEPARATOR}{pattern}", remote.scheme()))
     };
-    let Ok(pattern) = parsed else { return false };
+    let pattern = parsed.ok()?;
     let path = pattern.path().trim_end_matches(PATH_SEPARATOR);
-    pattern.scheme() == remote.scheme()
+    let names_user = !pattern.username().is_empty();
+    let applies = pattern.scheme() == remote.scheme()
         && pattern.port_or_known_default() == remote.port_or_known_default()
-        && (pattern.username().is_empty() || pattern.username() == remote.username())
-        && matches_host(pattern.host_str(), remote.host_str())
+        && (!names_user || pattern.username() == remote.username())
         && remote
             .path()
             .strip_prefix(path)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEPARATOR))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEPARATOR));
+    let named_labels = named_labels(pattern.host_str()?, remote.host_str()?)?;
+    applies.then_some((named_labels, path.len(), names_user))
 }
 
-fn matches_host(pattern: Option<&str>, host: Option<&str>) -> bool {
-    let (Some(pattern), Some(host)) = (pattern, host) else { return false };
+fn named_labels(pattern: &str, host: &str) -> Option<usize> {
     let host: Vec<&str> = host.split(LABEL_SEPARATOR).collect();
     let pattern: Vec<&str> = pattern.split(LABEL_SEPARATOR).collect();
-    pattern.len() == host.len()
-        && pattern.iter().zip(&host).all(|(wanted, label)| *wanted == ANY_LABEL || wanted == label)
+    let matches = pattern.len() == host.len()
+        && pattern.iter().zip(&host).all(|(wanted, label)| *wanted == ANY_LABEL || wanted == label);
+    matches.then(|| pattern.iter().filter(|label| **label != ANY_LABEL).count())
 }

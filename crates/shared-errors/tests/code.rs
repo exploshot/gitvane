@@ -128,6 +128,10 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
+        LfsDownloadRefusal::SettingsUnreadable,
+        LfsDownloadRefusal::TransferUnsupported,
+        LfsDownloadRefusal::AddressNotAllowed,
+        LfsDownloadRefusal::SignInUnsupported,
     ];
     assert!(reasons.len() >= 23);
     let mut codes = HashSet::new();
@@ -160,6 +164,10 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::StoreFull => "lfs_download_store_full",
             LfsDownloadRefusal::RemoteNeedsConsent => "lfs_download_remote_needs_consent",
             LfsDownloadRefusal::RemoteWorkspace => "lfs_download_remote_workspace",
+            LfsDownloadRefusal::SettingsUnreadable => "lfs_download_settings_unreadable",
+            LfsDownloadRefusal::TransferUnsupported => "lfs_download_transfer_unsupported",
+            LfsDownloadRefusal::AddressNotAllowed => "lfs_download_address_not_allowed",
+            LfsDownloadRefusal::SignInUnsupported => "lfs_download_sign_in_unsupported",
         };
         let error = Error::LfsDownload { host: Some("example.test".to_owned()), reason };
         assert_eq!(error.code(), expected);

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -8,10 +9,11 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use git2::{Config, ConfigLevel, Oid, Repository};
+use git2::{Config, ErrorCode, FileMode, Oid, Repository};
 use shared_errors::{Error, LfsDownloadRefusal};
 
 use crate::GitEnvironmentPolicy;
+use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
 use crate::lfs_pointer::{LfsObject, lfs_storage_root, store_object, stored_object};
 use crate::lfs_server::{LfsServer, configured_file_addresses};
@@ -44,6 +46,15 @@ const SOURCE_CONFIGURED: &str = "the Git LFS download is configured already";
 const SOURCE_FAILED: &str = "the Git LFS download ended unexpectedly";
 const NOT_UTF8: &str = "the repository path is not valid UTF-8";
 const INVALID_EXTENSION: &str = "is not a usable Git LFS extension";
+const SHARED_PRIORITY: &str = "has the priority of another Git LFS extension";
+const LOWEST_PRIORITY: u32 = 0;
+const PATH_PLACEHOLDER: &str = "%f";
+const WORD_SEPARATOR: &str = " ";
+const PATTERN_MARKERS: [char; 2] = ['!', '#'];
+const DIRECTORY_SEPARATOR: char = '/';
+const ESCAPE: char = '\\';
+const NOT_A_FILE: &str = "the Git LFS configuration is not a regular file";
+const CONFIG_TOO_LARGE: &str = "the Git LFS configuration is too large";
 
 pub struct LeftPointer {
     pub path: PathBuf,
@@ -86,11 +97,18 @@ pub(crate) struct FetchRules {
     exclude: Option<SparsePatterns>,
     skips: bool,
     tracked: Option<Config>,
+    unread: Option<Error>,
 }
 
 impl FetchRules {
     fn read(repo: &Repository, config: &Config, targets: &[(PathBuf, Oid)]) -> Result<Self, Error> {
-        let tracked = tracked_config(repo, targets)?;
+        let (tracked, unread) = match tracked_config(repo, targets) {
+            Ok(tracked) => (tracked, None),
+            Err(error) => {
+                tracing::warn!(%error, "the tracked Git LFS configuration was not read");
+                (None, Some(refused(LfsDownloadRefusal::SettingsUnreadable)))
+            }
+        };
         let folds = optional_config(config.get_bool(IGNORE_CASE), OPERATION)? == Some(true);
         let patterns = |key: &str| -> Result<Option<SparsePatterns>, Error> {
             let configured = match optional_config(config.get_string(key), OPERATION)? {
@@ -100,20 +118,21 @@ impl FetchRules {
                     None => None,
                 },
             };
-            Ok(configured.and_then(|list| {
+            let configured = configured.filter(|list| !list.trim().is_empty());
+            Ok(configured.map(|list| {
                 let lines: Vec<_> = list
                     .split(PATTERN_SEPARATOR)
                     .map(str::trim)
+                    .map(normalized)
                     .filter(|pattern| !pattern.is_empty())
                     .collect();
-                (!lines.is_empty())
-                    .then(|| SparsePatterns::from_patterns(lines.join("\n").as_bytes(), folds))
+                SparsePatterns::from_patterns(lines.join("\n").as_bytes(), folds)
             }))
         };
         let skips = std::env::var(SKIP_VARIABLE)
             .is_ok_and(|value| Config::parse_bool(value).is_ok_and(|skips| skips));
         let (include, exclude) = (patterns(FETCH_INCLUDE)?, patterns(FETCH_EXCLUDE)?);
-        Ok(Self { include, exclude, skips, tracked })
+        Ok(Self { include, exclude, skips, tracked, unread })
     }
 
     fn declines(&self, path: &Path) -> bool {
@@ -124,46 +143,69 @@ impl FetchRules {
     }
 }
 
+fn normalized(pattern: &str) -> String {
+    let mut normalized = String::new();
+    let mut characters = pattern.trim_end_matches(DIRECTORY_SEPARATOR).chars().peekable();
+    while let Some(character) = characters.next() {
+        let escaped = characters.next_if(|next| character == ESCAPE && !next.is_alphanumeric());
+        if let Some(escaped) = escaped {
+            normalized.extend([character, escaped]);
+        } else if !matches!(character, DIRECTORY_SEPARATOR | ESCAPE) {
+            normalized.push(character);
+        } else if !normalized.ends_with(DIRECTORY_SEPARATOR) {
+            normalized.push(DIRECTORY_SEPARATOR);
+        }
+    }
+    if normalized.starts_with(PATTERN_MARKERS) {
+        normalized.insert(0, ESCAPE);
+    }
+    normalized
+}
+
 fn tracked_config(repo: &Repository, targets: &[(PathBuf, Oid)]) -> Result<Option<Config>, Error> {
     let target = targets.iter().find(|(path, _)| path == Path::new(LFS_CONFIG_FILE));
     let content = match target {
-        Some((_, id)) => committed_config(repo, *id)?,
+        Some((_, id)) => Some(committed_config(repo, *id)?),
         None => match worktree_config(repo)? {
             Some(content) => Some(content),
-            None => match repo.head().and_then(|head| head.peel_to_tree()) {
-                Ok(tree) => match tree.get_name(LFS_CONFIG_FILE) {
-                    Some(entry) => committed_config(repo, entry.id())?,
-                    None => None,
-                },
-                Err(error) => {
-                    tracing::debug!(%error, "no commit holds a Git LFS configuration");
-                    None
-                }
-            },
+            None => recorded_config(repo)?.map(|id| committed_config(repo, id)).transpose()?,
         },
     };
     let Some(content) = content else { return Ok(None) };
-    let mut config = Config::new().map_err(git_failure)?;
-    let parsed = std::str::from_utf8(&content).map_err(failed).and_then(|text| {
-        config.add_buffer_with_repo(text, ConfigLevel::App, None).map_err(git_failure)
-    });
-    match parsed {
-        Ok(()) => Ok(Some(config)),
-        Err(error) => {
-            tracing::warn!(%error, "the tracked Git LFS configuration was not read");
-            Ok(None)
+    let text = std::str::from_utf8(&content).map_err(failed)?;
+    Config::create_from_str(text).map(Some).map_err(git_failure)
+}
+
+fn recorded_config(repo: &Repository) -> Result<Option<Oid>, Error> {
+    let regular = [i32::from(FileMode::Blob), i32::from(FileMode::BlobExecutable)];
+    let checked = |id: Oid, mode: i32| {
+        if regular.contains(&mode) { Ok(Some(id)) } else { Err(failed(NOT_A_FILE)) }
+    };
+    if !repo.is_bare() {
+        let index = repo.index().map_err(git_failure)?;
+        if let Some(entry) = index.get_path(Path::new(LFS_CONFIG_FILE), 0) {
+            return checked(entry.id, i32::try_from(entry.mode).map_err(failed)?);
         }
+    }
+    let tree = match repo.head() {
+        Ok(head) => head.peel_to_tree().map_err(git_failure)?,
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(git_failure(error)),
+    };
+    match tree.get_name(LFS_CONFIG_FILE) {
+        Some(entry) => checked(entry.id(), entry.filemode()),
+        None => Ok(None),
     }
 }
 
-fn committed_config(repo: &Repository, id: Oid) -> Result<Option<Vec<u8>>, Error> {
+fn committed_config(repo: &Repository, id: Oid) -> Result<Vec<u8>, Error> {
     let (size, _) = repo.odb().and_then(|odb| odb.read_header(id)).map_err(git_failure)?;
     if size > MAX_LFS_CONFIG_BYTES {
-        tracing::warn!(size, "the tracked Git LFS configuration is too large");
-        return Ok(None);
+        return Err(failed(CONFIG_TOO_LARGE));
     }
-    let object = repo.find_object(id, None).map_err(git_failure)?;
-    Ok(object.as_blob().map(|blob| blob.content().to_vec()))
+    repo.find_blob(id).map(|blob| blob.content().to_vec()).map_err(git_failure)
 }
 
 fn worktree_config(repo: &Repository) -> Result<Option<Vec<u8>>, Error> {
@@ -175,28 +217,48 @@ fn worktree_config(repo: &Repository) -> Result<Option<Vec<u8>>, Error> {
     let file = match opened {
         Ok(file) => file,
         Err(error) if is_absent(&error) => return Ok(None),
-        Err(error) => {
-            tracing::warn!(%error, "the Git LFS configuration was not read");
-            return Ok(None);
-        }
+        Err(error) => return Err(failed(error)),
     };
     if !file.metadata().map_err(failed)?.is_file() {
-        return Ok(None);
+        return Err(failed(NOT_A_FILE));
     }
     let mut content = Vec::new();
     file.take(MAX_LFS_CONFIG_BYTES as u64 + 1).read_to_end(&mut content).map_err(failed)?;
     if content.len() > MAX_LFS_CONFIG_BYTES {
-        tracing::warn!("the Git LFS configuration is too large");
-        return Ok(None);
+        return Err(failed(CONFIG_TOO_LARGE));
     }
     Ok(Some(content))
 }
 
 pub(crate) struct Extension {
     pub(crate) name: String,
-    pub(crate) clean: String,
-    pub(crate) smudge: String,
-    priority: i64,
+    clean: Option<String>,
+    smudge: Option<String>,
+    priority: u32,
+}
+
+impl Extension {
+    pub(crate) fn clean(&self, path: &Path) -> Result<OsString, Error> {
+        self.script(self.clean.as_deref(), path)
+    }
+
+    pub(crate) fn smudge(&self, path: &Path) -> Result<OsString, Error> {
+        self.script(self.smudge.as_deref(), path)
+    }
+
+    fn script(&self, command: Option<&str>, path: &Path) -> Result<OsString, Error> {
+        let mut script = OsString::new();
+        for word in command.into_iter().flat_map(str::split_whitespace) {
+            let pieces: Vec<_> = word.split(PATH_PLACEHOLDER).map(OsStr::new).collect();
+            let word = pieces.join(path.as_os_str());
+            script.push(quoted(&word));
+            script.push(WORD_SEPARATOR);
+        }
+        if script.is_empty() {
+            return Err(failed(format_args!("'{}' {INVALID_EXTENSION}", self.name)));
+        }
+        Ok(script)
+    }
 }
 
 pub(crate) fn extensions(config: &Config) -> Result<Vec<Extension>, Error> {
@@ -217,23 +279,33 @@ pub(crate) fn extensions(config: &Config) -> Result<Vec<Extension>, Error> {
     Ok(extensions)
 }
 
+pub(crate) fn extensions_in_order(config: &Config) -> Result<Vec<Extension>, Error> {
+    let extensions = extensions(config)?;
+    match extensions.windows(2).find(|pair| pair[0].priority == pair[1].priority) {
+        Some(pair) => Err(failed(format_args!("'{}' {SHARED_PRIORITY}", pair[1].name))),
+        None => Ok(extensions),
+    }
+}
+
 fn extension(config: &Config, name: String) -> Result<Extension, Error> {
-    let invalid = || failed(format_args!("'{name}' {INVALID_EXTENSION}"));
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err(failed(format_args!("'{name}' {INVALID_EXTENSION}")));
+    }
     let value = |key: &str| {
         let key = format!("{EXTENSION_PREFIX}{name}.{key}");
         optional_config(config.get_string(&key), OPERATION)
     };
-    let command =
-        |key: &str| value(key)?.filter(|command| !command.trim().is_empty()).ok_or_else(invalid);
-    let (clean, smudge) = (command(EXTENSION_CLEAN)?, command(EXTENSION_SMUDGE)?);
-    let priority = match value(EXTENSION_PRIORITY)? {
-        Some(priority) => priority.trim().parse().map_err(|_| invalid())?,
-        None => 0,
-    };
-    if name.is_empty() || name.contains(char::is_whitespace) {
-        return Err(invalid());
-    }
-    Ok(Extension { name, clean, smudge, priority })
+    let (clean, smudge) = (value(EXTENSION_CLEAN)?, value(EXTENSION_SMUDGE)?);
+    let priority = value(EXTENSION_PRIORITY)?.and_then(|priority| priority.trim().parse().ok());
+    Ok(Extension {
+        clean,
+        smudge,
+        priority: match priority {
+            Some(priority) => priority,
+            None => LOWEST_PRIORITY,
+        },
+        name,
+    })
 }
 
 pub(crate) fn extension_line(order: usize, name: &str, hash: &str) -> String {
@@ -275,7 +347,9 @@ impl LfsFetches {
         targets: &[(PathBuf, Oid)],
     ) -> Result<(), Error> {
         if self.rules.is_none() {
-            self.rules = Some(FetchRules::read(repo, config, targets)?);
+            let mut rules = FetchRules::read(repo, config, targets)?;
+            self.halted = rules.unread.take();
+            self.rules = Some(rules);
         }
         Ok(())
     }
@@ -298,11 +372,15 @@ impl LfsFetches {
     ) {
         let fetched = free_space(repo).and_then(|free| {
             let admitted = self.admit(objects, free);
-            let missing = copy_from_local_remotes(repo, config, admitted, is_cancelled)?;
+            let (missing, failure) = copy_from_local_remotes(repo, config, admitted, is_cancelled)?;
             if missing.is_empty() || is_cancelled() {
                 return Ok(Vec::new());
             }
-            fetch_objects(&self.server(repo, config, environment)?, &missing, is_cancelled)
+            let server = self.server(repo, config, environment).map_err(|error| match failure {
+                Some(failure) => failure,
+                None => error,
+            })?;
+            fetch_objects(&server, &missing, is_cancelled)
         });
         match fetched {
             Ok(failed) => self
@@ -408,25 +486,26 @@ fn copy_from_local_remotes(
     config: &Config,
     mut missing: Vec<LfsObject>,
     is_cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<LfsObject>, Error> {
+) -> Result<(Vec<LfsObject>, Option<Error>), Error> {
     let mut addresses = configured_file_addresses(repo, config)?;
     for name in &repo.remotes().map_err(git_failure)? {
         let remote = repo.find_remote(name.map_err(git_failure)?).map_err(git_failure)?;
         addresses.push(fetch_url(&remote)?.to_owned());
     }
+    let mut failure = None;
     for address in addresses {
         let source = match local_source(repo, &address) {
             Ok(Some(source)) => source,
             Ok(None) => continue,
             Err(error) => {
-                tracing::debug!(%error, "a remote offers no local Git LFS objects");
+                failure = Some(error);
                 continue;
             }
         };
         let mut absent = Vec::new();
         for object in missing {
             if is_cancelled() {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), None));
             }
             match stored_object(&source, &object)? {
                 Some(content) => store_object(repo, &object, &content)?,
@@ -435,7 +514,7 @@ fn copy_from_local_remotes(
         }
         missing = absent;
     }
-    Ok(missing)
+    Ok((missing, failure))
 }
 
 fn local_source(repo: &Repository, address: &str) -> Result<Option<Repository>, Error> {
@@ -444,3 +523,7 @@ fn local_source(repo: &Repository, address: &str) -> Result<Option<Repository>, 
         None => Ok(None),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/lfs_fetch.rs"]
+mod tests;

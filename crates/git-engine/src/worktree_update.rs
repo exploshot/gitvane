@@ -93,7 +93,41 @@ fn fetch_before_lock(
     retain_unapplied(&index, &mut changes)?;
     refuse_lost_work(repo, &changes, &sparse)?;
     with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
-        session.fetch_ahead(fetches, missing)
+        session.resume(fetches);
+        session.fetch_all(missing)
+    })
+    .map_err(filter_failure)
+}
+
+pub(crate) fn fetch_missing_lfs_objects(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    trees: &[&Tree<'_>],
+) -> Result<LfsFetches, Error> {
+    let mut index = repo.index().map_err(failed)?;
+    index.read(false).map_err(failed)?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+        let mut missing = BTreeMap::new();
+        for &tree in trees {
+            let diff = repo.diff_tree_to_index(Some(tree), Some(&index), None).map_err(failed)?;
+            let mut targets = Vec::new();
+            for delta in diff.deltas().filter(|delta| delta.status() != Delta::Added) {
+                let file = delta.old_file();
+                let path = file
+                    .path_bytes()
+                    .ok_or_else(|| Error::Diff { detail: OPERATION.to_owned() })?;
+                if !matches!(u32::from(file.mode()), LINK_MODE | GITLINK_MODE)
+                    && (!sparse.is_configured() || sparse.contains(path))
+                {
+                    targets.push((bytes_path(path).to_path_buf(), file.id()));
+                }
+            }
+            let (fetches, absent) = session.missing_ahead(tree, &targets)?;
+            session.resume(fetches);
+            missing.extend(absent.into_iter().map(|object| (object.oid().to_owned(), object)));
+        }
+        session.fetch_all(missing.into_values().collect())
     })
     .map_err(filter_failure)
 }
@@ -123,7 +157,7 @@ pub(crate) fn fill_new_worktree(
 ) -> Result<(), Error> {
     let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
     let diff = repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?;
-    let fetches = fetch_before_lock(repo, &diff, &tree, environment)?;
+    let fetches = fetch_missing_lfs_objects(repo, environment, &[&tree])?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let changes = changes(&diff)?;
     let sparse = SparsePatterns::read(repo, &index)?;

@@ -1,5 +1,6 @@
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Odb, Oid, Repository};
@@ -309,6 +310,27 @@ fn object_matches(path: &Path, object: &LfsObject) -> Result<bool, Error> {
 pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {
     object.verify(bytes)?;
     store_object(&open_repository(repo_path)?, object, bytes)
+}
+
+pub fn take_lfs_file(repo_path: &str, object: &LfsObject, file: &Path) -> Result<(), Error> {
+    let refused = |error: std::io::Error| {
+        tracing::warn!(%error, file = %file.display(), "the received Git LFS file was not read");
+        Error::LfsDownload { host: None, reason: LfsDownloadRefusal::AnswerInvalid }
+    };
+    let file = Path::new(repo_path).join(file);
+    let received = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&file)
+        .map_err(refused)?;
+    if !received.metadata().map_err(refused)?.is_file() {
+        return Err(refused(std::io::ErrorKind::InvalidInput.into()));
+    }
+    let mut bytes = Vec::new();
+    received.take(object.size() + 1).read_to_end(&mut bytes).map_err(refused)?;
+    object.verify(&bytes)?;
+    std::fs::remove_file(&file).map_err(refused)?;
+    store_lfs_object(repo_path, object, &bytes)
 }
 
 pub(crate) fn store_object(

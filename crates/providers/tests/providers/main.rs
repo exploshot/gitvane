@@ -38,6 +38,8 @@ mod issue_tracker_https;
 mod jira;
 #[path = "../lfs.rs"]
 mod lfs;
+#[path = "../lfs_address.rs"]
+mod lfs_address;
 #[path = "../model_keys.rs"]
 mod model_keys;
 #[path = "../model_provider_status.rs"]

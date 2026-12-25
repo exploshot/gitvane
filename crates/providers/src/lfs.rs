@@ -9,6 +9,8 @@ use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
 use crate::egress::forbidden;
 use crate::transport::{HttpTransport, ReqwestTransport};
 
+pub mod address;
+pub mod agent;
 pub mod checkout;
 
 const LFS_BATCH_PATH_SUFFIX: &str = "/objects/batch";
@@ -119,16 +121,19 @@ pub struct DownloadAction {
 #[derive(serde::Serialize)]
 struct BatchRequestBody<'a> {
     operation: &'static str,
-    transfers: [&'static str; 1],
+    transfers: Vec<&'a str>,
     hash_algo: &'static str,
     objects: Vec<BatchRequestObject<'a>>,
 }
 
 impl<'a> BatchRequestBody<'a> {
-    fn download(objects: impl IntoIterator<Item = &'a LfsObject>) -> Self {
+    fn download(
+        objects: impl IntoIterator<Item = &'a LfsObject>,
+        agents: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         Self {
             operation: LFS_OPERATION_DOWNLOAD,
-            transfers: [LFS_TRANSFER_BASIC],
+            transfers: agents.into_iter().chain([LFS_TRANSFER_BASIC]).collect(),
             hash_algo: LFS_HASH_ALGO_SHA256,
             objects: objects
                 .into_iter()
@@ -156,7 +161,11 @@ struct BatchResponseBody {
 impl BatchResponseBody {
     fn is_basic_sha256(&self) -> bool {
         self.transfer.as_ref().is_none_or(|transfer| transfer == LFS_TRANSFER_BASIC)
-            && self.hash_algo.as_ref().is_none_or(|algo| algo == LFS_HASH_ALGO_SHA256)
+            && self.is_sha256()
+    }
+
+    fn is_sha256(&self) -> bool {
+        self.hash_algo.as_ref().is_none_or(|algo| algo == LFS_HASH_ALGO_SHA256)
     }
 }
 
@@ -179,11 +188,15 @@ struct BatchResponseActions {
     download: Option<BatchResponseAction>,
 }
 
-#[derive(serde::Deserialize)]
-struct BatchResponseAction {
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct BatchResponseAction {
     href: String,
     #[serde(default)]
     header: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_in: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -220,7 +233,7 @@ pub async fn request_download(
         sent_authorization = Some(header.as_ascii().to_vec());
         request.headers_mut().insert(AUTHORIZATION, value);
     }
-    let encoded = serde_json::to_vec(&BatchRequestBody::download([object]))
+    let encoded = serde_json::to_vec(&BatchRequestBody::download([object], []))
         .map_err(|_| refusal(endpoint.host(), LfsDownloadRefusal::AnswerInvalid))?;
     *request.body_mut() = Some(encoded.into());
     let sent = transport.send(request).await;
@@ -350,6 +363,15 @@ async fn receive(
         .await
         .map_err(|_| refusal(host, LfsDownloadRefusal::TimedOut))?
         .map_err(|_| refusal(host, LfsDownloadRefusal::Unreachable))?;
+    receive_body(response, host, object, progress).await
+}
+
+async fn receive_body(
+    mut response: reqwest::Response,
+    host: &str,
+    object: &LfsObject,
+    progress: &dyn LfsProgress,
+) -> Result<Vec<u8>> {
     if !response.status().is_success() {
         return Err(refusal(host, LfsDownloadRefusal::StorageRefused));
     }
@@ -357,7 +379,6 @@ async fn receive(
         return Err(refusal(host, LfsDownloadRefusal::ContentMismatch));
     }
     let mut body = Vec::with_capacity(object.size() as usize);
-    let mut response = response;
     let started = std::time::Instant::now();
     loop {
         if progress.cancelled() {

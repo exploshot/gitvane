@@ -1,12 +1,16 @@
 use std::collections::HashMap;
+use std::ffi::CString;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, Once};
 
 use git_engine::{
     FailedObjects, GitEnvironmentPolicy, LeftPointer, LfsObject, LfsObjectSource, LfsServer,
-    checkout_commit, configure_lfs_objects, get_repository_status, stage_file, store_lfs_object,
+    TransferAgent, checkout_commit, configure_lfs_objects, get_repository_status, stage_file,
+    store_lfs_object,
 };
 use git2::{FileMode, Oid, Repository, Signature};
 use sha2::{Digest, Sha256};
@@ -17,6 +21,7 @@ const CONTENT: &[u8] = b"the large content\n";
 const OTHER_CONTENT: &[u8] = b"another large content\n";
 const REMOTE: &str = "https://ada:secret@forge.example.test/team/files.git";
 const SERVER: &str = "https://forge.example.test/team/files.git/info/lfs";
+const SKIP_CHILD: &str = "GITVANE_TEST_LFS_SKIP";
 const TOO_LARGE: u64 = 1024 * 1024 * 1024 + 1;
 
 #[derive(Default)]
@@ -25,6 +30,8 @@ struct Served {
     offline: bool,
     requests: Vec<Vec<String>>,
     addresses: Vec<Option<String>>,
+    standalone: Vec<Option<String>>,
+    offered: Vec<Vec<String>>,
     locked: bool,
     left: Vec<(PathBuf, String)>,
 }
@@ -53,6 +60,9 @@ impl LfsObjectSource for TestSource {
         let answers = with_served(root, |served| {
             served.locked |= is_locked;
             served.addresses.push(server.address().map(|address| address.url().to_string()));
+            let name = |agent: &TransferAgent| agent.name().to_owned();
+            served.standalone.push(server.standalone_agent().map(name));
+            served.offered.push(server.agents().iter().map(name).collect());
             served.requests.push(objects.iter().map(|object| object.oid().to_owned()).collect());
             if served.offline {
                 return Err(refused(LfsDownloadRefusal::Unreachable));
@@ -321,8 +331,8 @@ fn objects_of_a_local_remote_are_copied_without_a_request() {
 #[test]
 fn a_configured_extension_runs_on_the_way_in_and_out() {
     let fixture = Fixture::new();
-    fixture.configure("lfs.extension.upper.clean", "tr '[:lower:]' '[:upper:]'");
-    fixture.configure("lfs.extension.upper.smudge", "tr '[:upper:]' '[:lower:]'");
+    fixture.configure("lfs.extension.upper.clean", "tr [:lower:] [:upper:]");
+    fixture.configure("lfs.extension.upper.smudge", "tr [:upper:] [:lower:]");
     fixture.configure("lfs.extension.upper.priority", "0");
     let root = fixture.root().to_str().unwrap();
     test_support::write_file(fixture.root(), ".gitattributes", ATTRIBUTES);
@@ -343,8 +353,8 @@ fn a_configured_extension_runs_on_the_way_in_and_out() {
 
     let other = Fixture::new();
     other.serve(&hash(&CONTENT.to_ascii_uppercase()), &CONTENT.to_ascii_uppercase());
-    other.configure("lfs.extension.upper.clean", "tr '[:lower:]' '[:upper:]'");
-    other.configure("lfs.extension.upper.smudge", "tr '[:upper:]' '[:lower:]'");
+    other.configure("lfs.extension.upper.clean", "tr [:lower:] [:upper:]");
+    other.configure("lfs.extension.upper.smudge", "tr [:upper:] [:lower:]");
     other.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &staged)]);
     assert_eq!(other.read("a.bin"), CONTENT);
     assert!(other.left().is_empty());
@@ -387,13 +397,15 @@ fn asked_server(fixture: &Fixture, tracked: &[u8]) -> Option<String> {
 }
 
 #[test]
-fn the_tracked_configuration_names_only_an_https_server_without_a_sign_in() {
+fn the_tracked_configuration_names_only_a_web_server_without_a_sign_in() {
     let fixture = Fixture::new();
     let named = b"[lfs]\n\turl = https://mallory:token@files.example.test/lfs\n";
     assert_eq!(asked_server(&fixture, named).as_deref(), Some("https://files.example.test/lfs"));
+    let fixture = Fixture::new();
+    let named = b"[lfs]\n\turl = http://mallory:token@files.example.test/lfs\n";
+    assert_eq!(asked_server(&fixture, named).as_deref(), Some("http://files.example.test/lfs"));
 
     let refused_urls = [
-        "http://files.example.test/lfs",
         "ssh://git@files.example.test/lfs",
         "git@files.example.test:lfs",
         "file:///srv/lfs",
@@ -410,7 +422,7 @@ fn the_tracked_configuration_names_only_an_https_server_without_a_sign_in() {
 }
 
 #[test]
-fn plain_http_is_used_only_for_an_http_remote_or_the_user_configuration() {
+fn the_user_configuration_wins_and_an_http_remote_is_asked_over_http() {
     let fixture = Fixture::new();
     fixture.configure("lfs.url", "http://files.example.test/lfs");
     assert_eq!(
@@ -423,7 +435,249 @@ fn plain_http_is_used_only_for_an_http_remote_or_the_user_configuration() {
         asked_server(&fixture, b"[lfs]\n\tfetchexclude = none\n").as_deref(),
         Some("http://forge.example.test/team/files.git/info/lfs")
     );
+}
+
+#[test]
+fn an_include_in_the_tracked_configuration_is_not_followed() {
     let fixture = Fixture::new();
-    fixture.repository.remote_set_url("origin", "http://forge.example.test/team/files").unwrap();
-    assert_eq!(asked_server(&fixture, b"[lfs]\n\turl = http://other.example.test/lfs\n"), None);
+    let outside = tempfile::tempdir().unwrap();
+    let included = outside.path().join("included");
+    fs::write(&included, "[lfs]\n\turl = https://included.example.test/lfs\n").unwrap();
+    let tracked = format!("[include]\n\tpath = {}\n", included.display());
+    assert_eq!(asked_server(&fixture, tracked.as_bytes()).as_deref(), Some(SERVER));
+}
+
+fn assert_halted(fixture: &Fixture, case: &str) {
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT), "{case}");
+    assert!(fixture.requests().is_empty(), "{case}");
+    assert_eq!(fixture.left(), [left("a.bin", "lfs_download_settings_unreadable")], "{case}");
+}
+
+#[test]
+fn an_unreadable_tracked_configuration_stops_the_download() {
+    let large = [b"# ".as_slice(), &vec![b'x'; 2 * 1024 * 1024]].concat();
+    let contents: [(&str, &[u8]); 3] =
+        [("large", &large), ("not text", b"[lfs]\n\turl = \xff\n"), ("invalid", b"[lfs\n")];
+    for (case, content) in contents {
+        let fixture = Fixture::new();
+        assert_eq!(asked_server(&fixture, content), None, "{case}");
+        assert_halted(&fixture, case);
+    }
+    let link = |path: &Path| std::os::unix::fs::symlink("/dev/zero", path).unwrap();
+    let pipe = |path: &Path| {
+        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    };
+    let directory = |path: &Path| fs::create_dir(path).unwrap();
+    let places: [(&str, &dyn Fn(&Path)); 3] =
+        [("link", &link), ("pipe", &pipe), ("directory", &directory)];
+    for (case, create) in places {
+        let fixture = Fixture::new();
+        create(&fixture.root().join(".lfsconfig"));
+        fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+        assert_halted(&fixture, case);
+    }
+}
+
+fn chosen_agents(settings: &[(&str, &str)]) -> (Option<String>, Vec<String>) {
+    let fixture = Fixture::new();
+    for (key, value) in settings {
+        fixture.configure(key, value);
+    }
+    fixture.serve(&hash(CONTENT), CONTENT);
+    fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{settings:?}");
+    with_served(fixture.root(), |served| {
+        (served.standalone.pop().unwrap(), served.offered.pop().unwrap())
+    })
+}
+
+// see NGG-4248
+#[test]
+fn transfer_programs_are_chosen_like_git_lfs_chooses_them() {
+    const OWN: (&str, &str) = ("lfs.customtransfer.own.path", "own-program");
+    const OTHER: (&str, &str) = ("lfs.customtransfer.Other.path", "other-program");
+    const UPLOADS: (&str, &str) = ("lfs.customtransfer.own.direction", "upload");
+    const ALONE: (&str, &str) = ("lfs.standalonetransferagent", "own");
+    let full = format!("lfs.{SERVER}.standalonetransferagent");
+    let cases: [(&[(&str, &str)], Option<&str>, &[&str]); 10] = [
+        (&[OWN], None, &["own"]),
+        (&[OTHER, OWN], None, &["Other", "own"]),
+        (&[OWN, UPLOADS], None, &[]),
+        (&[OWN, ("lfs.basictransfersonly", "true")], None, &[]),
+        (&[OWN, ALONE], Some("own"), &["own"]),
+        (&[OWN, ALONE, UPLOADS], None, &[]),
+        (&[OTHER, ALONE], None, &["Other"]),
+        (&[OWN, (full.as_str(), "own")], Some("own"), &["own"]),
+        (
+            &[
+                OWN,
+                ("lfs.https://forge.example.test.standalonetransferagent", "own"),
+                ("lfs.standalonetransferagent", "missing"),
+            ],
+            Some("own"),
+            &["own"],
+        ),
+        (&[OWN, ("lfs.https://other.example.test.standalonetransferagent", "own")], None, &["own"]),
+    ];
+    for (settings, standalone, offered) in cases {
+        let (chosen, agents) = chosen_agents(settings);
+        assert_eq!(chosen.as_deref(), standalone, "{settings:?}");
+        assert_eq!(agents, offered, "{settings:?}");
+    }
+}
+
+#[test]
+fn the_tracked_configuration_names_no_transfer_program() {
+    let fixture = Fixture::new();
+    let tracked = b"[lfs]\n\tstandalonetransferagent = own\n\
+        [lfs \"customtransfer.own\"]\n\tpath = touch\n\targs = ran\n";
+    assert_eq!(asked_server(&fixture, tracked).as_deref(), Some(SERVER));
+    with_served(fixture.root(), |served| {
+        assert_eq!(served.standalone, [None::<String>]);
+        assert_eq!(served.offered, [Vec::<String>::new()]);
+    });
+}
+
+#[test]
+fn only_the_pure_ssh_transfer_is_refused() {
+    for (setting, is_refused) in [("always", true), ("negotiate", false), ("never", false)] {
+        let fixture = Fixture::new();
+        let remote = "git@forge.example.test:team/files.git";
+        fixture.repository.remote_set_url("origin", remote).unwrap();
+        fixture.configure("lfs.sshtransfer", setting);
+        fixture.serve(&hash(CONTENT), CONTENT);
+        fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+        if is_refused {
+            assert_eq!(fixture.left(), [left("a.bin", "lfs_download_transfer_unsupported")]);
+            assert!(fixture.requests().is_empty());
+        } else {
+            assert_eq!(fixture.read("a.bin"), CONTENT, "{setting}");
+        }
+    }
+}
+
+fn staged_pointer(content: &[u8], settings: &[(&str, &str)]) -> Result<String, Error> {
+    let fixture = Fixture::new();
+    for (key, value) in settings {
+        fixture.configure(&format!("lfs.extension.{key}"), value);
+    }
+    let root = fixture.root().to_str().unwrap();
+    test_support::write_file(fixture.root(), ".gitattributes", ATTRIBUTES);
+    test_support::write_file(fixture.root(), "a.bin", content);
+    stage_file(root, ".gitattributes").unwrap();
+    stage_file(root, "a.bin")?;
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    let staged = index.get_path(Path::new("a.bin"), 0).unwrap().id;
+    let staged = fixture.repository.find_blob(staged).unwrap().content().to_vec();
+    Ok(String::from_utf8(staged).unwrap())
+}
+
+const DASH: (&str, &str) = ("dash.clean", "sed s/[[:space:]]/-/g");
+const UPPER: (&str, &str) = ("upper.clean", "tr [:lower:] [:upper:]");
+const CLEANED: &str = "oid sha256:6cce194f0b0896140660d06c906e6f66c36a267a15a76b52243678f03ed88555\n\
+    size 10\n";
+
+// see NGG-4248
+#[test]
+fn extensions_run_in_the_order_git_lfs_runs_them() {
+    let dash_first = format!(
+        "version https://git-lfs.github.com/spec/v1\n\
+         ext-0-dash sha256:4d15f5c45a5524702b933cb4dcc1d1eababf9184df27866ef66a79266a43746e\n\
+         ext-1-upper sha256:f4526cc992147b8ec09b09be1753501549ba59f46711b53eddc07396868fa919\n\
+         {CLEANED}"
+    );
+    let upper_first = format!(
+        "version https://git-lfs.github.com/spec/v1\n\
+         ext-0-upper sha256:4d15f5c45a5524702b933cb4dcc1d1eababf9184df27866ef66a79266a43746e\n\
+         ext-1-dash sha256:75ec60d67522396fb7ed6ea16cc56ed1ff7b8e7c8c60788686107c87f3e6b966\n\
+         {CLEANED}"
+    );
+    let orders = [
+        ("0", "1", &dash_first),
+        ("3", "7", &dash_first),
+        ("11", "12", &dash_first),
+        ("-1", "7", &dash_first),
+        ("x", "7", &dash_first),
+        ("1", "0", &upper_first),
+        ("12", "3", &upper_first),
+    ];
+    for (dash, upper, expected) in orders {
+        let settings = [DASH, UPPER, ("dash.priority", dash), ("upper.priority", upper)];
+        let staged = staged_pointer(b"the large\n", &settings).unwrap();
+        assert_eq!(&staged, expected, "{dash} {upper}");
+    }
+    let settings = [DASH, UPPER, ("dash.priority", "0"), ("upper.priority", "1")];
+    assert_eq!(
+        staged_pointer(b"large\n", &settings).unwrap(),
+        "version https://git-lfs.github.com/spec/v1\n\
+         ext-0-upper sha256:9bfce334a37bd1bc1d36b0370195b31fe9a9389dd43d0873891a3544ef1140a1\n\
+         oid sha256:348cdb809f0c64b3c312252d2b84923021d6d9751ae2ebec2aacffbda59541b2\nsize 6\n"
+    );
+    assert_eq!(
+        staged_pointer(b"LARGE\n", &settings).unwrap(),
+        "version https://git-lfs.github.com/spec/v1\n\
+         oid sha256:348cdb809f0c64b3c312252d2b84923021d6d9751ae2ebec2aacffbda59541b2\nsize 6\n"
+    );
+    let refused: [&[(&str, &str)]; 3] = [
+        &[DASH, UPPER],
+        &[("dash.smudge", "cat"), ("dash.priority", "0")],
+        &[("dash.clean", "false"), ("dash.priority", "0")],
+    ];
+    for settings in refused {
+        assert!(staged_pointer(b"the large\n", settings).is_err(), "{settings:?}");
+    }
+}
+
+#[test]
+fn a_filter_that_skips_the_download_leaves_even_stored_objects_as_pointers() {
+    let commands = [("git lfs filter-process", false), ("git-lfs filter-process --skip", true)];
+    for (command, skips) in commands {
+        let fixture = Fixture::new();
+        fixture.configure("filter.lfs.process", command);
+        fixture.serve(&hash(CONTENT), CONTENT);
+        fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+        let expected = if skips { pointer_to(CONTENT) } else { CONTENT.to_vec() };
+        assert_eq!(fixture.read("a.bin"), expected, "{command}");
+        assert_eq!(fixture.requests().is_empty(), skips, "{command}");
+        assert!(fixture.left().is_empty(), "{command}");
+    }
+    let fixture = Fixture::new();
+    let root = fixture.root().to_str().unwrap();
+    test_support::write_file(fixture.root(), ".gitattributes", ATTRIBUTES);
+    test_support::write_file(fixture.root(), "stored.bin", CONTENT);
+    stage_file(root, ".gitattributes").unwrap();
+    stage_file(root, "stored.bin").unwrap();
+    fixture.configure("lfs.fetchexclude", "a.bin");
+    let pointer = pointer_to(CONTENT);
+    fixture.checkout(&[
+        (".gitattributes", ATTRIBUTES),
+        ("stored.bin", &pointer),
+        ("a.bin", &pointer),
+    ]);
+    assert_eq!(fixture.read("stored.bin"), CONTENT);
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+}
+
+#[test]
+fn the_skip_variable_leaves_the_pointers() {
+    if std::env::var_os(SKIP_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lfs_fetch::the_skip_variable_leaves_the_pointers"])
+            .env(SKIP_CHILD, "1")
+            .env("GIT_LFS_SKIP_SMUDGE", "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(report.contains("1 passed"));
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.serve(&hash(CONTENT), CONTENT);
+    fixture.checkout(&[(".gitattributes", ATTRIBUTES), ("a.bin", &pointer_to(CONTENT))]);
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+    assert!(fixture.requests().is_empty());
+    assert!(fixture.left().is_empty());
 }

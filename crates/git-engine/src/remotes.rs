@@ -44,6 +44,7 @@ mod ssh_identity;
 mod ssh_session;
 
 pub(crate) use remote_urls::{blob_config_url, is_ssh};
+pub(crate) use ssh_identity::ssh_host_name;
 pub use ssh_identity::ssh_login_user;
 use ssh_session::SshSession;
 pub(crate) use ssh_session::{SshContext, run_over_ssh};

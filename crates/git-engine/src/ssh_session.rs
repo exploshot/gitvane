@@ -17,13 +17,14 @@ use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
 use super::ssh_identity::{
-    SshConfig, command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
+    SshConfig, command_timeout, host_and_port, prepare, repository_directory, ssh_config,
+    ssh_url_options,
 };
 use crate::GitEnvironmentPolicy;
 use crate::capped_output::read_capped_output;
 use crate::credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, PORT_SEPARATOR, RemoteIdentity,
-    RemoteIntent, SCHEME_SEPARATOR, SshTransport, up_to,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, IPV6_LITERAL_OPEN, PORT_SEPARATOR,
+    RemoteIdentity, RemoteIntent, SCHEME_SEPARATOR, SshTransport, USERINFO_SEPARATOR, up_to,
 };
 use crate::git_environment::{inherited_config_variables, optional_config};
 
@@ -424,16 +425,23 @@ pub(crate) fn run_over_ssh(
     }
 }
 
-fn destination(url: &str) -> &str {
-    match url.split_once(SCHEME_SEPARATOR) {
-        Some((_, remainder)) => {
-            let authority = up_to(remainder, PATH_SEPARATOR);
-            match authority.rsplit_once(PORT_SEPARATOR) {
-                Some((destination, _)) => destination,
-                None => authority,
-            }
-        }
-        None => up_to(url, PORT_SEPARATOR),
+fn destination(url: &str) -> String {
+    let (login, is_address) = match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, remainder)) => (up_to(remainder, PATH_SEPARATOR), true),
+        None => (url, false),
+    };
+    let (user, host) = match login.split_once(USERINFO_SEPARATOR) {
+        Some((user, host)) if is_address || !user.contains(PORT_SEPARATOR) => (Some(user), host),
+        _ => (None, login),
+    };
+    let host = if is_address || host.starts_with(IPV6_LITERAL_OPEN) {
+        host_and_port(host).0
+    } else {
+        up_to(host, PORT_SEPARATOR)
+    };
+    match user {
+        Some(user) => format!("{user}{USERINFO_SEPARATOR}{host}"),
+        None => host.to_owned(),
     }
 }
 
@@ -638,3 +646,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         None => Error::Authentication { host, username },
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/ssh_session.rs"]
+mod tests;

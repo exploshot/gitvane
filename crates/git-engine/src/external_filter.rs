@@ -22,7 +22,9 @@ use shared_types::LfsBlobStatus;
 use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
 use crate::git_environment::{GitEnvironmentPolicy, process_cancelled};
-use crate::lfs_fetch::{LfsFetches, applied_extensions, extension_line, extensions};
+use crate::lfs_fetch::{
+    LfsFetches, applied_extensions, extension_line, extensions, extensions_in_order,
+};
 use crate::lfs_pointer::{
     LfsObject, LfsPointer, committed_pointer, content_hash, new_pointer, parse_lfs_pointer,
     pointer_of, probe_lfs_object, stored_content,
@@ -400,13 +402,8 @@ impl FilterSession<'_> {
         Ok((std::mem::take(&mut filters.lfs), missing))
     }
 
-    pub(crate) fn fetch_ahead(
-        &self,
-        fetches: LfsFetches,
-        missing: Vec<LfsObject>,
-    ) -> Result<LfsFetches, Error> {
+    pub(crate) fn fetch_all(&self, missing: Vec<LfsObject>) -> Result<LfsFetches, Error> {
         let mut filters = self.0.borrow_mut();
-        filters.lfs = fetches;
         filters.fetch_lfs(missing)?;
         Ok(std::mem::take(&mut filters.lfs))
     }
@@ -720,14 +717,14 @@ impl Filters<'_> {
     fn clean_lfs(&self, path: &Path, input: &[u8]) -> Result<Vec<u8>, Failure> {
         let stores = self.filter_use.stores();
         let is_content = !input.is_empty() && parse_lfs_pointer(input).is_none();
-        let extensions = if is_content { extensions(&self.config)? } else { Vec::new() };
+        let extensions = if is_content { extensions_in_order(&self.config)? } else { Vec::new() };
         if extensions.is_empty() {
             return Ok(pointer_of(self.repo, input, stores)?);
         }
         let mut content = Cow::Borrowed(input);
         let mut lines = Vec::new();
         for extension in &extensions {
-            let cleaned = self.apply_once(&extension.clean, path, &content)?;
+            let cleaned = self.run_once(&extension.clean(path)?, &content)?;
             if cleaned != *content {
                 let hash = content_hash(&content);
                 lines.push(extension_line(lines.len(), &extension.name, &hash));
@@ -771,12 +768,12 @@ impl Filters<'_> {
         input: &[u8],
         pointer: &LfsPointer,
     ) -> Result<Result<Option<Vec<u8>>, Error>, Failure> {
-        if let Some(content) = stored_content(self.repo, input)? {
-            return Ok(Ok(Some(content)));
-        }
         self.lfs.read_rules(self.repo, &self.config, &[])?;
         if !lfs.downloads || self.lfs.declines(path) {
             return Ok(Ok(None));
+        }
+        if let Some(content) = stored_content(self.repo, input)? {
+            return Ok(Ok(Some(content)));
         }
         let object = LfsObject::named_by(pointer);
         if let Some(reason) = self.lfs.known_failure(&object) {
@@ -808,7 +805,7 @@ impl Filters<'_> {
                 .iter()
                 .find(|extension| extension.name == name)
                 .ok_or_else(|| format!("'{name}' {EXTENSION_MISSING}"))?;
-            content = self.apply_once(&extension.smudge, path, &content)?;
+            content = self.run_once(&extension.smudge(path)?, &content)?;
             if content_hash(&content) != hash {
                 return Err(format!("{EXTENSION_CHANGED}: '{name}'").into());
             }
@@ -838,8 +835,11 @@ impl Filters<'_> {
     }
 
     fn apply_once(&self, command: &str, path: &Path, input: &[u8]) -> Result<Vec<u8>, Failure> {
-        let Filter { mut child, input: mut stdin, output, errors, .. } =
-            self.start(&expand(command, path))?;
+        self.run_once(&expand(command, path), input)
+    }
+
+    fn run_once(&self, script: &OsStr, input: &[u8]) -> Result<Vec<u8>, Failure> {
+        let Filter { mut child, input: mut stdin, output, errors, .. } = self.start(script)?;
         let group = Pid::from_child(&child);
         let outcome = within_limit(group, &self.limits, || {
             let (written, output) = thread::scope(|scope| {
@@ -1140,9 +1140,9 @@ fn optional<T>(value: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> 
     }
 }
 
-fn expand(command: &str, path: &Path) -> OsString {
+pub(crate) fn quoted(word: &OsStr) -> OsString {
     let mut quoted = vec![QUOTE];
-    for byte in path.as_os_str().as_bytes() {
+    for byte in word.as_bytes() {
         if *byte == QUOTE {
             quoted.extend_from_slice(QUOTED_QUOTE);
         } else {
@@ -1150,11 +1150,16 @@ fn expand(command: &str, path: &Path) -> OsString {
         }
     }
     quoted.push(QUOTE);
+    OsString::from_vec(quoted)
+}
+
+fn expand(command: &str, path: &Path) -> OsString {
+    let quoted = quoted(path.as_os_str());
     let parts: Vec<_> = command
         .split(ESCAPED_PERCENT)
         .map(|part| {
             let pieces: Vec<_> = part.split(PATH_PLACEHOLDER).map(str::as_bytes).collect();
-            pieces.join(quoted.as_slice())
+            pieces.join(quoted.as_bytes())
         })
         .collect();
     OsString::from_vec(parts.join(&PERCENT))

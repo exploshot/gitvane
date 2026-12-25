@@ -11,13 +11,15 @@ use std::time::Duration;
 
 use git_engine::{GitEnvironmentPolicy, checkout_commit};
 use git2::{FileMode, Oid, Repository, Signature};
-use gitvane_core::lfs_checkout::{LfsReports, install_lfs_checkout, left_pointer_lines};
+use gitvane_core::lfs_checkout::{
+    LfsReports, LfsTransfer, install_lfs_checkout, left_pointer_lines,
+};
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
 use openssl::rsa::Rsa;
-use openssl::ssl::{SslAcceptor, SslMethod};
+use openssl::ssl::{SslAcceptor, SslAcceptorBuilder, SslMethod, SslVerifyMode};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use serde_json::{Value, json};
@@ -28,10 +30,14 @@ const CONTENT: &[u8] = b"the large content\n";
 const STORED_BASIC: &str = "basic ywrhonn0b3jlzc1zzwnyzxq=";
 const POLL: Duration = Duration::from_millis(5);
 const READ_LIMIT: Duration = Duration::from_secs(5);
+const SLOW_ANSWER: Duration = Duration::from_secs(2);
+const AGENT_REPLIES_LATE: Duration = Duration::from_secs(4);
+const NOT_ALLOWED: &str = "not the one of the repository's server";
 const MANY_FILES: usize = 130;
 const LARGEST_ACCEPTED_BATCH: usize = 60;
 
 static INSTALL: Once = Once::new();
+static STARTED: Mutex<Vec<Arc<LfsTransfer>>> = Mutex::new(Vec::new());
 static LEFT: Mutex<Vec<(PathBuf, Vec<String>)>> = Mutex::new(Vec::new());
 
 fn install() {
@@ -39,7 +45,7 @@ fn install() {
         let directory = tempfile::tempdir().unwrap().keep();
         let database = Arc::new(store::open_app_sql_store(&directory).unwrap());
         let reports = LfsReports {
-            started: Box::new(|_| {}),
+            started: Box::new(|transfer| STARTED.lock().unwrap().push(transfer)),
             left: Box::new(|repository, files| {
                 let root = repository.canonicalize().unwrap();
                 LEFT.lock().unwrap().push((root, left_pointer_lines(&files)));
@@ -108,6 +114,10 @@ impl Reply {
         Self { status: 200, headers: Vec::new(), body }
     }
 
+    fn redirect(status: u16, location: String) -> Self {
+        Self { headers: vec![("location", location)], ..Self::status(status) }
+    }
+
     fn batch(request: &Request, storage: &str, header: Value) -> Self {
         let objects: Vec<_> = request
             .oids()
@@ -130,16 +140,18 @@ struct Server {
     stop: Arc<AtomicBool>,
 }
 
+fn acceptor(identity: &Identity) -> SslAcceptorBuilder {
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    acceptor.set_private_key(&identity.key).unwrap();
+    acceptor.set_certificate(&identity.certificate).unwrap();
+    acceptor
+}
+
 impl Server {
-    fn new(identity: Option<&Identity>) -> Self {
+    fn new(acceptor: Option<SslAcceptorBuilder>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let acceptor = identity.map(|identity| {
-            let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-            acceptor.set_private_key(&identity.key).unwrap();
-            acceptor.set_certificate(&identity.certificate).unwrap();
-            Arc::new(acceptor.build())
-        });
+        let acceptor = acceptor.map(|acceptor| Arc::new(acceptor.build()));
         let server = Self {
             port: listener.local_addr().unwrap().port(),
             requests: Arc::default(),
@@ -262,10 +274,12 @@ impl Fixture {
         fixture.configure("http.proxy", "");
         let base = fixture.commit(&[("readme".to_owned(), b"base\n".to_vec())]);
         fixture.repository.set_head_detached(base).unwrap();
-        let tree = fixture.repository.find_commit(base).unwrap().tree().unwrap();
-        let mut index = fixture.repository.index().unwrap();
-        index.read_tree(&tree).unwrap();
-        index.write().unwrap();
+        {
+            let tree = fixture.repository.find_commit(base).unwrap().tree().unwrap();
+            let mut index = fixture.repository.index().unwrap();
+            index.read_tree(&tree).unwrap();
+            index.write().unwrap();
+        }
         std::fs::write(fixture.root().join("readme"), b"base\n").unwrap();
         fixture
     }
@@ -279,7 +293,7 @@ impl Fixture {
     }
 
     fn secure_server(&self) -> Server {
-        Server::new(Some(&self.identity))
+        Server::new(Some(acceptor(&self.identity)))
     }
 
     fn remote(&self, url: &str) {
@@ -294,6 +308,29 @@ impl Fixture {
              echo username=ada; echo password=stored-secret;; esac; }}; f"
         );
         self.configure("credential.helper", &helper);
+    }
+
+    fn grant_over_ssh(&self, address: &str) -> PathBuf {
+        let answer = self.outside.path().join("answer.json");
+        let calls = self.outside.path().join("calls");
+        let script = self.outside.path().join("ssh.sh");
+        let access = json!({
+            "href": format!("{address}/team/files.git/info/lfs"),
+            "header": {"Authorization": "RemoteAuth granted"},
+            "expires_in": 600,
+        });
+        std::fs::write(&answer, access.to_string()).unwrap();
+        let text =
+            format!("printf '%s\\n' \"$*\" >> '{}'\ncat '{}'\n", calls.display(), answer.display());
+        std::fs::write(&script, text).unwrap();
+        self.configure("core.sshCommand", &format!("sh '{}'", script.display()));
+        calls
+    }
+
+    fn keep_cookies(&self, cookies: &str) {
+        let file = self.outside.path().join("cookies");
+        std::fs::write(&file, cookies).unwrap();
+        self.configure("http.cookieFile", file.to_str().unwrap());
     }
 
     fn asked(&self) -> PathBuf {
@@ -352,19 +389,7 @@ fn an_ssh_remote_grants_access_without_a_connected_account() {
     let (forge, storage) = (fixture.secure_server(), fixture.secure_server());
     fixture.store_credential_for("127.0.0.1");
     fixture.remote("git@127.0.0.1:team/files.git");
-    let answer = fixture.outside.path().join("answer.json");
-    let calls = fixture.outside.path().join("calls");
-    let script = fixture.outside.path().join("ssh.sh");
-    let access = json!({
-        "href": format!("https://127.0.0.1:{}/team/files.git/info/lfs", forge.port),
-        "header": {"Authorization": "RemoteAuth granted"},
-        "expires_in": 600,
-    });
-    std::fs::write(&answer, access.to_string()).unwrap();
-    let text =
-        format!("printf '%s\\n' \"$*\" >> '{}'\ncat '{}'\n", calls.display(), answer.display());
-    std::fs::write(&script, text).unwrap();
-    fixture.configure("core.sshCommand", &format!("sh '{}'", script.display()));
+    let calls = fixture.grant_over_ssh(&format!("https://127.0.0.1:{}", forge.port));
     let storage_address = format!("https://127.0.0.1:{}/objects", storage.port);
     forge.serve(move |request| {
         Reply::batch(request, &storage_address, json!({"X-Ticket": "for-storage"}))
@@ -529,4 +554,516 @@ fn an_http_remote_is_asked_in_batches_that_shrink_when_refused() {
     assert_eq!(batches, [100, 50, 50, 30]);
     assert_eq!(requests.len(), batches.len() + MANY_FILES);
     assert_without_secret(&forge, &["authorization"]);
+}
+
+fn assert_left(fixture: &Fixture, reason: &str) {
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+    let left = fixture.left();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains(reason), "{left:?}");
+}
+
+fn serve_objects(server: &Server, address: &str) {
+    let storage = address.to_owned();
+    server.serve(move |request| {
+        if request.target.ends_with("/objects/batch") {
+            Reply::batch(request, &storage, json!({}))
+        } else {
+            Reply::content(CONTENT.to_vec())
+        }
+    });
+}
+
+#[test]
+fn a_public_repository_cannot_point_the_download_to_this_computer() {
+    let mut checked = 0;
+    for scheme in ["http", "https"] {
+        for host in ["localhost", "127.0.0.1", "[::ffff:127.0.0.1]"] {
+            let fixture = Fixture::new();
+            let inner = if scheme == "http" { Server::new(None) } else { fixture.secure_server() };
+            fixture.remote("https://forge.invalid/team/files.git");
+            let tracked = format!("[lfs]\n\turl = {scheme}://{host}:{}/lfs\n", inner.port);
+            fixture.checkout(Some(&tracked), &[("a.bin", CONTENT)]);
+            assert_left(&fixture, NOT_ALLOWED);
+            assert!(inner.requests().is_empty());
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 6);
+}
+
+#[test]
+fn neither_storage_nor_a_redirect_leads_to_another_kind_of_address() {
+    let mut checked = 0;
+    for target in ["https://169.254.169.254/latest", "https://10.0.0.1/objects"] {
+        for is_redirect in [false, true] {
+            let fixture = Fixture::new();
+            let forge = fixture.secure_server();
+            let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+            fixture.remote(&address);
+            forge.serve(move |request| {
+                if !request.target.ends_with("/objects/batch") {
+                    return Reply::redirect(302, target.to_owned());
+                }
+                let storage = if is_redirect { address.as_str() } else { target };
+                Reply::batch(request, storage, json!({}))
+            });
+            fixture.checkout(None, &[("a.bin", CONTENT)]);
+            assert_left(&fixture, NOT_ALLOWED);
+            assert_eq!(forge.requests().len(), if is_redirect { 2 } else { 1 });
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4);
+}
+
+#[test]
+fn an_http_server_of_the_repository_is_asked_without_any_sign_in() {
+    let fixture = Fixture::new();
+    let (forge, foreign) = (fixture.secure_server(), Server::new(None));
+    fixture.remote(&format!("https://127.0.0.1:{}/team/files.git", forge.port));
+    fixture.store_credential_for(&format!("localhost:{}", foreign.port));
+    let origin = format!("http://localhost:{}", foreign.port);
+    fixture.configure("http.extraHeader", "X-Own: own-value");
+    fixture.configure(&format!("http.{origin}/.extraHeader"), "X-Scoped: scoped-value");
+    fixture.keep_cookies("localhost\tFALSE\t/\tFALSE\t0\tsession\tcookie-value\n");
+    serve_objects(&foreign, &format!("{origin}/objects"));
+
+    let tracked = format!("[lfs]\n\turl = {origin}/lfs\n");
+    fixture.checkout(Some(&tracked), &[("a.bin", CONTENT)]);
+
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{:?}", fixture.left());
+    assert_eq!(foreign.requests().len(), 2);
+    let secrets = ["authorization", "own-value", "scoped-value", "cookie-value"];
+    assert_without_secret(&foreign, &secrets);
+    assert!(forge.requests().is_empty());
+    assert!(!fixture.asked().exists());
+}
+
+#[test]
+fn an_http_remote_gets_the_credential_stored_for_it() {
+    let fixture = Fixture::new();
+    let forge = Server::new(None);
+    let address = format!("http://127.0.0.1:{}/team/files.git", forge.port);
+    fixture.remote(&address);
+    fixture.store_credential_for(&format!("127.0.0.1:{}", forge.port));
+    forge.serve(move |request| {
+        if !request.headers.contains(STORED_BASIC) {
+            Reply::status(401)
+        } else if request.target.ends_with("/objects/batch") {
+            Reply::batch(request, &address, json!({}))
+        } else {
+            Reply::content(CONTENT.to_vec())
+        }
+    });
+
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{:?}", fixture.left());
+    let asked = std::fs::read_to_string(fixture.asked()).unwrap();
+    assert!(asked.contains("protocol=http\n"), "{asked}");
+}
+
+#[test]
+fn headers_and_cookies_of_the_user_stay_with_the_origin_they_match() {
+    let fixture = Fixture::new();
+    let (forge, storage, last) =
+        (fixture.secure_server(), fixture.secure_server(), fixture.secure_server());
+    fixture.remote(&format!("https://127.0.0.1:{}/team/files.git", forge.port));
+    fixture.configure("http.extraHeader", "X-Own: own-value");
+    let scoped = format!("http.https://localhost:{}/.extraHeader", storage.port);
+    fixture.configure(&scoped, "X-Storage: storage-value");
+    fixture.keep_cookies(
+        "# Netscape HTTP Cookie File\n\
+         127.0.0.1\tFALSE\t/team\tTRUE\t0\tforge\tforge-cookie\n\
+         #HttpOnly_localhost\tFALSE\t/\tTRUE\t0\tstorage\tstorage-cookie\n\
+         localhost\tFALSE\t/\tTRUE\t1\texpired\texpired-cookie\n\
+         localhost\tFALSE\t/other\tTRUE\t0\tplaced\tplaced-cookie\n",
+    );
+    let objects = format!("https://localhost:{}/objects", storage.port);
+    forge.serve(move |request| Reply::batch(request, &objects, json!({})));
+    let moved = format!("https://127.0.0.1:{}/team/moved", last.port);
+    storage.serve(move |_| Reply::redirect(302, moved.clone()));
+    last.serve(|_| Reply::content(CONTENT.to_vec()));
+
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{:?}", fixture.left());
+    let asked = forge.requests();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].headers.contains("x-own: own-value\r\n"));
+    assert!(asked[0].headers.contains("cookie: forge=forge-cookie\r\n"));
+    let stored = storage.requests();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].headers.contains("x-storage: storage-value\r\n"));
+    assert!(stored[0].headers.contains("cookie: storage=storage-cookie\r\n"));
+    assert_without_secret(&storage, &["own-value", "forge-cookie"]);
+    assert_eq!(last.requests().len(), 1);
+    assert_without_secret(&last, &["own-value", "storage-value", "cookie"]);
+}
+
+#[test]
+fn an_unverified_certificate_is_accepted_only_where_the_user_says_so() {
+    let mut checked = 0;
+    for is_scoped_to_forge in [true, false] {
+        let fixture = Fixture::new();
+        let forge = fixture.secure_server();
+        let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+        fixture.remote(&address);
+        fixture.configure("http.sslCAInfo", "");
+        let port = if is_scoped_to_forge { forge.port } else { 1 };
+        fixture.configure(&format!("http.https://127.0.0.1:{port}/.sslVerify"), "false");
+        serve_objects(&forge, &address);
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        let expected = if is_scoped_to_forge { CONTENT.to_vec() } else { pointer_to(CONTENT) };
+        assert_eq!(fixture.read("a.bin"), expected, "{:?}", fixture.left());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn a_client_certificate_opens_the_server_it_is_configured_for() {
+    let mut checked = 0;
+    for has_certificate in [true, false] {
+        let fixture = Fixture::new();
+        let mut demanding = acceptor(&fixture.identity);
+        let mode = SslVerifyMode::PEER | SslVerifyMode::FAIL_IF_NO_PEER_CERT;
+        demanding.set_verify_callback(mode, |_, _| true);
+        demanding.set_session_id_context(b"lfs").unwrap();
+        let forge = Server::new(Some(demanding));
+        let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+        fixture.remote(&address);
+        if has_certificate {
+            let key = fixture.outside.path().join("client.key");
+            let certificate = fixture.outside.path().join("trusted.pem");
+            let private = fixture.identity.key.rsa().unwrap().private_key_to_pem().unwrap();
+            std::fs::write(&key, private).unwrap();
+            fixture.configure("http.sslCert", certificate.to_str().unwrap());
+            fixture.configure("http.sslKey", key.to_str().unwrap());
+        }
+        serve_objects(&forge, &address);
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        let expected = if has_certificate { CONTENT.to_vec() } else { pointer_to(CONTENT) };
+        assert_eq!(fixture.read("a.bin"), expected, "{:?}", fixture.left());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn a_server_that_only_offers_negotiate_is_named() {
+    let fixture = Fixture::new();
+    let forge = fixture.secure_server();
+    fixture.remote(&format!("https://127.0.0.1:{}/team/files.git", forge.port));
+    forge.serve(|_| Reply {
+        headers: vec![("www-authenticate", "Negotiate, NTLM".to_owned())],
+        ..Reply::status(401)
+    });
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+    assert_left(&fixture, "Negotiate or NTLM");
+}
+
+#[test]
+fn a_moved_batch_address_is_asked_again_with_the_same_objects() {
+    let mut checked = 0;
+    for status in [301, 302, 303, 307, 308] {
+        let fixture = Fixture::new();
+        let forge = Server::new(None);
+        let address = format!("http://127.0.0.1:{}", forge.port);
+        fixture.remote(&format!("{address}/team/files.git"));
+        forge.serve(move |request| {
+            if request.target == "/moved/objects/batch" {
+                Reply::batch(request, &address, json!({}))
+            } else if request.target.ends_with("/objects/batch") {
+                Reply::redirect(status, "/moved/objects/batch".to_owned())
+            } else {
+                Reply::content(CONTENT.to_vec())
+            }
+        });
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_eq!(fixture.read("a.bin"), CONTENT, "{status}: {:?}", fixture.left());
+        let requests = forge.requests();
+        assert_eq!(requests.len(), 3, "{status}");
+        assert_eq!(requests[0].body, requests[1].body, "{status}");
+        checked += 1;
+    }
+    assert_eq!(checked, 5);
+}
+
+#[test]
+fn the_ssh_command_keeps_the_path_and_the_port() {
+    let remotes = [
+        (
+            "git@127.0.0.1:team/it's my files.git",
+            r"git@127.0.0.1 git-lfs-authenticate 'team/it'\''s my files.git' download",
+        ),
+        (
+            "ssh://git@127.0.0.1:2222/team/files.git",
+            "-p 2222 git@127.0.0.1 git-lfs-authenticate /team/files.git download",
+        ),
+        (
+            "ssh://git@127.0.0.1:2222/my%20team/files.git",
+            "-p 2222 git@127.0.0.1 git-lfs-authenticate '/my team/files.git' download",
+        ),
+    ];
+    for (remote, expected) in remotes {
+        let fixture = Fixture::new();
+        let forge = fixture.secure_server();
+        fixture.remote(remote);
+        let calls = fixture.grant_over_ssh(&format!("https://127.0.0.1:{}", forge.port));
+        serve_objects(&forge, &format!("https://127.0.0.1:{}/objects", forge.port));
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_eq!(fixture.read("a.bin"), CONTENT, "{remote}: {:?}", fixture.left());
+        assert_eq!(std::fs::read_to_string(&calls).unwrap().trim_end(), expected);
+    }
+}
+
+#[test]
+fn a_cancelled_download_leaves_the_pointer_and_stores_nothing() {
+    let fixture = Fixture::new();
+    let forge = fixture.secure_server();
+    let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+    fixture.remote(&address);
+    let root = fixture.root().canonicalize().unwrap();
+    let cancelled = root.clone();
+    forge.serve(move |request| {
+        if request.target.ends_with("/objects/batch") {
+            return Reply::batch(request, &address, json!({}));
+        }
+        transfer_of(&cancelled).cancel();
+        thread::sleep(SLOW_ANSWER);
+        Reply::content(CONTENT.to_vec())
+    });
+
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+    assert_eq!(fixture.left().len(), 1);
+    assert_eq!(forge.requests().len(), 2);
+    let transfer = transfer_of(&root);
+    assert!(transfer.is_finished());
+    assert!(transfer.outcome().is_err());
+    let oid = hash(CONTENT);
+    let stored = root.join(".git/lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(&oid);
+    assert!(!stored.exists());
+}
+
+fn transfer_of(root: &Path) -> Arc<LfsTransfer> {
+    let started = STARTED.lock().unwrap();
+    let transfer = started
+        .iter()
+        .find(|transfer| transfer.repository.canonicalize().is_ok_and(|known| known == root));
+    Arc::clone(transfer.unwrap())
+}
+
+#[test]
+fn an_http_address_granted_over_ssh_gets_only_its_own_header() {
+    let fixture = Fixture::new();
+    let (forge, storage) = (Server::new(None), Server::new(None));
+    let origin = format!("http://127.0.0.1:{}", forge.port);
+    fixture.remote("git@127.0.0.1:team/files.git");
+    fixture.store_credential_for("127.0.0.1");
+    fixture.grant_over_ssh(&origin);
+    let moved = format!("http://localhost:{}/moved", storage.port);
+    forge.serve(move |request| {
+        if request.target.ends_with("/objects/batch") {
+            Reply::batch(request, &origin, json!({}))
+        } else {
+            Reply::redirect(302, moved.clone())
+        }
+    });
+    storage.serve(|_| Reply::content(CONTENT.to_vec()));
+
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{:?}", fixture.left());
+    let asked = forge.requests();
+    assert_eq!(asked.len(), 2);
+    let granted = "authorization: remoteauth granted\r\n";
+    assert!(asked.iter().all(|request| request.headers.contains(granted)));
+    assert_eq!(storage.requests().len(), 1);
+    assert_without_secret(&storage, &["authorization", "granted"]);
+    assert!(!fixture.asked().exists());
+}
+
+#[test]
+fn an_address_granted_over_ssh_gets_no_stored_credential_and_no_inner_target() {
+    let fixture = Fixture::new();
+    let forge = Server::new(None);
+    fixture.remote("git@127.0.0.1:team/files.git");
+    fixture.store_credential_for("127.0.0.1");
+    fixture.grant_over_ssh(&format!("http://127.0.0.1:{}", forge.port));
+    forge.serve(|_| Reply::status(401));
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+    assert!(!forge.requests().is_empty());
+    assert_without_secret(&forge, &["basic"]);
+
+    let fixture = Fixture::new();
+    fixture.remote("git@127.0.0.1:team/files.git");
+    fixture.grant_over_ssh("http://169.254.169.254");
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+    assert_left(&fixture, NOT_ALLOWED);
+}
+
+impl Fixture {
+    fn agent(&self, on_download: &str) -> PathBuf {
+        let place = self.outside.path().join("agent files");
+        std::fs::create_dir(&place).unwrap();
+        std::fs::write(place.join("content"), CONTENT).unwrap();
+        let script = place.join("agent.sh");
+        let text = format!(
+            "place=$1\n\
+             complete() {{ printf '%s\\n' \"{{\\\"event\\\":\\\"complete\\\",\\\"oid\\\":\\\"$oid\\\",$1}}\"; }}\n\
+             while IFS= read -r line; do\n\
+             printf '%s\\n' \"$line\" >> \"$place/log\"\n\
+             case \"$line\" in\n\
+             *'\"event\":\"init\"'*) echo '{{}}' ;;\n\
+             *'\"event\":\"terminate\"'*) exit 0 ;;\n\
+             *) oid=${{line#*'\"oid\":\"'}}\noid=${{oid%%'\"'*}}\n{on_download}\n;;\n\
+             esac\ndone\n"
+        );
+        std::fs::write(&script, text).unwrap();
+        self.configure("lfs.customtransfer.own.path", "sh");
+        let arguments = format!("'{}' '{}'", script.display(), place.display());
+        self.configure("lfs.customtransfer.own.args", &arguments);
+        place
+    }
+
+    fn standalone_agent(&self, on_download: &str) -> PathBuf {
+        self.remote("https://forge.invalid/team/files.git");
+        self.configure("lfs.standalonetransferagent", "own");
+        self.agent(on_download)
+    }
+}
+
+fn messages(place: &Path) -> Vec<Value> {
+    let log = std::fs::read_to_string(place.join("log")).unwrap();
+    log.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+const DELIVERS: &str = r#"cp "$place/content" "$place/$oid"
+echo "{\"event\":\"progress\",\"oid\":\"$oid\",\"bytesSoFar\":3,\"bytesSinceLast\":3}"
+complete "\"path\":\"$place/$oid\"""#;
+
+#[test]
+fn a_standalone_transfer_program_delivers_without_a_server() {
+    let fixture = Fixture::new();
+    let place = fixture.standalone_agent(DELIVERS);
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+    assert_eq!(fixture.read("a.bin"), CONTENT, "{:?}", fixture.left());
+    let oid = hash(CONTENT);
+    assert!(!place.join(&oid).exists());
+    assert_eq!(
+        messages(&place),
+        [
+            json!({"event": "init", "operation": "download", "remote": "origin",
+                "concurrent": false, "concurrenttransfers": 8}),
+            json!({"event": "download", "oid": oid, "size": CONTENT.len(), "action": null}),
+            json!({"event": "terminate"}),
+        ]
+    );
+}
+
+#[test]
+fn a_server_chooses_among_the_offered_transfers() {
+    let mut checked = 0;
+    for transfer in [Some("own"), Some("basic"), Some("unknown"), None] {
+        let fixture = Fixture::new();
+        let forge = fixture.secure_server();
+        let address = format!("https://127.0.0.1:{}/team/files.git", forge.port);
+        fixture.remote(&address);
+        let place = fixture.agent(DELIVERS);
+        let href = format!("{address}/{}", hash(CONTENT));
+        forge.serve(move |request| {
+            if !request.target.ends_with("/objects/batch") {
+                return Reply::content(CONTENT.to_vec());
+            }
+            let mut reply = Reply::batch(request, &address, json!({"X-Ticket": "one"}));
+            let mut answer: Value = serde_json::from_slice(&reply.body).unwrap();
+            if let Some(transfer) = transfer {
+                answer["transfer"] = json!(transfer);
+            }
+            reply.body = serde_json::to_vec(&answer).unwrap();
+            reply
+        });
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_eq!(fixture.read("a.bin"), CONTENT, "{transfer:?}: {:?}", fixture.left());
+        let asked = forge.requests();
+        let batch: Value = serde_json::from_slice(&asked[0].body).unwrap();
+        assert_eq!(batch["transfers"], json!(["own", "basic"]));
+        if transfer == Some("own") {
+            assert_eq!(asked.len(), 1);
+            let action = json!({"href": href, "header": {"X-Ticket": "one"}});
+            assert_eq!(messages(&place)[1]["action"], action);
+        } else {
+            assert_eq!(asked.len(), 2, "{transfer:?}");
+            assert!(!place.join("log").exists(), "{transfer:?}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+}
+
+#[test]
+fn a_transfer_program_that_fails_leaves_the_pointer_and_the_reason() {
+    let cases = [
+        (r#"complete "\"error\":{\"code\":2,\"message\":\"no \\u001b[31mluck\"}""#, "31mluck"),
+        (
+            r#"echo "The large content" > "$place/x"; complete "\"path\":\"$place/x\"""#,
+            "does not match",
+        ),
+        (r#"ln -s content "$place/link"; complete "\"path\":\"$place/link\"""#, "cannot be used"),
+        (r#"complete "\"path\":\"$place\"""#, "cannot be used"),
+        (r#"complete "\"path\":\"$place/missing\"""#, "cannot be used"),
+        (r#"complete "\"code\":0""#, "named no file"),
+        ("oid=other; complete '\"path\":\"x\"'", "does not belong"),
+        ("echo nonsense", "cannot be read"),
+        ("while :; do printf xxxxxxxxxxxxxxxx; done", "too long"),
+        ("exit 3", "ended before it answered"),
+    ];
+    for (on_download, reason) in cases {
+        let fixture = Fixture::new();
+        let place = fixture.standalone_agent(on_download);
+        fixture.checkout(None, &[("a.bin", CONTENT)]);
+        assert_left(&fixture, reason);
+        assert!(!fixture.left()[0].contains('\u{1b}'), "{on_download}");
+        assert_eq!(std::fs::read(place.join("content")).unwrap(), CONTENT, "{on_download}");
+    }
+}
+
+#[test]
+fn a_failed_file_does_not_stop_the_other_files() {
+    let fixture = Fixture::new();
+    let other = b"another content\n";
+    let refuses_other = format!(
+        "if test $oid = {}; then complete '\"error\":{{\"message\":\"gone\"}}'; else {DELIVERS}\nfi",
+        hash(other)
+    );
+    fixture.standalone_agent(&refuses_other);
+    fixture.checkout(None, &[("a.bin", other), ("b.bin", CONTENT)]);
+    assert_eq!(fixture.read("a.bin"), pointer_to(other));
+    assert_eq!(fixture.read("b.bin"), CONTENT, "{:?}", fixture.left());
+    assert_eq!(fixture.left().len(), 1);
+}
+
+#[test]
+fn a_cancelled_transfer_ends_the_program_and_its_children() {
+    let fixture = Fixture::new();
+    let place = fixture.standalone_agent("(sleep 3; touch \"$place/late\") & wait");
+    let root = fixture.root().canonicalize().unwrap();
+    let log = place.join("log");
+    let canceller = thread::spawn(move || {
+        while !std::fs::read_to_string(&log).is_ok_and(|log| log.contains("\"download\",\"oid")) {
+            thread::sleep(POLL);
+        }
+        transfer_of(&root).cancel();
+    });
+    fixture.checkout(None, &[("a.bin", CONTENT)]);
+    canceller.join().unwrap();
+    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+    assert_eq!(fixture.left().len(), 1);
+    thread::sleep(AGENT_REPLIES_LATE);
+    assert!(!place.join("late").exists());
 }

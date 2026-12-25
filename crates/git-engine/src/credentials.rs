@@ -8,8 +8,10 @@ use shared_errors::{AccessRefusal, Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
 pub(crate) const SCHEME_SEPARATOR: &str = "://";
+const HTTP_PREFIX: &str = "http://";
 const HTTPS_SCHEME: &str = "https";
 pub(crate) const SSH_SCHEME: &str = "ssh";
+const HTTP_DEFAULT_PORT: u16 = 80;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const SSH_DEFAULT_PORT: u16 = 22;
 pub(crate) const USERINFO_SEPARATOR: char = '@';
@@ -17,8 +19,8 @@ pub(crate) const PORT_SEPARATOR: char = ':';
 const PATH_SEPARATOR: char = '/';
 const HOST_LABEL_SEPARATOR: char = '.';
 const HOST_LABEL_HYPHEN: char = '-';
-const IPV6_LITERAL_OPEN: char = '[';
-const IPV6_LITERAL_CLOSE: char = ']';
+pub(crate) const IPV6_LITERAL_OPEN: char = '[';
+pub(crate) const IPV6_LITERAL_CLOSE: char = ']';
 const MIN_PORT: u16 = 1;
 const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
@@ -118,6 +120,7 @@ pub enum SshTransport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteScheme {
+    Http,
     Https,
     Ssh,
 }
@@ -165,6 +168,16 @@ impl RemoteIdentity {
         }
     }
 
+    fn of_lfs_server(url: &str) -> Result<Self> {
+        let Some(address) = url.strip_prefix(HTTP_PREFIX) else {
+            return Self::parse(url);
+        };
+        let secure = Self::parse(&format!("{HTTPS_SCHEME}{SCHEME_SEPARATOR}{address}"))?;
+        let authority = after_userinfo(up_to(address, PATH_SEPARATOR));
+        let (_, port) = split_host_and_port(authority, default_port(RemoteScheme::Http))?;
+        Ok(Self::new(RemoteScheme::Http, secure.host, port))
+    }
+
     pub fn scheme(&self) -> RemoteScheme {
         self.scheme
     }
@@ -209,6 +222,16 @@ impl CredentialRequest {
     ) -> Result<Self> {
         let remote = RemoteIdentity::parse(url)?;
         Ok(Self::new(remote, url.to_owned(), username_from_url.map(str::to_owned), allowed, intent))
+    }
+
+    pub fn for_lfs_server(
+        url: &str,
+        username_from_url: Option<&str>,
+        allowed: AllowedCredentialKinds,
+    ) -> Result<Self> {
+        let remote = RemoteIdentity::of_lfs_server(url)?;
+        let username = username_from_url.map(str::to_owned);
+        Ok(Self::new(remote, url.to_owned(), username, allowed, RemoteIntent::Fetch))
     }
 
     pub(crate) fn new(
@@ -324,6 +347,7 @@ fn without_ipv6_literal(authority: &str) -> Result<&str> {
 
 fn default_port(scheme: RemoteScheme) -> u16 {
     match scheme {
+        RemoteScheme::Http => HTTP_DEFAULT_PORT,
         RemoteScheme::Https => HTTPS_DEFAULT_PORT,
         RemoteScheme::Ssh => SSH_DEFAULT_PORT,
     }

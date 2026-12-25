@@ -14,8 +14,8 @@ use shared_errors::Error;
 use super::ssh_session::{classify_failure, transport_failed};
 use crate::capped_output::read_capped_output;
 use crate::credentials::{
-    CredentialRequest, PORT_SEPARATOR, RemoteIdentity, SCHEME_SEPARATOR, SSH_SCHEME,
-    USERINFO_SEPARATOR, up_to,
+    CredentialRequest, IPV6_LITERAL_CLOSE, IPV6_LITERAL_OPEN, PORT_SEPARATOR, RemoteIdentity,
+    SCHEME_SEPARATOR, SSH_SCHEME, USERINFO_SEPARATOR, up_to,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 
@@ -139,6 +139,16 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
     match ssh_config(&mut Command::new(SSH), request.url()) {
         Ok(config) => Ok(config.value(SSH_USER_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => current_account_name(),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn ssh_host_name(url: &str) -> Result<String, Error> {
+    match ssh_config(&mut Command::new(SSH), url) {
+        Ok(config) => Ok(config.value(SSH_HOSTNAME_KEY)?.to_owned()),
+        Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => {
+            Ok(RemoteIdentity::parse(url)?.host().to_owned())
+        }
         Err(error) => Err(error),
     }
 }
@@ -390,9 +400,20 @@ pub(super) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
             Some((user, host_port)) => (Some(user), host_port),
             None => (None, authority),
         };
-        return (user, host_port.rsplit_once(PORT_SEPARATOR).map(|(_, port)| port));
+        return (user, host_and_port(host_port).1);
     }
     (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
+}
+
+pub(super) fn host_and_port(authority: &str) -> (&str, Option<&str>) {
+    let bracketed = authority
+        .strip_prefix(IPV6_LITERAL_OPEN)
+        .and_then(|address| address.split_once(IPV6_LITERAL_CLOSE));
+    match (bracketed, authority.rsplit_once(PORT_SEPARATOR)) {
+        (Some((host, port)), _) => (host, port.strip_prefix(PORT_SEPARATOR)),
+        (None, Some((host, port))) => (host, Some(port)),
+        (None, None) => (authority, None),
+    }
 }
 
 fn query(command: &mut Command) -> Result<Vec<u8>, Error> {

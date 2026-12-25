@@ -200,7 +200,7 @@ impl<B: KeychainBackend> CredentialSource for KeychainCredentialSource<B> {
             RemoteScheme::Ssh if request.allowed().ssh_agent => {
                 Ok(GitCredential::SshAgent { username: username.to_owned() })
             }
-            RemoteScheme::Https | RemoteScheme::Ssh => Err(self.missing()),
+            RemoteScheme::Http | RemoteScheme::Https | RemoteScheme::Ssh => Err(self.missing()),
         }
     }
 }

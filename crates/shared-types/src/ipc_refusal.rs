@@ -473,6 +473,10 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     StoreFull => "lfs_download_store_full",
     RemoteNeedsConsent => "lfs_download_remote_needs_consent",
     RemoteWorkspace => "lfs_download_remote_workspace",
+    SettingsUnreadable => "lfs_download_settings_unreadable",
+    TransferUnsupported => "lfs_download_transfer_unsupported",
+    AddressNotAllowed => "lfs_download_address_not_allowed",
+    SignInUnsupported => "lfs_download_sign_in_unsupported",
 });
 
 // One variant per shared_errors::BranchHygieneRejection variant

@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,19 +10,39 @@ use shared_errors::{Error, LfsDownloadRefusal};
 use url::Url;
 
 use crate::GitEnvironmentPolicy;
+use crate::checkout_filters::filter_command;
+use crate::credential_config::{Specificity, specificity};
 use crate::credentials::{CredentialSource, RemoteIdentity, RemoteIntent, SecretBytes};
+use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
-use crate::http_settings::{HttpSettings, http_settings};
+use crate::http_settings::{Audience, HttpConfig, HttpSettings};
 use crate::lfs_endpoint::{https_url_of_ssh_remote, lfs_info_url, remote_lfs_url_key};
+use crate::lfs_pointer::lfs_storage_root;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{
     SshContext, effective_remote_url, fetch_url, is_filesystem_url, is_ssh,
-    rewritten_configured_url, run_over_ssh,
+    rewritten_configured_url, run_over_ssh, ssh_host_name,
 };
 use crate::repository::git_err;
 
 const OPERATION: &str = "lfs_server";
 const LFS_URL: &str = "lfs.url";
+const LFS_ENTRIES: &str = "^lfs\\.";
+const LFS_PREFIX: &str = "lfs.";
+const KEY_SEPARATOR: char = '.';
+const STANDALONE_TRANSFER: &str = "standalonetransferagent";
+const CUSTOM_TRANSFER: &str = "customtransfer.";
+const TRANSFER_PATH: &str = "path";
+const TRANSFER_ARGUMENTS: &str = "args";
+const TRANSFER_DIRECTION: &str = "direction";
+const UPLOAD: &str = "upload";
+const BASIC_TRANSFERS_ONLY: &str = "basictransfersonly";
+const PARALLEL_TRANSFERS: &str = "concurrenttransfers";
+const DEFAULT_PARALLEL_TRANSFERS: u32 = 8;
+const ARGUMENT_SEPARATOR: &str = " ";
+const TEMPORARY_DIRECTORY: &str = "tmp";
+const SSH_TRANSFER: &str = "sshtransfer";
+const ONLY_SSH_TRANSFER: &str = "always";
 const DEFAULT_REMOTE: &str = "remote.lfsdefault";
 const ORIGIN: &str = "origin";
 const HEAD: &str = "HEAD";
@@ -193,9 +216,6 @@ impl Place {
         let named = LfsAddress::parse(url)?;
         let of_remote = remote.as_ref().and_then(|place| place.address.as_ref());
         let is_remote = of_remote.is_some_and(|address| address.url.origin() == named.url.origin());
-        if named.url.scheme() == HTTP && !is_remote {
-            return Err(refused(named.url.host_str(), LfsDownloadRefusal::EndpointNotHttps));
-        }
         if let Some(remote) = remote
             && remote.address.as_ref().is_some_and(|address| address.url == named.url)
         {
@@ -223,12 +243,46 @@ struct Named {
     is_remote: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LfsHop {
+    Server,
+    Storage,
+    Redirected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NamedBy {
+    User,
+    Remote,
+    Repository,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferAgent {
+    name: String,
+    script: OsString,
+}
+
+impl TransferAgent {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+struct Transfers {
+    agents: Vec<TransferAgent>,
+    standalone: Option<TransferAgent>,
+    parallel: u32,
+}
+
 pub struct LfsServer {
     repo_path: String,
     environment: GitEnvironmentPolicy,
     remote_name: Option<String>,
     place: Place,
-    asks: bool,
+    named_by: NamedBy,
+    http: HttpConfig,
+    transfers: Transfers,
 }
 
 impl LfsServer {
@@ -240,44 +294,56 @@ impl LfsServer {
         environment: GitEnvironmentPolicy,
     ) -> Result<Arc<Self>, Error> {
         let remote_name = remote_name(repo, config)?;
-        let (place, asks) = match configured_url(config, remote_name.as_deref())? {
-            Some(url) => {
-                let url = rewritten_configured_url(repo_path, environment, &url)?;
-                (Place::from_user(&url)?, true)
+        let named =
+            named_place(repo, repo_path, config, tracked, environment, remote_name.as_deref());
+        let transfers = Transfers::read(config, named.as_ref().ok().map(|(place, _)| place))?;
+        let (place, named_by) = match named {
+            Err(_) if transfers.standalone.is_some() => {
+                (Place { address: None, ssh: None }, NamedBy::Repository)
             }
-            None => {
-                let remote = match &remote_name {
-                    Some(name) => {
-                        let url = remote_url(repo, repo_path, name, environment)?;
-                        Some(Place::from_remote(&url))
-                    }
-                    None => None,
-                };
-                let tracked = match tracked {
-                    Some(tracked) => configured_url(tracked, remote_name.as_deref())?,
-                    None => None,
-                };
-                match tracked {
-                    Some(url) => {
-                        let url = rewritten_configured_url(repo_path, environment, &url)?;
-                        let remote = remote.and_then(Result::ok);
-                        let Named { place, is_remote } = Place::named_by_repository(&url, remote)?;
-                        (place, is_remote)
-                    }
-                    None => {
-                        let missing = || refused(None, LfsDownloadRefusal::NoRemote);
-                        (remote.ok_or_else(missing)??, true)
-                    }
-                }
-            }
+            named => named?,
         };
+        let settings = crate::caller_config::open(repo_path, environment)?;
+        let settings = settings.config().map_err(failed)?;
         Ok(Arc::new(Self {
             repo_path: repo_path.to_owned(),
             environment,
+            http: HttpConfig::read(&settings, remote_name.as_deref())?,
             remote_name,
             place,
-            asks,
+            named_by,
+            transfers,
         }))
+    }
+
+    pub fn remote_name(&self) -> &str {
+        match &self.remote_name {
+            Some(name) => name,
+            None => ORIGIN,
+        }
+    }
+
+    pub fn agents(&self) -> &[TransferAgent] {
+        &self.transfers.agents
+    }
+
+    pub fn standalone_agent(&self) -> Option<&TransferAgent> {
+        self.transfers.standalone.as_ref()
+    }
+
+    pub fn parallel_transfers(&self) -> u32 {
+        self.transfers.parallel
+    }
+
+    pub fn agent_command(&self, agent: &TransferAgent) -> Result<Command, Error> {
+        let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
+        let temporary = lfs_storage_root(&repo)?.join(TEMPORARY_DIRECTORY);
+        std::fs::create_dir_all(&temporary).map_err(|error| Error::Repo {
+            operation: OPERATION,
+            path: Some(temporary),
+            detail: error.to_string(),
+        })?;
+        filter_command(&repo, self.environment, &agent.script)
     }
 
     pub fn repo_path(&self) -> &str {
@@ -293,7 +359,35 @@ impl LfsServer {
     }
 
     pub fn may_ask(&self) -> bool {
-        self.asks
+        self.named_by != NamedBy::Repository
+    }
+
+    pub fn may_sign_in(&self) -> bool {
+        self.may_ask() || self.address().is_some_and(|address| address.url.scheme() == HTTPS)
+    }
+
+    pub fn is_own(&self, url: &Url) -> bool {
+        self.may_ask() && self.address().is_some_and(|own| own.url.origin() == url.origin())
+    }
+
+    pub fn trusted_hosts(&self) -> Result<Vec<String>, Error> {
+        let mut hosts = Vec::new();
+        if self.named_by == NamedBy::User {
+            hosts.extend(match (&self.place.ssh, &self.place.address) {
+                (Some(ssh), _) => Some(ssh_host_name(&ssh.url)?),
+                (None, Some(address)) => address.url.host_str().map(str::to_owned),
+                (None, None) => None,
+            });
+        }
+        let Some(name) = &self.remote_name else { return Ok(hosts) };
+        let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
+        let url = remote_url(&repo, &self.repo_path, name, self.environment)?;
+        if is_ssh(&url).is_ok_and(|ssh| ssh) {
+            hosts.push(ssh_host_name(&url)?);
+        } else if let Ok(url) = Url::parse(&url) {
+            hosts.extend(url.host_str().map(str::to_owned));
+        }
+        Ok(hosts)
     }
 
     pub fn ssh_access(
@@ -316,17 +410,164 @@ impl LfsServer {
         run_over_ssh(&ssh.url, source, context, &ssh.command(), MAX_ACCESS_BYTES)
     }
 
-    pub fn server_settings(&self, url: &Url) -> Result<HttpSettings, Error> {
-        self.settings(self.remote_name.as_deref(), url)
+    pub fn http_settings(&self, url: &Url, hop: LfsHop) -> Result<HttpSettings, Error> {
+        let audience = match hop {
+            LfsHop::Redirected => Audience::Nobody,
+            LfsHop::Server | LfsHop::Storage if self.is_own(url) => Audience::Own,
+            LfsHop::Server | LfsHop::Storage if self.may_sign_in() => Audience::Named,
+            LfsHop::Server | LfsHop::Storage => Audience::Nobody,
+        };
+        let mut scope = url.clone();
+        if let Some(username) = self.address().and_then(LfsAddress::username)
+            && audience == Audience::Own
+        {
+            scope
+                .set_username(username)
+                .map_err(|()| refused(url.host_str(), LfsDownloadRefusal::EndpointInvalid))?;
+        }
+        self.http.settings(&scope, hop == LfsHop::Server, audience)
     }
+}
 
-    pub fn storage_settings(&self, url: &Url) -> Result<HttpSettings, Error> {
-        self.settings(None, url)
+fn named_place(
+    repo: &Repository,
+    repo_path: &str,
+    config: &Config,
+    tracked: Option<&Config>,
+    environment: GitEnvironmentPolicy,
+    remote_name: Option<&str>,
+) -> Result<(Place, NamedBy), Error> {
+    match configured_url(config, remote_name)? {
+        Some(url) => {
+            let url = rewritten_configured_url(repo_path, environment, &url)?;
+            Ok((Place::from_user(&url)?, NamedBy::User))
+        }
+        None => {
+            let remote = match remote_name {
+                Some(name) => {
+                    let url = remote_url(repo, repo_path, name, environment)?;
+                    Some(Place::from_remote(&url))
+                }
+                None => None,
+            };
+            let tracked = match tracked {
+                Some(tracked) => configured_url(tracked, remote_name)?,
+                None => None,
+            };
+            match tracked {
+                Some(url) => {
+                    let url = rewritten_configured_url(repo_path, environment, &url)?;
+                    let remote = remote.and_then(Result::ok);
+                    let Named { place, is_remote } = Place::named_by_repository(&url, remote)?;
+                    Ok((place, if is_remote { NamedBy::Remote } else { NamedBy::Repository }))
+                }
+                None => {
+                    let missing = || refused(None, LfsDownloadRefusal::NoRemote);
+                    Ok((remote.ok_or_else(missing)??, NamedBy::Remote))
+                }
+            }
+        }
     }
+}
 
-    fn settings(&self, remote_name: Option<&str>, url: &Url) -> Result<HttpSettings, Error> {
-        let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
-        http_settings(&repo.config().map_err(failed)?, remote_name, url)
+#[derive(Default)]
+struct Program {
+    path: Option<String>,
+    arguments: String,
+    only_uploads: bool,
+}
+
+#[derive(Default)]
+struct Closest {
+    closeness: Option<Specificity>,
+    value: Option<String>,
+}
+
+impl Closest {
+    fn offer(&mut self, closeness: Option<Specificity>, value: &str) {
+        if closeness >= self.closeness {
+            *self = Self { closeness, value: Some(value.to_owned()) };
+        }
+    }
+}
+
+impl Transfers {
+    fn read(config: &Config, place: Option<&Place>) -> Result<Self, Error> {
+        let address = place.and_then(|place| place.address.as_ref());
+        let mut programs: BTreeMap<String, Program> = BTreeMap::new();
+        let (mut standalone, mut ssh, mut parallel) =
+            (Closest::default(), Closest::default(), Closest::default());
+        let mut is_basic_only = false;
+        let mut entries = config.entries(Some(LFS_ENTRIES)).map_err(failed)?;
+        while let Some(entry) = entries.next() {
+            let entry = entry.map_err(failed)?;
+            let name = entry.name().map_err(failed)?;
+            let Some(name) = name.strip_prefix(LFS_PREFIX) else { continue };
+            if !entry.has_value() {
+                continue;
+            }
+            let value = entry.value().map_err(failed)?;
+            let (pattern, key) = match name.rsplit_once(KEY_SEPARATOR) {
+                Some((pattern, key)) => (Some(pattern), key),
+                None => (None, name),
+            };
+            if let Some(agent) = pattern.and_then(|pattern| pattern.strip_prefix(CUSTOM_TRANSFER)) {
+                let program = programs.entry(agent.to_owned()).or_default();
+                match key {
+                    TRANSFER_PATH => program.path = Some(value.to_owned()),
+                    TRANSFER_ARGUMENTS => value.clone_into(&mut program.arguments),
+                    TRANSFER_DIRECTION => program.only_uploads = value.eq_ignore_ascii_case(UPLOAD),
+                    _ => {}
+                }
+                continue;
+            }
+            let closeness = match pattern {
+                None => None,
+                Some(pattern) => {
+                    let applies = address.and_then(|address| specificity(pattern, &address.url));
+                    let Some(closeness) = applies else { continue };
+                    Some(closeness)
+                }
+            };
+            match (key, pattern) {
+                (STANDALONE_TRANSFER, _) => standalone.offer(closeness, value),
+                (SSH_TRANSFER, _) => ssh.offer(closeness, value),
+                (PARALLEL_TRANSFERS, None) => parallel.offer(closeness, value),
+                (BASIC_TRANSFERS_ONLY, None) => {
+                    is_basic_only = Config::parse_bool(value).map_err(failed)?;
+                }
+                _ => {}
+            }
+        }
+        let mut agents: Vec<_> = programs
+            .into_iter()
+            .filter(|(_, program)| !program.only_uploads)
+            .filter_map(|(name, program)| {
+                let mut script = quoted(OsStr::new(&program.path?));
+                script.push(ARGUMENT_SEPARATOR);
+                script.push(program.arguments);
+                Some(TransferAgent { name, script })
+            })
+            .collect();
+        let standalone = standalone
+            .value
+            .and_then(|name| agents.iter().find(|agent| agent.name == name).cloned());
+        let only_ssh = ssh.value.is_some_and(|value| value.eq_ignore_ascii_case(ONLY_SSH_TRANSFER));
+        if only_ssh && standalone.is_none() && place.is_some_and(|place| place.ssh.is_some()) {
+            return Err(refused(None, LfsDownloadRefusal::TransferUnsupported));
+        }
+        if is_basic_only {
+            agents.clear();
+        }
+        let parallel = parallel.value.and_then(|value| value.trim().parse().ok());
+        Ok(Self {
+            agents,
+            standalone,
+            parallel: match parallel.filter(|count| *count > 0) {
+                Some(count) => count,
+                None => DEFAULT_PARALLEL_TRANSFERS,
+            },
+        })
     }
 }
 

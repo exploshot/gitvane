@@ -48,6 +48,10 @@ pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 static VERSION_LABEL: LazyLock<String> =
     LazyLock::new(|| gitvane_core::build_identity::version_label(BUILD_COMMIT));
+pub(crate) fn version_label() -> &'static str {
+    VERSION_LABEL.as_str()
+}
+
 const ABOUT: &str = "Standalone GitVane repository operations";
 const REPO_HELP: &str = "Repository directory; defaults to discovery from the current directory";
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";

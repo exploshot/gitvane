@@ -16,8 +16,6 @@ pub const TERMINAL_INPUT_QUEUE_FULL: &str = "Too much typed input is still being
 pub const TERMINAL_SEARCH_INVALID: &str = "That search could not be run";
 pub const TERMINAL_INVALID_GRID_SIZE: &str = "The terminal panel size is not usable";
 pub const TERMINAL_TEXT_REQUIRES_CONFIRMATION: &str = "That paste needs confirmation first";
-pub const TERMINAL_PASTE_LINE_TOO_LONG: &str =
-    "That paste has a line too long to show in full, so it was refused";
 pub const TERMINAL_RUNNING_PROGRAM_UNKNOWN: &str = "A running program (could not be checked)";
 
 pub fn terminal_exited_message(code: i32) -> String {
@@ -92,6 +90,6 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::InvalidSearch => TERMINAL_SEARCH_INVALID,
         TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
         TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,
-        TerminalError::PasteLineTooLong => TERMINAL_PASTE_LINE_TOO_LONG,
+        TerminalError::PasteTooLarge => TERMINAL_SPAWN_FAILED,
     }
 }

@@ -69,24 +69,39 @@ pub struct PastePreview {
     pub lines: Vec<PastePreviewLine>,
 }
 
+fn push_space_run(text: &mut String, count: usize) {
+    if count == 0 {
+        return;
+    }
+    if count >= crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD {
+        text.push_str(&format!("[{count} spaces]"));
+    } else {
+        text.push_str(&" ".repeat(count));
+    }
+}
+
 fn render_preview_line(line: &str) -> PastePreviewLine {
-    let text = line
-        .chars()
-        .map(|character| {
-            if is_direction_or_invisible(character) {
-                format!("U+{:04X}", u32::from(character))
-            } else {
-                character.to_string()
-            }
-        })
-        .collect();
+    let mut text = String::with_capacity(line.len());
+    let mut space_run = 0_usize;
+    for character in line.chars() {
+        if character == ' ' {
+            space_run += 1;
+            continue;
+        }
+        push_space_run(&mut text, space_run);
+        space_run = 0;
+        if is_direction_or_invisible(character) {
+            text.push_str(&format!("U+{:04X}", u32::from(character)));
+        } else {
+            text.push(character);
+        }
+    }
+    push_space_run(&mut text, space_run);
     PastePreviewLine { text }
 }
 
-pub(crate) fn exceeds_line_limit(sanitized: &str) -> bool {
-    sanitized
-        .split('\r')
-        .any(|line| line.chars().count() > crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS)
+pub(crate) fn exceeds_preview_limit(sanitized: &str) -> bool {
+    sanitized.chars().count() > crate::limits::MAX_PASTE_PREVIEW_CHARS
 }
 
 pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {

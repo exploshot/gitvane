@@ -503,8 +503,9 @@ impl TerminalView {
         if let Some(armed) = self.armed_link.take() {
             if event.button == MouseButton::Left && primary_modifier_held(&event.modifiers) {
                 let bounds = self.bounds_handle.bounds();
-                if self.link_at(event.position, bounds).as_ref() == Some(&armed) {
-                    let directory = self.shell_directory(cx);
+                if self.link_at(event.position, bounds).as_ref() == Some(&armed)
+                    && let Some(directory) = self.shell_directory(cx)
+                {
                     cx.emit(TerminalViewEvent::LinkActivated(armed.link.kind, directory));
                 }
             }

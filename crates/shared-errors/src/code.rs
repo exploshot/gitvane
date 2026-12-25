@@ -948,6 +948,7 @@ define_error_codes! {
     Error::Terminal { reason: TerminalError::InvalidGridSize } => "terminal_invalid_grid_size", InvalidInput,
     Error::Terminal { reason: TerminalError::TextRequiresConfirmation } => "terminal_text_requires_confirmation", InvalidInput,
     Error::Terminal { reason: TerminalError::InvalidSearch } => "terminal_invalid_search", InvalidInput,
+    Error::Terminal { reason: TerminalError::PasteTooLarge } => "terminal_paste_too_large", InvalidInput,
     Error::AiHelp { reason: crate::AiHelpRefusal::WrongKey } => "ai_help_wrong_key", Credential,
     Error::AiHelp { reason: crate::AiHelpRefusal::ServiceNotRunning } => "ai_help_service_not_running", Transport,
     Error::AiHelp { reason: crate::AiHelpRefusal::KeyRequired } => "ai_help_key_required", Credential,

@@ -227,12 +227,23 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
         );
     }
     assert_eq!(newly_flagged_checked, newly_flagged.len());
-    let long_line = "x".repeat(crate::limits::MAX_PASTE_LINE_DISPLAY_CHARS + 10);
-    assert!(crate::paste::exceeds_line_limit(&format!("{long_line}\ra")));
-    assert!(!crate::paste::exceeds_line_limit("short\rline"));
-    let preview = crate::paste::needs_confirmation(&format!("{long_line}\ra")).unwrap();
+    let long_line = "x".repeat(crate::limits::MAX_PASTE_PREVIEW_CHARS + 10);
+    assert!(crate::paste::needs_confirmation(&long_line).is_none());
+    let confirmable_long_line = format!("{long_line}\ra");
+    assert!(crate::paste::exceeds_preview_limit(&confirmable_long_line));
+    assert!(!crate::paste::exceeds_preview_limit("short\rline"));
+    let preview = crate::paste::needs_confirmation(&confirmable_long_line).unwrap();
     assert_eq!(preview.lines.len(), 2);
     assert_eq!(preview.lines[0].text.chars().count(), long_line.chars().count());
+    let run = crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD + 5;
+    let long_spaces = " ".repeat(run);
+    let space_preview = crate::paste::needs_confirmation(&format!("{long_spaces}tail\ra")).unwrap();
+    assert_eq!(space_preview.lines[0].text, format!("[{run} spaces]tail"));
+    let short = crate::limits::PASTE_PREVIEW_SPACE_RUN_THRESHOLD - 1;
+    let short_spaces = " ".repeat(short);
+    let short_preview =
+        crate::paste::needs_confirmation(&format!("{short_spaces}tail\ra")).unwrap();
+    assert_eq!(short_preview.lines[0].text, format!("{short_spaces}tail"));
 }
 
 #[test]

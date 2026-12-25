@@ -179,6 +179,7 @@ pub fn exit_if_still_running_after(budget: Duration) {
 
 const TERMINALS_NOT_CLOSED: &str =
     "a terminal session was not closed before the quit; the drain continues without it";
+const TERMINAL_DRAIN_REAP_MARGIN: Duration = Duration::from_secs(1);
 
 pub fn drain(
     remote: &Arc<RemoteRuntime>,
@@ -190,7 +191,9 @@ pub fn drain(
 ) -> RuntimeFuture<()> {
     let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
-        let terminals = bounded(gitvane_terminal::TERMINAL_CLOSE_GRACE, async move {
+        let terminal_drain_budget =
+            gitvane_terminal::TERMINAL_CLOSE_GRACE + TERMINAL_DRAIN_REAP_MARGIN;
+        let terminals = bounded(terminal_drain_budget, async move {
             close_terminal_sessions(terminal_sessions).await;
             Ok(())
         });

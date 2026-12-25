@@ -617,6 +617,53 @@ mod lifecycle {
         fixture.finish();
     }
 
+    #[test]
+    fn search_hit_shifts_by_real_growth_across_a_scrollback_trim() {
+        let fixture = Fixture::new();
+        use crate::screen::FindDirection::Forward;
+        super::feed(
+            &fixture.session.shared,
+            b"filler4378\r\n".repeat(crate::limits::SCROLLBACK_LINES).as_slice(),
+        );
+        super::feed(&fixture.session.shared, b"needle4378 needle4378\r\n");
+        let session = &fixture.session;
+        let before = session.find("needle4378", Forward, None).unwrap().unwrap();
+        let post_needle_filler = crate::limits::SCROLLBACK_SLACK;
+        super::feed(
+            &fixture.session.shared,
+            b"filler4378\r\n".repeat(post_needle_filler).as_slice(),
+        );
+        let second = session
+            .find("needle4378", Forward, Some(before))
+            .unwrap()
+            .expect("a trim only drops lines older than the needle's line");
+        assert_eq!(second.line, before.line - post_needle_filler as i32);
+        assert!(second.start_column > before.start_column);
+        let wrapped = session.find("needle4378", Forward, Some(second)).unwrap().unwrap();
+        assert_eq!(wrapped.line, second.line);
+        assert!(wrapped.start_column < second.start_column);
+        fixture.finish();
+    }
+
+    #[test]
+    fn links_in_line_reflect_content_overwritten_between_hover_and_click() {
+        let fixture = Fixture::new();
+        super::feed(&fixture.session.shared, b"\x1b[1;1Hhttps://example.test/first\r\n");
+        let session = &fixture.session;
+        let hovered = session.links_in_line(0);
+        assert_eq!(hovered.len(), 1);
+        assert!(matches!(
+            &hovered[0].kind,
+            crate::links::TerminalLinkKind::WebAddress(url)
+                if url == "https://example.test/first"
+        ));
+        super::feed(&fixture.session.shared, b"\x1b[1;1Hno link on this row now        \r\n");
+        let clicked = session.links_in_line(0);
+        assert!(clicked.is_empty());
+        assert_ne!(hovered, clicked);
+        fixture.finish();
+    }
+
     const OUTPUT_BYTES: usize = 10_000_000;
     const SEQUENCE_BYTES: usize = 32 * 1024;
 

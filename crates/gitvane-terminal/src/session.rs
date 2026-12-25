@@ -623,14 +623,18 @@ impl Session {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        if paste::exceeds_line_limit(&sanitized) {
-            return Err(Error::Terminal { reason: TerminalError::PasteLineTooLong });
+        match paste::needs_confirmation(&sanitized) {
+            Some(preview) => {
+                if paste::exceeds_preview_limit(&sanitized) {
+                    return Err(Error::Terminal { reason: TerminalError::PasteTooLarge });
+                }
+                Ok(Some(preview))
+            }
+            None => {
+                self.write_paste(&sanitized)?;
+                Ok(None)
+            }
         }
-        if let Some(preview) = paste::needs_confirmation(&sanitized) {
-            return Ok(Some(preview));
-        }
-        self.write_paste(&sanitized)?;
-        Ok(None)
     }
 
     pub fn paste_confirmed(&self, text: &str) -> Result<(), Error> {

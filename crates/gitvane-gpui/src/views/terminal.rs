@@ -164,12 +164,12 @@ impl TerminalView {
         self.search_hit
     }
 
-    fn shell_directory(&self, cx: &mut Context<Self>) -> PathBuf {
+    fn shell_directory(&self, cx: &mut Context<Self>) -> Option<PathBuf> {
         match self.session.working_directory() {
-            Ok(directory) => directory,
+            Ok(directory) => Some(directory),
             Err(error) => {
                 cx.emit(TerminalViewEvent::InputRejected(error));
-                self.directory.clone()
+                None
             }
         }
     }

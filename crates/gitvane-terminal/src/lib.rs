@@ -17,7 +17,7 @@ pub use keys::{
     MouseReport, ScrollBy, SelectionChange, SelectionKind,
 };
 pub use limits::{
-    MAX_COLUMNS, MAX_PASTE_LINE_DISPLAY_CHARS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS,
+    MAX_COLUMNS, MAX_PASTE_PREVIEW_CHARS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS,
     TERMINAL_CLOSE_GRACE,
 };
 pub use links::{TerminalLink, TerminalLinkKind};

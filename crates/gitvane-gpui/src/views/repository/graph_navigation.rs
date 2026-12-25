@@ -31,14 +31,16 @@ impl RepositoryView {
             _ => None,
         };
         let Some(repo_path) = self.path.to_str() else {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::TERMINAL_LINK_PATH_REFUSED, None, cx)
-            });
+            push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx);
             return;
         };
         let canonical_repo = match std::fs::canonicalize(&self.path) {
             Ok(canonical) => canonical,
-            Err(_) => self.path.clone(),
+            Err(_) => {
+                let error = Error::RepositoryPathUnavailable { path: self.path.clone() };
+                push_failure(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, &error, cx);
+                return;
+            }
         };
         let primary = if requested.is_absolute() {
             requested.to_path_buf()
@@ -49,6 +51,11 @@ impl RepositoryView {
         if !requested.is_absolute() && shell_directory != canonical_repo.as_path() {
             candidates.push(self.path.join(requested));
         }
+        let Some(head) = head else {
+            push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx);
+            return;
+        };
+        let mut last_error = None;
         for candidate in &candidates {
             let Ok(relative) = candidate
                 .strip_prefix(&canonical_repo)
@@ -57,15 +64,25 @@ impl RepositoryView {
                 continue;
             };
             let relative = relative.to_string_lossy().into_owned();
-            if let (Some(head), Ok(_)) =
-                (head.clone(), git_engine::resolve_workdir_file(repo_path, &relative))
-            {
-                self.open_revision_file_at_line(head, relative, line.map(|line| line as usize), cx);
-                return;
+            match git_engine::resolve_workdir_file(repo_path, &relative) {
+                Ok(_) => {
+                    self.open_revision_file_at_line(
+                        head,
+                        relative,
+                        line.map(|line| line as usize),
+                        cx,
+                    );
+                    return;
+                }
+                Err(error) => last_error = Some(error),
             }
         }
-        self.messages
-            .update(cx, |messages, cx| messages.push(copy::TERMINAL_LINK_PATH_REFUSED, None, cx));
+        match last_error {
+            Some(error) => {
+                push_failure(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, &error, cx)
+            }
+            None => push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx),
+        }
     }
     pub(super) fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         if self.code_search.scope() == scope {

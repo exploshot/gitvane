@@ -110,7 +110,7 @@ fn checks_click(on_action: &RepositoryPullRequestsHandler, number: u64) -> Share
     let handler = Rc::clone(on_action);
     Rc::new(move |_, _, cx| {
         handler(RepositoryPullRequestsAction::Select(number), cx);
-        handler(RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenChecks), cx);
+        handler(RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)), cx);
     })
 }
 

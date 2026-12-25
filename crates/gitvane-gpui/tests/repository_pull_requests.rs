@@ -1264,6 +1264,7 @@ fn empty_local_section_requires_an_unlinked_repository() {
         modal_focus: cx.focus_handle(),
         modal_scroll: ScrollHandle::new(),
         height: 400.0,
+        actions: Rc::default(),
     });
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_some());
@@ -1319,6 +1320,7 @@ fn crowded_local_section_opens_create_modal_without_hiding_remote_rows() {
         modal_focus: cx.focus_handle(),
         modal_scroll: ScrollHandle::new(),
         height: 400.0,
+        actions: Rc::default(),
     });
     support::redraw(window);
     let local = support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).expect("local section");
@@ -1417,7 +1419,7 @@ fn a_click_on_the_check_mark_asks_for_the_checks_and_nothing_else() {
         *actions.borrow(),
         vec![
             RepositoryPullRequestsAction::Select(number),
-            RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenChecks),
+            RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)),
         ]
     );
 }

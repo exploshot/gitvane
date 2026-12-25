@@ -392,26 +392,27 @@ pub struct BisectRunSetup<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BisectRunEnd {
     Finished(BisectState),
-    Paused(BisectState),
+    Paused { state: BisectState, commit_oid: String },
     Cancelled(BisectState),
     Stopped { state: BisectState, reason: BisectRunStop, output_excerpt: String },
 }
 
-pub async fn run<Mutate, MutateFut>(
+pub async fn run<Mutate, MutateFut, E>(
     setup: &BisectRunSetup<'_>,
     mut state: BisectState,
     progress: &dyn BisectRunProgress,
     mut mutate_step: Mutate,
-) -> Result<BisectRunEnd, Error>
+) -> Result<BisectRunEnd, E>
 where
     Mutate: FnMut(String, String, BisectVerdict) -> MutateFut,
-    MutateFut: Future<Output = Result<BisectState, Error>>,
+    MutateFut: Future<Output = Result<BisectState, E>>,
+    E: From<Error>,
 {
     for bad in state.bad.clone() {
         if let BisectRunAdmission::Paused =
             admit_run_commit(setup.guest, setup.repository_path, &bad)?
         {
-            return Ok(BisectRunEnd::Paused(state));
+            return Ok(BisectRunEnd::Paused { state, commit_oid: bad });
         }
     }
     while matches!(state.phase, BisectPhase::Testing) {
@@ -419,7 +420,7 @@ where
             return Ok(BisectRunEnd::Cancelled(state));
         }
         let Some(current) = state.current.clone() else {
-            return Err(Error::Bisect { reason: BisectRejection::CommitMoved });
+            return Err(Error::Bisect { reason: BisectRejection::CommitMoved }.into());
         };
         progress.step_started(&current, state.steps_left);
         let outcome = step(
@@ -436,7 +437,9 @@ where
             return Ok(BisectRunEnd::Cancelled(state));
         }
         match outcome {
-            BisectRunStepResult::Paused => return Ok(BisectRunEnd::Paused(state)),
+            BisectRunStepResult::Paused => {
+                return Ok(BisectRunEnd::Paused { state, commit_oid: current });
+            }
             BisectRunStepResult::Cancelled => return Ok(BisectRunEnd::Cancelled(state)),
             BisectRunStepResult::Ran(step_outcome) => {
                 progress.step_finished(&step_outcome);

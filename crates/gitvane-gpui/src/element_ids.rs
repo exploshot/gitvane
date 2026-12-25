@@ -870,6 +870,7 @@ pub const BISECT_RUN_COMMAND_INPUT_ID: &str = "bisect-run-command-input";
 pub const BISECT_RUN_TIMEOUT_INPUT_ID: &str = "bisect-run-timeout-input";
 pub const BISECT_RUN_RUN_ID: &str = "bisect-run-run";
 pub const BISECT_RUN_CANCEL_ID: &str = "bisect-run-cancel";
+pub const BISECT_RUN_BACK_ID: &str = "bisect-run-back";
 pub const BISECT_RUN_STOP_ID: &str = "bisect-run-stop";
 pub const BISECT_RUN_CONFIRM_ID: &str = "bisect-run-confirm";
 pub const BISECT_RUN_OUTPUT_SCROLL_ID: &str = "bisect-run-output";

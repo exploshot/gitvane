@@ -168,10 +168,15 @@ pub const BISECT_RUN_RESOLVING: &str = "Checking where this can run\u{2026}";
 pub const BISECT_RUN_NOT_ALLOWED_TITLE: &str = "Not allowed";
 pub const BISECT_RUN_NOT_ALLOWED_REMOTE: &str =
     "Automatic runs only work on a repository open on this computer.";
-pub const BISECT_RUN_ACCESS_TITLE: &str = "Where should this run?";
 pub const BISECT_RUN_CONFIRM: &str = "Confirm";
 pub const BISECT_RUN_RUN: &str = "Run";
 pub const BISECT_RUN_STOP: &str = "Stop";
+pub const BISECT_RUN_STOPPING: &str = "Stopping…";
+pub const BISECT_RUN_STOPPED: &str = "Stopped";
+pub const BISECT_RUN_BACK: &str = "Back";
+pub const BISECT_RUN_ACCESS_SCOPE: &str =
+    "This is saved for the repository and also applies to agent runs.";
+pub const BISECT_RUN_GONE: &str = "This bisect is no longer available.";
 pub const BISECT_RUN_PAUSED_TITLE: &str = "Confirm this commit";
 pub const BISECT_RUN_TESTED_PREFIX: &str = "Tested: ";
 pub const BISECT_RUN_STEPS_LEFT_PREFIX: &str = "Steps left: ";
@@ -185,7 +190,7 @@ pub fn bisect_run_testing_line(short_oid: &str) -> String {
 }
 
 pub fn bisect_run_stopped_line(reason: &str) -> String {
-    format!("Stopped: {reason}; nothing was marked.")
+    format!("Stopped: {reason}. No further commits were marked.")
 }
 
 pub const BISECT_RUN_STOP_TIMED_OUT: &str = "the command timed out";

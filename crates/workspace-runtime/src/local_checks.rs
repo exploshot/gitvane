@@ -42,6 +42,8 @@ const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
 const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
+const CHECK_LOCATION_CHANGED: &str =
+    "The repository run location changed. Reopen the form before running.";
 const CHECK_WORKTREE_UNAVAILABLE: &str = "check worktree is unavailable";
 
 fn definition_repository_identity(repository_path: &str) -> Result<LocalRepositoryIdentity, Error> {
@@ -106,7 +108,29 @@ pub fn repository_check_guest(
     common: &Path,
     micro_vm: impl FnOnce() -> Result<Option<Arc<dyn ContainedWorkerBackend>>, Error>,
 ) -> Result<Option<Arc<dyn LocalCheckGuest>>, Error> {
-    let guest = match resolve_repository_choice(store, common)? {
+    check_guest(store, common, None, micro_vm)
+}
+
+pub fn repository_check_guest_at(
+    store: &Arc<store::SqlStore>,
+    common: &Path,
+    expected: IsolationClass,
+    micro_vm: impl FnOnce() -> Result<Option<Arc<dyn ContainedWorkerBackend>>, Error>,
+) -> Result<Option<Arc<dyn LocalCheckGuest>>, Error> {
+    check_guest(store, common, Some(expected), micro_vm)
+}
+
+fn check_guest(
+    store: &Arc<store::SqlStore>,
+    common: &Path,
+    expected: Option<IsolationClass>,
+    micro_vm: impl FnOnce() -> Result<Option<Arc<dyn ContainedWorkerBackend>>, Error>,
+) -> Result<Option<Arc<dyn LocalCheckGuest>>, Error> {
+    let isolation = resolve_repository_choice(store, common)?;
+    if expected.is_some_and(|expected| expected != isolation) {
+        return Err(Error::Validation { reason: CHECK_LOCATION_CHANGED.to_owned() });
+    }
+    let guest = match isolation {
         IsolationClass::Host => Some(BackendGuest {
             backend: Arc::new(agents::HostContainedWorkerBackend::default()),
             fork_confirmation: Some(ForkConfirmation {

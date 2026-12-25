@@ -8,11 +8,12 @@ use workspace_runtime::bisect_run::{
     self, BisectRunCancellation, BisectRunEnd, BisectRunOutcome, BisectRunProgress, BisectRunSetup,
 };
 use workspace_runtime::flow_execution::FlowProgress;
-use workspace_runtime::local_checks::repository_check_guest;
+use workspace_runtime::local_checks::repository_check_guest_at;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text};
 use crate::copy;
+use crate::model::BisectRunLocation;
 
 #[derive(Debug, Clone)]
 pub enum BisectRunEvent {
@@ -43,6 +44,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         state: BisectState,
+        location: BisectRunLocation,
         command: String,
         timeout_secs: u64,
         events: mpsc::UnboundedSender<BisectRunEvent>,
@@ -52,9 +54,10 @@ impl RepositoryRuntime {
             let repository_path = repository_text(&path)?.to_owned();
             let common = session.stack_identity(&path)?;
             let store = session.store();
-            let guest = repository_check_guest(
+            let guest = repository_check_guest_at(
                 &store,
                 &common,
+                location,
                 gitvane_core::flow_start::installed_worker_backend,
             )?;
             let Some(guest) = guest else {

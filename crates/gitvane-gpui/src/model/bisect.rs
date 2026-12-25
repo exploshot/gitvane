@@ -421,11 +421,7 @@ impl BisectModel {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BisectRunLocation {
-    Host,
-    MicroVm,
-}
+pub use shared_types::agent_runtime::IsolationClass as BisectRunLocation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BisectRunStage {
@@ -435,6 +431,8 @@ pub enum BisectRunStage {
     Ready(BisectRunLocation),
     Paused { commit_oid: String },
     Running,
+    Stopping,
+    Stopped { reason: String },
 }
 
 #[derive(Debug, Clone)]
@@ -446,6 +444,7 @@ pub enum BisectRunAction {
     Start,
     Stop,
     ConfirmPause,
+    Back,
     Dismiss,
 }
 
@@ -464,6 +463,9 @@ pub struct BisectRunModel {
     pub command: String,
     pub timeout_secs_text: String,
     picked_access: Option<RepositoryAgentChoice>,
+    location: Option<BisectRunLocation>,
+    returned_state: Option<BisectState>,
+    pub output_scroll: gpui::ScrollHandle,
     access_loads: LoadGate,
     pub progress: BisectRunProgressView,
     cancel: Option<tokio::sync::watch::Sender<bool>>,
@@ -487,7 +489,7 @@ impl BisectRunModel {
     }
 
     pub fn open(&mut self, worktree_path: String) -> u64 {
-        *self = Self::default();
+        self.close();
         self.worktree_path = worktree_path;
         self.timeout_secs_text = theme::BISECT_RUN_DEFAULT_TIMEOUT_SECS.to_string();
         self.begin_resolve()
@@ -499,16 +501,19 @@ impl BisectRunModel {
     }
 
     pub fn close(&mut self) {
-        *self = Self::default();
+        let access_loads = std::mem::take(&mut self.access_loads);
+        *self = Self { access_loads, ..Self::default() };
     }
 
     pub fn resolve_access(
         &mut self,
         generation: u64,
         resolved: Result<Option<RepositoryAgentChoice>, &'static str>,
-    ) {
-        if !self.access_loads.admits(generation) {
-            return;
+    ) -> bool {
+        if !matches!(self.stage, Some(BisectRunStage::Resolving))
+            || !self.access_loads.admits(generation)
+        {
+            return false;
         }
         self.stage = Some(match resolved {
             Ok(Some(RepositoryAgentChoice::OnThisComputer)) => {
@@ -523,6 +528,22 @@ impl BisectRunModel {
             Ok(None) => BisectRunStage::AskAccess,
             Err(reason) => BisectRunStage::Blocked(reason),
         });
+        if let Some(BisectRunStage::Ready(location)) = self.stage {
+            self.location = Some(location);
+        }
+        true
+    }
+
+    pub fn location(&self) -> Option<BisectRunLocation> {
+        self.location
+    }
+
+    pub fn state_for_run<'a>(&'a self, states: &'a [BisectState]) -> Option<&'a BisectState> {
+        let state = states.iter().find(|state| state.worktree_path == self.worktree_path)?;
+        match &self.returned_state {
+            Some(returned) => Some(returned),
+            None => Some(state),
+        }
     }
 
     pub fn pick_access(&mut self, choice: RepositoryAgentChoice) {
@@ -553,13 +574,13 @@ impl BisectRunModel {
 
     pub fn begin_running(&mut self, cancel: tokio::sync::watch::Sender<bool>) {
         self.stage = Some(BisectRunStage::Running);
-        self.progress = BisectRunProgressView::default();
         self.cancel = Some(cancel);
     }
 
     pub fn request_stop(&mut self) {
         if let Some(cancel) = &self.cancel {
             cancel.send_replace(true);
+            self.stage = Some(BisectRunStage::Stopping);
         }
     }
 
@@ -574,14 +595,27 @@ impl BisectRunModel {
         self.progress.tested += 1;
         if !output_excerpt.is_empty() {
             self.progress.output_tail = output_excerpt.to_owned();
+            self.output_scroll.scroll_to_bottom();
         }
     }
 
-    pub fn pause(&mut self, commit_oid: String) {
+    pub fn pause(&mut self, state: BisectState, commit_oid: String) {
+        self.returned_state = Some(state);
+        self.cancel = None;
         self.stage = Some(BisectRunStage::Paused { commit_oid });
     }
 
-    pub fn retry_after_pause(&mut self) {
-        self.stage = Some(BisectRunStage::Running);
+    pub fn stopped(&mut self, state: BisectState, reason: String, output: String) {
+        self.returned_state = Some(state);
+        self.cancel = None;
+        self.progress.output_tail = output;
+        self.output_scroll.scroll_to_bottom();
+        self.stage = Some(BisectRunStage::Stopped { reason });
+    }
+
+    pub fn back_to_form(&mut self) {
+        if matches!(self.stage, Some(BisectRunStage::Stopped { .. })) {
+            self.stage = self.location.map(BisectRunStage::Ready);
+        }
     }
 }

@@ -1,9 +1,6 @@
 use std::path::Path;
 
-use gitvane_core::agent_run_choice_copy::{
-    AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-    AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT, agent_run_fork_confirmation_prompt,
-};
+use gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt;
 use gpui::{AnyElement, Context};
 use shared_types::RepositoryAgentChoice;
 use shared_types::account_registry::KeyAccountUse;
@@ -22,28 +19,15 @@ use crate::element_ids::{
 use crate::model::{
     AgentRunAction, AgentStartQuestion, PendingAgentStart, StartAnswer, repository_name, short_oid,
 };
-use crate::organisms::{AgentAccessModal, AgentAccessOption, agent_access_modal};
+use crate::organisms::{
+    AgentAccessModal, AgentAccessOption, agent_access_modal, repository_access_options,
+};
 
-const CHOICE_OPTIONS: [AgentAccessOption; 3] = [
-    AgentAccessOption {
-        id: AGENT_ACCESS_ON_THIS_COMPUTER_ID,
-        label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-        detail: AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-        answer: StartAnswer::Access(RepositoryAgentChoice::OnThisComputer),
-    },
-    AgentAccessOption {
-        id: AGENT_ACCESS_IN_MICRO_VM_ID,
-        label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-        detail: AGENT_RUN_CHOICE_MICROVM_TEXT,
-        answer: StartAnswer::Access(RepositoryAgentChoice::InMicroVm),
-    },
-    AgentAccessOption {
-        id: AGENT_ACCESS_NOT_ALLOWED_ID,
-        label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-        detail: AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-        answer: StartAnswer::Access(RepositoryAgentChoice::NotAllowed),
-    },
-];
+const CHOICE_OPTIONS: [AgentAccessOption; 3] = repository_access_options([
+    AGENT_ACCESS_ON_THIS_COMPUTER_ID,
+    AGENT_ACCESS_IN_MICRO_VM_ID,
+    AGENT_ACCESS_NOT_ALLOWED_ID,
+]);
 
 const ACCOUNT_PREFERENCE_BOTH_OPTIONS: [AgentAccessOption; 3] = [
     AgentAccessOption {

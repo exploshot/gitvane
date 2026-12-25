@@ -504,7 +504,7 @@ async fn a_pre_cancelled_automatic_run_marks_nothing() {
         cancellation: cancellation as Arc<dyn FlowProgress>,
     };
     let progress = RecordingProgress::default();
-    let end = bisect_run::run(&setup, state, &progress, |_, _, _| async move {
+    let end = bisect_run::run::<_, _, Error>(&setup, state, &progress, |_, _, _| async move {
         panic!("a cancelled run must never mark a commit")
     })
     .await
@@ -576,11 +576,28 @@ async fn automatic_run_pauses_for_an_unconfirmed_foreign_commit() {
         cancellation: cancellation as Arc<dyn FlowProgress>,
     };
     let progress = RecordingProgress::default();
-    let end = bisect_run::run(&setup, state, &progress, |_, _, _| async move {
+    let end = bisect_run::run::<_, _, Error>(&setup, state, &progress, |_, _, _| async move {
         panic!("a paused run must never mark a commit")
     })
     .await
     .expect("a pause resolves cleanly");
-    assert!(matches!(end, BisectRunEnd::Paused(_)), "{end:?}");
+    let BisectRunEnd::Paused { state, commit_oid } = end else {
+        panic!("expected a pause, got {end:?}");
+    };
+    assert_eq!(commit_oid, bad.to_string());
+    assert_ne!(state.current.as_deref(), Some(commit_oid.as_str()));
+    assert_eq!(progress.started.load(Ordering::SeqCst), 0);
+    workspace_runtime::agent_runs::confirm_fork_commit(&store, &common, &commit_oid)
+        .expect("confirm the refused bad commit");
+    let end = bisect_run::run::<_, _, Error>(&setup, state, &progress, |_, _, _| async move {
+        panic!("the current foreign commit must also be confirmed before a mark")
+    })
+    .await
+    .expect("the run reaches the next admission");
+    let BisectRunEnd::Paused { state, commit_oid } = end else {
+        panic!("expected a pause on the current commit, got {end:?}");
+    };
+    assert_eq!(commit_oid, foreign.to_string());
+    assert_eq!(state.current.as_deref(), Some(commit_oid.as_str()));
     stop_bisect(&path, &worktree_path);
 }

@@ -7,9 +7,10 @@ use gitvane_gpui::element_ids::{
     commit_row_selector,
 };
 use gitvane_gpui::model::{BisectRunLocation, BisectRunModel, BisectRunStage};
+use gitvane_gpui::runtime::RepositoryRuntime;
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
 use shared_types::RepositoryAgentChoice;
-use shared_types::bisect::BisectRequest;
+use shared_types::bisect::{BisectPhase, BisectRequest, BisectVerdict};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -159,38 +160,58 @@ fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
 }
 
 #[test]
-fn opening_the_run_form_resets_it_and_starts_resolving_access() {
-    let mut model = BisectRunModel::default();
-    assert!(!model.is_open());
-    let generation = model.open("/repo/.bisect-worktree".to_owned());
-    assert!(model.is_open());
-    assert_eq!(model.worktree_path(), "/repo/.bisect-worktree");
-    assert_eq!(model.stage(), Some(&BisectRunStage::Resolving));
-    assert!(model.command.is_empty());
-    assert!(model.picked_access().is_none());
-
-    model.resolve_access(generation, Ok(None));
-    assert_eq!(model.stage(), Some(&BisectRunStage::AskAccess));
-}
-
-#[test]
-fn resolving_an_existing_choice_goes_straight_to_the_form() {
-    let mut model = BisectRunModel::default();
-    let generation = model.open("/repo/.bisect-worktree".to_owned());
-    model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::OnThisComputer)));
-    assert_eq!(model.stage(), Some(&BisectRunStage::Ready(BisectRunLocation::Host)));
-}
-
-#[test]
-fn resolving_not_allowed_or_an_error_blocks_the_run() {
-    let mut model = BisectRunModel::default();
-    let generation = model.open("/repo/.bisect-worktree".to_owned());
-    model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::NotAllowed)));
-    assert!(matches!(model.stage(), Some(BisectRunStage::Blocked(_))));
-
-    let generation = model.open("/repo/.bisect-worktree".to_owned());
-    model.resolve_access(generation, Err("remote repository"));
-    assert_eq!(model.stage(), Some(&BisectRunStage::Blocked("remote repository")));
+fn a_changed_repository_choice_refuses_the_location_shown_in_the_form() {
+    let (root, repository) = fixture(2);
+    let request = BisectRequest {
+        good: git(&repository, &["rev-parse", "HEAD~2"]),
+        bad: git(&repository, &["rev-parse", "HEAD"]),
+        first_parent: false,
+        paths: Vec::new(),
+    };
+    let path = repository.to_str().expect("repository path");
+    let state = git_engine::start_bisect(path, &request, ENV).expect("start bisect");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let (store, session, canonical) = repository_mount::open_store_session(&tokio, root.path());
+    let common = session.stack_identity(&canonical).expect("common directory");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
+    for (shown, changed, location) in [
+        (
+            RepositoryAgentChoice::OnThisComputer,
+            RepositoryAgentChoice::InMicroVm,
+            BisectRunLocation::Host,
+        ),
+        (
+            RepositoryAgentChoice::InMicroVm,
+            RepositoryAgentChoice::OnThisComputer,
+            BisectRunLocation::MicroVm,
+        ),
+    ] {
+        workspace_runtime::agent_runs::set_repository_choice(&store, &common, shown)
+            .expect("initial choice");
+        let mut model = BisectRunModel::default();
+        let generation = model.open(state.worktree_path.clone());
+        let choice = tokio
+            .block_on(runtime.repository_agent_choice(canonical.clone()))
+            .expect("load the choice for the form");
+        model.resolve_access(generation, Ok(choice));
+        assert_eq!(model.stage(), Some(&BisectRunStage::Ready(location)));
+        workspace_runtime::agent_runs::set_repository_choice(&store, &common, changed)
+            .expect("changed choice");
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (_cancel, run) = runtime.run_bisect_automatic(
+            canonical.clone(),
+            state.clone(),
+            model.location().expect("shown location"),
+            "exit 1".to_owned(),
+            30,
+            events,
+        );
+        let error =
+            tokio.block_on(run).expect_err("a changed location must refuse before execution");
+        assert!(matches!(error, shared_errors::Error::Validation { reason }
+            if reason.contains("run location changed")));
+        assert!(receiver.try_recv().is_err(), "no step may start in a different location");
+    }
 }
 
 #[test]
@@ -226,13 +247,57 @@ fn starting_needs_a_non_empty_command_and_a_valid_time_limit() {
 }
 
 #[test]
-fn pausing_and_confirming_returns_to_running() {
+fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
+    let (_root, repository) = fixture(12);
+    let path = repository.to_str().expect("repository path");
+    let initial = git_engine::start_bisect(
+        path,
+        &BisectRequest {
+            good: git(&repository, &["rev-parse", "HEAD~12"]),
+            bad: git(&repository, &["rev-parse", "HEAD"]),
+            first_parent: false,
+            paths: Vec::new(),
+        },
+        ENV,
+    )
+    .expect("start bisect");
+    let mut other = initial.clone();
+    other.worktree_path.push_str("-other");
+    let visible = [other, initial.clone()];
     let mut model = BisectRunModel::default();
+    let generation = model.open(initial.worktree_path.clone());
+    model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::OnThisComputer)));
+    assert_eq!(model.state_for_run(&visible), Some(&initial));
     let (sender, _receiver) = tokio::sync::watch::channel(false);
     model.begin_running(sender);
-    assert_eq!(model.stage(), Some(&BisectRunStage::Running));
-    model.pause("deadbeef".to_owned());
-    assert_eq!(model.stage(), Some(&BisectRunStage::Paused { commit_oid: "deadbeef".to_owned() }));
-    model.retry_after_pause();
-    assert_eq!(model.stage(), Some(&BisectRunStage::Running));
+    let returned = git_engine::step_bisect(
+        path,
+        &initial.worktree_path,
+        initial.current.as_deref().expect("first commit"),
+        BisectVerdict::Good,
+        ENV,
+    )
+    .expect("first answer");
+    assert_eq!(returned.phase, BisectPhase::Testing);
+    assert_ne!(returned.current, initial.current);
+    model.record_step_finished("first output");
+    let refused = returned.current.clone().expect("later commit");
+    model.pause(returned.clone(), refused);
+    let continued = model.state_for_run(&visible).expect("same worktree still exists").clone();
+    assert_eq!(continued, returned);
+    let (sender, _receiver) = tokio::sync::watch::channel(false);
+    model.begin_running(sender);
+    assert_eq!(model.progress.tested, 1);
+    let next = git_engine::step_bisect(
+        path,
+        &continued.worktree_path,
+        continued.current.as_deref().expect("next commit"),
+        BisectVerdict::Good,
+        ENV,
+    )
+    .expect("the returned state can continue without a stale-commit error");
+    model.record_step_finished("second output");
+    assert_eq!(model.progress.tested, 2);
+    assert_ne!(next.current, returned.current);
+    assert!(model.state_for_run(&visible[..1]).is_none(), "a missing bisect cannot continue");
 }

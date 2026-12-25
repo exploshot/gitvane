@@ -324,14 +324,6 @@ async fn stop(
     Output::new(STOP, &removed, text)
 }
 
-fn failure_into_error(failure: Failure) -> Error {
-    match failure {
-        Failure::Local(error) => error,
-        Failure::LocalWithWarning { error, .. } | Failure::GitProcess { error, .. } => *error,
-        other => Error::Validation { reason: other.message() },
-    }
-}
-
 async fn run_automatic(
     target: &Target,
     mcp: bool,
@@ -394,9 +386,9 @@ async fn run_automatic(
                     expected_commit_oid,
                     verdict,
                 })
-                .await
-                .map_err(failure_into_error)
-                .and_then(|result| result.into_step_bisect())
+                .await?
+                .into_step_bisect()
+                .map_err(Failure::from)
         },
     ));
     let mut signal = Box::pin(tokio::signal::ctrl_c());
@@ -411,7 +403,7 @@ async fn run_automatic(
     };
     match end {
         BisectRunEnd::Finished(state) => state_output(RUN, &state),
-        BisectRunEnd::Paused(state) => paused_output(&state),
+        BisectRunEnd::Paused { state, .. } => paused_output(&state),
         BisectRunEnd::Cancelled(state) => cancelled_output(&state),
         BisectRunEnd::Stopped { state, reason, output_excerpt } => {
             stopped_output(&state, reason, &output_excerpt)

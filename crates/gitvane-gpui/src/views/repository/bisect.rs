@@ -583,10 +583,28 @@ impl RepositoryView {
 
     fn resolve_bisect_run_access(&mut self, generation: u64, cx: &mut Context<Self>) {
         let path = self.path.clone();
+        if crate::runtime::is_remote_path(&path) {
+            self.bisect.run.resolve_access(generation, Err(copy::BISECT_RUN_NOT_ALLOWED_REMOTE));
+            cx.notify();
+            return;
+        }
         let loading = self.runtime.repository_agent_choice(path);
         self.spawn_restore(loading, cx, move |view, outcome, cx| {
-            let resolved = outcome.map_err(|_| copy::BISECT_RUN_NOT_ALLOWED_REMOTE);
-            view.bisect.run.resolve_access(generation, resolved);
+            match outcome {
+                Ok(choice) => {
+                    view.bisect.run.resolve_access(generation, Ok(choice));
+                }
+                Err(error) => {
+                    if view
+                        .bisect
+                        .run
+                        .resolve_access(generation, Err(copy::BISECT_RUN_ACCESS_FAILED))
+                    {
+                        view.bisect.run.close();
+                        view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx);
+                    }
+                }
+            }
             cx.notify();
         });
     }
@@ -621,12 +639,16 @@ impl RepositoryView {
                 return;
             }
             BisectRunAction::Stop => self.bisect.run.request_stop(),
+            BisectRunAction::Back => self.bisect.run.back_to_form(),
             BisectRunAction::ConfirmPause => {
                 self.confirm_bisect_run_pause(cx);
                 return;
             }
             BisectRunAction::Dismiss => {
-                if matches!(self.bisect.run.stage(), Some(BisectRunStage::Running)) {
+                if matches!(
+                    self.bisect.run.stage(),
+                    Some(BisectRunStage::Running | BisectRunStage::Stopping)
+                ) {
                     self.bisect.run.request_stop();
                 } else {
                     self.bisect.run.close();
@@ -663,17 +685,30 @@ impl RepositoryView {
         let Some(timeout_secs) = self.bisect.run.timeout_secs() else {
             return;
         };
-        let Some((state, _)) = self.primary_bisect_state() else {
+        let Some(state) = self.bisect.run.state_for_run(self.bisect_states()).cloned() else {
+            self.bisect.run.close();
+            self.warn(copy::BISECT_RUN_GONE, None, cx);
+            cx.notify();
             return;
         };
-        let state = state.clone();
+        let Some(location) = self.bisect.run.location() else {
+            self.bisect.run.close();
+            self.warn(copy::BISECT_RUN_ACCESS_FAILED, None, cx);
+            cx.notify();
+            return;
+        };
         let path = self.path.clone();
         let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
         let (cancel, future) =
-            self.runtime.run_bisect_automatic(path, state, command, timeout_secs, sender);
+            self.runtime.run_bisect_automatic(path, state, location, command, timeout_secs, sender);
         self.bisect.run.begin_running(cancel);
-        self.follow_bisect_run_progress(progress, cx);
-        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
+        let progress = self.follow_bisect_run_progress(progress, cx);
+        let completion = async move {
+            let outcome = future.await;
+            progress.await;
+            outcome
+        };
+        self.spawn_tracked(copy::JOB_BISECT_RUN, completion, cx, |view, outcome, cx| {
             view.finish_bisect_run(outcome, cx);
         });
         cx.notify();
@@ -683,7 +718,7 @@ impl RepositoryView {
         &mut self,
         mut progress: tokio::sync::mpsc::UnboundedReceiver<BisectRunEvent>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> gpui::Task<()> {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(event) = progress.recv().await {
                 let Some(view) = this.upgrade() else {
@@ -702,7 +737,6 @@ impl RepositoryView {
                 });
             }
         })
-        .detach();
     }
 
     fn confirm_bisect_run_pause(&mut self, cx: &mut Context<Self>) {
@@ -714,7 +748,6 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, |view, outcome, cx| {
             match outcome {
                 Ok(()) => {
-                    view.bisect.run.retry_after_pause();
                     view.start_bisect_run(cx);
                     return;
                 }
@@ -733,30 +766,24 @@ impl RepositoryView {
                 self.bisect.run.close();
                 self.bisect.open_result();
                 self.bisect_result_modal.open();
-                self.reload(cx);
             }
-            Ok(BisectRunEnd::Paused(state)) => match state.current {
-                Some(commit_oid) => self.bisect.run.pause(commit_oid),
-                None => {
-                    self.bisect.run.close();
-                    self.reload(cx);
-                }
-            },
+            Ok(BisectRunEnd::Paused { state, commit_oid }) => {
+                self.bisect.run.pause(state, commit_oid);
+            }
             Ok(BisectRunEnd::Cancelled(_)) => {
                 self.bisect.run.close();
                 self.announce(copy::BISECT_RUN_CANCELLED, cx);
             }
-            Ok(BisectRunEnd::Stopped { reason, .. }) => {
-                self.bisect.run.close();
+            Ok(BisectRunEnd::Stopped { state, reason, output_excerpt }) => {
                 let line = copy::bisect_run_stopped_line(&bisect_run_stop_reason_text(&reason));
-                self.announce(line, cx);
-                self.reload(cx);
+                self.bisect.run.stopped(state, line, output_excerpt);
             }
             Err(error) => {
                 self.bisect.run.close();
                 self.report_operation_error(copy::BISECT_RUN_START_FAILED, &error, cx);
             }
         }
+        self.reload(cx);
         cx.notify();
     }
 }

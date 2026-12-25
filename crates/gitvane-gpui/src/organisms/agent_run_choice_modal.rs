@@ -1,5 +1,11 @@
 use std::rc::Rc;
 
+use gitvane_core::agent_run_choice_copy::{
+    AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+    AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+};
+use shared_types::RepositoryAgentChoice;
+
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div};
@@ -26,6 +32,29 @@ pub struct AgentAccessOption {
     pub answer: StartAnswer,
 }
 
+pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOption; 3] {
+    [
+        AgentAccessOption {
+            id: ids[0],
+            label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+            detail: AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+            answer: StartAnswer::Access(RepositoryAgentChoice::OnThisComputer),
+        },
+        AgentAccessOption {
+            id: ids[1],
+            label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+            detail: AGENT_RUN_CHOICE_MICROVM_TEXT,
+            answer: StartAnswer::Access(RepositoryAgentChoice::InMicroVm),
+        },
+        AgentAccessOption {
+            id: ids[2],
+            label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+            detail: AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+            answer: StartAnswer::Access(RepositoryAgentChoice::NotAllowed),
+        },
+    ]
+}
+
 pub struct AgentAccessModal<'a> {
     pub selector: &'static str,
     pub title: &'static str,
@@ -42,6 +71,9 @@ pub fn agent_access_modal(
     on_action: &ActionHandler<AgentRunAction>,
 ) -> AnyElement {
     let escape = Rc::clone(on_action);
+    let pick = Rc::clone(on_action);
+    let on_pick: ActionHandler<StartAnswer> =
+        Rc::new(move |answer, cx| pick(AgentRunAction::PickStartAnswer(answer), cx));
     let footer = modal_footer()
         .child(div().flex_1())
         .child(secondary_button(
@@ -65,18 +97,18 @@ pub fn agent_access_modal(
         ModalSections {
             header: modal_bar().child(section_title(question.title)),
             toolbar: div(),
-            body: body(question.body, question.options, question.picked, on_action),
+            body: agent_access_body(question.body, question.options, question.picked, &on_pick),
             footer,
         },
         move |_: &KeyDownEvent, _, cx| escape(AgentRunAction::CancelStartQuestion, cx),
     )
 }
 
-fn body(
+pub fn agent_access_body(
     sentence: Option<String>,
     options: &[AgentAccessOption],
     picked: Option<StartAnswer>,
-    on_action: &ActionHandler<AgentRunAction>,
+    on_pick: &ActionHandler<StartAnswer>,
 ) -> Div {
     let content = layout::column(layout::NORMAL).p_3().children(sentence.map(muted_text)).children(
         options.iter().map(|option| {
@@ -85,7 +117,7 @@ fn body(
                 option.label,
                 (!option.detail.is_empty()).then(|| SharedString::from(option.detail)),
                 picked == Some(option.answer),
-                Box::new(action_click(on_action, AgentRunAction::PickStartAnswer(option.answer))),
+                Box::new(action_click(on_pick, option.answer)),
             )
         }),
     );

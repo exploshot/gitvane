@@ -445,6 +445,7 @@ fn apply_cached_resolution(
         }
         Err(error) => return Err(git_err(OPERATION, error)),
     };
+    let _change = crate::open_change::OpenChange::begin(OPERATION)?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
     require_unfiltered_checkout(isolated, Some(tree.as_object()), None, &checkout)?

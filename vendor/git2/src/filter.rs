@@ -10,10 +10,20 @@ use libc::{c_char, c_int, c_void};
 use crate::util::{bytes2path, Binding, IntoCString};
 use crate::{panic, raw, Blob, Buf, Error, Repository};
 
-/// Cleans the content of one path, given the values of its `filter` and
-/// `working-tree-encoding` attributes. `None` leaves the content unchanged.
-pub type CleanFilter<'a> =
-    dyn FnMut(Option<&str>, Option<&str>, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error> + 'a;
+/// The way content takes through an external filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterDirection {
+    /// From the worktree into the object database.
+    Clean,
+    /// From the object database into the worktree.
+    Smudge,
+}
+
+/// Filters the content of one path, given the values of its `filter` and
+/// `working-tree-encoding` attributes. An encoding set without a
+/// name reads `true` or `false`. `None` leaves the content unchanged.
+pub type ExternalFilter<'a> = dyn FnMut(FilterDirection, Option<&str>, Option<&str>, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error>
+    + 'a;
 
 struct Attributes {
     driver: Option<CString>,
@@ -25,23 +35,31 @@ unsafe fn attribute_text(value: *const c_char) -> Option<CString> {
         .then(|| CStr::from_ptr(value).to_owned())
 }
 
+unsafe fn encoding_label(value: *const c_char) -> Option<CString> {
+    match raw::git_attr_value(value) {
+        raw::GIT_ATTR_VALUE_TRUE => Some(c"true".to_owned()),
+        raw::GIT_ATTR_VALUE_FALSE => Some(c"false".to_owned()),
+        _ => attribute_text(value),
+    }
+}
+
 fn utf8(value: &Option<CString>) -> Result<Option<&str>, Error> {
     value.as_deref().map(CStr::to_str).transpose().map_err(Error::from)
 }
 
-thread_local!(static CLEAN: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) });
+thread_local!(static EXTERNAL: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) });
 
-struct RestoreClean(*mut c_void);
+struct RestoreExternal(*mut c_void);
 
-impl Drop for RestoreClean {
+impl Drop for RestoreExternal {
     fn drop(&mut self) {
-        CLEAN.set(self.0);
+        EXTERNAL.set(self.0);
     }
 }
 
-/// Runs `run` with `clean` as the external clean filter of the current thread.
-pub fn with_clean_filter<T>(
-    mut clean: &mut CleanFilter<'_>,
+/// Runs `run` with `external` as the external filter of the current thread.
+pub fn with_external_filter<T>(
+    mut external: &mut ExternalFilter<'_>,
     run: impl FnOnce() -> T,
 ) -> Result<T, Error> {
     static REGISTERED: OnceLock<c_int> = OnceLock::new();
@@ -52,8 +70,8 @@ pub fn with_clean_filter<T>(
             attributes: c"filter working-tree-encoding".as_ptr(),
             initialize: None,
             shutdown: None,
-            check: Some(check_clean),
-            apply: Some(apply_clean),
+            check: Some(check_external),
+            apply: Some(apply_external),
             stream: None,
             cleanup: Some(free_attributes),
         });
@@ -68,25 +86,22 @@ pub fn with_clean_filter<T>(
     if registered < 0 {
         return Err(Error::from_str("failed to register the external filter"));
     }
-    let _restore = RestoreClean(CLEAN.replace(ptr::from_mut(&mut clean).cast()));
+    let _restore = RestoreExternal(EXTERNAL.replace(ptr::from_mut(&mut external).cast()));
     Ok(run())
 }
 
-extern "C" fn check_clean(
+extern "C" fn check_external(
     _filter: *mut raw::git_filter,
     payload: *mut *mut c_void,
-    source: *const raw::git_filter_source,
+    _source: *const raw::git_filter_source,
     values: *mut *const c_char,
 ) -> c_int {
     unsafe {
-        if CLEAN.get().is_null()
-            || values.is_null()
-            || raw::git_filter_source_mode(source) != raw::GIT_FILTER_TO_ODB
-        {
+        if EXTERNAL.get().is_null() || values.is_null() {
             return raw::GIT_PASSTHROUGH;
         }
         let driver = attribute_text(*values);
-        let encoding = attribute_text(*values.add(1));
+        let encoding = encoding_label(*values.add(1));
         if driver.is_none() && encoding.is_none() {
             return raw::GIT_PASSTHROUGH;
         }
@@ -95,7 +110,7 @@ extern "C" fn check_clean(
     0
 }
 
-extern "C" fn apply_clean(
+extern "C" fn apply_external(
     _filter: *mut raw::git_filter,
     payload: *mut *mut c_void,
     to: *mut raw::git_buf,
@@ -103,8 +118,8 @@ extern "C" fn apply_clean(
     source: *const raw::git_filter_source,
 ) -> c_int {
     let applied = panic::wrap(AssertUnwindSafe(|| unsafe {
-        let clean = CLEAN.get().cast::<&mut CleanFilter<'_>>();
-        if clean.is_null() {
+        let external = EXTERNAL.get().cast::<&mut ExternalFilter<'_>>();
+        if external.is_null() {
             return raw::GIT_PASSTHROUGH;
         }
         let input = match (*from).size {
@@ -113,9 +128,14 @@ extern "C" fn apply_clean(
         };
         let path = bytes2path(CStr::from_ptr(raw::git_filter_source_path(source)).to_bytes());
         let attributes = &*(*payload).cast::<Attributes>();
-        let cleaned = utf8(&attributes.driver)
-            .and_then(|driver| (*clean)(driver, utf8(&attributes.encoding)?, path, input));
-        match cleaned {
+        let direction = match raw::git_filter_source_mode(source) {
+            raw::GIT_FILTER_TO_ODB => FilterDirection::Clean,
+            _ => FilterDirection::Smudge,
+        };
+        let filtered = utf8(&attributes.driver).and_then(|driver| {
+            (*external)(direction, driver, utf8(&attributes.encoding)?, path, input)
+        });
+        match filtered {
             Ok(None) => raw::GIT_PASSTHROUGH,
             Ok(Some(output)) => {
                 #[expect(deprecated, reason = "remove if libgit2 drops it")]
@@ -167,8 +187,13 @@ impl Repository {
         Ok(output.to_vec())
     }
 
-    #[doc = "Apply this repository's workdir-to-object filters to a buffer for a path."]
-    pub fn filter_to_odb(&self, path: &Path, input: &[u8]) -> Result<Vec<u8>, Error> {
+    /// Whether a filter changes the content of `path` on its way from the
+    /// worktree into the object database.
+    pub fn has_filters_to_odb(&self, path: &Path) -> Result<bool, Error> {
+        Ok(!self.filters_to_odb(path)?.0.is_null())
+    }
+
+    fn filters_to_odb(&self, path: &Path) -> Result<FilterList, Error> {
         let path = path.into_c_string()?;
         let mut filters = FilterList(ptr::null_mut());
         unsafe {
@@ -181,6 +206,12 @@ impl Repository {
                 raw::GIT_FILTER_ALLOW_UNSAFE
             ));
         }
+        Ok(filters)
+    }
+
+    #[doc = "Apply this repository's workdir-to-object filters to a buffer for a path."]
+    pub fn filter_to_odb(&self, path: &Path, input: &[u8]) -> Result<Vec<u8>, Error> {
+        let filters = self.filters_to_odb(path)?;
         if filters.0.is_null() {
             return Ok(input.to_vec());
         }

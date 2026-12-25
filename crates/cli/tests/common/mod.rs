@@ -45,7 +45,7 @@ pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";
 pub const NESTED: &str = "dir/inner.txt";
 const ISOLATED_DATA_DIR: &str = "gitvane-data";
-const GITVANE_DATA_DIR: &str = "GITVANE_DATA_DIR";
+pub const GITVANE_DATA_DIR: &str = "GITVANE_DATA_DIR";
 
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
@@ -250,7 +250,7 @@ where
     command.output().unwrap()
 }
 
-fn gv_command<I, S>(repository: &Path, arguments: I) -> Command
+pub fn gv_command<I, S>(repository: &Path, arguments: I) -> Command
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,

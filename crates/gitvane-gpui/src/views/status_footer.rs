@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent,
-    MouseDownEvent, Pixels, Render, SharedString, Task, WeakEntity, Window,
+    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
+    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Task, WeakEntity, Window,
 };
 use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
@@ -12,9 +12,9 @@ use shared_types::profile_writer::ProfileWriterState;
 use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
-use crate::atoms::SearchInput;
+use crate::atoms::{BadgeTone, SearchInput, badge, named, press, pressable};
 use crate::copy;
-use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
+use crate::element_ids::{FOOTER_UPDATE_ID, JOBS_PANEL_SELECTOR, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
@@ -28,7 +28,7 @@ use crate::organisms::{
 use crate::runtime::run_on;
 use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry};
 use crate::theme;
-use crate::views::DashboardView;
+use crate::views::{AppUpdates, DashboardView};
 use gpui_base::v_flex;
 
 const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
@@ -83,6 +83,7 @@ pub struct StatusFooter {
     jobs: Entity<BackgroundJobs>,
     profile_writer: Option<ProfileWriterState>,
     engine_metrics: Option<MetricsSnapshot>,
+    updates: Option<Entity<AppUpdates>>,
     show_engine_metrics: bool,
     messages_popover: Popover,
     jobs_popover: Popover,
@@ -114,6 +115,7 @@ impl StatusFooter {
             jobs,
             profile_writer: None,
             engine_metrics: None,
+            updates: None,
             show_engine_metrics: false,
             messages_popover: Popover::new(cx),
             jobs_popover: Popover::new(cx),
@@ -128,6 +130,22 @@ impl StatusFooter {
             shortcuts_focus: cx.focus_handle(),
             shortcuts_return_focus: None,
         }
+    }
+
+    pub fn attach_updates(&mut self, updates: Entity<AppUpdates>, cx: &mut Context<Self>) {
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        self.updates = Some(updates);
+    }
+
+    fn update_chip(&self, cx: &App) -> Option<Stateful<Div>> {
+        let updates = self.updates.clone()?;
+        let label = updates.read(cx).chip_label()?;
+        let chip = pressable(
+            badge(label.clone(), BadgeTone::Info),
+            FOOTER_UPDATE_ID,
+            press(move |_, _, cx| updates.update(cx, |updates, cx| updates.open_dialog(cx))),
+        );
+        Some(named(chip, Role::Button, label))
     }
 
     pub fn trigger_focus(&self) -> &FocusHandle {
@@ -493,6 +511,7 @@ impl Render for StatusFooter {
             ),
             profile_writer: self.profile_writer.and_then(profile_writer_badge),
             engine_metrics: self.engine_metrics.as_ref().map(engine_metrics_badge),
+            update: self.update_chip(cx),
             shortcuts_label: cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID),
             open_shortcuts: Box::new(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_shortcuts(window, cx)),

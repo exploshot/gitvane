@@ -9,7 +9,7 @@ Desktop exports need a clean working tree so they can record the source commit.
 | Command | Target | Output |
 | --- | --- | --- |
 | `make gpui-bundle GPUI_BUNDLE_TARGET=linux` | x86_64 Linux | `dist/gpui-bundle-linux/gitvane_<version>_amd64.deb` |
-| `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 11.0 or later | `dist/gpui-bundle-macos/GitVane.dmg` |
+| `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 13.0 or later | `dist/gpui-bundle-macos/GitVane.dmg` |
 
 Each output directory includes `SHA256SUMS` and `source-revision.txt`. Verify
 checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or

@@ -9,7 +9,7 @@ use crate::credentials::{
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 
-pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
+pub const MAX_CREDENTIAL_ATTEMPTS: usize = 8;
 
 const SCHEME_SEPARATOR: &str = "://";
 const REF_PREFIX: &str = "refs/";

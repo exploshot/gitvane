@@ -9,7 +9,7 @@ const OPERATION: &str = "caller_config";
 const INVALID_ENVIRONMENT: &str = "invalid Git caller configuration environment";
 const COUNT: &str = "GIT_CONFIG_COUNT";
 const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
-const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
+pub(crate) const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
 const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
 const HOME: &str = "HOME";
@@ -78,8 +78,7 @@ pub(crate) fn load_with(
         return Config::open_default().map_err(failure);
     }
     let mut config = global_files(repo, false)?;
-    let no_system = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
-    if no_system != Some(true) {
+    if !system_disabled()? {
         add_file(&mut config, repo, env_path(SYSTEM, Config::find_system), ConfigLevel::System)?;
     }
     if let Some(repo) = repo {
@@ -136,6 +135,11 @@ pub(crate) fn load_with(
     contents.push_str(overrides);
     config.add_buffer_with_repo(&contents, ConfigLevel::App, repo).map_err(failure)?;
     Ok(config)
+}
+
+pub(crate) fn system_disabled() -> Result<bool, Error> {
+    let disabled = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
+    Ok(disabled == Some(true))
 }
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {

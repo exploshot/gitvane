@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use shared_errors::{Error, Result};
+use shared_errors::{AccessRefusal, Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
 pub(crate) const SCHEME_SEPARATOR: &str = "://";
@@ -248,6 +248,18 @@ pub trait CredentialSource: Send + Sync {
     }
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
+
+    fn stored_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        self.credential(request)
+    }
+
+    fn credential_after_refusal(
+        &self,
+        _request: &CredentialRequest,
+        _refusal: AccessRefusal,
+    ) -> Result<Option<GitCredential>> {
+        Ok(None)
+    }
 
     fn authenticated(&self) {}
     fn interactive_credentials(&self) -> bool {

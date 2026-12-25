@@ -2,7 +2,7 @@
 
 ## Report a problem or an idea
 
-Open a GitHub issue, or choose **Send feedback** in the app, which reaches our help desk and can attach a screenshot and logs. Use the help desk when the report holds something you do not want to be public. For a security problem follow [`SECURITY.md`](SECURITY.md).
+Open a GitHub issue, or choose **Send feedback** in the app, which reaches our help desk and can attach a screenshot and logs. Logs are redacted and previewed before sending. Use the help desk when the report holds something you do not want to be public. For a security problem follow [`SECURITY.md`](SECURITY.md).
 
 For a larger change, open an issue before you write code.
 

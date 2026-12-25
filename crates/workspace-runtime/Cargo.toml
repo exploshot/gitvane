@@ -22,7 +22,7 @@ futures-util = { workspace = true }
 glob = { workspace = true }
 jiff = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt", "time", "net", "io-util", "macros"] }
+tokio = { workspace = true, features = ["sync", "rt", "signal", "time", "net", "io-util", "macros"] }
 tracing = { workspace = true }
 git-engine = { workspace = true }
 dependency-insights = { workspace = true }

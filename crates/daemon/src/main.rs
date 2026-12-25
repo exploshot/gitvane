@@ -644,6 +644,7 @@ async fn serve_listener(
         }
     };
     drop(listener);
+    git_engine::finish_open_changes();
     outcome
 }
 async fn until_unused(

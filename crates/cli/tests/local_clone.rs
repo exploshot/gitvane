@@ -116,23 +116,21 @@ fn ctrl_c_after_staging_claim_cleans_owned_directory() {
     const POLL_INTERVAL: Duration = Duration::from_millis(20);
     const START_TIMEOUT: Duration = Duration::from_secs(5);
     const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-    const FAKE_GIT: &str = "#!/bin/sh\nexec /bin/sleep 30\n";
+    const STALLED_SSH: &str = "#!/bin/sh\nexec /bin/sleep 30\n";
+    const STALLED_URL: &str = "ssh://git@fixture.invalid/repository.git";
     const STAGING_PREFIX: &str = ".gitvane-clone-";
 
     let fixture = common::repository();
     let destination = fixture.temp.path().join("partial");
-    let bin = fixture.temp.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let executable = bin.join("git");
-    std::fs::write(&executable, FAKE_GIT).unwrap();
+    let executable = fixture.temp.path().join("stalled-ssh");
+    std::fs::write(&executable, STALLED_SSH).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["clone", "local"])
-        .arg(format!("file://{}", fixture.path.display()))
+        .args(["clone", "local", STALLED_URL])
         .arg(&destination)
         .args(["--yes", "--json"])
         .env_remove(CONTROLLER_ENV)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("GIT_SSH_COMMAND", &executable)
         .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

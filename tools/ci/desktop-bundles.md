@@ -5,6 +5,9 @@
 `dist/gpui-bundle-<target>`; `.github/workflows/desktop-bundles.yml` runs both
 on the configured self-hosted runner and can draft a release (tag ref, `publish` input).
 
+A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
+only such a build asks for newer releases (NGG-4404).
+
 - linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
   AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks
   files and `ldd`, and requires a headless launch to survive 15 s (timeout exit 124) without a panic.

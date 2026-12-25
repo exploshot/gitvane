@@ -5,7 +5,7 @@ use git_engine::{
     GitEnvironmentPolicy, RemoteIntent, RepositoryCredentials, fetch_remote,
 };
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
-use shared_errors::{AutomaticFetchRefusal, Error};
+use shared_errors::{AutomaticFetchRefusal, CredentialHelperFailure, Error};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -489,4 +489,75 @@ fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
         }) if remote_name == "origin"
     ));
     assert!(!marker.exists());
+}
+
+#[test]
+fn configured_helpers_run_without_the_git_program() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let programs = temp.path().join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    let log = temp.path().join("helper-actions");
+    let helper = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$2\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n\\n'; fi\n",
+            log.display()
+        ),
+    );
+    std::fs::rename(helper, programs.join("git-credential-fixture")).unwrap();
+    unsafe { std::env::set_var("PATH", &programs) };
+    assert!(std::process::Command::new("git").arg("version").output().is_err());
+    let foreign = temp.path().join("foreign-helper-ran");
+    {
+        let mut config = repository.config().unwrap();
+        config
+            .set_str(
+                "credential.https://other.test.helper",
+                &format!("!: > '{}'; true", foreign.display()),
+            )
+            .unwrap();
+        config.set_str("credential.https://example.test.helper", "fixture --quiet").unwrap();
+    }
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    let credential = source.credential(&request()).unwrap();
+    assert!(
+        matches!(credential, GitCredential::UserPassPlaintext { username, .. } if username == "fixture-user")
+    );
+    source.finish(true).unwrap();
+    let actions = std::fs::read_to_string(log).unwrap();
+    assert_eq!(actions.lines().collect::<Vec<_>>(), ["--quiet get", "--quiet store"]);
+    assert!(!foreign.exists());
+}
+
+#[test]
+fn a_missing_helper_is_named_and_does_not_hide_a_working_one() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let path = repository.workdir().unwrap().to_path_buf();
+    repository.config().unwrap().set_str("credential.helper", "absent-fixture").unwrap();
+    let source = GitConfigCredentialSource::with_interaction(path.clone(), false);
+    let Err(error) = source.credential(&request()) else { panic!("a missing helper answered") };
+    assert!(matches!(
+        &error,
+        Error::CredentialHelper { host, helper, failure: CredentialHelperFailure::NotFound }
+            if host == "example.test" && helper == "git-credential-absent-fixture"
+    ));
+
+    let working = helper_script(
+        temp.path(),
+        &format!("#!/bin/sh\nprintf 'username=fixture-user\\npassword={SECRET}\\n'\n"),
+    );
+    repository
+        .config()
+        .unwrap()
+        .set_multivar("credential.helper", "^$", working.to_str().unwrap())
+        .unwrap();
+    let source = GitConfigCredentialSource::with_interaction(path, false);
+    assert!(source.credential(&request()).is_ok());
 }

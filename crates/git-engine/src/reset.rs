@@ -346,7 +346,7 @@ pub(crate) fn resolve_commit<'repo>(
     repo.find_commit(oid).map_err(|err| git_err(operation, err))
 }
 
-const fn dropped_walk<'r>(
+fn dropped_walk<'r>(
     repo: &'r Repository,
     target: Oid,
     operation: &'static str,

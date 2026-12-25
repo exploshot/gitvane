@@ -1,4 +1,4 @@
-use git2::{Commit, Oid, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -100,7 +100,7 @@ pub fn revert_no_commit(
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     head_commit(&repo, &request.commit_oid)?;
-    let index = repo.index().map_err(|error| git_err(REVERT, error))?;
+    let mut index = repo.index().map_err(|error| git_err(REVERT, error))?;
     let ours_tree_oid = index.write_tree_to(&repo).map_err(|error| git_err(REVERT, error))?;
     let parent = mainline_parent(&target, mainline)?;
     let request_tree = MergeRequest {
@@ -290,7 +290,7 @@ fn revert_message_bytes(target: &Commit<'_>, mainline: u32) -> Result<Vec<u8>, E
     } else {
         None
     };
-    Ok(crate::sequencer::revert_message(target, parent.as_ref()))
+    crate::sequencer::revert_message(target, parent.as_ref())
 }
 
 pub fn revert_commit_consequence(

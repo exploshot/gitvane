@@ -20,7 +20,6 @@ const MAX_REF_BYTES: u64 = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutostashFile {
-    Merge,
     Rebase,
     ApplyRebase,
 }
@@ -28,7 +27,6 @@ pub(crate) enum AutostashFile {
 impl AutostashFile {
     fn path(self, repo: &Repository) -> PathBuf {
         repo.path().join(match self {
-            Self::Merge => "MERGE_AUTOSTASH",
             Self::Rebase => "rebase-merge/autostash",
             Self::ApplyRebase => "rebase-apply/autostash",
         })

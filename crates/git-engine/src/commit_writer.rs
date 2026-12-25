@@ -54,7 +54,6 @@ pub(crate) struct HookPolicy {
 pub(crate) enum PrepareSource {
     Message,
     Merge,
-    CommitHead,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -390,20 +389,7 @@ impl HeadSnapshot {
     }
 }
 
-pub(crate) fn move_head(
-    repo: &Repository,
-    policy: GitEnvironmentPolicy,
-    new: Oid,
-    expected: Option<Oid>,
-    who: &RawIdentity,
-    reflog: &str,
-) -> Result<(), Error> {
-    let mut snapshot = HeadSnapshot::read(repo)?;
-    snapshot.oid = expected;
-    move_head_checked(repo, policy, new, snapshot, who, reflog)
-}
-
-fn move_head_checked(
+fn move_head(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     new: Oid,
@@ -564,10 +550,6 @@ pub(crate) fn commit_index_at(
         match source {
             PrepareSource::Message => arguments.push("message".into()),
             PrepareSource::Merge => arguments.push("merge".into()),
-            PrepareSource::CommitHead => {
-                arguments.push("commit".into());
-                arguments.push("HEAD".into());
-            }
         }
         hooks.run(HookName::PrepareCommitMsg, arguments, None, true)?;
     }
@@ -620,7 +602,7 @@ pub(crate) fn commit_index_at(
     } else {
         request.reflog
     };
-    move_head_checked(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
+    move_head(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
     crate::operation_state::remove_branch_state(repo, policy)?;
     if request.hooks.post_commit {
         hooks.run(HookName::PostCommit, Vec::new(), None, false)?;

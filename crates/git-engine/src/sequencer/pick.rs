@@ -7,7 +7,7 @@ use crate::commit_message::conflict_comment;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, RawIdentity, commit_index,
 };
-use crate::operation_state::{WorktreeRef, remove_worktree_ref, write_worktree_ref};
+use crate::operation_state::{remove_worktree_ref, write_worktree_ref};
 use crate::repository::git_err;
 use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
 
@@ -39,7 +39,7 @@ pub(crate) fn run_step(
     checkpoint()?;
     let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
     let head_commit = current_head_commit(repo)?;
-    let trees = step_trees(repo, &head_commit, &commit, &options.action)?;
+    let trees = step_trees(&head_commit, &commit, &options.action)?;
     let worktree_ref = step_worktree_ref(&options.action);
     write_worktree_ref(repo, policy, worktree_ref, oid)?;
     if trees.ours.id() == trees.theirs.id() {
@@ -92,12 +92,10 @@ fn current_head_commit(repo: &Repository) -> Result<Commit<'_>, Error> {
 }
 
 fn step_trees<'repo>(
-    repo: &'repo Repository,
     head_commit: &Commit<'repo>,
     commit: &Commit<'repo>,
     action: &StepAction,
 ) -> Result<StepTrees<'repo>, Error> {
-    let _ = repo;
     let ours = head_commit.tree().map_err(|error| git_err(OPERATION, error))?;
     match action {
         StepAction::Pick => {
@@ -109,8 +107,8 @@ fn step_trees<'repo>(
                 ours,
                 theirs: commit.tree().map_err(|error| git_err(OPERATION, error))?,
                 base: parent.tree().map_err(|error| git_err(OPERATION, error))?,
-                theirs_label: messages::pick_theirs_label(commit),
-                base_label: messages::pick_base_label(&parent),
+                theirs_label: messages::commit_label(commit)?,
+                base_label: messages::parent_label(commit)?,
             })
         }
         StepAction::Revert { mainline } => {
@@ -119,8 +117,8 @@ fn step_trees<'repo>(
                 ours,
                 theirs: parent.tree().map_err(|error| git_err(OPERATION, error))?,
                 base: commit.tree().map_err(|error| git_err(OPERATION, error))?,
-                theirs_label: messages::revert_theirs_label(&parent),
-                base_label: messages::revert_base_label(commit),
+                theirs_label: messages::parent_label(commit)?,
+                base_label: messages::commit_label(commit)?,
             })
         }
     }
@@ -154,7 +152,7 @@ fn step_message(commit: &Commit<'_>, action: &StepAction) -> Result<Vec<u8>, Err
             } else {
                 None
             };
-            Ok(messages::revert_message(commit, parent.as_ref()))
+            messages::revert_message(commit, parent.as_ref())
         }
     }
 }

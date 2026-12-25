@@ -1,4 +1,9 @@
 use git2::Commit;
+use shared_errors::Error;
+
+use crate::repository::git_err;
+
+const OPERATION: &str = "sequencer_message";
 
 const REVERT_OPEN: &str = "Revert \"";
 const REAPPLY_OPEN: &str = "Reapply \"";
@@ -11,43 +16,30 @@ pub(crate) fn short_oid(oid: git2::Oid) -> String {
     oid.to_string().chars().take(SHORT_LEN).collect()
 }
 
-fn subject_line(commit: &Commit<'_>) -> String {
-    match commit.summary() {
+fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
+    Ok(match commit.summary().map_err(|error| git_err(OPERATION, error))? {
         Some(summary) => summary.to_owned(),
         None => String::new(),
-    }
+    })
 }
 
-fn commit_reference(commit: &Commit<'_>) -> String {
-    format!("{} ({})", short_oid(commit.id()), subject_line(commit))
+pub(super) fn commit_label(commit: &Commit<'_>) -> Result<String, Error> {
+    Ok(format!("{} ({})", short_oid(commit.id()), subject_line(commit)?))
 }
 
-pub(crate) fn pick_base_label(parent: &Commit<'_>) -> String {
-    format!("parent of {}", commit_reference(parent))
+pub(super) fn parent_label(commit: &Commit<'_>) -> Result<String, Error> {
+    Ok(format!("parent of {}", commit_label(commit)?))
 }
 
-pub(crate) fn pick_theirs_label(commit: &Commit<'_>) -> String {
-    commit_reference(commit)
+pub(crate) fn pick_todo_line(commit: &Commit<'_>) -> Result<String, Error> {
+    Ok(format!("pick {} {}\n", commit.id(), subject_line(commit)?))
 }
 
-pub(crate) fn revert_base_label(commit: &Commit<'_>) -> String {
-    commit_reference(commit)
-}
-
-pub(crate) fn revert_theirs_label(parent: &Commit<'_>) -> String {
-    format!("parent of {}", commit_reference(parent))
-}
-
-pub(crate) fn pick_todo_line(commit: &Commit<'_>) -> String {
-    format!("pick {} {}\n", commit.id(), subject_line(commit))
-}
-
-pub(crate) fn revert_todo_line(commit: &Commit<'_>) -> String {
-    format!("revert {} {}\n", commit.id(), subject_line(commit))
-}
-
-pub(crate) fn revert_message(commit: &Commit<'_>, mainline_parent: Option<&Commit<'_>>) -> Vec<u8> {
-    let subject = subject_line(commit);
+pub(crate) fn revert_message(
+    commit: &Commit<'_>,
+    mainline_parent: Option<&Commit<'_>>,
+) -> Result<Vec<u8>, Error> {
+    let subject = subject_line(commit)?;
     let reapplying = subject
         .strip_prefix(REVERT_OPEN)
         .and_then(|rest| rest.strip_suffix(QUOTE_CLOSE))
@@ -63,5 +55,5 @@ pub(crate) fn revert_message(commit: &Commit<'_>, mainline_parent: Option<&Commi
         body.push('.');
     }
     body.push('\n');
-    body.into_bytes()
+    Ok(body.into_bytes())
 }

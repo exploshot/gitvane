@@ -19,11 +19,10 @@ use crate::operation_state::MergeState;
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
-use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
+use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, merge_trees};
 use crate::validation::{canonical_oid, local_branch_name_is_valid};
-use crate::worktree_update::IgnoredFiles;
 use crate::worktrees::WorktreePlacement;
-use crate::worktrees::creation::add_detached_worktree;
+use crate::worktrees::add_detached_worktree;
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
@@ -270,7 +269,7 @@ where
         return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
     }
     let merge_request = MergeRequest {
-        base: MergeBase::Commits(bases.iter().collect()),
+        base: MergeBase::Commits(bases.iter().copied().collect()),
         ours: MergeSide { tree: base.tree_id(), label: target_branch.clone() },
         theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.clone() },
     };
@@ -448,7 +447,7 @@ fn commit_local_merge(
         &overrides,
         environment,
     );
-    let cleanup = crate::worktrees::removal::remove_worktree(
+    let cleanup = crate::worktrees::remove_worktree(
         repo_path,
         worktree_path_text,
         FORCE_OVERRIDE_DIRTY_WORKTREE,

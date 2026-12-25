@@ -3,7 +3,7 @@ mod pick;
 pub(crate) mod rebase;
 pub(crate) mod todo;
 
-pub(crate) use messages::{pick_todo_line, revert_message, revert_todo_line, short_oid};
+pub(crate) use messages::{pick_todo_line, revert_message, short_oid};
 pub(crate) use pick::run_step;
 
 use git2::{Oid, Repository};
@@ -51,13 +51,6 @@ pub(crate) fn advance_sequence(
     files.abort_safety = Some(new_head);
     files.todo = remaining;
     files.write(repo)
-}
-
-pub(crate) fn remaining_todo_after_first_line(todo: &[u8]) -> Vec<u8> {
-    match todo.iter().position(|byte| *byte == b'\n') {
-        Some(index) => todo[index + 1..].to_vec(),
-        None => Vec::new(),
-    }
 }
 
 pub(crate) fn sequence_start(repo: &Repository) -> Result<Option<Oid>, Error> {

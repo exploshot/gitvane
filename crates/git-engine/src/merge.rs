@@ -106,12 +106,16 @@ fn run_merge(
     let fast_forwardable =
         repo.graph_descendant_of(target, before).map_err(|error| git_err(MERGE, error))?;
     if flag == Some(FF_ONLY) && !fast_forwardable {
-        return Err(not_fast_forward(&head_ref));
+        let branch_name = head_ref.shorthand().map_err(|error| git_err(MERGE, error))?.to_owned();
+        return Err(Error::BranchFastForwardRefused {
+            branch_name,
+            detail: NOT_FAST_FORWARD.to_owned(),
+        });
     }
     if fast_forwardable && flag != Some(NO_FF) {
         return fast_forward_to(&repo, environment, &head_ref, before, target, revision);
     }
-    true_merge(&repo, environment, policy, before, target, revision, message, flag == Some(NO_FF))
+    true_merge(&repo, environment, policy, (before, target), revision, message, flag == Some(NO_FF))
 }
 
 fn resolve_target(repo: &Repository, revision: &str) -> Result<Oid, Error> {
@@ -119,23 +123,6 @@ fn resolve_target(repo: &Repository, revision: &str) -> Result<Oid, Error> {
         .and_then(|object| object.peel_to_commit())
         .map(|commit| commit.id())
         .map_err(|error| git_err(MERGE, error))
-}
-
-fn not_fast_forward(head_ref: &git2::Reference<'_>) -> Error {
-    let branch_name = match head_ref.shorthand() {
-        Some(name) => name.to_owned(),
-        None => String::new(),
-    };
-    Error::BranchFastForwardRefused { branch_name, detail: NOT_FAST_FORWARD.to_owned() }
-}
-
-fn current_ref_name(repo: &Repository) -> Result<String, Error> {
-    match repo.head() {
-        Ok(head) => head.name().map(ToOwned::to_owned).ok_or_else(|| Error::Validation {
-            reason: "HEAD is not a direct reference".to_owned(),
-        }),
-        Err(error) => Err(git_err(MERGE, error)),
-    }
 }
 
 fn fast_forward_to(
@@ -153,9 +140,7 @@ fn fast_forward_to(
         target,
         IgnoredFiles::Keep,
     )?;
-    let ref_name = head_ref
-        .name()
-        .ok_or_else(|| Error::Validation { reason: "HEAD is not a direct reference".to_owned() })?;
+    let ref_name = head_ref.name().map_err(|error| git_err(MERGE, error))?;
     let message = format!("merge {revision}: Fast-forward");
     let mut update = transaction(repo, environment, MERGE)?;
     update.lock_ref(ref_name)?;
@@ -206,19 +191,19 @@ fn true_merge(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
-    before: Oid,
-    target: Oid,
+    tips: (Oid, Oid),
     revision: &str,
     message: Option<&str>,
     no_ff: bool,
 ) -> Result<MergeOutcome, Error> {
+    let (before, target) = tips;
     let before_commit = repo.find_commit(before).map_err(|error| git_err(MERGE, error))?;
     let target_commit = repo.find_commit(target).map_err(|error| git_err(MERGE, error))?;
     let bases = repo.merge_bases(before, target).map_err(|error| git_err(MERGE, error))?;
     if bases.is_empty() {
         return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
     }
-    let base = MergeBase::Commits(bases.iter().collect());
+    let base = MergeBase::Commits(bases.iter().copied().collect());
     let request = MergeRequest {
         base,
         ours: MergeSide { tree: before_commit.tree_id(), label: "HEAD".to_owned() },
@@ -305,7 +290,8 @@ pub(crate) fn index_from_tree_merge(
     merged: &TreeMerge,
 ) -> Result<git2::Index, Error> {
     let tree = repo.find_tree(merged.tree).map_err(|error| git_err(MERGE, error))?;
-    let mut index = git2::Index::new().map_err(|error| git_err(MERGE, error))?;
+    let mut index =
+        git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(MERGE, error))?;
     index.read_tree(&tree).map_err(|error| git_err(MERGE, error))?;
     for conflict in &merged.conflicts {
         let native = std::path::Path::new(std::ffi::OsStr::from_bytes(&conflict.path));
@@ -542,7 +528,11 @@ fn default_merge_message(repo: &Repository, revision: &str) -> Result<Vec<u8>, E
 
 fn current_branch_shorthand(repo: &Repository) -> Result<Option<String>, Error> {
     match repo.head() {
-        Ok(head) => Ok(head.shorthand().map(str::to_owned)),
+        Ok(head) if head.is_branch() => head
+            .shorthand()
+            .map(|name| Some(name.to_owned()))
+            .map_err(|error| git_err(HEAD_SHORTHAND_OPERATION, error)),
+        Ok(_) => Ok(None),
         Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(None),
         Err(error) => Err(git_err(HEAD_SHORTHAND_OPERATION, error)),
     }

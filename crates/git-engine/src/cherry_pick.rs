@@ -198,7 +198,7 @@ fn build_todo(repo: &Repository, commits: &[Oid]) -> Result<Vec<u8>, Error> {
     let mut todo = Vec::new();
     for oid in commits {
         let commit = repo.find_commit(*oid).map_err(|error| git_err(OPERATION, error))?;
-        todo.extend(pick_todo_line(&commit).into_bytes());
+        todo.extend(pick_todo_line(&commit)?.into_bytes());
     }
     Ok(todo)
 }

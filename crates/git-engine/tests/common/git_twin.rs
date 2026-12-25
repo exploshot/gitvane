@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,7 +26,7 @@ fn init_deterministic(path: &Path) -> Repository {
     config.set_str("user.name", COMMITTER_NAME).expect("configure name");
     config.set_str("user.email", COMMITTER_EMAIL).expect("configure email");
     config.set_bool("commit.gpgsign", false).expect("disable signing");
-    config.set_bool("gc.auto", false).expect("disable gc.auto");
+    config.set_i64("gc.auto", 0).expect("disable gc.auto");
     config.set_str("core.hooksPath", NULL_DEVICE).expect("disable ambient hooks");
     config.set_str("init.defaultBranch", "main").expect("default branch");
     repository
@@ -70,7 +71,32 @@ pub fn real_git_output(path: &Path, args: &[&str]) -> std::process::Output {
 }
 
 pub fn apply_fixed_environment(command: &mut Command) {
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_GRAFT_FILE",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_REFLOG_ACTION",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_SEQUENCE_EDITOR",
+        "GIT_TEMPLATE_DIR",
+    ] {
+        command.env_remove(name);
+    }
     command
+        .env("GIT_EDITOR", ":")
         .env("GIT_AUTHOR_NAME", AUTHOR_NAME)
         .env("GIT_AUTHOR_EMAIL", AUTHOR_EMAIL)
         .env("GIT_AUTHOR_DATE", FIXED_AUTHOR_DATE)
@@ -103,15 +129,16 @@ pub fn assert_child_succeeded(output: &std::process::Output) {
     );
 }
 
-fn ref_listing(path: &Path) -> Vec<(String, String)> {
-    let output = real_git_output(path, &["show-ref"]);
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut listing: Vec<(String, String)> = text
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
-        .collect();
-    listing.sort();
+fn ref_listing(path: &Path) -> BTreeMap<Vec<u8>, (Option<Oid>, Option<Vec<u8>>)> {
+    let repo = Repository::open(path).expect("twin repository");
+    let mut listing = BTreeMap::new();
+    for reference in repo.references().expect("twin references") {
+        let reference = reference.expect("twin reference");
+        listing.insert(
+            reference.name_bytes().to_vec(),
+            (reference.target(), reference.symbolic_target_bytes().map(<[u8]>::to_vec)),
+        );
+    }
     listing
 }
 
@@ -120,16 +147,20 @@ pub fn assert_refs_match(twin: &TwinRepos) {
 }
 
 pub fn assert_head_matches(twin: &TwinRepos) {
-    let gitvane_head = real_git(&twin.gitvane_path, &["symbolic-ref", "-q", "--short", "HEAD"]);
-    let git_head = real_git(&twin.git_path, &["symbolic-ref", "-q", "--short", "HEAD"]);
-    assert_eq!(gitvane_head, git_head, "HEAD symbolic target diverged");
-    let gitvane_oid = real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]);
-    let git_oid = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
-    assert_eq!(gitvane_oid, git_oid, "HEAD target diverged");
+    let ours = twin.gitvane.find_reference("HEAD").expect("GitVane HEAD");
+    let git = twin.git.find_reference("HEAD").expect("git HEAD");
+    assert_eq!(ours.symbolic_target_bytes(), git.symbolic_target_bytes(), "symbolic HEAD");
+    assert_eq!(ours.target(), git.target(), "direct HEAD");
+    assert_eq!(
+        twin.gitvane.head().expect("resolved GitVane HEAD").target(),
+        twin.git.head().expect("resolved git HEAD").target(),
+        "resolved HEAD"
+    );
 }
 
-fn reflog_entries(path: &Path, name: &str) -> Vec<String> {
-    real_git(path, &["log", "-g", "--format=%gs", name]).lines().map(str::to_owned).collect()
+fn reflog_entries(path: &Path, name: &str) -> Option<Vec<u8>> {
+    let repo = Repository::open(path).expect("reflog repository");
+    read_optional(&repo.path().join("logs").join(name))
 }
 
 pub fn assert_reflog_matches(twin: &TwinRepos, name: &str) {
@@ -140,11 +171,13 @@ pub fn assert_reflog_matches(twin: &TwinRepos, name: &str) {
     );
 }
 
-fn index_listing(path: &Path) -> Vec<String> {
-    let mut entries: Vec<String> =
-        real_git(path, &["ls-files", "--stage"]).lines().map(str::to_owned).collect();
-    entries.extend(real_git(path, &["ls-files", "-v"]).lines().map(str::to_owned));
-    entries
+fn index_listing(path: &Path) -> Vec<(Vec<u8>, u32, Oid, u16, u16)> {
+    let repo = Repository::open(path).expect("index repository");
+    repo.index()
+        .expect("twin index")
+        .iter()
+        .map(|entry| (entry.path, entry.mode, entry.id, entry.flags & 0xf000, entry.flags_extended))
+        .collect()
 }
 
 pub fn assert_index_matches(twin: &TwinRepos) {
@@ -155,21 +188,69 @@ pub fn assert_index_matches(twin: &TwinRepos) {
     );
 }
 
-fn worktree_listing(path: &Path) -> Vec<(String, String)> {
-    let mut entries = Vec::new();
-    for relative in real_git(path, &["ls-files"]).lines() {
-        let absolute = path.join(relative);
-        let metadata = std::fs::symlink_metadata(&absolute).expect("worktree entry metadata");
-        let mode = describe_mode(&metadata);
-        let content = if metadata.is_symlink() {
-            std::fs::read_link(&absolute).expect("symlink target").to_string_lossy().into_owned()
-        } else {
-            String::from_utf8_lossy(&std::fs::read(&absolute).expect("worktree file contents"))
-                .into_owned()
-        };
-        entries.push((format!("{relative}:{mode}"), content));
+fn worktree_listing(path: &Path) -> BTreeMap<PathBuf, (String, Vec<u8>)> {
+    snapshot(path, path, false)
+}
+
+fn read_optional(path: &Path) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{}: {error}", path.display()),
     }
-    entries
+}
+
+fn normalise(bytes: Vec<u8>, root: &Path) -> Vec<u8> {
+    let root = root.as_os_str().as_encoded_bytes();
+    assert!(!root.is_empty());
+    let mut result = Vec::new();
+    let mut remaining = bytes.as_slice();
+    while let Some(index) = remaining.windows(root.len()).position(|slice| slice == root) {
+        result.extend_from_slice(&remaining[..index]);
+        result.extend_from_slice(b"<repository>");
+        remaining = &remaining[index + root.len()..];
+    }
+    result.extend_from_slice(remaining);
+    result
+}
+
+fn snapshot(
+    root: &Path,
+    repository_root: &Path,
+    admin: bool,
+) -> BTreeMap<PathBuf, (String, Vec<u8>)> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(root.join(&folder)).expect("snapshot directory") {
+            let entry = entry.expect("snapshot entry");
+            let path = folder.join(entry.file_name());
+            if path == Path::new(".git")
+                || (admin
+                    && ["objects", "index", "hooks", "logs"]
+                        .iter()
+                        .any(|name| path == Path::new(name)))
+            {
+                continue;
+            }
+            let metadata = std::fs::symlink_metadata(entry.path()).expect("snapshot metadata");
+            if metadata.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let bytes = if metadata.is_symlink() {
+                std::fs::read_link(entry.path())
+                    .expect("snapshot link")
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .to_vec()
+            } else {
+                std::fs::read(entry.path()).expect("snapshot file")
+            };
+            found.insert(path, (describe_mode(&metadata), normalise(bytes, repository_root)));
+        }
+    }
+    found
 }
 
 #[cfg(unix)]
@@ -196,30 +277,24 @@ pub fn assert_worktree_matches(twin: &TwinRepos) {
     );
 }
 
-const STATE_FILES: &[&str] = &[
-    "MERGE_HEAD",
-    "MERGE_MODE",
-    "MERGE_MSG",
-    "MERGE_RR",
-    "SQUASH_MSG",
-    "MERGE_AUTOSTASH",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "ORIG_HEAD",
-];
-
-fn read_state_file(path: &Path, file: &str) -> Option<Vec<u8>> {
-    std::fs::read(path.join(".git").join(file)).ok()
+pub fn assert_state_files_match(twin: &TwinRepos) {
+    let ours = snapshot(twin.gitvane.path(), &twin.gitvane_path, true);
+    let git = snapshot(twin.git.path(), &twin.git_path, true);
+    assert!(!git.is_empty(), "Git admin snapshot must be populated");
+    assert_eq!(ours, git, "Git state files diverged");
+    let ours_logs = twin.gitvane.path().join("logs");
+    let git_logs = twin.git.path().join("logs");
+    assert_eq!(ours_logs.exists(), git_logs.exists(), "reflog directory presence");
+    if git_logs.exists() {
+        let logs = snapshot(&git_logs, &twin.git_path, false);
+        assert!(!logs.is_empty(), "Git reflogs must be populated");
+        assert_eq!(snapshot(&ours_logs, &twin.gitvane_path, false), logs, "reflog bytes");
+    }
 }
 
-pub fn assert_state_files_match(twin: &TwinRepos) {
-    for file in STATE_FILES {
-        assert_eq!(
-            read_state_file(&twin.gitvane_path, file),
-            read_state_file(&twin.git_path, file),
-            "state file {file} diverged"
-        );
-    }
+fn read_state_file(path: &Path, file: &str) -> Option<Vec<u8>> {
+    let repo = Repository::open(path).expect("state repository");
+    read_optional(&repo.path().join(file))
 }
 
 pub fn assert_sequencer_matches(twin: &TwinRepos) {
@@ -233,27 +308,13 @@ pub fn assert_sequencer_matches(twin: &TwinRepos) {
 }
 
 pub fn assert_commits_match(twin: &TwinRepos, gitvane_oid: Oid, git_oid: Oid) {
-    let gitvane_commit =
-        twin.gitvane.find_commit(gitvane_oid).expect("gitvane twin commit missing");
-    let git_commit = twin.git.find_commit(git_oid).expect("git twin commit missing");
-    assert_eq!(gitvane_commit.tree_id(), git_commit.tree_id(), "commit tree diverged");
-    assert_eq!(
-        gitvane_commit.parent_ids().collect::<Vec<_>>(),
-        git_commit.parent_ids().collect::<Vec<_>>(),
-        "commit parents diverged"
-    );
-    assert_eq!(gitvane_commit.message_raw(), git_commit.message_raw(), "commit message diverged");
-    assert_eq!(
-        gitvane_commit.author().to_string(),
-        git_commit.author().to_string(),
-        "author diverged"
-    );
-    assert_eq!(
-        gitvane_commit.committer().to_string(),
-        git_commit.committer().to_string(),
-        "committer diverged"
-    );
-    assert_eq!(gitvane_commit.id(), git_commit.id(), "commit object is not byte-identical");
+    let ours = twin.gitvane.odb().expect("GitVane commit database");
+    let git = twin.git.odb().expect("git commit database");
+    let actual = ours.read(gitvane_oid).expect("GitVane raw commit");
+    let expected = git.read(git_oid).expect("git raw commit");
+    assert_eq!(actual.kind(), git2::ObjectType::Commit);
+    assert_eq!(expected.kind(), git2::ObjectType::Commit);
+    assert_eq!(actual.data(), expected.data(), "raw commit bytes diverged");
 }
 
 pub fn assert_identical(twin: &TwinRepos) {
@@ -262,4 +323,78 @@ pub fn assert_identical(twin: &TwinRepos) {
     assert_index_matches(twin);
     assert_worktree_matches(twin);
     assert_state_files_match(twin);
+    assert_linked_worktrees_match(twin);
+    assert_raw_objects_match(twin);
+}
+
+fn assert_linked_worktrees_match(twin: &TwinRepos) {
+    let names = twin.git.worktrees().expect("git worktree names");
+    let ours = twin.gitvane.worktrees().expect("GitVane worktree names");
+    let names = names.iter().collect::<Result<BTreeSet<_>, _>>().expect("git worktree names");
+    let ours = ours.iter().collect::<Result<BTreeSet<_>, _>>().expect("GitVane worktree names");
+    assert_eq!(ours, names, "linked worktree registrations");
+    for name in names {
+        let ours = twin.gitvane.find_worktree(name).expect("GitVane linked worktree");
+        let git = twin.git.find_worktree(name).expect("git linked worktree");
+        let left = Repository::open(ours.path()).expect("GitVane linked repository");
+        let right = Repository::open(git.path()).expect("git linked repository");
+        assert_eq!(index_listing(ours.path()), index_listing(git.path()), "linked index");
+        assert_eq!(
+            left.head().expect("linked HEAD").target(),
+            right.head().expect("linked HEAD").target()
+        );
+        assert_eq!(
+            left.find_reference("HEAD").expect("linked HEAD").symbolic_target_bytes(),
+            right.find_reference("HEAD").expect("linked HEAD").symbolic_target_bytes(),
+            "linked symbolic HEAD"
+        );
+        assert_eq!(
+            snapshot(left.path(), &twin.gitvane_path, true),
+            snapshot(right.path(), &twin.git_path, true),
+            "linked state files"
+        );
+    }
+}
+
+fn assert_raw_objects_match(twin: &TwinRepos) {
+    let mut pending = Vec::new();
+    for reference in twin.git.references().expect("object roots") {
+        let reference =
+            reference.expect("object reference").resolve().expect("resolve object root");
+        pending.push(reference.target().expect("object root target"));
+    }
+    pending.push(twin.git.head().expect("object HEAD").target().expect("object HEAD target"));
+    for name in twin.git.worktrees().expect("object worktrees").iter() {
+        let worktree =
+            twin.git.find_worktree(name.expect("object worktree name")).expect("object worktree");
+        let repo = Repository::open(worktree.path()).expect("object linked repository");
+        pending.push(
+            repo.head().expect("object linked HEAD").target().expect("object linked HEAD target"),
+        );
+    }
+    let mut visited = BTreeSet::new();
+    let mut population = 0;
+    let ours = twin.gitvane.odb().expect("GitVane object database");
+    let git = twin.git.odb().expect("git object database");
+    while let Some(oid) = pending.pop() {
+        if !visited.insert(oid) {
+            continue;
+        }
+        let object = twin.git.find_object(oid, None).expect("reachable object");
+        match object.kind() {
+            Some(git2::ObjectType::Commit) => {
+                pending.extend(object.as_commit().expect("commit").parent_ids());
+            }
+            Some(git2::ObjectType::Tag) => {
+                pending.push(object.as_tag().expect("tag").target_id());
+            }
+            _ => continue,
+        }
+        let expected = git.read(oid).expect("git raw object");
+        let actual = ours.read(oid).expect("GitVane raw object");
+        assert_eq!(actual.kind(), expected.kind(), "object type {oid}");
+        assert_eq!(actual.data(), expected.data(), "object bytes {oid}");
+        population += 1;
+    }
+    assert!(population > 0, "raw commit/tag comparison must be populated");
 }

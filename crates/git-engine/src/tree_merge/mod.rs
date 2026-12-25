@@ -213,20 +213,6 @@ pub(crate) fn apply_merge(
     Ok(())
 }
 
-pub(crate) fn conflicts_message_block(merge: &TreeMerge) -> Vec<u8> {
-    if merge.conflicts.is_empty() {
-        return Vec::new();
-    }
-    let mut block = Vec::new();
-    block.extend_from_slice(b"Conflicts:\n");
-    for conflict in &merge.conflicts {
-        block.extend_from_slice(b"\t");
-        block.extend_from_slice(&conflict.path);
-        block.push(b'\n');
-    }
-    block
-}
-
 fn resolve_base<'repo>(
     repo: &'repo Repository,
     policy: GitEnvironmentPolicy,
@@ -412,7 +398,7 @@ fn handle_conflict(
     entries: PathEntries,
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let PathEntries { base, ours, theirs } = entries;
+    let PathEntries { ours, theirs, .. } = entries;
     if let Some(theirs_entry) = theirs {
         if ours.is_none() {
             let message = format!(

@@ -484,11 +484,12 @@ fn run_native_rebase_step(
 ) -> Result<CommitOutcome, Error> {
     let mut repo = caller_config::open(repo_path, environment)?;
     require_native_rebase(&repo)?;
+    let origin = RebaseOrigin::recorded_in(&repo)?;
     run_with_policy(
         &mut repo,
         repo_path,
         &[flag],
-        RebaseMode { autostash: false, origin: RebaseOrigin::recorded_in(&repo)?, alone: false },
+        RebaseMode { autostash: false, origin, alone: false },
         environment,
         policy,
     )?;

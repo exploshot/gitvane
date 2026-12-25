@@ -5,7 +5,37 @@ use git2::{Repository, Signature, Time};
 use shared_errors::{CommitCause, Error};
 use shared_types::{CommitRequest, Signature as RequestSignature};
 
-use crate::common::git_twin::Twin;
+use crate::common::git_twin::{
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_identical, real_git_output,
+    spawn_gitvane_child,
+};
+
+fn child() -> bool {
+    const MARKER: &str = "GITVANE_COMMIT_TWIN_TEST";
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    if let Ok(selected) = std::env::var(MARKER) {
+        assert_eq!(selected, test);
+        return false;
+    }
+    assert_child_succeeded(&spawn_gitvane_child(MARKER, test, test));
+    true
+}
+
+fn build_twin(name: &str, build: impl Fn(&Path)) -> TwinRepos {
+    let mut twin = TwinRepos::init(name);
+    build(&twin.gitvane_path);
+    build(&twin.git_path);
+    twin.gitvane = Repository::open(&twin.gitvane_path).unwrap();
+    twin.git = Repository::open(&twin.git_path).unwrap();
+    twin
+}
+
+fn run_twin(twin: &TwinRepos, ours: impl FnOnce(&str), arguments: &[&str]) {
+    ours(twin.gitvane_path.to_str().unwrap());
+    let output = git(twin.git_path.to_str().unwrap(), arguments);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
 
 const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
 const FILE: &str = "tracked.txt";
@@ -54,13 +84,14 @@ fn request(repo: &Repository, message: &str) -> CommitRequest {
 }
 
 fn commit_case(name: &str, build: impl Fn(&Path), amend: bool, message: &str) {
-    let twin = Twin::new(name, build);
-    let before = twin.git.repo.refname_to_id("HEAD").ok();
+    let twin = build_twin(name, build);
+    let before = twin.git.refname_to_id("HEAD").ok();
     let mut args = vec!["commit", "--quiet", "-m", message];
     if amend {
         args.push("--amend");
     }
-    twin.run(
+    run_twin(
+        &twin,
         |path| {
             let repo = Repository::open(path).unwrap();
             let input = request(&repo, message);
@@ -73,8 +104,8 @@ fn commit_case(name: &str, build: impl Fn(&Path), amend: bool, message: &str) {
         },
         &args,
     );
-    assert_ne!(before, Some(twin.git.repo.refname_to_id("HEAD").unwrap()));
-    twin.assert_same();
+    assert_ne!(before, Some(twin.git.refname_to_id("HEAD").unwrap()));
+    assert_identical(&twin);
 }
 
 fn hook(path: &Path, name: &str, body: &str) {
@@ -83,11 +114,17 @@ fn hook(path: &Path, name: &str, body: &str) {
 
 #[test]
 fn plain() {
+    if child() {
+        return;
+    }
     commit_case("commit-plain", fixture, false, MESSAGE);
 }
 
 #[test]
 fn initial() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-initial",
         |path| {
@@ -108,11 +145,17 @@ fn initial() {
 
 #[test]
 fn amend() {
+    if child() {
+        return;
+    }
     commit_case("commit-amend", fixture, true, MESSAGE);
 }
 
 #[test]
 fn amend_keeps_author_and_extra_headers() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-amend-headers",
         |path| {
@@ -134,14 +177,18 @@ fn amend_keeps_author_and_extra_headers() {
 
 #[test]
 fn no_verify_still_runs_prepare() {
-    let twin = Twin::new("commit-no-verify", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-no-verify", |path| {
         fixture(path);
         hook(path, "pre-commit", "#!/bin/sh\nexit 39\n");
         hook(path, "commit-msg", "#!/bin/sh\nexit 40\n");
         hook(path, "prepare-commit-msg", "#!/bin/sh\nprintf 'prepared\\n' > \"$1\"\n");
     });
-    let before = twin.git.repo.refname_to_id("HEAD").unwrap();
-    twin.run(
+    let before = twin.git.refname_to_id("HEAD").unwrap();
+    run_twin(
+        &twin,
         |path| {
             let repo = Repository::open(path).unwrap();
             let mut input = request(&repo, MESSAGE);
@@ -150,12 +197,15 @@ fn no_verify_still_runs_prepare() {
         },
         &["commit", "--quiet", "--no-verify", "-m", MESSAGE],
     );
-    assert_ne!(before, twin.git.repo.refname_to_id("HEAD").unwrap());
-    twin.assert_same();
+    assert_ne!(before, twin.git.refname_to_id("HEAD").unwrap());
+    assert_identical(&twin);
 }
 
 #[test]
 fn pre_commit_changes_the_index() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-pre-index",
         |path| {
@@ -173,6 +223,9 @@ fn pre_commit_changes_the_index() {
 
 #[test]
 fn commit_msg_rewrites_the_text() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-msg-rewrite",
         |path| {
@@ -190,27 +243,35 @@ fn commit_msg_rewrites_the_text() {
 
 #[test]
 fn each_hook_refusing() {
+    if child() {
+        return;
+    }
     for name in ["pre-commit", "prepare-commit-msg", "commit-msg"] {
-        let twin = Twin::new(&format!("commit-refuse-{name}"), |path| {
+        let twin = build_twin(&format!("commit-refuse-{name}"), |path| {
             fixture(path);
             hook(path, name, "#!/bin/sh\nprintf 'refused\\n' >&2\nexit 37\n");
         });
-        let before = twin.git.repo.refname_to_id("HEAD").unwrap();
-        let repo = Repository::open(twin.ours.path()).unwrap();
-        let error = create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY).unwrap_err();
+        let before = twin.git.refname_to_id("HEAD").unwrap();
+        let repo = Repository::open(twin.gitvane_path.to_str().unwrap()).unwrap();
+        let error =
+            create_commit(twin.gitvane_path.to_str().unwrap(), &request(&repo, MESSAGE), POLICY)
+                .unwrap_err();
         assert!(matches!(error, Error::Commit { cause: CommitCause::HookRejected, .. }));
         assert!(error.to_string().contains(&format!("{name} hook exited with status 37:")));
-        let output = git(twin.git.path(), &["commit", "--quiet", "-m", MESSAGE]);
+        let output = git(twin.git_path.to_str().unwrap(), &["commit", "--quiet", "-m", MESSAGE]);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("refused"));
-        assert_eq!(before, twin.git.repo.refname_to_id("HEAD").unwrap());
-        assert_eq!(before, twin.ours.repo.refname_to_id("HEAD").unwrap());
-        twin.assert_same();
+        assert_eq!(before, twin.git.refname_to_id("HEAD").unwrap());
+        assert_eq!(before, twin.gitvane.refname_to_id("HEAD").unwrap());
+        assert_identical(&twin);
     }
 }
 
 #[test]
 fn post_commit_refusal_keeps_the_commit() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-post-refusal",
         |path| {
@@ -224,6 +285,9 @@ fn post_commit_refusal_keeps_the_commit() {
 
 #[test]
 fn clean_up_modes() {
+    if child() {
+        return;
+    }
     for mode in ["default", "strip", "whitespace", "verbatim", "scissors"] {
         commit_case(
             &format!("commit-cleanup-{mode}"),
@@ -244,6 +308,9 @@ fn clean_up_modes() {
 
 #[test]
 fn comment_char_auto() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-comment-auto",
         |path| {
@@ -259,6 +326,9 @@ fn comment_char_auto() {
 
 #[test]
 fn latin1_encoding_header() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-latin1",
         |path| {
@@ -278,6 +348,9 @@ fn latin1_encoding_header() {
 
 #[test]
 fn identity_with_crud() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-identity-crud",
         |path| {
@@ -302,6 +375,9 @@ fn identity_with_crud() {
 
 #[test]
 fn signed_openpgp_x509_ssh() {
+    if child() {
+        return;
+    }
     for format in ["openpgp", "x509", "ssh"] {
         commit_case(
             &format!("commit-sign-{format}"),
@@ -329,9 +405,13 @@ fn signed_openpgp_x509_ssh() {
 
 #[test]
 fn sha256_repository() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-sha256",
         |path| {
+            fs::remove_dir_all(path.join(".git")).unwrap();
             let mut options = git2::RepositoryInitOptions::new();
             options.object_format(git2::ObjectFormat::Sha256);
             Repository::init_opts(path, &options).unwrap();
@@ -344,6 +424,9 @@ fn sha256_repository() {
 
 #[test]
 fn reference_transaction_input() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-reference-hook",
         |path| {
@@ -361,6 +444,9 @@ fn reference_transaction_input() {
 
 #[test]
 fn intent_to_add_is_left_out() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-intent-to-add",
         |path| {
@@ -379,6 +465,9 @@ fn intent_to_add_is_left_out() {
 
 #[test]
 fn detached_head() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-detached",
         |path| {
@@ -393,6 +482,9 @@ fn detached_head() {
 
 #[test]
 fn commit_during_paused_rebase_keeps_the_session() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-paused-rebase",
         |path| {
@@ -410,7 +502,10 @@ fn commit_during_paused_rebase_keeps_the_session() {
 
 #[test]
 fn changed_head_is_never_overwritten() {
-    let twin = Twin::new("commit-head-race", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-head-race", |path| {
         fixture(path);
         let repo = Repository::open(path).unwrap();
         let old = repo.head().unwrap().peel_to_commit().unwrap();
@@ -421,22 +516,26 @@ fn changed_head_is_never_overwritten() {
         repo.reference("refs/heads/raced", other, false, "fixture race").unwrap();
         hook(path, "commit-msg", &format!("#!/bin/sh\ngit update-ref refs/heads/main {other}\n"));
     });
-    let repo = Repository::open(twin.ours.path()).unwrap();
+    let repo = Repository::open(twin.gitvane_path.to_str().unwrap()).unwrap();
     let raced = repo.refname_to_id("refs/heads/raced").unwrap();
-    let result = create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY);
+    let result =
+        create_commit(twin.gitvane_path.to_str().unwrap(), &request(&repo, MESSAGE), POLICY);
     assert!(matches!(result, Err(Error::RefOldValueMismatch { .. })));
     assert_eq!(repo.refname_to_id("HEAD").unwrap(), raced);
-    let output = git(twin.git.path(), &["commit", "--quiet", "-m", MESSAGE]);
+    let output = git(twin.git_path.to_str().unwrap(), &["commit", "--quiet", "-m", MESSAGE]);
     assert!(!output.status.success());
-    assert_eq!(twin.git.repo.refname_to_id("HEAD").unwrap(), raced);
+    assert_eq!(twin.git.refname_to_id("HEAD").unwrap(), raced);
 }
 
 fn git(path: &str, arguments: &[&str]) -> std::process::Output {
-    Command::new("git").arg("-C").arg(path).args(arguments).env("GIT_EDITOR", ":").output().unwrap()
+    real_git_output(Path::new(path), arguments)
 }
 
 #[test]
 fn amend_post_rewrite_receives_old_and_new() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-post-rewrite",
         |path| {
@@ -454,6 +553,9 @@ fn amend_post_rewrite_receives_old_and_new() {
 
 #[test]
 fn amend_copies_configured_notes() {
+    if child() {
+        return;
+    }
     commit_case(
         "commit-amend-notes",
         |path| {
@@ -479,12 +581,15 @@ fn amend_copies_configured_notes() {
 
 #[test]
 fn tags_light_annotated_and_signed() {
+    if child() {
+        return;
+    }
     for (name, message, sign) in [
         ("light", None, false),
         ("annotated", Some("annotation\n\nbody\n"), false),
         ("signed", Some("signed annotation\n"), true),
     ] {
-        let twin = Twin::new(&format!("tag-{name}"), |path| {
+        let twin = build_twin(&format!("tag-{name}"), |path| {
             fixture(path);
             let signer = path.join("recording-signer");
             crate::common::script_fixture::write_executable(
@@ -495,7 +600,7 @@ fn tags_light_annotated_and_signed() {
             repo.config().unwrap().set_str("gpg.program", "./recording-signer").unwrap();
             repo.config().unwrap().set_str("user.signingkey", "fixture-key").unwrap();
         });
-        let target = twin.git.repo.refname_to_id("HEAD").unwrap().to_string();
+        let target = twin.git.refname_to_id("HEAD").unwrap().to_string();
         let mut arguments = vec!["tag"];
         if sign {
             arguments.push("-s");
@@ -504,7 +609,8 @@ fn tags_light_annotated_and_signed() {
             arguments.extend(["-m", message]);
         }
         arguments.extend(["--", name, &target]);
-        twin.run(
+        run_twin(
+            &twin,
             |path| {
                 let request = shared_types::TagCreateRequest {
                     tag_name: name.to_owned(),
@@ -517,14 +623,17 @@ fn tags_light_annotated_and_signed() {
             },
             &arguments,
         );
-        assert!(twin.git.repo.find_reference(&format!("refs/tags/{name}")).is_ok());
-        twin.assert_same();
+        assert!(twin.git.find_reference(&format!("refs/tags/{name}")).is_ok());
+        assert_identical(&twin);
     }
 }
 
 #[test]
 fn tag_exists_is_not_overwritten() {
-    let twin = Twin::new("tag-exists", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("tag-exists", |path| {
         fixture(path);
         let repo = Repository::open(path).unwrap();
         repo.reference(
@@ -535,8 +644,8 @@ fn tag_exists_is_not_overwritten() {
         )
         .unwrap();
     });
-    let before = twin.ours.repo.refname_to_id("refs/tags/existing").unwrap();
-    let target = twin.ours.repo.refname_to_id("HEAD").unwrap().to_string();
+    let before = twin.gitvane.refname_to_id("refs/tags/existing").unwrap();
+    let target = twin.gitvane.refname_to_id("HEAD").unwrap().to_string();
     let request = shared_types::TagCreateRequest {
         tag_name: "existing".to_owned(),
         target_oid: target.clone(),
@@ -544,22 +653,25 @@ fn tag_exists_is_not_overwritten() {
         sign: false,
     };
     assert!(matches!(
-        git_engine::create_tag(twin.ours.path(), &request, POLICY),
+        git_engine::create_tag(twin.gitvane_path.to_str().unwrap(), &request, POLICY),
         Err(Error::TagExists { .. })
     ));
-    let output = git(twin.git.path(), &["tag", "--", "existing", &target]);
+    let output = git(twin.git_path.to_str().unwrap(), &["tag", "--", "existing", &target]);
     assert!(!output.status.success());
-    assert_eq!(before, twin.ours.repo.refname_to_id("refs/tags/existing").unwrap());
-    twin.assert_same();
+    assert_eq!(before, twin.gitvane.refname_to_id("refs/tags/existing").unwrap());
+    assert_identical(&twin);
 }
 
 #[test]
 fn tag_reference_hook_refuses() {
-    let twin = Twin::new("tag-hook-refuses", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("tag-hook-refuses", |path| {
         fixture(path);
         hook(path, "reference-transaction", "#!/bin/sh\ntest \"$1\" != prepared\n");
     });
-    let target = twin.ours.repo.refname_to_id("HEAD").unwrap().to_string();
+    let target = twin.gitvane.refname_to_id("HEAD").unwrap().to_string();
     let request = shared_types::TagCreateRequest {
         tag_name: "refused".to_owned(),
         target_oid: target.clone(),
@@ -567,15 +679,17 @@ fn tag_reference_hook_refuses() {
         sign: false,
     };
     assert!(matches!(
-        git_engine::create_tag(twin.ours.path(), &request, POLICY),
+        git_engine::create_tag(twin.gitvane_path.to_str().unwrap(), &request, POLICY),
         Err(Error::ReferenceTransactionHookRejected { .. })
     ));
-    assert!(!git(twin.git.path(), &["tag", "--", "refused", &target]).status.success());
+    assert!(
+        !git(twin.git_path.to_str().unwrap(), &["tag", "--", "refused", &target]).status.success()
+    );
     assert_eq!(
-        twin.ours.repo.find_reference("refs/tags/refused").err().unwrap().code(),
+        twin.gitvane.find_reference("refs/tags/refused").err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
-    twin.assert_same();
+    assert_identical(&twin);
 }
 
 fn remote_fixture(path: &Path) {
@@ -597,19 +711,27 @@ fn remote_fixture(path: &Path) {
 
 #[test]
 fn remote_remove() {
-    let twin = Twin::new("remote-remove", remote_fixture);
-    twin.run(
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-remove", remote_fixture);
+    run_twin(
+        &twin,
         |path| assert_eq!(git_engine::remove_remote(path, "origin", POLICY).unwrap().exit_code, 0),
         &["remote", "remove", "--", "origin"],
     );
-    assert!(twin.git.repo.find_remote("origin").is_err());
-    twin.assert_same();
+    assert!(twin.git.find_remote("origin").is_err());
+    assert_identical(&twin);
 }
 
 #[test]
 fn remote_rename_moves_reflogs() {
-    let twin = Twin::new("remote-rename", remote_fixture);
-    twin.run(
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-rename", remote_fixture);
+    run_twin(
+        &twin,
         |path| {
             assert_eq!(
                 git_engine::rename_remote(path, "origin", "upstream", POLICY).unwrap().exit_code,
@@ -618,14 +740,17 @@ fn remote_rename_moves_reflogs() {
         },
         &["remote", "rename", "--", "origin", "upstream"],
     );
-    assert!(twin.git.repo.find_remote("upstream").is_ok());
-    assert!(twin.git.repo.reference_has_log("refs/remotes/upstream/main").unwrap());
-    twin.assert_same();
+    assert!(twin.git.find_remote("upstream").is_ok());
+    assert!(twin.git.reference_has_log("refs/remotes/upstream/main").unwrap());
+    assert_identical(&twin);
 }
 
 #[test]
 fn rename_with_push_remote_and_default() {
-    let twin = Twin::new("remote-push-config", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-push-config", |path| {
         remote_fixture(path);
         let repo = Repository::open(path).unwrap();
         let mut config = repo.config().unwrap();
@@ -633,7 +758,8 @@ fn rename_with_push_remote_and_default() {
         config.set_str("remote.pushDefault", "origin").unwrap();
         config.set_str("branch.another.remote", "origin").unwrap();
     });
-    twin.run(
+    run_twin(
+        &twin,
         |path| {
             assert_eq!(
                 git_engine::rename_remote(path, "origin", "upstream", POLICY).unwrap().exit_code,
@@ -642,13 +768,16 @@ fn rename_with_push_remote_and_default() {
         },
         &["remote", "rename", "--", "origin", "upstream"],
     );
-    assert!(twin.git.repo.find_remote("upstream").is_ok());
-    twin.assert_same();
+    assert!(twin.git.find_remote("upstream").is_ok());
+    assert_identical(&twin);
 }
 
 #[test]
 fn missing_name_exit_2_and_duplicate_exit_3() {
-    let twin = Twin::new("remote-missing", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-missing", |path| {
         remote_fixture(path);
         Repository::open(path)
             .unwrap()
@@ -657,47 +786,60 @@ fn missing_name_exit_2_and_duplicate_exit_3() {
     });
     for (old, new) in [("absent", None), ("absent", Some("renamed")), ("origin", Some("other"))] {
         let outcome = match new {
-            Some(new) => git_engine::rename_remote(twin.ours.path(), old, new, POLICY),
-            None => git_engine::remove_remote(twin.ours.path(), old, POLICY),
+            Some(new) => {
+                git_engine::rename_remote(twin.gitvane_path.to_str().unwrap(), old, new, POLICY)
+            }
+            None => git_engine::remove_remote(twin.gitvane_path.to_str().unwrap(), old, POLICY),
         }
         .unwrap();
         let arguments = match new {
             Some(new) => vec!["remote", "rename", "--", old, new],
             None => vec!["remote", "remove", "--", old],
         };
-        let stock = git(twin.git.path(), &arguments);
+        let stock = git(twin.git_path.to_str().unwrap(), &arguments);
         assert!(!stock.status.success());
         assert_eq!(i32::from(outcome.exit_code), stock.status.code().unwrap());
         assert_eq!(outcome.stdout.as_bytes(), stock.stdout);
         assert_eq!(outcome.stderr.as_bytes(), stock.stderr);
     }
-    twin.assert_same();
+    assert_identical(&twin);
 }
 
 #[test]
 fn remote_reference_hook_refusal_keeps_configuration() {
-    let twin = Twin::new("remote-hook-refusal", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-hook-refusal", |path| {
         remote_fixture(path);
         hook(path, "reference-transaction", "#!/bin/sh\ntest \"$1\" != prepared\n");
     });
-    let before = fs::read(twin.ours.repo.commondir().join("config")).unwrap();
+    let before = fs::read(twin.gitvane.commondir().join("config")).unwrap();
     assert!(matches!(
-        git_engine::rename_remote(twin.ours.path(), "origin", "upstream", POLICY),
+        git_engine::rename_remote(
+            twin.gitvane_path.to_str().unwrap(),
+            "origin",
+            "upstream",
+            POLICY
+        ),
         Err(Error::ReferenceTransactionHookRejected { .. })
     ));
-    assert_eq!(before, fs::read(twin.ours.repo.commondir().join("config")).unwrap());
-    assert!(twin.ours.repo.find_reference("refs/remotes/origin/main").is_ok());
-    assert!(twin.ours.repo.find_reference("refs/remotes/upstream/main").is_err());
-    assert!(!twin.ours.repo.commondir().join("config.lock").exists());
+    assert_eq!(before, fs::read(twin.gitvane.commondir().join("config")).unwrap());
+    assert!(twin.gitvane.find_reference("refs/remotes/origin/main").is_ok());
+    assert!(twin.gitvane.find_reference("refs/remotes/upstream/main").is_err());
+    assert!(!twin.gitvane.commondir().join("config.lock").exists());
 }
 
 #[test]
 fn urls_instead_of() {
+    if child() {
+        return;
+    }
     use git_engine::RemoteIntent;
     for (name, push, explicit) in
         [("fetch", false, false), ("push", true, false), ("explicit-push", true, true)]
     {
-        let twin = Twin::new(&format!("remote-url-{name}"), |path| {
+        let twin = build_twin(&format!("remote-url-{name}"), |path| {
             remote_fixture(path);
             let repo = Repository::open(path).unwrap();
             let mut config = repo.config().unwrap();
@@ -714,14 +856,14 @@ fn urls_instead_of() {
             arguments.push("--push");
         }
         arguments.extend(["--", "origin"]);
-        let stock = git(twin.git.path(), &arguments);
+        let stock = git(twin.git_path.to_str().unwrap(), &arguments);
         assert!(stock.status.success());
         let urls = String::from_utf8(stock.stdout).unwrap();
         assert!(!urls.is_empty());
         let lines: Vec<_> = urls.lines().collect();
         assert_eq!(lines.len(), 1);
         let identity = git_engine::configured_remote_credential_identity(
-            twin.ours.path(),
+            twin.gitvane_path.to_str().unwrap(),
             "origin",
             if push { RemoteIntent::Push } else { RemoteIntent::Fetch },
             POLICY,
@@ -729,8 +871,13 @@ fn urls_instead_of() {
         .unwrap();
         assert_eq!(identity, git_engine::remote_credential_identity(lines[0]).unwrap());
         if !push {
-            let endpoint =
-                git_engine::lfs_endpoint_source(twin.ours.path(), "origin", POLICY, None).unwrap();
+            let endpoint = git_engine::lfs_endpoint_source(
+                twin.gitvane_path.to_str().unwrap(),
+                "origin",
+                POLICY,
+                None,
+            )
+            .unwrap();
             assert_eq!(endpoint.url(), format!("{}/info/lfs", lines[0]));
         }
     }
@@ -738,7 +885,10 @@ fn urls_instead_of() {
 
 #[test]
 fn blob_config_ignores_includes_and_replace_refs() {
-    let twin = Twin::new("remote-blob-no-includes", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("remote-blob-no-includes", |path| {
         remote_fixture(path);
         let repo = Repository::open(path).unwrap();
         let hostile = path.join("hostile.cfg");
@@ -762,26 +912,34 @@ fn blob_config_ignores_includes_and_replace_refs() {
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "lfs config", &tree, &[&old]).unwrap();
     });
-    let tree = twin.git.repo.head().unwrap().peel_to_tree().unwrap();
+    let tree = twin.git.head().unwrap().peel_to_tree().unwrap();
     let blob = tree.get_path(Path::new(".lfsconfig")).unwrap().id().to_string();
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
-        .arg(twin.git.path())
+        .arg(&twin.git_path)
         .args(["config", "--blob", &blob, "--no-includes", "--get", "lfs.url"])
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .output()
-        .unwrap();
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    apply_fixed_environment(&mut command);
+    let output = command.output().unwrap();
     assert!(output.status.success());
     assert!(!output.stdout.is_empty());
-    let endpoint =
-        git_engine::lfs_endpoint_source(twin.ours.path(), "origin", POLICY, Some("example.test"))
-            .unwrap();
+    let endpoint = git_engine::lfs_endpoint_source(
+        twin.gitvane_path.to_str().unwrap(),
+        "origin",
+        POLICY,
+        Some("example.test"),
+    )
+    .unwrap();
     assert_eq!(endpoint.url(), String::from_utf8(output.stdout).unwrap().trim_end());
 }
 
 #[test]
 fn linked_worktree() {
-    let twin = Twin::new("commit-linked-worktree", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-linked-worktree", |path| {
         fixture(path);
         assert!(
             git(path.to_str().unwrap(), &["worktree", "add", "--detach", "--", "linked", "HEAD"])
@@ -792,8 +950,9 @@ fn linked_worktree() {
         stage(&repo, "linked change\n");
     });
     let before =
-        Repository::open(twin.git.path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
-    twin.run(
+        Repository::open(twin.git_path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
+    run_twin(
+        &twin,
         |path| {
             let path = Path::new(path).join("linked");
             let repo = Repository::open(&path).unwrap();
@@ -802,14 +961,17 @@ fn linked_worktree() {
         &["-C", "linked", "commit", "--quiet", "-m", MESSAGE],
     );
     let after =
-        Repository::open(twin.git.path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
+        Repository::open(twin.git_path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
     assert_ne!(before, after);
-    twin.assert_same();
+    assert_identical(&twin);
 }
 
 #[test]
 fn hook_switching_to_another_branch_at_the_same_commit_is_refused() {
-    let twin = Twin::new("commit-symbolic-head-race", |path| {
+    if child() {
+        return;
+    }
+    let twin = build_twin("commit-symbolic-head-race", |path| {
         fixture(path);
         let repo = Repository::open(path).unwrap();
         repo.reference(
@@ -821,10 +983,10 @@ fn hook_switching_to_another_branch_at_the_same_commit_is_refused() {
         .unwrap();
         hook(path, "commit-msg", "#!/bin/sh\ngit symbolic-ref HEAD refs/heads/other\n");
     });
-    let repo = Repository::open(twin.ours.path()).unwrap();
+    let repo = Repository::open(twin.gitvane_path.to_str().unwrap()).unwrap();
     let before = repo.refname_to_id("HEAD").unwrap();
     assert!(matches!(
-        create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY),
+        create_commit(twin.gitvane_path.to_str().unwrap(), &request(&repo, MESSAGE), POLICY),
         Err(Error::Commit { .. })
     ));
     assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), before);

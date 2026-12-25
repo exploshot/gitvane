@@ -1,14 +1,13 @@
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_native_rebase, continue_native_rebase,
     run_native_rebase, run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
 };
-use git2::{ObjectType, Repository};
+use git2::Repository;
 
 use crate::common::git_twin::{
-    TwinRepos, assert_child_succeeded, assert_index_matches, assert_refs_match, real_git,
-    real_git_output, spawn_gitvane_child,
+    TwinRepos, assert_child_succeeded, real_git, real_git_output, spawn_gitvane_child,
 };
 
 const CHILD: &str = "GITVANE_REBASE_TWIN_CASE";
@@ -212,78 +211,7 @@ fn rebase_matches_stock_git() {
     assert_complete_snapshot(&twin);
 }
 
-pub(super) fn assert_complete_snapshot(twin: &TwinRepos) {
-    assert_refs_match(twin);
-    assert_index_matches(twin);
-    let left = Repository::open(&twin.gitvane_path).unwrap();
-    let right = Repository::open(&twin.git_path).unwrap();
-    assert_eq!(
-        left.find_reference("HEAD").unwrap().symbolic_target_bytes(),
-        right.find_reference("HEAD").unwrap().symbolic_target_bytes()
-    );
-    assert_eq!(left.head().unwrap().target(), right.head().unwrap().target());
-    assert_eq!(snapshot(&twin.gitvane_path, false), snapshot(&twin.git_path, false));
-    let left_state = snapshot(left.path(), true);
-    let right_state = snapshot(right.path(), true);
-    assert!(!right_state.is_empty());
-    assert_eq!(left_state, right_state, "Git state files or reflogs diverged");
-    let mut population = 0;
-    for reference in right.references().unwrap() {
-        let reference = reference.unwrap();
-        let oid = reference.target().unwrap();
-        let object = right.find_object(oid, None).unwrap();
-        if object.kind() != Some(ObjectType::Commit) {
-            continue;
-        }
-        let mut walk = right.revwalk().unwrap();
-        walk.push(oid).unwrap();
-        for oid in walk {
-            let oid = oid.unwrap();
-            let left_odb = left.odb().unwrap();
-            let right_odb = right.odb().unwrap();
-            assert_eq!(left_odb.read(oid).unwrap().data(), right_odb.read(oid).unwrap().data());
-            population += 1;
-        }
-    }
-    assert!(population > 0);
-}
-
-fn snapshot(root: &Path, admin: bool) -> BTreeMap<String, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut pending = vec![std::path::PathBuf::new()];
-    while let Some(folder) = pending.pop() {
-        for entry in fs::read_dir(root.join(&folder)).unwrap() {
-            let entry = entry.unwrap();
-            let path = folder.join(entry.file_name());
-            if path == Path::new(".git")
-                || (admin
-                    && ["objects", "index", "hooks"].iter().any(|name| path == Path::new(name)))
-            {
-                continue;
-            }
-            let metadata = fs::symlink_metadata(entry.path()).unwrap();
-            if metadata.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            let bytes = if metadata.is_symlink() {
-                fs::read_link(entry.path()).unwrap().as_os_str().as_encoded_bytes().to_vec()
-            } else {
-                fs::read(entry.path()).unwrap()
-            };
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                found.insert(
-                    format!("{}:mode", path.display()),
-                    format!("{:o}", metadata.permissions().mode() & 0o777).into_bytes(),
-                );
-            }
-            found.insert(path.to_string_lossy().into_owned(), bytes);
-        }
-    }
-    found
-}
+pub(super) use crate::common::git_twin::assert_identical as assert_complete_snapshot;
 
 #[cfg(unix)]
 #[test]

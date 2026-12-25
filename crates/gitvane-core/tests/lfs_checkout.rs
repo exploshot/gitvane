@@ -114,10 +114,13 @@ struct Request {
 }
 
 impl Request {
-    fn oids(&self) -> Vec<String> {
+    fn objects(&self) -> Vec<Value> {
         let body: Value = serde_json::from_slice(&self.body).unwrap();
-        let objects = body["objects"].as_array().unwrap();
-        objects.iter().map(|object| object["oid"].as_str().unwrap().to_owned()).collect()
+        body["objects"].as_array().unwrap().clone()
+    }
+
+    fn oids(&self) -> Vec<String> {
+        self.objects().iter().map(|object| object["oid"].as_str().unwrap().to_owned()).collect()
     }
 }
 
@@ -142,11 +145,12 @@ impl Reply {
 
     fn batch(request: &Request, storage: &str, header: Value) -> Self {
         let objects: Vec<_> = request
-            .oids()
+            .objects()
             .iter()
-            .map(|oid| {
-                let action = json!({"href": format!("{storage}/{oid}"), "header": header});
-                json!({"oid": oid, "actions": {"download": action}})
+            .map(|object| {
+                let href = format!("{storage}/{}", object["oid"].as_str().unwrap());
+                let action = json!({"href": href, "header": header});
+                json!({"oid": object["oid"], "size": object["size"], "actions": {"download": action}})
             })
             .collect();
         Self::content(serde_json::to_vec(&json!({"objects": objects})).unwrap())

@@ -650,3 +650,34 @@ fn pop_stash_keeps_the_entry_when_an_untracked_file_was_committed_since() {
         assert_eq!(after, before);
     }
 }
+
+const NO_IDENTITY_CASE: &str = "GITVANE_STASH_WITHOUT_IDENTITY";
+
+#[test]
+fn a_stash_without_a_configured_identity_is_saved_as_git_saves_it() {
+    if std::env::var_os(NO_IDENTITY_CASE).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let output = test_support::test_process(&test_support::this_test())
+            .env(NO_IDENTITY_CASE, "1")
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    let author = test_support::signature("Ada", "ada@example.test");
+    test_support::commit_path(&repository, "tracked.txt", "one\n", "base", &author);
+    std::fs::write(root.path().join("tracked.txt"), "two\n").unwrap();
+
+    let request = StashSaveRequest { message: None, include_untracked: false, keep_index: false };
+    let entry = git_engine::save_stash(root.path().to_str().unwrap(), &request).unwrap();
+
+    let saved = repository.revparse_single(&entry.oid).unwrap().peel_to_commit().unwrap();
+    for signature in [saved.author(), saved.committer()] {
+        assert_eq!(signature.name().unwrap(), "git stash");
+        assert_eq!(signature.email().unwrap(), "git@stash");
+    }
+}

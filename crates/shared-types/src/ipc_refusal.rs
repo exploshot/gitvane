@@ -619,7 +619,6 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     UntrackedFilesReplaced { .. },
     UntrackedFilesAlreadyTracked { .. },
     RenamedFileChanged { .. },
-    MissingIdentity,
     EntryMoved { .. },
 });
 

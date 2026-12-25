@@ -666,7 +666,6 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         Error::PullConflict { .. } | Error::RebaseConflict { .. } => Refused::PullConflicts,
         Error::StashMutationRefused { reason, .. } => match reason {
             StashMutationRefusal::NoLocalChanges => Refused::NothingToStash,
-            StashMutationRefusal::MissingIdentity => Refused::IdentityMissing,
             StashMutationRefusal::ConflictsOnApply { .. } => Refused::StashConflicts,
             StashMutationRefusal::LocalChangesWouldBeOverwritten { .. } => {
                 Refused::LocalChangesInTheWay

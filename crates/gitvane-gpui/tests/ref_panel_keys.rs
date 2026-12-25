@@ -15,6 +15,7 @@ use crate::watch_refresh::{Mounted, mount};
 
 const MAIN_BRANCH: &str = "main";
 const OTHER_BRANCH: &str = "aaa";
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const OTHER_BRANCH_CHOICE: usize = 1;
 const TRIGGER_INSET: f32 = 6.0;
 
@@ -22,8 +23,12 @@ fn commit_manifest(repository: &Path, dependency: &str) {
     let manifest = format!(
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dependency} = \"1\"\n"
     );
+    let lockfile = format!(
+        "version = 3\n\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\ndependencies = [\"{dependency}\"]\n\n[[package]]\nname = \"{dependency}\"\nversion = \"1.0.0\"\nsource = \"{CRATES_IO}\"\n"
+    );
     std::fs::write(repository.join("Cargo.toml"), manifest).expect("manifest");
-    git(repository, &["add", "Cargo.toml"]);
+    std::fs::write(repository.join("Cargo.lock"), lockfile).expect("lockfile");
+    git(repository, &["add", "Cargo.toml", "Cargo.lock"]);
     git(repository, &["commit", "--quiet", "-m", dependency]);
 }
 

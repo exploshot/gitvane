@@ -124,6 +124,15 @@ pub fn revealed(text: &str, limit: usize, kept: impl Fn(char) -> bool) -> (Strin
     (shown, false)
 }
 
+pub fn sanitize_lines(value: &str) -> String {
+    value
+        .trim_end()
+        .split('\n')
+        .map(|line| sanitize(line.trim_end_matches('\r')))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn sanitize(value: &str) -> String {
     let mut safe = String::new();
     for character in value.chars() {

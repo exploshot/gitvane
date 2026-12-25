@@ -7,6 +7,7 @@ use crate::views::{sanitize, short_sha};
 use clap::{Args, Subcommand};
 use shared_errors::{BisectRejection, Error, ErrorClass};
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
+use shared_types::text_safety::sanitize_lines;
 use workspace_runtime::bisect_run::{
     self, BisectRunCancellation, BisectRunEnd, BisectRunSetup, BisectRunStop, NoopBisectRunProgress,
 };
@@ -440,7 +441,7 @@ fn stopped_output(
     let mut text =
         format!("{}\nStopped: {message}; nothing was marked.\n", sanitize(&state.worktree_path));
     if !output_excerpt.is_empty() {
-        text.push_str(&format!("{}\n", sanitize(output_excerpt)));
+        text.push_str(&format!("{}\n", sanitize_lines(output_excerpt)));
     }
     Ok(Output::new(RUN, &BisectRunStopped { state, reason: &reason }, text)?
         .with_exit_class(ErrorClass::Conflict))

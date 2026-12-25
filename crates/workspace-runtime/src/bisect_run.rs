@@ -211,7 +211,7 @@ pub async fn step(
     let LocalCheckResult { status, output_excerpt, .. } = result;
     Ok(BisectRunStepResult::Ran(BisectRunOutcome {
         classification: classify(status),
-        output_excerpt: shared_types::text_safety::sanitize(&output_excerpt),
+        output_excerpt: shared_types::text_safety::sanitize_lines(&output_excerpt),
     }))
 }
 

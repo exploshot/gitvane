@@ -4,7 +4,7 @@ use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::RemoteConsentArtifact;
 use shared_types::remote_leases::RemoteOccupiedRefusal;
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
-use shared_types::text_safety::is_bidi_control;
+use shared_types::text_safety::{is_bidi_control, sanitize_lines};
 
 const EXPECTED_BIDI_CONTROLS: usize = 12;
 const MAX_VERSION_BYTES: usize = 128;
@@ -84,5 +84,13 @@ fn remote_text_rejects_every_forgeable_character() {
             task_id: "task".to_owned(),
         }
         .is_bounded()
+    );
+}
+
+#[test]
+fn several_lines_keep_their_breaks_and_show_hidden_characters() {
+    assert_eq!(
+        sanitize_lines("first\r\n\tsecond\u{1b}[31m\n\nlast\n\n"),
+        "first\n\\tsecond\\u{1b}[31m\n\nlast"
     );
 }

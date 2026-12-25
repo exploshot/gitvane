@@ -1,7 +1,10 @@
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpTestAnswer, AiHelpTestReport, LocalAiHelpProblem,
+    AiHelpConsentClone, AiHelpRequestDetails, AiHelpTestAnswer, AiHelpTestReport,
+    LocalAiHelpProblem,
 };
-use shared_types::ai_help::AiHelpProblem;
+use shared_types::ai_help::{
+    AiHelpConsentState, AiHelpProblem, MaterialOmission, MaterialShortenReason,
+};
 
 pub const AI_HELP_PAGE_DESCRIPTION: &str = "Choose where AI help for commit messages, explain and split runs. Nothing is sent anywhere until you choose a service and it stays off until you do.";
 
@@ -143,6 +146,20 @@ pub fn ai_help_consent_action(directory: &str, service: &str) -> String {
     format!("Forget AI help consent for {directory} with {service}")
 }
 
+const AI_HELP_CONSENT_FOLDER_UNKNOWN: &str = "Folder not known";
+pub const AI_HELP_CONSENT_UNREADABLE: &str = "This choice cannot be read, so it is not used";
+
+pub fn ai_help_consent_folder(directory: Option<&str>) -> String {
+    match directory {
+        Some(directory) => directory.to_owned(),
+        None => AI_HELP_CONSENT_FOLDER_UNKNOWN.to_owned(),
+    }
+}
+
+pub fn ai_help_unreadable_consent_action(directory: &str) -> String {
+    format!("Forget the unreadable AI help consent for {directory}")
+}
+
 pub const AI_HELP_CONSENT_ALLOWED: &str = "Allowed";
 pub const AI_HELP_CONSENT_DECLINED: &str = "Not allowed";
 
@@ -162,3 +179,47 @@ pub const AI_HELP_REVOKE_TITLE: &str = "Forget AI help consent for";
 pub const AI_HELP_REVOKE_WARNING: &str =
     "GitVane asks again before sending this repository's content to this service next time.";
 pub const AI_HELP_REVOKE_CONFIRM: &str = "Forget consent";
+
+pub const AI_HELP_CONSENT_MODAL_TITLE: &str = "Send this to AI help?";
+pub const AI_HELP_SIZE_MODAL_TITLE: &str = "Send this much?";
+pub const AI_HELP_CONSENT_ALREADY_GRANTED: &str =
+    "Already allowed for this repository and service; only the size needs a look.";
+pub const AI_HELP_CONSENT_ALLOW: &str = "Allow";
+pub const AI_HELP_CONSENT_NOT_NOW: &str = "Not now";
+pub const AI_HELP_CONSENT_INCLUDED_TITLE: &str = "Sent:";
+pub const AI_HELP_CONSENT_LEFT_OUT_TITLE: &str = "Left out:";
+pub const AI_HELP_CONSENT_SHORTENED_TITLE: &str = "Shortened:";
+
+const AI_HELP_CONSENT_NO_ACCOUNT: &str = "Account: none";
+
+pub fn ai_help_consent_request_lines(details: &AiHelpRequestDetails) -> [String; 4] {
+    let AiHelpRequestDetails { service, model, repository_directory, .. } = details;
+    let allowed = service.models.distinct_models();
+    let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
+    [
+        format!("Repository: {repository_directory}"),
+        format!("Address: {}", service.address),
+        if asks_consent && allowed.len() > 1 {
+            format!("Models this allows: {} (this request uses {model})", allowed.join(", "))
+        } else {
+            format!("Model: {model}")
+        },
+        match &service.account {
+            Some(account) => format!("Account: {}", account.label),
+            None => AI_HELP_CONSENT_NO_ACCOUNT.to_owned(),
+        },
+    ]
+}
+
+pub fn ai_help_consent_size_line(request_bytes: usize, estimated_tokens: usize) -> String {
+    let kilobytes = request_bytes as f64 / 1024.0;
+    format!("{kilobytes:.1} KB, about {estimated_tokens} estimated tokens")
+}
+
+pub fn ai_help_consent_omitted_line(path: &str, reason: &MaterialOmission) -> String {
+    format!("{path} ({reason})")
+}
+
+pub fn ai_help_consent_shortened_line(path: &str, reason: MaterialShortenReason) -> String {
+    format!("{path} ({reason})")
+}

@@ -27,6 +27,8 @@ pub use commit_churn::commit_churn;
 mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
+mod commit_message_rules;
+pub use commit_message_rules::commit_message_rules;
 mod bundle;
 mod bundle_file;
 mod caller_config;
@@ -201,7 +203,7 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature,
+    EMPTY_INDEX, amend_commit, author_signature_at, create_commit, current_author_signature,
     get_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{

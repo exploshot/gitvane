@@ -14,6 +14,7 @@ mod agent_task_dialog;
 mod agent_tooling_panel;
 mod agents_header;
 mod ai_help;
+mod ai_help_consent;
 mod app_update;
 mod automatic_review_settings;
 mod background_jobs;
@@ -141,6 +142,7 @@ pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::agent_tooling_panel;
 pub use agents_header::agent_mode_header;
 pub use ai_help::{AiHelpView, ai_help_consent_revoke, ai_help_section};
+pub use ai_help_consent::ai_help_consent_dialog;
 pub use app_update::{UpdateAction, UpdateSettings, update_dialog, update_settings};
 pub use automatic_review_settings::automatic_review_settings_group;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
@@ -154,7 +156,10 @@ pub use ci_runs::{CiPanel, ci_check_state, ci_panel, ci_state_tone};
 pub use ci_start_dialog::ci_start_dialog;
 pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
-pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
+pub use commit_composer::{
+    AuthorFields, CommitComposer, CommitSuggestionHandlers, CommitSuggestionState,
+    ComposerHandlers, commit_composer,
+};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
     inspector_panel, side_panel,

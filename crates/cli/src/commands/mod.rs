@@ -19,6 +19,7 @@ pub mod ci;
 pub mod clone;
 pub mod code;
 pub mod commit;
+pub mod commit_suggest;
 pub mod companion;
 pub mod conflicts;
 pub mod dependency;

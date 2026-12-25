@@ -1,3 +1,5 @@
+use shared_types::commit_suggestion::CommitSuggestionHintKind;
+
 use super::*;
 
 impl RepositoryView {
@@ -331,6 +333,8 @@ impl RepositoryView {
         match action {
             Some(action) => {
                 self.composer.reset_commit();
+                self.cancel_commit_suggestion(cx);
+                self.commit_suggestion.committed();
                 self.reload(cx);
                 if self.inspects(&path) {
                     self.load_working(WorkingTarget::Inspected, cx);
@@ -759,6 +763,15 @@ impl RepositoryView {
         let amend = entity.clone();
         let retarget = entity.clone();
         let suggest = entity.clone();
+        let suggest_ai = entity.clone();
+        let suggest_ai_again = entity.clone();
+        let suggest_ai_shorter = entity.clone();
+        let suggest_ai_more_detail = entity.clone();
+        let suggest_ai_cancel = entity.clone();
+        let suggest_ai_bring_back = entity.clone();
+        let suggest_ai_offer_use = entity.clone();
+        let suggest_ai_offer_dismiss = entity.clone();
+        let suggest_ai_off_settings = entity.clone();
         let commit = entity;
         let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let head = self.shown().head_sha();
@@ -792,6 +805,7 @@ impl RepositoryView {
                     .as_deref()
                     .filter(|prefix| !self.composer.commit_summary().starts_with(prefix))
                     .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
+                ai_suggestion: self.commit_suggestion_ui(),
             },
             ComposerHandlers {
                 on_options: Box::new(move |_, _, cx| {
@@ -821,6 +835,47 @@ impl RepositoryView {
                 on_suggestion: Box::new(move |_, _, cx| {
                     suggest.update(cx, |view, cx| view.apply_suggestion(cx))
                 }),
+                ai_suggestion: CommitSuggestionHandlers {
+                    on_suggest: Box::new(move |_, _, cx| {
+                        suggest_ai.update(cx, |view, cx| {
+                            view.start_commit_suggestion(CommitSuggestionHintKind::New, cx)
+                        })
+                    }),
+                    on_cancel: Box::new(move |_, _, cx| {
+                        suggest_ai_cancel.update(cx, |view, cx| view.cancel_commit_suggestion(cx))
+                    }),
+                    on_again: Box::new(move |_, _, cx| {
+                        suggest_ai_again.update(cx, |view, cx| {
+                            view.start_commit_suggestion(CommitSuggestionHintKind::Again, cx)
+                        })
+                    }),
+                    on_shorter: Box::new(move |_, _, cx| {
+                        suggest_ai_shorter.update(cx, |view, cx| {
+                            view.start_commit_suggestion(CommitSuggestionHintKind::Shorter, cx)
+                        })
+                    }),
+                    on_more_detail: Box::new(move |_, _, cx| {
+                        suggest_ai_more_detail.update(cx, |view, cx| {
+                            view.start_commit_suggestion(CommitSuggestionHintKind::MoreDetail, cx)
+                        })
+                    }),
+                    on_bring_back: Box::new(move |_, _, cx| {
+                        suggest_ai_bring_back
+                            .update(cx, |view, cx| view.bring_back_commit_suggestion_text(cx))
+                    }),
+                    on_offer_use: Box::new(move |_, _, cx| {
+                        suggest_ai_offer_use
+                            .update(cx, |view, cx| view.accept_commit_suggestion_offer(cx))
+                    }),
+                    on_offer_dismiss: Box::new(move |_, _, cx| {
+                        suggest_ai_offer_dismiss
+                            .update(cx, |view, cx| view.dismiss_commit_suggestion_offer(cx))
+                    }),
+                    on_off_settings: Box::new(move |_, _, cx| {
+                        suggest_ai_off_settings
+                            .update(cx, |view, cx| view.open_ai_help_settings(cx))
+                    }),
+                },
                 on_commit: Box::new(move |_, _, cx| {
                     commit.update(cx, |view, cx| view.submit_commit(cx))
                 }),

@@ -147,6 +147,68 @@ fn named_secret_shapes_are_kept_back() {
 }
 
 #[test]
+fn environment_names_for_passwords_and_tokens_are_kept_back() {
+    for line in [
+        "DB_PASS=correcthorse",
+        "-DB_PASS=correcthorse",
+        "export TOKEN=correcthorse # walnut",
+        "+DEPLOY_TOKEN=\"correcthorse\"",
+        "SMTP_PWD='hunter2'",
+        "KEY_PASSPHRASE=correcthorse",
+        "      DB_PASS: hunter2",
+    ] {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+    for line in [
+        "DB_PASS=",
+        "DB_PASS=$OTHER_PASS",
+        "COMPASS=northwards",
+        "--- PASS: TestLogin1 (0.00s)",
+        "const END_TOKEN: &str = \"finished\";",
+        "END_TOKEN = \"finished\"",
+        "token=next_token,",
+    ] {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
+fn a_typed_constant_is_kept_back_only_when_its_value_looks_like_a_secret() {
+    let secrets = [
+        "const API_KEY: &str = \"aK7MDENG9xQz4LwT\";",
+        "const API_KEY: &'static str = \"9f86d081884c7d65\";",
+        "+pub const CLIENT_SECRET: std::string::String = \"q8Zx/K7m+N9x==\";",
+        "const ACCESS_KEY: &[u8] = b\"aKqPzWmRtYxB\";",
+        "  apiKey: string = 'JBSWY3DPEHPK3PXP';",
+        "const API_KEY: &str = \"550e8400-e29b-41d4-a716-446655440000\";",
+        "const DB_PASSWORD: &str = \"hunter2\";",
+        "const ENDPOINT: &str = \"https://app:hidden@db.example.test/\";",
+    ];
+    for line in secrets {
+        assert_eq!(secret_lines(&[line]), [true], "{line}");
+    }
+    let github = format!("const HEADER: &str = \"ghp_{}\";", "a1B2".repeat(9));
+    assert_eq!(secret_lines(&[&github]), [true]);
+
+    let ordinary = [
+        "const TOKEN_HEADER: &str = \"Authorization\";",
+        "const API_KEY: &str = \"Authorization\";",
+        "const API_KEY: &str = \"x-api-key\";",
+        "const SECRET: &str = \"settings.account.secret_label\";",
+        "const SECRET: &str = \"/run/secrets/signing\";",
+        "const PRIVATE_KEY: &str = \"OpenSshEd25519PrivateKey\";",
+        "const REDACTED_SECRET: &[u8] = b\"[REDACTED]\";",
+        "const PASSWORD: &str = \"password\";",
+        "const SECRET: SecretKind = SecretKind::AccessToken;",
+        "[(&str, &str); 1] = [(\"npm_config_prefer_offline\", \"true\")];",
+        "fn npm_v3_lockfile_walks_hoisted_edges() {",
+    ];
+    for line in ordinary {
+        assert_eq!(secret_lines(&[line]), [false], "{line}");
+    }
+}
+
+#[test]
 fn types_and_translations_are_no_secrets() {
     let lines = [
         "  privateKey: Uint8Array",

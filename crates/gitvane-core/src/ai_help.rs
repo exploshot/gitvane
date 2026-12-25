@@ -16,10 +16,10 @@ use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AI_HELP_MAX_PER_FILE_BYTES, AI_HELP_MAX_QUESTION_BYTES,
     AI_HELP_TEST_QUESTION, AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction,
     AiHelpProblem, AiHelpService, AiHelpServiceIdentity, AiHelpSettings, MaterialOmission,
-    MaterialShortenReason, OmittedMaterial, ShortenedMaterial,
+    MaterialShortenReason, OmittedMaterial, ShortenedMaterial, StoredAiHelpConsent,
 };
 use shared_types::endpoint::RepositoryEndpoint;
-use store::SqlStore;
+use store::{SavedAiHelpConsent, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
@@ -209,6 +209,10 @@ async fn ai_help_settings(store: Arc<SqlStore>) -> Result<AiHelpSettings> {
     blocking(move || store::get_ai_help_settings(&store)).await
 }
 
+pub async fn ai_help_off(store: Arc<SqlStore>) -> Result<bool> {
+    Ok(matches!(ai_help_settings(store).await?.service, AiHelpService::Off))
+}
+
 pub async fn set_ai_help_settings(store: Arc<SqlStore>, settings: AiHelpSettings) -> Result<()> {
     if !matches!(settings.service, AiHelpService::Off)
         && AiHelpFunction::ALL
@@ -300,23 +304,50 @@ fn consent_key(service: &AiHelpServiceIdentity, model: &str) -> Result<String> {
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
-struct RepositoryClone {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryClone {
     directory: String,
-    identity: String,
+    identity: Option<String>,
 }
 
-fn repository_directory(repository: &RepositoryEndpoint) -> Result<String> {
-    let path = repository.local_path().ok_or_else(|| refused(AiHelpRefusal::RemoteRepository))?;
-    git_engine::discover_repository_root(path, false)?
-        .to_str()
+impl RepositoryClone {
+    fn of(repository: &RepositoryEndpoint) -> Result<Self> {
+        Self::read(repository_directory(local_folder(repository)?)?)
+    }
+
+    fn read(directory: String) -> Result<Self> {
+        let identity = clone_identity(Path::new(&directory))?;
+        Ok(Self { directory, identity })
+    }
+
+    fn identity(&self) -> Result<&str> {
+        self.identity.as_deref().ok_or_else(|| refused(AiHelpRefusal::CreationTimeUnavailable))
+    }
+
+    fn require_unchanged(&self) -> Result<()> {
+        if Self::read(self.directory.clone())? != *self {
+            return Err(refused(AiHelpRefusal::RepositoryChanged));
+        }
+        Ok(())
+    }
+}
+
+pub async fn repository_clone(repository: RepositoryEndpoint) -> Result<RepositoryClone> {
+    blocking(move || RepositoryClone::of(&repository)).await
+}
+
+fn local_folder(repository: &RepositoryEndpoint) -> Result<&Path> {
+    repository.local_path().ok_or_else(|| refused(AiHelpRefusal::RemoteRepository))
+}
+
+fn utf8_path(path: &Path) -> Result<String> {
+    path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| Error::Validation { reason: INVALID_DIRECTORY.to_owned() })
 }
 
-fn repository_clone(directory: String) -> Result<RepositoryClone> {
-    let identity = clone_identity(Path::new(&directory))?
-        .ok_or_else(|| refused(AiHelpRefusal::CreationTimeUnavailable))?;
-    Ok(RepositoryClone { directory, identity })
+fn repository_directory(folder: &Path) -> Result<String> {
+    utf8_path(&git_engine::discover_repository_root(folder, false)?)
 }
 
 fn consent_state(
@@ -324,7 +355,7 @@ fn consent_state(
     clone: &RepositoryClone,
     consent_key: &str,
 ) -> Result<AiHelpConsentState> {
-    match store::get_ai_help_consent(store, &clone.directory, &clone.identity, consent_key)? {
+    match store::get_ai_help_consent(store, &clone.directory, clone.identity()?, consent_key)? {
         Some(true) => Ok(AiHelpConsentState::Granted),
         Some(false) => Ok(AiHelpConsentState::Declined),
         None => Ok(AiHelpConsentState::NeedsConsent),
@@ -339,36 +370,65 @@ fn consent_service(store: &SqlStore) -> Result<AiHelpServiceIdentity> {
     Ok(service)
 }
 
-pub async fn ai_help_consent_service(
+#[derive(Debug, Clone)]
+pub struct AiHelpConsentQuestion {
+    clone: RepositoryClone,
+    named_folder: Option<String>,
+    service: AiHelpServiceIdentity,
+}
+
+impl AiHelpConsentQuestion {
+    pub fn repository_directory(&self) -> &str {
+        &self.clone.directory
+    }
+
+    pub fn named_folder(&self) -> Option<&str> {
+        self.named_folder.as_deref()
+    }
+
+    pub fn service(&self) -> &AiHelpServiceIdentity {
+        &self.service
+    }
+}
+
+pub async fn ai_help_consent_question(
     store: Arc<SqlStore>,
     repository: RepositoryEndpoint,
-) -> Result<AiHelpServiceIdentity> {
+) -> Result<AiHelpConsentQuestion> {
     blocking(move || {
-        let directory = repository_directory(&repository)?;
+        let folder = local_folder(&repository)?;
+        let directory = repository_directory(folder)?;
+        let named = folder.canonicalize().map_err(|error| Error::Repo {
+            operation: AI_HELP_BLOCKING_OPERATION,
+            path: Some(folder.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        let named_folder = Some(utf8_path(&named)?).filter(|named| *named != directory);
         let service = consent_service(&store)?;
-        repository_clone(directory)?;
-        Ok(service)
+        let clone = RepositoryClone::read(directory)?;
+        clone.identity()?;
+        Ok(AiHelpConsentQuestion { clone, named_folder, service })
     })
     .await
 }
 
 pub async fn set_ai_help_consent(
     store: Arc<SqlStore>,
-    repository: RepositoryEndpoint,
-    shown: AiHelpServiceIdentity,
+    question: AiHelpConsentQuestion,
     granted: bool,
 ) -> Result<()> {
     blocking(move || {
-        if consent_service(&store)? != shown {
+        let AiHelpConsentQuestion { clone, service, .. } = question;
+        if consent_service(&store)? != service {
             return Err(refused(AiHelpRefusal::ServiceChanged));
         }
-        let clone = repository_clone(repository_directory(&repository)?)?;
-        for model in shown.models.distinct_models() {
+        clone.require_unchanged()?;
+        for model in service.models.distinct_models() {
             store::set_ai_help_consent(
                 &store,
                 &clone.directory,
-                &clone.identity,
-                &consent_key(&shown, model)?,
+                clone.identity()?,
+                &consent_key(&service, model)?,
                 granted,
                 now_ms()?,
             )?;
@@ -396,62 +456,87 @@ fn consent_clone(directory: &str, recorded: &str) -> AiHelpConsentClone {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AiHelpConsentRecord {
+    pub id: String,
     pub repository_directory: String,
     pub address: String,
     pub model: String,
     pub account_label: Option<String>,
-    pub service_identity: String,
     pub set_at_ms: i64,
     pub granted: bool,
     pub made_for: AiHelpConsentClone,
 }
 
-pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<Vec<AiHelpConsentRecord>> {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadableAiHelpConsent {
+    pub id: String,
+    pub repository_directory: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AiHelpConsents {
+    pub readable: Vec<AiHelpConsentRecord>,
+    pub unreadable: Vec<UnreadableAiHelpConsent>,
+}
+
+fn consent_record(
+    accounts: &[AccountProfile],
+    id: String,
+    repository_directory: String,
+    stored: StoredAiHelpConsent,
+) -> Result<AiHelpConsentRecord> {
+    let (address, model, account): ConsentKey = serde_json::from_str(&stored.service_identity)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let account_label = accounts
+        .iter()
+        .find(|profile| Some(&profile.id) == account.as_ref())
+        .map(|profile| profile.label.clone());
+    Ok(AiHelpConsentRecord {
+        id,
+        made_for: consent_clone(&repository_directory, &stored.directory_identity),
+        repository_directory,
+        address,
+        model,
+        account_label,
+        set_at_ms: stored.set_at_ms,
+        granted: stored.granted,
+    })
+}
+
+pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<AiHelpConsents> {
     blocking(move || {
         let registry = store.load_configured_account_registry()?;
-        store::list_ai_help_consents(&store)?
-            .into_iter()
-            .map(|(repository_directory, record)| {
-                let (address, model, account): ConsentKey =
-                    serde_json::from_str(&record.service_identity)
-                        .map_err(|error| Error::Validation { reason: error.to_string() })?;
-                let account_label = registry
-                    .accounts()
-                    .iter()
-                    .find(|profile| Some(&profile.id) == account.as_ref())
-                    .map(|profile| profile.label.clone());
-                Ok(AiHelpConsentRecord {
-                    made_for: consent_clone(&repository_directory, &record.directory_identity),
-                    repository_directory,
-                    address,
-                    model,
-                    account_label,
-                    service_identity: record.service_identity,
-                    set_at_ms: record.set_at_ms,
-                    granted: record.granted,
-                })
-            })
-            .collect()
+        let mut consents = AiHelpConsents::default();
+        for SavedAiHelpConsent { id, repository_directory, consent } in
+            store::list_ai_help_consents(&store)?
+        {
+            let known_directory = repository_directory.as_ref().ok().cloned();
+            let record = repository_directory.and_then(|directory| {
+                consent_record(registry.accounts(), id.clone(), directory, consent?)
+            });
+            match record {
+                Ok(record) => consents.readable.push(record),
+                Err(error) => consents.unreadable.push(UnreadableAiHelpConsent {
+                    id,
+                    repository_directory: known_directory,
+                    reason: error.to_string(),
+                }),
+            }
+        }
+        Ok(consents)
     })
     .await
 }
 
-pub async fn revoke_ai_help_consent(
-    store: Arc<SqlStore>,
-    repository_directory: String,
-    service_identity: String,
-) -> Result<()> {
-    blocking(move || {
-        store::delete_ai_help_consent(&store, &repository_directory, &service_identity).map(|_| ())
-    })
-    .await
+pub async fn forget_ai_help_consent(store: Arc<SqlStore>, id: String) -> Result<bool> {
+    blocking(move || store::forget_ai_help_consent(&store, &id)).await
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AiHelpOverview {
     pub status: AiHelpStatus,
     pub accounts: Vec<AccountProfile>,
-    pub consents: Vec<AiHelpConsentRecord>,
+    pub consents: AiHelpConsents,
 }
 
 pub async fn ai_help_overview(store: Arc<SqlStore>) -> Result<AiHelpOverview> {
@@ -465,7 +550,7 @@ pub async fn ai_help_overview(store: Arc<SqlStore>) -> Result<AiHelpOverview> {
 pub struct MaterialCandidate {
     pub path: String,
     pub content: Vec<u8>,
-    pub ignored: bool,
+    pub omission: Option<MaterialOmission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -529,9 +614,8 @@ pub fn collect_material(
     let mut omitted = Vec::new();
     let mut items = Vec::new();
     for candidate in candidates {
-        if candidate.ignored {
-            omitted
-                .push(OmittedMaterial { path: candidate.path, reason: MaterialOmission::Ignored });
+        if let Some(reason) = candidate.omission {
+            omitted.push(OmittedMaterial { path: candidate.path, reason });
             continue;
         }
         if is_secret_path(&candidate.path) {
@@ -673,6 +757,8 @@ pub struct AiHelpRequestDetails {
 pub struct AiHelpPreparedRequest {
     details: AiHelpRequestDetails,
     #[serde(skip)]
+    clone: RepositoryClone,
+    #[serde(skip)]
     size_shown: bool,
 }
 
@@ -685,6 +771,16 @@ impl AiHelpPreparedRequest {
 
     pub fn details(&self) -> &AiHelpRequestDetails {
         &self.details
+    }
+
+    pub fn consent_question(&self) -> Option<AiHelpConsentQuestion> {
+        matches!(self.details.consent, AiHelpConsentState::NeedsConsent).then(|| {
+            AiHelpConsentQuestion {
+                clone: self.clone.clone(),
+                named_folder: None,
+                service: self.details.service.clone(),
+            }
+        })
     }
 }
 
@@ -701,24 +797,38 @@ pub async fn prepare(
     store: Arc<SqlStore>,
     request: AiHelpAskRequest,
 ) -> Result<AiHelpPreparedRequest> {
-    blocking(move || prepared(&store, request)).await
+    blocking(move || prepared(&store, request, None)).await
 }
 
-fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPreparedRequest> {
+pub(crate) async fn prepare_collected(
+    store: Arc<SqlStore>,
+    request: AiHelpAskRequest,
+    collected_from: RepositoryClone,
+) -> Result<AiHelpPreparedRequest> {
+    blocking(move || prepared(&store, request, Some(collected_from))).await
+}
+
+fn prepared(
+    store: &SqlStore,
+    request: AiHelpAskRequest,
+    collected_from: Option<RepositoryClone>,
+) -> Result<AiHelpPreparedRequest> {
     if request.instruction.len() > AI_HELP_MAX_QUESTION_BYTES {
         return Err(refused(AiHelpRefusal::InstructionTooLarge));
     }
     let service = connection(store, &store::get_ai_help_settings(store)?)?.service;
     let model = service.models.model_for(request.function).to_owned();
-    let repository_directory = repository_directory(&request.repository)?;
+    let clone = RepositoryClone::of(&request.repository)?;
+    if collected_from.is_some_and(|before| before != clone) {
+        return Err(refused(AiHelpRefusal::RepositoryChanged));
+    }
     let may_cost_money = may_cost_money(&service.address)?;
     let (consent, size_must_be_shown) = if service.account.is_none() {
         (AiHelpConsentState::NotRequired, may_cost_money)
     } else {
-        let clone = repository_clone(repository_directory.clone())?;
         let key = consent_key(&service, &model)?;
         let used =
-            store::ai_help_paid_use_recorded(store, &clone.directory, &clone.identity, &key)?;
+            store::ai_help_paid_use_recorded(store, &clone.directory, clone.identity()?, &key)?;
         (consent_state(store, &clone, &key)?, may_cost_money && !used)
     };
     let collected = collect_material(
@@ -729,7 +839,7 @@ fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPrepare
     let prompt = compose_prompt(&request.instruction, &collected.text)?;
     Ok(AiHelpPreparedRequest {
         details: AiHelpRequestDetails {
-            repository_directory,
+            repository_directory: clone.directory.clone(),
             function: request.function,
             local: is_loopback_address(&service.address)?,
             service,
@@ -744,6 +854,7 @@ fn prepared(store: &SqlStore, request: AiHelpAskRequest) -> Result<AiHelpPrepare
             size_must_be_shown,
             consent,
         },
+        clone,
         size_shown: false,
     })
 }
@@ -756,15 +867,16 @@ struct PaidUse {
 fn release_key(
     store: &SqlStore,
     details: &AiHelpRequestDetails,
+    clone: RepositoryClone,
 ) -> Result<(Option<ModelSecret>, Option<PaidUse>)> {
     let connection = connection(store, &store::get_ai_help_settings(store)?)?;
     if connection.service != details.service {
         return Err(refused(AiHelpRefusal::ServiceChanged));
     }
+    clone.require_unchanged()?;
     if details.service.account.is_none() {
         return Ok((None, None));
     }
-    let clone = repository_clone(details.repository_directory.clone())?;
     let consent_key = consent_key(&details.service, &details.model)?;
     match consent_state(store, &clone, &consent_key)? {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
@@ -790,7 +902,7 @@ fn answered(outcome: &Result<AiHelpAnswer>) -> bool {
 async fn record_paid_use(store: Arc<SqlStore>, paid: Option<PaidUse>) -> Result<()> {
     let Some(PaidUse { clone, consent_key }) = paid else { return Ok(()) };
     blocking(move || {
-        store::record_ai_help_paid_use(&store, &clone.directory, &clone.identity, &consent_key)
+        store::record_ai_help_paid_use(&store, &clone.directory, clone.identity()?, &consent_key)
     })
     .await
 }
@@ -803,13 +915,13 @@ pub async fn send(
     if *cancel.borrow() {
         return Err(refused(AiHelpRefusal::Cancelled));
     }
-    let AiHelpPreparedRequest { details, size_shown } = prepared;
+    let AiHelpPreparedRequest { details, clone, size_shown } = prepared;
     if details.size_must_be_shown && !size_shown {
         return Err(refused(AiHelpRefusal::SizeNotShown));
     }
     let releasing = Arc::clone(&store);
     let (details, key, paid) = blocking(move || {
-        let (key, paid) = release_key(&releasing, &details)?;
+        let (key, paid) = release_key(&releasing, &details, clone)?;
         Ok((details, key, paid))
     })
     .await?;

@@ -53,6 +53,7 @@ mod command_palette;
 mod comment_body;
 mod commit_card;
 mod commit_selection;
+mod commit_suggestion;
 mod companion;
 mod compare_files;
 mod compare_form;
@@ -309,6 +310,11 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use commit_suggestion::{
+    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionModel,
+    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
+    commit_suggestion_availability,
+};
 pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
     companion_row_kind, companion_rows,
@@ -317,7 +323,7 @@ pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
-    ComposerRefusal, commit_prefix, message_notices,
+    ComposerRefusal, ComposerSnapshot, commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,

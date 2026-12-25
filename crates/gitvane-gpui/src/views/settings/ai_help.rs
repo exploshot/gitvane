@@ -15,7 +15,7 @@ use crate::model::{
     ManagementConfirmation,
 };
 use crate::organisms::{AiHelpView, ai_help_section};
-use gitvane_core::ai_help::AiHelpConsentRecord;
+use gitvane_core::ai_help::AiHelpConsents;
 
 const AI_HELP_CHANGE_WAIT: Duration = Duration::from_secs(30);
 const AI_HELP_WATCH_RETRY: Duration = Duration::from_secs(5);
@@ -30,7 +30,7 @@ pub(super) struct AiHelpState {
     reload_pending: bool,
     watch: Option<Task<()>>,
     accounts: Vec<AccountProfile>,
-    consents: Option<Vec<AiHelpConsentRecord>>,
+    consents: Option<AiHelpConsents>,
     discovered_models: Vec<String>,
     finding: bool,
     testing: bool,
@@ -186,7 +186,7 @@ impl SettingsView {
             testing: state.testing,
             test_line: state.form.test_line.as_deref(),
             test_failed: state.form.test_failed,
-            consents: state.consents.as_deref(),
+            consents: state.consents.as_ref(),
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         };
         ai_help_section(&view, &Self::ai_help_handler(cx))
@@ -226,23 +226,10 @@ impl SettingsView {
             AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),
             AiHelpAction::Save => return self.save_ai_help(cx),
-            AiHelpAction::BeginRevoke(record) => {
-                let service = copy::ai_help_consent_service(
-                    &record.address,
-                    &record.model,
-                    record.account_label.as_deref(),
-                );
-                self.engine.begin_revoke(
-                    ManagementConfirmation::revoke_ai_help_consent(copy::ai_help_consent_subject(
-                        &record.repository_directory,
-                        &service,
-                    )),
-                    ManagedCommand::RevokeAiHelpConsent {
-                        directory: record.repository_directory,
-                        service_identity: record.service_identity,
-                    },
-                );
-            }
+            AiHelpAction::BeginRevoke { id, subject } => self.engine.begin_revoke(
+                ManagementConfirmation::revoke_ai_help_consent(subject),
+                ManagedCommand::RevokeAiHelpConsent { id },
+            ),
             AiHelpAction::OpenModelProviders => {
                 return self.select_managed(ManagedPage::ModelProviders, cx);
             }

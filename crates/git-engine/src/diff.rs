@@ -13,7 +13,7 @@ use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget, WorkingBlob,
+    DiffTarget, EMPTY_TREE_SHA, WorkingBlob,
 };
 
 use crate::{
@@ -570,6 +570,40 @@ fn workdir_diff_files(
     })
 }
 
+pub(crate) fn tree_to_index_diff<'repo>(
+    repo: &'repo Repository,
+    old_sha: &str,
+) -> Result<Diff<'repo>, Error> {
+    let tree = resolve_tree(repo, old_sha)?;
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true).show_binary(true);
+    options.include_typechange(true).update_index(false);
+    let mut diff = repo
+        .diff_tree_to_index(Some(&tree), None, Some(&mut options))
+        .map_err(|err| git_err("diff_tree_to_index", err))?;
+    detect_similar(repo, &mut diff, false)?;
+    Ok(diff)
+}
+
+fn tree_to_index_diff_files(
+    repo_path: &str,
+    old_sha: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
+    checkpoint()?;
+    with_read_repository(repo_path, |repo| {
+        let diff = tree_to_index_diff(repo, old_sha)?;
+        let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
+        let target = DiffTarget::TreeToIndex { old_sha: old_sha.to_string() };
+        checkpoint()?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
+        checkpoint()?;
+        augment_lfs_metadata(repo, &mut files, false, checkpoint)?;
+        Ok(files)
+    })
+}
+
 pub fn get_worktree_wip_diff(
     worktree_path: &str,
     target_ref: &str,
@@ -734,6 +768,9 @@ pub fn get_diff_with_progress(
         DiffTarget::TreeToWorkdir { sha } => {
             workdir_diff_files(repo_path, sha, checkpoint, progress)
         }
+        DiffTarget::TreeToIndex { old_sha } => {
+            tree_to_index_diff_files(repo_path, old_sha, checkpoint, progress)
+        }
     }
 }
 
@@ -781,6 +818,7 @@ pub fn list_diff_files_filtered_with_progress(
             }
             DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, true)?,
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
+            DiffTarget::TreeToIndex { old_sha } => tree_to_index_diff(repo, old_sha)?,
         };
         checkpoint()?;
         let total = u32::try_from(diff.deltas().len()).map_err(|_| Error::Diff {
@@ -972,7 +1010,12 @@ pub fn get_diff_path_whitespace_with_checkpoint(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     validated_diff_path(path)?;
-    if ignore_whitespace && matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
+    if ignore_whitespace
+        && matches!(
+            target,
+            DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. }
+        )
+    {
         return Err(Error::Validation { reason: WHITESPACE_LIVE_TARGET.to_string() });
     }
     get_diff_path_validated(repo_path, target, path, ignore_whitespace, checkpoint)
@@ -988,8 +1031,11 @@ fn get_diff_path_validated(
     checkpoint()?;
     let requested = validated_diff_path(path)?;
     with_read_repository(repo_path, |repo| {
-        let staged = matches!(target, DiffTarget::IndexToHead);
-        let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
+        let staged = matches!(target, DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. });
+        let live = matches!(
+            target,
+            DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. }
+        );
         let directory = path.ends_with('/')
             || repo.workdir().is_some_and(|root| root.join(&requested).is_dir());
         let snapshot = if live {
@@ -1059,7 +1105,9 @@ fn get_diff_path_validated(
                 }
             } else {
                 let stamp = match target {
-                    DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
+                    DiffTarget::WorkdirToIndex
+                    | DiffTarget::IndexToHead
+                    | DiffTarget::TreeToIndex { .. } => {
                         Some(crate::staging::rename_snapshot(repo)?)
                     }
                     _ => None,
@@ -1148,7 +1196,7 @@ fn rename_pairs(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<(String, String)>, Error> {
     let state = match target {
-        DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
+        DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. } => {
             vec![snapshot.ok_or_else(missing_diff_file)?]
         }
         DiffTarget::TreeToTree { old_sha, new_sha } => {
@@ -1188,6 +1236,7 @@ fn rename_pairs(
         }
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, true)?,
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
+        DiffTarget::TreeToIndex { old_sha } => tree_to_index_diff(repo, old_sha)?,
     };
     let mut pairs = Vec::new();
     for delta in listed.deltas() {
@@ -1277,6 +1326,11 @@ fn pathspec_diff<'repo>(
             let tree = resolve_tree(repo, sha)?;
             repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
                 .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?
+        }
+        DiffTarget::TreeToIndex { old_sha } => {
+            let tree = resolve_tree(repo, old_sha)?;
+            repo.diff_tree_to_index(Some(&tree), None, Some(&mut options))
+                .map_err(|err| git_err("diff_tree_to_index", err))?
         }
     };
     if matches!(target, DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. }) {
@@ -1766,6 +1820,9 @@ pub(crate) fn resolve_tree<'repo>(
     sha: &str,
 ) -> Result<Tree<'repo>, Error> {
     let oid = validated_oid(sha)?;
+    if sha == EMPTY_TREE_SHA {
+        return repo.find_tree(oid).map_err(|err| git_err("find_empty_tree", err));
+    }
     let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
     commit.tree().map_err(|err| git_err("commit_tree", err))
 }

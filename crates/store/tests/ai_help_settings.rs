@@ -1,10 +1,12 @@
 use std::fs;
 
+use redb::{Database, TableDefinition};
 use shared_types::{AiHelpModelAssignment, AiHelpService, AiHelpSettings, RepositoryIdentity};
+use store::engine::{AI_HELP_CONSENT, RecordKey};
 use store::{
-    ai_help_paid_use_recorded, delete_ai_help_consent, get_ai_help_consent, get_ai_help_settings,
-    list_ai_help_consents, open_app_sql_store, record_ai_help_paid_use, set_ai_help_consent,
-    set_ai_help_settings,
+    ai_help_paid_use_recorded, durable_engine_path, forget_ai_help_consent, get_ai_help_consent,
+    get_ai_help_settings, list_ai_help_consents, open_app_sql_store, record_ai_help_paid_use,
+    set_ai_help_consent, set_ai_help_settings,
 };
 
 const SET_AT_MS: i64 = 10_000;
@@ -87,30 +89,72 @@ fn a_replaced_repository_loses_its_consent() {
 }
 
 #[test]
-fn consents_list_and_delete_by_repository_and_service() {
+fn consents_are_listed_and_forgotten_by_their_id() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(scratch.path()).expect("store");
     let repo = repository(scratch.path());
     let identity = RepositoryIdentity::from_directory(&repo).expect("identity");
     let directory = canonical(&repo);
 
-    assert_eq!(list_ai_help_consents(&store).expect("list before set"), Vec::new());
+    assert!(list_ai_help_consents(&store).expect("list before set").is_empty());
 
     set_ai_help_consent(&store, &directory, identity.as_str(), SERVICE_IDENTITY, true, SET_AT_MS)
         .expect("set consent");
 
     let listed = list_ai_help_consents(&store).expect("list after set");
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].0, directory);
-    assert!(listed[0].1.granted);
-    assert_eq!(listed[0].1.set_at_ms, SET_AT_MS);
+    assert_eq!(listed[0].repository_directory.as_ref().expect("directory"), &directory);
+    let consent = listed[0].consent.as_ref().expect("consent");
+    assert!(consent.granted);
+    assert_eq!(consent.set_at_ms, SET_AT_MS);
 
-    assert!(
-        !delete_ai_help_consent(&store, &directory, "https://openrouter.ai/api/v1")
-            .expect("delete missing service")
-    );
-    assert!(delete_ai_help_consent(&store, &directory, SERVICE_IDENTITY).expect("delete present"));
-    assert_eq!(list_ai_help_consents(&store).expect("list after delete"), Vec::new());
+    assert!(!forget_ai_help_consent(&store, "0000000000000000").expect("forget a missing one"));
+    assert!(forget_ai_help_consent(&store, &listed[0].id).expect("forget"));
+    assert!(list_ai_help_consents(&store).expect("list after forget").is_empty());
+}
+
+#[test]
+fn unreadable_consents_are_listed_next_to_readable_ones_and_can_be_forgotten() {
+    const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(scratch.path()).expect("store");
+    set_ai_help_consent(&store, "/code/kept", "clone", SERVICE_IDENTITY, true, SET_AT_MS)
+        .expect("set consent");
+    drop(store);
+    let newer_value = RecordKey::new().text("/code/newer").text(SERVICE_IDENTITY);
+    let database = Database::create(durable_engine_path(scratch.path())).expect("raw open");
+    let transaction = database.begin_write().expect("raw write");
+    {
+        let mut table = transaction.open_table(RAW_RECORDS).expect("raw table");
+        for key in [newer_value.as_bytes(), b"/code/cut off".as_slice()] {
+            let key = [AI_HELP_CONSENT.prefix().bytes, key].concat();
+            table
+                .insert(key.as_slice(), [0, 0, 0, 0, 0, 0, 0, 1, u8::MAX].as_slice())
+                .expect("raw insert");
+        }
+    }
+    transaction.commit().expect("raw commit");
+    drop(database);
+
+    let store = open_app_sql_store(scratch.path()).expect("reopen");
+    let (readable, unreadable): (Vec<_>, Vec<_>) = list_ai_help_consents(&store)
+        .expect("list")
+        .into_iter()
+        .partition(|saved| saved.consent.is_ok());
+    assert_eq!(readable.len(), 1);
+    assert_eq!(readable[0].repository_directory.as_ref().expect("directory"), "/code/kept");
+    assert_eq!(unreadable.len(), 2);
+    let known = unreadable
+        .iter()
+        .filter_map(|saved| saved.repository_directory.as_ref().ok())
+        .collect::<Vec<_>>();
+    assert_eq!(known, ["/code/newer"]);
+    assert!(get_ai_help_consent(&store, "/code/newer", "clone", SERVICE_IDENTITY).is_err());
+
+    for saved in &unreadable {
+        assert!(forget_ai_help_consent(&store, &saved.id).expect("forget"));
+    }
+    assert_eq!(list_ai_help_consents(&store).expect("list after forget").len(), 1);
 }
 
 #[test]
@@ -127,6 +171,9 @@ fn a_paid_use_belongs_to_one_clone_and_is_forgotten_with_the_consent() {
     assert!(!recorded("other clone", SERVICE_IDENTITY));
     assert!(!recorded("clone", "https://openrouter.ai/api/v1"));
 
-    delete_ai_help_consent(&store, "/code/project", SERVICE_IDENTITY).expect("forget");
+    set_ai_help_consent(&store, "/code/project", "clone", SERVICE_IDENTITY, true, SET_AT_MS)
+        .expect("set consent");
+    let listed = list_ai_help_consents(&store).expect("list");
+    assert!(forget_ai_help_consent(&store, &listed[0].id).expect("forget"));
     assert!(!recorded("clone", SERVICE_IDENTITY));
 }

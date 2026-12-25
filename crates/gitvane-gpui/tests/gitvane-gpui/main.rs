@@ -34,6 +34,8 @@ mod commit_composer_layout;
 mod commit_detail;
 #[path = "../commit_graph.rs"]
 mod commit_graph;
+#[path = "../commit_suggestion.rs"]
+mod commit_suggestion;
 #[path = "../compare_files_window.rs"]
 mod compare_files_window;
 #[path = "../conflicts_resolution.rs"]

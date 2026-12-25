@@ -81,6 +81,10 @@ impl RepositoryView {
         }
     }
 
+    pub(super) fn managed_backend(&self) -> Option<ManagedBackend> {
+        self.integrations.backend.clone()
+    }
+
     pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         self.integrations.spaces = Some(spaces);

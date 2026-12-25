@@ -1333,26 +1333,35 @@ impl RepositoryRuntime {
     pub fn bridge_review_comment(
         &self,
         target: Option<(PathBuf, String)>,
-        review_ref: String,
-        comment_id: String,
-        body: String,
-    ) -> RuntimeFuture<BusReviewBridge> {
+        review: (String, Option<ProviderKind>),
+        comment: (String, String, String, String),
+    ) -> RuntimeFuture<(BusReviewBridge, bool)> {
         let bus = self.run_services.bus.clone();
         let store = self.session.store();
+        let providers = self.providers();
         run_on(&self.handle, async move {
             let bus = bus.ok_or_else(agent_bus_unavailable)?;
+            let (review_ref, comment_id, body, author) = comment;
+            let accounts = providers?.environment.provider().accounts().await?;
+            let own = workspace_runtime::agent_bus::review_comment_is_own(
+                &accounts.accounts,
+                &review.0,
+                review.1,
+                &author,
+            );
             let found = match target {
                 Some((repository, head)) => {
-                    local_review::review_comment_runs(
+                    workspace_runtime::agent_bus::review_comment_runs(
                         &store,
                         repository_text(&repository)?.to_owned(),
                         head,
+                        own,
                     )
                     .await?
                 }
                 None => Vec::new(),
             };
-            bus.bridge_review_comment(review_ref, comment_id, body, found).await
+            Ok((bus.bridge_review_comment(review_ref, comment_id, body, found).await?, own))
         })
     }
 

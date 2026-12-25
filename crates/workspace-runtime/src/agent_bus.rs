@@ -44,6 +44,54 @@ const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 const BUS_PAGE_PROBE: u32 = 1;
 
+const REVIEW_RUNS_UNREADABLE: &str =
+    "Agent run records could not be read; the comment was not sent to anyone";
+
+pub fn review_comment_is_own(
+    accounts: &[shared_types::provider::ProviderAccountView],
+    connection_id: &str,
+    provider_kind: Option<shared_types::provider::ProviderKind>,
+    author: &str,
+) -> bool {
+    accounts.iter().any(|account| {
+        account.connection_id == connection_id
+            && Some(account.kind) == provider_kind
+            && !account.login.is_empty()
+            && account.login == author
+    })
+}
+
+pub async fn review_comment_runs(
+    store: &store::SqlStore,
+    repository: String,
+    head: String,
+    own: bool,
+) -> Result<Vec<AgentRunId>> {
+    if !own || shared_types::endpoint::is_remote_endpoint(&repository) {
+        return Ok(Vec::new());
+    }
+    let common = git_engine::repository_identity(&repository)?;
+    if crate::agent_runs::show_repository_choice(store, &common)?
+        == Some(shared_types::RepositoryAgentChoice::NotAllowed)
+    {
+        return Err(Error::AgentRun {
+            reason: shared_errors::AgentRunError::RunsNotAllowed { repository_id: repository },
+        });
+    }
+    let found = crate::agent_author::runs_behind_pull_request(
+        store,
+        repository,
+        crate::agent_author::PullRequestRef::Head(head),
+        None,
+    )
+    .await?
+    .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
+    if found.unreadable > 0 {
+        return Err(Error::Validation { reason: REVIEW_RUNS_UNREADABLE.to_owned() });
+    }
+    Ok(found.runs.into_iter().map(|run| run.run_id).collect())
+}
+
 struct BusSignals {
     next_subscription_id: u64,
     recipients: HashMap<String, RecipientSignal>,
@@ -128,6 +176,8 @@ impl BusService {
         let (principal_id, thread_id) =
             self.store.review_bridge(human.0, review_ref.clone()).await?;
         Ok(BusReviewBridge {
+            duplicate: false,
+            held: false,
             receiving_run: None,
             principal_id: BusPrincipalId(principal_id),
             thread_id: BusThreadId(thread_id),
@@ -208,7 +258,11 @@ impl BusService {
                 },
             )
             .await?;
-        bridge.receiving_run = receiving_run.map(AgentRunId::try_from).transpose()?;
+        bridge.duplicate = outcome.duplicate;
+        if let Some((run, held)) = receiving_run {
+            bridge.receiving_run = Some(AgentRunId::try_from(run)?);
+            bridge.held = held;
+        }
         if !outcome.duplicate {
             self.notify(&human.0)?;
             if let Some(run) = bridge.receiving_run {

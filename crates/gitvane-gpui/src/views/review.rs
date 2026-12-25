@@ -1288,16 +1288,24 @@ impl ReviewView {
             }
             ThreadIntent::SendToAgent(at) => self.bridge_comment_to_agent(at, cx),
             ThreadIntent::OpenAgentThread(at) => match self.model.agent_bridge_fields(at) {
-                Ok((_, id, _)) => {
-                    if let Some(bridge) = self.model.diff().thread_ui().agent_thread(&id)
-                        && let Some(run) = bridge.receiving_run
-                        && let Some(linked) = &self.linked
-                    {
-                        cx.emit(ReviewEvent::OpenAgentRun {
+                Ok((_, id, _, _)) => {
+                    let destination =
+                        self.model.diff().thread_ui().agent_thread(&id).and_then(|bridge| {
+                            Some((bridge, bridge.receiving_run?, self.linked.as_ref()?))
+                        });
+                    match destination {
+                        Some((bridge, run, linked)) => cx.emit(ReviewEvent::OpenAgentRun {
                             common: linked.common.clone(),
                             run,
                             thread: Some(bridge.thread_id.clone()),
-                        });
+                        }),
+                        None => self.report(
+                            copy::REVIEW_RUN_OPEN_FAILED,
+                            &Error::Validation {
+                                reason: copy::REVIEW_AGENT_THREAD_UNAVAILABLE.to_owned(),
+                            },
+                            cx,
+                        ),
                     }
                 }
                 Err(error) => self.report(copy::REVIEW_RUN_OPEN_FAILED, &error, cx),

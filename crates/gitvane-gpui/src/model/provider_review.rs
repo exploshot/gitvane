@@ -710,7 +710,7 @@ impl ProviderReviewModel {
         })
     }
 
-    pub fn agent_bridge_fields(&self, at: CommentRef) -> Result<(String, String, String)> {
+    pub fn agent_bridge_fields(&self, at: CommentRef) -> Result<(String, String, String, String)> {
         let comment = self
             .thread_at(at.thread)?
             .comments
@@ -725,7 +725,7 @@ impl ProviderReviewModel {
                 reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
             })?
             .change_request(self.target.number)?;
-        Ok((review_ref, comment_id, comment.body.to_string()))
+        Ok((review_ref, comment_id, comment.body.to_string(), comment.author.to_string()))
     }
 
     pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {

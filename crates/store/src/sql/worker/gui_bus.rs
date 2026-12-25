@@ -257,7 +257,7 @@ impl GuiBusStore {
         request: StoredBusSendRequest,
         run_ids: Vec<String>,
         decide: F,
-    ) -> Result<(StoredBusSendOutcome, Option<String>)>
+    ) -> Result<(StoredBusSendOutcome, Option<(String, bool)>)>
     where
         F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {

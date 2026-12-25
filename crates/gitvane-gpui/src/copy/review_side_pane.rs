@@ -398,3 +398,15 @@ pub fn full_size_zoom(percent: f32) -> String {
 }
 
 pub const FULL_SIZE_IMAGE: &str = "Image";
+
+pub const REVIEW_AGENT_BRIDGE_HELD: &str =
+    "Saved in your messages; the agent message waits until you release it";
+pub const REVIEW_AGENT_BRIDGE_ALREADY_HELD: &str =
+    "Already saved; the agent message waits until you release it";
+pub const REVIEW_AGENT_BRIDGE_ALREADY_SENT: &str =
+    "Already sent to the agent and saved in your messages";
+pub const REVIEW_AGENT_BRIDGE_ALREADY_SAVED: &str =
+    "Previously saved in your messages only; no new message was sent";
+pub const REVIEW_AGENT_BRIDGE_OTHER: &str = "Someone else's comment: saved in your messages only";
+pub const REVIEW_AGENT_THREAD_UNAVAILABLE: &str =
+    "The agent thread requires a receiving run and a linked repository";

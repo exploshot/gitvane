@@ -68,7 +68,13 @@ const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
 const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
-const BRIDGE_HUMAN_ONLY: &str = "Saved in your messages; no agent can receive it";
+const BRIDGE_HUMAN_ONLY: &str = "Saved in your messages only";
+const BRIDGE_REPOSITORY_REQUIRED: &str = "A head commit lookup requires a local repository";
+const BRIDGE_HELD: &str = "Saved in your messages; the agent message waits until you release it";
+const BRIDGE_ALREADY_HELD: &str = "Already saved; the agent message waits until you release it";
+const BRIDGE_ALREADY_SENT: &str = "Already sent to the agent and saved in your messages";
+const BRIDGE_ALREADY_SAVED: &str =
+    "Previously saved in your messages only; no new message was sent";
 
 crate::value_enum! {
     pub enum BusMode => MailboxMode {
@@ -197,24 +203,8 @@ pub async fn run_scoped(
     let store = Arc::new(store::open_cli_bus_sql_store(root)?);
     let service = BusService::new(store.bus()?);
     service.register_gui_human().await?;
-    if let BusCommand::Bridge { head: Some(head), review_ref, comment_id, body } = &command {
-        let found = workspace_runtime::agent_author::runs_behind_pull_request(
-            &store,
-            local.repository_path()?.to_owned(),
-            workspace_runtime::agent_author::PullRequestRef::Head(head.clone()),
-            None,
-        )
-        .await?
-        .ok_or_else(|| Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
-        let bridge = service
-            .bridge_review_comment(
-                review_ref.clone(),
-                comment_id.clone(),
-                body.clone(),
-                found.runs.into_iter().map(|run| run.run_id).collect(),
-            )
-            .await?;
-        return Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge));
+    if matches!(command, BusCommand::Bridge { .. }) {
+        return run_with_services(command, &service, None, Some((&store, local))).await;
     }
     let leases =
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
@@ -228,20 +218,21 @@ pub async fn run_scoped(
         DEFAULT_RUN_CAPACITY,
         launch,
     )?;
-    run_with_services(command, &service, Some(&runs)).await
+    run_with_services(command, &service, Some(&runs), None).await
 }
 
 pub async fn run_with_service(
     command: BusCommand,
     service: &BusService,
 ) -> Result<Output, Failure> {
-    run_with_services(command, service, None).await
+    run_with_services(command, service, None, None).await
 }
 
 async fn run_with_services(
     command: BusCommand,
     service: &BusService,
     runs: Option<&RunServices>,
+    repository: Option<(&store::SqlStore, &Local)>,
 ) -> Result<Output, Failure> {
     match command {
         BusCommand::Inbox { after_seq, limit } => {
@@ -293,11 +284,22 @@ async fn run_with_services(
             )
         }
         BusCommand::Bridge { head, review_ref, comment_id, body } => {
-            if head.is_some() {
-                return Err(Error::RepositoryNotInSession { path: None }.into());
-            }
-            let bridge =
-                service.bridge_review_comment(review_ref, comment_id, body, Vec::new()).await?;
+            let found = match head {
+                Some(head) => {
+                    let (store, local) = repository.ok_or(Error::Validation {
+                        reason: BRIDGE_REPOSITORY_REQUIRED.to_owned(),
+                    })?;
+                    workspace_runtime::agent_bus::review_comment_runs(
+                        store,
+                        local.repository_path()?.to_owned(),
+                        head,
+                        true,
+                    )
+                    .await?
+                }
+                None => Vec::new(),
+            };
+            let bridge = service.bridge_review_comment(review_ref, comment_id, body, found).await?;
             Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge))
         }
         BusCommand::Mailboxes { run_id } => {
@@ -480,8 +482,20 @@ fn bridge_text(bridge: &BusReviewBridge) -> String {
         field(&bridge.thread_id.0),
         field(&bridge.review_ref)
     );
-    match bridge.receiving_run {
+    let status = match (bridge.duplicate, bridge.receiving_run, bridge.held) {
+        (true, Some(_), true) => Some(BRIDGE_ALREADY_HELD),
+        (true, Some(_), false) => Some(BRIDGE_ALREADY_SENT),
+        (true, None, _) => Some(BRIDGE_ALREADY_SAVED),
+        (false, Some(_), true) => Some(BRIDGE_HELD),
+        (false, Some(_), false) => None,
+        (false, None, _) => Some(BRIDGE_HUMAN_ONLY),
+    };
+    let text = match bridge.receiving_run {
         Some(run) => format!("{text}\trun={run}"),
-        None => format!("{text}\t{BRIDGE_HUMAN_ONLY}"),
+        None => text,
+    };
+    match status {
+        Some(status) => format!("{text}\t{status}"),
+        None => text,
     }
 }

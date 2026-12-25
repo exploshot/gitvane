@@ -180,9 +180,16 @@ impl ThreadUi {
         self.prompt = None;
     }
 
-    pub fn view(&self, thread: usize) -> ThreadDisplay {
+    pub fn view(&self, thread: usize, review_thread: &ReviewThread) -> ThreadDisplay {
         ThreadDisplay {
-            agent_threads: self.agent_threads.clone(),
+            agent_threads: review_thread
+                .comments
+                .iter()
+                .filter_map(|comment| {
+                    let id = comment.node_id.as_ref()?;
+                    Some((id.clone(), self.agent_threads.get(id)?.clone()))
+                })
+                .collect(),
             expanded: self
                 .expanded
                 .iter()

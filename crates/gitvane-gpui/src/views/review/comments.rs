@@ -553,7 +553,7 @@ impl ReviewView {
     }
 
     pub(super) fn bridge_comment_to_agent(&mut self, at: CommentRef, cx: &mut Context<Self>) {
-        let (review_ref, comment_id, body) = match self.model.agent_bridge_fields(at) {
+        let comment = match self.model.agent_bridge_fields(at) {
             Ok(fields) => fields,
             Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
         };
@@ -562,21 +562,30 @@ impl ReviewView {
             .as_ref()
             .zip(self.current_head())
             .map(|(linked, head)| (linked.path.clone(), head));
-        let generation = self.model.generation();
-        let bridging =
-            self.runtime.bridge_review_comment(target, review_ref, comment_id.clone(), body);
+        let comment_id = comment.1.clone();
+        let review = self.model.target().clone();
+        let key = review.key();
+        let bridging = self.runtime.bridge_review_comment(
+            target,
+            (review.connection_id, review.provider_kind),
+            comment,
+        );
         self.spawn_tracked(
             copy::JOB_BRIDGING_REVIEW_COMMENT,
             bridging,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(bridge) => {
-                    let text = if bridge.receiving_run.is_some() {
-                        copy::REVIEW_AGENT_BRIDGE_SENT
-                    } else {
-                        copy::REVIEW_AGENT_BRIDGE_SAVED
+                Ok((bridge, own)) => {
+                    let text = match (bridge.duplicate, bridge.receiving_run, bridge.held, own) {
+                        (true, Some(_), true, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_HELD,
+                        (true, Some(_), false, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SENT,
+                        (true, None, _, _) => copy::REVIEW_AGENT_BRIDGE_ALREADY_SAVED,
+                        (false, Some(_), true, _) => copy::REVIEW_AGENT_BRIDGE_HELD,
+                        (false, Some(_), false, _) => copy::REVIEW_AGENT_BRIDGE_SENT,
+                        (false, None, _, false) => copy::REVIEW_AGENT_BRIDGE_OTHER,
+                        (false, None, _, true) => copy::REVIEW_AGENT_BRIDGE_SAVED,
                     };
-                    if view.model.admits(generation) {
+                    if view.model.target().key() == key {
                         view.model.diff_mut().bridge_comment(comment_id, bridge);
                     }
                     view.messages.update(cx, |messages, cx| {

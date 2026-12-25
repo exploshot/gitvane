@@ -213,9 +213,12 @@ impl ThreadFace<'_> {
             .children(trailing)
     }
 
-    fn actions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
+    fn actions(&self, index: usize, comment: &ReviewThreadComment) -> AnyElement {
         let at = self.reference(index);
         row()
+            .min_w_0()
+            .id(format!("thread-actions-{}-{}-{index}", self.side_pane, self.id))
+            .overflow_x_scroll()
             .children(comment.can_edit().then(|| {
                 self.icon_control(
                     index,
@@ -266,21 +269,28 @@ impl ThreadFace<'_> {
                     ThreadIntent::Expand(at),
                 )
             }))
-            .children(
-                comment
-                    .node_id
-                    .as_ref()
-                    .and_then(|id| self.display.agent_threads.get(id))
-                    .and_then(|bridge| bridge.receiving_run)
-                    .map(|_| {
-                        self.control(
-                            index,
-                            ThreadControl::OpenAgentThread,
-                            copy::REVIEW_OPEN_AGENT_THREAD,
-                            ThreadIntent::OpenAgentThread(at),
-                        )
-                    }),
-            )
+            .children(comment.can_bridge().then(|| {
+                div()
+                    .w(px(theme::ROW_H_DENSE_PX))
+                    .h(px(theme::ROW_H_DENSE_PX))
+                    .flex_shrink_0()
+                    .children(
+                        comment
+                            .node_id
+                            .as_ref()
+                            .and_then(|id| self.display.agent_threads.get(id))
+                            .and_then(|bridge| bridge.receiving_run)
+                            .map(|_| {
+                                self.icon_control(
+                                    index,
+                                    ThreadControl::OpenAgentThread,
+                                    IconName::MessageSquare,
+                                    copy::REVIEW_OPEN_AGENT_THREAD,
+                                    ThreadIntent::OpenAgentThread(at),
+                                )
+                            }),
+                    )
+            }))
             .children(comment.can_bridge().then(|| {
                 self.icon_control(
                     index,
@@ -290,6 +300,7 @@ impl ThreadFace<'_> {
                     ThreadIntent::SendToAgent(at),
                 )
             }))
+            .into_any_element()
     }
 
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Option<Div> {
@@ -335,7 +346,7 @@ impl ThreadFace<'_> {
         let prompt = self.display.prompt_for(index);
         let controls = comment.shows_actions().then(|| {
             match prompt.and_then(|kind| self.prompt(index, kind)) {
-                Some(prompt) => prompt,
+                Some(prompt) => prompt.into_any_element(),
                 None => self.actions(index, comment),
             }
         });

@@ -1826,7 +1826,7 @@ pub(crate) fn send_review_validated<F>(
     request: &StoredBusSendRequest,
     run_ids: &[String],
     mut decide: F,
-) -> Result<(StoredBusSendOutcome, Option<String>)>
+) -> Result<(StoredBusSendOutcome, Option<(String, bool)>)>
 where
     F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision>,
 {
@@ -1864,7 +1864,7 @@ where
             StoredBusSendDecision::Existing(outcome) => {
                 let recipients = message_deliveries(snapshot, &outcome.message_id.0)?
                     .into_iter()
-                    .map(|record| record.value.recipient_id)
+                    .map(|record| (record.value.recipient_id, record.value.state == STATE_HELD))
                     .collect::<Vec<_>>();
                 (outcome, recipients)
             }
@@ -1872,9 +1872,11 @@ where
                 let recipients = send
                     .recipients
                     .iter()
-                    .map(|recipient| recipient.principal_id.clone())
+                    .map(|recipient| {
+                        (recipient.principal_id.clone(), recipient.state == STATE_HELD)
+                    })
                     .collect::<Vec<_>>();
-                for recipient in &recipients {
+                for (recipient, _) in &recipients {
                     if recipient == human_id {
                         continue;
                     }
@@ -1894,9 +1896,11 @@ where
             }
         };
         let mut receiving_run = None;
-        for recipient in recipients.iter().filter(|recipient| recipient.as_str() != human_id) {
+        for (recipient, held) in
+            recipients.iter().filter(|(recipient, _)| recipient.as_str() != human_id)
+        {
             let principal = get_principal(snapshot, recipient)?.ok_or_else(invalid_reference)?;
-            receiving_run = Some(principal.value.run_id.ok_or_else(invalid_reference)?);
+            receiving_run = Some((principal.value.run_id.ok_or_else(invalid_reference)?, *held));
         }
         Ok((tx.finish()?, (outcome, receiving_run)))
     })

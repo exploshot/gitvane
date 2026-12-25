@@ -239,6 +239,8 @@ fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &m
     let threads = vec![Arc::new(thread)];
     let mut ui = ThreadUi::default();
     let mut bridge = BusReviewBridge {
+        duplicate: false,
+        held: false,
         principal_id: BusPrincipalId("review".to_owned()),
         thread_id: BusThreadId("review-thread".to_owned()),
         review_ref: "review-7".to_owned(),
@@ -247,21 +249,24 @@ fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &m
     ui.bridge_comment("comment-7".to_owned(), bridge.clone());
     let mut row = block(line(DiffSide::New));
     row.thread = threads[0].clone();
-    row.view = ui.view(0);
+    row.view = ui.view(0, &threads[0]);
     let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = opened.clone();
     let (host, window) = cx.add_window_view(move |_, _| AgentThreadHost { block: row, opened });
     support::redraw(window);
     let button = thread_control_id(false, 0, 0, ThreadControl::OpenAgentThread).to_string();
     assert!(support::bounds(window, button.clone()).is_none());
+    let send = thread_control_id(false, 0, 0, ThreadControl::SendToAgent).to_string();
+    let send_bounds = support::bounds(window, send.clone()).expect("send button before outcome");
     bridge.receiving_run = Some(shared_types::AgentRunId::generate().expect("run"));
     ui.bridge_comment("comment-7".to_owned(), bridge);
     ui = ui.carried_over(&threads, &threads);
     host.update(window, |host, cx| {
-        host.block.view = ui.view(0);
+        host.block.view = ui.view(0, &threads[0]);
         cx.notify();
     });
     support::redraw(window);
+    assert_eq!(support::bounds(window, send).expect("send button after outcome"), send_bounds);
     crate::click_support::click(window, button);
     assert_eq!(
         *recorded.borrow(),

@@ -730,6 +730,12 @@ impl AppShell {
             })
             .detach();
         }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned()
+            && let Some(spaces) = self.spaces.clone()
+        {
+            panel.update(cx, |panel, cx| panel.attach_spaces(spaces, cx));
+        }
+        self.sync_space_repository(cx);
         let spaces = self.spaces.clone();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);

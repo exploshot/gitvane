@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_item};
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div};
+use gpui::{
+    AnyElement, App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div,
+};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use team_docs::{AdmissionCode, SpaceId};
 use tokio::sync::broadcast::error::RecvError;
@@ -21,7 +23,7 @@ use crate::model::{
     ManagedPage, SpaceAction, SpaceDialog, SpaceSecret, SpaceState, SpaceStep, SpacesModel,
 };
 use crate::molecules::{DialogFocus, forget_copied_secret};
-use crate::organisms::{space_dialog, space_link_group, space_page};
+use crate::organisms::{space_dialog, space_link_group, space_link_offer, space_page};
 use crate::space_backend::{Held, Next, SpaceBackend, advance, new_recovery_code};
 
 pub struct SpaceSettingsRequested(pub ManagedPage);
@@ -104,6 +106,29 @@ impl SpacesView {
         space_link_group(&view.read(cx).model, path, &Self::handler(view))
     }
 
+    pub fn link_offer(view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        space_link_offer(&view.read(cx).model, &Self::handler(view))
+    }
+
+    pub fn set_open_repository(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if self.model.open == path {
+            return;
+        }
+        self.model.open = path;
+        if self.model.overview.is_some() {
+            self.load_open_link(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn load_open_link(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.model.open.clone()
+            && !self.model.links.contains_key(&path)
+        {
+            self.load_link(path, cx);
+        }
+    }
+
     pub fn is_open(view: Option<&Entity<Self>>, cx: &App) -> bool {
         view.is_some_and(|view| view.read(cx).dialog().is_some())
     }
@@ -136,6 +161,7 @@ impl SpacesView {
                 Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
             }
         });
+        self.load_open_link(cx);
         cx.notify();
     }
 

@@ -237,7 +237,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     };
     let controls = layout::inline(layout::LOOSE)
         .child(open(copy::SPACE_CREATE, page, SpaceStep::Create))
-        .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName));
+        .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName))
+        .children(space_link_offer(model, on_action));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
     let heading = settings_group(page, None, Some(controls.into_any_element()), empty);
     let elsewhere = overview.elsewhere.as_ref().filter(|spaces| !spaces.is_empty()).map(|spaces| {
@@ -260,15 +261,20 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     )
 }
 
+pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> Option<AnyElement> {
+    let step = model.link_offer()?;
+    let label = copy::SPACE_LINK_OPEN;
+    Some(control(label, label, true, on_action, SpaceAction::Open(step)))
+}
+
 pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) -> Option<Div> {
-    let spaces: Vec<_> = model.spaces().iter().map(|space| space.space).collect();
+    let spaces = model.space_ids();
     let linkable = !spaces.is_empty();
     let step = |label: &'static str, enabled: bool, step: SpaceStep| {
         control(label, path, enabled, on_action, SpaceAction::Open(step))
     };
     let unlink = |allow_git| SpaceStep::Unlink { path: path.to_owned(), allow_git };
-    let link = SpaceStep::Link { path: path.to_owned(), spaces, moves_from: None, clones: vec![] };
-    let link = step(copy::SPACE_LINK, linkable, link);
+    let link = step(copy::SPACE_LINK, linkable, SpaceStep::link(path, spaces));
     let (title, line, controls) = match model.links.get(path)? {
         RepositoryLink::Linked { space, programmes } => {
             let unlink = step(copy::SPACE_UNLINK, true, unlink(false));

@@ -1,12 +1,9 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful,
-    StyledText, Window, div, rgb,
-};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, rgb};
 use shared_types::HistorySearchHit;
 
-use crate::atoms::{press, pressable};
+use crate::atoms::{marked_text, press, pressable};
 use crate::element_ids::{code_line_hit_selector, code_search_hit_id, code_search_hit_selector};
 use crate::model::{CodeFileMatch, short_oid};
 use crate::theme::{self, ThemeStyle};
@@ -57,17 +54,9 @@ pub fn code_line_hit(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let marked = found.highlight.clone().map(|range| {
-        let style = HighlightStyle {
-            color: Some(rgb(palette.accent).into()),
-            font_weight: Some(FontWeight::BOLD),
-            ..HighlightStyle::default()
-        };
-        (range, style)
-    });
     let body = div()
         .font_family(theme::MONO_FONT_FAMILY)
-        .child(StyledText::new(found.text.clone()).with_highlights(marked));
+        .child(marked_text(found.text.clone(), found.highlight.as_slice()));
     let selector = code_line_hit_selector(position);
     hit_row(
         selector.clone(),

@@ -2,7 +2,7 @@
 
 GitVane is a native desktop Git client with pull request review built in. It is written in Rust on GPUI, works on your local repositories, and comes with `gv`, a command-line client on the same core.
 
-GitVane is in early development. The build targets macOS on Apple silicon and Linux on x86_64. Packaging produces a Debian package and a macOS app archive, with optional signing and notarization. Test versions may come without Apple's signature; macOS then asks before the first start. See the [tester guide](docs/install-testers.md) for build and installation steps.
+GitVane is in early development. The build targets macOS on Apple silicon and Linux on x86_64. Packaging produces a Debian package and a macOS disk image, with optional signing and notarization. Test versions may come without Apple's signature; macOS then asks before the first start. See the [tester guide](docs/install-testers.md) for build and installation steps.
 
 ## What it does
 

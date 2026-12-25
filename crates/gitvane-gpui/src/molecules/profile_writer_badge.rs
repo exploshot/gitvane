@@ -7,14 +7,16 @@ use crate::copy;
 use crate::element_ids::FOOTER_PROFILE_WRITER_SELECTOR;
 use crate::theme;
 
-pub fn profile_writer_badge(state: ProfileWriterState) -> Stateful<Div> {
+pub fn profile_writer_badge(state: ProfileWriterState) -> Option<Stateful<Div>> {
+    let label = copy::profile_writer_label(state)?;
     let unknown = matches!(state, ProfileWriterState::Unknown { .. });
-    div()
+    let badge = div()
         .id(FOOTER_PROFILE_WRITER_SELECTOR)
         .debug_selector(|| FOOTER_PROFILE_WRITER_SELECTOR.to_owned())
         .flex_none()
         .font_family(theme::MONO_FONT_FAMILY)
         .when(unknown, |badge| badge.text_color(rgb(theme::palette().warning)))
         .hint(copy::profile_writer_title(state))
-        .child(copy::profile_writer_label(state))
+        .child(label);
+    Some(badge)
 }

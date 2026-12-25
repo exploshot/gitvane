@@ -63,7 +63,9 @@ pub use input_field::{
     CodeEditor, SearchInput, SearchKey, adorned_input_field, counted_input_field, input_field,
     name_input_field, search_counter, search_key, search_state,
 };
-pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
+pub use label::{
+    caps_title, heading, marked_text, meta_text, mono_text, muted_text, section_title,
+};
 pub use lane_canvas::{
     EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
     lane_tail,

@@ -8,12 +8,13 @@ TAG = re.compile(r'v(\d+\.\d+\.\d+)(-(?:beta|rc)\.[1-9]\d*)?')
 NOTARIZED = 'notarized'
 SIGNING_STATES = ('adhoc', 'signed', NOTARIZED)
 CHECKSUM_TEXT = '''Compare the download with `SHA256SUMS` before you open it:
-`shasum -a 256 GitVane.app.zip` on macOS, `sha256sum *.deb` on Linux.
+`shasum -a 256 GitVane.dmg` on macOS, `sha256sum *.deb` on Linux.
 '''
+INSTALL_TEXT = 'On macOS: open `GitVane.dmg`, drag `GitVane.app` to Applications and start it.\n'
 TEST_VERSION_TEXT = 'This is a test version. It can contain errors; please report them.\n'
 OPEN_ANYWAY_TEXT = '''On macOS: this app does not have Apple's paid signature, so macOS 15 and later block the first start.
-1. Unpack `GitVane.app.zip` and move `GitVane.app` to Applications.
-2. Try to open it once and close the message.
+1. Open `GitVane.dmg` and drag `GitVane.app` to Applications.
+2. Try to start it once and close the message.
 3. Open System Settings > Privacy & Security and choose **Open Anyway**.
 '''
 
@@ -29,10 +30,9 @@ def draft(tag: str, version: str, signing: str) -> tuple[str, str]:
     if match[2] is None:
         if signing != NOTARIZED:
             raise ValueError(f'{tag} needs a notarized macOS app, not {signing}')
-        return '', CHECKSUM_TEXT
-    texts = [TEST_VERSION_TEXT, CHECKSUM_TEXT]
-    if signing != NOTARIZED:
-        texts.append(OPEN_ANYWAY_TEXT)
+        return '', f'{INSTALL_TEXT}\n{CHECKSUM_TEXT}'
+    install = INSTALL_TEXT if signing == NOTARIZED else OPEN_ANYWAY_TEXT
+    texts = [TEST_VERSION_TEXT, CHECKSUM_TEXT, install]
     return '--prerelease', '\n'.join(texts)
 
 

@@ -210,6 +210,10 @@ impl DashboardView {
             && self.snapshot.recent_failure.is_none()
     }
 
+    pub(super) fn without_repositories(&self) -> bool {
+        self.recents_settled() && self.snapshot.rows.is_empty()
+    }
+
     pub fn every_recent(&self) -> Vec<RowView> {
         DashboardModel::every_row(&self.snapshot, &Local)
     }

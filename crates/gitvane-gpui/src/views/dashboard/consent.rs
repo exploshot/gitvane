@@ -156,7 +156,6 @@ impl Render for ConsentDialog {
         );
         deferred(
             modal_frame_sized(dialog, theme::CONSENT_MODAL_WIDTH_PX)
-                .bg(theme::MODAL_SCRIM.rgba())
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == KEY_ESCAPE {

@@ -4,21 +4,31 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
-    RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRM_ID, TERMINAL_CLOSE_TAB_SELECTOR,
-    TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR,
-    TERMINAL_QUIT_CONFIRMATION, tab_close_id, terminal_footer_tab_count_id,
-    terminal_surface_content_id, terminal_tab_close_id,
+    ConfirmationIds, RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
+    TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION, tab_close_id,
+    terminal_footer_tab_count_id, terminal_surface_content_id, terminal_tab_close_id,
 };
 use gitvane_gpui::model::TerminalOpenRequest;
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
-use gpui::{ClipboardItem, TestAppContext};
+use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, repository_mount, support};
 
 const REPOSITORY_TAB_INDEX: usize = 0;
 const BUSY_POLL_BUDGET: Duration = Duration::from_secs(5);
+
+fn assert_buttons_are_inside(window: &mut VisualTestContext, ids: ConfirmationIds) {
+    let panel = support::bounds(window, ids.selector.to_owned()).expect("the question is shown");
+    for id in [ids.confirm_id, ids.cancel_id] {
+        let button = support::bounds(window, id.to_owned()).expect("the button is shown");
+        assert!(
+            panel.contains(&button.origin) && panel.contains(&button.bottom_right()),
+            "{id} at {button:?} lies outside {panel:?}"
+        );
+    }
+}
 
 fn make_busy(session: &Session) {
     session.send_text("sleep 5").expect("text is accepted as input");
@@ -110,7 +120,7 @@ fn an_idle_terminal_tab_closes_without_a_confirmation() {
     repository_mount::wait_until(window, "an idle tab never closed", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none()
     });
-    assert!(support::bounds(window, TERMINAL_CLOSE_TAB_SELECTOR.to_owned()).is_none());
+    assert!(support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_none());
 }
 
 #[test]
@@ -173,11 +183,23 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
 
     click_support::click(window, first_terminal_tab_close_selector());
     repository_mount::wait_until(window, "the busy-tab question never appeared", |window| {
-        support::bounds(window, TERMINAL_CLOSE_TAB_SELECTOR.to_owned()).is_some()
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_some()
     });
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
 
-    click_support::click(window, TERMINAL_CLOSE_TAB_CONFIRM_ID.to_owned());
+    assert_buttons_are_inside(window, TERMINAL_CLOSE_TAB_CONFIRMATION);
+
+    window.simulate_keystrokes("escape");
+    repository_mount::wait_until(window, "escape never answered the question", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_none()
+    });
+    assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
+
+    click_support::click(window, first_terminal_tab_close_selector());
+    repository_mount::wait_until(window, "the question never came back", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_CLOSE_TAB_CONFIRMATION.confirm_id.to_owned());
     repository_mount::wait_until(window, "the tab never closed after confirmation", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none()
     });
@@ -215,6 +237,7 @@ fn quitting_with_a_busy_terminal_asks_first() {
     repository_mount::wait_until(window, "the quit question never appeared", |window| {
         support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
     });
+    assert_buttons_are_inside(window, TERMINAL_QUIT_CONFIRMATION);
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
 }
 
@@ -262,6 +285,15 @@ fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
     window.write_to_clipboard(ClipboardItem::new_string("echo one\necho two\n".to_owned()));
     window.simulate_keystrokes("secondary-v");
     repository_mount::wait_until(window, "the paste question never appeared", |window| {
+        support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_some()
+    });
+    window.simulate_keystrokes("escape");
+    repository_mount::wait_until(window, "escape never answered the paste question", |window| {
+        support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_none()
+    });
+
+    window.simulate_keystrokes("secondary-v");
+    repository_mount::wait_until(window, "the terminal never got the keyboard back", |window| {
         support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_some()
     });
 }

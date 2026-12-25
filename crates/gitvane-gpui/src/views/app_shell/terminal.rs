@@ -28,6 +28,7 @@ pub(super) struct TerminalPanelState {
     quit_confirm_programs: Option<Vec<String>>,
     descriptor_limit: Option<u64>,
     modal_focus: FocusHandle,
+    return_focus: bool,
     redacted: bool,
     sessions_tracker: Option<Rc<RefCell<Vec<Session>>>>,
 }
@@ -51,6 +52,7 @@ impl TerminalPanelState {
             quit_confirm_programs: None,
             descriptor_limit: None,
             modal_focus: cx.focus_handle(),
+            return_focus: false,
             redacted: false,
             sessions_tracker: None,
         }
@@ -489,7 +491,10 @@ impl AppShell {
                     self.execute_busy_action(prompt.action, cx);
                 }
             }
-            TerminalPanelAction::CancelCloseTab => self.terminal.busy_prompt = None,
+            TerminalPanelAction::CancelCloseTab => {
+                self.terminal.busy_prompt = None;
+                self.terminal.return_focus = true;
+            }
             TerminalPanelAction::RestartTab(id) => {
                 if !self.request_busy_confirmation(TerminalBusyAction::RestartTab(id), &[id], cx) {
                     self.restart_terminal_tab(id, cx);
@@ -531,13 +536,17 @@ impl AppShell {
                 self.clear_active_terminal_search(cx);
             }
             TerminalPanelAction::ConfirmPaste => {
+                self.terminal.return_focus = true;
                 if let Some((id, request)) = self.terminal.pending_paste.take()
                     && let Some(view) = self.terminal.views.get(&id).cloned()
                 {
                     view.update(cx, |view, cx| view.confirm_paste(&request.text, cx));
                 }
             }
-            TerminalPanelAction::CancelPaste => self.terminal.pending_paste = None,
+            TerminalPanelAction::CancelPaste => {
+                self.terminal.pending_paste = None;
+                self.terminal.return_focus = true;
+            }
         }
         self.sync_terminal_visibility(cx);
         cx.notify();
@@ -671,11 +680,14 @@ impl AppShell {
 
     pub(super) fn terminal_panel(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.terminal.open || self.navigation.page() != ShellPage::Workspace {
             return None;
+        }
+        if std::mem::take(&mut self.terminal.return_focus) {
+            self.focus_terminal(window, cx);
         }
         let height = self.terminal_panel_height(window);
         if self.terminal.redacted {
@@ -732,7 +744,6 @@ impl AppShell {
                 confirm_label,
                 &subject,
                 &prompt.programs,
-                &self.terminal.modal_focus,
                 &on_action,
             ))
         });
@@ -794,7 +805,6 @@ impl AppShell {
         let programs = self.terminal.quit_confirm_programs.as_ref()?;
         let confirm_shell = cx.entity();
         let cancel_shell = cx.entity();
-        let escape_shell = cx.entity();
         let text = ManagementConfirmation {
             title: copy::TERMINAL_QUIT_TITLE,
             warning: copy::TERMINAL_QUIT_WARNING,
@@ -809,7 +819,7 @@ impl AppShell {
             rewrites_published: false,
             reserves_space: true,
         };
-        let body = labelled_confirmation(
+        Some(scrim_modal(labelled_confirmation(
             TERMINAL_QUIT_CONFIRMATION,
             &text,
             &consequence,
@@ -821,19 +831,7 @@ impl AppShell {
             Box::new(move |_: &ClickEvent, _, cx| {
                 cancel_shell.update(cx, |shell, cx| shell.cancel_terminal_quit(cx))
             }),
-        );
-        Some(modal_shell(
-            &ModalShell {
-                selector: TERMINAL_QUIT_CONFIRMATION.selector,
-                width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-                height_px: theme::TERMINAL_QUIT_CONFIRMATION_HEIGHT_PX,
-                focus: &self.terminal.modal_focus,
-            },
-            ModalSections { header: div(), toolbar: div(), body, footer: div() },
-            move |_: &KeyDownEvent, _: &mut Window, cx: &mut App| {
-                escape_shell.update(cx, |shell, cx| shell.cancel_terminal_quit(cx))
-            },
-        ))
+        )))
     }
 
     fn confirm_terminal_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

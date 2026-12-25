@@ -4,27 +4,30 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
     Window, div, px, rgb,
 };
+use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press,
-    action_press_if, button, compact_tab, flow_list, flow_window, icon_button, muted_text,
-    pressable, secondary_button, section_title, status_dot, text_input,
+    ActionHandler, ButtonKind, ConfirmHint, ConfirmKeys, IconButtonKind, IconName, action_click,
+    action_press, action_press_if, button, compact_tab, flow_list, flow_window, focus_ring,
+    icon_button, muted_text, pressable, secondary_button, section_title, status_dot, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_NEW_TAB_ID, TERMINAL_PASTE_CANCEL_ID,
-    TERMINAL_PASTE_CONFIRM_ID, TERMINAL_PASTE_LIST_ID, TERMINAL_PASTE_SELECTOR,
-    TERMINAL_SEARCH_BAR_SELECTOR, TERMINAL_SEARCH_CLOSE_ID, TERMINAL_SEARCH_INPUT_ID,
-    TERMINAL_SEARCH_NEXT_ID, TERMINAL_SEARCH_PREVIOUS_ID, TERMINAL_SEARCH_TOGGLE_ID,
-    TERMINAL_TAB_BAR_SELECTOR, terminal_restart_id, terminal_tab_close_id, terminal_tab_id,
-    terminal_tab_rename_button_id, terminal_tab_rename_cancel_id, terminal_tab_rename_commit_id,
-    terminal_tab_rename_input_id,
+    TERMINAL_PASTE_CONFIRM_ID, TERMINAL_PASTE_KEYS_ID, TERMINAL_PASTE_LIST_ID,
+    TERMINAL_PASTE_SELECTOR, TERMINAL_SEARCH_BAR_SELECTOR, TERMINAL_SEARCH_CLOSE_ID,
+    TERMINAL_SEARCH_INPUT_ID, TERMINAL_SEARCH_NEXT_ID, TERMINAL_SEARCH_PREVIOUS_ID,
+    TERMINAL_SEARCH_TOGGLE_ID, TERMINAL_TAB_BAR_SELECTOR, terminal_restart_id,
+    terminal_tab_close_id, terminal_tab_id, terminal_tab_rename_button_id,
+    terminal_tab_rename_cancel_id, terminal_tab_rename_commit_id, terminal_tab_rename_input_id,
 };
 use crate::model::{
     ConsequenceView, ManagementConfirmation, RowHeights, TerminalPanelAction, TerminalTab,
     TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
-use crate::organisms::{ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell};
+use crate::organisms::{
+    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell, scrim_modal,
+};
 use crate::theme;
 
 fn tab_label(tab: &TerminalTab, bell: bool) -> impl IntoElement {
@@ -249,7 +252,6 @@ pub fn terminal_busy_confirmation(
     confirm_label: &'static str,
     subject: &str,
     programs: &[String],
-    focus: &FocusHandle,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> AnyElement {
     let text = ManagementConfirmation {
@@ -266,34 +268,15 @@ pub fn terminal_busy_confirmation(
         rewrites_published: false,
         reserves_space: true,
     };
-    modal_shell(
-        &ModalShell {
-            selector: TERMINAL_CLOSE_TAB_CONFIRMATION.selector,
-            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-            height_px: theme::TERMINAL_CLOSE_TAB_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: div(),
-            toolbar: div(),
-            body: labelled_confirmation(
-                TERMINAL_CLOSE_TAB_CONFIRMATION,
-                &text,
-                &consequence,
-                (ButtonKind::Primary, copy::CANCEL, None),
-                true,
-                Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
-                Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
-            ),
-            footer: div(),
-        },
-        {
-            let cancel = action_click(on_action, TerminalPanelAction::CancelCloseTab);
-            move |_: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                cancel(&ClickEvent::default(), window, cx)
-            }
-        },
-    )
+    scrim_modal(labelled_confirmation(
+        TERMINAL_CLOSE_TAB_CONFIRMATION,
+        &text,
+        &consequence,
+        (ButtonKind::Primary, copy::CANCEL, None),
+        true,
+        Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
+        Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
+    ))
 }
 
 fn terminal_paste_header(preview: &PastePreview) -> Div {
@@ -340,26 +323,39 @@ fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElem
 }
 
 fn terminal_paste_footer(on_action: &ActionHandler<TerminalPanelAction>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
-        .px(px(theme::SPACE_12_PX))
-        .py(px(theme::SPACE_8_PX))
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
-        .child(button(
-            ButtonKind::Primary,
-            TERMINAL_PASTE_CONFIRM_ID,
-            copy::TERMINAL_PASTE_CONFIRM,
-            action_press(on_action, TerminalPanelAction::ConfirmPaste),
-        ))
-        .child(secondary_button(
-            TERMINAL_PASTE_CANCEL_ID,
-            copy::CANCEL,
-            action_click(on_action, TerminalPanelAction::CancelPaste),
-        ))
-        .child(div().flex_1())
+    let confirm = action_click(on_action, TerminalPanelAction::ConfirmPaste);
+    let cancel = action_click(on_action, TerminalPanelAction::CancelPaste);
+    let confirm_press = action_press(on_action, TerminalPanelAction::ConfirmPaste);
+    let cancel_click = action_click(on_action, TerminalPanelAction::CancelPaste);
+    div().child(ConfirmKeys::new(
+        TERMINAL_PASTE_KEYS_ID,
+        Some(Rc::new(move |window, cx| confirm(&ClickEvent::default(), window, cx))),
+        Rc::new(move |window, cx| cancel(&ClickEvent::default(), window, cx)),
+        move |focus| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8_PX))
+                .px(px(theme::SPACE_12_PX))
+                .py(px(theme::SPACE_8_PX))
+                .border_t_1()
+                .border_color(rgb(theme::palette().border))
+                .child(
+                    button(
+                        ButtonKind::Primary,
+                        TERMINAL_PASTE_CONFIRM_ID,
+                        copy::TERMINAL_PASTE_CONFIRM,
+                        confirm_press,
+                    )
+                    .child(ConfirmHint),
+                )
+                .child(focus_ring(
+                    secondary_button(TERMINAL_PASTE_CANCEL_ID, copy::CANCEL, cancel_click),
+                    focus,
+                ))
+                .into_any_element()
+        },
+    ))
 }
 
 pub fn terminal_paste_confirmation(

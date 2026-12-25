@@ -60,11 +60,10 @@ use crate::molecules::{
     perform_window_control, window_layer, window_resize_edges,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
-    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
-    labelled_confirmation, modal_shell, repository_recovery, shortcuts_modal, source_dialog,
-    tab_strip, terminal_busy_confirmation, terminal_end_message, terminal_paste_confirmation,
-    terminal_search_bar, terminal_tab_bar,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
+    TabScroll, TabStrip, command_palette, icon_rail, labelled_confirmation, repository_recovery,
+    scrim_modal, shortcuts_modal, source_dialog, tab_strip, terminal_busy_confirmation,
+    terminal_end_message, terminal_paste_confirmation, terminal_search_bar, terminal_tab_bar,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::blocked_credential;

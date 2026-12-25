@@ -18,7 +18,7 @@ use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
 use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
-use crate::worktree_update::IgnoredFiles;
+use crate::tree_switch::IgnoredFiles;
 
 const MERGE: &str = "merge";
 const NO_FF: &str = "--no-ff";
@@ -133,13 +133,7 @@ fn fast_forward_to(
     target: Oid,
     revision: &str,
 ) -> Result<MergeOutcome, Error> {
-    crate::worktree_update::switch_tree(
-        repo,
-        environment,
-        Some(before),
-        target,
-        IgnoredFiles::Keep,
-    )?;
+    crate::tree_switch::switch_tree(repo, environment, Some(before), target, IgnoredFiles::Keep)?;
     let ref_name = head_ref.name().map_err(|error| git_err(MERGE, error))?;
     let message = format!("merge {revision}: Fast-forward");
     let mut update = transaction(repo, environment, MERGE)?;
@@ -170,7 +164,7 @@ pub(crate) fn fast_forward_merge(
     {
         return Ok(false);
     }
-    crate::worktree_update::switch_tree(
+    crate::tree_switch::switch_tree(
         &repo,
         environment,
         Some(previous),
@@ -417,7 +411,7 @@ pub fn abort_merge(
         .head()
         .and_then(|head| head.peel_to_commit())
         .map_err(|error| git_err(MERGE, error))?;
-    crate::worktree_update::reset_merge(&repo, environment, head.tree_id())?;
+    crate::tree_switch::reset_merge(&repo, environment, head.tree_id())?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     remove_structural_merge_record(&repo)?;
     let after = open_repository(repo_path)?;

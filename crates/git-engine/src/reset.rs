@@ -22,8 +22,8 @@ use crate::{
     git_environment::GitEnvironmentPolicy,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
+    tree_switch::{self, ResetKind},
     validation::{is_absent, local_branch_name_is_valid, validated_oid},
-    worktree_update::{self, ResetKind},
     worktrees::list_worktrees,
 };
 
@@ -138,7 +138,7 @@ fn reset_and_land(
         ResetMode::Mixed => ResetKind::Mixed,
         ResetMode::Hard => ResetKind::Hard,
     };
-    worktree_update::reset_to(repo, environment, kind, target, expression, expected)?;
+    tree_switch::reset_to(repo, environment, kind, target, expression, expected)?;
     Ok(CommitOutcome { commit_oid: target.to_string(), stdout: None, stderr: None })
 }
 

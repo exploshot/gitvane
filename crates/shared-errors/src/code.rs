@@ -803,6 +803,8 @@ define_error_codes! {
     Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
     Error::MissingCredential { .. } => "missing_credential", Credential,
+    Error::CredentialHelper { .. } => "credential_helper", Credential,
+    Error::AccountRefused { .. } => "account_refused", Credential,
     Error::LfsDownload { reason: LfsDownloadRefusal::EndpointNotHttps, .. } => "lfs_download_endpoint_not_https", InvalidInput,
     Error::LfsDownload { reason: LfsDownloadRefusal::EndpointInvalid, .. } => "lfs_download_endpoint_invalid", InvalidInput,
     Error::LfsDownload { reason: LfsDownloadRefusal::RepositoryNamesOtherServer, .. } => "lfs_download_repository_names_other_server", Refused,

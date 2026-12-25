@@ -5,6 +5,7 @@ pub mod agent_run_host_key;
 pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod antigravity;
+pub mod app_update;
 pub mod branch_integration;
 pub mod browser;
 pub mod build_identity;

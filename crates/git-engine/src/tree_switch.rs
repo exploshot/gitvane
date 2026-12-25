@@ -1,0 +1,516 @@
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use git2::{ErrorCode, Index, ObjectType, Oid, Repository, Tree, build::CheckoutBuilder};
+use shared_errors::{BranchIntegrationRejection, Error};
+
+use crate::GitEnvironmentPolicy;
+use crate::checkout_filters::{materialize_from, requires_filters};
+use crate::discard::index_entry;
+use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
+use crate::open_change::OpenChange;
+use crate::ref_transaction::update as update_ref;
+use crate::repository::git_err;
+use crate::status::SparsePatterns;
+
+const OPERATION: &str = "tree_switch";
+const MAX_REPORTED_COLLISION_PATHS: usize = 50;
+const NO_WORKDIR: &str = "repository has no working directory";
+const RESET_REFLOG_PREFIX: &str = "reset: moving to ";
+const DETACHED_HEAD_NAME: &str = "HEAD";
+const UNBORN_HEAD_UNSUPPORTED: &str = "reset requires HEAD to resolve to a commit";
+const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
+const STAGE_SHIFT: u16 = 12;
+const INDEX_STAGE_MASK: u16 = 0x3000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IgnoredFiles {
+    Overwrite,
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResetKind {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+pub(crate) fn switch_tree(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    from: Option<Oid>,
+    to: Oid,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
+    let to_tree = find_tree(repo, to)?;
+    let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
+    let touched = tree_diff_paths(repo, from_tree.as_ref(), &to_tree)?;
+    refuse_index_divergence(repo, from_tree.as_ref(), &to_tree, &touched)?;
+    if requires_filters(repo, to_tree.as_object())? {
+        refuse_ignored_collisions(repo, &to_tree, &touched, ignored)?;
+        materialize_from(repo, from_tree.as_ref(), &to_tree, policy)?;
+        notify_index_changed(repo, policy, true, false)?;
+        change.complete();
+        return Ok(());
+    }
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let (included, excluded) = sparse_split(&sparse, &to_tree, &touched)?;
+    run_safe_checkout(repo, from_tree.as_ref(), &to_tree, &included, true, ignored)?;
+    let skip_worktree_changed = apply_sparse_entries(repo, &excluded)?;
+    notify_index_changed(repo, policy, true, skip_worktree_changed)?;
+    change.complete();
+    Ok(())
+}
+
+pub(crate) fn reset_index_to(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tree: Oid,
+) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
+    let target_tree = find_tree(repo, tree)?;
+    let repo_path = workdir_path(repo)?;
+    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
+        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        index.read_tree(&target_tree).map_err(|error| git_err(OPERATION, error))?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
+    })?;
+    notify_index_changed(repo, policy, false, false)?;
+    change.complete();
+    Ok(())
+}
+
+pub(crate) fn reset_worktree_to(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tree: Oid,
+) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
+    let target_tree = find_tree(repo, tree)?;
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let touched = index_diff_paths(repo, &target_tree, &index)?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let (included, excluded) = sparse_split(&sparse, &target_tree, &touched)?;
+    run_safe_checkout(repo, None, &target_tree, &included, false, IgnoredFiles::Overwrite)?;
+    let skip_worktree_changed = apply_sparse_entries(repo, &excluded)?;
+    notify_index_changed(repo, policy, true, skip_worktree_changed)?;
+    change.complete();
+    Ok(())
+}
+
+pub(crate) fn reset_merge(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tree: Oid,
+) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
+    let target_tree = find_tree(repo, tree)?;
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let touched = merge_touched_paths(&target_tree, &index)?;
+    refuse_unstaged_edit_within(repo, &touched)?;
+    let touched_list: Vec<Vec<u8>> = touched.iter().cloned().collect();
+    run_safe_checkout(repo, None, &target_tree, &touched_list, false, IgnoredFiles::Overwrite)?;
+    let repo_path = workdir_path(repo)?;
+    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
+        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        for path in &touched {
+            let native = Path::new(OsStr::from_bytes(path));
+            for stage in 0..=3 {
+                match index.remove(native, stage) {
+                    Ok(()) => {}
+                    Err(error) if error.code() == ErrorCode::NotFound => {}
+                    Err(error) => return Err(git_err(OPERATION, error)),
+                }
+            }
+            match target_tree.get_path(native) {
+                Ok(found) => {
+                    let entry = index_entry(path.clone(), found.id(), found.filemode() as u32);
+                    index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(OPERATION, error)),
+            }
+        }
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
+    })?;
+    notify_index_changed(repo, policy, true, false)?;
+    if let Err(error) = crate::tree_merge::rerere::clear(repo) {
+        tracing::warn!(%error, "rerere abort cleanup failed");
+    }
+    change.complete();
+    Ok(())
+}
+
+pub(crate) fn reset_to(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    kind: ResetKind,
+    target: Oid,
+    expression: &str,
+    expected: Option<Oid>,
+) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
+    let head_ref_name = head_reference_name(repo)?;
+    let old = resolve_old_tip(repo, &head_ref_name)?;
+    match kind {
+        ResetKind::Soft => {}
+        ResetKind::Mixed => reset_index_to(repo, policy, target)?,
+        ResetKind::Hard => {
+            reset_worktree_to(repo, policy, target)?;
+            reset_index_to(repo, policy, target)?;
+        }
+    }
+    crate::operation_state::write_worktree_ref(
+        repo,
+        policy,
+        crate::operation_state::WorktreeRef::OrigHead,
+        old,
+    )?;
+    let message = format!("{RESET_REFLOG_PREFIX}{expression}");
+    let expected = match expected {
+        Some(oid) => oid,
+        None => old,
+    };
+    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)?;
+    if let Err(error) = crate::tree_merge::rerere::clear(repo) {
+        tracing::warn!(%error, "rerere reset cleanup failed");
+    }
+    change.complete();
+    Ok(())
+}
+
+pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), Error> {
+    let target_tree = find_tree(repo, tree)?;
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_index(Some(&target_tree), Some(&index), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    if diff.deltas().next().is_some() {
+        return Err(Error::Validation { reason: INDEX_DIVERGED.to_owned() });
+    }
+    Ok(())
+}
+
+fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
+    repo.find_object(oid, None)
+        .and_then(|object| object.peel_to_tree())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn workdir_path(repo: &Repository) -> Result<String, Error> {
+    let workdir =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    workdir
+        .to_str()
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
+}
+
+fn tree_diff_paths(
+    repo: &Repository,
+    from: Option<&Tree<'_>>,
+    to: &Tree<'_>,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let diff =
+        repo.diff_tree_to_tree(from, Some(to), None).map_err(|error| git_err(OPERATION, error))?;
+    Ok(collect_delta_paths(&diff))
+}
+
+fn index_diff_paths(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    index: &Index,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let diff = repo
+        .diff_tree_to_index(Some(tree), Some(index), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(collect_delta_paths(&diff))
+}
+
+fn collect_delta_paths(diff: &git2::Diff<'_>) -> BTreeSet<Vec<u8>> {
+    let mut paths = BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if let Some(path) = file.path() {
+                paths.insert(path.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    paths
+}
+
+fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut touched = BTreeSet::new();
+    for entry in index.iter() {
+        let stage = (entry.flags & INDEX_STAGE_MASK) >> STAGE_SHIFT;
+        if stage != 0 {
+            touched.insert(entry.path.clone());
+            continue;
+        }
+        match target.get_path(Path::new(OsStr::from_bytes(&entry.path))) {
+            Ok(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {}
+            _ => {
+                touched.insert(entry.path.clone());
+            }
+        }
+    }
+    Ok(touched)
+}
+
+fn refuse_unstaged_edit_within(
+    repo: &Repository,
+    touched: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let mut options = git2::DiffOptions::new();
+    options.update_index(false);
+    for path in touched {
+        options.pathspec(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let diff = repo
+        .diff_index_to_workdir(Some(&index), Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    let dirty = collect_delta_paths(&diff);
+    let matching: Vec<Vec<u8>> =
+        touched.iter().filter(|path| dirty.contains(path.as_slice())).cloned().collect();
+    refuse_if_any(matching)
+}
+
+fn refuse_index_divergence(
+    repo: &Repository,
+    from: Option<&Tree<'_>>,
+    to: &Tree<'_>,
+    touched: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let mut offenders = Vec::new();
+    for path in touched {
+        let native = Path::new(OsStr::from_bytes(path));
+        let Some(current_entry) = index.get_path(native, 0) else {
+            continue;
+        };
+        let matches_from = from.and_then(|tree| tree.get_path(native).ok()).is_some_and(|entry| {
+            entry.id() == current_entry.id && entry.filemode() as u32 == current_entry.mode
+        });
+        let matches_to = to.get_path(native).is_ok_and(|entry| {
+            entry.id() == current_entry.id && entry.filemode() as u32 == current_entry.mode
+        });
+        if !matches_from && !matches_to {
+            offenders.push(path.clone());
+        }
+    }
+    refuse_if_any(offenders)
+}
+
+fn refuse_ignored_collisions(
+    repo: &Repository,
+    to: &Tree<'_>,
+    touched: &BTreeSet<Vec<u8>>,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    if ignored == IgnoredFiles::Overwrite || touched.is_empty() {
+        return Ok(());
+    }
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    let mut options = git2::StatusOptions::new();
+    options
+        .include_ignored(true)
+        .include_untracked(false)
+        .recurse_ignored_dirs(true)
+        .no_refresh(true);
+    for path in touched {
+        options.pathspec(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    let mut offenders = Vec::new();
+    for entry in statuses.iter() {
+        if !entry.status().contains(git2::Status::IGNORED) {
+            continue;
+        }
+        let path = entry.path_bytes();
+        if to.get_path(Path::new(OsStr::from_bytes(path))).is_ok()
+            && std::fs::symlink_metadata(workdir.join(OsStr::from_bytes(path))).is_ok()
+        {
+            offenders.push(path.to_vec());
+        }
+    }
+    refuse_if_any(offenders)
+}
+
+fn refuse_if_any(paths: Vec<Vec<u8>>) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let omitted = paths.len().saturating_sub(MAX_REPORTED_COLLISION_PATHS);
+    let paths = paths
+        .into_iter()
+        .take(MAX_REPORTED_COLLISION_PATHS)
+        .map(|path| String::from_utf8_lossy(&path).into_owned())
+        .collect();
+    Err(Error::BranchIntegration {
+        reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+    })
+}
+
+fn run_safe_checkout(
+    repo: &Repository,
+    baseline: Option<&Tree<'_>>,
+    target: &Tree<'_>,
+    paths: &[Vec<u8>],
+    update_index: bool,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut conflicting = Vec::new();
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe().update_index(update_index).disable_pathspec_match(true);
+    checkout.overwrite_ignored(ignored == IgnoredFiles::Overwrite);
+    checkout.notify_on(git2::CheckoutNotificationType::CONFLICT);
+    if let Some(baseline) = baseline {
+        checkout.baseline(baseline);
+    }
+    for path in paths {
+        checkout.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    checkout.notify(|_, path, _, _, _| {
+        if let Some(path) = path {
+            conflicting.push(path.as_os_str().as_bytes().to_vec());
+        }
+        true
+    });
+    let result = repo.checkout_tree(target.as_object(), Some(&mut checkout));
+    drop(checkout);
+    match result {
+        Ok(()) => Ok(()),
+        Err(_) if !conflicting.is_empty() => refuse_if_any(conflicting),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+type SparseEntry = (Vec<u8>, Oid, u32);
+type SparseSplit = (Vec<Vec<u8>>, Vec<SparseEntry>);
+
+fn sparse_split(
+    sparse: &SparsePatterns,
+    target: &Tree<'_>,
+    touched: &BTreeSet<Vec<u8>>,
+) -> Result<SparseSplit, Error> {
+    if !sparse.is_configured() {
+        return Ok((touched.iter().cloned().collect(), Vec::new()));
+    }
+    let mut included = Vec::new();
+    let mut excluded = Vec::new();
+    for path in touched {
+        match target.get_path(Path::new(OsStr::from_bytes(path))) {
+            Ok(found) if found.kind() != Some(ObjectType::Tree) => {
+                if sparse.contains(path) {
+                    included.push(path.clone());
+                } else {
+                    excluded.push((path.clone(), found.id(), found.filemode() as u32));
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => included.push(path.clone()),
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    }
+    Ok((included, excluded))
+}
+
+fn apply_sparse_entries(repo: &Repository, excluded: &[SparseEntry]) -> Result<bool, Error> {
+    if excluded.is_empty() {
+        return Ok(false);
+    }
+    let repo_path = workdir_path(repo)?;
+    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
+        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        for (path, id, mode) in excluded {
+            let mut entry = index_entry(path.clone(), *id, *mode);
+            entry.flags_extended |= SKIP_WORKTREE_FLAG;
+            index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+        }
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
+    })?;
+    Ok(true)
+}
+
+const SKIP_WORKTREE_FLAG: u16 = 0x4000;
+
+fn head_reference_name(repo: &Repository) -> Result<String, Error> {
+    match repo.head() {
+        Ok(head) => head.name().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error)),
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch) => {
+            match repo.find_reference(DETACHED_HEAD_NAME) {
+                Ok(reference) => reference
+                    .symbolic_target()
+                    .map_err(|error| git_err(OPERATION, error))?
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| Error::Validation {
+                        reason: UNBORN_HEAD_UNSUPPORTED.to_owned(),
+                    }),
+                Err(error) => Err(git_err(OPERATION, error)),
+            }
+        }
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn resolve_old_tip(repo: &Repository, reference_name: &str) -> Result<Oid, Error> {
+    match repo.refname_to_id(reference_name) {
+        Ok(oid) => Ok(oid),
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
+            crate::validation::repository_zero_oid(repo).map_err(|error| git_err(OPERATION, error))
+        }
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+pub(crate) fn notify_index_changed(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    worktree_updated: bool,
+    skip_worktree_changed: bool,
+) -> Result<(), Error> {
+    let call = crate::programs::hooks::HookCall {
+        name: crate::programs::hooks::HookName::PostIndexChange,
+        arguments: vec![bool_argument(worktree_updated), bool_argument(skip_worktree_changed)],
+        input: None,
+        environment: Vec::new(),
+    };
+    crate::programs::hooks::run_hook(repo, policy, call, None)?;
+    Ok(())
+}
+
+fn bool_argument(value: bool) -> std::ffi::OsString {
+    std::ffi::OsString::from(if value { "1" } else { "0" })
+}

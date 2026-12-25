@@ -2,19 +2,25 @@ use git2::{Config, ErrorCode, Repository};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::Error;
+use std::cell::RefCell;
 use std::io::{ErrorKind, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
+const GIT_PROGRAM: &str = "git";
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const OUTPUT_READS_PER_POLL: usize = 128;
 const TERMINATION_GRACE: Duration = Duration::from_secs(3);
+const NO_PROMPTS: [(&str, &str); 3] =
+    [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
+const PROGRAM_CANCELLED: &str = "the program was stopped because its operation was cancelled";
 const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
@@ -276,6 +282,10 @@ fn capture_output(
 
 use crate::programs::PROCESS_LIMIT;
 
+thread_local! {
+    static PROCESS_CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
 struct RestoreProcessLimit(Option<Duration>);
 
 impl Drop for RestoreProcessLimit {
@@ -287,6 +297,29 @@ impl Drop for RestoreProcessLimit {
 pub fn with_process_limit<T>(limit: Option<Duration>, run: impl FnOnce() -> T) -> T {
     let _restore = RestoreProcessLimit(PROCESS_LIMIT.replace(limit));
     run()
+}
+
+struct RestoreProcessCancel(Option<Arc<AtomicBool>>);
+
+impl Drop for RestoreProcessCancel {
+    fn drop(&mut self) {
+        PROCESS_CANCEL.set(self.0.take());
+    }
+}
+
+pub(crate) fn with_unattended_processes<T>(
+    limit: Duration,
+    cancelled: &Arc<AtomicBool>,
+    run: impl FnOnce() -> T,
+) -> T {
+    let _restore = RestoreProcessCancel(PROCESS_CANCEL.replace(Some(Arc::clone(cancelled))));
+    with_process_limit(Some(limit), run)
+}
+
+pub(crate) fn process_cancelled() -> bool {
+    PROCESS_CANCEL.with_borrow(|flag| {
+        flag.as_ref().is_some_and(|cancelled| cancelled.load(Ordering::Acquire))
+    })
 }
 
 pub(crate) struct CapturedOutput {
@@ -365,6 +398,10 @@ pub(crate) fn capture_drained_output_with_input(
             drain().map_err(failed)?;
             break status;
         }
+        if process_cancelled() {
+            end_process_group(&mut child, operation)?;
+            return Err(Error::Git { operation, detail: PROGRAM_CANCELLED.to_owned() });
+        }
         if let Some(deadline) = &deadline
             && let Err(error) = deadline()
         {
@@ -438,6 +475,9 @@ impl DrainedOutput {
 pub(crate) fn isolate_limited_process(command: &mut Command) {
     if PROCESS_LIMIT.get().is_some() {
         command.process_group(0);
+    }
+    if PROCESS_CANCEL.with_borrow(Option::is_some) {
+        command.envs(NO_PROMPTS);
     }
 }
 

@@ -122,10 +122,10 @@ fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
 
 fn perform_hard_reset(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
     let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_error)?.id();
-    crate::worktree_update::reset_to(
+    crate::tree_switch::reset_to(
         repo,
         environment,
-        crate::worktree_update::ResetKind::Hard,
+        crate::tree_switch::ResetKind::Hard,
         head,
         "HEAD",
         Some(head),

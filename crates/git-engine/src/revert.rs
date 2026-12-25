@@ -116,13 +116,7 @@ pub fn revert_no_commit(
     };
     let merged = merge_trees(&repo, environment, &request_tree, &no_checkpoint)?;
     let head = head_commit(&repo, &request.commit_oid)?.id();
-    apply_merge(
-        &repo,
-        environment,
-        head,
-        &merged,
-        crate::worktree_update::IgnoredFiles::Overwrite,
-    )?;
+    apply_merge(&repo, environment, head, &merged, crate::tree_switch::IgnoredFiles::Overwrite)?;
     crate::operation_state::write_worktree_ref(
         &repo,
         environment,
@@ -216,10 +210,10 @@ pub fn abort_revert(
         .and_then(|head| head.peel_to_commit())
         .map(|commit| commit.id())
         .map_err(|error| git_err(REVERT, error))?;
-    crate::worktree_update::reset_to(
+    crate::tree_switch::reset_to(
         &repo,
         environment,
-        crate::worktree_update::ResetKind::Hard,
+        crate::tree_switch::ResetKind::Hard,
         head,
         &head.to_string(),
         Some(head),

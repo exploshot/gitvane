@@ -21,8 +21,8 @@ use crate::{
     sequencer::rebase as native_sequencer,
     structural_replay,
     tree_merge::{MergeBase, MergeRequest, MergeSide, merge_trees},
+    tree_switch,
     validation::validated_oid,
-    worktree_update,
 };
 
 const OPERATION: &str = "native_rebase";
@@ -457,7 +457,7 @@ fn restore_staged_entries(
     if !merged.conflicts.is_empty() {
         return Err(Error::RebasedLocalChanges { left: RebasedLeft::StagingNotRestored });
     }
-    worktree_update::reset_index_to(repo, environment, merged.tree)
+    tree_switch::reset_index_to(repo, environment, merged.tree)
 }
 
 pub fn continue_native_rebase(

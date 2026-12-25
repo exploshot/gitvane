@@ -102,10 +102,10 @@ pub fn abort_cherry_pick(
         Some(oid) => oid,
         None => head_oid(&repo)?,
     };
-    crate::worktree_update::reset_to(
+    crate::tree_switch::reset_to(
         &repo,
         environment,
-        crate::worktree_update::ResetKind::Hard,
+        crate::tree_switch::ResetKind::Hard,
         restore_to,
         &restore_to.to_string(),
         None,
@@ -140,7 +140,7 @@ pub fn skip_cherry_pick(
     let repo = open_active(repo_path)?;
     let head = head_oid(&repo)?;
     let head_tree = repo.find_commit(head).map_err(|error| git_err(OPERATION, error))?.tree_id();
-    crate::worktree_update::reset_merge(&repo, environment, head_tree)?;
+    crate::tree_switch::reset_merge(&repo, environment, head_tree)?;
     remove_worktree_ref(&repo, environment, WorktreeRef::CherryPickHead)?;
     let remaining = pending_remaining(&repo)?;
     if remaining.is_empty() {

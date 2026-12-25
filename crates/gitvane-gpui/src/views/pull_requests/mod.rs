@@ -67,8 +67,9 @@ use crate::theme;
 use crate::views::pane_persistence::PanePersistence;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
-    RepositoryView, load_when_settled, open_external, pull_request_command_work, spawn_ci_insights,
-    spawn_conversation, spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
+    RepositoryView, SpacesView, load_when_settled, open_external, pull_request_command_work,
+    spawn_ci_insights, spawn_conversation, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -183,6 +184,7 @@ pub struct PullRequestPanel {
     graph_bounds: CanvasBounds,
     rows_scope: Entity<ScopedView<Self>>,
     detail_scope: Entity<ScopedView<Self>>,
+    spaces: Option<Entity<SpacesView>>,
     presence_scope: Entity<ScopedView<Self>>,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
@@ -277,6 +279,7 @@ impl PullRequestPanel {
             local_groups: Vec::new(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
             rows_scope: ScopedView::new(&cx.entity(), &messages, Self::rows_scope, cx),
+            spaces: None,
             detail_scope: ScopedView::new(&cx.entity(), &messages, Self::detail_scope, cx),
             presence_scope: ScopedView::new(&cx.entity(), &messages, Self::presence_scope, cx),
             graph_focus: cx.focus_handle(),
@@ -436,6 +439,11 @@ impl PullRequestPanel {
                 self.show_deferred,
             );
         }
+    }
+
+    pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
+        self.spaces = Some(spaces);
     }
 
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
@@ -1677,6 +1685,10 @@ impl Render for PullRequestPanel {
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
                     revision,
+                    link_offer: self
+                        .spaces
+                        .as_ref()
+                        .map(|spaces| SpacesView::link_offer(spaces, cx)),
                 },
             )
             .into_any_element()

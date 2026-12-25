@@ -1,3 +1,5 @@
+mod credential_helper;
+pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer};
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
@@ -1124,8 +1126,21 @@ pub enum Error {
         advertised_remote_oid: Option<String>,
     },
 
-    #[error("credential for '{host}' is missing")]
+    #[error("no sign-in for '{host}'; connect an account for it or set up a Git credential helper")]
     MissingCredential { host: String, username: Option<String> },
+
+    #[error(
+        "the Git credential helper '{helper}' for '{host}' {failure}; connect an account for the server or repair the helper"
+    )]
+    CredentialHelper { host: String, helper: String, failure: CredentialHelperFailure },
+
+    #[error("'{host}' {refusal} the connected account {}, and {helper}", .accounts.join(", "))]
+    AccountRefused {
+        host: String,
+        accounts: Vec<String>,
+        refusal: AccessRefusal,
+        helper: HelperAnswer,
+    },
 
     #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]
     LfsDownload { host: Option<String>, reason: LfsDownloadRefusal },

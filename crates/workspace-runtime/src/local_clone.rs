@@ -25,6 +25,7 @@ pub enum LocalCloneConsent {
 pub struct LocalCloneRegistry {
     jobs: Arc<CloneJobRegistry>,
     scope: Arc<RepositoryScope>,
+    credentials: Arc<dyn git_engine::RepositoryCredentials>,
 }
 
 impl LocalCloneRegistry {
@@ -32,7 +33,14 @@ impl LocalCloneRegistry {
         scope: Arc<RepositoryScope>,
         credentials: Arc<dyn git_engine::RepositoryCredentials>,
     ) -> Self {
-        Self { jobs: Arc::new(CloneJobRegistry::new(credentials)), scope }
+        Self { jobs: Arc::new(CloneJobRegistry::new(Arc::clone(&credentials))), scope, credentials }
+    }
+
+    pub fn with_credentials(
+        &self,
+        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    ) -> Self {
+        Self { jobs: Arc::clone(&self.jobs), scope: Arc::clone(&self.scope), credentials }
     }
 
     pub fn start(
@@ -75,17 +83,27 @@ impl LocalCloneRegistry {
         }
         let job_id = next_local_clone_job_id()?;
         let scope = Arc::clone(&self.scope);
-        self.jobs.start_with_run(job_id, request, publisher, move |process, progress| {
-            let completion = process.run_with_parent_guard(progress, |destination, parent| {
-                scope.guard_clone_destination(Path::new(destination.as_str()), parent)
-            })?;
-            if let (CloneCompletion::Succeeded { destination, .. }, Some((sql_store, grantee))) =
-                (&completion, persisted_grant.as_ref())
-            {
-                grant_cloned_repository(&scope, sql_store, destination, *grantee)?;
-            }
-            Ok(completion)
-        })
+        let credentials = Arc::clone(&self.credentials);
+        self.jobs.start_with_credentials(
+            job_id,
+            request,
+            credentials,
+            publisher,
+            move |process, progress| {
+                let completion =
+                    process.run_with_parent_guard(progress, |destination, parent| {
+                        scope.guard_clone_destination(Path::new(destination.as_str()), parent)
+                    })?;
+                if let (
+                    CloneCompletion::Succeeded { destination, .. },
+                    Some((sql_store, grantee)),
+                ) = (&completion, persisted_grant.as_ref())
+                {
+                    grant_cloned_repository(&scope, sql_store, destination, *grantee)?;
+                }
+                Ok(completion)
+            },
+        )
     }
 
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {

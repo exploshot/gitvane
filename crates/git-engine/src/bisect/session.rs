@@ -281,12 +281,12 @@ fn switch_head(
     };
     let from = repo.find_commit(previous).map_err(|error| git_err(OPERATION, error))?.tree_id();
     let to = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?.tree_id();
-    crate::worktree_update::switch_tree(
+    crate::tree_switch::switch_tree(
         repo,
         environment,
         Some(from),
         to,
-        crate::worktree_update::IgnoredFiles::Overwrite,
+        crate::tree_switch::IgnoredFiles::Overwrite,
     )
     .map_err(|error| invalid(&error.to_string()))?;
     let signature = crate::caller_config::signature(repo, environment, false)

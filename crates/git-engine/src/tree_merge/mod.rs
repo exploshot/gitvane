@@ -21,7 +21,7 @@ use crate::discard::index_entry;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use crate::programs::merge_driver::{DriverOutcome, DriverRequest, run_driver};
 use crate::repository::git_err;
-use crate::worktree_update::{self, IgnoredFiles};
+use crate::tree_switch::{self, IgnoredFiles};
 
 const OPERATION: &str = "tree_merge";
 const NO_WORKDIR: &str = "repository has no working directory";
@@ -172,7 +172,7 @@ pub(crate) fn apply_merge(
     merge: &TreeMerge,
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
-    worktree_update::switch_tree(repo, policy, Some(head), merge.tree, ignored)?;
+    tree_switch::switch_tree(repo, policy, Some(head), merge.tree, ignored)?;
     if merge.conflicts.is_empty() {
         return Ok(());
     }
@@ -210,7 +210,7 @@ pub(crate) fn apply_merge(
         crate::operation_state::WorktreeRef::AutoMerge,
         merge.tree,
     )?;
-    worktree_update::notify_index_changed(repo, policy, true, false)?;
+    tree_switch::notify_index_changed(repo, policy, true, false)?;
     match rerere::run(repo, policy) {
         Ok(messages) => {
             for message in messages {

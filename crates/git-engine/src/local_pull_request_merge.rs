@@ -468,7 +468,7 @@ fn commit_in_worktree(
     let worktree =
         Repository::open(path).map_err(|error| git_err("open_local_merge_worktree", error))?;
     apply_overrides(&worktree, overrides)?;
-    crate::worktree_update::reset_index_to(&worktree, environment, tree_oid)?;
+    crate::tree_switch::reset_index_to(&worktree, environment, tree_oid)?;
     match strategy {
         LocalMergeStrategy::Merge => {
             MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }

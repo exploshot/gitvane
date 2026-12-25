@@ -65,6 +65,7 @@ pub struct MultiplanHandlers<'a> {
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
     pub revision: Option<AnyElement>,
+    pub link_offer: Option<AnyElement>,
 }
 
 pub fn revision_scrubber(line: String, state: &Entity<SliderState>, cx: &App) -> AnyElement {
@@ -170,7 +171,7 @@ fn programme_page(
     view: &MultiplanAnalysisView,
     tab: &MultiplanTab,
     handlers: &MultiplanHandlers<'_>,
-    revision: Option<AnyElement>,
+    (revision, link_offer): (Option<AnyElement>, Option<AnyElement>),
     on_stack: Option<ClickHandler>,
 ) -> Div {
     let on = handlers.on_action;
@@ -249,7 +250,8 @@ fn programme_page(
                     tap(on, MultiplanAction::AskDelete),
                 ),
             )
-        }));
+        }))
+        .children(link_offer);
     let confirmation = tab.deleting().then(|| {
         discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,
@@ -916,7 +918,7 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
         copy::MULTIPLAN_LIST_FAILED
     };
     let on = handlers.on_action;
-    let revision = handlers.revision.take();
+    let slots = (handlers.revision.take(), handlers.link_offer.take());
     let composing = tab.composing();
     let page_stack = (!composing).then(|| tap(on, MultiplanAction::StackOpen));
     let body = match tab.load {
@@ -957,8 +959,7 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
             }))
             .children(tab.stack_pick_open().then(|| stack_picker(tab, on)))
             .children(
-                tab.analysis()
-                    .map(|view| programme_page(view, tab, &handlers, revision, page_stack)),
+                tab.analysis().map(|view| programme_page(view, tab, &handlers, slots, page_stack)),
             ),
     };
     div()

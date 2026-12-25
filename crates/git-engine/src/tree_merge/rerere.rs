@@ -304,7 +304,7 @@ fn apply_resolution(
             Err(error) => Err(git_err(OPERATION, error)),
         }
     })?;
-    crate::worktree_update::notify_index_changed(repo, policy, false, false)
+    crate::tree_switch::notify_index_changed(repo, policy, false, false)
 }
 
 pub fn clear(repo: &Repository) -> Result<(), Error> {

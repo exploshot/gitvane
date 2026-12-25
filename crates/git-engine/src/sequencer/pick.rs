@@ -61,7 +61,7 @@ pub(crate) fn run_step(
         policy,
         head_commit.id(),
         &merged,
-        crate::worktree_update::IgnoredFiles::Overwrite,
+        crate::tree_switch::IgnoredFiles::Overwrite,
     )?;
     if !merged.conflicts.is_empty() {
         let paths: Vec<Vec<u8>> =

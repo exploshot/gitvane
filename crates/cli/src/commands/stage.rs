@@ -22,7 +22,9 @@ pub const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const UPDATE_HELP: &str = "Stage modifications and deletions of tracked files only";
-pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
+pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore; without it a path \
+    below an ignored directory is refused and nothing is staged, tracked files included, which \
+    git add would stage";
 pub const INTENT_TO_ADD_HELP: &str =
     "Record an untracked path in the index without staging its content";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";

@@ -10,7 +10,7 @@ use crate::{
     ref_transaction::transaction,
     repository::git_err,
     tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees},
-    worktree_update::{self, IgnoredFiles},
+    tree_switch::{self, IgnoredFiles},
 };
 
 const OPERATION: &str = "autostash";
@@ -107,8 +107,8 @@ pub(crate) fn create_autostash(
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
         .map_err(|error| failure(&error.to_string()))?;
-    worktree_update::reset_worktree_to(repo, policy, head.tree_id())?;
-    worktree_update::reset_index_to(repo, policy, head.tree_id())?;
+    tree_switch::reset_worktree_to(repo, policy, head.tree_id())?;
+    tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     Ok(Some(stash))
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn apply_autostash(
         from.remove(repo)?;
         return Ok(AutostashEnd::KeptInStash(stash));
     }
-    worktree_update::reset_index_to(repo, policy, head.tree_id())?;
+    tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     from.remove(repo)?;
     Ok(AutostashEnd::Applied)
 }

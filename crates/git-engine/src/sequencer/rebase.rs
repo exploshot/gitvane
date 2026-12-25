@@ -25,8 +25,8 @@ use crate::{
     repository::git_err,
     sequencer::{StepAction, StepOptions, StepResult, run_step},
     tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees},
+    tree_switch::{self, IgnoredFiles},
     validation::repository_zero_oid,
-    worktree_update::{self, IgnoredFiles},
 };
 
 use super::todo::{self, Command, Line};
@@ -171,7 +171,7 @@ pub(crate) fn start(
         return Err(error);
     }
     write_worktree_ref(repo, policy, WorktreeRef::OrigHead, original)?;
-    worktree_update::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)?;
+    tree_switch::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)?;
     let action = request.action.to_owned();
     let session = Session { repo, policy, files, action };
     session
@@ -209,8 +209,8 @@ pub(crate) fn resume(
         }
         session.recover_checkout()?;
         if skip {
-            worktree_update::reset_worktree_to(repo, policy, head(repo)?)?;
-            worktree_update::reset_index_to(repo, policy, head(repo)?)?;
+            tree_switch::reset_worktree_to(repo, policy, head(repo)?)?;
+            tree_switch::reset_index_to(repo, policy, head(repo)?)?;
             session.clear_stop()?;
         } else {
             session.with_options(|| session.complete_stop())?;
@@ -241,8 +241,8 @@ pub(crate) fn abort(
             return Err(failure("original branch moved during rebase; abort retained the session"));
         }
     }
-    worktree_update::reset_worktree_to(repo, policy, original)?;
-    worktree_update::reset_index_to(repo, policy, original)?;
+    tree_switch::reset_worktree_to(repo, policy, original)?;
+    tree_switch::reset_index_to(repo, policy, original)?;
     let session = Session { repo, policy, files, action: action.to_owned() };
     session.restore_head(
         original,
@@ -413,13 +413,7 @@ impl Session<'_> {
             return Err(failure("HEAD moved before the rebase checkout completed"));
         }
         let onto = read_oid(&self.files, "onto")?;
-        worktree_update::switch_tree(
-            self.repo,
-            self.policy,
-            Some(original),
-            onto,
-            IgnoredFiles::Keep,
-        )?;
+        tree_switch::switch_tree(self.repo, self.policy, Some(original), onto, IgnoredFiles::Keep)?;
         self.detach(onto, &format!("{} (start): checkout {onto}", self.action))
     }
 
@@ -453,8 +447,8 @@ impl Session<'_> {
             Command::Label(label) => self.label(label)?,
             Command::Reset(label) => {
                 let target = self.resolve_label(label)?;
-                worktree_update::reset_worktree_to(self.repo, self.policy, target)?;
-                worktree_update::reset_index_to(self.repo, self.policy, target)?;
+                tree_switch::reset_worktree_to(self.repo, self.policy, target)?;
+                tree_switch::reset_index_to(self.repo, self.policy, target)?;
                 self.detach(target, &format!("{} (reset): {label}", self.action))?;
             }
             Command::UpdateRef(name) => self.update_ref(name)?,
@@ -474,7 +468,7 @@ impl Session<'_> {
             && original.parent_id(0).map_err(git_failure)? == current
             && self.files.read("gpg_sign_opt")?.is_none();
         if fast_forward {
-            worktree_update::switch_tree(
+            tree_switch::switch_tree(
                 self.repo,
                 self.policy,
                 Some(current),
@@ -998,13 +992,7 @@ impl Session<'_> {
             }
             tree = merged.tree;
         }
-        worktree_update::switch_tree(
-            self.repo,
-            self.policy,
-            Some(current),
-            tree,
-            IgnoredFiles::Keep,
-        )?;
+        tree_switch::switch_tree(self.repo, self.policy, Some(current), tree, IgnoredFiles::Keep)?;
         let new = self.commit(message, author, parents, "merge", true)?;
         if let Some(original) = original {
             self.rewritten(original, new)?;
@@ -1322,7 +1310,7 @@ fn read_oid(files: &StateDirectory, name: &str) -> Result<Oid, Error> {
 fn require_clean(repo: &Repository) -> Result<(), Error> {
     let commit = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_failure)?;
     let tree = commit.tree().map_err(git_failure)?;
-    worktree_update::require_index_matches(repo, tree.id())?;
+    tree_switch::require_index_matches(repo, tree.id())?;
     let diff = repo.diff_index_to_workdir(None, None).map_err(git_failure)?;
     if diff.deltas().next().is_some() {
         return Err(failure("rebase requires a clean working tree or autostash"));

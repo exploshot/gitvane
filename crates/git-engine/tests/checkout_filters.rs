@@ -577,3 +577,32 @@ fn global_lfs_without_attributes_preserves_git_operations() {
     );
     assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_failed_case_only_rename_keeps_the_name_that_was_on_disk() {
+    let fixture = Fixture::new("file.txt", true);
+    let repository = &fixture.repository;
+    let topic = repository.revparse_single("topic").unwrap().peel_to_commit().unwrap();
+    let mut root = repository.treebuilder(Some(&topic.tree().unwrap())).unwrap();
+    let renamed = root.get("file.txt").unwrap().unwrap().id();
+    root.remove("file.txt").unwrap();
+    root.insert("FILE.txt", renamed, FileMode::Blob.into()).unwrap();
+    let tree = repository.find_tree(root.write().unwrap()).unwrap();
+    let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+    repository
+        .commit(Some("refs/heads/topic"), &signature, &signature, "rename", &tree, &[&topic])
+        .unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("filter.upper.smudge", "false").unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+    let error = fixture.checkout().unwrap_err();
+    assert!(matches!(error, shared_errors::Error::CheckoutFilterFailed { .. }), "{error:?}");
+    let names: Vec<_> = fs::read_dir(fixture.directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.eq_ignore_ascii_case("file.txt"))
+        .collect();
+    assert_eq!(names, ["file.txt"]);
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+}

@@ -34,6 +34,7 @@ const FIXTURE_REFLOG: &str = "fixture remote branch";
 const UNREACHABLE_REMOTE_URL: &str = "https://127.0.0.1:1/invalid.git";
 const LIST_FIXTURE: &str = "remotes-list";
 const LINKED_REMOTE_WORKTREE: &str = "linked-remotes";
+const COLON_REMOTE_WORKTREE: &str = "linked:colon";
 const GITLAB_REMOTE: &str = "gitlab";
 const SSH_REMOTE: &str = "ssh";
 const SCP_REMOTE: &str = "scp";
@@ -1307,13 +1308,15 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
     test_support::git(local, &["remote", "set-url", ORIGIN, &url]);
     let linked = fixture.root().join(LINKED_REMOTE_WORKTREE);
     test_support::git(local, &["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let colon = fixture.root().join(COLON_REMOTE_WORKTREE);
+    test_support::git(local, &["worktree", "add", "--detach", colon.to_str().unwrap()]);
     let bare = fixture.root().join(RELATIVE_BARE_CLONE);
     test_support::git(fixture.root(), &["clone", "--bare", name, RELATIVE_BARE_CLONE]);
     test_support::git(&bare, &["remote", "set-url", ORIGIN, &url]);
     let tip = fixture.advance_remote().to_string();
     let source = CountingCredentialSource::default();
 
-    for repository in [bare.as_path(), local, linked.as_path()] {
+    for repository in [bare.as_path(), local, linked.as_path(), colon.as_path()] {
         test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
         fetch_remote(
             repository.to_str().unwrap(),

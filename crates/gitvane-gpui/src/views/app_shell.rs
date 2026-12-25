@@ -42,11 +42,11 @@ use crate::model::{
     HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
     PaletteStep, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
-    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
-    WizardStep, default_clone_folder, local_listing_error, repository_display, unavailable_line,
-    unavailable_reason,
+    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
+    TaskBase, WizardStep, default_clone_folder, local_listing_error, repository_display,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -79,8 +79,8 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, AppUpdates, DashboardEvent, DashboardView, FeedbackView,
-    ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
+    AgentWorktreeRequested, AgentsView, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
+    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
     LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
     ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
     RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
@@ -469,6 +469,10 @@ impl AppShell {
                 .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {
                 this.open_review(event.0.clone(), cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, event: &ChecksRequested, cx| {
+                this.open_checks(event.0.clone(), cx)
             })
             .detach();
             cx.subscribe(&panel, |this, _, event: &MultiplanReviewRequested, cx| {
@@ -1039,6 +1043,17 @@ impl AppShell {
         self.refresh_settings_target(cx);
         settings.update(cx, |settings, cx| settings.open_at(destination, cx));
         self.select_page(ShellPage::Settings, cx);
+    }
+
+    fn open_checks(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        let key = TabKey::Review(target.key());
+        self.open_review(target, cx);
+        let opened = self.tabs.index_of(&key).and_then(|index| self.tabs.get(index));
+        if let Some(view) = opened.and_then(OpenRepository::review).cloned() {
+            view.update(cx, |view, cx| {
+                view.handle(ReviewAction::SelectSideTab(ReviewSideTab::Checks), cx)
+            });
+        }
     }
 
     fn open_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
@@ -1640,6 +1655,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::OpenChecks(target) => this.open_checks(target.clone(), cx),
             RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)

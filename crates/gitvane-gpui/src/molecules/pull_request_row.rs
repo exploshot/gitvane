@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -30,6 +31,21 @@ pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
         .flex_none()
         .child(status_icon(ci.status, color))
         .child(meta_text(ci.pill.label.clone()).text_color(rgb(color)))
+}
+
+fn row_ci(key: &str, ci: &RowCi, on_checks: Option<&SharedClickHandler>) -> AnyElement {
+    let selector = pull_request_ci_id(key);
+    let status = ci_status(key, ci).debug_selector(move || selector.to_string());
+    let Some(on_checks) = on_checks.map(Rc::clone) else {
+        return status.into_any_element();
+    };
+    status
+        .cursor_pointer()
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_checks(event, window, cx)
+        })
+        .into_any_element()
 }
 
 fn change_stats(additions: i64, deletions: i64) -> Div {
@@ -92,6 +108,7 @@ pub struct PullRequestRowOptions {
     pub offline: Vec<String>,
     pub review_pending: bool,
     pub stack: Option<StackDisclosure>,
+    pub on_checks: Option<SharedClickHandler>,
 }
 
 impl PullRequestRowOptions {
@@ -105,6 +122,7 @@ impl PullRequestRowOptions {
             offline: Vec::new(),
             review_pending: false,
             stack: None,
+            on_checks: None,
         }
     }
 }
@@ -142,7 +160,7 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
         label_badges(row.detail.labels.as_deref(), theme::REPO_PR_ROW_LABELS_MAX)
             .map(IntoElement::into_any_element),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| row_ci(&row.key, ci, options.on_checks.as_ref())));
     items.extend(
         row.detail
             .change
@@ -166,7 +184,7 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
             .shows_repository
             .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| row_ci(&row.key, ci, options.on_checks.as_ref())));
     items.extend(
         row.detail
             .change

@@ -413,6 +413,7 @@ impl MergeShortcutKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestBarAction {
     OpenReview,
+    OpenChecks,
     OpenInBrowser,
     TakeOffline,
     Defer,

@@ -761,6 +761,9 @@ impl SettingsView {
                 if let Some(engine) = engine {
                     view.show_engine_outcome(engine, cx);
                 }
+                if let ManagedCommand::RemoveLeftoverCredentials(_) = &command {
+                    view.accounts.remaining = None;
+                }
                 if let ManagedCommand::SetAiHelpSettings(settings) = &command {
                     view.ai_help_saved(settings);
                 }

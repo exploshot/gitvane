@@ -95,7 +95,8 @@ jobs:
           GITVANE_ACCOUNT_RELAY_URL_BUILD: ${{ vars.GITVANE_ACCOUNT_RELAY_URL_BUILD }}
         run: |
           set -euo pipefail
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}" --require -- make gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain'
+          printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}"
           test "$(cat "dist/gpui-bundle-${{ matrix.target }}/source-revision.txt")" = "$GITHUB_SHA"
           (cd "dist/gpui-bundle-${{ matrix.target }}" && sha256sum -c SHA256SUMS)
 

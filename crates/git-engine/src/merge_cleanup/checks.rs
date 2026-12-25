@@ -279,20 +279,6 @@ pub(super) fn check_cleanup_worktree(
     check_submodule_work(linked, path, environment)
 }
 
-fn normalized_join(base: &Path, relative: &str) -> PathBuf {
-    let mut joined = PathBuf::new();
-    for component in base.join(relative).components() {
-        match component {
-            std::path::Component::ParentDir => {
-                joined.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => joined.push(other),
-        }
-    }
-    joined
-}
-
 fn submodule_git_dir(
     work_tree: &Path,
     original_work_tree: &Path,
@@ -330,8 +316,9 @@ pub(super) fn check_submodule_work(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let checkout = checkout_directory(linked)?;
-    let unsaved = |module: &Repository| {
-        submodule_history_block(module, linked.path(), checkout).map(|block| block.is_some())
+    let unsaved = |module: &Repository, work_tree: &Path| {
+        submodule_history_block(module, linked.path(), checkout, work_tree)
+            .map(|block| block.is_some())
     };
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
@@ -341,7 +328,7 @@ pub(super) fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && unsaved(&open_module(&admin)?)? {
+            if present && unsaved(&open_module(&admin)?, &original)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
@@ -354,7 +341,7 @@ pub(super) fn check_submodule_work(
             true,
             SubmoduleStatus::Ignore,
         )? || module_head(&module)? != Some(entry.id)
-            || unsaved(&module)?
+            || unsaved(&module, &original)?
         {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }

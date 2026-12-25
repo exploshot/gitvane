@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shared_errors::{ConflictAgentRefusal, Error, Result, StackRejection};
@@ -22,6 +22,7 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
+use crate::stack_land::{self, StackLandPreview, StackLandReceipt};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -700,6 +701,51 @@ pub async fn confirm_submission(
         )
         .await
 }
+
+pub async fn preview_land(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+    warnings: CredentialWarningSink,
+) -> Result<StackLandPreview> {
+    let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
+    let identity = session.stack_identity(&path)?;
+    run_blocking(STACK_PANEL_READ, move || {
+        stack_land::preview_stack_land_impl(&store, provider.as_ref(), &identity, &path, &stack_id)
+    })
+    .await
+}
+
+pub async fn land_stack(
+    session: &DashboardSession,
+    path: PathBuf,
+    preview: StackLandPreview,
+    recover: bool,
+    warnings: CredentialWarningSink,
+) -> Result<StackLandReceipt> {
+    let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
+    let identity = session.stack_identity(&path)?;
+    let (interruption, land): (_, LandOperation) = match recover {
+        true => (MutationInterruption::Unsupported, stack_land::recover_stack_land_impl),
+        false => (MutationInterruption::ResumableAtSafePoint, stack_land::confirm_stack_land_impl),
+    };
+    session
+        .stack_mutation(path, interruption, move |canonical, context| {
+            context.checkpoint()?;
+            land(store, provider.as_ref(), &identity, &canonical, preview)
+        })
+        .await
+}
+
+type LandOperation = fn(
+    Arc<store::SqlStore>,
+    &dyn SubmissionProvider,
+    &Path,
+    &Path,
+    StackLandPreview,
+) -> Result<StackLandReceipt>;
 
 pub async fn recover_submission(
     session: &DashboardSession,

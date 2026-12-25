@@ -1,3 +1,10 @@
+#[macro_export]
+macro_rules! docs_page {
+    ($page:literal) => {
+        concat!("https://github.com/exploshot/gitvane/blob/main/docs/", $page)
+    };
+}
+
 pub mod account_email_logins;
 pub mod agent_run_choice_copy;
 pub mod agent_run_egress;

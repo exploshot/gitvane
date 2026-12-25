@@ -12,6 +12,8 @@ use toml::{Spanned, Value};
 use super::{CargoAnalysisInput, CargoDocumentParser, ParsedCargoManifest, input};
 
 const DEPENDENCY_TABLE_COUNT: usize = 3;
+const SECTION_NAMES: [&str; DEPENDENCY_TABLE_COUNT] =
+    ["dependencies", "dev-dependencies", "build-dependencies"];
 
 type Dependencies = BTreeMap<Spanned<String>, Value>;
 type DependencySpans = BTreeMap<usize, std::ops::Range<usize>>;
@@ -320,6 +322,7 @@ pub(super) struct Declaration {
     pub requirement: String,
     pub kind: ConstraintKind,
     pub span: SourceSpan,
+    pub section: String,
 }
 
 pub(super) fn parse(
@@ -354,6 +357,7 @@ pub(super) fn parse(
     let mut declarations = Vec::new();
     let source_map = input::SourceMap::new(input.manifest_text);
     append_tables(
+        "",
         [&manifest.dependencies, &manifest.dev_dependencies, &manifest.build_dependencies],
         workspace,
         input,
@@ -363,6 +367,7 @@ pub(super) fn parse(
     )?;
     if is_root_manifest && let Some(workspace) = manifest.workspace.as_ref() {
         append_tables(
+            "workspace.",
             [&workspace.dependencies, &None, &None],
             None,
             input,
@@ -372,8 +377,9 @@ pub(super) fn parse(
         )?;
     }
     if let Some(targets) = &manifest.target {
-        for tables in targets.values() {
+        for (selector, tables) in targets {
             append_tables(
+                &format!("target.{selector}."),
                 [&tables.dependencies, &tables.dev_dependencies, &tables.build_dependencies],
                 workspace,
                 input,
@@ -456,6 +462,7 @@ fn constraint_span(
 }
 
 fn append_tables(
+    prefix: &str,
     tables: [&Option<Dependencies>; DEPENDENCY_TABLE_COUNT],
     workspace: Option<&Workspace>,
     input: &CargoAnalysisInput<'_>,
@@ -463,7 +470,8 @@ fn append_tables(
     spans: &DependencySpans,
     declarations: &mut Vec<Declaration>,
 ) -> Result<()> {
-    for dependencies in tables.into_iter().flatten() {
+    let named = SECTION_NAMES.into_iter().zip(tables);
+    for (table, dependencies) in named.filter_map(|(name, table)| Some((name, table.as_ref()?))) {
         for (key, value) in dependencies {
             let alias = key.get_ref();
             if declarations.len() >= MAX_DEPENDENCY_INSIGHTS {
@@ -497,6 +505,7 @@ fn append_tables(
             if inherited {
                 declaration.kind = ConstraintKind::Inherited;
             }
+            declaration.section = format!("{prefix}{table}");
             declarations.push(declaration);
         }
     }
@@ -598,6 +607,7 @@ fn dependency(alias: &str, value: &Value, path: &str, span: SourceSpan) -> Resul
         requirement,
         kind,
         span,
+        section: String::new(),
     })
 }
 

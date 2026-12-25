@@ -93,6 +93,7 @@ pub enum RepositorySettingsAction {
     RemoveTracker(String),
     EditTracker(String),
     SetAgentChoice(RepositoryAgentChoice),
+    OpenAgentsDocs,
     Reviews(ReviewSettingsAction),
     SetToolPermission(ToolGroup, ToolPermission),
 }

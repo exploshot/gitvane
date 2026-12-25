@@ -256,7 +256,7 @@ pub fn validate_service_url(url: &str) -> Result<()> {
     let host = normalized_host(authority).map_err(|_| refused())?;
     let registered_name = host
         .rsplit_once(HOST_LABEL_SEPARATOR)
-        .is_some_and(|(_, top)| top.bytes().any(|byte| byte.is_ascii_lowercase()));
+        .is_some_and(|(_, top)| top.starts_with(|first: char| first.is_ascii_lowercase()));
     if host != authority || !registered_name {
         return Err(refused());
     }

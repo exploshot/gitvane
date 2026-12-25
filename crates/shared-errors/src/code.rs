@@ -940,6 +940,7 @@ define_error_codes! {
     Error::AiHelp { reason: crate::AiHelpRefusal::TimedOut } => "ai_help_timed_out", Transport,
     Error::AiHelp { reason: crate::AiHelpRefusal::ConsentRequired } => "ai_help_consent_required", Refused,
     Error::AiHelp { reason: crate::AiHelpRefusal::ServiceChanged } => "ai_help_service_changed", Conflict,
+    Error::AiHelp { reason: crate::AiHelpRefusal::RepositoryChanged } => "ai_help_repository_changed", Conflict,
     Error::AiHelp { .. } => "ai_help_refused", Refused,
     Error::AiHelpModel { .. } => "ai_help_model_failed", Refused,
 }

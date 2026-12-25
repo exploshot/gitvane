@@ -638,6 +638,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "ai.models",
         "ai.off",
         "ai.consent",
+        "ai.forget",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
@@ -988,13 +989,13 @@ fn initialize_and_list_match_the_clap_tree() {
     .expect("per function");
     Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
     let service = "https://api.example.test/v1";
-    Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).expect("allow");
-    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow"]).is_err());
+    let allow = ["gv", "ai", "consent", ".", "--allow", service, "--model", "a", "--model", "b"];
+    Cli::try_parse_from(allow).expect("allow");
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).is_err());
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--model", "a"]).is_err());
     Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
     Cli::try_parse_from(["gv", "ai", "consent", "."]).expect("ask");
-    assert!(
-        Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service, "--decline"]).is_err()
-    );
+    assert!(Cli::try_parse_from(allow.into_iter().chain(["--decline"])).is_err());
     assert!(
         Cli::try_parse_from([
             "gv",
@@ -1086,6 +1087,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "ai.models",
         "ai.off",
         "ai.consent",
+        "ai.forget",
         "account.gitvane.disconnect",
         "settings.set",
         "issue.provider.list",

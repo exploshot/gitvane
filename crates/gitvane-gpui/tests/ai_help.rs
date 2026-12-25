@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpConsentRecord, AiHelpTestAnswer, AiHelpTestReport, LocalAiHelpProblem,
+    AiHelpConsentClone, AiHelpConsentRecord, AiHelpConsents, AiHelpTestAnswer, AiHelpTestReport,
+    LocalAiHelpProblem, UnreadableAiHelpConsent,
 };
 use gitvane_gpui::atoms::ActionHandler;
 use gitvane_gpui::copy;
@@ -24,7 +25,7 @@ const AI_HELP_HOST_WIDTH_PX: f32 = 640.0;
 
 struct AiHelpHost {
     form: AiHelpForm,
-    consents: Vec<AiHelpConsentRecord>,
+    consents: AiHelpConsents,
     dirty: bool,
     load: AiHelpLoad,
     discovered_models: Vec<String>,
@@ -37,7 +38,7 @@ impl AiHelpHost {
         (
             Self {
                 form,
-                consents: Vec::new(),
+                consents: AiHelpConsents::default(),
                 dirty,
                 load: AiHelpLoad::Loaded,
                 discovered_models: Vec::new(),
@@ -50,11 +51,11 @@ impl AiHelpHost {
 
 fn consent(model: &str, granted: bool) -> AiHelpConsentRecord {
     AiHelpConsentRecord {
+        id: model.to_owned(),
         repository_directory: "/code/project".to_owned(),
         address: "https://api.example.test/v1".to_owned(),
         model: model.to_owned(),
         account_label: Some("work".to_owned()),
-        service_identity: model.to_owned(),
         set_at_ms: 1,
         granted,
         made_for: AiHelpConsentClone::Current,
@@ -156,25 +157,41 @@ fn the_save_button_dispatches_save_once_the_form_is_dirty() {
 }
 
 #[test]
-fn clicking_revoke_dispatches_begin_revoke_for_that_service() {
+fn clicking_revoke_dispatches_begin_revoke_for_readable_and_unreadable_choices() {
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let (mut host, actions) = AiHelpHost::new(AiHelpForm::default(), false);
     let allowed = consent("model-a", true);
     let mut declined = consent("model-b", false);
     declined.made_for = AiHelpConsentClone::Earlier;
-    host.consents = vec![allowed.clone(), declined.clone()];
+    let unreadable = |id: &str, directory: Option<&str>| UnreadableAiHelpConsent {
+        id: id.to_owned(),
+        repository_directory: directory.map(str::to_owned),
+        reason: "newer version".to_owned(),
+    };
+    host.consents = AiHelpConsents {
+        readable: vec![allowed, declined],
+        unreadable: vec![unreadable("known", Some("/code/newer")), unreadable("unknown", None)],
+    };
     let (_, window) = cx.add_window_view(|_, _| host);
     support::redraw(window);
 
-    for record in [&declined, &allowed] {
-        let id = ai_help_consent_revoke_id(&record.repository_directory, &record.service_identity);
-        click(window, id.to_string());
+    let expected = [
+        ("model-b", "/code/project (https://api.example.test/v1, model-b, work)"),
+        ("model-a", "/code/project (https://api.example.test/v1, model-a, work)"),
+        ("known", "/code/newer"),
+        ("unknown", "Folder not known"),
+    ];
+    for (id, _) in expected {
+        click(window, ai_help_consent_revoke_id(id).to_string());
     }
 
     assert_eq!(
         actions.borrow().as_slice(),
-        &[AiHelpAction::BeginRevoke(declined), AiHelpAction::BeginRevoke(allowed)]
+        expected.map(|(id, subject)| AiHelpAction::BeginRevoke {
+            id: id.to_owned(),
+            subject: subject.to_owned()
+        })
     );
 }
 

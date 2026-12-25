@@ -6,6 +6,7 @@ use shared_types::{
         AutomaticReviewSettings, StoredAutomaticReview, StoredAutomaticReviewRepository,
     },
     companion::{CompanionActionRecord, CompanionDevice},
+    explain::StoredExplainAnswer,
     pull_request_snapshot::PullRequestSnapshotManifest,
     repository_agent_choice::{StoredForkRunConfirmation, StoredRepositoryAgentChoice},
     repository_insights::HistorySizeReport,
@@ -93,6 +94,9 @@ pub const CODE_INDEX_FILES: Keyspace<CodeTreeFiles> =
 
 pub const CODE_INDEX_USES: Keyspace<i64> =
     Keyspace::new("cache.code_index_uses", &[0x20, 0x06], 1, DurabilityClass::Relaxed);
+
+pub const EXPLAIN_ANSWERS: Keyspace<StoredExplainAnswer> =
+    Keyspace::new("cache.explain_answers", &[0x20, 0x08], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);
@@ -855,6 +859,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         CODE_INDEX_SEGMENTS.descriptor(),
         CODE_INDEX_POSTINGS.descriptor(),
         CODE_INDEX_USES.descriptor(),
+        EXPLAIN_ANSWERS.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -1080,6 +1085,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     CODE_INDEX_SEGMENTS.prefix(),
     CODE_INDEX_POSTINGS.prefix(),
     CODE_INDEX_USES.prefix(),
+    EXPLAIN_ANSWERS.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),

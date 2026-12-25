@@ -27,6 +27,7 @@ pub mod dependency_local;
 pub mod dependency_policy;
 pub mod dependency_requests;
 pub mod description_images;
+pub mod explain;
 pub mod feedback;
 pub mod feedback_log;
 pub mod flow_start;

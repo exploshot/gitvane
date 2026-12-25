@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,12 +20,16 @@ use shared_types::ai_help::{
     MaterialShortenReason, OmittedMaterial, ShortenedMaterial, StoredAiHelpConsent,
 };
 use shared_types::endpoint::RepositoryEndpoint;
+use shared_types::{
+    CommitNode, DiffFile, DiffFileStatus, DiffLineOrigin, GraphPageRequest, GraphSeedFilter,
+};
 use store::{SavedAiHelpConsent, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_identity::clone_identity;
 use workspace_runtime::code_index::{is_secret_path, secret_lines};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
 const MATERIAL_BOUNDARY_BYTES: usize = 32;
@@ -36,6 +41,8 @@ const BOUNDARY_UNAVAILABLE: &str = "AI help material boundary unavailable";
 const GENERATED_SUFFIXES: [&str; 2] = [".min.js", ".min.css"];
 const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
 const GENERATED_MARKER_SCAN_LINES: usize = 5;
+const BINARY_MARKER: [u8; 1] = [0];
+const RENAME_ARROW: &str = " -> ";
 const LOCK_FILE_NAMES: [&str; 8] = [
     "Cargo.lock",
     "package-lock.json",
@@ -51,13 +58,93 @@ fn refused(reason: AiHelpRefusal) -> Error {
     Error::AiHelp { reason }
 }
 
-async fn blocking<T: Send + 'static>(
+pub async fn commit_node_for_sha<E, F, Fut>(
+    path: PathBuf,
+    sha: &str,
+    read: &F,
+) -> std::result::Result<CommitNode, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let request = GraphPageRequest {
+        seed_filter: Some(GraphSeedFilter {
+            hidden_refs: Vec::new(),
+            solo_ref: Some(sha.to_owned()),
+        }),
+        pinned_sha: None,
+        cursor: None,
+        limit: 1,
+    };
+    let page = read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()?;
+    let commit = page.nodes.into_iter().next();
+    Ok(commit.ok_or_else(|| Error::RevisionNotFound { revision: sha.to_owned() })?)
+}
+
+pub(crate) fn diff_candidate_path(file: &DiffFile) -> Option<String> {
+    file.new_path.clone().or_else(|| file.old_path.clone())
+}
+
+fn rename_note(file: &DiffFile) -> Option<String> {
+    let (old, new) = (file.old_path.as_deref()?, file.new_path.as_deref()?);
+    matches!(file.status, DiffFileStatus::Renamed)
+        .then(|| format!("renamed {old}{RENAME_ARROW}{new}"))
+}
+
+fn rendered_hunks(file: &DiffFile) -> String {
+    let mut text = String::new();
+    for hunk in &file.hunks {
+        text.push_str(&hunk.header);
+        text.push('\n');
+        for line in &hunk.lines {
+            text.push(match line.origin {
+                DiffLineOrigin::Context => ' ',
+                DiffLineOrigin::Addition => '+',
+                DiffLineOrigin::Deletion => '-',
+            });
+            text.push_str(&line.content);
+            if !line.content.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+pub(crate) fn rendered_file_content(file: &DiffFile) -> String {
+    match rename_note(file) {
+        Some(note) if file.hunks.is_empty() => note,
+        Some(note) => format!("{note}\n{}", rendered_hunks(file)),
+        None => rendered_hunks(file),
+    }
+}
+
+pub fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let path = diff_candidate_path(file)?;
+            if file.binary {
+                return Some(MaterialCandidate {
+                    path,
+                    content: BINARY_MARKER.to_vec(),
+                    omission: None,
+                });
+            }
+            let content = rendered_file_content(file);
+            Some(MaterialCandidate { path, content: content.into_bytes(), omission: None })
+        })
+        .collect()
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     run_blocking(AI_HELP_BLOCKING_OPERATION, task).await
 }
 
-fn now_ms() -> Result<i64> {
+pub(crate) fn now_ms() -> Result<i64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
@@ -338,7 +425,7 @@ fn utf8_path(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Validation { reason: INVALID_DIRECTORY.to_owned() })
 }
 
-fn repository_directory(folder: &Path) -> Result<String> {
+pub(crate) fn repository_directory(folder: &Path) -> Result<String> {
     utf8_path(&git_engine::discover_repository_root(folder, false)?)
 }
 

@@ -52,6 +52,8 @@ mod ai_help;
 pub use ai_help::AiHelpRefusal;
 mod commit_suggestion;
 pub use commit_suggestion::CommitSuggestionRefusal;
+mod explain;
+pub use explain::ExplainRefusal;
 mod automatic_review;
 mod lfs_download;
 mod notification;
@@ -509,6 +511,8 @@ pub enum Error {
     AiHelp { reason: AiHelpRefusal },
     #[error("{reason}")]
     CommitSuggestion { reason: CommitSuggestionRefusal },
+    #[error("{reason}")]
+    Explain { reason: ExplainRefusal },
     #[error("model {model}: {source}")]
     AiHelpModel {
         model: String,

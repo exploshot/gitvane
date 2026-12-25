@@ -1031,6 +1031,7 @@ impl AppShell {
         };
         theme::apply(&settings.appearance, cx);
         self.apply_footer_settings(&settings, cx);
+        self.last_clone_folder = settings.clone_folder.clone();
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {
             let mut bindings = registry.bindings(cx)?;

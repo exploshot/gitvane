@@ -31,8 +31,6 @@ const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
-const MIN_UNMERGED_WALK_BRANCHES: usize = 64;
-const MAX_UNMERGED_WALKS: usize = 8;
 const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
@@ -634,35 +632,21 @@ pub fn unmerged_branches(
         let tip = branch.get().peel_to_commit().map_err(failed)?.id();
         tips.push((name, branch, tip));
     }
-    let mut walk = repo.revwalk().map_err(failed)?;
-    let mut unreached = HashSet::new();
-    let walked = tips.len().div_ceil(MAX_UNMERGED_WALKS).max(MIN_UNMERGED_WALK_BRANCHES);
-    for group in tips.chunks(walked) {
+    let mut unreached: HashSet<Oid> = tips.iter().map(|(_, _, tip)| *tip).collect();
+    if !targets.is_empty() {
         checkpoint()?;
-        walk.reset().map_err(failed)?;
+        let mut walk = repo.revwalk().map_err(failed)?;
         for (target, _) in &targets {
-            walk.hide(*target).map_err(failed)?;
+            walk.push(*target).map_err(failed)?;
         }
-        let mut wanted = HashSet::new();
-        for (_, _, tip) in group {
-            walk.push(*tip).map_err(failed)?;
-            wanted.insert(*tip);
-        }
-        for (visited, id) in walk.by_ref().enumerate() {
-            if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS {
-                unreached.extend(wanted.drain());
+        for (visited, id) in walk.enumerate() {
+            if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS || unreached.is_empty() {
                 break;
             }
             if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
                 checkpoint()?;
             }
-            let id = id.map_err(failed)?;
-            if wanted.remove(&id) {
-                unreached.insert(id);
-                if wanted.is_empty() {
-                    break;
-                }
-            }
+            unreached.remove(&id.map_err(failed)?);
         }
     }
     let mut unmerged = Vec::new();

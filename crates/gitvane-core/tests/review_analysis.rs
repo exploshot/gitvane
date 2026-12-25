@@ -12,9 +12,7 @@ use gitvane_core::review_analysis::{
     ensure_stored_review_link_available, project_review_file, resolve_review_pull_request_id,
 };
 use gitvane_core::review_comparison::prepare_review_comparison;
-use providers::transport::{
-    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
-};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode};
 use serde_json::json;
 use shared_errors::{Error, ReviewCaptureRejection};
@@ -33,14 +31,12 @@ const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
-const HOST: &str = "github.com";
 const API_ORIGIN: &str = "https://api.github.com:443";
 const WEB_ORIGIN: &str = "https://github.com:443";
 const REMOTE_ID: &str = "42";
 const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1001";
 const FULL_PATH: &str = "fixture/repository";
-const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
 
 struct MissingRepositoryHttp {
     status: StatusCode,
@@ -328,23 +324,16 @@ async fn linked_repository_fixture()
     let store = Arc::new(
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
-    let account_id = store::RecordId::generate().expect("account id");
     let repository_id = store::RecordId::generate().expect("repository id");
-    let account = store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse(HOST).expect("host"),
-        origin: InstanceOrigin::parse(WEB_ORIGIN).expect("origin").canonical(),
-        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
-        credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
-            .expect("credential reference"),
-        login: Some("fixture".to_owned()),
-    };
-    store.upsert_provider_account(account).await.expect("account stored");
+    let profile = github_profile();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("profile scope");
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &profile.account)
+            .expect("account registration");
+    let account = store.register_provider_account(registration).await.expect("account stored");
     let repository = store::ProviderRepositoryRecord {
         id: repository_id.clone(),
-        provider_account_id: account_id,
+        provider_account_id: account.id,
         remote_repository_id: REMOTE_ID.to_owned(),
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),

@@ -77,6 +77,8 @@ pub const MENU_REMOVE_WORKTREE_WITH_BRANCH: &str = "Remove worktree and delete b
 pub const MENU_STAGE_FILE: &str = "Stage";
 pub const MENU_UNSTAGE_FILE: &str = "Unstage";
 pub const MENU_RESTORE_FILE: &str = "Restore";
+pub const MENU_STASH_FILES: &str = "Stash";
+pub const MENU_STASH_UNTRACKED_FILES: &str = "Stash with untracked files";
 pub const MENU_IGNORE_FILE: &str = "Ignore";
 pub const MENU_REASON_WORKTREE_REMOVAL: &str =
     "This worktree cannot be removed while it is current or locked.";

@@ -363,6 +363,7 @@ fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
                 message: (!message.is_empty()).then(|| message.to_owned()),
                 include_untracked,
                 keep_index: false,
+                paths: Vec::new(),
             },
         },
         job: copy::JOB_SAVING_STASH,

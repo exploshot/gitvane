@@ -299,6 +299,10 @@ pub enum CredentialStoreUnavailableReason {
 
 impl CredentialStoreUnavailableReason {
     pub fn is_waiting(self) -> bool {
+        self == Self::Slow
+    }
+
+    pub fn is_unanswered(self) -> bool {
         matches!(self, Self::PromptPending | Self::Slow)
     }
 }
@@ -307,7 +311,7 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Locked => "locked",
-            Self::PromptPending => "waiting for approval",
+            Self::PromptPending => "approval needed",
             Self::Slow => "waiting for an answer",
             Self::Denied => "denied",
             Self::ServiceMissing => "service missing",

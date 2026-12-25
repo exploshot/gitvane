@@ -165,6 +165,12 @@ fn distinct_paths(rows: &[Rc<WorkingRow>]) -> usize {
 
 pub type WorkingSelection = (WorkingGroup, String);
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StashSelection {
+    pub paths: Vec<String>,
+    pub untracked: bool,
+}
+
 #[derive(Debug)]
 pub struct WorkingMutation {
     pub job: &'static str,
@@ -230,6 +236,7 @@ pub struct WorkingTreeModel {
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
+    marked: BTreeSet<String>,
     hovered: Option<usize>,
     mutating: bool,
     committing: bool,
@@ -464,6 +471,7 @@ impl WorkingTreeModel {
         self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
         self.selected = None;
+        self.marked.clear();
         self.hovered = None;
     }
 
@@ -475,6 +483,7 @@ impl WorkingTreeModel {
             .filter(|row| matches_query(&row.path, self.filter.trim()))
             .map(Rc::clone)
             .collect();
+        self.marked.retain(|path| self.rows.iter().any(|row| row.path == *path));
         self.sections = sections_of(&self.rows, filtered, &self.collapsed);
         self.hovered = self.hovered.filter(|index| *index < self.rows.len());
     }
@@ -671,7 +680,43 @@ impl WorkingTreeModel {
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {
         let row = self.rows.get(index)?;
         self.selected = Some((row.group, row.path.clone()));
+        self.marked.clear();
         Some(row.as_ref())
+    }
+
+    pub fn mark(&mut self, index: usize) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        if self.marked.is_empty() {
+            self.marked.extend(self.selected.iter().map(|(_, path)| path.clone()));
+        }
+        if !self.marked.remove(&row.path) {
+            self.marked.insert(row.path.clone());
+        }
+    }
+
+    pub fn is_marked(&self, index: usize) -> bool {
+        self.rows.get(index).is_some_and(|row| self.marked.contains(&row.path))
+    }
+
+    pub fn stash_selection(&self, index: usize) -> StashSelection {
+        let Some(target) = self.rows.get(index) else {
+            return StashSelection::default();
+        };
+        let marked = self.marked.contains(&target.path);
+        let chosen = self.rows.iter().filter(|row| match marked {
+            true => self.marked.contains(&row.path),
+            false => row.path == target.path,
+        });
+        let mut paths = BTreeSet::new();
+        let mut untracked = false;
+        for row in chosen {
+            paths.insert(row.path.clone());
+            paths.extend(row.orig_path.clone());
+            untracked = untracked || row.group == WorkingGroup::Untracked;
+        }
+        StashSelection { paths: paths.into_iter().collect(), untracked }
     }
 
     pub fn move_target(&self, movement: CardMove) -> Option<usize> {

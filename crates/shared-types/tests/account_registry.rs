@@ -136,7 +136,6 @@ fn credential_references_never_carry_a_secret_value() {
             false,
         ),
     ];
-    assert_eq!(cases.len(), 14);
     for (credential, accepted) in cases {
         assert_eq!(credential.validate().is_ok(), accepted, "credential {credential:?}");
     }

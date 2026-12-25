@@ -23,6 +23,7 @@ use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, prepare, send,
 };
 
+const EMPTY_AMEND: &str = "the amended commit would have no changes";
 const BINARY_MARKER: [u8; 1] = [0];
 const RENAME_ARROW: &str = " -> ";
 const RARE_BODY_PERCENT: usize = 25;
@@ -446,7 +447,8 @@ where
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| Error::Diff { detail: NO_STAGED_IDENTITY.to_owned() })?;
     if staged.is_empty() {
-        return Err(Error::Validation { reason: git_engine::EMPTY_INDEX.to_owned() }.into());
+        let reason = if amend { EMPTY_AMEND } else { git_engine::EMPTY_INDEX };
+        return Err(Error::Validation { reason: reason.to_owned() }.into());
     }
     let basis = CommitSuggestionBasis {
         repository: path,

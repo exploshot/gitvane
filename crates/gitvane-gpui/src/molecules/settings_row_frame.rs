@@ -38,7 +38,7 @@ pub fn settings_row_frame(
                 .min_w_0()
                 .children(details),
         )
-        .child(layout::inline(layout::LOOSE).children(controls))
+        .child(layout::inline(layout::LOOSE).ml_auto().children(controls))
 }
 
 pub fn compact_toggle_row(
@@ -81,13 +81,7 @@ pub fn setting_row_frame(
     if meta.stacked {
         details.push(column.w_full().min_w_0().justify_start().into_any_element());
     } else {
-        controls.push(
-            column
-                .flex_shrink_0()
-                .justify_end()
-                .min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-                .into_any_element(),
-        );
+        controls.push(column.flex_shrink_0().into_any_element());
     }
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };

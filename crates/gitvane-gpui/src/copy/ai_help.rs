@@ -26,7 +26,7 @@ pub const AI_HELP_FIND_BUTTON: &str = "Find";
 pub const AI_HELP_FIND_GROUP: &str = "ai-help-find";
 pub const JOB_FINDING_LOCAL_AI_HELP: &str = "Looking for a local model service";
 pub const AI_HELP_FIND_FAILED: &str = "No local model service could be found";
-pub const AI_HELP_FIND_NONE_FOUND: &str = "No local model service answered on this machine.";
+pub const AI_HELP_FIND_NONE_FOUND: &str = "No local model service answered on this computer.";
 
 pub const AI_HELP_ACCOUNT_LABEL: &str = "Account";
 pub const AI_HELP_ACCOUNT_OPEN_PROVIDERS: &str = "Open model providers";
@@ -43,18 +43,18 @@ pub const AI_HELP_TEST_IDLE: &str = "Not tested yet.";
 pub const AI_HELP_TEST_DIRTY: &str = "Save your changes, then test.";
 pub const AI_HELP_TEST_FAILED_PLACEHOLDER: &str =
     "The test failed; see the message centre for what went wrong.";
-const AI_HELP_TEST_PAID_NOTE: &str = "may cost money";
-const AI_HELP_TEST_LOCAL_NOTE: &str = "stays on this machine";
+const AI_HELP_TEST_PAID_NOTE: &str = "May cost money.";
+const AI_HELP_TEST_LOCAL_NOTE: &str = "It stays on this computer.";
 
 pub fn ai_help_test_result(model: &str, elapsed_ms: u64, paid: bool, local: bool) -> String {
-    let mut parts = vec![format!("{model} answered in {elapsed_ms} ms")];
+    let mut parts = vec![format!("{model} answered in {elapsed_ms} ms.")];
     if local {
         parts.push(AI_HELP_TEST_LOCAL_NOTE.to_owned());
     }
     if paid {
         parts.push(AI_HELP_TEST_PAID_NOTE.to_owned());
     }
-    parts.join(". ")
+    parts.join(" ")
 }
 
 pub const AI_HELP_LOAD_GROUP: &str = "ai-help-load";

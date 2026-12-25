@@ -2156,6 +2156,10 @@ pub enum ConsequenceBlocker {
         #[serde(rename = "checkedRef")]
         checked_ref: String,
     },
+    BranchMergeUnknown {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+    },
     DirtyWorktree,
     NestedRepository {
         path: String,

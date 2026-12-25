@@ -15,6 +15,7 @@ use shared_types::{
 };
 
 use crate::{
+    branch_hygiene::BRANCH_HYGIENE_MAX_WALK_COMMITS,
     discard::replaced_by_decomposed_name,
     merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -40,6 +41,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
+const UNKNOWN_MERGE: &str = "may or may not be merged; the history is too long to check";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -325,13 +327,15 @@ fn delete_branch_internal(
     }
     if !request.force {
         let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
-        if !merged {
+        let doubt = match merged {
+            Some(true) => None,
+            Some(false) => Some(UNMERGED_BRANCH),
+            None => Some(UNKNOWN_MERGE),
+        };
+        if let Some(doubt) = doubt {
             return Err(Error::BranchMutationRefused {
                 branch_name: request.branch_name.clone(),
-                detail: format!(
-                    "{} {UNMERGED_BRANCH}; explicit opt-in required",
-                    request.branch_name
-                ),
+                detail: format!("{} {doubt}; explicit opt-in required", request.branch_name),
             });
         }
     }
@@ -472,7 +476,7 @@ pub fn inspect_context_target(
         } else {
             Some(false)
         };
-        (Some(merged), Some(merge_target), occupied)
+        (merged, Some(merge_target), occupied)
     } else {
         (None, None, None)
     };
@@ -679,7 +683,7 @@ pub(crate) fn branch_merge_status(
     repo: &Repository,
     branch: &Branch<'_>,
     operation: &'static str,
-) -> Result<(bool, String), Error> {
+) -> Result<(Option<bool>, String), Error> {
     let upstream = upstream_target(branch, operation)?;
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
     let fallback_name =
@@ -687,21 +691,24 @@ pub(crate) fn branch_merge_status(
     let mut candidates: Vec<(Oid, String)> = upstream.into_iter().collect();
     candidates.extend(shared_merge_targets(repo, operation)?);
     if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
-        return Ok((true, name.clone()));
+        return Ok((Some(true), name.clone()));
     }
     if candidates.is_empty() {
-        return Ok((false, fallback_name));
+        return Ok((Some(false), fallback_name));
     }
     let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
     for (target, _) in &candidates {
         walk.push(*target).map_err(|err| git_err(operation, err))?;
     }
-    for id in walk {
+    for (visited, id) in walk.enumerate() {
+        if visited == BRANCH_HYGIENE_MAX_WALK_COMMITS {
+            return Ok((None, fallback_name));
+        }
         if id.map_err(|err| git_err(operation, err))? == tip.id() {
-            return Ok((true, fallback_name));
+            return Ok((Some(true), fallback_name));
         }
     }
-    Ok((false, fallback_name))
+    Ok((Some(false), fallback_name))
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

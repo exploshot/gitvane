@@ -173,6 +173,9 @@ fn blocker_sentence(blocker: &ConsequenceBlocker) -> String {
         ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref } => {
             copy::blocker_unmerged(branch_name, checked_ref)
         }
+        ConsequenceBlocker::BranchMergeUnknown { branch_name } => {
+            copy::blocker_merge_unknown(branch_name)
+        }
         ConsequenceBlocker::DirtyWorktree => copy::BLOCKER_DIRTY_WORKTREE.to_owned(),
         ConsequenceBlocker::NestedRepository { path, reason } => {
             copy::blocker_nested_repository(path, reason)

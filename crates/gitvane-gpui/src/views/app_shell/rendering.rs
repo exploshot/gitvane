@@ -187,11 +187,11 @@ impl Render for AppShell {
                     this.palette_key(event, window, cx)
                 }))
                 .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                    this.step_palette(PaletteStep::Previous, cx);
+                    this.step_palette(HighlightStep::Previous, cx);
                     cx.stop_propagation();
                 }))
                 .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                    this.step_palette(PaletteStep::Next, cx);
+                    this.step_palette(HighlightStep::Next, cx);
                     cx.stop_propagation();
                 })),
                 0,

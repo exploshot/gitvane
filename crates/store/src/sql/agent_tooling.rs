@@ -2,19 +2,18 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::agent_tooling::{ModelProvenance, ToolCallRecord};
+use shared_types::agent_tooling::ToolCallRecord;
 
-use crate::agent_records::{StoredAgentRunProvenance, StoredAgentToolCall};
-use crate::engine::{AGENT_RUN_PROVENANCE, AGENT_RUNS, AGENT_TOOL_CALLS, RecordKey, Snapshot};
+use crate::agent_records::StoredAgentToolCall;
+use crate::engine::{AGENT_RUNS, AGENT_TOOL_CALLS, RecordKey, Snapshot};
 use crate::error::store_failure;
 use crate::sql::agent_runs::run_key;
 use crate::sql::error::list_limit_exceeded;
-use crate::sql::subjects::{AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE};
+use crate::sql::subjects::AGENT_TOOL_CALLS_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const APPEND_OPERATION: &str = "agent_tool_call_append";
 const LIST_OPERATION: &str = "agent_tool_call_list";
-const PROVENANCE_OPERATION: &str = "agent_run_provenance_put";
 const INVALID_RECORD: &str = "agent tooling record is invalid";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
 pub const MAX_TOOL_CALLS_PER_RUN: i64 = 10_000;
@@ -86,26 +85,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn put_model_provenance(&self, provenance: &ModelProvenance) -> Result<()> {
-        let payload = payload_bytes_of(provenance)?;
-        let row = StoredAgentRunProvenance {
-            run_id: provenance.run_id().to_hex(),
-            fence: i64::try_from(provenance.fence())
-                .map_err(|_| invalid(PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE))?,
-            record_json: encode(provenance, PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE)?,
-        };
-        self.commit_runs(payload, move |snapshot, writes| {
-            require_run(snapshot, &row.run_id)?;
-            let key = run_key(&row.run_id);
-            match snapshot.get(&AGENT_RUN_PROVENANCE, &key)? {
-                Some(stored) if stored.value == row => Ok(()),
-                Some(_) => Err(stale()),
-                None => writes.put(&AGENT_RUN_PROVENANCE, &key, &row),
-            }
-        })
-        .await
-    }
-
     pub async fn list_tool_calls(&self, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
         let run_hex = run_id.to_hex();
         self.read_runs(move |snapshot| {
@@ -142,10 +121,6 @@ fn decode_call(row: StoredAgentToolCall) -> Result<ToolCallRecord> {
 
 pub async fn append_tool_call(store: &SqlStore, record: &ToolCallRecord) -> Result<()> {
     store.append_tool_call(record).await
-}
-
-pub async fn put_model_provenance(store: &SqlStore, provenance: &ModelProvenance) -> Result<()> {
-    store.put_model_provenance(provenance).await
 }
 
 pub async fn list_tool_calls(store: &SqlStore, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {

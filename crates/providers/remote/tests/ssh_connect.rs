@@ -138,7 +138,8 @@ fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
         std::env::current_exe().unwrap().to_str().unwrap(),
     )
     .unwrap();
-    fs::write(fixture.root.path().join("shim-forward-helper"), HELPER).unwrap();
+    fs::write(fixture.root.path().join("shim-forward-helper"), test_support::sibling_test(HELPER))
+        .unwrap();
     SshConnectConfig {
         ssh_binary: fixture.config.ssh_binary.clone(),
         known_hosts: fixture.config.known_hosts.clone(),

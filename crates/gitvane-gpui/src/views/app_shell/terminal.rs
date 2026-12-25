@@ -260,7 +260,7 @@ impl AppShell {
                 cell_height: theme::TERMINAL_INITIAL_CELL_HEIGHT_PX,
             },
             descriptor_limit: self.terminal.descriptor_limit,
-            environment: std::env::vars_os().collect(),
+            environment: shared_types::child_environment::inherited(),
             shell: None,
         };
         let Some(id) = self.terminal.tabs.open(request) else {
@@ -554,7 +554,7 @@ impl AppShell {
                 cell_height: theme::TERMINAL_INITIAL_CELL_HEIGHT_PX,
             },
             descriptor_limit: self.terminal.descriptor_limit,
-            environment: std::env::vars_os().collect(),
+            environment: shared_types::child_environment::inherited(),
             shell: None,
         };
         self.terminal.tabs.restart(id, request);

@@ -22,14 +22,14 @@ const ISOLATED_TEST_PROCESS: &str = "GV_CREDENTIAL_ISOLATED_TEST";
 const NULL_GIT_CONFIG: &str = "/dev/null";
 
 fn isolated_test(directory: &Path) -> bool {
-    let name = std::thread::current().name().unwrap().to_owned();
+    let name = test_support::this_test();
     if std::env::var(ISOLATED_TEST_PROCESS).as_deref() == Ok(name.as_str()) {
         return true;
     }
     let home = directory.join("home");
     std::fs::create_dir(&home).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &name, "--nocapture"])
+    let output = test_support::test_process(&name)
+        .arg("--nocapture")
         .env(ISOLATED_TEST_PROCESS, &name)
         .env("GIT_CONFIG_GLOBAL", NULL_GIT_CONFIG)
         .env("GIT_CONFIG_SYSTEM", NULL_GIT_CONFIG)
@@ -40,12 +40,7 @@ fn isolated_test(directory: &Path) -> bool {
         .env_remove("SSH_ASKPASS")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
     false
 }
 

@@ -67,7 +67,7 @@ pub use input_field::{
     name_input_field, search_counter, search_key, search_state,
 };
 pub use label::{
-    caps_title, heading, marked_text, meta_text, mono_text, muted_text, section_title,
+    caps_title, clamped_text, heading, marked_text, meta_text, mono_text, muted_text, section_title,
 };
 pub use lane_canvas::{
     EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,

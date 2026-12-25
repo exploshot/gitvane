@@ -214,6 +214,7 @@ impl RepositoryView {
         let id = selected.id.clone();
         let planned = selected.plan.is_some();
         let known = selected.snapshot.clone();
+        let reported = known.as_ref().and_then(|known| known.detail.problem.clone());
         let loading = self.runtime.ci_run(session, id.clone(), known, selected.plan.clone());
         let apply = move |view: &mut Self, outcome: Result<CiRunRead>, cx: &mut Context<Self>| {
             match outcome {
@@ -222,12 +223,21 @@ impl RepositoryView {
                         CiRunRead::Fresh { plan, .. } if !planned => plan.problem.clone(),
                         CiRunRead::Fresh { .. } | CiRunRead::Gone | CiRunRead::Unchanged => None,
                     };
+                    let partial = match &read {
+                        CiRunRead::Fresh { snapshot, .. } => snapshot.detail.problem.clone(),
+                        CiRunRead::Gone | CiRunRead::Unchanged => None,
+                    };
                     let gone = read == CiRunRead::Gone;
                     if !view.ci.model.apply_run(generation, &id, read) {
                         return;
                     }
                     if let Some(problem) = problem {
                         push_note(&view.messages, copy::CI_GRAPH_FAILED, Some(problem), cx);
+                    }
+                    if let Some(partial) =
+                        partial.filter(|partial| reported.as_ref() != Some(partial))
+                    {
+                        push_note(&view.messages, copy::CI_RUN_PARTIAL, Some(partial), cx);
                     }
                     if gone {
                         push_note(&view.messages, copy::CI_RUN_REMOVED, None, cx);
@@ -308,7 +318,7 @@ impl RepositoryView {
                         selected.steps = Some((job_id, steps));
                     }
                 }
-                Err(error) => view.report_operation_error(copy::CI_RUN_FAILED, &error, cx),
+                Err(error) => view.report_operation_error(copy::CI_STEPS_FAILED, &error, cx),
             }
             cx.notify();
         });

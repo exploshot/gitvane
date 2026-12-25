@@ -133,22 +133,28 @@ pub fn inventory_with_direct(
     Ok(LockInventory { inventory, direct: rows, omitted: truncated, notices })
 }
 
+type Versioned<'a> = (&'a DependencyIdentity, &'a str);
+
 pub fn diff_inventories(
     (base, base_rows): (&DependencyInventory, &[DependencyInsight]),
     (head, head_rows): (&DependencyInventory, &[DependencyInsight]),
     incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyInventoryDiff> {
     let comparison = compare_dependencies_with(base_rows, head_rows, incomplete)?;
-    let base_nodes = by_identity(base);
-    let head_nodes = by_identity(head);
+    let unlocked: BTreeSet<IdentityKey> = base_rows
+        .iter()
+        .chain(head_rows)
+        .filter(|row| row.resolution_state == ResolutionState::LockfileMissing)
+        .map(|row| identity_key(&row.identity))
+        .collect();
+    let base_versions = versions(base, base_rows, &unlocked);
+    let head_versions = versions(head, head_rows, &unlocked);
     let (base_advisories, head_advisories) = (advisories(base_rows), advisories(head_rows));
-    let keys: BTreeSet<_> = base_nodes.keys().chain(head_nodes.keys()).collect();
+    let keys: BTreeSet<_> = base_versions.keys().chain(head_versions.keys()).collect();
     let mut changed = Vec::new();
     for key in keys {
-        let bases: Vec<&DependencyNode> =
-            base_nodes.get(key).into_iter().flatten().copied().collect();
-        let heads: Vec<&DependencyNode> =
-            head_nodes.get(key).into_iter().flatten().copied().collect();
+        let bases: Vec<Versioned> = base_versions.get(key).into_iter().flatten().copied().collect();
+        let heads: Vec<Versioned> = head_versions.get(key).into_iter().flatten().copied().collect();
         let (removed, added) = (unmatched(&bases, &heads), unmatched(&heads, &bases));
         let pairs: Vec<_> = if bases.is_empty() || heads.is_empty() {
             if incomplete.is_some() {
@@ -174,9 +180,9 @@ pub fn diff_inventories(
         let introduced = affecting(&comparison.introduced, head_advisories.get(key));
         let fixed = affecting(&comparison.fixed, base_advisories.get(key));
         changed.extend(pairs.into_iter().filter_map(|(before, after)| {
-            let version = |node: Option<&DependencyNode>| node.map(|n| n.resolved_version.clone());
-            after.or(before).map(|node| DependencyDelta {
-                identity: node.identity.clone(),
+            let version = |side: Option<Versioned>| side.map(|(_, version)| version.to_owned());
+            after.or(before).map(|(identity, _)| DependencyDelta {
+                identity: identity.clone(),
                 from: version(before),
                 to: version(after),
                 introduced: introduced.clone(),
@@ -213,12 +219,25 @@ fn affecting(
         .collect()
 }
 
-fn by_identity(inventory: &DependencyInventory) -> BTreeMap<IdentityKey, Vec<&DependencyNode>> {
-    let mut nodes: BTreeMap<_, Vec<&DependencyNode>> = BTreeMap::new();
-    for node in &inventory.nodes {
-        nodes.entry(identity_key(&node.identity)).or_default().push(node);
+fn versions<'a>(
+    inventory: &'a DependencyInventory,
+    rows: &'a [DependencyInsight],
+    unlocked: &BTreeSet<IdentityKey>,
+) -> BTreeMap<IdentityKey, Vec<Versioned<'a>>> {
+    let locked = inventory
+        .nodes
+        .iter()
+        .map(|node| (&node.identity, node.resolved_version.as_str()))
+        .filter(|(identity, _)| !unlocked.contains(&identity_key(identity)));
+    let declared = rows
+        .iter()
+        .filter(|row| unlocked.contains(&identity_key(&row.identity)))
+        .map(|row| (&row.identity, row.declared.raw.as_str()));
+    let mut grouped: BTreeMap<_, Vec<Versioned>> = BTreeMap::new();
+    for (identity, version) in locked.chain(declared) {
+        grouped.entry(identity_key(identity)).or_default().push((identity, version));
     }
-    nodes
+    grouped
 }
 
 fn truncate(documents: &mut Documents) -> bool {
@@ -236,29 +255,21 @@ fn truncate(documents: &mut Documents) -> bool {
     true
 }
 
-fn pairable(removed: &[&DependencyNode], added: &[&DependencyNode]) -> bool {
-    let semver = |nodes: &[&DependencyNode]| {
-        nodes.iter().filter(|node| semver::Version::parse(&node.resolved_version).is_ok()).count()
+fn pairable(removed: &[Versioned], added: &[Versioned]) -> bool {
+    let semver = |sides: &[Versioned]| {
+        sides.iter().filter(|(_, version)| semver::Version::parse(version).is_ok()).count()
     };
-    let uniform = |count: usize, nodes: &[&DependencyNode]| count == 0 || count == nodes.len();
+    let uniform = |count: usize, sides: &[Versioned]| count == 0 || count == sides.len();
     let (before, after) = (semver(removed), semver(added));
     removed.len() == added.len()
         && (before == after || (uniform(before, removed) && uniform(after, added)))
 }
 
-fn unmatched<'a>(
-    nodes: &[&'a DependencyNode],
-    other: &[&DependencyNode],
-) -> Vec<&'a DependencyNode> {
-    let known: BTreeSet<&str> = other.iter().map(|node| node.resolved_version.as_str()).collect();
-    let mut unmatched: Vec<_> = nodes
-        .iter()
-        .copied()
-        .filter(|node| !known.contains(node.resolved_version.as_str()))
-        .collect();
-    unmatched.sort_by_cached_key(|node| {
-        (semver::Version::parse(&node.resolved_version).ok(), node.resolved_version.clone())
-    });
+fn unmatched<'a>(side: &[Versioned<'a>], other: &[Versioned<'a>]) -> Vec<Versioned<'a>> {
+    let known: BTreeSet<&str> = other.iter().map(|(_, version)| *version).collect();
+    let mut unmatched: Vec<_> =
+        side.iter().copied().filter(|(_, version)| !known.contains(version)).collect();
+    unmatched.sort_by_cached_key(|(_, version)| (semver::Version::parse(version).ok(), *version));
     unmatched
 }
 

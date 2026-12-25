@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -526,17 +525,12 @@ async fn declined_consent_persists_nothing_and_keeps_requiring_consent() {
 #[tokio::test(flavor = "current_thread")]
 async fn staged_connector_without_a_grant_refuses_before_staging() {
     if std::env::var_os(STAGED_CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "staged_connector_without_a_grant_refuses_before_staging",
-                "--nocapture",
-            ])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(STAGED_CHILD, "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        test_support::assert_one_test_ran(&output);
         return;
     }
 

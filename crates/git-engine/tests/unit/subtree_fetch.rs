@@ -149,8 +149,8 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
         let temporary_target = temporary.path().join("real-tmp");
         std::fs::create_dir(&temporary_target).unwrap();
         std::os::unix::fs::symlink(&temporary_target, &temporary_link).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "subtrees::mutation::fetch_tests::configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects", "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(TRACE_CHILD, "1")
             .env("TMPDIR", &temporary_link)
             .env("http_proxy", "http://127.0.0.1:1")
@@ -159,9 +159,9 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
             .env("all_proxy", "http://127.0.0.1:1")
             .env("no_proxy", "")
             .env("NO_PROXY", "")
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed;"));
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
         return;
     }
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

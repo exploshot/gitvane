@@ -71,6 +71,7 @@ fn fail(stage: &str, error: impl Display) -> ! {
 }
 
 fn main() {
+    gpui::set_child_command_filter(shared_types::child_environment::clean);
     workspace_runtime::agent_run_launch::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {

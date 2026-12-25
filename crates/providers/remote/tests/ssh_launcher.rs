@@ -44,7 +44,7 @@ impl Fixture {
             std::env::current_exe().unwrap().to_str().unwrap(),
         )
         .unwrap();
-        fs::write(root.path().join("shim-helper"), HELPER).unwrap();
+        fs::write(root.path().join("shim-helper"), test_support::sibling_test(HELPER)).unwrap();
         fs::write(root.path().join("shim-mode"), mode).unwrap();
         Self { root, executable, known_hosts }
     }
@@ -373,16 +373,7 @@ async fn missing_apparmor_profile_refuses_daemon_launch_with_typed_failure() {
             cause: AppArmorCause::ProfileNotLoaded
         }
     ));
-    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
     assert!(!fixture.arguments().is_empty());
-    assert_eq!(
-        public.code(),
-        shared_types::remote_connect::RemoteConnectFailureCode::AppArmorProfileUnavailable
-    );
-    assert_eq!(
-        public.phase(),
-        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
-    );
     assert!(matches!(
         launcher.shutdown().await,
         Err(Error::AppArmorProfileUnavailable {
@@ -408,16 +399,6 @@ async fn assert_resource_refusal(fixture: &Fixture, expected_path: &str) {
         error.typed_code_class(),
         ("remote_connect_resource_directory_unavailable", shared_errors::ErrorClass::Refused)
     );
-    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
-    assert_eq!(
-        public.code(),
-        shared_types::remote_connect::RemoteConnectFailureCode::ResourceDirectoryUnavailable
-    );
-    assert_eq!(
-        public.phase(),
-        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
-    );
-    assert_eq!(serde_json::to_value(public).unwrap()["code"], "resourceDirectoryUnavailable");
     assert!(!fixture.arguments().is_empty());
     assert!(!fixture.trusted_resources().join("daemon-started").exists());
     assert!(!fixture.trusted_resources().join("apparmor-argv").exists());

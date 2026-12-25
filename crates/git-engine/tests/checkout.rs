@@ -124,6 +124,30 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
 }
 
 #[test]
+fn a_merge_beyond_the_walk_bound_is_not_known_and_is_not_called_merged() {
+    let fixture = BareRemoteFixture::new("merge-walk-bound");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let commit_on_head = || {
+        let parent = fixture.local.head().unwrap().peel_to_commit().unwrap();
+        let tree = parent.tree().unwrap();
+        fixture
+            .local
+            .commit(Some("HEAD"), &signature, &signature, TOPIC, &tree, &[&parent])
+            .unwrap()
+    };
+    let old = commit_on_head();
+    create(&fixture, TOPIC, &old.to_string()).unwrap();
+    for _ in 0..=git_engine::BRANCH_HYGIENE_MAX_WALK_COMMITS {
+        commit_on_head();
+    }
+    let state = inspect_context_target(repo_path(&fixture), &old.to_string(), Some(TOPIC)).unwrap();
+    assert_eq!(state.branch_merged, None);
+    let names = [TOPIC.to_owned()];
+    assert_eq!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap(), [TOPIC]);
+    assert!(matches!(delete(&fixture, TOPIC, false), Err(Error::BranchMutationRefused { .. })));
+}
+
+#[test]
 fn context_target_reports_whether_a_commit_reached_a_remote() {
     let fixture = BareRemoteFixture::new("context-target-remote");
     let initial = fixture.local.head().unwrap().target().unwrap();

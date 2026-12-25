@@ -38,8 +38,25 @@ impl StackModel {
         let other_stack = |id: &StackId| selected != Some(id.as_str());
         if self.preview.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
             || self.submission.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
+            || self
+                .land_offer
+                .as_ref()
+                .is_some_and(|(offer, _)| other_stack(&offer.preview.stack_id))
         {
             self.clear_restack_preview();
+        }
+        let layers = |stack: Option<&Stack>| {
+            stack.map(|stack| {
+                stack
+                    .nodes
+                    .iter()
+                    .map(|node| (node.branch_name.clone(), node.tip_oid.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let shown = self.data.as_ref().and_then(|data| data.selected.as_ref());
+        if shown.is_some() && layers(shown) != layers(data.selected.as_ref()) {
+            self.landed = None;
         }
         self.trim_disclosures(&data);
         if data.operations.is_empty() && data.recoverable_operations.is_empty() {
@@ -456,6 +473,8 @@ impl StackModel {
     pub fn clear_restack_preview(&mut self) {
         self.preview = None;
         self.submission = None;
+        self.land_offer = None;
+        self.landed = None;
     }
 
     pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
@@ -693,6 +712,9 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
+            sections.can_land = pull_requests_linked
+                && selected.nodes.iter().any(|node| node.provider_binding.is_some());
+            sections.can_continue_land = self.can_continue_land(&selected.id);
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }
@@ -712,6 +734,7 @@ impl StackModel {
             sections.submission_projection = submission_projection(submission);
             sections.submission_actions = submission_actions(submission);
         }
+        sections.land_dialog = self.land_dialog();
         StackBody::Sections(Box::new(sections))
     }
 
@@ -787,7 +810,10 @@ impl StackModel {
                         Some(linked_chip) => linked_chip,
                         None => ci_cell(summary),
                     },
-                    sync: sync_chip(outcome),
+                    sync: match self.land_state_chip(&selected.id, &node.branch_name) {
+                        Some(landing) => landing,
+                        None => sync_chip(outcome),
+                    },
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
@@ -1131,7 +1157,7 @@ impl StackModel {
         Ok(stack.id.as_str().to_owned())
     }
 
-    fn selected(&self) -> Result<&Stack, StackRefusal> {
+    pub(super) fn selected(&self) -> Result<&Stack, StackRefusal> {
         self.data.as_ref().and_then(|data| data.selected.as_ref()).ok_or(StackRefusal::NoSelection)
     }
 
@@ -1161,6 +1187,12 @@ impl StackModel {
                 warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
                 confirm: copy::STACK_ACTION_SUBMIT,
                 subject: self.submit_subject(preview),
+            }),
+            Pending::MarkMerged { subject, .. } => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_MARK_MERGED_TITLE,
+                warning: copy::STACK_CONFIRM_MARK_MERGED_WARNING,
+                confirm: copy::STACK_ACTION_MARK_MERGED,
+                subject: subject.clone(),
             }),
             Pending::Import(tool, preview) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_IMPORT_TITLE,
@@ -1214,6 +1246,9 @@ impl StackModel {
             Pending::RefreshCheckout(id, _) => Some(StackPlan::RefreshCheckout(id)),
             Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
+            Pending::MarkMerged { stack_id, branch_name, .. } => {
+                Some(StackPlan::MarkMerged { stack_id, branch_name })
+            }
         }
     }
 

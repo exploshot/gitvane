@@ -199,3 +199,71 @@ async fn forgejo_jobs_take_their_times_from_the_task_list() {
     assert!(job.needs.is_empty());
     transport.assert_exhausted(5);
 }
+
+fn forgejo_run(started: &str) -> Value {
+    json!({"id":5,"workflow_id":"ci.yml","status":"success","commit_sha":HEAD,"started":started})
+}
+
+#[tokio::test]
+async fn forgejo_run_stays_readable_without_the_task_list() {
+    let jobs = json!([{"id":9,"run_id":5,"attempt":1,"name":"unit","needs":null,
+        "runs_on":["docker"],"task_id":77,"status":"success"}]);
+    let transport = ScriptedTransport::new(vec![
+        response(repository("https://codeberg.org")),
+        response(forgejo_run(STARTED)),
+        response(jobs),
+        response(repository("https://codeberg.org")),
+        status(StatusCode::NOT_FOUND),
+    ]);
+    let adapter = ForgejoAdapter::new(connected(ProviderKind::Forgejo, &transport)).unwrap();
+    let snapshot =
+        adapter.ci_run(&identity(ProviderKind::Forgejo), "5", None).await.unwrap().unwrap();
+    assert_eq!(snapshot.detail.jobs.len(), 1);
+    assert_eq!(snapshot.detail.jobs[0].started_at, None);
+    assert!(snapshot.detail.problem.is_some());
+    assert_eq!(snapshot.jobs_validator, None);
+    transport.assert_exhausted(5);
+}
+
+#[tokio::test]
+async fn forgejo_zero_time_west_of_utc_means_not_started() {
+    let transport = ScriptedTransport::new(vec![
+        response(repository("https://codeberg.org")),
+        response(forgejo_run("1969-12-31T19:00:00-05:00")),
+        response(json!([])),
+    ]);
+    let adapter = ForgejoAdapter::new(connected(ProviderKind::Forgejo, &transport)).unwrap();
+    let snapshot =
+        adapter.ci_run(&identity(ProviderKind::Forgejo), "5", None).await.unwrap().unwrap();
+    assert_eq!(snapshot.detail.run.started_at, None);
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn forgejo_without_a_single_job_route_has_no_steps() {
+    let transport = ScriptedTransport::new(vec![
+        response(repository("https://codeberg.org")),
+        status(StatusCode::NOT_FOUND),
+    ]);
+    let adapter = ForgejoAdapter::new(connected(ProviderKind::Forgejo, &transport)).unwrap();
+    let steps = adapter.ci_job_steps(&identity(ProviderKind::Forgejo), "9").await.unwrap();
+    assert!(steps.is_empty());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_run_stays_readable_without_trigger_jobs_and_graph() {
+    let transport = ScriptedTransport::new(vec![
+        response(pipeline()),
+        response(jobs(2)),
+        status(StatusCode::FORBIDDEN),
+        status(StatusCode::NOT_FOUND),
+    ]);
+    let adapter = GitlabAdapter::new(connected(ProviderKind::GitLab, &transport)).unwrap();
+    let snapshot =
+        adapter.ci_run(&identity(ProviderKind::GitLab), "7", None).await.unwrap().unwrap();
+    assert_eq!(snapshot.detail.jobs.len(), 2);
+    assert!(snapshot.detail.problem.is_some());
+    assert_eq!(snapshot.jobs_validator, None);
+    transport.assert_exhausted(4);
+}

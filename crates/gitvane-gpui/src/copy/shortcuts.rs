@@ -38,6 +38,7 @@ pub const PALETTE_USE_FAILED: &str = "Command use counts could not be saved";
 pub const COMMAND_NOT_FOUND: &str = "The command is no longer available";
 pub const PALETTE_NO_MATCHES: &str = "Nothing matches your search.";
 pub const PALETTE_SECTION_COMMANDS: &str = "Commands";
+pub const PALETTE_SECTION_MOST_USED: &str = "Most used";
 pub const PALETTE_SECTION_SIMILAR: &str = "Similar";
 pub const PALETTE_SECTION_REPOSITORIES: &str = "Repositories";
 pub const PALETTE_SECTION_REFS: &str = "Branches and tags";

@@ -1,3 +1,4 @@
+use super::git::loss_text;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -5,7 +6,10 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection, WorkingTreeStatus};
+use shared_types::{
+    DestructiveOperation, DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection,
+    WorkingTreeStatus,
+};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -206,10 +210,15 @@ pub async fn restore(
     confirm_without_backup: bool,
     target: &Target,
 ) -> Result<Output, Failure> {
-    if !yes {
-        return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
-    }
     let paths = path_arguments(&paths, target)?;
+    let operation = DestructiveOperation::DiscardFiles { paths: paths.clone() };
+    let loss = loss_text(target, operation).await;
+    if !yes {
+        return Err(Failure::LocalWithWarning {
+            error: Box::new(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }),
+            warning: loss,
+        });
+    }
     let operation = MutationOperation::RestorePaths {
         paths: paths.clone(),
         confirm_without_backup,
@@ -219,7 +228,8 @@ pub async fn restore(
     expect_mutation!(result, RestorePaths(discard), RESTORE_COMMAND);
     let mut text = views::path_action(RESTORED, &paths);
     text.push_str(&views::discard_note(&discard));
-    Output::new(RESTORE_COMMAND, &RestoreOutput { paths, discard }, text)
+    let output = Output::new(RESTORE_COMMAND, &RestoreOutput { paths, discard }, text)?;
+    Ok(output.with_warning(Some(loss)))
 }
 
 async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {

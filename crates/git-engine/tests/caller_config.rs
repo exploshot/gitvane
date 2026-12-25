@@ -61,20 +61,12 @@ fn caller_overlay_matches_git() {
         "levels",
     ];
     for case in cases {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "caller_config::overlay_child", "--nocapture"])
+        let output = test_support::test_process(&test_support::sibling_test("overlay_child"))
+            .args(["--ignored", "--nocapture"])
             .env(CHILD, case)
             .output()
             .unwrap();
-        assert!(
-            String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test")
-        );
-        assert!(
-            output.status.success(),
-            "{case}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        test_support::assert_one_test_ran(&output);
     }
 }
 

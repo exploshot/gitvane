@@ -642,6 +642,20 @@ fn line_offsets(content: &[u8]) -> Vec<usize> {
     offsets
 }
 
+fn normalized_lines(content: &[u8]) -> Vec<u8> {
+    content
+        .split_inclusive(|byte| *byte == b'\n')
+        .flat_map(|line| {
+            let mut line = line.to_vec();
+            while matches!(line.last(), Some(b'\r' | b'\n')) {
+                line.pop();
+            }
+            line.push(b'\n');
+            line
+        })
+        .collect()
+}
+
 fn side_line_provenance(
     ours: Option<&ConflictBlob>,
     theirs: Option<&ConflictBlob>,
@@ -758,9 +772,11 @@ fn side_hunk_ranges(
     if projection_hunks.len() != hunks.len() {
         return Ok(None);
     }
+    let projection = normalized_lines(projection);
+    let side = normalized_lines(&blob.content);
     let mut options = DiffOptions::new();
     options.context_lines(0).interhunk_lines(0);
-    let patch = Patch::from_buffers(projection, None, &blob.content, None, Some(&mut options))
+    let patch = Patch::from_buffers(&projection, None, &side, None, Some(&mut options))
         .map_err(|err| conflict_err(path, "conflict_side_diff", err.message()))?;
     let mut changes = Vec::with_capacity(patch.num_hunks());
     for index in 0..patch.num_hunks() {
@@ -773,7 +789,7 @@ fn side_hunk_ranges(
         let start = if old_lines == 0 { old_start } else { old_start.saturating_sub(1) };
         changes.push((start, old_lines, new_lines));
     }
-    let offsets = line_offsets(&blob.content);
+    let offsets = line_offsets(&side);
     let mut ranges = Vec::with_capacity(hunks.len());
     for (range, hunk) in projection_hunks.iter().zip(hunks) {
         let mut shift = 0isize;
@@ -789,7 +805,7 @@ fn side_hunk_ranges(
         let Some(end_line) = range.end_line.checked_add_signed(shift) else { return Ok(None) };
         let Some(start_byte) = offsets.get(start_line) else { return Ok(None) };
         let Some(end_byte) = offsets.get(end_line) else { return Ok(None) };
-        if blob.content.get(*start_byte..*end_byte) != Some(content(hunk)) {
+        if side.get(*start_byte..*end_byte) != Some(normalized_lines(content(hunk)).as_slice()) {
             return Ok(None);
         }
         ranges.push(ConflictEditorHunk { start_line, end_line });

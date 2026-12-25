@@ -365,7 +365,12 @@ impl RepositoryJob {
         if message.as_ref().is_some_and(unfit) {
             return Err(rejected(CompanionRejection::MessageInvalid));
         }
-        let request = StashSaveRequest { message, include_untracked: untracked, keep_index: false };
+        let request = StashSaveRequest {
+            message,
+            include_untracked: untracked,
+            keep_index: false,
+            paths: Vec::new(),
+        };
         let operation = MutationOperation::SaveStash { request };
         self.mutate(operation, move |path| same_files(path, &seen)).await?;
         Ok(())
@@ -666,7 +671,6 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         Error::PullConflict { .. } | Error::RebaseConflict { .. } => Refused::PullConflicts,
         Error::StashMutationRefused { reason, .. } => match reason {
             StashMutationRefusal::NoLocalChanges => Refused::NothingToStash,
-            StashMutationRefusal::MissingIdentity => Refused::IdentityMissing,
             StashMutationRefusal::ConflictsOnApply { .. } => Refused::StashConflicts,
             StashMutationRefusal::LocalChangesWouldBeOverwritten { .. } => {
                 Refused::LocalChangesInTheWay
@@ -677,7 +681,12 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             | StashMutationRefusal::MarkedFilesChanged { .. }
             | StashMutationRefusal::UnsavedFilesInUntrackedFolder { .. }
             | StashMutationRefusal::UntrackedFilesReplaced { .. }
-            | StashMutationRefusal::RenamedFileChanged { .. } => Refused::StashRefused,
+            | StashMutationRefusal::UntrackedFilesAlreadyTracked { .. }
+            | StashMutationRefusal::RenamedFileChanged { .. }
+            | StashMutationRefusal::PathsConflicted { .. }
+            | StashMutationRefusal::PathsNotSeparable { .. }
+            | StashMutationRefusal::UntrackedNotIncluded { .. } => Refused::StashRefused,
+            StashMutationRefusal::FilesChangedWhileSaved { .. } => Refused::StashSavedFilesKept,
         },
         Error::SwitchMutationRefused { reason, .. } => match reason {
             SwitchMutationRefusal::FilesInTheWay { ref ignored, .. } if !ignored.is_empty() => {

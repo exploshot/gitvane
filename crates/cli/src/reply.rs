@@ -3,7 +3,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{
-    Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, SwitchMutationRefusal,
+    CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal,
+    RemoteCloneRefusal, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
 use shared_types::remote_clone::CloneFailure;
@@ -52,6 +53,8 @@ const MODEL_KEY_NOT_CHOSEN_NEXT_STEPS: &str = "; next: gv account model list, th
     model automatic <account-id> <subscription-first|subscription-only|api-key-first>";
 const FILES_IN_THE_WAY_NEXT_STEPS: &str = "; next: gv stash save [--include-untracked]; gv switch \
     also takes --stash, --carry or --return, and --include-untracked";
+const SIGN_IN_SET_ASIDE_NEXT_STEPS: &str =
+    "next: gv account set-aside-sign-ins, then sign in again";
 const CLONE_CHECKOUT_MESSAGE: &str =
     "the repository was cloned, but its files could not be checked out; retry the checkout in";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
@@ -85,6 +88,17 @@ fn with_next_steps(code: &str, message: String) -> String {
     }
 }
 
+pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
+    match failure {
+        Failure::Remote { code, class, message } => Failure::Remote {
+            code,
+            class,
+            message: format!("{message}{FILES_IN_THE_WAY_NEXT_STEPS}"),
+        },
+        other => other,
+    }
+}
+
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {
@@ -96,7 +110,17 @@ fn with_error_hint(error: &Error, message: String) -> String {
                 | SwitchMutationRefusal::UntrackedConsentRequired { .. },
             ..
         } => format!("{message}{FILES_IN_THE_WAY_NEXT_STEPS}"),
+        Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::Unopenable,
+        } => format!("{message}{}", sign_in_file_hint()),
         _ => message,
+    }
+}
+
+pub(crate) fn sign_in_file_hint() -> String {
+    match providers::credential_store::sign_in_file_path() {
+        Ok(path) => format!("; file: {}; {SIGN_IN_SET_ASIDE_NEXT_STEPS}", path.display()),
+        Err(cause) => format!("; {SIGN_IN_SET_ASIDE_NEXT_STEPS} ({cause})"),
     }
 }
 

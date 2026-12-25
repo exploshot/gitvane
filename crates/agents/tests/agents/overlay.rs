@@ -4,7 +4,6 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -571,10 +570,8 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     let package_before =
         fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package");
     let ready = worktree.path().join("ready");
-    let mut child = Command::new(std::env::current_exe().expect("test executable"))
-        .arg("killed_native_guest_reconciles_layer_and_inventories_files")
-        .arg("--nocapture")
-        .arg("--ignored")
+    let mut child = git_fixtures::test_process(&git_fixtures::this_test())
+        .args(["--nocapture", "--ignored"])
         .env(CHILD, "1")
         .env(WORKTREE, worktree.path())
         .env(READY, &ready)

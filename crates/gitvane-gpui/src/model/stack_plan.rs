@@ -3,8 +3,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gitvane_core::stack_plan::{
-    StackNameFault, layer_bases, layer_branch, layer_faults, stack_name_fault,
+    PlanSeed, StackNameFault, layer_bases, layer_branch, layer_faults, seeded_draft,
+    stack_name_fault,
 };
+use shared_errors::Result;
+use shared_types::{BranchRef, RefKind};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -157,6 +160,7 @@ pub struct StackPlanModel {
     creating: bool,
     name_touched: bool,
     touched_layers: BTreeSet<u64>,
+    seed: Option<PlanSeed>,
 }
 
 impl StackPlanModel {
@@ -186,6 +190,7 @@ impl StackPlanModel {
     pub fn load_failed(&mut self) {
         self.load = PlanLoad::Failed;
         self.open_requested = false;
+        self.seed = None;
     }
 
     fn request_open(&mut self) -> PlanEffect {
@@ -199,13 +204,33 @@ impl StackPlanModel {
         PlanEffect::Load
     }
 
-    pub fn opened(&mut self, trunk: String) {
+    pub fn seed(&mut self, seed: PlanSeed) {
+        self.seed = Some(seed);
+    }
+
+    pub fn drop_seed(&mut self) {
+        self.seed = None;
+    }
+
+    pub fn opened(&mut self, trunk: String, branches: &[BranchRef]) -> Result<()> {
         self.trunk = trunk;
         self.open = true;
-        if self.draft.is_none() {
+        let seeded = self.seed.take().map(|seed| {
+            let tip = branches
+                .iter()
+                .find(|branch| branch.kind == RefKind::LocalBranch && branch.name == seed.branch)
+                .map(|branch| branch.target_sha.as_str());
+            seeded_draft(self.draft.clone(), &seed, tip)
+        });
+        if self.draft.is_none() && !matches!(seeded, Some(Ok(_))) {
             self.draft =
                 Some(StackPlanDraft { display_name: String::new(), layers: vec![blank_layer(1)] });
         }
+        if let Some(draft) = seeded {
+            self.draft = Some(draft?);
+            self.touch_all();
+        }
+        Ok(())
     }
 
     fn close(&mut self) {

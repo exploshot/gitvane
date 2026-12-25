@@ -1,5 +1,7 @@
 #[path = "../account_registry.rs"]
 mod account_registry;
+#[path = "../advisory_severity.rs"]
+mod advisory_severity;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
 #[path = "../agent_lease_advisory.rs"]
@@ -14,6 +16,8 @@ mod agent_tooling;
 mod branch_integration_contract;
 #[path = "../branch_integration_settings.rs"]
 mod branch_integration_settings;
+#[path = "../child_environment.rs"]
+mod child_environment;
 #[path = "../code_retrieval.rs"]
 mod code_retrieval;
 #[path = "../companion.rs"]

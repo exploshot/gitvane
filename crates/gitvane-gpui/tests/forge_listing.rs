@@ -22,7 +22,12 @@ impl Render for Host {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let actions = self.actions.clone();
         let handler: ForgeHandler = Rc::new(move |action, _| actions.borrow_mut().push(action));
-        forge_repositories(&self.browser, ForgeRowMode::CloneEach, &self.scroll, &handler)
+        forge_repositories(
+            &self.browser,
+            ForgeRowMode::CloneEach { folder: "/clones" },
+            &self.scroll,
+            &handler,
+        )
     }
 }
 

@@ -87,13 +87,14 @@ impl RepositoryRuntime {
                 },
             )
             .await?;
-            let DraftSave { binding, base_oid, head_oid, edit } = save;
+            let DraftSave { binding, base_oid, head_oid, anchor_base, edit } = save;
             let place = DraftPlace {
                 pull_request_id: binding.pull_request_id,
                 local_repository_id: binding.local_repository_id,
                 repo_path: binding.repo_path,
                 base_oid,
                 head_oid,
+                anchor_base,
             };
             change_review_draft_impl(environment.store(), &SystemClock, place, draft_change(edit))
                 .await

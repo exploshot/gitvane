@@ -12,6 +12,7 @@ fn consequence(remote_rewrite: RemoteRewrite) -> OperationConsequence {
         discarded_paths: Vec::new(),
         changed_paths: Vec::new(),
         removed_worktree_paths: Vec::new(),
+        loss: None,
         truncated: false,
         blockers: Vec::new(),
         remote_rewrite: Some(remote_rewrite),

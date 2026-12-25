@@ -3,11 +3,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, ElementId, Entity, FocusHandle, MouseButton,
-    MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Deferred, Div, ElementId, Entity, FocusHandle,
+    MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 
-use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
+use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface, tab_reachable};
 use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP};
 use crate::model::HighlightStep;
 use crate::molecules::IssueHover;
@@ -53,11 +54,11 @@ pub fn popover_host(
 pub fn open_on_arrows(
     trigger: Stateful<Div>,
     open: bool,
-    on_open: impl Fn(&mut App) + 'static,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    trigger.tab_index(0).on_key_down(move |event, _, cx| {
+    tab_reachable(trigger).on_key_down(move |event, window, cx| {
         if !open && matches!(event.keystroke.key.as_str(), KEY_DOWN | KEY_UP) {
-            on_open(cx);
+            on_open(&ClickEvent::default(), window, cx);
             cx.stop_propagation();
         }
     })
@@ -160,15 +161,16 @@ pub fn dropdown_host(
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
                     focus.borrow().iter().for_each(|state| return_focus(state, window, cx));
                     cx.stop_propagation();
-                } else if !typing(window)
-                    && matches!(pressed, KEY_ENTER | KEY_SPACE)
+                } else if (pressed == KEY_ENTER || pressed == KEY_SPACE && !typing(window))
                     && context_is_active(window, PANEL_KEY_CONTEXT)
                 {
                     let picking = window.focused(cx);
                     focus.borrow().iter().for_each(|state| {
                         state.update(cx, |state, _| state.picking = picking.clone())
                     });
-                    cx.stop_propagation();
+                    if !typing(window) {
+                        cx.stop_propagation();
+                    }
                 } else if !typing(window)
                     && let Some(step) = HighlightStep::from_key(pressed)
                 {
@@ -210,8 +212,10 @@ impl RenderOnce for TriggerFocus {
             if picked.is_some() && picked == window.focused(cx) {
                 return_focus(&state, window, cx);
             }
+            remember_opener(&state, window, cx);
         }
         let handle = state.read(cx).handle.clone();
+        let pressed = state.clone();
         *self.slot.borrow_mut() = Some(state);
         div()
             .track_focus(&handle)
@@ -219,9 +223,16 @@ impl RenderOnce for TriggerFocus {
                 if !handle.contains_focused(window, cx) {
                     window.focus(&handle, cx);
                 }
+                remember_opener(&pressed, window, cx);
             })
             .child(self.trigger)
     }
+}
+
+fn remember_opener(state: &Entity<TriggerState>, window: &Window, cx: &mut App) {
+    let handle = state.read(cx).handle.clone();
+    let focused = window.focused(cx).filter(|_| handle.contains_focused(window, cx));
+    focused.into_iter().for_each(|focused| state.update(cx, |state, _| state.opener = focused));
 }
 
 type Stops = (FocusHandle, FocusHandle);

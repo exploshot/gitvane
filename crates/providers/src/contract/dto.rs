@@ -115,6 +115,18 @@ pub struct StackPullRequestRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeQueueStanding {
+    NotRequired,
+    Absent,
+    ChecksPending,
+    Conflicting,
+    Queued { position: i64 },
+    Merged { commit: String },
+    MergedOutsideQueue { commit: String },
+    Removed { reason: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderStack {
     pub number: u64,
     pub base_ref: String,

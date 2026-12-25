@@ -122,6 +122,8 @@ pub enum CompanionRejection {
     NoPushTarget,
     #[error("git cannot stash these files")]
     StashRefused,
+    #[error("the stash was saved, but files changed meanwhile and stayed; look at the computer")]
+    StashSavedFilesKept,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

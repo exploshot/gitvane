@@ -22,6 +22,8 @@ pub struct StashSaveRequest {
     pub message: Option<String>,
     pub include_untracked: bool,
     pub keep_index: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

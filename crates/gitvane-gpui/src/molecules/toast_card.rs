@@ -35,7 +35,7 @@ pub struct ToastCardProps {
     pub details_open: bool,
     pub details_max_height_px: f32,
     pub count: usize,
-    pub action: Option<Stateful<Div>>,
+    pub actions: Vec<Stateful<Div>>,
 }
 
 fn technical_details(
@@ -83,7 +83,12 @@ pub fn toast_card(
     let header_extra = (props.count > 1)
         .then(|| repeat_badge(props.count).into_any_element())
         .into_iter()
-        .chain(props.action.map(|action| action.flex_none().underline().into_any_element()))
+        .chain(
+            props
+                .actions
+                .into_iter()
+                .map(|action| action.flex_none().underline().into_any_element()),
+        )
         .collect();
     message_card(MessageCardProps {
         severity_color: props.kind.border(),

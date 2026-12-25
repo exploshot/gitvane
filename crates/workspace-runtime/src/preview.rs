@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,17 +24,21 @@ use shared_types::preview::{
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
-use shared_types::repository_configuration::ResolutionContext;
+use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore};
+use tokio::sync::{OnceCell, watch};
 
 use crate::blocking::run_blocking;
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
+use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
+const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
+const MAX_CACHED_ROUTE_INDEXES: usize = 4;
 pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
@@ -280,6 +285,8 @@ pub fn prepare_preview_workspace_recorded(
 pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
+    stops: Arc<watch::Sender<()>>,
+    route_indexes: Arc<tokio::sync::Mutex<RouteIndexes>>,
     recovery: Result<BTreeMap<PreviewIdentity, PreviewUnavailable>>,
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
@@ -289,6 +296,15 @@ pub struct PreviewService {
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
     guest_layers: Arc<dyn PreviewGuestLayers>,
+}
+
+type RouteIndexes = VecDeque<(RouteIndexKey, Arc<OnceCell<RouteIndex>>)>;
+
+#[derive(Clone, PartialEq, Eq)]
+struct RouteIndexKey {
+    repository_path: String,
+    revision: String,
+    source_prefix: String,
 }
 
 enum PreviewWorkspace {
@@ -796,6 +812,8 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            stops: Arc::new(watch::Sender::new(())),
+            route_indexes: Arc::default(),
             recovery: Ok(BTreeMap::new()),
             launcher: Arc::new(UnavailablePreviewLauncher),
             clock: Arc::new(SystemPreviewClock),
@@ -824,6 +842,8 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            stops: Arc::new(watch::Sender::new(())),
+            route_indexes: Arc::default(),
             recovery,
             launcher,
             clock,
@@ -977,6 +997,85 @@ impl PreviewService {
             Ok(crate::preview_configuration::write_preview_configuration(&path, &proposal))
         })
         .await
+    }
+
+    pub fn copy_configuration(
+        &self,
+        source: PreviewIdentity,
+        target: PreviewIdentity,
+    ) -> Result<()> {
+        let running = self.live.lock().map_err(|_| state_error())?.contains_key(&target);
+        if running
+            || source.repository_identity != target.repository_identity
+            || source.pull_request_id != target.pull_request_id
+        {
+            return Err(invalid());
+        }
+        let proposal = self.settings(source)?.ok_or_else(invalid)?.proposal;
+        let prior = self.settings(target.clone())?.map(|settings| settings.proposal_sha256);
+        let layer = PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal };
+        self.save_proposals(target, vec![layer], ResolutionContext::default(), prior).map(|_| ())
+    }
+
+    pub async fn file_routes(
+        &self,
+        repository_path: &str,
+        revision: String,
+        source_prefix: String,
+        path: String,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<PreviewFileRoutes> {
+        if let Some(scope) = &self.repository_scope {
+            scope.require_granted_repository_path(Path::new(repository_path))?;
+        }
+        let repository_path = repository_path.to_owned();
+        let key = RouteIndexKey { repository_path, revision, source_prefix };
+        let cell = {
+            let mut indexes = self.route_indexes.lock().await;
+            match indexes.iter().find(|(held, _)| *held == key) {
+                Some((_, cell)) => Arc::clone(cell),
+                None => {
+                    let cell = Arc::<OnceCell<RouteIndex>>::default();
+                    indexes.push_back((key.clone(), Arc::clone(&cell)));
+                    if indexes.len() > MAX_CACHED_ROUTE_INDEXES {
+                        indexes.pop_front();
+                    }
+                    cell
+                }
+            }
+        };
+        let index = cell.get_or_try_init(|| self.route_index(key, &cancel)).await?;
+        Ok(index.showing(&path))
+    }
+
+    async fn route_index(&self, key: RouteIndexKey, cancel: &AtomicBool) -> Result<RouteIndex> {
+        let RouteIndexKey { repository_path, revision, source_prefix } = key;
+        let read = {
+            let repository_path = repository_path.clone();
+            move |checkpoint: &dyn Fn() -> Result<()>| {
+                RouteIndex::read(&repository_path, &revision, &source_prefix, checkpoint)
+            }
+        };
+        let (Some(scope), Some(scheduler)) = (&self.repository_scope, &self.scheduler) else {
+            return self.with_repository(&repository_path, || read(&|| Ok(())));
+        };
+        let path = PathBuf::from(&repository_path);
+        let job = mutation_submission_job(named_job_for_scope(PREVIEW_ROUTE_JOB, &path)?)?;
+        let scope = Arc::clone(scope);
+        scheduler
+            .run_owned_cancellable(
+                GitOperationKind::BackgroundRead,
+                Some(path.clone()),
+                Some(job),
+                cancel,
+                move |context| {
+                    let admission = scope.admit(&path)?;
+                    scope.with_valid_admission(&admission, || {
+                        admission.with_binding(|| read(&|| context.checkpoint()))
+                    })
+                },
+            )
+            .await
     }
 
     pub async fn configuration_context(
@@ -1556,6 +1655,7 @@ impl PreviewService {
         capacity: Option<usize>,
     ) -> Result<PreviewStartOutcome> {
         request.validate().map_err(|_| invalid())?;
+        let mut stopped = self.stops.subscribe();
         self.admit_repository(&request.repository_path).await?;
         if self.peer {
             return Ok(PreviewStartOutcome::Unavailable(
@@ -1621,9 +1721,17 @@ impl PreviewService {
         if let Some(reason) = self.preflight().await?.iter().find(|reason| !reason.is_image()) {
             return Ok(PreviewStartOutcome::Unavailable(*reason));
         }
-        self.provision_guest_layers(&proposal).await?;
+        tokio::select! {
+            provisioned = self.provision_guest_layers(&proposal) => provisioned?,
+            Ok(()) = stopped.changed() => {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+            }
+        }
         let session = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
+            if stopped.has_changed().map_err(|_| state_error())? {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+            }
             if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
@@ -2307,6 +2415,7 @@ impl PreviewService {
     }
 
     pub fn stop_every(&self) -> Result<bool> {
+        self.stops.send_replace(());
         let identities: Vec<_> =
             self.live.lock().map_err(|_| state_error())?.keys().cloned().collect();
         let mut stopping = false;

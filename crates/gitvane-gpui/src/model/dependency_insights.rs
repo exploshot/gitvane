@@ -50,7 +50,7 @@ use super::dependency_policy_form::{
     PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use super::{LoadGate, Notice, invalid};
+use super::{CommandPalette, HighlightStep, LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::insights::day_label;
@@ -1002,6 +1002,7 @@ pub(super) struct NodeFacts {
     unreported: bool,
     note: StatusNote,
     risk: RiskGroup,
+    matched: (StatusFacet, RiskGroup, DependencyStatus),
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
@@ -1109,6 +1110,13 @@ fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView>
     update.into_iter().chain(fixes).collect()
 }
 
+const NOT_CHECKED_STATUS: DependencyStatus = short_status(
+    copy::DEPENDENCY_STATUS_NOT_CHECKED,
+    copy::DEPENDENCY_LABEL_NOT_CHECKED,
+    BadgeTone::Neutral,
+    IconName::Search,
+);
+
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
 
@@ -1126,6 +1134,14 @@ const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
 );
 
 impl NodeFacts {
+    fn forget_release_status(&mut self) {
+        (self.facet, self.risk, self.status) = self.matched;
+        self.note = StatusNote::None;
+        if let Some(release) = &mut self.release {
+            release.cooldown_ends_day = None;
+        }
+    }
+
     fn status_unreported(&self) -> bool {
         self.unreported && matches!(self.risk, RiskGroup::Unassessed | RiskGroup::UpToDate)
     }
@@ -1324,7 +1340,7 @@ impl InventoryData {
                     risk_label(
                         risk,
                         self.advisories_offline && self.releases_offline,
-                        state.syncing,
+                        state.syncing || state.reevaluating || state.releases_pending,
                     ),
                     count,
                 )
@@ -1347,6 +1363,12 @@ impl InventoryData {
                 }
             })
         };
+    }
+
+    fn forget_release_statuses(&mut self) {
+        self.shape.take();
+        Arc::make_mut(&mut self.facts).iter_mut().for_each(NodeFacts::forget_release_status);
+        self.refresh_risk();
     }
 
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
@@ -1435,6 +1457,8 @@ struct InventoryState {
     forest: ForestState,
     loads: LoadGate,
     matching: bool,
+    reevaluating: bool,
+    releases_pending: bool,
     listed: Option<MatchedInventory>,
     policy_loads: LoadGate,
     compares: LoadGate,
@@ -1461,7 +1485,7 @@ struct InventoryState {
     group_toggles: BTreeSet<RiskGroup>,
     menu: Option<usize>,
     ref_menu: Option<(RefSide, Vec<String>)>,
-    ref_filter: String,
+    ref_search: CommandPalette,
     compare_selected: Option<usize>,
     base: String,
     head: String,
@@ -1620,25 +1644,31 @@ pub struct DependencyInventoryView {
 fn node_facts(
     node: &DependencyNode,
     insights: &HashMap<&str, Vec<&DependencyInsight>>,
+    online: bool,
 ) -> NodeFacts {
     let insight = insights
         .get(node.identity.name.as_str())
         .and_then(|named| named.iter().find(|insight| insight.identity == node.identity))
         .copied();
     let status = insight.map_or(DependencyInsightStatus::Unknown, |insight| insight.status);
-    let (facet, risk, shown) = match status {
+    let matched = match status {
         DependencyInsightStatus::Vulnerable => {
             (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
         }
         DependencyInsightStatus::Clear => {
             (StatusFacet::Unassessed, RiskGroup::Unassessed, NO_ADVISORIES_STATUS)
         }
+        DependencyInsightStatus::Offline if online => {
+            (StatusFacet::Unassessed, RiskGroup::Unassessed, NOT_CHECKED_STATUS)
+        }
         other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
+    let (facet, risk, shown) = matched;
     NodeFacts {
         facet,
         status: shown,
+        matched,
         unchecked: !matches!(
             status,
             DependencyInsightStatus::Clear | DependencyInsightStatus::Vulnerable
@@ -1704,6 +1734,8 @@ fn inventory_row_view(
         };
         (update_name(update), tone, update == UpdateKind::Major)
     });
+    let awaited = state.reevaluating || state.releases_pending && facts.unreported;
+    let pending = state.matching || (awaited && facts.risk == RiskGroup::Unassessed);
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),
         name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
@@ -1719,14 +1751,14 @@ fn inventory_row_view(
         advisories: facts.findings.len(),
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
-        status: if state.matching {
+        status: if pending {
             status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
         } else {
             facts.status
         },
         advisories_unchecked: state.matching || facts.unchecked,
-        status_unreported: state.matching || facts.status_unreported(),
-        status_note: if state.matching { StatusNote::None } else { facts.note.clone() },
+        status_unreported: pending || facts.status_unreported(),
+        status_note: if pending { StatusNote::None } else { facts.note.clone() },
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
     }
@@ -1847,32 +1879,45 @@ impl DependencyInsightsModel {
     }
 
     pub fn set_ref_menu(&mut self, menu: Option<(RefSide, Vec<String>)>) {
-        self.inventory.ref_filter.clear();
+        self.inventory.ref_search.clear();
         self.inventory.ref_menu = menu;
     }
 
     pub fn ref_filter(&self) -> &str {
-        &self.inventory.ref_filter
+        self.inventory.ref_search.query()
     }
 
     pub fn set_ref_filter(&mut self, text: String) {
-        self.inventory.ref_filter = text;
+        self.inventory.ref_search.set_query(text);
+    }
+
+    fn matching_refs(&self) -> impl Iterator<Item = (usize, &String)> {
+        let needle = self.inventory.ref_search.query().as_bytes();
+        self.inventory
+            .ref_menu
+            .iter()
+            .flat_map(|(_, choices)| choices.iter().enumerate())
+            .filter(move |(_, name)| contains_ignoring_ascii_case(name, needle))
+    }
+
+    pub fn step_ref(&mut self, step: HighlightStep) -> bool {
+        let count = self.matching_refs().count();
+        self.inventory.ref_search.step(step, count);
+        count > 0
+    }
+
+    pub fn highlighted_ref(&self) -> Option<usize> {
+        let position = self.inventory.ref_search.active(self.matching_refs().count())?;
+        self.matching_refs().nth(position).map(|(index, _)| index)
     }
 
     pub fn refs_view(&self) -> Option<DependencyRefsView> {
-        let needle = self.inventory.ref_filter.as_bytes();
         self.inventory.compare.then(|| DependencyRefsView {
             base: self.compare_base().map(str::to_owned),
             head: self.head_ref().to_owned(),
             menu: self.inventory.ref_menu.as_ref().map(|(side, _)| *side),
-            choices: self
-                .inventory
-                .ref_menu
-                .iter()
-                .flat_map(|(_, choices)| choices.iter().enumerate())
-                .filter(|(_, name)| contains_ignoring_ascii_case(name, needle))
-                .map(|(index, name)| (index, name.clone()))
-                .collect(),
+            highlighted: self.highlighted_ref(),
+            choices: self.matching_refs().map(|(index, name)| (index, name.clone())).collect(),
         })
     }
 
@@ -2261,6 +2306,8 @@ impl DependencyInsightsModel {
         state.menu = None;
         state.loaded_head = head.clone();
         state.matching = true;
+        state.reevaluating = false;
+        state.releases_pending = false;
         state.listed = None;
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
@@ -2269,8 +2316,34 @@ impl DependencyInsightsModel {
         if self.inventory.matching {
             return None;
         }
-        let rows = self.inventory.data().filter(|data| data.advisories_matched)?.release_rows();
-        Some((self.inventory.loads.begin(), rows))
+        let state = &mut self.inventory;
+        let InventoryLoad::Ready(data) = &mut state.load else {
+            return None;
+        };
+        if !data.advisories_matched {
+            return None;
+        }
+        let rows = data.release_rows();
+        data.forget_release_statuses();
+        state.forest.trees.values_mut().for_each(|tree| tree.invalidate());
+        state.reevaluating = true;
+        state.releases_pending = true;
+        Some((state.loads.begin(), rows))
+    }
+
+    pub fn fail_releases(&mut self, generation: u64) -> Option<Vec<String>> {
+        if !self.inventory.loads.admits(generation) {
+            return None;
+        }
+        self.inventory.reevaluating = false;
+        self.inventory.releases_pending = false;
+        self.republish_statuses()
+    }
+
+    pub fn finish_releases(&mut self, generation: u64) {
+        if self.inventory.loads.admits(generation) {
+            self.inventory.releases_pending = false;
+        }
     }
 
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
@@ -2302,6 +2375,7 @@ impl DependencyInsightsModel {
         }
         self.inventory.listed = None;
         let direct = self.show_inventory(matched, true);
+        self.inventory.releases_pending = direct.is_some();
         (direct, self.finish_matching())
     }
 
@@ -2331,8 +2405,12 @@ impl DependencyInsightsModel {
                     .iter()
                     .chain(&transitive)
                     .any(|insight| insight.status == DependencyInsightStatus::Offline);
-                let facts =
-                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
+                let facts = read
+                    .inventory
+                    .nodes
+                    .iter()
+                    .map(|node| node_facts(node, &insights, online))
+                    .collect();
                 self.inventory.facets.retain(|value| match value {
                     FacetValue::Ecosystem(ecosystem) => read
                         .inventory
@@ -2415,6 +2493,11 @@ impl DependencyInsightsModel {
         if let InventoryLoad::Ready(data) = &mut self.inventory.load {
             data.apply_releases(fetch);
         }
+        self.inventory.reevaluating = false;
+        self.republish_statuses()
+    }
+
+    pub fn republish_statuses(&mut self) -> Option<Vec<String>> {
         self.reorder_compare();
         let tree = self.inventory.explore.tree()?;
         let resolved = tree
@@ -2906,7 +2989,9 @@ impl DependencyInsightsModel {
                                         risk_label(
                                             group,
                                             data.advisories_offline && data.releases_offline,
-                                            state.syncing,
+                                            state.syncing
+                                                || state.reevaluating
+                                                || state.releases_pending,
                                         )
                                     },
                                     count,

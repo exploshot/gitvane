@@ -6,12 +6,13 @@ use gpui::{App, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, di
 use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press, press_if, scroll_column};
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
-    MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_ENTRIES_ID, MESSAGE_LIST_ID,
-    MESSAGE_LIST_SELECTOR, message_action_selector, message_copy_selector, message_count_selector,
-    message_dismiss_selector, message_entry_selector, message_time_selector,
+    MESSAGE_ACTION_ID, MESSAGE_BESIDE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR,
+    MESSAGE_COPY_ID, MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_ENTRIES_ID,
+    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, message_action_selector, message_copy_selector,
+    message_count_selector, message_dismiss_selector, message_entry_selector,
+    message_time_selector,
 };
-use crate::messages::{MessageCentre, MessageSeverity};
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::MessageRow;
 use crate::model::times::message_label;
 use crate::molecules::{
@@ -66,15 +67,27 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         )
         .child(
             layout::inline(px(theme::SPACE_6_PX))
-                .children(row.head.action.clone().map(|action| {
-                    let (label, busy) = (action.shown_label(cx), action.busy(cx));
-                    div().debug_selector(move || message_action_selector(id)).child(button(
-                        ButtonKind::Secondary,
-                        (MESSAGE_ACTION_ID, id as usize),
-                        label,
-                        press_if(!busy, move |_, window, cx| action.run(window, cx)),
-                    ))
-                }))
+                .children(
+                    row.head
+                        .action
+                        .iter()
+                        .flat_map(ToastAction::each)
+                        .cloned()
+                        .zip([MESSAGE_ACTION_ID, MESSAGE_BESIDE_ACTION_ID])
+                        .map(|(action, element)| {
+                            let (label, busy) = (action.shown_label(cx), action.busy(cx));
+                            div()
+                                .when(element == MESSAGE_ACTION_ID, |wrapper| {
+                                    wrapper.debug_selector(move || message_action_selector(id))
+                                })
+                                .child(button(
+                                    ButtonKind::Secondary,
+                                    (element, id as usize),
+                                    label,
+                                    press_if(!busy, move |_, window, cx| action.run(window, cx)),
+                                ))
+                        }),
+                )
                 .child(div().debug_selector(move || message_copy_selector(id)).child(button(
                     ButtonKind::Secondary,
                     (MESSAGE_COPY_ID, id as usize),

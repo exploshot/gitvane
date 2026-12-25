@@ -158,7 +158,13 @@ fn run_row(run: &CiRun, picked: bool, on_action: &ActionHandler<CiViewAction>) -
         .gap_2()
         .overflow_hidden()
         .when(picked, |row| row.bg(rgb(palette.surface_raised)))
-        .child(badge(copy::ci_state_label(run.state), ci_state_tone(run.state)))
+        .child(
+            div()
+                .w(px(theme::CI_STATE_COLUMN_WIDTH_PX))
+                .flex_none()
+                .flex()
+                .child(badge(copy::ci_state_label(run.state), ci_state_tone(run.state))),
+        )
         .child(
             layout::column(px(0.0))
                 .min_w_0()
@@ -234,12 +240,19 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
             finished.then_some(copy::CI_REASON_FINISHED),
         ),
     ];
-    let mut reasons: Vec<&'static str> = Vec::new();
+    let mut reasons: Vec<SharedString> = Vec::new();
     let mut buttons = Vec::new();
     for (id, label, action, state_reason) in entries {
-        let blocked = support.and_then(|support| support.blocked(action)).map(ci_blocked_reason);
+        let blocked = support.and_then(|support| support.blocked(action)).map(|blocked| {
+            let reason = ci_blocked_reason(blocked);
+            match blocked {
+                CiBlocked::Provider => SharedString::from(copy::ci_action_blocked(label, reason)),
+                _ => SharedString::from(reason),
+            }
+        });
         let sending = model.sending.then_some(copy::CI_REASON_SENDING);
-        let reason = blocked.or(sending).or(state_reason);
+        let reason = blocked.or(sending.or(state_reason).map(SharedString::from));
+        let enabled = reason.is_none();
         if let Some(reason) = reason
             && !reasons.contains(&reason)
         {
@@ -249,7 +262,7 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
             ButtonKind::Secondary,
             id,
             label,
-            press_if(reason.is_none(), action_click(on_action, CiViewAction::Ask(action))),
+            press_if(enabled, action_click(on_action, CiViewAction::Ask(action))),
         ));
     }
     let commit = secondary_button(

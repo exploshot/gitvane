@@ -19,7 +19,7 @@ use crate::{
     external_filter::{FilterUse, with_filters},
     open_change::IndexLock,
     path_identity::{decode, encode},
-    repository::{git_err, open_repository},
+    repository::{git_err, open_repository, open_repository_path},
     status::Conventions,
     validation::validated_diff_path,
     worktree_file::{Durability, Standing, replace},
@@ -327,7 +327,7 @@ fn select(
         }
         let on_disk = under_folders(root, file)?
             && match submodule {
-                true => Repository::open(root.join(file)).is_ok(),
+                true => open_repository_path(&root.join(file)).is_ok(),
                 false => {
                     disk.is_some_and(|found| !found.is_dir())
                         && (staged.is_some() || listings.lists(root, file)?)

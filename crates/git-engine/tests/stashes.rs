@@ -819,6 +819,7 @@ fn stash_beside_staged_work() -> (Fixture, StashPopRequest) {
     write_file(fixture.directory.path(), "loose", "loose\n");
     let request = StashSaveRequest { include_untracked: true, ..save_request() };
     let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+    fixture.repository.index().unwrap().read(true).unwrap();
     let pop = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
     (fixture, pop)
 }
@@ -891,14 +892,14 @@ fn saving_leaves_a_file_that_changed_meanwhile_and_names_it() {
          git add -- b.txt 2>/dev/null || touch .git/refused; fi";
     let fixture = Fixture::new();
     let root = fixture.directory.path();
-    let mut config = fixture.repository.config().unwrap();
-    config.set_str("filter.late.clean", LATE_CLEAN).unwrap();
     write_file(root, ".gitattributes", "z.dat filter=late\n");
     for path in ["a.txt", "b.txt", "z.dat"] {
         write_file(root, path, "base\n");
     }
     test_support::git(root, &["add", "--", ".gitattributes", "a.txt", "b.txt", "z.dat"]);
     commit(&fixture.repository, "files");
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.late.clean", LATE_CLEAN).unwrap();
     for path in ["a.txt", "b.txt", "z.dat"] {
         write_file(root, path, "mine\n");
     }

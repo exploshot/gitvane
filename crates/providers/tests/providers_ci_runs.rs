@@ -88,7 +88,10 @@ async fn a_token_without_rights_cannot_cancel() {
     let transport = ScriptedTransport::new(vec![status(StatusCode::FORBIDDEN)]);
     let adapter = GitlabAdapter::new(connected(ProviderKind::GitLab, &transport)).unwrap();
     let error = adapter.ci_cancel(&identity(ProviderKind::GitLab), "7").await.unwrap_err();
-    assert!(matches!(error, Error::ProviderPermissionDenied { .. }), "{error:?}");
+    let Error::Dispatch { source, .. } = error else {
+        panic!("expected a dispatched refusal, got {error:?}");
+    };
+    assert!(matches!(*source, Error::ProviderPermissionDenied { .. }), "{source:?}");
     transport.assert_exhausted(1);
 }
 

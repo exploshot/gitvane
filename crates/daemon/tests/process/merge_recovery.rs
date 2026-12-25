@@ -102,7 +102,7 @@ fn commit(repository: &Repository, reference: &str, parent: Oid, body: &str, see
     repository.commit(Some(reference), &signature, &signature, body, &tree, &[&parent]).unwrap()
 }
 
-async fn start_daemon(root: &Path) -> Running {
+pub(crate) async fn start_daemon(root: &Path) -> Running {
     let mut daemon = spawn(root);
     let stdout = daemon.0.stdout.take().unwrap();
     let ready = tokio::task::spawn_blocking(move || {

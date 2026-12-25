@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
-use git_engine::LfsServer;
+use git_engine::{LfsHop, LfsServer, lfs_origin};
 use reqwest::Url;
 use shared_errors::{Error, LfsDownloadRefusal, Result, is_private_network};
 use tokio::sync::OnceCell;
@@ -84,6 +84,17 @@ pub fn allowed_addresses(
     addresses.iter().filter(is_allowed).copied().collect()
 }
 
+pub fn askable_addresses(
+    addresses: &[SocketAddr],
+    trusted: &BTreeSet<AddressClass>,
+) -> Vec<SocketAddr> {
+    let is_askable = |address: &&SocketAddr| match address_class(address.ip()) {
+        AddressClass::Never | AddressClass::Public => false,
+        class => class == AddressClass::Private || trusted.contains(&class),
+    };
+    addresses.iter().filter(is_askable).copied().collect()
+}
+
 pub fn trusted_class(addresses: &[SocketAddr]) -> Option<AddressClass> {
     let classes: BTreeSet<_> =
         addresses.iter().map(|address| address_class(address.ip())).collect();
@@ -93,17 +104,22 @@ pub fn trusted_class(addresses: &[SocketAddr]) -> Option<AddressClass> {
     }
 }
 
+struct Known {
+    hosts: BTreeSet<String>,
+    trusted: BTreeSet<AddressClass>,
+}
+
 pub(super) struct AddressPolicy {
     server: Arc<LfsServer>,
-    trusted: OnceCell<BTreeSet<AddressClass>>,
+    known: OnceCell<Known>,
 }
 
 impl AddressPolicy {
     pub(super) fn new(server: Arc<LfsServer>) -> Self {
-        Self { server, trusted: OnceCell::new() }
+        Self { server, known: OnceCell::new() }
     }
 
-    pub(super) async fn checked(&self, url: &Url) -> Result<Vec<SocketAddr>> {
+    pub(super) async fn checked(&self, url: &Url, hop: LfsHop) -> Result<Vec<SocketAddr>> {
         let invalid = || refusal(url.as_str(), LfsDownloadRefusal::EndpointInvalid);
         let host = url.host_str().ok_or_else(invalid)?;
         let port = url.port_or_known_default().ok_or_else(invalid)?;
@@ -112,33 +128,60 @@ impl AddressPolicy {
         if addresses.iter().all(is_public) {
             return Ok(addresses);
         }
-        let is_own = self.server.is_own(url);
-        let allowed = if is_own {
-            allowed_addresses(&addresses, true, &BTreeSet::new())
-        } else {
-            allowed_addresses(&addresses, false, self.trusted().await?)
-        };
-        if allowed.is_empty() {
-            return Err(refusal(host, LfsDownloadRefusal::AddressNotAllowed));
+        let none = BTreeSet::new();
+        if self.server.is_own(url) {
+            let allowed = allowed_addresses(&addresses, true, &none);
+            return if allowed.is_empty() { Err(not_allowed(host)) } else { Ok(allowed) };
         }
-        Ok(allowed)
+        let known = self.known().await?;
+        let of_this_host = if known.hosts.contains(&plain(host)) { &known.trusted } else { &none };
+        let allowed = allowed_addresses(&addresses, false, of_this_host);
+        if !allowed.is_empty() {
+            return Ok(allowed);
+        }
+        let askable = askable_addresses(&addresses, &known.trusted);
+        if askable.is_empty() || hop == LfsHop::Redirected || !self.server.may_sign_in() {
+            return Err(not_allowed(host));
+        }
+        if self.server.is_permitted_storage(url) {
+            return Ok(askable);
+        }
+        Err(refusal(&lfs_origin(url), LfsDownloadRefusal::StorageNeedsConsent))
     }
 
-    async fn trusted(&self) -> Result<&BTreeSet<AddressClass>> {
-        self.trusted
+    async fn known(&self) -> Result<&Known> {
+        self.known
             .get_or_try_init(|| async {
                 let server = Arc::clone(&self.server);
                 let hosts = tokio::task::spawn_blocking(move || server.trusted_hosts())
                     .await
                     .map_err(|_| Error::Ipc { detail: LOOKUP_ENDED.to_owned() })??;
                 let mut trusted = BTreeSet::new();
-                for name in hosts {
-                    trusted.extend(trusted_class(&resolved(&name, 0).await?));
+                for name in &hosts {
+                    trusted.extend(trusted_class(&resolved(name, 0).await?));
                 }
-                Ok(trusted)
+                let mut own: BTreeSet<_> = self
+                    .server
+                    .address()
+                    .and_then(|address| address.url().host_str())
+                    .map(plain)
+                    .into_iter()
+                    .collect();
+                if self.server.may_sign_in() {
+                    own.extend(hosts.iter().map(|name| plain(name)));
+                }
+                Ok(Known { hosts: own, trusted })
             })
             .await
     }
+}
+
+fn plain(host: &str) -> String {
+    host.trim_matches(IPV6_BRACKETS).to_ascii_lowercase()
+}
+
+fn not_allowed(host: &str) -> Error {
+    refusal(host, LfsDownloadRefusal::AddressNotAllowed)
 }
 
 async fn resolved(host: &str, port: u16) -> Result<Vec<SocketAddr>> {

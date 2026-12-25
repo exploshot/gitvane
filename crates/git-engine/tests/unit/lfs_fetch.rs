@@ -146,13 +146,60 @@ fn object(number: usize, size: u64) -> LfsObject {
 #[test]
 fn objects_that_would_fill_the_disk_are_refused() {
     let mut fetches = LfsFetches::default();
-    let free = FREE_SPACE_RESERVE + 100 * COPIES_PER_OBJECT;
-    let admitted = fetches.admit(vec![object(1, 60), object(2, 60), object(3, 40)], free);
+    let shared = |store| FreeSpace { store, other_worktree: None };
+    let missing = |number, size, paths| MissingObject { object: object(number, size), paths };
+    let wanted = vec![missing(1, 60, 1), missing(2, 60, 1), missing(3, 40, 1)];
+    let admitted = fetches.admit(wanted, shared(200));
     assert_eq!(admitted, [object(1, 60), object(3, 40)]);
     let refused = fetches.known_failure(&object(2, 60)).unwrap();
     assert_eq!(refused.code(), "lfs_download_store_full");
-    let admitted = LfsFetches::default().admit(vec![object(1, 1)], FREE_SPACE_RESERVE);
-    assert!(admitted.is_empty());
+    let admits = |missing: MissingObject, free: FreeSpace| {
+        !LfsFetches::default().admit(vec![missing], free).is_empty()
+    };
+    assert!(!admits(missing(1, 1, 1), shared(0)));
+    assert!(admits(missing(1, 10, 499), shared(5000)));
+    assert!(!admits(missing(1, 10, 500), shared(5000)));
+    assert!(!admits(missing(1, 2, u64::MAX), shared(u64::MAX)));
+    let apart = |store, worktree| FreeSpace { store, other_worktree: Some(worktree) };
+    assert!(admits(missing(1, 10, 500), apart(10, 5000)));
+    assert!(!admits(missing(1, 10, 500), apart(10, 4999)));
+    assert!(!admits(missing(1, 10, 500), apart(9, 5000)));
+}
+
+#[test]
+fn every_path_of_a_missing_object_is_counted() {
+    test_support::isolate_ambient_git_config();
+    let (_directory, repo) = test_support::repository();
+    let mut config = repo.config().unwrap();
+    config.set_str("filter.lfs.process", "git-lfs filter-process").unwrap();
+    let pointer = |number: usize| {
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{number:064x}\nsize 1\n")
+            .into_bytes()
+    };
+    let (first, second) = (pointer(1), pointer(2));
+    let tree = tree_of(
+        &repo,
+        &[
+            (".gitattributes", b"*.bin filter=lfs\n"),
+            ("a.bin", &first),
+            ("b.bin", &second),
+            ("c.bin", &first),
+            ("d.bin", &first),
+        ],
+    );
+    let targets: Vec<_> =
+        tree.iter().map(|entry| (PathBuf::from(entry.name().unwrap()), entry.id())).collect();
+    let missing = crate::external_filter::with_filter_session(
+        &repo,
+        GitEnvironmentPolicy::ScrubInherited,
+        crate::external_filter::FilterUse::Checkout,
+        &|| Ok(()),
+        |session| session.missing_ahead(&tree, &targets).map(|(_, missing)| missing),
+    )
+    .unwrap();
+    let counted: Vec<_> =
+        missing.into_iter().map(|missing| (missing.object, missing.paths)).collect();
+    assert_eq!(counted, [(object(1, 1), 3), (object(2, 1), 1)]);
 }
 
 static REQUESTS: Mutex<Vec<(PathBuf, usize)>> = Mutex::new(Vec::new());

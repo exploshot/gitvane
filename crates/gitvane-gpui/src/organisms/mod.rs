@@ -1,5 +1,5 @@
 mod lfs_consent;
-pub use lfs_consent::LfsConsent;
+pub use lfs_consent::{CheckoutQuestion, LfsConsent};
 mod account_connect;
 mod agent_bus_panel;
 mod agent_environment_panel;

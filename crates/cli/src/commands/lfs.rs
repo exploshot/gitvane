@@ -2,10 +2,14 @@ use crate::data_dir;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use clap::Subcommand;
+use git_engine::{GitEnvironmentPolicy, LfsPermission};
+use shared_errors::Error;
 use shared_types::{LfsDownloadRequest, LfsDownloadResult, LfsPreviewUse};
 use std::sync::Arc;
+use workspace_runtime::jobs::MutationInterruption;
 
 const DOWNLOAD_COMMAND: &str = "lfs.download";
+const PULL_COMMAND: &str = "lfs.pull";
 
 crate::value_enum! { pub enum PreviewArg => LfsPreviewUse {
     Image,
@@ -31,6 +35,13 @@ pub enum LfsCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Allow this exact repository-selected server host for this download only")]
         allow_server: Option<String>,
         #[arg(long, value_parser = crate::parse_text, help = "Allow private storage at this exact host for this download only")]
+        allow_storage: Option<String>,
+    },
+    #[command(about = "Download the files of this checkout that are still Git LFS pointers")]
+    Pull {
+        #[arg(long, value_name = "HOST", conflicts_with = "allow_storage", value_parser = crate::parse_text, help = "Allow this exact server named by the repository for this call only, without a sign-in")]
+        allow_server: Option<String>,
+        #[arg(long, value_name = "HOST", value_parser = crate::parse_text, help = "Allow private storage at this exact host for this call only, without a sign-in")]
         allow_storage: Option<String>,
     },
 }
@@ -60,7 +71,36 @@ pub async fn run(command: LfsCommand, target: &Target) -> Result<Output, Failure
             )
             .await
         }
+        LfsCommand::Pull { allow_server, allow_storage } => {
+            let permission = allow_server
+                .map(LfsPermission::Server)
+                .or_else(|| allow_storage.map(LfsPermission::Storage));
+            pull(target, permission).await
+        }
     }
+}
+
+async fn pull(target: &Target, permission: Option<LfsPermission>) -> Result<Output, Failure> {
+    let files = target
+        .local()?
+        .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+            context.checkpoint()?;
+            let path = path
+                .to_str()
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            git_engine::fill_lfs_pointers(
+                path,
+                GitEnvironmentPolicy::HonourCaller,
+                None,
+                permission,
+            )
+        })
+        .await?;
+    Output::new(
+        PULL_COMMAND,
+        &OperationResult { operation: PULL_COMMAND, data: files },
+        format!("downloaded {files} files\n"),
+    )
 }
 
 async fn download(target: &Target, request: LfsDownloadRequest) -> Result<Output, Failure> {

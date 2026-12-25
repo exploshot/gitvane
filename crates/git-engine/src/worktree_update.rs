@@ -18,7 +18,7 @@ use crate::checkout_filters::{recovery_path, restoring_on_failure, write_filtere
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
 use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
-use crate::lfs_fetch::LfsFetches;
+use crate::lfs_fetch::{LfsFetches, MissingObject};
 use crate::open_change::IndexLock;
 use crate::path_identity::encode;
 use crate::repository::git_err;
@@ -108,7 +108,7 @@ pub(crate) fn fetch_missing_lfs_objects(
     index.read(false).map_err(failed)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
-        let mut missing = BTreeMap::new();
+        let mut missing: BTreeMap<String, MissingObject> = BTreeMap::new();
         for &tree in trees {
             let diff = repo.diff_tree_to_index(Some(tree), Some(&index), None).map_err(failed)?;
             let mut targets = Vec::new();
@@ -125,7 +125,12 @@ pub(crate) fn fetch_missing_lfs_objects(
             }
             let (fetches, absent) = session.missing_ahead(tree, &targets)?;
             session.resume(fetches);
-            missing.extend(absent.into_iter().map(|object| (object.oid().to_owned(), object)));
+            for absent in absent {
+                missing
+                    .entry(absent.object.oid().to_owned())
+                    .and_modify(|known| known.paths = known.paths.max(absent.paths))
+                    .or_insert(absent);
+            }
         }
         session.fetch_all(missing.into_values().collect())
     })

@@ -1,9 +1,13 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use git_engine::LfsPermission;
+use gitvane_core::lfs_checkout::LfsQuestion;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div};
 use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LfsDownloadRequest;
+use shared_types::text_safety::sanitize;
 
 use super::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
@@ -12,11 +16,25 @@ use crate::atoms::{
 };
 use crate::{copy, element_ids, theme};
 
-pub struct LfsConsent {
-    host: String,
-    storage: bool,
-    retry: LfsDownloadRequest,
-    on_decide: ActionHandler<Option<LfsDownloadRequest>>,
+const MAX_NAMED_FILES: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutQuestion {
+    pub repository: PathBuf,
+    pub question: LfsQuestion,
+}
+
+struct ConsentText {
+    title: &'static str,
+    body: String,
+    once: &'static str,
+    files: Vec<SharedString>,
+}
+
+pub struct LfsConsent<Answer = LfsDownloadRequest> {
+    text: ConsentText,
+    answer: Answer,
+    on_decide: ActionHandler<Option<Answer>>,
     focus: FocusHandle,
     cancel_focus: FocusHandle,
     focus_pending: bool,
@@ -63,16 +81,61 @@ impl LfsConsent {
             }
             _ => return None,
         };
-        Some(Self {
-            host: host.clone(),
-            storage,
-            retry,
+        let text = ConsentText {
+            title: copy::LFS_CONSENT_TITLE,
+            body: copy::lfs_consent_body(host, storage),
+            once: copy::LFS_CONSENT_ONCE,
+            files: Vec::new(),
+        };
+        Some(Self::with_text(text, retry, on_decide, cx))
+    }
+}
+
+impl LfsConsent<CheckoutQuestion> {
+    pub fn for_checkout(
+        asked: CheckoutQuestion,
+        on_decide: ActionHandler<Option<CheckoutQuestion>>,
+        cx: &mut App,
+    ) -> Self {
+        let LfsQuestion { permission, files } = &asked.question;
+        let mut named: Vec<SharedString> = files
+            .iter()
+            .take(MAX_NAMED_FILES)
+            .map(|file| sanitize(&file.path.to_string_lossy()).into())
+            .collect();
+        if files.len() > MAX_NAMED_FILES {
+            named.push(copy::lfs_more_files(files.len() - MAX_NAMED_FILES).into());
+        }
+        let text = ConsentText {
+            title: copy::LFS_CHECKOUT_CONSENT_TITLE,
+            body: copy::lfs_checkout_consent_body(
+                &sanitize(permission.origin()),
+                matches!(permission, LfsPermission::Storage(_)),
+                &sanitize(&asked.repository.to_string_lossy()),
+            ),
+            once: copy::LFS_CHECKOUT_CONSENT_ONCE,
+            files: named,
+        };
+        Self::with_text(text, asked, on_decide, cx)
+    }
+}
+
+impl<Answer: Clone + 'static> LfsConsent<Answer> {
+    fn with_text(
+        text: ConsentText,
+        answer: Answer,
+        on_decide: ActionHandler<Option<Answer>>,
+        cx: &mut App,
+    ) -> Self {
+        Self {
+            text,
+            answer,
             on_decide,
             focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_pending: true,
             previous: None,
-        })
+        }
     }
 
     pub fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -84,7 +147,8 @@ impl LfsConsent {
             (Rc::clone(&self.on_decide), Rc::clone(&self.on_decide), Rc::clone(&self.on_decide));
         let (cancel_focus, accept_focus, escape_focus) =
             (self.previous.clone(), self.previous.clone(), self.previous.clone());
-        let retry = self.retry.clone();
+        let answer = self.answer.clone();
+        let files = self.text.files.iter().cloned();
         modal_shell(
             &ModalShell {
                 selector: element_ids::LFS_CONSENT_SELECTOR,
@@ -93,7 +157,7 @@ impl LfsConsent {
                 focus: &self.focus,
             },
             ModalSections {
-                header: div().p_3().child(section_title(copy::LFS_CONSENT_TITLE)),
+                header: div().p_3().child(section_title(self.text.title)),
                 toolbar: div(),
                 body: div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
                     div()
@@ -106,16 +170,16 @@ impl LfsConsent {
                         .flex_col()
                         .gap_3()
                         .child(
-                            muted_text(SharedString::from(copy::lfs_consent_body(
-                                &self.host,
-                                self.storage,
-                            )))
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .flex_shrink_0(),
+                            muted_text(SharedString::from(self.text.body.clone()))
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .flex_shrink_0(),
                         )
-                        .child(muted_text(copy::LFS_CONSENT_ONCE).flex_shrink_0())
+                        .child(muted_text(self.text.once).flex_shrink_0())
+                        .children(files.map(|file| {
+                            div().w_full().min_w_0().whitespace_normal().flex_shrink_0().child(file)
+                        }))
                         .scroll_y(element_ids::LFS_CONSENT_BODY_ID),
                 ),
                 footer: dialog_actions(
@@ -142,7 +206,7 @@ impl LfsConsent {
                             if let Some(focus) = &accept_focus {
                                 window.focus(focus, cx);
                             }
-                            accept(Some(retry.clone()), cx);
+                            accept(Some(answer.clone()), cx);
                         }),
                     ))
                     .flex_shrink_0(),

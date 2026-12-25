@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::thread;
+use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
 use git_engine::{
-    CredentialRequest, CredentialSource, FailedObjects, GitCredential, LeftPointer, LfsObject,
-    LfsObjectSource, LfsServer, TransferAgent,
+    CredentialRequest, CredentialSource, FailedObjects, GitCredential, LeftPointer, LfsFile,
+    LfsObject, LfsObjectSource, LfsPermission, LfsServer, TransferAgent,
 };
-use providers::git_config_credentials::GitConfigCredentialSource;
+use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers::lfs::agent::{AgentProcess, is_program_failure};
 use providers::lfs::checkout::{
     Authorization, LfsConnection, PlannedDownload, PlannedDownloads, SshAccess,
@@ -32,6 +35,8 @@ const LARGE_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
 const OBJECTS_PER_REQUEST: usize = 100;
 const MAX_NAMED_FILES: usize = 20;
 const CHECKOUT_DOWNLOADS: &str = "lfs-checkout";
+const CANCEL_POLL: Duration = Duration::from_millis(20);
+const OUTCOME_POISONED: &str = "the Git LFS download outcome is unavailable";
 
 type AgentDownloads = Vec<(LfsObject, Option<BatchResponseAction>)>;
 type Started = Box<dyn Fn(Arc<LfsTransfer>) + Send + Sync>;
@@ -43,21 +48,49 @@ pub struct LfsReports {
     pub left: Left,
 }
 
-impl LfsReports {
-    pub fn for_remote_apps() -> Self {
-        Self {
-            started: Box::new(|transfer| {
-                tracing::info!(objects = transfer.objects, "Git LFS files are downloading");
-            }),
-            left: Box::new(|repository, files| {
-                let lines = left_pointer_lines(&files);
-                tracing::warn!(files = ?lines, "Git LFS files stayed pointers");
-                if let Err(error) = record_left_files(repository, lines) {
-                    tracing::warn!(%error, "the Git LFS files were not kept for the app");
-                }
-            }),
+struct UndownloadedObjects;
+
+impl LfsObjectSource for UndownloadedObjects {
+    fn fetch(
+        &self,
+        _server: &Arc<LfsServer>,
+        _objects: &[LfsObject],
+        _stopped: &AtomicBool,
+    ) -> Result<FailedObjects> {
+        Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::RemoteWorkspace })
+    }
+
+    fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
+        let lines = left_pointer_lines(&files);
+        tracing::warn!(files = ?lines, "Git LFS files stayed pointers");
+        if let Err(error) = record_left_files(repo_path, lines) {
+            tracing::warn!(%error, "the Git LFS files were not kept for the app");
         }
     }
+}
+
+pub fn leave_lfs_files_to_the_app() -> Result<()> {
+    git_engine::configure_lfs_objects(Arc::new(UndownloadedObjects))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LfsQuestion {
+    pub permission: LfsPermission,
+    pub files: Vec<LfsFile>,
+}
+
+pub fn split_questions(files: Vec<LeftPointer>) -> (Vec<LfsQuestion>, Vec<LeftPointer>) {
+    let mut questions: BTreeMap<LfsPermission, Vec<LfsFile>> = BTreeMap::new();
+    let mut others = Vec::new();
+    for left in files {
+        match LfsPermission::asked_by(&left.reason) {
+            Some(permission) => questions.entry(permission).or_default().push(left.file),
+            None => others.push(left),
+        }
+    }
+    let questions =
+        questions.into_iter().map(|(permission, files)| LfsQuestion { permission, files });
+    (questions.collect(), others)
 }
 
 pub struct LfsTransfer {
@@ -66,6 +99,7 @@ pub struct LfsTransfer {
     pub bytes: u64,
     received: Arc<AtomicU64>,
     cancelled: AtomicBool,
+    failure: Mutex<Option<Error>>,
     finished: AtomicBool,
 }
 
@@ -77,6 +111,7 @@ impl LfsTransfer {
             bytes: objects.iter().map(LfsObject::size).fold(0, u64::saturating_add),
             received: Arc::default(),
             cancelled: AtomicBool::new(false),
+            failure: Mutex::default(),
             finished: AtomicBool::new(false),
         }
     }
@@ -93,6 +128,18 @@ impl LfsTransfer {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(cancelled(CHECKOUT_DOWNLOADS));
         }
+        let failure =
+            self.failure.lock().map_err(|_| Error::Ipc { detail: OUTCOME_POISONED.to_owned() })?;
+        failure.clone().map_or(Ok(()), Err)
+    }
+
+    fn settle(&self, fetched: &Result<FailedObjects>) -> Result<()> {
+        let failure = match fetched {
+            Ok(failed) => failed.first().map(|(_, error)| error.clone()),
+            Err(error) => Some(error.clone()),
+        };
+        *self.failure.lock().map_err(|_| Error::Ipc { detail: OUTCOME_POISONED.to_owned() })? =
+            failure;
         Ok(())
     }
 
@@ -137,7 +184,7 @@ pub fn left_pointer_lines(files: &[LeftPointer]) -> Vec<String> {
         .take(MAX_NAMED_FILES)
         .map(|file| {
             let reason = file.reason.user_message(MessageAudience::Local);
-            format!("{}: {}", sanitize(&file.path.to_string_lossy()), sanitize(&reason))
+            format!("{}: {}", sanitize(&file.file.path.to_string_lossy()), sanitize(&reason))
         })
         .collect();
     if files.len() > MAX_NAMED_FILES {
@@ -162,6 +209,51 @@ impl CheckoutObjects {
                 .then(|| Arc::clone(authorization))
         })
     }
+
+    fn fetch_from(
+        &self,
+        server: &Arc<LfsServer>,
+        objects: &[LfsObject],
+        stop: Stop<'_>,
+    ) -> Result<FailedObjects> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        if let Some(agent) = server.standalone_agent() {
+            let waiting = objects.iter().map(|object| (object.clone(), None)).collect();
+            let run = run_agent(server, agent, waiting, stop);
+            return runtime.block_on(racing_cancel(&stop, CHECKOUT_DOWNLOADS, run));
+        }
+        let helper = GitConfigCredentialSource::with_interaction(
+            server.repo_path().into(),
+            self.interactive,
+        );
+        let guard = helper.operation_guard();
+        let helper: Arc<dyn CredentialSource> = Arc::new(helper);
+        thread::scope(|scope| {
+            let (running, ended) = mpsc::channel::<()>();
+            scope.spawn(move || release_when_cancelled(guard, stop, &ended));
+            let _running = running;
+            let mut session = Session::open(self, server, helper, &runtime, stop)?;
+            let failed = session.fetch_all(objects)?;
+            *self.known() = Some((Arc::downgrade(server), session.authorization));
+            Ok(failed)
+        })
+    }
+}
+
+fn release_when_cancelled(
+    guard: CredentialOperationGuard,
+    stop: Stop<'_>,
+    ended: &mpsc::Receiver<()>,
+) {
+    let _guard = guard;
+    while matches!(ended.recv_timeout(CANCEL_POLL), Err(RecvTimeoutError::Timeout)) {
+        if stop.cancelled() {
+            return;
+        }
+    }
 }
 
 impl LfsObjectSource for CheckoutObjects {
@@ -174,20 +266,9 @@ impl LfsObjectSource for CheckoutObjects {
         let transfer = Arc::new(LfsTransfer::new(server.repo_path(), objects));
         let _finish = Finish(&transfer);
         (self.reports.started)(Arc::clone(&transfer));
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-        let stop = Stop { stopped, transfer: &transfer };
-        if let Some(agent) = server.standalone_agent() {
-            let waiting = objects.iter().map(|object| (object.clone(), None)).collect();
-            let run = run_agent(server, agent, waiting, stop);
-            return runtime.block_on(racing_cancel(&stop, CHECKOUT_DOWNLOADS, run));
-        }
-        let mut session = Session::open(self, server, &runtime, stop)?;
-        let failed = session.fetch_all(objects)?;
-        *self.known() = Some((Arc::downgrade(server), session.authorization));
-        Ok(failed)
+        let fetched = self.fetch_from(server, objects, Stop { stopped, transfer: &transfer });
+        transfer.settle(&fetched)?;
+        fetched
     }
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
@@ -255,14 +336,12 @@ impl<'a> Session<'a> {
     fn open(
         objects: &CheckoutObjects,
         server: &'a Arc<LfsServer>,
+        helper: Arc<dyn CredentialSource>,
         runtime: &'a Runtime,
         stop: Stop<'a>,
     ) -> Result<Self> {
-        let repo_path = server.repo_path();
-        let (metadata, _) = git_engine::repository_metadata_with_common_pin(repo_path)?;
+        let (metadata, _) = git_engine::repository_metadata_with_common_pin(server.repo_path())?;
         let open_store = Arc::clone(&objects.open_store);
-        let helper =
-            GitConfigCredentialSource::with_interaction(repo_path.into(), objects.interactive);
         let mut session = Self {
             server,
             connection: LfsConnection::new(Arc::clone(server)),
@@ -271,7 +350,7 @@ impl<'a> Session<'a> {
             credentials: linked_repository_source(
                 Box::new(move || open_store()),
                 metadata.common().to_path_buf(),
-                Arc::new(helper),
+                helper,
             ),
             authorization: Arc::new(Authorization::Anonymous),
             stage: Stage::Stored,
@@ -293,7 +372,7 @@ impl<'a> Session<'a> {
     fn sign_in_over_ssh(&mut self, stage: Stage) -> Result<()> {
         let answered = self
             .server
-            .ssh_access(self.credentials.as_ref(), self.stop.stopped)
+            .ssh_access(self.credentials.as_ref(), &|| self.stop.cancelled())
             .and_then(|answer| SshAccess::parse(&answer));
         match answered {
             Ok(access) => {
@@ -363,7 +442,8 @@ impl<'a> Session<'a> {
         match self.stage {
             Stage::Ssh => self.sign_in_over_ssh(Stage::RenewedSsh)?,
             Stage::RenewedSsh if self.server.address().is_some() => self.use_stored_credential(),
-            Stage::Stored if self.server.may_ask() => {
+            Stage::Stored if !self.server.may_sign_in() => return Ok(false),
+            Stage::Stored => {
                 self.credentials.rejected();
                 let asked = self.ask(|source, request| source.credential(request));
                 let Some(credential) = asked else { return Ok(false) };
@@ -371,7 +451,7 @@ impl<'a> Session<'a> {
                 self.stage = Stage::Asked;
             }
             Stage::RenewedSsh => return Ok(false),
-            Stage::Stored | Stage::Asked => {
+            Stage::Asked => {
                 self.credentials.rejected();
                 return Ok(false);
             }
@@ -380,6 +460,9 @@ impl<'a> Session<'a> {
     }
 
     fn block_on<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        if self.stop.cancelled() {
+            return Err(cancelled(CHECKOUT_DOWNLOADS));
+        }
         self.runtime.block_on(racing_cancel(&self.stop, CHECKOUT_DOWNLOADS, work))
     }
 
@@ -558,6 +641,7 @@ fn concerns_one_object(error: &Error) -> bool {
                     | LfsDownloadRefusal::StorageRefused
                     | LfsDownloadRefusal::StorageAddressRefused
                     | LfsDownloadRefusal::AddressNotAllowed
+                    | LfsDownloadRefusal::StorageNeedsConsent
                     | LfsDownloadRefusal::StorageHeadersRefused
                     | LfsDownloadRefusal::ContentMismatch
                     | LfsDownloadRefusal::AnswerInvalid,

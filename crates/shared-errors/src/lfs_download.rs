@@ -52,7 +52,9 @@ pub enum LfsDownloadRefusal {
         "the remote workspace names a Git LFS server; permission is required for this download"
     )]
     RemoteNeedsConsent,
-    #[error("downloading a Git LFS file is not available for remote workspaces yet")]
+    #[error(
+        "the remote computer does not download Git LFS files; use Download on the file in GitVane"
+    )]
     RemoteWorkspace,
     #[error("the .lfsconfig file of this repository could not be read, so nothing is downloaded")]
     SettingsUnreadable,

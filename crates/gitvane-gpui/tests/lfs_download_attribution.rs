@@ -1,12 +1,19 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_gpui::copy;
+use git_engine::{LfsFile, LfsObject, LfsPermission};
+use gitvane_core::lfs_checkout::LfsQuestion;
+use gitvane_gpui::atoms::ActionHandler;
 use gitvane_gpui::element_ids::{commit_row_selector, lfs_download_id};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TokenCache, flatten};
-use gitvane_gpui::theme;
-use gpui::TestAppContext;
-use shared_types::{DiffBlob, DiffFile, LfsBlobStatus};
+use gitvane_gpui::organisms::{CheckoutQuestion, LfsConsent};
+use gitvane_gpui::{copy, element_ids, theme};
+use gpui::prelude::*;
+use gpui::{Context, Render, TestAppContext, Window, div};
+use shared_errors::{Error, LfsDownloadRefusal};
+use shared_types::{DiffBlob, DiffFile, LfsBlobStatus, LfsDownloadRequest, LfsPreviewUse};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, git_fixture, repository_mount, support};
@@ -110,13 +117,6 @@ fn one_click_on_the_second_of_two_identical_pictures_starts_the_download() {
 
 #[test]
 fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
-    use gitvane_gpui::{element_ids, organisms::LfsConsent};
-    use gpui::prelude::*;
-    use gpui::{Context, Render, Window, div};
-    use shared_errors::{Error, LfsDownloadRefusal};
-    use shared_types::{LfsDownloadRequest, LfsPreviewUse};
-    use std::{cell::RefCell, rc::Rc};
-
     struct Dialog(LfsConsent);
     impl Render for Dialog {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -126,7 +126,7 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
 
     let decisions = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&decisions);
-    let on_decide: gitvane_gpui::atoms::ActionHandler<Option<LfsDownloadRequest>> =
+    let on_decide: ActionHandler<Option<LfsDownloadRequest>> =
         Rc::new(move |request, _| observed.borrow_mut().push(request));
     let request = LfsDownloadRequest {
         blob_oid: "a".repeat(40),
@@ -179,4 +179,86 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
     assert_eq!(decisions.borrow().last(), Some(&None));
     assert_eq!(request.allow_server, None);
     assert_eq!(request.allow_storage, None);
+}
+
+fn checkout_question(permission: LfsPermission, files: usize) -> CheckoutQuestion {
+    let object = LfsObject::from_pointer(&"a".repeat(64), 9, LfsPreviewUse::Uasset).unwrap();
+    let files = (0..files)
+        .map(|number| LfsFile {
+            path: format!("assets/large-{number}.bin").into(),
+            object: object.clone(),
+        })
+        .collect();
+    CheckoutQuestion {
+        repository: "/work/files".into(),
+        question: LfsQuestion { permission, files },
+    }
+}
+
+#[test]
+fn a_checkout_question_keeps_its_size_and_answers_only_for_its_own_host_and_files() {
+    struct Dialog(LfsConsent<CheckoutQuestion>);
+    impl Render for Dialog {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(self.0.render(window, cx))
+        }
+    }
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    support::install_shortcuts(&mut cx);
+    let mut checked = 0;
+    for (permission, files) in [
+        (LfsPermission::Server("files.example.test".to_owned()), 1),
+        (LfsPermission::Storage("storage.example.test".to_owned()), 250),
+    ] {
+        let decisions = Rc::new(RefCell::new(Vec::new()));
+        let observed = Rc::clone(&decisions);
+        let asked = checkout_question(permission, files);
+        let shown = asked.clone();
+        let on_decide: ActionHandler<Option<CheckoutQuestion>> =
+            Rc::new(move |answer, _| observed.borrow_mut().push(answer));
+        let (_dialog, window) =
+            cx.add_window_view(move |_, cx| Dialog(LfsConsent::for_checkout(shown, on_decide, cx)));
+        support::redraw(window);
+        let bounds = support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).unwrap();
+        assert_eq!(f32::from(bounds.size.width), theme::LFS_CONSENT_WIDTH_PX);
+        assert_eq!(f32::from(bounds.size.height), theme::LFS_CONSENT_HEIGHT_PX);
+        window.simulate_keystrokes("escape");
+        assert_eq!(decisions.borrow().as_slice(), &[None]);
+        click_support::click(window, element_ids::LFS_CONSENT_ACCEPT_ID.to_owned());
+        assert_eq!(decisions.borrow().as_slice(), &[None, Some(asked)]);
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn a_second_host_is_asked_about_separately_after_the_first_answer() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[("readme".to_owned(), "base\n".to_owned())],
+        "base",
+    );
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let is_asking = |window: &mut gpui::VisualTestContext| {
+        support::redraw(window);
+        support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).is_some()
+    };
+    assert!(!is_asking(window));
+    let first = checkout_question(LfsPermission::Server("one.example.test".to_owned()), 1);
+    let second = checkout_question(LfsPermission::Server("two.example.test".to_owned()), 1);
+    shell.update(window, |shell, cx| {
+        for asked in [first, second.clone(), second] {
+            shell.ask_about_lfs(asked, cx);
+        }
+    });
+    assert!(is_asking(window));
+    click_support::click(window, element_ids::LFS_CONSENT_ACCEPT_ID.to_owned());
+    assert!(is_asking(window), "the yes for the first host answered for the second");
+    click_support::click(window, element_ids::LFS_CONSENT_CANCEL_ID.to_owned());
+    assert!(!is_asking(window), "the same question was asked twice");
 }

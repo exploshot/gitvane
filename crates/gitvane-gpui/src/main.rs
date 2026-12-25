@@ -2,7 +2,9 @@ use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::lfs_checkout::{LfsReports, install_lfs_checkout, left_pointer_lines};
+use gitvane_core::lfs_checkout::{
+    LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
+};
 use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
@@ -21,6 +23,7 @@ use gitvane_gpui::messages::{
     MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions,
 };
 use gitvane_gpui::molecules::requested_decorations;
+use gitvane_gpui::organisms::CheckoutQuestion;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
@@ -104,6 +107,7 @@ fn main() {
     };
     let (left_pointers, mut left_pointer_inbox) = tokio::sync::mpsc::unbounded_channel();
     let lfs_accounts = Arc::clone(&store);
+    let (lfs_questions, lfs_question_inbox) = tokio::sync::mpsc::unbounded_channel();
     let (lfs_transfers, lfs_transfer_inbox) = tokio::sync::mpsc::unbounded_channel();
     let name_left_files = move |lines: Vec<String>| {
         if let Err(lost) = left_pointers.send(lines) {
@@ -120,7 +124,18 @@ fn main() {
                     tracing::debug!("the window closed before a Git LFS download");
                 }
             }),
-            left: Box::new(move |_, files| name_left_files(left_pointer_lines(&files))),
+            left: Box::new(move |repository, files| {
+                let (questions, others) = split_questions(files);
+                for question in questions {
+                    let repository = repository.to_path_buf();
+                    if lfs_questions.send(CheckoutQuestion { repository, question }).is_err() {
+                        tracing::warn!("the window closed before a Git LFS question");
+                    }
+                }
+                if !others.is_empty() {
+                    name_left_files(left_pointer_lines(&others));
+                }
+            }),
         },
     )
     .and_then(|()| listen_for_remote_left_files(Box::new(name_remote_files)));
@@ -486,6 +501,7 @@ fn main() {
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
+                shell.follow_lfs_questions(lfs_question_inbox, cx);
                 shell
             })
         });

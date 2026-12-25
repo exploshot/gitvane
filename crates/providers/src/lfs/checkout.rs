@@ -60,7 +60,6 @@ const REDIRECTS: [StatusCode; 5] = [
     StatusCode::TEMPORARY_REDIRECT,
     StatusCode::PERMANENT_REDIRECT,
 ];
-const SECRET_HEADERS: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
 const LFS_AUTHENTICATE: &str = "lfs-authenticate";
 const UNSUPPORTED_SIGN_INS: [&str; 2] = ["negotiate", "ntlm"];
 const CHALLENGE_SEPARATOR: char = ',';
@@ -72,6 +71,7 @@ const COOKIE_FLAG: &str = "TRUE";
 const SESSION_COOKIE: i64 = 0;
 
 type Headers = Vec<(HeaderName, HeaderValue)>;
+type ClientKey = (String, LfsHop, ConnectionSettings);
 
 #[derive(serde::Deserialize)]
 struct AccessAnswer {
@@ -99,7 +99,11 @@ impl SshAccess {
         let href = if answer.href.is_empty() {
             None
         } else {
-            Some(checked_href(&answer.href).ok_or_else(invalid)?)
+            let href = checked_href(&answer.href).ok_or_else(invalid)?;
+            if href.scheme() != HTTPS {
+                return Err(refusal(host_of(&href), LfsDownloadRefusal::EndpointNotHttps));
+            }
+            Some(href)
         };
         let seconds = match (answer.expires_in, answer.expires_at) {
             (Some(seconds), _) if seconds != 0 => Some(seconds),
@@ -174,7 +178,7 @@ struct Call {
 pub struct LfsConnection {
     server: Arc<LfsServer>,
     addresses: AddressPolicy,
-    clients: Mutex<HashMap<(String, ConnectionSettings), Client>>,
+    clients: Mutex<HashMap<ClientKey, Client>>,
 }
 
 impl LfsConnection {
@@ -213,7 +217,9 @@ impl LfsConnection {
         let agents = self.server.agents();
         let body = BatchRequestBody::download(objects, agents.iter().map(TransferAgent::name));
         let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
-        let mut headers = authorization.headers()?;
+        let may_sign_in = self.server.may_sign_in() && !self.server.is_permitted_storage(server);
+        let signed = if may_sign_in { authorization.headers()? } else { Headers::new() };
+        let mut headers = signed.clone();
         for name in [CONTENT_TYPE, ACCEPT] {
             headers.push((name, HeaderValue::from_static(LFS_MEDIA_TYPE)));
         }
@@ -249,7 +255,13 @@ impl LfsConnection {
         let mut answers: HashMap<_, _> =
             answer.objects.into_iter().map(|answer| (answer.oid.clone(), answer)).collect();
         let settings = self.server.http_settings(server, LfsHop::Server)?;
-        let own = Own { authorization, agent, headers: user_headers(server, &settings)? };
+        let own = Own {
+            server: &self.server,
+            agent,
+            signed,
+            is_account: matches!(authorization, Authorization::Account(_)),
+            headers: user_headers(server, &settings)?,
+        };
         let planned = objects.iter().map(|object| {
             let planned = answers
                 .remove(object.oid())
@@ -284,7 +296,7 @@ impl LfsConnection {
         let mut redirects = 0;
         loop {
             let settings = self.server.http_settings(&url, hop)?;
-            let client = self.client(&url, &settings.connection).await?;
+            let client = self.client(&url, hop, &settings.connection).await?;
             let mut request = client.request(method.clone(), url.clone()).timeout(timeout);
             for (name, value) in user_headers(&url, &settings)? {
                 if headers.iter().all(|(known, _)| *known != name) {
@@ -306,26 +318,26 @@ impl LfsConnection {
             let Some(next) = next else { return Ok(response) };
             if next.origin() != url.origin() {
                 hop = LfsHop::Redirected;
-                headers.retain(|(name, _)| match role {
-                    LfsHop::Server => [CONTENT_TYPE, ACCEPT].contains(name),
-                    LfsHop::Storage | LfsHop::Redirected => {
-                        !SECRET_HEADERS.contains(&name.as_str())
-                    }
-                });
+                headers.retain(|(name, _)| [CONTENT_TYPE, ACCEPT].contains(name));
             }
             url = next;
             redirects += 1;
         }
     }
 
-    async fn client(&self, url: &Url, settings: &ConnectionSettings) -> Result<Client> {
+    async fn client(
+        &self,
+        url: &Url,
+        hop: LfsHop,
+        settings: &ConnectionSettings,
+    ) -> Result<Client> {
         let poisoned = || Error::Ipc { detail: CLIENTS_POISONED.to_owned() };
-        let key = (url.origin().ascii_serialization(), settings.clone());
+        let key = (url.origin().ascii_serialization(), hop, settings.clone());
         let known = self.clients.lock().map_err(|_| poisoned())?.get(&key).cloned();
         if let Some(client) = known {
             return Ok(client);
         }
-        let addresses = self.addresses.checked(url).await?;
+        let addresses = self.addresses.checked(url, hop).await?;
         let client = build_client(url, settings, &addresses)?;
         self.clients.lock().map_err(|_| poisoned())?.insert(key, client.clone());
         Ok(client)
@@ -566,8 +578,10 @@ fn checked_headers(named: BTreeMap<String, String>) -> Option<Headers> {
 }
 
 struct Own<'a> {
+    server: &'a LfsServer,
     agent: Option<&'a TransferAgent>,
-    authorization: &'a Authorization,
+    signed: Headers,
+    is_account: bool,
     headers: Headers,
 }
 
@@ -598,11 +612,13 @@ fn planned_download(
     }
     let mut headers = checked_headers(action.header)
         .ok_or_else(|| refusal(host, LfsDownloadRefusal::StorageHeadersRefused))?;
-    let ours = own.authorization.headers()?;
+    let is_unsigned = !own.server.may_sign_in() || own.server.is_permitted_storage(&href);
+    if is_unsigned && headers.iter().any(|(name, _)| *name == AUTHORIZATION) {
+        return Err(refusal(host_of(&href), LfsDownloadRefusal::StorageHeadersRefused));
+    }
     if href.origin() != server.origin() {
-        let secret = matches!(own.authorization, Authorization::Account(_)).then_some(&ours);
         let is_ours = |header: &(HeaderName, HeaderValue)| {
-            own.headers.contains(header) || secret.is_some_and(|ours| ours.contains(header))
+            own.headers.contains(header) || (own.is_account && own.signed.contains(header))
         };
         if headers.iter().any(is_ours) {
             return Err(refusal(host_of(&href), LfsDownloadRefusal::StorageHeadersRefused));
@@ -610,7 +626,7 @@ fn planned_download(
     } else if answer.authenticated != Some(true)
         && headers.iter().all(|(name, _)| *name != AUTHORIZATION)
     {
-        headers.extend(ours.into_iter().filter(|(name, _)| *name == AUTHORIZATION));
+        headers.extend(own.signed.iter().filter(|(name, _)| *name == AUTHORIZATION).cloned());
     }
     Ok(PlannedDownload::Basic(DownloadAction { href, headers }))
 }

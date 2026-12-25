@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -23,12 +23,14 @@ use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
 use crate::git_environment::{GitEnvironmentPolicy, process_cancelled};
 use crate::lfs_fetch::{
-    LfsFetches, applied_extensions, extension_line, extensions, extensions_in_order,
+    LfsFetches, LfsFile, MissingObject, applied_extensions, extension_line, extensions,
+    extensions_in_order,
 };
 use crate::lfs_pointer::{
     LfsObject, LfsPointer, committed_pointer, content_hash, new_pointer, parse_lfs_pointer,
     pointer_of, probe_lfs_object, stored_content,
 };
+use crate::lfs_server::LfsPermission;
 use crate::open_change::{IndexLock, is_ending};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
@@ -389,7 +391,7 @@ impl FilterSession<'_> {
         &self,
         tree: &Tree<'_>,
         targets: &[(PathBuf, Oid)],
-    ) -> Result<(LfsFetches, Vec<LfsObject>), Error> {
+    ) -> Result<(LfsFetches, Vec<MissingObject>), Error> {
         let failed = |error| git_err(OPERATION, error);
         let mut filters = self.0.borrow_mut();
         if !filters.has_lfs_driver().map_err(failed)? {
@@ -402,7 +404,7 @@ impl FilterSession<'_> {
         Ok((std::mem::take(&mut filters.lfs), missing))
     }
 
-    pub(crate) fn fetch_all(&self, missing: Vec<LfsObject>) -> Result<LfsFetches, Error> {
+    pub(crate) fn fetch_all(&self, missing: Vec<MissingObject>) -> Result<LfsFetches, Error> {
         let mut filters = self.0.borrow_mut();
         filters.fetch_lfs(missing)?;
         Ok(std::mem::take(&mut filters.lfs))
@@ -410,6 +412,14 @@ impl FilterSession<'_> {
 
     pub(crate) fn resume(&self, fetches: LfsFetches) {
         self.0.borrow_mut().lfs = fetches;
+    }
+
+    pub(crate) fn permit_lfs(&self, permission: Option<LfsPermission>) {
+        self.0.borrow_mut().lfs.permit(permission);
+    }
+
+    pub(crate) fn leave_lfs(&self, file: LfsFile, reason: Error) {
+        self.0.borrow_mut().lfs.leave(file, reason);
     }
 }
 
@@ -642,14 +652,14 @@ impl Filters<'_> {
         attributes: &Repository,
         flags: AttrCheckFlags,
         targets: &[(PathBuf, Oid)],
-    ) -> Result<Vec<LfsObject>, Error> {
+    ) -> Result<Vec<MissingObject>, Error> {
         let failed = |error| git_err(OPERATION, error);
         let repo = self.repo;
         self.lfs.read_rules(repo, &self.config, targets)?;
         let odb = repo.odb().map_err(failed)?;
         let mut downloads: HashMap<String, bool> = HashMap::new();
-        let mut requested: HashSet<String> = HashSet::new();
-        let mut missing = Vec::new();
+        let mut requested: HashMap<String, Option<usize>> = HashMap::new();
+        let mut missing: Vec<MissingObject> = Vec::new();
         for (path, id) in targets {
             if self.limits.is_cancelled() {
                 return Err(cancelled());
@@ -671,16 +681,21 @@ impl Filters<'_> {
                 continue;
             }
             let Some(pointer) = committed_pointer(&odb, *id)? else { continue };
-            if requested.contains(&pointer.oid)
-                || matches!(probe_lfs_object(repo, &pointer)?, LfsBlobStatus::Found { .. })
-            {
+            if let Some(position) = requested.get(&pointer.oid) {
+                if let Some(position) = position {
+                    missing[*position].paths += 1;
+                }
+                continue;
+            }
+            if matches!(probe_lfs_object(repo, &pointer)?, LfsBlobStatus::Found { .. }) {
                 continue;
             }
             let object = LfsObject::named_by(&pointer);
-            if self.lfs.known_failure(&object).is_none() {
-                missing.push(object);
+            let is_fetched = self.lfs.known_failure(&object).is_none();
+            requested.insert(pointer.oid, is_fetched.then_some(missing.len()));
+            if is_fetched {
+                missing.push(MissingObject { object, paths: 1 });
             }
-            requested.insert(pointer.oid);
         }
         Ok(missing)
     }
@@ -705,7 +720,7 @@ impl Filters<'_> {
         Ok(command.as_deref().and_then(LfsCommand::parse).is_some_and(|lfs| lfs.downloads))
     }
 
-    fn fetch_lfs(&mut self, objects: Vec<LfsObject>) -> Result<(), Error> {
+    fn fetch_lfs(&mut self, objects: Vec<MissingObject>) -> Result<(), Error> {
         if objects.is_empty() {
             return Ok(());
         }
@@ -755,7 +770,8 @@ impl Filters<'_> {
         match smudged {
             Ok(content) => Ok(content),
             Err(reason) => {
-                self.lfs.leave(path, reason);
+                let object = LfsObject::named_by(&pointer);
+                self.lfs.leave(LfsFile { path: path.to_path_buf(), object }, reason);
                 Ok(input.to_vec())
             }
         }
@@ -779,7 +795,8 @@ impl Filters<'_> {
         if let Some(reason) = self.lfs.known_failure(&object) {
             return Ok(Err(reason));
         }
-        self.fetch_lfs(vec![object.clone()]).map_err(|_| Failure::Cancelled)?;
+        let missing = MissingObject { object: object.clone(), paths: 1 };
+        self.fetch_lfs(vec![missing]).map_err(|_| Failure::Cancelled)?;
         if let Some(content) = stored_content(self.repo, input)? {
             return Ok(Ok(Some(content)));
         }

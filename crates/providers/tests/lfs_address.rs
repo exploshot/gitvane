@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 
-use providers::lfs::address::{AddressClass, address_class, allowed_addresses, trusted_class};
+use providers::lfs::address::{
+    AddressClass, address_class, allowed_addresses, askable_addresses, trusted_class,
+};
 
 const CLASSES: [(&str, AddressClass); 27] = [
     ("140.82.121.4", AddressClass::Public),
@@ -63,6 +65,21 @@ fn an_inner_address_is_allowed_only_from_the_same_class() {
         checked += 1;
     }
     assert_eq!(checked, CLASSES.len());
+}
+
+#[test]
+fn only_a_private_address_or_the_class_of_the_own_server_can_be_asked_for() {
+    let mut askable = Vec::new();
+    for (address, class) in CLASSES {
+        let address = addresses(&[address]);
+        let is_askable = |trusted: &BTreeSet<_>| !askable_addresses(&address, trusted).is_empty();
+        assert_eq!(is_askable(&BTreeSet::new()), class == AddressClass::Private);
+        let of_same_class = is_askable(&BTreeSet::from([class]));
+        assert_eq!(of_same_class, !matches!(class, AddressClass::Never | AddressClass::Public));
+        askable.extend(of_same_class.then_some(class));
+    }
+    assert!(askable.contains(&AddressClass::Loopback));
+    assert!(askable.contains(&AddressClass::Shared));
 }
 
 #[test]

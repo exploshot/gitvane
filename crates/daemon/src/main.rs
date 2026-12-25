@@ -324,13 +324,7 @@ async fn serve_claimed(
     }
     let config = &runtime.config;
     let setup = (|| -> Result<_> {
-        gitvane_core::lfs_checkout::install_lfs_checkout(
-            gitvane_core::stack_submission_session::peer_store_opener(
-                daemon_data_directory(&config.path, owned).into(),
-            ),
-            false,
-            gitvane_core::lfs_checkout::LfsReports::for_remote_apps(),
-        )?;
+        gitvane_core::lfs_checkout::leave_lfs_files_to_the_app()?;
         let scope = Arc::new(RepositoryScope::default());
         let mut repositories = Vec::new();
         let mut unique = BTreeSet::new();

@@ -104,6 +104,23 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn fill_lfs_pointers(&self, path: PathBuf, question: LfsQuestion) -> RuntimeFuture<usize> {
+        self.on_session(move |session| async move {
+            let repo_path = path_text(&path)?.to_owned();
+            let fill = move || {
+                run_blocking(LFS_FILL_OPERATION, move || {
+                    git_engine::fill_lfs_pointers(
+                        &repo_path,
+                        GitEnvironmentPolicy::ScrubInherited,
+                        Some(&question.files),
+                        Some(question.permission),
+                    )
+                })
+            };
+            session.with_repository_lease(path, fill).await
+        })
+    }
+
     pub fn download_lfs_object(
         &self,
         path: PathBuf,

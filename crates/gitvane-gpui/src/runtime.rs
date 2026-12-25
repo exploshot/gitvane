@@ -54,6 +54,7 @@ use gitvane_core::issue_intake::{
     post_provider_issue_comment, read_tracker_bindings, refresh_provider_issue_page,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::lfs_checkout::LfsQuestion;
 use gitvane_core::lfs_download::{LfsDownloads, download_lfs_object as run_lfs_download};
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
@@ -266,6 +267,7 @@ const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const RUN_HOST_OPERATION: &str = "run_host";
+const LFS_FILL_OPERATION: &str = "fill_lfs_pointers";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const PICTURE_OPERATION: &str = "read_picture";

@@ -733,7 +733,7 @@ fn tracked_changes(repo: &Repository, paths: &[PathBuf]) -> Result<bool, Error> 
     }))
 }
 
-fn refresh_index(
+pub(crate) fn refresh_index(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     paths: &[String],

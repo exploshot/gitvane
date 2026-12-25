@@ -54,6 +54,39 @@ fn json_is_opt_in_and_piped_human_errors_use_stderr() {
 }
 
 #[test]
+fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
+    use git_engine::LfsPermission;
+    use gitvane_cli::commands::lfs::LfsCommand;
+    use gitvane_cli::lfs_checkout::permission_line;
+    let pull = |flags: &[&str]| Cli::try_parse_from(["gv", "lfs", "pull"].iter().chain(flags));
+    let accepted = [
+        (vec![], None, None),
+        (vec!["--allow-server", "files.example.test"], Some("files.example.test"), None),
+        (vec!["--allow-storage", "10.0.0.1:8443"], None, Some("10.0.0.1:8443")),
+    ];
+    for (flags, server, storage) in accepted {
+        let command = LfsCommand::Pull {
+            allow_server: server.map(str::to_owned),
+            allow_storage: storage.map(str::to_owned),
+        };
+        assert_eq!(pull(&flags).unwrap().command, Command::Lfs { command });
+    }
+    for flags in [
+        vec!["--yes"],
+        vec!["--allow-server"],
+        vec!["--allow-storage"],
+        vec!["--allow-server", "a.example.test", "--allow-storage", "b.example.test"],
+        vec!["--allow-server", "a.example.test", "--allow-server", "b.example.test"],
+    ] {
+        assert!(pull(&flags).is_err(), "{flags:?}");
+    }
+    let line = permission_line(&LfsPermission::Server("files.example.test:8443".to_owned()));
+    assert!(line.ends_with("gv lfs pull --allow-server 'files.example.test:8443'"), "{line}");
+    let line = permission_line(&LfsPermission::Storage("a'$(id)'b".to_owned()));
+    assert!(line.ends_with(r"gv lfs pull --allow-storage 'a'\''$(id)'\''b'"), "{line}");
+}
+
+#[test]
 fn lfs_download_accepts_only_explicit_host_flags_and_has_no_yes_to_all() {
     use gitvane_cli::commands::lfs::{LfsCommand, PreviewArg};
     let cli = Cli::try_parse_from([

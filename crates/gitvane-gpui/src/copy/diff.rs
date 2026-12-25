@@ -163,6 +163,25 @@ pub const LFS_CONSENT_CANCEL: &str = "Do not download";
 pub const LFS_CONSENT_ACCEPT: &str = "Download once";
 pub const LFS_CONSENT_BUSY: &str = "This download was not started because another download is waiting for your permission. Answer the open question, then try this download again.";
 pub const LFS_CONSENT_ONCE: &str = "This permission is for one download. Nothing is remembered. The file in your folder stays unchanged.";
+pub const LFS_CHECKOUT_CONSENT_TITLE: &str = "Load Git LFS files from another server?";
+pub const LFS_CHECKOUT_CONSENT_ONCE: &str = "This permission is for one download of the files below. Nothing is remembered. Files you have changed since then are not touched.";
+pub const LFS_CHECKOUT_FAILED: &str = "Could not download the Git LFS files";
+
+pub fn lfs_more_files(count: usize) -> String {
+    format!("and {count} more")
+}
+
+pub fn lfs_checkout_consent_body(host: &str, storage: bool, repository: &str) -> String {
+    if storage {
+        format!(
+            "The Git LFS server of {repository} pointed to {host} on a private network. GitVane will load the files from that storage host. No sign-in is sent to it. Until then the files stay pointers."
+        )
+    } else {
+        format!(
+            "The repository in {repository} names {host} for large files. GitVane will send that server the IDs and sizes of these files. No sign-in is sent, including any sign-in stored for that host. Until then the files stay pointers."
+        )
+    }
+}
 
 pub fn lfs_consent_body(host: &str, storage: bool) -> String {
     if storage {

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::num::NonZeroU32;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use git2::{Config, Repository};
 use percent_encoding::percent_decode_str;
@@ -13,7 +13,7 @@ use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::filter_command;
 use crate::credential_config::{Specificity, specificity};
 use crate::credentials::{
-    CredentialSource, RemoteIdentity, RemoteScheme, SecretBytes, split_scp_address, up_to,
+    CredentialSource, RemoteIdentity, RemoteScheme, SecretBytes, split_scp_address,
 };
 use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
@@ -41,6 +41,7 @@ const UPLOAD: &str = "upload";
 const BASIC_TRANSFERS_ONLY: &str = "basictransfersonly";
 const PARALLEL_TRANSFERS: &str = "concurrenttransfers";
 const DEFAULT_PARALLEL_TRANSFERS: u32 = 8;
+const PARALLEL_TRANSFERS_INVALID: &str = "lfs.concurrenttransfers is not a number above zero";
 const ARGUMENT_SEPARATOR: &str = " ";
 const SSH_TRANSFER: &str = "sshtransfer";
 const ONLY_SSH_TRANSFER: &str = "always";
@@ -69,6 +70,42 @@ fn refused(host: Option<&str>, reason: LfsDownloadRefusal) -> Error {
 
 fn failed(error: git2::Error) -> Error {
     git_err(OPERATION, error)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LfsPermission {
+    Server(String),
+    Storage(String),
+}
+
+impl LfsPermission {
+    pub fn asked_by(error: &Error) -> Option<Self> {
+        match error {
+            Error::LfsDownload {
+                host: Some(origin),
+                reason: LfsDownloadRefusal::RepositoryNamesOtherServer,
+            } => Some(Self::Server(origin.clone())),
+            Error::LfsDownload {
+                host: Some(origin),
+                reason: LfsDownloadRefusal::StorageNeedsConsent,
+            } => Some(Self::Storage(origin.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn origin(&self) -> &str {
+        match self {
+            Self::Server(origin) | Self::Storage(origin) => origin,
+        }
+    }
+}
+
+pub fn lfs_origin(url: &Url) -> String {
+    let origin = url.origin().ascii_serialization();
+    match origin.strip_prefix(HTTPS_PREFIX) {
+        Some(host) => host.to_owned(),
+        None => origin,
+    }
 }
 
 pub struct LfsAddress {
@@ -198,28 +235,29 @@ impl Place {
         Ok(Self { address, ssh: Some(SshRemote::parse(url)?) })
     }
 
-    fn named_by_repository(url: &str, remote: Option<Self>) -> Result<Named, Error> {
+    fn named_by_repository(url: &str, remote: Option<Self>) -> Result<(Self, NamedBy), Error> {
         if is_filesystem_url(url) {
             return Err(refused(None, LfsDownloadRefusal::RepositoryNamesOtherServer));
         }
         if is_ssh_remote(url) {
+            let of_remote =
+                remote.filter(|place| place.ssh.as_ref().is_some_and(|ssh| ssh.url == url));
             let host = RemoteIdentity::of_ssh_remote(url)?.host().to_owned();
-            let of_remote = remote.as_ref().and_then(|place| place.ssh.as_ref());
-            if !of_remote.is_some_and(|ssh| ssh_login(&ssh.url) == ssh_login(url)) {
-                return Err(refused(Some(&host), LfsDownloadRefusal::RepositoryNamesOtherServer));
-            }
-            return Ok(Named { place: Self::over_ssh(url)?, is_remote: true });
+            return of_remote
+                .map(|remote| (remote, NamedBy::Remote))
+                .ok_or_else(|| refused(Some(&host), LfsDownloadRefusal::EndpointNotHttps));
         }
-        let named = LfsAddress::parse(url)?;
-        let of_remote = remote.as_ref().and_then(|place| place.address.as_ref());
-        let is_remote = of_remote.is_some_and(|address| address.url.origin() == named.url.origin());
+        let url = LfsAddress::parse(url)?.url;
         if let Some(remote) = remote
-            && remote.address.as_ref().is_some_and(|address| address.url == named.url)
+            && remote.address.as_ref().is_some_and(|address| address.url == url)
         {
-            return Ok(Named { place: remote, is_remote });
+            return Ok((remote, NamedBy::Remote));
         }
-        let address = LfsAddress { url: named.url, username: None, password: None };
-        Ok(Named { place: Self { address: Some(address), ssh: None }, is_remote })
+        if url.scheme() != HTTPS {
+            return Err(refused(url.host_str(), LfsDownloadRefusal::EndpointNotHttps));
+        }
+        let address = LfsAddress { url, username: None, password: None };
+        Ok((Self { address: Some(address), ssh: None }, NamedBy::Repository))
     }
 }
 
@@ -229,19 +267,7 @@ fn is_ssh_remote(url: &str) -> bool {
             .is_ok_and(|identity| identity.scheme() == RemoteScheme::Ssh)
 }
 
-fn ssh_login(url: &str) -> Option<&str> {
-    match url.split_once(SCHEME_SEPARATOR) {
-        Some((_, remainder)) => Some(up_to(remainder, PATH_SEPARATOR)),
-        None => split_scp_address(url).map(|(login, _)| login),
-    }
-}
-
-struct Named {
-    place: Place,
-    is_remote: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LfsHop {
     Server,
     Storage,
@@ -279,6 +305,7 @@ pub struct LfsServer {
     remote_name: Option<String>,
     place: Place,
     named_by: NamedBy,
+    permission: Option<LfsPermission>,
     http: HttpConfig,
     transfers: Transfers,
 }
@@ -289,18 +316,31 @@ impl LfsServer {
         repo_path: &str,
         config: &Config,
         tracked: Option<&Config>,
+        permission: Option<LfsPermission>,
         environment: GitEnvironmentPolicy,
     ) -> Result<Arc<Self>, Error> {
         let remote_name = remote_name(repo, config)?;
         let named =
             named_place(repo, repo_path, config, tracked, environment, remote_name.as_deref());
-        let transfers = Transfers::read(config, named.as_ref().ok().map(|(place, _)| place))?;
+        let mut transfers = Transfers::read(config, named.as_ref().ok().map(|(place, _)| place))?;
         let (place, named_by) = match named {
             Err(_) if transfers.standalone.is_some() => {
                 (Place { address: None, ssh: None }, NamedBy::Repository)
             }
             named => named?,
         };
+        if named_by == NamedBy::Repository {
+            transfers.agents.clear();
+            if let Some(address) = &place.address
+                && transfers.standalone.is_none()
+            {
+                let origin = lfs_origin(&address.url);
+                if permission != Some(LfsPermission::Server(origin.clone())) {
+                    let reason = LfsDownloadRefusal::RepositoryNamesOtherServer;
+                    return Err(refused(Some(&origin), reason));
+                }
+            }
+        }
         let settings = crate::caller_config::open(repo_path, environment)?;
         let settings = settings.config().map_err(failed)?;
         Ok(Arc::new(Self {
@@ -310,6 +350,7 @@ impl LfsServer {
             remote_name,
             place,
             named_by,
+            permission,
             transfers,
         }))
     }
@@ -356,16 +397,17 @@ impl LfsServer {
         self.place.ssh.is_some()
     }
 
-    pub fn may_ask(&self) -> bool {
+    pub fn may_sign_in(&self) -> bool {
         self.named_by != NamedBy::Repository
     }
 
-    pub fn may_sign_in(&self) -> bool {
-        self.may_ask() || self.address().is_some_and(|address| address.url.scheme() == HTTPS)
+    pub fn is_own(&self, url: &Url) -> bool {
+        self.may_sign_in() && self.address().is_some_and(|own| own.url.origin() == url.origin())
     }
 
-    pub fn is_own(&self, url: &Url) -> bool {
-        self.may_ask() && self.address().is_some_and(|own| own.url.origin() == url.origin())
+    pub fn is_permitted_storage(&self, url: &Url) -> bool {
+        !self.is_own(url)
+            && self.permission.as_ref() == Some(&LfsPermission::Storage(lfs_origin(url)))
     }
 
     pub fn trusted_hosts(&self) -> Result<Vec<String>, Error> {
@@ -391,7 +433,7 @@ impl LfsServer {
     pub fn ssh_access(
         &self,
         source: &dyn CredentialSource,
-        stopped: &AtomicBool,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, Error> {
         let ssh = self
             .place
@@ -399,10 +441,9 @@ impl LfsServer {
             .as_ref()
             .ok_or_else(|| refused(None, LfsDownloadRefusal::EndpointInvalid))?;
         let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
-        let cancelled = || stopped.load(Ordering::Relaxed);
         let context = SshContext {
             remote_name: self.remote_name.as_deref(),
-            cancelled: Some(&cancelled),
+            cancelled: Some(cancelled),
             ..SshContext::new(&repo, self.environment)
         };
         run_over_ssh(&ssh.url, source, context, &ssh.command(), MAX_ACCESS_BYTES)
@@ -412,7 +453,11 @@ impl LfsServer {
         let audience = match hop {
             LfsHop::Redirected => Audience::Nobody,
             LfsHop::Server | LfsHop::Storage if self.is_own(url) => Audience::Own,
-            LfsHop::Server | LfsHop::Storage if self.may_sign_in() => Audience::Named,
+            LfsHop::Server | LfsHop::Storage
+                if self.may_sign_in() && !self.is_permitted_storage(url) =>
+            {
+                Audience::Named
+            }
             LfsHop::Server | LfsHop::Storage => Audience::Nobody,
         };
         let mut scope = url.clone();
@@ -455,9 +500,7 @@ fn named_place(
             match tracked {
                 Some(url) => {
                     let url = rewritten_configured_url(repo_path, environment, &url)?;
-                    let remote = remote.and_then(Result::ok);
-                    let Named { place, is_remote } = Place::named_by_repository(&url, remote)?;
-                    Ok((place, if is_remote { NamedBy::Remote } else { NamedBy::Repository }))
+                    Place::named_by_repository(&url, remote.and_then(Result::ok))
                 }
                 None => {
                     let missing = || refused(None, LfsDownloadRefusal::NoRemote);
@@ -557,15 +600,15 @@ impl Transfers {
         if is_basic_only {
             agents.clear();
         }
-        let parallel = parallel.value.and_then(|value| value.trim().parse().ok());
-        Ok(Self {
-            agents,
-            standalone,
-            parallel: match parallel.filter(|count| *count > 0) {
-                Some(count) => count,
-                None => DEFAULT_PARALLEL_TRANSFERS,
-            },
-        })
+        let parallel = match parallel.value {
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU32>()
+                .map_err(|_| Error::Validation { reason: PARALLEL_TRANSFERS_INVALID.to_owned() })?
+                .get(),
+            None => DEFAULT_PARALLEL_TRANSFERS,
+        };
+        Ok(Self { agents, standalone, parallel })
     }
 }
 

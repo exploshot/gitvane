@@ -218,7 +218,7 @@ impl RepositoryView {
                 self.spawn_purge_housekeeping(
                     copy::JOB_UNDOING_PURGE,
                     copy::HISTORY_PURGE_UNDO_FAILED,
-                    copy::HISTORY_PURGE_UNDONE,
+                    |_| copy::HISTORY_PURGE_UNDONE.to_owned(),
                     working,
                     cx,
                 );
@@ -238,7 +238,7 @@ impl RepositoryView {
                 self.spawn_purge_housekeeping(
                     copy::JOB_FINALIZING_PURGE,
                     copy::HISTORY_PURGE_FINALIZE_FAILED,
-                    copy::HISTORY_PURGE_FINALIZED,
+                    copy::history_purge_finalized,
                     working,
                     cx,
                 );
@@ -251,15 +251,15 @@ impl RepositoryView {
         &mut self,
         job: &'static str,
         failure: &'static str,
-        done: &'static str,
+        done: fn(&T) -> String,
         working: RuntimeFuture<T>,
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(_) => {
+                Ok(result) => {
                     view.history_purge.finish_housekeeping();
-                    view.announce(done, cx);
+                    view.announce(done(&result), cx);
                     view.reload(cx);
                 }
                 Err(error) => {

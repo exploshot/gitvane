@@ -788,7 +788,7 @@ pub async fn get_provider_reference_impl(
                 if issue.number != number {
                     return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
                 }
-                return Ok(ProviderReferenceOutcome::Issue { issue });
+                return Ok(ProviderReferenceOutcome::Issue { issue: Box::new(issue) });
             }
             None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
             None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),

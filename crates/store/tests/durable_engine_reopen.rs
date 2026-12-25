@@ -1,12 +1,10 @@
 use std::path::Path;
-use std::process::Command;
 
 use shared_errors::Error;
 use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
 use store::{SqlStore, durable_engine_path, open_peer_sql_store};
 
 const CHILD_ROOT: &str = "GITVANE_TEST_CHILD_ROOT";
-const TEST_NAME: &str = "durable_engine_reopen::engine_reopens_after_a_disk_full_write_failure";
 const FSIZE_SLACK_BYTES: u64 = 4096;
 const HEALED_FSIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const OVERSIZED_ARGUMENT_COUNT: usize = 64;
@@ -90,12 +88,10 @@ fn engine_reopens_after_a_disk_full_write_failure() {
         return;
     }
     let root = tempfile::tempdir().expect("tempdir");
-    let status = Command::new(std::env::current_exe().expect("test executable"))
-        .arg(TEST_NAME)
-        .arg("--exact")
+    let output = test_support::test_process(&test_support::this_test())
         .arg("--nocapture")
         .env(CHILD_ROOT, root.path())
-        .status()
+        .output()
         .expect("spawn child");
-    assert!(status.success(), "child process should heal after the simulated disk-full write");
+    test_support::assert_one_test_ran(&output);
 }

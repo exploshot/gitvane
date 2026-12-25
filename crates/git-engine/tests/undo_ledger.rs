@@ -1117,8 +1117,8 @@ fn exactly_one_of_two_processes_can_undo_an_entry() {
     for index in 0..2 {
         let result = scratch.repo.path().join(format!("undo-result-{index}"));
         children.push(
-            std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "undo_ledger::undo_process_worker", "--nocapture"])
+            test_support::test_process(&test_support::sibling_test("undo_process_worker"))
+                .arg("--nocapture")
                 .env("NGG_UNDO_PROCESS_REPOSITORY", scratch.path())
                 .env("NGG_UNDO_PROCESS_RESULT", &result)
                 .spawn()

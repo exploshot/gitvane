@@ -75,22 +75,16 @@ const ENV_KEYS: [&str; 31] = [
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 const ISOLATED_SSH_TEST: &str = "GITVANE_SSH_TRANSPORT_ISOLATED";
 
-fn isolated_ssh_test(name: &str) -> bool {
+fn isolated_ssh_test() -> bool {
     if std::env::var_os(ISOLATED_SSH_TEST).is_some() {
         return false;
     }
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture"])
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(ISOLATED_SSH_TEST, "1")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+    test_support::assert_one_test_ran(&output);
     true
 }
 
@@ -298,9 +292,7 @@ fn advance_local(fixture: &BareRemoteFixture) -> git2::Oid {
 
 #[test]
 fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
-    if isolated_ssh_test(
-        "ssh_transport::ssh_fetch_downloads_then_checks_publication_and_reports_update",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -354,8 +346,7 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
 
 #[test]
 fn ssh_child_does_not_inherit_repository_config_environment() {
-    if isolated_ssh_test("ssh_transport::ssh_child_does_not_inherit_repository_config_environment")
-    {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -401,9 +392,7 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
 
 #[test]
 fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
-    if isolated_ssh_test(
-        "ssh_transport::ssh_push_and_delete_succeed_with_repository_environment_removed",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -496,7 +485,7 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
 
 #[test]
 fn ssh_delete_refuses_stale_expected_remote_oid() {
-    if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -524,7 +513,7 @@ fn ssh_delete_refuses_stale_expected_remote_oid() {
 
 #[test]
 fn expected_oid_lease_refuses_a_remote_move_before_upload() {
-    if isolated_ssh_test("ssh_transport::expected_oid_lease_refuses_a_remote_move_before_upload") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -564,7 +553,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
 
 #[test]
 fn ssh_push_reports_remote_hook_rejection() {
-    if isolated_ssh_test("ssh_transport::ssh_push_reports_remote_hook_rejection") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -586,8 +575,7 @@ fn ssh_push_reports_remote_hook_rejection() {
 
 #[test]
 fn user_hook_stderr_cannot_report_an_authentication_failure() {
-    if isolated_ssh_test("ssh_transport::user_hook_stderr_cannot_report_an_authentication_failure")
-    {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -612,7 +600,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
 
 #[test]
 fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
-    if isolated_ssh_test("ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -644,7 +632,7 @@ fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
 
 #[test]
 fn ssh_pull_cancellation_stops_an_active_transfer() {
-    if isolated_ssh_test("ssh_transport::ssh_pull_cancellation_stops_an_active_transfer") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -685,8 +673,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
 
 #[test]
 fn unusable_configured_identity_is_skipped_for_the_next_key() {
-    if isolated_ssh_test("ssh_transport::unusable_configured_identity_is_skipped_for_the_next_key")
-    {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -734,7 +721,7 @@ fn unusable_configured_identity_is_skipped_for_the_next_key() {
 
 #[test]
 fn git_ssh_command_precedes_core_ssh_command() {
-    if isolated_ssh_test("ssh_transport::git_ssh_command_precedes_core_ssh_command") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -769,7 +756,7 @@ fn git_ssh_command_precedes_core_ssh_command() {
 
 #[test]
 fn team_document_push_honours_the_callers_ssh_command() {
-    if isolated_ssh_test("ssh_transport::team_document_push_honours_the_callers_ssh_command") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -800,9 +787,7 @@ fn team_document_push_honours_the_callers_ssh_command() {
 
 #[test]
 fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
-    if isolated_ssh_test(
-        "ssh_transport::encrypted_key_uses_ssh_askpass_without_copying_git_askpass",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -843,7 +828,7 @@ fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
 
 #[test]
 fn credential_source_can_veto_ssh_before_the_cli_runs() {
-    if isolated_ssh_test("ssh_transport::credential_source_can_veto_ssh_before_the_cli_runs") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -871,9 +856,7 @@ fn credential_source_can_veto_ssh_before_the_cli_runs() {
 
 #[test]
 fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command() {
-    if isolated_ssh_test(
-        "ssh_transport::agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -911,7 +894,7 @@ fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_com
 
 #[test]
 fn multiple_push_urls_are_refused_before_any_upload() {
-    if isolated_ssh_test("ssh_transport::multiple_push_urls_are_refused_before_any_upload") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -949,7 +932,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
 
 #[test]
 fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
-    if isolated_ssh_test("ssh_transport::caller_remote_url_selects_ssh_for_fetch_push_and_delete") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -998,7 +981,7 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
 
 #[test]
 fn push_authorizes_the_push_instead_of_url() {
-    if isolated_ssh_test("ssh_transport::push_authorizes_the_push_instead_of_url") {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -1031,9 +1014,7 @@ const SSH_TAG_ALREADY_EXISTS: &str = "already exists";
 
 #[test]
 fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
-    if isolated_ssh_test(
-        "ssh_transport::ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -1086,9 +1067,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
 
 #[test]
 fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
-    if isolated_ssh_test(
-        "ssh_transport::ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (_temp, _environment) = isolated_environment();
@@ -1132,8 +1111,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
 
 #[test]
 fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
-    if isolated_ssh_test("ssh_transport::interactive_ssh_prompt_is_not_killed_by_the_idle_timeout")
-    {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -1176,7 +1154,7 @@ fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
 
 #[test]
 fn ssh_failures_keep_distinct_causes() {
-    if isolated_ssh_test("ssh_transport::ssh_failures_keep_distinct_causes") {
+    if isolated_ssh_test() {
         return;
     }
     assert_ssh_transport_cause(
@@ -1253,8 +1231,7 @@ impl Drop for TerminalProcessGroups {
 
 #[test]
 fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
-    if isolated_ssh_test("ssh_transport::interactive_ssh_reads_a_passphrase_from_a_controlling_tty")
-    {
+    if isolated_ssh_test() {
         return;
     }
     if let Some(root) = std::env::var_os("GITVANE_TEST_TTY_CHILD") {
@@ -1336,10 +1313,8 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
     let output = unsafe { libc::fcntl(slave, libc::F_DUPFD_CLOEXEC, 0) };
     let error = unsafe { libc::fcntl(slave, libc::F_DUPFD_CLOEXEC, 0) };
     assert!(output >= 0 && error >= 0);
-    let mut child_command = Command::new(std::env::current_exe().unwrap());
+    let mut child_command = test_support::test_process(&test_support::this_test());
     child_command
-        .arg("--exact")
-        .arg("ssh_transport::interactive_ssh_reads_a_passphrase_from_a_controlling_tty")
         .arg("--nocapture")
         .env("GITVANE_TEST_TTY_CHILD", &child_root)
         .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
@@ -1433,7 +1408,7 @@ fn pty_output(terminal: &File) -> String {
 
 #[test]
 fn core_ssh_command_keeps_its_arguments() {
-    if isolated_ssh_test("ssh_transport::core_ssh_command_keeps_its_arguments") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -1454,9 +1429,7 @@ fn core_ssh_command_keeps_its_arguments() {
 
 #[test]
 fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
-    if isolated_ssh_test(
-        "ssh_transport::ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -1507,9 +1480,7 @@ fn zombie_children() -> usize {
 
 #[test]
 fn an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie() {
-    if isolated_ssh_test(
-        "ssh_transport::an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -1530,7 +1501,7 @@ fn an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie() {
 
 #[test]
 fn ssh_url_paths_reach_the_server_as_git_sends_them() {
-    if isolated_ssh_test("ssh_transport::ssh_url_paths_reach_the_server_as_git_sends_them") {
+    if isolated_ssh_test() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -1571,9 +1542,7 @@ fn ssh_url_paths_reach_the_server_as_git_sends_them() {
 
 #[test]
 fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
-    if isolated_ssh_test(
-        "ssh_transport::an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -1620,9 +1589,7 @@ impl CredentialSource for Unattended {
 
 #[test]
 fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command() {
-    if isolated_ssh_test(
-        "ssh_transport::unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command",
-    ) {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();
@@ -1724,7 +1691,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
 
 #[test]
 fn unattended_ssh_refuses_overridden_security_key_filter() {
-    if isolated_ssh_test("ssh_transport::unattended_ssh_refuses_overridden_security_key_filter") {
+    if isolated_ssh_test() {
         return;
     }
     let (temp, _environment) = isolated_environment();

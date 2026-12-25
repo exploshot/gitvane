@@ -561,11 +561,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
     let directory = tempfile::tempdir().unwrap();
     let global = directory.path().join(".gitconfig");
     fs::write(&global, "[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n process = git-lfs filter-process\n clean = git-lfs clean -- %f\n required = true\n").unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "checkout_filters::global_lfs_without_attributes_preserves_git_operations",
-        ])
+    let output = test_support::test_process(&test_support::this_test())
         .env(CHILD, directory.path())
         .env("HOME", directory.path())
         .env("XDG_CONFIG_HOME", directory.path())
@@ -577,13 +573,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
         .env_remove("GIT_CONFIG_PARAMETERS")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
 }
 
 #[cfg(target_os = "macos")]
@@ -946,7 +936,7 @@ const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha25
 
 #[test]
 fn updating_a_missing_submodule_runs_its_filters() {
-    with_global_filters("updating_a_missing_submodule_runs_its_filters", |root| {
+    with_global_filters(|root| {
         submodule_source(&root.join("source"), "one\n");
         let parent = Repository::init(root.join("parent")).unwrap();
         let source = root.join("source");
@@ -964,7 +954,7 @@ fn updating_a_missing_submodule_runs_its_filters() {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[test]
 fn updating_a_missing_submodule_over_https_runs_its_filters() {
-    with_global_filters("updating_a_missing_submodule_over_https_runs_its_filters", |root| {
+    with_global_filters(|root| {
         let remote = crate::common::bare_remote::BareRemoteFixture::new("submodule-over-https");
         let base = remote.remote.head().unwrap().target();
         test_support::commit_blobs(
@@ -998,7 +988,7 @@ fn update_module(parent: &Path) -> Result<(), shared_errors::Error> {
     )
 }
 
-fn with_global_filters(test: &str, run: impl FnOnce(&Path)) {
+fn with_global_filters(run: impl FnOnce(&Path)) {
     const CHILD: &str = "GITVANE_SUBMODULE_FILTER_DIRECTORY";
     if let Some(root) = std::env::var_os(CHILD) {
         test_support::isolate_ambient_git_config();
@@ -1013,8 +1003,7 @@ fn with_global_filters(test: &str, run: impl FnOnce(&Path)) {
     let root = directory.path().canonicalize().unwrap();
     let global = root.join(".gitconfig");
     fs::write(&global, "[user]\n name = Filter\n email = filter@example.test\n[filter \"upper\"]\n smudge = tr a-z A-Z\n clean = tr A-Z a-z\n required = true\n[filter \"lfs\"]\n smudge = git-lfs smudge -- %f\n clean = git-lfs clean -- %f\n required = false\n").unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("checkout_filters::{test}")])
+    let output = test_support::test_process(&test_support::this_test())
         .env(CHILD, &root)
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", &root)
@@ -1025,13 +1014,7 @@ fn with_global_filters(test: &str, run: impl FnOnce(&Path)) {
         .env_remove("GIT_CONFIG_PARAMETERS")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]
@@ -1422,4 +1405,40 @@ fn a_broken_git_entry_above_the_repository_does_not_stop_submodule_updates() {
     fs::write(root.join(".git"), "not a repository").unwrap();
 
     update_module(&root.join("parent")).unwrap();
+}
+
+#[test]
+fn a_checkout_cut_off_by_the_program_ending_puts_the_files_back() {
+    const CHILD: &str = "GITVANE_CHECKOUT_ENDING_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
+        return;
+    }
+    let fixture = Fixture::new("a.txt", true);
+    let started = fixture.repository.path().join("smudge-started");
+    fixture
+        .repository
+        .config()
+        .unwrap()
+        .set_str("filter.upper.smudge", "touch .git/smudge-started; sleep 5; cat")
+        .unwrap();
+    let head = fixture.repository.head().unwrap().target();
+    let ending = std::thread::spawn(move || {
+        while !started.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        git_engine::finish_open_changes();
+    });
+
+    let outcome = fixture.checkout();
+
+    ending.join().unwrap();
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(fs::read(fixture.directory.path().join("a.txt")).unwrap(), b"base\n");
+    assert_eq!(fixture.repository.head().unwrap().target(), head);
 }

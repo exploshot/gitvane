@@ -3,7 +3,7 @@ use crate::raw_records::write_blob;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
@@ -23,9 +23,6 @@ const OPENER_COUNT: usize = 4;
 const WRITER_COUNT: usize = 2;
 const REPOSITORY_COUNT: usize = 3;
 const WRITER_ITERATIONS: usize = 40;
-const OPENERS_TEST: &str = "settings_file_processes::concurrent_openers_migrate_exactly_once";
-const KEYS_TEST: &str =
-    "settings_file_processes::two_processes_setting_different_keys_both_persist";
 const RESTORE_ROLE: &str = "restore";
 
 struct ChildGuard {
@@ -41,10 +38,8 @@ impl Drop for ChildGuard {
 }
 
 impl ChildGuard {
-    fn spawn(test: &str, root: &Path, value: &str) -> Self {
-        let mut child = Command::new(std::env::current_exe().expect("test executable"))
-            .arg(test)
-            .arg("--exact")
+    fn spawn(root: &Path, value: &str) -> Self {
+        let mut child = test_support::test_process(&test_support::this_test())
             .arg("--nocapture")
             .env(CHILD_ROOT, root)
             .env(CHILD_VALUE, value)
@@ -162,7 +157,7 @@ fn concurrent_openers_migrate_exactly_once() {
     assert_eq!(seeded_repositories, REPOSITORY_COUNT);
 
     let mut children: Vec<ChildGuard> =
-        (0..OPENER_COUNT).map(|_| ChildGuard::spawn(OPENERS_TEST, root.path(), "")).collect();
+        (0..OPENER_COUNT).map(|_| ChildGuard::spawn(root.path(), "")).collect();
     for child in &children {
         child.line_with_prefix(READY_LINE);
     }
@@ -217,10 +212,8 @@ fn two_processes_setting_different_keys_both_persist() {
     let root = tempfile::tempdir().expect("root");
     let store = open_app_sql_store(root.path()).expect("open");
     put_app_settings(&store, &AppSettings::default()).expect("seed file");
-    let mut children: Vec<ChildGuard> = [RESTORE_ROLE, "font"]
-        .iter()
-        .map(|value| ChildGuard::spawn(KEYS_TEST, root.path(), value))
-        .collect();
+    let mut children: Vec<ChildGuard> =
+        [RESTORE_ROLE, "font"].iter().map(|value| ChildGuard::spawn(root.path(), value)).collect();
     assert_eq!(children.len(), WRITER_COUNT);
     for child in &children {
         child.line_with_prefix(READY_LINE);

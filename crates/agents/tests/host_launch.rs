@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::process::Command;
 
 const TASK: &str = "do the thing";
 const REFUSED_NAME: &str = "SSH_AUTH_SOCK";
@@ -51,17 +50,11 @@ fn spec_with_environment(environment: Vec<(String, String)>) -> GuestCommandSpec
 #[tokio::test]
 async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
     if std::env::var_os(REFUSED_NAME).as_deref() != Some(std::ffi::OsStr::new(REFUSED_VALUE)) {
-        let output = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "host_cli_environment_carries_no_key_and_only_allowed_names"])
+        let output = test_support::test_process(&test_support::this_test())
             .env(REFUSED_NAME, REFUSED_VALUE)
             .output()
             .expect("isolated environment test");
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        test_support::assert_one_test_ran(&output);
         return;
     }
     let (_root, repo) = git_fixtures::repository();

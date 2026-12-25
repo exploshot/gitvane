@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Barrier};
 
 use shared_errors::{Error, TeamDocumentRejection};
@@ -94,9 +94,7 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     let root = tempfile::tempdir().unwrap();
     let sql = open_app_sql_store(root.path()).unwrap();
     let _cache_owner = store::open_cache_store(root.path(), &store::CacheInstance::gui()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg("sql_durable_concurrency::second_process_shares_durable_sql_writes_while_parent_holds_cache_redb")
-        .arg("--exact")
+    let child = test_support::test_process(&test_support::this_test())
         .arg("--nocapture")
         .env(CHILD_ROOT, root.path())
         .stdin(Stdio::piped())

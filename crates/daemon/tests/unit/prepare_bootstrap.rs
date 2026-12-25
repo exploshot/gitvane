@@ -156,14 +156,9 @@ fn journal_removes_created_directory_when_open_fails() {
         return;
     }
     let fixture = Fixture::new();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "prepare_bootstrap::linux::tests::journal_removes_created_directory_when_open_fails",
-        ])
+    let output = test_support::test_process(&test_support::this_test())
         .env(CHILD_ROOT, &fixture.root)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
 }

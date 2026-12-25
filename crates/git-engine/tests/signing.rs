@@ -171,25 +171,16 @@ fn global_signing_configuration_is_written_at_global_level() {
         xdg.join("git/config"),
         "[user]\n signingkey = shadowed-key\n[gpg]\n program = /shadowed/gpg\n[gpg \"ssh\"]\n program = /shadowed/ssh\n",
     ).expect("shadowed config");
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args([
-            "--ignored",
-            "--exact",
-            "signing::global_signing_configuration_child",
-            "--nocapture",
-        ])
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", &xdg)
-        .env_remove("GIT_CONFIG_GLOBAL")
-        .output()
-        .expect("child");
-    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = test_support::test_process(&test_support::sibling_test(
+        "global_signing_configuration_child",
+    ))
+    .args(["--ignored", "--nocapture"])
+    .env("HOME", home.path())
+    .env("XDG_CONFIG_HOME", &xdg)
+    .env_remove("GIT_CONFIG_GLOBAL")
+    .output()
+    .expect("child");
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]

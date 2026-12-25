@@ -325,3 +325,52 @@ fn push_refspec_accepts_only_unforced_single_branch_deletion() {
         Error::Validation { .. }
     ));
 }
+
+const ADDRESS_CASE_CHILD: &str = "GITVANE_ADDRESS_CASE_CHILD";
+const SSH_REACHED: &str = "the ssh transport was chosen";
+const ADDRESS_CASES: [(&str, bool); 7] = [
+    ("d/a@evil.example:r", false),
+    ("{root}/p/x@evil.example:repo", false),
+    ("1:/srv/repo.git", true),
+    ("[host:22]:path", true),
+    ("[::1]:path", true),
+    ("host:path", true),
+    ("./a:b", false),
+];
+
+fn refuse_ssh<'remote>(
+    _: &git2::Remote<'remote>,
+) -> Result<git2::transport::Transport<'remote>, git2::Error> {
+    Err(git2::Error::from_str(SSH_REACHED))
+}
+
+#[test]
+fn the_address_check_and_the_transport_agree_on_what_is_ssh() {
+    if std::env::var_os(ADDRESS_CASE_CHILD).is_none() {
+        let output = test_support::test_process(&test_support::this_test())
+            .env(ADDRESS_CASE_CHILD, "1")
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
+        return;
+    }
+    test_support::isolate_ambient_git_config();
+    unsafe {
+        git2::transport::register("ssh", refuse_ssh).unwrap();
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let repository = git2::Repository::init(&root).unwrap();
+    for (case, ssh) in ADDRESS_CASES {
+        let address = case.replace("{root}", root.to_str().unwrap());
+        git2::Repository::init_bare(root.join(&address)).unwrap();
+        assert_eq!(git_engine::is_scp_like_remote_url(&address), ssh, "{address}");
+        let mut remote = repository.remote_anonymous(&address).unwrap();
+        match remote.connect(git2::Direction::Fetch) {
+            Ok(()) => assert!(!ssh, "{address} was opened as a path"),
+            Err(error) => {
+                assert!(ssh && error.message().contains(SSH_REACHED), "{address}: {error}")
+            }
+        }
+    }
+}

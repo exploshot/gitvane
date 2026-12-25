@@ -57,15 +57,10 @@ fn present_host_config_under_group_writable_config_reports_unsafe_ancestor() {
     let file = gitvane.join(super::CONFIG_FILE);
     fs::write(&file, b"{}").unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(FILE_MODE)).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "host_transport::tests::present_host_config_under_group_writable_config_reports_unsafe_ancestor",
-        ])
+    let output = test_support::test_process(&test_support::this_test())
         .env("HOME", &home)
         .env(CHILD_HOME, &home)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed"));
+    test_support::assert_one_test_ran(&output);
 }

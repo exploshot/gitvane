@@ -163,6 +163,7 @@ pub struct PreviewPanelView {
     pub notice: Option<&'static str>,
     pub blocked: Vec<&'static str>,
     pub can_install: bool,
+    pub installing: bool,
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
@@ -355,6 +356,7 @@ pub struct PreviewModel {
     requested: Option<u64>,
     owned: Option<(PreviewIdentity, u64)>,
     abandoned: Vec<(PreviewIdentity, u64)>,
+    pub installing: bool,
 }
 
 impl PreviewModel {
@@ -580,7 +582,7 @@ impl PreviewModel {
     }
 
     pub fn begin_refresh(&mut self) -> Option<PreviewIdentity> {
-        let identity = self.idle_opened()?.identity.clone();
+        let identity = self.idle_opened().filter(|_| self.form.is_none())?.identity.clone();
         self.busy = true;
         Some(identity)
     }
@@ -779,6 +781,7 @@ impl PreviewModel {
             view.blocked.extend(failed);
             view.can_install =
                 !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
+            view.installing = self.installing;
         }
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = !self.busy && session_active(session);

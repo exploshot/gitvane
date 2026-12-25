@@ -4,8 +4,8 @@ use gpui::{Div, ElementId, SharedString, div, rgb};
 use shared_types::preview::PreviewApproval;
 
 use crate::atoms::{
-    IconButtonKind, IconName, action_click, icon_button, muted_text, press, secondary_button,
-    section_title,
+    ButtonKind, IconButtonKind, IconName, action_click, button, icon_button, muted_text, press,
+    secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -86,11 +86,14 @@ pub(super) fn preview_controls(
         )
         .children(view.blocked.iter().copied().map(muted_text))
         .children(view.can_install.then(|| {
-            layout::inline(layout::NORMAL).child(control(
-                PR_PREVIEW_INSTALL_ID,
-                copy::REVIEW_PREVIEW_INSTALL,
-                PreviewAction::AskInstallRuntime,
-            ))
+            let install = if view.installing {
+                let label = copy::REVIEW_PREVIEW_RUNTIME_INSTALLING;
+                button(ButtonKind::Secondary, PR_PREVIEW_INSTALL_ID, label, None)
+            } else {
+                let action = PreviewAction::AskInstallRuntime;
+                control(PR_PREVIEW_INSTALL_ID, copy::REVIEW_PREVIEW_INSTALL, action)
+            };
+            layout::inline(layout::NORMAL).child(install)
         }))
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))

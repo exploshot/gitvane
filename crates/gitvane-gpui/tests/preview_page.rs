@@ -73,7 +73,10 @@ fn the_panel_names_why_the_preview_cannot_start_and_offers_the_image() {
     let missing = vec![PreviewUnavailable::Kvm, PreviewUnavailable::GuestImage];
     let panel = checked(PreviewSessionOutcome::Absent, missing).panel(None).expect("panel");
     assert_eq!(panel.blocked, [copy::PREVIEW_PREFLIGHT_KVM, copy::PREVIEW_PREFLIGHT_IMAGE]);
-    assert!(panel.can_install);
+    assert!(panel.can_install && !panel.installing);
+    let mut busy = checked(PreviewSessionOutcome::Absent, vec![PreviewUnavailable::GuestImage]);
+    busy.installing = true;
+    assert!(busy.panel(None).expect("panel").installing);
     let ready = checked(running(), vec![PreviewUnavailable::GuestImage]);
     let panel = ready.panel(None).expect("panel");
     assert!(panel.blocked.is_empty() && !panel.can_install);

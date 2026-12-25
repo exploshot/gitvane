@@ -101,7 +101,6 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
-use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, account_clone_credentials, clone_credentials, session_credentials,

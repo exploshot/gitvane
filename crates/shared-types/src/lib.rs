@@ -518,7 +518,7 @@ pub struct CommitGraph {
     pub layout: Vec<GraphLayoutRow>,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RefKind {
     LocalBranch,

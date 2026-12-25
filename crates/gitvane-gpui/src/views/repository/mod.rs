@@ -273,6 +273,14 @@ pub enum RepositoryEvent {
     RunAgentOnWorktree(TaskBase),
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
+    Pushed(PushedRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedRef {
+    pub common_directory: PathBuf,
+    pub head_oid: String,
+    pub branch: String,
 }
 
 struct ScrollAnchor {
@@ -592,6 +600,15 @@ pub struct RepositoryView {
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
+
+impl RepositoryView {
+    pub fn common_directory(&self) -> Option<&Path> {
+        match &self.state {
+            RepositoryState::Ready(data) => data.common_directory.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 impl Drop for RepositoryView {
     fn drop(&mut self) {

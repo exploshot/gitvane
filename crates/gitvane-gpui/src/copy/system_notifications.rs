@@ -20,6 +20,7 @@ const LINE_SEPARATOR: &str = "\n";
 const PART_SEPARATOR: &str = ": ";
 const TITLE_SEPARATOR: &str = " - ";
 const NIGHT_BUILD_SUBJECT: &str = "Night build";
+const AGENT_SUBJECT: &str = "Agent run";
 
 pub const fn notification_rejection(reason: NotificationRejection) -> &'static str {
     match reason {
@@ -49,7 +50,10 @@ pub fn notification_line(event: &NotificationEvent, titles: bool) -> String {
     let mut line = match (&event.repository, event.number) {
         (Some(repository), Some(number)) => format!("{repository} #{number}"),
         (Some(repository), None) => repository.clone(),
-        (None, _) => NIGHT_BUILD_SUBJECT.to_owned(),
+        (None, _) if matches!(event.kind, NotificationKind::NightBuild { .. }) => {
+            NIGHT_BUILD_SUBJECT.to_owned()
+        }
+        (None, _) => AGENT_SUBJECT.to_owned(),
     };
     line.push_str(PART_SEPARATOR);
     line.push_str(&state_text(event.kind));

@@ -198,6 +198,13 @@ impl OpenRepository {
         }
     }
 
+    fn review_key(&self) -> Option<(String, u64)> {
+        match &self.body {
+            TabBody::Review { key, .. } => Some((key.remote_id().to_owned(), key.number())),
+            TabBody::Repository { .. } => None,
+        }
+    }
+
     fn review(&self) -> Option<&Entity<ReviewView>> {
         match &self.body {
             TabBody::Review { view, .. } => Some(view),
@@ -1570,6 +1577,7 @@ impl AppShell {
             RepositoryEvent::WorkingTreeChanged => {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
+            RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
         })
         .detach();
         view

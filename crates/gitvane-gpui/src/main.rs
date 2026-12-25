@@ -434,7 +434,7 @@ fn main() {
             }
             cx.new(|cx| {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)
-                    .with_night_builds(night_builds)
+                    .with_notifications(night_builds, &data_dir)
                     .with_repository(repository_runtime, cx)
                     .with_settings(settings_store, managed_backend.clone(), cx);
                 shell.restore_tabs(cx);

@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
+use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::{ProviderAccountListing, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
@@ -11,6 +12,7 @@ use shared_types::pull_request_inbox::{
 };
 use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
 
+use crate::notifications::{PullRequestFact, PullRequestScan};
 use crate::pr_fact_refresh::FactRefreshEmitter;
 use crate::provider_commands::{
     account_instance, change_request_browser_url, repository_browser_url,
@@ -19,7 +21,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
 use crate::pull_request_inbox::{
     list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
-    sweep_pull_request_inbox_refreshing_facts,
+    revalidate_pull_request_inbox_refreshing_facts, sweep_pull_request_inbox_refreshing_facts,
 };
 use crate::pull_request_inbox_watch::PrInboxWatchSink;
 
@@ -29,6 +31,7 @@ pub const DASHBOARD_PULL_REQUEST_BUCKETS: [PrInboxBucket; 2] =
 pub const DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS: bool = true;
 pub const DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS: usize = 2;
 
+const PULL_REQUEST_NUMBER_INVALID: &str = "pull request number is not positive";
 const PAGE_BUCKET_MISMATCH: &str = "dashboard inbox page belongs to another bucket";
 const PULL_REQUEST_NUMBER_INVALID: &str = "dashboard pull request number is not positive";
 
@@ -312,6 +315,52 @@ async fn load_dashboard_bucket(
     Ok(page)
 }
 
+pub async fn load_pull_request_scan(
+    environment: &ProviderEnvironment,
+) -> Result<PullRequestScan, Error> {
+    let filter = dashboard_default_filter();
+    let mut scan = PullRequestScan::default();
+    let mut unsynced = BTreeSet::new();
+    for bucket in DASHBOARD_PULL_REQUEST_BUCKETS {
+        let page =
+            load_dashboard_bucket(environment, &PrQueryState::Open, &filter, bucket, 0).await?;
+        for status in page.accounts {
+            let Some(account) = status.provider_account_id else {
+                continue;
+            };
+            if status.last_complete_at.is_some() {
+                scan.synced_accounts.insert(account);
+            } else {
+                unsynced.insert(account);
+            }
+        }
+        for row in page.items {
+            let number = u64::try_from(row.pull_request.number).map_err(|_| Error::Validation {
+                reason: PULL_REQUEST_NUMBER_INVALID.to_owned(),
+            })?;
+            scan.facts.push(PullRequestFact {
+                identity: ProviderPrIdentity {
+                    provider_account_id: row.provider_account_id,
+                    repository_remote_id: row.repository_remote_id,
+                    remote_pull_request_id: row.pull_request.remote_pull_request_id,
+                },
+                provider_kind: row.provider_kind,
+                repository: row.repository_full_path,
+                number,
+                title: row.pull_request.title,
+                authored: bucket == PrInboxBucket::Authored,
+                review_requested: bucket == PrInboxBucket::ReviewRequested,
+                checks: row.ci_status,
+                head_oid: row.pull_request.head_oid,
+                head_branch: row.pull_request.display.head_branch,
+                review: row.pull_request.review_decision,
+            });
+        }
+    }
+    scan.synced_accounts.retain(|account| !unsynced.contains(account));
+    Ok(scan)
+}
+
 pub async fn load_dashboard_pull_requests(
     environment: &ProviderEnvironment,
     state: &PrQueryState,
@@ -382,6 +431,20 @@ pub async fn sweep_dashboard_pull_requests(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
     sweep_pull_request_inbox_refreshing_facts(
+        environment.provider(),
+        environment.store(),
+        environment.inbox_gate(),
+        &SystemClock,
+        emit,
+    )
+    .await
+}
+
+pub async fn revalidate_dashboard_pull_requests(
+    environment: &ProviderEnvironment,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxSyncSummary, Error> {
+    revalidate_pull_request_inbox_refreshing_facts(
         environment.provider(),
         environment.store(),
         environment.inbox_gate(),

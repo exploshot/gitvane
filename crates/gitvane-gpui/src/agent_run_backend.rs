@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,11 +9,12 @@ use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
 };
+use gitvane_core::notifications::WatchedRun;
 use gitvane_core::run_host::{self, RunOwner, RunOwners};
 use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
-use shared_errors::{Error, Result, RunHostUnavailableReason};
+use shared_errors::{AgentRunError, Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::{AccountId, AccountRegistry, KeyAccountUse};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
@@ -72,6 +74,45 @@ impl AgentRunBackend {
         engine: Option<RepositoryRuntime>,
     ) -> Self {
         Self { handle, store, engine }
+    }
+
+    pub fn watched_runs(&self, known: Vec<AgentRunId>) -> RuntimeFuture<Vec<WatchedRun>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let mut records = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = store
+                    .list_agent_runs_for_reconcile(cursor, store::AGENT_RUN_PAGE_LIMIT)
+                    .await?;
+                records.extend(page.rows);
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            let open: HashSet<_> = records.iter().map(|record| record.run.run_id).collect();
+            for run_id in known.into_iter().filter(|run_id| !open.contains(run_id)) {
+                match store.get_agent_run(run_id).await {
+                    Ok(record) => records.push(record),
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(records
+                .into_iter()
+                .map(|record| WatchedRun {
+                    run: record.run,
+                    repository: record.source_worktree_path,
+                })
+                .collect())
+        })
+    }
+
+    pub fn local_waiting_calls(&self) -> RuntimeFuture<Vec<WaitingToolCall>> {
+        self.with_services(|services| async move {
+            Ok(calls_waiting_here(&services)?.into_iter().map(|held| held.call).collect())
+        })
     }
 
     pub fn changes(&self) -> ProfileChangeFeed {

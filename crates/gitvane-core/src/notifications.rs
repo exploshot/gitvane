@@ -1,5 +1,7 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, NotificationRejection, Result};
@@ -8,13 +10,12 @@ use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::notifications::{CheckNotices, NotificationSettings, minute_of_day};
-use shared_types::pull_request_inbox::PrInboxBucket;
+use shared_types::provider::ProviderKind;
 use shared_types::pull_request_ipc::PrReviewDecision;
 use workspace_runtime::build_window::DueBuildReport;
 
-use crate::dashboard_pull_requests::DashboardPullRequests;
-
 const MAX_HELD_EVENTS: usize = 100;
+const LOCK_FILE: &str = "notifier.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationKind {
@@ -41,16 +42,26 @@ pub enum NotificationTarget {
     AgentRun { repository: String, run_id: AgentRunId },
     Programme { multiplan_id: String },
     Programmes,
+    Repository { repository: String },
     Messages,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NotificationTag {
+    sequence: i64,
+    target: NotificationTarget,
+}
+
 impl NotificationTarget {
-    pub fn tag(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|error| Error::Validation { reason: error.to_string() })
+    pub fn tag(&self, sequence: i64) -> Result<String> {
+        serde_json::to_string(&NotificationTag { sequence, target: self.clone() })
+            .map_err(|error| Error::Validation { reason: error.to_string() })
     }
 
     pub fn from_tag(tag: &str) -> Result<Self> {
-        serde_json::from_str(tag)
+        serde_json::from_str::<NotificationTag>(tag)
+            .map(|tag| tag.target)
             .map_err(|_| Error::Notification { reason: NotificationRejection::TargetUnknown })
     }
 }
@@ -62,6 +73,76 @@ pub struct NotificationEvent {
     pub number: Option<u64>,
     pub title: Option<String>,
     pub target: NotificationTarget,
+}
+
+impl NotificationEvent {
+    pub fn known_only_here(&self) -> bool {
+        matches!(self.kind, NotificationKind::NightBuild { .. })
+            || matches!(self.target, NotificationTarget::Repository { .. })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrontView {
+    pub review: Option<(String, u64)>,
+    pub run: Option<AgentRunId>,
+    pub programme: Option<String>,
+    pub programmes: bool,
+    pub repository: Option<String>,
+}
+
+impl FrontView {
+    pub fn shows(&self, event: &NotificationEvent) -> bool {
+        match &event.target {
+            NotificationTarget::PullRequest { identity } => {
+                self.review.as_ref().is_some_and(|(remote, number)| {
+                    *remote == identity.repository_remote_id && event.number == Some(*number)
+                })
+            }
+            NotificationTarget::AgentRun { run_id, .. } => self.run == Some(*run_id),
+            NotificationTarget::Programme { multiplan_id } => {
+                self.programme.as_ref() == Some(multiplan_id)
+            }
+            NotificationTarget::Programmes => self.programmes,
+            NotificationTarget::Repository { repository } => {
+                self.repository.as_ref() == Some(repository)
+            }
+            NotificationTarget::Messages => false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct NotifierLock {
+    path: PathBuf,
+    held: Option<File>,
+}
+
+impl NotifierLock {
+    pub fn new(directory: &Path) -> Self {
+        Self { path: directory.join(LOCK_FILE), held: None }
+    }
+
+    pub fn hold(&mut self) -> Result<bool> {
+        if self.held.is_some() {
+            return Ok(true);
+        }
+        let unavailable = || Error::Notification { reason: NotificationRejection::LockUnavailable };
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&self.path)
+            .map_err(|_| unavailable())?;
+        match file.try_lock() {
+            Ok(()) => {
+                self.held = Some(file);
+                Ok(true)
+            }
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(_)) => Err(unavailable()),
+        }
+    }
 }
 
 pub fn wanted(kind: NotificationKind, settings: &NotificationSettings) -> bool {
@@ -110,16 +191,15 @@ impl NotificationQueue {
         &mut self,
         events: Vec<NotificationEvent>,
         settings: &NotificationSettings,
-        window_in_front: bool,
+        front: &FrontView,
     ) -> Vec<NotificationEvent> {
         let listed: Vec<_> =
             events.into_iter().filter(|event| wanted(event.kind, settings)).collect();
-        if !window_in_front && !listed.is_empty() {
-            self.gathering = true;
-            self.held.extend(listed.iter().cloned());
-            let excess = self.held.len().saturating_sub(MAX_HELD_EVENTS);
-            self.held.drain(..excess);
-        }
+        let before = self.held.len();
+        self.held.extend(listed.iter().filter(|event| !front.shows(event)).cloned());
+        self.gathering |= self.held.len() > before;
+        let excess = self.held.len().saturating_sub(MAX_HELD_EVENTS);
+        self.held.drain(..excess);
         listed
     }
 
@@ -127,12 +207,9 @@ impl NotificationQueue {
         &mut self,
         settings: &NotificationSettings,
         minute: u16,
-        window_in_front: bool,
+        front: &FrontView,
     ) -> Result<Option<Vec<NotificationEvent>>> {
-        if window_in_front {
-            self.held.clear();
-        }
-        self.held.retain(|event| wanted(event.kind, settings));
+        self.held.retain(|event| wanted(event.kind, settings) && !front.shows(event));
         let gathering = std::mem::take(&mut self.gathering);
         if gathering || self.held.is_empty() || quiet_at(settings, minute)? {
             return Ok(None);
@@ -144,17 +221,26 @@ impl NotificationQueue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestFact {
     pub identity: ProviderPrIdentity,
+    pub provider_kind: ProviderKind,
     pub repository: String,
     pub number: u64,
     pub title: String,
-    pub bucket: PrInboxBucket,
+    pub authored: bool,
+    pub review_requested: bool,
     pub checks: Option<String>,
     pub head_oid: String,
+    pub head_branch: Option<String>,
     pub review: Option<PrReviewDecision>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestScan {
+    pub facts: Vec<PullRequestFact>,
+    pub synced_accounts: BTreeSet<String>,
+}
+
 impl PullRequestFact {
-    fn event(&self, kind: NotificationKind) -> NotificationEvent {
+    pub fn event(&self, kind: NotificationKind) -> NotificationEvent {
         NotificationEvent {
             kind,
             repository: Some(self.repository.clone()),
@@ -164,7 +250,7 @@ impl PullRequestFact {
         }
     }
 
-    fn key(&self) -> (String, String) {
+    pub fn key(&self) -> (String, String) {
         (self.identity.provider_account_id.clone(), self.identity.remote_pull_request_id.clone())
     }
 
@@ -181,61 +267,46 @@ impl PullRequestFact {
     }
 }
 
-pub fn pull_request_facts(loaded: &DashboardPullRequests) -> Option<Vec<PullRequestFact>> {
-    if loaded.needs_initial_sweep {
-        return None;
+fn merged(facts: Vec<PullRequestFact>) -> BTreeMap<(String, String), PullRequestFact> {
+    let mut merged = BTreeMap::<(String, String), PullRequestFact>::new();
+    for fact in facts {
+        match merged.entry(fact.key()) {
+            Entry::Vacant(slot) => {
+                slot.insert(fact);
+            }
+            Entry::Occupied(mut slot) => {
+                let held = slot.get_mut();
+                held.authored |= fact.authored;
+                held.review_requested |= fact.review_requested;
+            }
+        }
     }
-    Some(
-        loaded
-            .groups
-            .iter()
-            .flat_map(|group| {
-                group.rows.iter().map(|row| {
-                    let inbox = &row.inbox_row;
-                    PullRequestFact {
-                        identity: ProviderPrIdentity {
-                            provider_account_id: inbox.provider_account_id.clone(),
-                            repository_remote_id: inbox.repository_remote_id.clone(),
-                            remote_pull_request_id: inbox
-                                .pull_request
-                                .remote_pull_request_id
-                                .clone(),
-                        },
-                        repository: inbox.repository_full_path.clone(),
-                        number: row.number,
-                        title: inbox.pull_request.title.clone(),
-                        bucket: group.bucket,
-                        checks: inbox.ci_status.clone(),
-                        head_oid: inbox.pull_request.head_oid.clone(),
-                        review: inbox.pull_request.review_decision,
-                    }
-                })
-            })
-            .collect(),
-    )
+    merged
 }
 
 #[derive(Debug, Default)]
 pub struct PullRequestWatch {
-    seen: Option<HashMap<(String, String), PullRequestFact>>,
+    accounts: HashSet<String>,
+    seen: HashMap<(String, String), PullRequestFact>,
 }
 
 impl PullRequestWatch {
-    pub fn observe(&mut self, facts: Vec<PullRequestFact>) -> Vec<NotificationEvent> {
-        let baseline = self.seen.is_none();
-        let seen = self.seen.get_or_insert_default();
-        let listed: HashSet<_> = facts.iter().map(PullRequestFact::key).collect();
-        seen.retain(|key, held| {
-            held.bucket != PrInboxBucket::ReviewRequested || listed.contains(key)
-        });
+    pub fn observe(&mut self, scan: PullRequestScan) -> Vec<NotificationEvent> {
+        let facts = merged(scan.facts);
+        self.seen.retain(|key, held| !held.review_requested || facts.contains_key(key));
         let mut events = Vec::new();
-        for fact in facts {
-            let previous = seen.insert(fact.key(), fact.clone());
+        for (key, fact) in facts {
+            let account = &fact.identity.provider_account_id;
+            if !scan.synced_accounts.contains(account) {
+                continue;
+            }
+            let baseline = !self.accounts.contains(account);
+            let previous = self.seen.insert(key, fact.clone());
             if baseline {
                 continue;
             }
-            let requested = |fact: &PullRequestFact| fact.bucket == PrInboxBucket::ReviewRequested;
-            if requested(&fact) && !previous.as_ref().is_some_and(requested) {
+            if fact.review_requested && !previous.as_ref().is_some_and(|held| held.review_requested)
+            {
                 events.push(fact.event(NotificationKind::ReviewRequested));
             }
             let Some(previous) = previous else {
@@ -246,7 +317,7 @@ impl PullRequestWatch {
             {
                 events.push(fact.event(kind));
             }
-            if fact.bucket == PrInboxBucket::Authored && previous.review != fact.review {
+            if fact.authored && previous.review != fact.review {
                 match fact.review {
                     Some(PrReviewDecision::Approved) => {
                         events.push(fact.event(NotificationKind::Approved));
@@ -258,70 +329,81 @@ impl PullRequestWatch {
                 }
             }
         }
+        self.accounts.extend(scan.synced_accounts);
         events
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchedRun {
+    pub run: AgentRun,
+    pub repository: Option<String>,
 }
 
 #[derive(Debug)]
 struct KnownRun {
     state: RunState,
     attempt: RunAttempt,
-    repository: String,
+    title: Option<String>,
+    repository: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub struct AgentRunWatch {
-    listed: HashSet<String>,
-    asked: HashSet<String>,
+    listed: bool,
+    asked: bool,
     runs: HashMap<AgentRunId, KnownRun>,
     calls: HashSet<(AgentRunId, String)>,
 }
 
-fn folder_name(repository: &str) -> String {
-    match Path::new(repository).file_name() {
-        Some(name) => name.to_string_lossy().into_owned(),
-        None => repository.to_owned(),
+fn run_event(kind: NotificationKind, run: &KnownRun, run_id: AgentRunId) -> NotificationEvent {
+    let target = match &run.repository {
+        Some(repository) => NotificationTarget::AgentRun { repository: repository.clone(), run_id },
+        None => NotificationTarget::Messages,
+    };
+    NotificationEvent {
+        kind,
+        repository: run.repository.as_deref().and_then(folder_name),
+        number: None,
+        title: run.title.clone(),
+        target,
     }
 }
 
-fn run_event(
-    kind: NotificationKind,
-    repository: &str,
-    title: Option<String>,
-    run_id: AgentRunId,
-) -> NotificationEvent {
-    NotificationEvent {
-        kind,
-        repository: Some(folder_name(repository)),
-        number: None,
-        title,
-        target: NotificationTarget::AgentRun { repository: repository.to_owned(), run_id },
-    }
+pub fn folder_name(repository: &str) -> Option<String> {
+    Path::new(repository).file_name().map(|name| name.to_string_lossy().into_owned())
+}
+
+const fn run_ended(state: RunState) -> bool {
+    matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled)
 }
 
 impl AgentRunWatch {
-    pub fn observe_runs(&mut self, repository: &str, runs: &[AgentRun]) -> Vec<NotificationEvent> {
-        let baseline = self.listed.insert(repository.to_owned());
+    pub fn open_runs(&self) -> Vec<AgentRunId> {
+        self.runs
+            .iter()
+            .filter(|(_, run)| !run_ended(run.state))
+            .map(|(run_id, _)| *run_id)
+            .collect()
+    }
+
+    pub fn observe_runs(&mut self, runs: Vec<WatchedRun>) -> Vec<NotificationEvent> {
+        let baseline = !std::mem::replace(&mut self.listed, true);
         let mut events = Vec::new();
-        for run in runs {
-            let previous = self.runs.insert(
-                run.run_id,
-                KnownRun {
-                    state: run.state,
-                    attempt: run.attempt,
-                    repository: repository.to_owned(),
-                },
-            );
-            let changed = match previous {
-                Some(known) => (known.state, known.attempt) != (run.state, run.attempt),
+        for WatchedRun { run, repository } in runs {
+            let known = KnownRun {
+                state: run.state,
+                attempt: run.attempt,
+                title: run.display_name,
+                repository,
+            };
+            let changed = match self.runs.get(&run.run_id) {
+                Some(held) => (held.state, held.attempt) != (known.state, known.attempt),
                 None => !baseline,
             };
-            if !changed {
-                continue;
-            }
-            let kind = match run.state {
-                RunState::Completed => NotificationKind::AgentFinished,
-                RunState::Failed | RunState::RecoveryBlocked => NotificationKind::AgentFailed,
+            let kind = match known.state {
+                RunState::Completed => Some(NotificationKind::AgentFinished),
+                RunState::Failed | RunState::RecoveryBlocked => Some(NotificationKind::AgentFailed),
                 RunState::Queued
                 | RunState::WaitingForAccount
                 | RunState::Preparing
@@ -330,31 +412,25 @@ impl AgentRunWatch {
                 | RunState::Pausing
                 | RunState::Paused
                 | RunState::Cancelling
-                | RunState::Cancelled => continue,
+                | RunState::Cancelled => None,
             };
-            events.push(run_event(kind, repository, run.display_name.clone(), run.run_id));
+            if let Some(kind) = kind.filter(|_| changed) {
+                events.push(run_event(kind, &known, run.run_id));
+            }
+            self.runs.insert(run.run_id, known);
         }
         events
     }
 
-    pub fn observe_calls(
-        &mut self,
-        repository: &str,
-        calls: &[WaitingToolCall],
-    ) -> Vec<NotificationEvent> {
-        let baseline = self.asked.insert(repository.to_owned());
+    pub fn observe_calls(&mut self, calls: &[WaitingToolCall]) -> Vec<NotificationEvent> {
+        let baseline = !std::mem::replace(&mut self.asked, true);
         let mut events = Vec::new();
         for call in calls {
             let Some(run) = self.runs.get(&call.run_id) else {
                 continue;
             };
             if self.calls.insert((call.run_id, call.call_id.clone())) && !baseline {
-                events.push(run_event(
-                    NotificationKind::AgentWaiting,
-                    &run.repository,
-                    None,
-                    call.run_id,
-                ));
+                events.push(run_event(NotificationKind::AgentWaiting, run, call.run_id));
             }
         }
         events
@@ -367,6 +443,7 @@ pub struct NightBuildTally {
     failed: BTreeSet<(String, Option<String>)>,
     counted: BTreeSet<(String, Option<String>)>,
     unannounced_started: usize,
+    summarised: Option<String>,
 }
 
 impl NightBuildTally {
@@ -395,14 +472,13 @@ impl NightBuildTally {
         }
     }
 
-    pub fn take_due(&mut self, previous: u16, minute: u16, at: u16) -> Option<NotificationEvent> {
-        let crossed = if previous <= minute {
-            previous < at && at <= minute
-        } else {
-            at > previous || at <= minute
-        };
+    pub fn take_due(&mut self, date: &str, minute: u16, at: u16) -> Option<NotificationEvent> {
+        if minute < at || self.summarised.as_deref() == Some(date) {
+            return None;
+        }
+        self.summarised = Some(date.to_owned());
         let (started, failed) = (self.unannounced_started, self.failed.len());
-        if !crossed || (started == 0 && failed == 0) {
+        if started == 0 && failed == 0 {
             return None;
         }
         let mut programmes: BTreeSet<_> = self.failed.iter().map(|(plan, _)| plan).collect();

@@ -1358,6 +1358,25 @@ impl GitlabAdapter {
             parse_job(value, expected_head)
         })
     }
+    pub async fn commit_statuses_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<CheckRun>>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([
+            "repository".into(),
+            "commits".into(),
+            wire::commit_oid(expected_head, "expected_head")?,
+            "statuses".into(),
+        ]);
+        self.client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+            .try_map(|page| map_page(page, |value| parse_commit_status(value, expected_head)))
+    }
+
     pub async fn commit_statuses(
         &self,
         repository: &RepositoryIdentity,

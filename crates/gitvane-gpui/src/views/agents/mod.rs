@@ -315,6 +315,10 @@ impl AgentsView {
         self.repository.as_deref().and_then(Path::to_str).map(str::to_owned)
     }
 
+    pub fn shown_run(&self) -> Option<AgentRunId> {
+        self.selected_run_id()
+    }
+
     fn selected_run_id(&self) -> Option<AgentRunId> {
         match self.runs.selection() {
             Selection::Run(run_id) => Some(run_id),

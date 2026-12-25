@@ -913,8 +913,8 @@ pub const MODEL_MIN_CONCURRENCY: usize =
     shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const NOTIFICATION_TICK: std::time::Duration = std::time::Duration::from_secs(5);
-pub const NOTIFICATION_PULL_TICKS: u32 = 6;
-pub const NOTIFICATION_RUN_TICKS: u32 = 3;
+pub const NOTIFICATION_PULL_TICKS: u64 = 6;
+pub const NOTIFICATION_RUN_TICKS: u64 = 3;
 pub const NOTIFICATION_SHOWN_LINES: usize = 4;
 pub const DUE_BUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;

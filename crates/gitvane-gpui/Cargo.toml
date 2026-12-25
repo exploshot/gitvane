@@ -60,11 +60,7 @@ dbus = { workspace = true, features = ["vendored"] }
 block2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSBundle", "NSError", "NSString"] }
-objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
-    "std",
-    "block2",
-    "UNUserNotificationCenter",
-] }
+objc2-user-notifications = { workspace = true }
 
 [dev-dependencies]
 test-support = { workspace = true }

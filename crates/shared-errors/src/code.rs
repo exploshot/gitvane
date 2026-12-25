@@ -827,6 +827,7 @@ define_error_codes! {
     Error::Notification { reason: NotificationRejection::NoService } => "notification_no_service", Unavailable,
     Error::Notification { reason: NotificationRejection::PermissionRefused } => "notification_permission_refused", Refused,
     Error::Notification { reason: NotificationRejection::TargetUnknown } => "notification_target_unknown", InvalidInput,
+    Error::Notification { reason: NotificationRejection::LockUnavailable } => "notification_lock_unavailable", Unavailable,
     Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Refused,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,

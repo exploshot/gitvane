@@ -8,7 +8,6 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
     dashboard_default_filter,
 };
-use gitvane_core::notifications::PullRequestFact;
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
@@ -63,7 +62,6 @@ use crate::organisms::{
     pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
-use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::theme;
 use crate::views::pane_persistence::PanePersistence;
@@ -900,8 +898,23 @@ impl PullRequestPanel {
         self.row_refs().cloned().collect()
     }
 
-    pub fn notification_facts(&self) -> RuntimeFuture<Option<Vec<PullRequestFact>>> {
-        self.runtime.notification_facts()
+    pub fn notification_runtime(&self) -> Arc<PullRequestRuntime> {
+        Arc::clone(&self.runtime)
+    }
+
+    pub fn shown_review(&self) -> Option<(String, u64)> {
+        if self.multiplan.selected || self.local_selected {
+            return None;
+        }
+        self.selected_row().map(|row| (row.repository_remote_id, row.number))
+    }
+
+    pub fn shown_programme(&self) -> Option<String> {
+        self.multiplan.current().filter(|_| self.multiplan.selected).map(str::to_owned)
+    }
+
+    pub fn shows_programmes(&self) -> bool {
+        self.multiplan.selected
     }
 
     pub fn open_notified_review(&mut self, identity: ProviderPrIdentity, cx: &mut Context<Self>) {

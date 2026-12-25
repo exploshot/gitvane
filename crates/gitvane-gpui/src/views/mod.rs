@@ -44,7 +44,7 @@ pub use pull_requests::{
     MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
     RepositoryActionRequested, ReviewRequested,
 };
-pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
+pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
     AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,

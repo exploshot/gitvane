@@ -8,4 +8,6 @@ pub enum NotificationRejection {
     PermissionRefused,
     #[error("the notification points to no place GitVane knows")]
     TargetUnknown,
+    #[error("the notification lock of this profile cannot be taken")]
+    LockUnavailable,
 }

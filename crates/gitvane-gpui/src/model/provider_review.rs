@@ -399,6 +399,16 @@ pub struct ReviewKey {
     number: u64,
 }
 
+impl ReviewKey {
+    pub fn remote_id(&self) -> &str {
+        &self.remote_id
+    }
+
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewAvailability {
     Loading,

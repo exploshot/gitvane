@@ -4,19 +4,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use gitvane_core::check_watch::{
+    HeadCache, HeadKey, HeadState, PushedHead, pushed_head, read_head_checks,
+};
 use gitvane_core::cli_provider::{
     CreatedPullRequest, LinkedAccount, linked_account_for_repository,
 };
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestGroup, DashboardPullRequests, dashboard_default_filter,
-    load_dashboard_pull_request_page, load_dashboard_pull_requests, poll_dashboard_pull_requests,
-    restore_dashboard_accounts, sweep_dashboard_pull_requests,
+    DashboardPullRequestGroup, DashboardPullRequests, load_dashboard_pull_request_page,
+    load_dashboard_pull_requests, load_pull_request_scan, poll_dashboard_pull_requests,
+    restore_dashboard_accounts, revalidate_dashboard_pull_requests, sweep_dashboard_pull_requests,
 };
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
     upsert_saved_pr_inbox_filter_impl,
 };
-use gitvane_core::notifications::{PullRequestFact, pull_request_facts};
+use gitvane_core::notifications::PullRequestScan;
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -526,18 +529,41 @@ impl PullRequestRuntime {
         })
     }
 
-    pub fn notification_facts(&self) -> RuntimeFuture<Option<Vec<PullRequestFact>>> {
+    pub fn notification_scan(&self) -> RuntimeFuture<PullRequestScan> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { load_pull_request_scan(&environment).await })
+    }
+
+    pub fn revalidate_pull_requests(&self) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        let emitter = Arc::clone(&self.emitter);
+        run_on(&self.handle, async move {
+            revalidate_dashboard_pull_requests(&environment, emitter).await.map(|_| ())
+        })
+    }
+
+    pub fn pushed_head(
+        &self,
+        common_directory: PathBuf,
+        head_oid: String,
+        branch: String,
+    ) -> RuntimeFuture<Option<PushedHead>> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let loaded = load_dashboard_pull_requests(
-                &environment,
-                &PrQueryState::Open,
-                &dashboard_default_filter(),
-                [0; 2],
-            )
-            .await?;
-            Ok(pull_request_facts(&loaded))
+            pushed_head(environment.store(), &common_directory, head_oid, branch).await
         })
+    }
+
+    pub fn head_checks(
+        &self,
+        head: HeadKey,
+        cache: HeadCache,
+    ) -> RuntimeFuture<(HeadCache, HeadState)> {
+        let environment = Arc::clone(&self.environment);
+        run_on(
+            &self.handle,
+            async move { read_head_checks(environment.provider(), &head, cache).await },
+        )
     }
 
     pub fn multiplan_nearby(&self, id: String) -> RuntimeFuture<Vec<MultiplanPr>> {

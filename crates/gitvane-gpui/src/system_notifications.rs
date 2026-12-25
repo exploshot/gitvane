@@ -23,7 +23,11 @@ pub fn check(cx: &App) -> Task<Availability> {
     platform::check(cx)
 }
 
-pub fn compose(events: &[NotificationEvent], titles: bool) -> Result<SystemNotification> {
+pub fn compose(
+    events: &[NotificationEvent],
+    titles: bool,
+    sequence: i64,
+) -> Result<SystemNotification> {
     let (title, body) = match events {
         [event] => (copy::WINDOW_TITLE.to_owned(), copy::notification_line(event, titles)),
         _ => (
@@ -32,7 +36,7 @@ pub fn compose(events: &[NotificationEvent], titles: bool) -> Result<SystemNotif
         ),
     };
     Ok(SystemNotification {
-        tag: group_target(events).tag()?.into(),
+        tag: group_target(events).tag(sequence)?.into(),
         title: title.into(),
         body: body.into(),
         actions: Vec::new(),

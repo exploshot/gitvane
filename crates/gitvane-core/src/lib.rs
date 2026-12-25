@@ -8,6 +8,7 @@ pub mod antigravity;
 pub mod branch_integration;
 pub mod browser;
 pub mod build_identity;
+pub mod check_watch;
 pub mod ci_finished;
 pub mod ci_insights;
 pub mod cli_provider;

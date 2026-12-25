@@ -28,6 +28,7 @@ pub(super) struct TerminalPanelState {
     descriptor_limit: Option<u64>,
     question_focus: DialogFocus,
     redacted: bool,
+    ask_before_multiline_paste: bool,
     sessions_tracker: Option<Rc<RefCell<Vec<Session>>>>,
 }
 
@@ -49,6 +50,7 @@ impl TerminalPanelState {
             descriptor_limit: None,
             question_focus: DialogFocus::new(cx),
             redacted: false,
+            ask_before_multiline_paste: true,
             sessions_tracker: None,
         }
     }
@@ -62,6 +64,11 @@ impl AppShell {
 
     pub fn with_terminal_sessions_tracker(mut self, tracker: Rc<RefCell<Vec<Session>>>) -> Self {
         self.terminal.sessions_tracker = Some(tracker);
+        self
+    }
+
+    pub fn with_terminal_ask_before_multiline_paste(mut self, ask: bool) -> Self {
+        self.terminal.ask_before_multiline_paste = ask;
         self
     }
 
@@ -137,6 +144,12 @@ impl AppShell {
         None
     }
 
+    fn terminal_agent_notice(&self) -> Option<&'static str> {
+        let directory = self.terminal.tabs.active()?.directory();
+        (self.terminal_host_agent.as_deref() == Some(directory))
+            .then_some(copy::TERMINAL_AGENT_RUN_NOTICE)
+    }
+
     pub(super) fn terminal_panel_open(&self) -> bool {
         self.terminal.open
     }
@@ -165,6 +178,17 @@ impl AppShell {
         self.terminal.redacted = redacted;
         for view in self.terminal.views.values() {
             view.update(cx, |view, cx| view.set_redacted(redacted, cx));
+        }
+    }
+
+    pub(super) fn set_terminal_ask_before_multiline_paste(
+        &mut self,
+        ask: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal.ask_before_multiline_paste = ask;
+        for view in self.terminal.views.values() {
+            view.update(cx, |view, _| view.set_ask_before_multiline_paste(ask));
         }
     }
 
@@ -280,6 +304,8 @@ impl AppShell {
         let font_size_px = theme::palette().font_size_px;
         let view = cx.new(|cx| TerminalView::new(id, session, font_size_px, cx));
         self.apply_terminal_palette(&view, cx);
+        let ask_before_multiline_paste = self.terminal.ask_before_multiline_paste;
+        view.update(cx, |view, _| view.set_ask_before_multiline_paste(ask_before_multiline_paste));
         cx.subscribe(&view, move |this, _, event: &TerminalViewEvent, cx| {
             this.handle_terminal_event(id, event, cx)
         })
@@ -732,6 +758,7 @@ impl AppShell {
                     &self.terminal.bell,
                     self.terminal.renaming.as_ref(),
                     self.terminal.search_open,
+                    self.terminal_agent_notice(),
                     &on_action,
                 ))
                 .child(

@@ -178,6 +178,10 @@ impl AgentsView {
         self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
     }
 
+    pub fn host_run_active(&self) -> Option<PathBuf> {
+        self.repository.clone().filter(|_| self.runs.host_running())
+    }
+
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
         if self.runs.loaded() {
             SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))

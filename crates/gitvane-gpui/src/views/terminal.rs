@@ -51,6 +51,7 @@ pub struct TerminalView {
     search_hit: Option<FindHit>,
     font_size_px: f32,
     redacted: bool,
+    ask_before_multiline_paste: bool,
     visible: bool,
     hovered_link: Option<ArmedLink>,
     armed_link: Option<ArmedLink>,
@@ -114,6 +115,7 @@ impl TerminalView {
             search_hit: None,
             font_size_px,
             redacted: false,
+            ask_before_multiline_paste: true,
             visible: false,
             hovered_link: None,
             armed_link: None,
@@ -136,6 +138,10 @@ impl TerminalView {
             self.redacted = redacted;
             cx.notify();
         }
+    }
+
+    pub fn set_ask_before_multiline_paste(&mut self, ask: bool) {
+        self.ask_before_multiline_paste = ask;
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {

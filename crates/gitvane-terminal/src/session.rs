@@ -531,11 +531,11 @@ impl Session {
         notify(&self.shared);
     }
 
-    pub fn send_text(&self, text: &str) -> Result<(), Error> {
+    pub fn send_text(&self, text: &str, ask_multiline: bool) -> Result<(), Error> {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        if sanitized.contains('\r') {
+        if ask_multiline && sanitized.contains('\r') {
             return Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation });
         }
         write_raw(&self.shared, sanitized.as_bytes())
@@ -619,11 +619,15 @@ impl Session {
         self.shared.screen.lock().selected_text()
     }
 
-    pub fn paste(&self, text: &str) -> Result<Option<crate::paste::PastePreview>, Error> {
+    pub fn paste(
+        &self,
+        text: &str,
+        ask_multiline: bool,
+    ) -> Result<Option<crate::paste::PastePreview>, Error> {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        match paste::needs_confirmation(&sanitized) {
+        match paste::needs_confirmation(&sanitized, ask_multiline) {
             Some(preview) => {
                 if paste::exceeds_preview_limit(&sanitized) {
                     return Err(Error::Terminal { reason: TerminalError::PasteTooLarge });

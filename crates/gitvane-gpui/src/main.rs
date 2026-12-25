@@ -463,7 +463,10 @@ fn main() {
                     .with_repository(repository_runtime, cx)
                     .with_settings(settings_store, managed_backend.clone(), cx)
                     .with_terminal_descriptor_limit(descriptor_limit_previous)
-                    .with_terminal_sessions_tracker(Rc::clone(&terminal_sessions));
+                    .with_terminal_sessions_tracker(Rc::clone(&terminal_sessions))
+                    .with_terminal_ask_before_multiline_paste(
+                        settings.general.ask_before_multiline_paste,
+                    );
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);

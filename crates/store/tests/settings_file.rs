@@ -29,7 +29,7 @@ fn close(store: &SqlStore) {
 
 fn restoring_settings() -> AppSettings {
     AppSettings {
-        general: GeneralSettings { restore_session_on_launch: true },
+        general: GeneralSettings { restore_session_on_launch: true, ..GeneralSettings::default() },
         ..AppSettings::default()
     }
 }
@@ -156,6 +156,25 @@ fn repository_records_migrate_to_files_and_a_vanished_repository_is_skipped() {
     let reopened = open_app_sql_store(app_data.path()).expect("second open");
     assert_eq!(reopened.settings_migration_report().repositories_migrated, 0);
     assert_eq!(reopened.settings_migration_report().repositories_skipped, vec![vanished]);
+}
+
+#[test]
+fn an_old_settings_file_without_the_multiline_paste_field_defaults_it_on_and_round_trips() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    std::fs::write(&path, "version = 1\n[general]\nrestoreSessionOnLaunch = true\n")
+        .expect("write old settings file");
+
+    let settings = get_app_settings(&store).expect("read old file").expect("settings present");
+    assert!(settings.general.restore_session_on_launch);
+    assert!(settings.general.ask_before_multiline_paste);
+
+    let mut off = settings.clone();
+    off.general.ask_before_multiline_paste = false;
+    put_app_settings(&store, &off).expect("rewrite file");
+    let reread = get_app_settings(&store).expect("read rewritten file").expect("settings present");
+    assert_eq!(reread, off);
 }
 
 #[test]

@@ -208,58 +208,64 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
             crate::paste::encode_paste(&cleaned, true),
             format!("\x1b[200~{expected}\x1b[201~").as_bytes()
         );
-        if let Some(preview) = crate::paste::needs_confirmation(&cleaned) {
+        if let Some(preview) = crate::paste::needs_confirmation(&cleaned, true) {
             assert_eq!(preview.line_count, lines);
         }
     }
     assert!(cases_checked > 0);
-    assert!(crate::paste::needs_confirmation("a\r").is_some());
-    assert_eq!(crate::paste::needs_confirmation("\u{202e}").unwrap().invisible_char_count, 1);
-    assert_eq!(crate::paste::needs_confirmation("\u{061c}").unwrap().invisible_char_count, 1);
+    assert!(crate::paste::needs_confirmation("a\r", true).is_some());
+    assert_eq!(crate::paste::needs_confirmation("\u{202e}", true).unwrap().invisible_char_count, 1);
+    assert_eq!(crate::paste::needs_confirmation("\u{061c}", true).unwrap().invisible_char_count, 1);
     let newly_flagged = ['\u{00AD}', '\u{180E}', '\u{3164}', '\u{FE00}', '\u{E0000}'];
     let mut newly_flagged_checked = 0;
     for character in newly_flagged {
         newly_flagged_checked += 1;
         assert_eq!(
-            crate::paste::needs_confirmation(&character.to_string()).unwrap().invisible_char_count,
+            crate::paste::needs_confirmation(&character.to_string(), true)
+                .unwrap()
+                .invisible_char_count,
             1,
             "{character:?}"
         );
     }
     assert_eq!(newly_flagged_checked, newly_flagged.len());
     let long_line = "x".repeat(crate::limits::MAX_PASTE_PREVIEW_CHARS + 10);
-    assert!(crate::paste::needs_confirmation(&long_line).is_none());
+    assert!(crate::paste::needs_confirmation(&long_line, true).is_none());
     let confirmable_long_line = format!("{long_line}\ra");
     assert!(crate::paste::exceeds_preview_limit(&confirmable_long_line));
     assert!(!crate::paste::exceeds_preview_limit("short\rline"));
-    let preview = crate::paste::needs_confirmation(&confirmable_long_line).unwrap();
+    let preview = crate::paste::needs_confirmation(&confirmable_long_line, true).unwrap();
     assert_eq!(preview.lines.len(), 2);
     assert_eq!(preview.lines[0].text.chars().count(), long_line.chars().count());
     let run = crate::limits::PASTE_PREVIEW_RUN_THRESHOLD + 5;
     let long_spaces = " ".repeat(run);
-    let space_preview = crate::paste::needs_confirmation(&format!("{long_spaces}tail\ra")).unwrap();
+    let space_preview =
+        crate::paste::needs_confirmation(&format!("{long_spaces}tail\ra"), true).unwrap();
     assert_eq!(space_preview.lines[0].text, format!("[{run} spaces]tail"));
     let short = crate::limits::PASTE_PREVIEW_RUN_THRESHOLD - 1;
     let short_spaces = " ".repeat(short);
     let short_preview =
-        crate::paste::needs_confirmation(&format!("{short_spaces}tail\ra")).unwrap();
+        crate::paste::needs_confirmation(&format!("{short_spaces}tail\ra"), true).unwrap();
     assert_eq!(short_preview.lines[0].text, format!("{short_spaces}tail"));
     let long_tabs = "\t".repeat(run);
-    let tab_preview = crate::paste::needs_confirmation(&format!("{long_tabs}tail\ra")).unwrap();
+    let tab_preview =
+        crate::paste::needs_confirmation(&format!("{long_tabs}tail\ra"), true).unwrap();
     assert_eq!(tab_preview.lines[0].text, format!("[{run} tabs]tail"));
     let long_nbsp = "\u{00A0}".repeat(run);
-    let nbsp_preview = crate::paste::needs_confirmation(&format!("{long_nbsp}tail\ra")).unwrap();
+    let nbsp_preview =
+        crate::paste::needs_confirmation(&format!("{long_nbsp}tail\ra"), true).unwrap();
     assert_eq!(nbsp_preview.lines[0].text, format!("[{run} U+00A0]tail"));
     let long_ideographic_space = "\u{3000}".repeat(run);
     let ideographic_preview =
-        crate::paste::needs_confirmation(&format!("{long_ideographic_space}tail\ra")).unwrap();
+        crate::paste::needs_confirmation(&format!("{long_ideographic_space}tail\ra"), true)
+            .unwrap();
     assert_eq!(ideographic_preview.lines[0].text, format!("[{run} U+3000]tail"));
     let mixed = format!("{}x{}", " ".repeat(run), "\t".repeat(run));
-    let mixed_preview = crate::paste::needs_confirmation(&format!("{mixed}tail\ra")).unwrap();
+    let mixed_preview = crate::paste::needs_confirmation(&format!("{mixed}tail\ra"), true).unwrap();
     assert_eq!(mixed_preview.lines[0].text, format!("[{run} spaces]x[{run} tabs]tail"));
     let alternating = " \u{00A0}\t".repeat(run);
     let alternating_preview =
-        crate::paste::needs_confirmation(&format!("{alternating}tail\ra")).unwrap();
+        crate::paste::needs_confirmation(&format!("{alternating}tail\ra"), true).unwrap();
     assert_eq!(alternating_preview.lines[0].text, format!("[{} blanks]tail", run * 3));
 }
 

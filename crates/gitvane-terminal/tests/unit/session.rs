@@ -259,7 +259,7 @@ mod lifecycle {
         let began = Instant::now();
         fixture.finish();
         assert!(began.elapsed() < DEADLINE);
-        assert!(fixture.session.send_text("x").is_err());
+        assert!(fixture.session.send_text("x", true).is_err());
         let directory = scratch();
         let session = Session::spawn_resolved(request(directory.path()), shell()).unwrap();
         let observer = super::ClosingSession { shared: Arc::clone(&session.shared) };
@@ -281,7 +281,7 @@ mod lifecycle {
         super::write_raw(&fixture.session.shared, &input).unwrap();
         let oversized = "x".repeat(crate::limits::INPUT_QUEUE_BYTES + 1);
         assert!(matches!(
-            fixture.session.paste(&oversized),
+            fixture.session.paste(&oversized, true),
             Err(shared_errors::Error::Terminal {
                 reason: shared_errors::TerminalError::InputQueueFull
             })
@@ -379,11 +379,11 @@ mod lifecycle {
         );
         session.set_palette(crate::screen::TerminalPalette::default());
         assert!(session.change().screen_updated);
-        assert!(session.paste("printf 'CONFIRMED4378\\n'\n").unwrap().is_some());
-        let error = session.send_text("one\ntwo").unwrap_err();
+        assert!(session.paste("printf 'CONFIRMED4378\\n'\n", true).unwrap().is_some());
+        let error = session.send_text("one\ntwo", true).unwrap_err();
         assert_eq!(error.code(), "terminal_text_requires_confirmation");
         assert_eq!(error.class(), shared_errors::ErrorClass::InvalidInput);
-        session.send_text("printf 'CONFIRMED4378\\n'").unwrap();
+        session.send_text("printf 'CONFIRMED4378\\n'", true).unwrap();
         session
             .send_key(crate::keys::KeyPress {
                 code: crate::keys::KeyCode::Enter,
@@ -431,9 +431,9 @@ mod lifecycle {
     fn typed_emoji_joiners_are_sent_but_an_embedded_line_break_still_asks_first() {
         let fixture = Fixture::new();
         let family_emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
-        assert!(fixture.session.send_text(family_emoji).is_ok());
+        assert!(fixture.session.send_text(family_emoji, true).is_ok());
         assert!(matches!(
-            fixture.session.send_text("one\ntwo"),
+            fixture.session.send_text("one\ntwo", true),
             Err(shared_errors::Error::Terminal {
                 reason: shared_errors::TerminalError::TextRequiresConfirmation
             })
@@ -518,7 +518,7 @@ mod lifecycle {
         assert_eq!(snapshot.columns, 80);
         assert!(session.running_program().unwrap().is_none());
         assert!(matches!(
-            session.send_text("x"),
+            session.send_text("x", true),
             Err(shared_errors::Error::Terminal { reason: shared_errors::TerminalError::Ended })
         ));
     }

@@ -230,7 +230,7 @@ impl TerminalView {
     }
 
     pub(super) fn request_paste(&mut self, text: String, cx: &mut Context<Self>) {
-        match self.session().paste(&text) {
+        match self.session().paste(&text, self.ask_before_multiline_paste) {
             Ok(None) => {}
             Ok(Some(preview)) => {
                 cx.emit(TerminalViewEvent::PasteNeedsConfirmation(TerminalPasteRequest {
@@ -243,7 +243,7 @@ impl TerminalView {
     }
 
     fn commit_typed_text(&mut self, text: String, cx: &mut Context<Self>) {
-        match self.session().send_text(&text) {
+        match self.session().send_text(&text, self.ask_before_multiline_paste) {
             Ok(()) => {}
             Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation }) => {
                 self.request_paste(text, cx);

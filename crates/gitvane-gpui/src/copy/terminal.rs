@@ -64,6 +64,8 @@ pub const TERMINAL_UNAVAILABLE_REMOTE: &str =
 pub const TERMINAL_UNAVAILABLE_AGENT_WORKTREE: &str =
     "The terminal is not available in an agent worktree";
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
+pub const TERMINAL_AGENT_RUN_NOTICE: &str =
+    "An agent is working in this repository on this computer.";
 
 pub const TERMINAL_QUIT_TITLE: &str = "Programs are still running in the terminal";
 pub const TERMINAL_QUIT_WARNING: &str =

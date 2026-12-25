@@ -4,6 +4,8 @@ mod account_watch;
 mod agent_marks;
 #[path = "../agent_run_history.rs"]
 mod agent_run_history;
+#[path = "../agent_runs_host_running.rs"]
+mod agent_runs_host_running;
 #[path = "../agent_start_question.rs"]
 mod agent_start_question;
 #[path = "../agent_threads.rs"]
@@ -233,6 +235,8 @@ mod tab_model;
 mod terminal_canvas;
 #[path = "../terminal_colors.rs"]
 mod terminal_colors;
+#[path = "../terminal_multiline_paste_setting.rs"]
+mod terminal_multiline_paste_setting;
 #[path = "../terminal_panel.rs"]
 mod terminal_panel;
 #[path = "../terminal_tabs.rs"]

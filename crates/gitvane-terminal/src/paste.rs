@@ -122,11 +122,11 @@ pub(crate) fn exceeds_preview_limit(sanitized: &str) -> bool {
     sanitized.chars().count() > crate::limits::MAX_PASTE_PREVIEW_CHARS
 }
 
-pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {
-    let has_line_break = sanitized.contains('\r');
+pub(crate) fn needs_confirmation(sanitized: &str, ask_multiline: bool) -> Option<PastePreview> {
+    let ask_for_lines = ask_multiline && sanitized.contains('\r');
     let invisible_char_count =
         sanitized.chars().filter(|character| is_direction_or_invisible(*character)).count();
-    if !has_line_break && invisible_char_count == 0 {
+    if !ask_for_lines && invisible_char_count == 0 {
         return None;
     }
     let line_count = sanitized.matches('\r').count() + usize::from(!sanitized.is_empty());

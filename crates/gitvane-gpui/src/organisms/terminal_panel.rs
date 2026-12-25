@@ -121,6 +121,7 @@ pub fn terminal_tab_bar(
     bell_tabs: &[TerminalTabId],
     renaming: Option<&(TerminalTabId, String)>,
     search_open: bool,
+    agent_notice: Option<&str>,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
     div()
@@ -150,7 +151,13 @@ pub fn terminal_tab_bar(
             IconButtonKind::Compact,
             action_press_if(!tabs.is_full(), on_action, TerminalPanelAction::NewTab),
         ))
-        .child(div().flex_1())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(px(theme::SPACE_8_PX))
+                .children(agent_notice.map(|notice| div().truncate().child(muted_text(notice)))),
+        )
         .child(icon_button(
             TERMINAL_SEARCH_TOGGLE_ID,
             IconName::Search,

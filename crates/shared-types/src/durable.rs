@@ -95,10 +95,17 @@ const fn default_interface_scale_percent() -> u16 {
     DEFAULT_INTERFACE_SCALE_PERCENT
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct GeneralSettings {
     pub restore_session_on_launch: bool,
+    pub ask_before_multiline_paste: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self { restore_session_on_launch: false, ask_before_multiline_paste: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

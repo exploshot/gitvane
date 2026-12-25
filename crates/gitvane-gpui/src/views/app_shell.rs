@@ -284,6 +284,7 @@ pub struct AppShell {
     focus_agents: bool,
     tab_agents: Option<(PathBuf, usize)>,
     run_states: Vec<(AgentRunId, &'static str)>,
+    terminal_host_agent: Option<PathBuf>,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -389,6 +390,7 @@ impl AppShell {
             focus_agents: false,
             tab_agents: None,
             run_states: Vec::new(),
+            terminal_host_agent: None,
             store: None,
             backend: None,
             account_watch: None,
@@ -761,6 +763,11 @@ impl AppShell {
                 this.tab_agents = running;
                 cx.notify();
             }
+            let host_agent = agents.read(cx).host_run_active();
+            if this.terminal_host_agent != host_agent {
+                this.terminal_host_agent = host_agent;
+                cx.notify();
+            }
             let runs = agents.read(cx).run_rows();
             if let SourceState::Ready(rows) = &runs {
                 let states = rows.iter().map(|row| (row.id, row.state_label)).collect();
@@ -1053,6 +1060,10 @@ impl AppShell {
         theme::apply(&settings.appearance, cx);
         self.refresh_terminal_palette(cx);
         self.refresh_terminal_font_size(cx);
+        self.set_terminal_ask_before_multiline_paste(
+            settings.general.ask_before_multiline_paste,
+            cx,
+        );
         self.apply_footer_settings(&settings, cx);
         self.last_clone_folder = settings.clone_folder.clone();
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);

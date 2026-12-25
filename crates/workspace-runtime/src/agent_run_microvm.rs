@@ -29,7 +29,6 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;

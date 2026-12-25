@@ -11,7 +11,6 @@ use shared_errors::Error;
 use shared_types::remote_protocol::RemoteGitExit as ChildRecord;
 use std::ffi::OsString;
 use std::future::Future;
-use std::process::Command;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;

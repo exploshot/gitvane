@@ -725,6 +725,15 @@ fn identity_path(local: &Local) -> Result<PathBuf, Failure> {
     Ok(local.admission()?.common().to_path_buf())
 }
 
+async fn saved_stack(
+    identity: PathBuf,
+    stack_id: String,
+) -> Result<(Arc<store::SqlStore>, Stack), Failure> {
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    Ok((store, stack))
+}
+
 async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
     let directory = data_dir::app_data_dir()?;
     let opened = blocking(move || store::open_peer_sql_store(&directory)).await?;
@@ -914,9 +923,7 @@ async fn adopt_remote(
 
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stored =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let (_, stored) = saved_stack(identity, stack_id).await?;
     let repo_path = repo_path_string(local)?;
     let shown = blocking(move || stack_commands::resolve_live_tips(&repo_path, stored)).await?;
     let text = views::stack::show(&shown.stack) + &views::stack::stale_lines(&shown.stale_tips);
@@ -997,8 +1004,7 @@ async fn mark_layer_merged(
 
 async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let (store, stack) = saved_stack(identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
             stack_commands::rename_stack_impl(&STACK_SERVICES, store, stack, name, canonical)
@@ -1066,10 +1072,8 @@ async fn preview(
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let (_, stack) = saved_stack(identity.clone(), stack_id).await?;
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {
         stack_commands::preview_stack_restack_impl(repo_path, stack, identity, &data_dir)
@@ -1084,9 +1088,7 @@ async fn preview(
 async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let (_, stack) = saved_stack(identity.clone(), stack_id).await?;
     let reconciliations =
         blocking(move || stack_commands::reconcile_stack_impl(repo_path, stack, identity)).await?;
     let text = format!("{reconciliations:#?}");
@@ -1101,9 +1103,8 @@ async fn sync(
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let (store, stack) = saved_stack(identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
             stack_commands::sync_stack_impl(
@@ -1125,10 +1126,8 @@ async fn sync(
 async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
-    let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let (store, stack) = saved_stack(identity.clone(), stack_id).await?;
     let stack_for_preview = stack.clone();
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {

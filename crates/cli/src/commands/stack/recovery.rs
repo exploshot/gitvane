@@ -383,10 +383,7 @@ pub async fn dropped(local: &Local, command: DroppedCommand) -> Result<Output, F
 
 pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let path = repo_path_string(local)?;
-    let store = open_store().await?;
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity_path(local)?, stack_id)
-            .await?;
+    let (store, stack) = saved_stack(identity_path(local)?, stack_id).await?;
     let read_stack = stack.clone();
     let mut rows =
         blocking(move || stack_commands::read_stack_branch_summaries_impl(&path, &read_stack))
@@ -555,10 +552,7 @@ pub async fn import(
 pub async fn projection(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let path = repo_path_string(local)?;
     let identity_path = identity_path(local)?;
-    let store = open_store().await?;
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity_path.clone(), stack_id)
-            .await?;
+    let (_, stack) = saved_stack(identity_path.clone(), stack_id).await?;
     let projection = blocking(move || {
         stack_commands::get_stack_provider_projection_impl(path, stack, identity_path)
     })
@@ -578,10 +572,7 @@ pub async fn navigation(
 ) -> Result<Output, Failure> {
     let path = repo_path_string(local)?;
     let identity_path = identity_path(local)?;
-    let store = open_store().await?;
-    let stack =
-        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity_path.clone(), stack_id)
-            .await?;
+    let (_, stack) = saved_stack(identity_path.clone(), stack_id).await?;
     let view = blocking(move || {
         stack_commands::get_stack_navigation_view_impl(path, stack, branch_name, identity_path)
     })

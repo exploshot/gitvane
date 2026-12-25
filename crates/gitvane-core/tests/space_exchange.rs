@@ -21,11 +21,12 @@ use tokio_tungstenite::tungstenite::handshake::server::{
     Callback, ErrorResponse, Request, Response,
 };
 use workspace_runtime::branch_review::BranchReview;
+use workspace_runtime::code_notes::{CodeNoteDraft, CodeNotes};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::space_admin::Removal;
-use workspace_runtime::team_identity::local_device;
+use workspace_runtime::team_identity::{local_device, trust_scope_at};
 
 #[path = "common/local_transport.rs"]
 mod local_transport;
@@ -48,6 +49,7 @@ const COMMENT: &str = "a comment the relay must not read";
 const REPLY: &str = "an answer the relay must not read";
 const OWNER_LABEL: &str = "owner laptop label";
 const GUEST_LABEL: &str = "guest laptop label";
+const NOTE: &str = "a note on a line of code";
 
 #[derive(Default)]
 struct Relay {
@@ -364,12 +366,69 @@ async fn two_profiles_exchange_a_branch_review_that_the_relay_cannot_read() {
     ));
 
     let documents = store::list_space_documents(&owner.store, space.as_bytes()).unwrap();
-    assert_eq!(documents.len(), 1);
+    assert_eq!(documents.len(), 2);
     let relay = relay.lock().unwrap();
     assert!(relay.entries.len() >= 4, "{}", relay.entries.len());
-    for secret in [COMMENT, REPLY, BRANCH, OWNER_LABEL, GUEST_LABEL, &documents[0].name] {
+    let names = [&documents[0].name, &documents[1].name];
+    for secret in [COMMENT, REPLY, BRANCH, OWNER_LABEL, GUEST_LABEL]
+        .into_iter()
+        .chain(names.iter().map(|name| name.as_str()))
+    {
         for bytes in &relay.seen {
             assert!(!String::from_utf8_lossy(bytes).contains(secret), "{secret}");
         }
     }
+}
+
+fn add_note(profile: &Profile) {
+    let draft = CodeNoteDraft {
+        path: "src.txt".to_owned(),
+        lines: Some((1, 1)),
+        text: NOTE.to_owned(),
+        agent: None,
+    };
+    let path = profile.path.to_str().unwrap();
+    CodeNotes::new(&profile.store, path).add(profile.vault.as_ref(), draft).unwrap();
+}
+
+fn noted(profile: &Profile) -> Vec<String> {
+    let path = profile.path.to_str().unwrap();
+    let listing = CodeNotes::new(&profile.store, path).list(profile.vault.as_ref(), None).unwrap();
+    assert!(listing.notes.iter().all(|entry| !entry.unknown_device));
+    listing.notes.into_iter().map(|entry| entry.held.note.text).collect()
+}
+
+#[tokio::test]
+async fn a_code_note_reaches_the_other_member_of_a_space() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = remote_repository(&directory);
+    let (relay, origin) = start_relay().await;
+    let owner = Profile::new(&relay, &origin, OWNER, &remote);
+    let guest = Profile::new(&relay, &origin, GUEST, &remote);
+    let space = shared_space(&owner, &guest).await;
+    owner.link(space).await;
+    guest.link(space).await;
+    add_note(&owner);
+    assert_eq!(owner.service.sync(space).await.unwrap().outcome.published, 1);
+    guest.service.sync(space).await.unwrap();
+    assert_eq!(noted(&guest), [NOTE]);
+}
+
+#[tokio::test]
+async fn a_repository_linked_before_code_notes_sends_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = remote_repository(&directory);
+    let (relay, origin) = start_relay().await;
+    let owner = Profile::new(&relay, &origin, OWNER, &remote);
+    let guest = Profile::new(&relay, &origin, GUEST, &remote);
+    let space = shared_space(&owner, &guest).await;
+    let path = owner.path.to_str().unwrap();
+    let repository = trust_scope_at(&owner.store, path).unwrap();
+    let root = git_engine::first_parent_root(path, "HEAD").unwrap();
+    let link = store::StoredSpaceLink { root, space: *space.as_bytes() };
+    store::link_space_repository(&owner.store, &repository, &link, None).unwrap();
+    add_note(&owner);
+    assert_eq!(noted(&owner), [NOTE]);
+    assert_eq!(owner.service.sync(space).await.unwrap().outcome.published, 0);
+    assert!(store::list_space_documents(&owner.store, space.as_bytes()).unwrap().is_empty());
 }

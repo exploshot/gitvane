@@ -147,7 +147,7 @@ async fn code_tree_and_blob_read_return_the_committed_blob() {
     )
     .await
     .unwrap();
-    let ToolResult::BlobRead { excerpt } = blob.content() else {
+    let ToolResult::BlobRead { excerpt, .. } = blob.content() else {
         panic!("not a blob_read result");
     };
     assert_eq!(excerpt.text.as_str(), "second\nthird\n");

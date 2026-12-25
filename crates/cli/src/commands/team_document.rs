@@ -11,7 +11,7 @@ use shared_errors::{Error, TeamDocumentRejection};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use store::ReboundTeamDocuments;
-use team_docs::DeviceId;
+use team_docs::{DeviceId, TeamDocumentKind};
 use workspace_runtime::presence::PresenceHost;
 use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
 use workspace_runtime::team_identity::{RebindPlan, rebind_documents, rebind_plan};
@@ -237,6 +237,9 @@ impl TeamDocumentReplica for ServingReplica {
         requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
+        if TeamDocumentKind::for_document(&document) == Some(TeamDocumentKind::CodeNotes) {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch });
+        }
         let serves_peer = remote.is_some();
         let answer = self.0.converge(document.clone(), requester, remote).await;
         if serves_peer

@@ -62,6 +62,10 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
     Ok(revparse_peeled(&repo, revision, ObjectType::Commit)?.id().to_string())
 }
 
+pub fn is_shallow_repository(repo_path: &str) -> Result<bool, Error> {
+    Ok(open_repository(repo_path)?.is_shallow())
+}
+
 pub fn first_parent_root(repo_path: &str, revision: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
     if repo.is_shallow() {

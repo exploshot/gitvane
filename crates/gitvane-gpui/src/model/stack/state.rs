@@ -714,7 +714,8 @@ impl StackModel {
             sections.can_submit = self.submission.is_some();
             sections.can_land = pull_requests_linked
                 && selected.nodes.iter().any(|node| node.provider_binding.is_some());
-            sections.can_continue_land = self.can_continue_land(&selected.id);
+            sections.can_continue_land = self.can_continue_land(selected);
+            sections.can_stop_landing = self.can_stop_landing(&selected.id);
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }
@@ -1310,16 +1311,23 @@ impl StackModel {
     }
 
     pub fn preview_submission_of(&mut self, stack_id: String) {
-        self.submission_preview_target = Some(stack_id);
+        self.preview_target = Some((stack_id, StackFollowUp::Submission));
+    }
+
+    pub fn preview_restack_of(&mut self, stack_id: String) {
+        self.preview_target = Some((stack_id, StackFollowUp::Restack));
     }
 
     pub fn wanted_stack_id(&self) -> Option<String> {
-        self.submission_preview_target.clone().or_else(|| self.selected_id())
+        self.preview_target.as_ref().map(|(id, _)| id.clone()).or_else(|| self.selected_id())
     }
 
-    pub fn take_submission_preview_request(&mut self) -> bool {
-        let target = self.submission_preview_target.take();
-        target.is_some() && target == self.selected_id()
+    pub fn take_preview_request(&mut self) -> Option<Result<StackPlan, StackRefusal>> {
+        let (target, follow_up) = self.preview_target.take()?;
+        (self.selected_id() == Some(target)).then(|| match follow_up {
+            StackFollowUp::Submission => self.submission_plan(),
+            StackFollowUp::Restack => self.preview_plan(),
+        })
     }
 
     pub fn submission_plan(&self) -> Result<StackPlan, StackRefusal> {

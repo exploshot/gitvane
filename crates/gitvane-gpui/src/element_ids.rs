@@ -1704,6 +1704,7 @@ pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
 pub const STACK_SUBMIT_ID: &str = "stack-submit";
 pub const STACK_LAND_ID: &str = "stack-land";
 pub const STACK_CONTINUE_LAND_ID: &str = "stack-continue-land";
+pub const STACK_STOP_LANDING_ID: &str = "stack-stop-landing";
 pub const STACK_LAND_DIALOG_SELECTOR: &str = "stack-land-dialog";
 pub const STACK_LAND_CONFIRM_ID: &str = "stack-land-confirm";
 pub const STACK_LAND_CANCEL_ID: &str = "stack-land-cancel";

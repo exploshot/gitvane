@@ -1,9 +1,13 @@
+mod land;
 mod state;
+
+pub use land::{StackLandDialog, StackLandLine};
 
 use std::path::PathBuf;
 
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
+use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::{owned_branches, stack_order};
 use shared_types::agent_runtime::AgentRunId;
@@ -51,6 +55,10 @@ pub enum StackAction {
     PreviewSubmission,
     SubmitSubtree,
     Submit,
+    PreviewLand,
+    ContinueLand,
+    ConfirmLand,
+    CancelLand,
     CheckUpstream,
     ContinueUpstreamScan,
     ReparentUpstream,
@@ -123,6 +131,9 @@ pub enum StackPlan {
     Preview(Stack, Option<String>),
     PreviewSubmission(StackId, Option<String>),
     Submit(Box<StackSubmissionPreview>),
+    PreviewLand(StackId),
+    Land(Box<StackLandPreview>),
+    RecoverLand(Box<StackLandPreview>),
     CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, std::ops::Range<usize>),
     Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
@@ -163,6 +174,9 @@ impl StackPlan {
             Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
             Self::PreviewSubmission(..) => copy::JOB_PREVIEWING_SUBMISSION,
             Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
+            Self::PreviewLand(_) => copy::JOB_PREVIEWING_LAND,
+            Self::Land(_) => copy::JOB_LANDING_STACK,
+            Self::RecoverLand(_) => copy::JOB_CHECKING_LAND,
             Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
             Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
             Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
@@ -188,6 +202,8 @@ impl StackPlan {
             Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
             Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
             Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
+            Self::PreviewLand(_) => copy::STACK_LAND_PREVIEW_FAILED,
+            Self::Land(_) | Self::RecoverLand(_) => copy::STACK_LAND_FAILED,
             Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
             Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
             Self::Apply(..) => copy::STACK_APPLY_FAILED,
@@ -214,6 +230,8 @@ pub enum StackOutcome {
     Previewed(Box<StackPreview>),
     SubmissionPreviewed(Box<StackSubmissionPreview>),
     Submitted(Box<StackSubmissionReceipt>),
+    LandPreviewed(Box<StackLandPreview>),
+    Landed(Box<StackLandPreview>, Box<StackLandReceipt>),
     Recovered,
     CheckoutsRefreshed(usize),
     Imported(Box<StackImportOutcome>),
@@ -443,6 +461,9 @@ pub struct StackSections {
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
+    pub can_land: bool,
+    pub can_continue_land: bool,
+    pub land_dialog: Option<StackLandDialog>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,6 +491,8 @@ pub struct StackModel {
     import_review: Option<usize>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
+    land_offer: Option<StackLandPreview>,
+    landed: Option<(StackLandPreview, StackLandReceipt)>,
     submission_preview_target: Option<String>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_review: bool,

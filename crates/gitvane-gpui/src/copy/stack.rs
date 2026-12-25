@@ -787,6 +787,46 @@ pub fn stack_preview_leaving(branch: &str) -> String {
     format!("{branch} is merged and leaves the stack")
 }
 
+pub const STACK_ACTION_LAND: &str = "Land stack";
+pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
+pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
+pub const STACK_LAND_TITLE: &str = "Land this stack?";
+pub const STACK_LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. One layer is queued \
+    from the bottom: it leaves the native stack, its base moves to the trunk and the queue \
+    merges it. Continue landing after it merged.";
+pub const STACK_LAND_CONTAINED_NOTE: &str = "The trunk already holds these branches. Their open \
+    pull requests are closed out from the bottom up.";
+pub const JOB_PREVIEWING_LAND: &str = "Previewing stack landing";
+pub const JOB_LANDING_STACK: &str = "Landing the stack";
+pub const JOB_CHECKING_LAND: &str = "Checking the stack landing";
+pub const STACK_LAND_PREVIEW_FAILED: &str = "Could not preview landing the stack";
+pub const STACK_LAND_FAILED: &str = "Could not land the stack";
+pub const STACK_LAND_STOPPED: &str = "Landing the stack stopped";
+pub const STACK_LAND_MERGED: &str = "Merged";
+pub const STACK_LAND_CLOSED: &str = "Closed";
+pub const STACK_LAND_NOT_MERGED: &str = "Not merged";
+pub const STACK_LAND_UNCERTAIN: &str = "Uncertain";
+pub const STACK_LAND_PENDING: &str = "Waiting";
+
+pub fn stack_land_queued(position: Option<i64>) -> String {
+    match position {
+        Some(position) => format!("Queued, place {position}"),
+        None => "Queued".to_owned(),
+    }
+}
+
+pub fn stack_land_number(number: u64) -> String {
+    format!("#{number}")
+}
+
+pub fn stack_land_base(base: &str) -> String {
+    format!("base {base}")
+}
+
+pub fn stack_land_target(trunk: &str) -> String {
+    format!("Onto {trunk}")
+}
+
 pub fn stack_push_step(branch: &str) -> String {
     format!("Push {branch} to its remote")
 }

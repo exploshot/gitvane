@@ -139,6 +139,28 @@ impl RepositoryRuntime {
                         stack_panel::confirm_submission(&session, path, *preview, sink).await?;
                     return Ok(StackOutcome::Submitted(Box::new(receipt)));
                 }
+                StackPlan::PreviewLand(stack_id) => {
+                    let preview = stack_panel::preview_land(
+                        &session,
+                        path,
+                        stack_id.as_str().to_owned(),
+                        sink,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::LandPreviewed(Box::new(preview)));
+                }
+                StackPlan::Land(preview) => {
+                    let receipt =
+                        stack_panel::land_stack(&session, path, (*preview).clone(), false, sink)
+                            .await?;
+                    return Ok(StackOutcome::Landed(preview, Box::new(receipt)));
+                }
+                StackPlan::RecoverLand(preview) => {
+                    let receipt =
+                        stack_panel::land_stack(&session, path, (*preview).clone(), true, sink)
+                            .await?;
+                    return Ok(StackOutcome::Landed(preview, Box::new(receipt)));
+                }
                 StackPlan::RecoverSubmission(stack_id) => {
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;
                     return Ok(StackOutcome::Recovered);

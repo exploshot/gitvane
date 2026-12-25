@@ -82,6 +82,14 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::PreviewLand => self.run_stack(self.stack.land_plan(), cx),
+            StackAction::ContinueLand => self.run_stack(self.stack.continue_land_plan(), cx),
+            StackAction::ConfirmLand => {
+                if let Some(plan) = self.stack.confirm_land() {
+                    self.spawn_stack_plan(plan, cx);
+                }
+            }
+            StackAction::CancelLand => self.stack.cancel_land(),
             StackAction::CheckUpstream => {
                 let plan = self.stack.upstream_plan();
                 self.run_stack(plan, cx);
@@ -428,8 +436,13 @@ impl RepositoryView {
         let generation = self.stack.generation();
         let closes_form = plan.closes_form();
         let done_line = plan.done_line();
-        let reloads_on_failure =
-            matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
+        let reloads_on_failure = matches!(
+            plan,
+            StackPlan::Submit(_)
+                | StackPlan::RecoverSubmission(_)
+                | StackPlan::Land(_)
+                | StackPlan::RecoverLand(_)
+        );
         let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
             copy::STACK_ADOPT_BIND_WARNING
         } else {
@@ -464,6 +477,21 @@ impl RepositoryView {
                         None => view.announce(copy::STACK_DONE, cx),
                     }
                     view.stack.clear_preview();
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::LandPreviewed(preview)) => {
+                    if view.stack.admits(generation) {
+                        view.stack.set_land_offer(*preview);
+                    }
+                }
+                Ok(StackOutcome::Landed(preview, receipt)) => {
+                    match &receipt.failure {
+                        Some(detail) => {
+                            view.warn(copy::STACK_LAND_STOPPED, Some(detail.clone()), cx)
+                        }
+                        None => view.announce(copy::STACK_DONE, cx),
+                    }
+                    view.stack.set_landed(*preview, *receipt);
                     view.reload(cx);
                 }
                 Ok(StackOutcome::Recovered) => {

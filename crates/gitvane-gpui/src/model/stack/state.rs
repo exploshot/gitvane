@@ -456,6 +456,7 @@ impl StackModel {
     pub fn clear_restack_preview(&mut self) {
         self.preview = None;
         self.submission = None;
+        self.land_offer = None;
     }
 
     pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
@@ -693,6 +694,9 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
+            sections.can_land = pull_requests_linked
+                && selected.nodes.iter().any(|node| node.provider_binding.is_some());
+            sections.can_continue_land = self.can_continue_land(&selected.id);
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }
@@ -712,6 +716,7 @@ impl StackModel {
             sections.submission_projection = submission_projection(submission);
             sections.submission_actions = submission_actions(submission);
         }
+        sections.land_dialog = self.land_dialog();
         StackBody::Sections(Box::new(sections))
     }
 
@@ -787,7 +792,10 @@ impl StackModel {
                         Some(linked_chip) => linked_chip,
                         None => ci_cell(summary),
                     },
-                    sync: sync_chip(outcome),
+                    sync: match self.land_state_chip(&selected.id, &node.branch_name) {
+                        Some(landing) => landing,
+                        None => sync_chip(outcome),
+                    },
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
@@ -1131,7 +1139,7 @@ impl StackModel {
         Ok(stack.id.as_str().to_owned())
     }
 
-    fn selected(&self) -> Result<&Stack, StackRefusal> {
+    pub(super) fn selected(&self) -> Result<&Stack, StackRefusal> {
         self.data.as_ref().and_then(|data| data.selected.as_ref()).ok_or(StackRefusal::NoSelection)
     }
 

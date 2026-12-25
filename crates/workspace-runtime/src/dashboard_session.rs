@@ -356,7 +356,7 @@ impl DashboardSession {
         let gate = Arc::clone(&self.gate);
         run_blocking(SESSION_OPERATION, move || {
             let admission = Arc::new(scope.admit(&path)?);
-            let guard = match gate.try_acquire(Arc::clone(&admission)) {
+            let guard = match gate.try_acquire_shared(Arc::clone(&admission)) {
                 Ok(guard) => guard,
                 Err(error) if error.class() == shared_errors::ErrorClass::Busy => return Ok(0),
                 Err(error) => return Err(error),

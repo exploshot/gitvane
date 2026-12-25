@@ -36,10 +36,15 @@ pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
 pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
     let file = open_common_lock(common)?;
     hold_within_wait(&file, common)?;
-    if let Err(error) = record_holder(&file) {
+    note_holder(&file);
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn note_holder(file: &std::fs::File) {
+    if let Err(error) = record_holder(file) {
         tracing::warn!(%error, "checkout reservation holder was not recorded");
     }
-    Ok(file)
 }
 
 #[cfg(unix)]
@@ -48,7 +53,10 @@ pub(crate) fn try_lock_common(common: &Path) -> Result<Option<std::fs::File>, Er
 
     let file = open_common_lock(common)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => {
+            note_holder(&file);
+            Ok(Some(file))
+        }
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(refusal(error.to_string())),
     }

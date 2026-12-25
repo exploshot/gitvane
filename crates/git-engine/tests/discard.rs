@@ -140,8 +140,8 @@ fn standalone_cleanup_runs_at_most_once_a_day() {
             .unwrap(),
         0
     );
-    let timestamp = fixture.local.commondir().join("gitvane/discard-cleanup");
-    let completed = std::fs::read(&timestamp).unwrap();
+    let timestamp = fixture.local.commondir().join("gitvane/discards/last-cleanup");
+    let completed = std::fs::metadata(&timestamp).unwrap().modified().unwrap();
     let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
     assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 2);
 
@@ -153,7 +153,7 @@ fn standalone_cleanup_runs_at_most_once_a_day() {
 
     assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 2);
     assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{expired}")).is_ok());
-    assert_eq!(std::fs::read(timestamp).unwrap(), completed);
+    assert_eq!(std::fs::metadata(timestamp).unwrap().modified().unwrap(), completed);
 }
 
 #[test]

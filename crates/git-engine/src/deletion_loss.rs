@@ -191,7 +191,7 @@ fn files(
         if !spec.is_empty() {
             validated_index_entry_path(repo, path)?;
         }
-        options.pathspec(spec);
+        options.pathspec(spec).map_err(failed)?;
     }
     let diff = repo.diff_index_to_workdir(None, Some(&mut options)).map_err(failed)?;
     let changed = diff_paths(&diff);

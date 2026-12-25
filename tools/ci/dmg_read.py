@@ -21,6 +21,8 @@ CATALOG_FORK = 272
 ROOT_FOLDER = 2
 FOLDER_RECORD = 1
 FILE_RECORD = 2
+FINDER_INFO = slice(48, 80)
+LINK_FINDER_INFO = b'slnkrhap' + bytes(24)
 LEAF_NODE = -1
 MODE_BITS = 0o7777
 APP_NAME = 'GitVane.app'
@@ -79,19 +81,23 @@ class Volume:
             raise ValueError('partition is not HFS+')
         self.block_size = struct.unpack_from('>I', image, self.header + 40)[0]
 
-    def fork(self, data: bytes, offset: int) -> bytes:
-        size = struct.unpack_from('>Q', data, offset)[0]
-        parts = []
+    def extents(self, data: bytes, offset: int):
         for extent in range(8):
             start, count = struct.unpack_from('>II', data, offset + 16 + extent * 8)
-            begin = self.start + start * self.block_size
-            parts.append(self.image[begin:begin + count * self.block_size])
-        content = b''.join(parts)
+            if count:
+                yield self.start + start * self.block_size, count * self.block_size
+
+    def fork(self, data: bytes, offset: int) -> bytes:
+        size = struct.unpack_from('>Q', data, offset)[0]
+        content = b''.join(self.image[begin:begin + length] for begin, length in self.extents(data, offset))
         if len(content) < size:
             raise ValueError('file needs the extents overflow file or is truncated')
         return content[:size]
 
     def records(self):
+        areas = list(self.extents(self.image, self.header + CATALOG_FORK))
+        if len(areas) != 1:
+            raise ValueError('catalog is not one contiguous extent')
         catalog = self.fork(self.image, self.header + CATALOG_FORK)
         node = struct.unpack_from('>I', catalog, 24)[0]
         node_size = struct.unpack_from('>H', catalog, 32)[0]
@@ -104,16 +110,20 @@ class Volume:
                 offset = struct.unpack_from('>H', page, node_size - 2 * (index + 1))[0]
                 key_length, parent, name_length = struct.unpack_from('>HIH', page, offset)
                 name = page[offset + 8:offset + 8 + 2 * name_length].decode('utf-16-be')
-                yield parent, unicodedata.normalize('NFC', name), page[offset + 2 + key_length:]
+                data = offset + 2 + key_length
+                yield parent, unicodedata.normalize('NFC', name), page[data:], areas[0][0] + node * node_size + data
             node = forward
 
     def entries(self) -> dict:
         folders, children, root_mode = {ROOT_FOLDER: ''}, [], None
-        for parent, name, record in self.records():
+        for parent, name, record, _ in self.records():
             kind = struct.unpack_from('>h', record)[0]
             if kind not in (FOLDER_RECORD, FILE_RECORD):
                 continue
             identifier = struct.unpack_from('>I', record, 8)[0]
+            link = kind == FILE_RECORD and stat.S_ISLNK(struct.unpack_from('>H', record, 42)[0])
+            if record[FINDER_INFO] != (LINK_FINDER_INFO if link else bytes(32)):
+                raise ValueError(f'{name or "volume root"} carries Finder information: {record[FINDER_INFO].hex()}')
             if identifier == ROOT_FOLDER:
                 root_mode = struct.unpack_from('>H', record, 42)[0] & MODE_BITS
                 continue
@@ -165,7 +175,10 @@ def check(dmg: Path, app: Path) -> int:
     if not files:
         raise ValueError(f'{app} has no files to compare')
     expected[APPLICATIONS[0]] = APPLICATIONS[1]
-    found = Volume(udif_bytes(dmg)).entries()
+    volume = Volume(udif_bytes(dmg))
+    if volume.start:
+        raise ValueError('disk image holds more than the HFS+ volume')
+    found = volume.entries()
     differences = sorted(name for name in expected.keys() | found.keys()
                          if expected.get(name) != found.get(name))
     if differences:

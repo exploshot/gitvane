@@ -2,6 +2,7 @@ import hashlib
 import os
 import plistlib
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -11,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dmg_read import (APP_NAME, APPLICATIONS, BLOCK_MAGIC, CHUNK_END, CHUNK_ZLIB, ROOT_MODE,
-                      SECTOR_SIZE, TRAILER_MAGIC, TRAILER_SIZE, check)
+                      SECTOR_SIZE, TRAILER_MAGIC, TRAILER_SIZE, check, FILE_RECORD, FINDER_INFO,
+                      FOLDER_RECORD, LINK_FINDER_INFO, VOLUME_HEADER, Volume)
 
 VOLUME_NAME = 'GitVane'
 CHUNK_SECTORS = 2048
@@ -20,6 +22,12 @@ CHECKSUM_CRC32 = 2
 CHECKSUM_BITS = 32
 IMAGE_VARIANT_PARTITIONS = 2
 SERIAL_DIGITS = 16
+MAC_EPOCH_OFFSET = 2082844800
+RECORD_DATES = 12
+ALLOCATION_FORK = 112
+SPECIAL_FORKS = (ALLOCATION_FORK, 192, 272, 352, 432)
+FREE_BLOCKS = 48
+FILE_FORKS = (88, 168)
 
 
 def checksum(value: int) -> bytes:
@@ -28,6 +36,53 @@ def checksum(value: int) -> bytes:
 
 def chunk(kind: int, sector: int, count: int, offset: int, length: int) -> bytes:
     return struct.pack('>IIQQQQ', kind, 0, sector, count, offset, length)
+
+
+def volume_only(image: bytes, epoch: int) -> bytearray:
+    """Cut the HFS+ volume out of the hybrid and keep only what it refers to."""
+    source = Volume(image)
+    blocks = struct.unpack_from('>I', image, source.header + 44)[0]
+    volume = Volume(bytes(image[source.start:source.start + blocks * source.block_size]))
+    size = len(volume.image)
+    kept = [(0, VOLUME_HEADER + SECTOR_SIZE), (size - VOLUME_HEADER, VOLUME_HEADER)]
+    for fork in SPECIAL_FORKS:
+        kept += volume.extents(volume.image, volume.header + fork)
+    patches = []
+    for _, _, record, position in volume.records():
+        kind = struct.unpack_from('>h', record)[0]
+        if kind not in (FOLDER_RECORD, FILE_RECORD):
+            continue
+        link = False
+        if kind == FILE_RECORD:
+            link = stat.S_ISLNK(struct.unpack_from('>H', record, 42)[0])
+            for fork in FILE_FORKS:
+                kept += volume.extents(record, fork)
+        patches.append((position, LINK_FINDER_INFO if link else bytes(32)))
+    result = bytearray(size)
+    for begin, length in kept:
+        result[begin:begin + length] = volume.image[begin:begin + length]
+    dates = struct.pack('>IIII', *[epoch + MAC_EPOCH_OFFSET] * 4)
+    for position, finder_info in patches:
+        result[position + RECORD_DATES:position + RECORD_DATES + len(dates)] = dates
+        result[position + FINDER_INFO.start:position + FINDER_INFO.stop] = finder_info
+    release_unused_blocks(result, volume, kept)
+    return result
+
+
+def release_unused_blocks(result: bytearray, volume: Volume, kept: list) -> None:
+    size = volume.block_size
+    used = set()
+    for begin, length in kept:
+        used.update(range(begin // size, (begin + length + size - 1) // size))
+    blocks = len(result) // size
+    areas = list(volume.extents(volume.image, volume.header + ALLOCATION_FORK))
+    bitmap = bytearray(sum(length for _, length in areas))
+    for block in used:
+        bitmap[block // 8] |= 0x80 >> block % 8
+    for begin, length in areas:
+        result[begin:begin + length], bitmap = bitmap[:length], bitmap[length:]
+    for header in (volume.header, len(result) - VOLUME_HEADER):
+        struct.pack_into('>I', result, header + FREE_BLOCKS, blocks - len(used))
 
 
 def write_udif(raw: Path, dmg: Path) -> None:
@@ -61,7 +116,8 @@ def write_udif(raw: Path, dmg: Path) -> None:
 
 def build(app: Path, dmg: Path) -> int:
     revision = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['GitVaneSourceRevision']
-    if not os.environ.get('SOURCE_DATE_EPOCH', '').isdigit():
+    epoch = os.environ.get('SOURCE_DATE_EPOCH', '')
+    if not epoch.isdigit():
         raise ValueError('SOURCE_DATE_EPOCH must name the commit time in seconds')
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary) / 'root'
@@ -72,6 +128,7 @@ def build(app: Path, dmg: Path) -> int:
         subprocess.run(['xorrisofs', '-hfsplus', '-hfsplus-serial-no', revision[:SERIAL_DIGITS],
                         '-apm-block-size', str(SECTOR_SIZE), '-V', VOLUME_NAME, '-R',
                         '-uid', '0', '-gid', '0', '-o', str(raw), str(root)], check=True)
+        raw.write_bytes(volume_only(raw.read_bytes(), int(epoch)))
         write_udif(raw, dmg)
     return check(dmg, app)
 

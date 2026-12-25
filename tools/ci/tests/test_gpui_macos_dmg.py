@@ -22,7 +22,7 @@ def fork(offset, size):
     return struct.pack('>QIIII', size, 0, blocks, offset // BLOCK, blocks) + bytes(56)
 
 
-def hfs_volume(root: Path) -> bytes:
+def hfs_volume(root: Path, record_date: int = 1) -> bytes:
     identifiers = {root: 2}
     paths = sorted(root.rglob('*'))
     contents = bytearray()
@@ -33,6 +33,8 @@ def hfs_volume(root: Path) -> bytes:
         mode = path.lstat().st_mode
         folder = stat.S_ISDIR(mode)
         record = bytearray(248)
+        record[48:56] = b'slnkrhap' if stat.S_ISLNK(mode) else bytes(8) if folder else b'????????'
+        struct.pack_into('>I', record, 16, record_date)
         struct.pack_into('>h', record, 0, 1 if folder else 2)
         struct.pack_into('>I', record, 8, identifier)
         struct.pack_into('>H', record, 42, mode)
@@ -44,6 +46,8 @@ def hfs_volume(root: Path) -> bytes:
         parent = identifiers[path.parent] if path != root else 1
         key = struct.pack('>IH', parent, len(name) // 2) + name
         records.append(struct.pack('>H', len(key)) + key + record)
+    bitmap = start + len(contents)
+    contents += bytes(BLOCK)
     header = bytearray(NODE)
     struct.pack_into('>I', header, 24, 1)
     struct.pack_into('>H', header, 32, NODE)
@@ -56,9 +60,11 @@ def hfs_volume(root: Path) -> bytes:
         offset += len(record)
     volume = bytearray(2048)
     volume[1024:1026] = b'H+'
+    struct.pack_into('>I', volume, 1068, (2048 + 2 * NODE + len(contents)) // BLOCK + 2)
     struct.pack_into('>I', volume, 1064, BLOCK)
+    volume[1136:1216] = fork(bitmap, BLOCK)
     volume[1296:1376] = fork(2048, 2 * NODE)
-    return bytes(volume + header + leaf + contents)
+    return bytes(volume + header + leaf + contents + bytes(2 * BLOCK))
 
 
 class DiskImageTests(unittest.TestCase):
@@ -74,9 +80,9 @@ class DiskImageTests(unittest.TestCase):
         self.binary.chmod(0o755)
         (self.app / 'Contents/MacOS/link').symlink_to('gv')
 
-    def build(self):
+    def build(self, volume=hfs_volume):
         def xorrisofs(command, check):
-            Path(command[command.index('-o') + 1]).write_bytes(hfs_volume(Path(command[-1])))
+            Path(command[command.index('-o') + 1]).write_bytes(volume(Path(command[-1])))
 
         with patch.object(gpui_macos_dmg.subprocess, 'run', xorrisofs), \
                 patch.dict(os.environ, {'SOURCE_DATE_EPOCH': '1'}):
@@ -86,6 +92,29 @@ class DiskImageTests(unittest.TestCase):
         self.assertEqual(self.build(), 2)
         first = self.dmg.read_bytes()
         self.build()
+        self.assertEqual(self.dmg.read_bytes(), first)
+
+    def test_an_image_with_finder_information_is_refused(self):
+        with patch.object(gpui_macos_dmg, 'volume_only', lambda image, epoch: image), \
+                self.assertRaisesRegex(ValueError, 'Finder information'):
+            self.build()
+
+    def test_stray_bytes_and_record_dates_do_not_reach_the_image(self):
+        def noisy(root):
+            image = bytearray(hfs_volume(root, record_date=2))
+            image[-2 * BLOCK:-2 * BLOCK] = b'x' * BLOCK
+            struct.pack_into('>I', image, 1068, len(image) // BLOCK)
+            return bytes(image)
+
+        def padded(root):
+            image = bytearray(hfs_volume(root))
+            image[-2 * BLOCK:-2 * BLOCK] = bytes(BLOCK)
+            struct.pack_into('>I', image, 1068, len(image) // BLOCK)
+            return bytes(image)
+
+        self.build(padded)
+        first = self.dmg.read_bytes()
+        self.build(noisy)
         self.assertEqual(self.dmg.read_bytes(), first)
 
     def test_every_difference_from_the_app_folder_is_refused(self):

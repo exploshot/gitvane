@@ -740,23 +740,25 @@ fn require_merged_layer_may_leave(
         });
     }
     let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
-    let held = git_engine::CommitAncestry::is_ancestor(&repository, merged_head_oid, &trunk_tip)?
-        || match stack
-            .edges
-            .iter()
-            .find(|edge| edge.primary && edge.child_branch == node.branch_name)
-        {
-            Some(edge) => matches!(
-                detector.detect(
-                    merged_head_oid,
-                    &edge.fork_oid,
-                    &trunk_tip,
-                    StackMergeProviderHint::Unknown,
-                )?,
-                StackMergeDetection::Merged { .. }
-            ),
-            None => false,
-        };
+    let held = match stack
+        .edges
+        .iter()
+        .find(|edge| edge.primary && edge.child_branch == node.branch_name)
+    {
+        Some(edge) => {
+            git_engine::CommitAncestry::is_ancestor(&repository, &edge.fork_oid, merged_head_oid)?
+                && matches!(
+                    detector.upstream_content_containment(
+                        merged_head_oid,
+                        &edge.fork_oid,
+                        &trunk_tip,
+                    )?,
+                    git_engine::UpstreamContentContainment::Contained { .. }
+                        | git_engine::UpstreamContentContainment::NoContribution
+                )
+        }
+        None => false,
+    };
     if !held {
         return Err(Error::Stack {
             reason: shared_errors::StackRejection::RestackTrunkBehind {

@@ -1080,6 +1080,9 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     })
     .await
     .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    for branch_name in &preview.leaving_branches {
+        eprintln!("{}", views::stack::leaving(branch_name));
+    }
     let job = stack_job_id();
     let operation = local
         .stack_mutation(

@@ -139,7 +139,7 @@ pub enum StackRejection {
         secondary_oid: String,
     },
     #[error(
-        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold it yet; update {trunk_branch} first"
+        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: take '{branch_name}' out of the stack with `gv stack update` and restack"
     )]
     RestackTrunkBehind { branch_name: String, trunk_branch: String },
     #[error(

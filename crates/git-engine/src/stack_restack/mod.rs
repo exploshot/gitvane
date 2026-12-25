@@ -832,7 +832,7 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
-    if validated.ordered_nodes().is_empty() {
+    if validated.ordered_nodes().is_empty() && !operation.steps.is_empty() {
         return Err(Error::Validation { reason: COMPLETION_EMPTY_PLAN.to_string() });
     }
     if operation

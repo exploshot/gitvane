@@ -1,6 +1,7 @@
 use gitvane_core::stack_commands::{
     NODE_BOUNDARY_CANCELLATION, STACK_SERVICES, StackExecutionScope, StackJobContext,
-    apply_stack_restack_impl, preview_stack_restack_impl,
+    StackServices, abort_stack_restack_impl, apply_stack_restack_impl, continue_stack_restack_impl,
+    list_incomplete_stack_operations_impl, preview_stack_restack_impl,
 };
 use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
@@ -1331,6 +1332,109 @@ async fn restack_refuses_while_the_local_trunk_lacks_the_merged_layer() {
         Err(Error::Stack { reason: StackRejection::RestackTrunkBehind { .. } })
     ));
     assert_eq!(stored_stack(&bottom).await, merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restack_does_not_take_a_reverted_layer_as_held() {
+    let bottom = squashed_bottom().await;
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    commit_blob_tree(
+        &bottom.fixture.repository,
+        Some("refs/heads/main"),
+        &[bottom.squashed],
+        &[("base.txt", "base")],
+        "revert",
+        &signature,
+    );
+    let merged = stored_stack(&bottom).await;
+    assert!(matches!(
+        restack_preview(&bottom, &merged),
+        Err(Error::Stack { reason: StackRejection::RestackTrunkBehind { .. } })
+    ));
+}
+
+fn fail_on_emptied_stack(
+    stack: &Stack,
+    created_at_unix_ms: i64,
+    updated_at_unix_ms: i64,
+) -> shared_errors::Result<store::StackRecord> {
+    if stack.nodes.is_empty() {
+        return Err(Error::Validation { reason: "interrupted before completion".to_owned() });
+    }
+    stack_to_stored(stack, created_at_unix_ms, updated_at_unix_ms)
+}
+
+async fn interrupted_restack_of_only_merged_layers() -> (SquashedBottom, String) {
+    let bottom = squashed_bottom().await;
+    let mut merged = stored_stack(&bottom).await;
+    merged.nodes.retain(|node| node.branch_name == FIRST);
+    merged.edges.retain(|edge| edge.child_branch == FIRST);
+    bottom
+        .store
+        .write_stack(stack_to_stored(&merged, TIMESTAMP, TIMESTAMP).unwrap())
+        .await
+        .unwrap();
+    let restack = restack_preview(&bottom, &merged).unwrap();
+    let services = StackServices { stack_to_stored: fail_on_emptied_stack, ..STACK_SERVICES };
+    let scope = StackExecutionScope {
+        services: &services,
+        store: Arc::clone(&bottom.store),
+        canonical: PathBuf::from(&bottom.path),
+    };
+    let job = JobId { query_key: "queued-restack".to_owned(), sequence: 0 };
+    let identity = PathBuf::from(&merged.repository_identity);
+    assert!(
+        apply_stack_restack_impl(
+            scope,
+            merged,
+            restack,
+            job,
+            NODE_BOUNDARY_CANCELLATION,
+            &Restacked
+        )
+        .is_err()
+    );
+    let mut incomplete =
+        list_incomplete_stack_operations_impl(&STACK_SERVICES, &bottom.store, identity)
+            .await
+            .unwrap();
+    assert_eq!(incomplete.len(), 1);
+    let operation_id = incomplete.remove(0).id.as_str().to_owned();
+    (bottom, operation_id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_restack_of_only_merged_layers_continues() {
+    let (bottom, operation_id) = interrupted_restack_of_only_merged_layers().await;
+    let scope = StackExecutionScope {
+        services: &STACK_SERVICES,
+        store: Arc::clone(&bottom.store),
+        canonical: PathBuf::from(&bottom.path),
+    };
+    let job = JobId { query_key: "queued-continue".to_owned(), sequence: 0 };
+    let operation =
+        continue_stack_restack_impl(scope, operation_id, FIRST.to_owned(), job, &Restacked)
+            .unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(stored_stack(&bottom).await.nodes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_restack_of_only_merged_layers_aborts_into_completion() {
+    let (bottom, operation_id) = interrupted_restack_of_only_merged_layers().await;
+    let job = JobId { query_key: "queued-abort".to_owned(), sequence: 0 };
+    let operation = abort_stack_restack_impl(
+        &STACK_SERVICES,
+        Arc::clone(&bottom.store),
+        bottom.path.clone(),
+        operation_id,
+        job,
+        PathBuf::from(&bottom.path),
+        &Restacked,
+    )
+    .unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(stored_stack(&bottom).await.nodes.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -376,7 +376,8 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
     }
     text.push_str(&topology(PREVIEW_TITLE, &preview.after_edges));
     for branch_name in &preview.leaving_branches {
-        text.push_str(&format!("{}{LEAVES_SUFFIX}\n", sanitize(branch_name)));
+        text.push_str(&leaving(branch_name));
+        text.push('\n');
     }
     if show_verdicts {
         let rows = preview
@@ -387,6 +388,10 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
         text.push_str(&render_table(VERDICTS_TITLE, VERDICT_HEADERS, rows));
     }
     text
+}
+
+pub fn leaving(branch_name: &str) -> String {
+    format!("{}{LEAVES_SUFFIX}", sanitize(branch_name))
 }
 
 fn state_label(state: &StackOperationState) -> String {

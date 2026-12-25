@@ -2,6 +2,7 @@ use crate::ref_transaction::{RefTransaction, transaction};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{Read, Seek, SeekFrom, Write},
@@ -9,20 +10,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{ObjectType, Oid, Reference, ReferenceType, Repository, Sort, Status, StatusOptions};
+use git2::{
+    IndexEntry, IndexEntryExtendedFlag, ObjectType, Oid, Reference, ReferenceType, Repository,
+    ResetType, Sort,
+};
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{
-    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest,
-    RefChange, RefScope, RemoteRef, SecretPattern,
+    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeFinalized, PurgeManifest, PurgeReport,
+    PurgeRequest, RefChange, RefScope, RemoteRef, SecretPattern,
 };
 
 use crate::{
-    git_environment::{
-        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
-        worktree_git_command,
-    },
+    git_environment::GitEnvironmentPolicy,
+    purge_repack,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     sequence_state::repository_operation_in_progress,
@@ -32,6 +34,7 @@ use crate::{
 
 const OPERATION: &str = "history_purge";
 const BACKUP_PREFIX: &str = "refs/gitvane/purge";
+pub(crate) const PURGE_BACKUP_REF_PREFIX: &str = "refs/gitvane/purge/";
 const MANIFEST_DIR: &str = "gitvane/purges";
 const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
@@ -40,8 +43,85 @@ const RANDOM_BYTES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAIN_WORKTREE_HEAD: &str = "main-worktree/HEAD";
 const HEAD: &str = "HEAD";
+const ORIG_HEAD: &str = "ORIG_HEAD";
+const STASH_REF: &str = "refs/stash";
+const FINALIZE_CHECKPOINT_STRIDE: usize = 64;
 const EMPTY: usize = 0;
 const ONE: usize = 1;
+
+type PathTree = (Oid, Vec<u8>);
+
+pub(crate) struct ContentRule<'a> {
+    repo: &'a Repository,
+    request: &'a PurgeRequest,
+    purged: &'a HashSet<Oid>,
+    sees_every_version: bool,
+    trees: RefCell<HashMap<PathTree, bool>>,
+    recorded: RefCell<HashSet<(Oid, Vec<u8>, bool)>>,
+    versions: RefCell<HashSet<Oid>>,
+}
+
+impl<'a> ContentRule<'a> {
+    fn new(repo: &'a Repository, manifest: &'a PurgeManifest, purged: &'a HashSet<Oid>) -> Self {
+        Self {
+            repo,
+            request: &manifest.request,
+            purged,
+            sees_every_version: manifest.replaces_text == Some(false),
+            trees: RefCell::default(),
+            recorded: RefCell::default(),
+            versions: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn blobs(&self) -> &HashSet<Oid> {
+        self.purged
+    }
+
+    pub(crate) fn versions(&self) -> HashSet<Oid> {
+        self.versions.borrow().clone()
+    }
+
+    pub(crate) fn sees_every_version(&self) -> bool {
+        self.sees_every_version
+    }
+
+    pub(crate) fn matches_path(&self, path: &[u8]) -> bool {
+        self.request.paths.iter().any(|matcher| path_matches(matcher, path))
+    }
+
+    pub(crate) fn examine(&self, oid: Oid, kind: ObjectType) -> Result<bool, Error> {
+        if self.request.paths.is_empty() {
+            return Ok(false);
+        }
+        let tree = if kind == ObjectType::Commit {
+            self.repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?.tree_id()
+        } else {
+            oid
+        };
+        let matches = tree_contains(
+            self.repo,
+            tree,
+            b"",
+            self.request,
+            &[],
+            &mut self.trees.borrow_mut(),
+            &mut HashMap::new(),
+        )?;
+        if matches {
+            collect_purged_path_blobs(
+                self.repo,
+                tree,
+                b"",
+                false,
+                self.request,
+                &mut self.recorded.borrow_mut(),
+                &mut self.versions.borrow_mut(),
+            )?;
+        }
+        Ok(matches)
+    }
+}
 
 type RefUpdate<'a> = (&'a str, (Option<Oid>, Option<Oid>));
 
@@ -249,6 +329,7 @@ fn purge_history_inner(
         request: recorded_request,
         timestamp_unix_seconds,
         signed_commit_count: rewrite.unsigned,
+        replaces_text: Some(!request.replace_text.is_empty()),
     };
     write_manifest(&repo, &manifest)?;
     if let Err(error) = checkpoint(scanned, total) {
@@ -274,7 +355,7 @@ fn purge_history_inner(
         }
     }
     publish_purge(&repo, &manifest, environment)?;
-    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+    refresh_worktree_indexes(&repo).map_err(|error| {
         refused(format!(
             "purge {} committed; worktree index refresh failed: {error}",
             report.purge_id
@@ -357,7 +438,7 @@ pub fn undo_history_purge(
     }
     apply_ref_updates(&repo, &restores, environment)?;
     discard_purge(&repo, &manifest, environment)?;
-    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+    refresh_worktree_indexes(&repo).map_err(|error| {
         refused(format!(
             "purge {} restored; worktree index refresh failed: {error}",
             manifest.purge_id
@@ -384,27 +465,37 @@ pub fn finalize_history_purge(
     path: &Path,
     id: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+) -> Result<PurgeFinalized, Error> {
+    finalize_history_purge_with_publication(path, id, environment, &|_, _| Ok(()), &|| Ok(()))
+}
+
+pub fn finalize_history_purge_with_publication(
+    path: &Path,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
+    begin_publication: &dyn Fn() -> Result<(), Error>,
+) -> Result<PurgeFinalized, Error> {
+    let steps = Cell::new(EMPTY);
+    let tick = || -> Result<(), Error> {
+        steps.set(steps.get() + ONE);
+        if steps.get().is_multiple_of(FINALIZE_CHECKPOINT_STRIDE) {
+            checkpoint(EMPTY, ONE)?;
+        }
+        Ok(())
+    };
+    checkpoint(EMPTY, ONE)?;
     let repo = opened(path)?;
     let manifest = read_manifest(&repo, id)?;
-    let purged_blobs = purged_path_blobs(&repo, &manifest)?;
-    ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
     let marker = finalizing_path(&repo, id)?;
-    let resuming = match fs::File::open(&marker) {
-        Ok(file) => {
-            let mut bytes = Vec::new();
-            file.take((id.len() + ONE) as u64)
-                .read_to_end(&mut bytes)
-                .map_err(|error| refused(error.to_string()))?;
-            if bytes == id.as_bytes() {
-                true
-            } else {
-                return Err(refused("finalize marker mismatch"));
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(refused(error.to_string())),
+    let started = read_finalize_marker(&repo, &manifest, &marker, &tick)?;
+    let resuming = started.is_some();
+    let purged = match started {
+        Some(recorded) => recorded,
+        None => purged_path_blobs(&repo, &manifest, &tick)?,
     };
+    let purged_blobs = &purged;
+    ensure_no_remaining_purge_references(&repo, &manifest, purged_blobs, &tick)?;
     if !resuming {
         for change in &manifest.refs {
             let reference = repo
@@ -416,13 +507,15 @@ pub fn finalize_history_purge(
                 return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
             }
         }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&marker)
-            .map_err(|error| refused(error.to_string()))?;
-        file.write_all(id.as_bytes()).map_err(|error| refused(error.to_string()))?;
-        file.sync_all().map_err(|error| refused(error.to_string()))?;
+    }
+    let expire_names = reflogs_requiring_expiry(&repo, &manifest, purged_blobs, &tick)?;
+    let dropped = dropped_by_finalize(&repo, &manifest, &expire_names)?;
+    let rule = ContentRule::new(&repo, &manifest, purged_blobs);
+    let mut repack = purge_repack::plan(&repo, &dropped, &rule, checkpoint)?;
+    repack.write_pack(checkpoint)?;
+    begin_publication()?;
+    if !resuming {
+        write_finalize_marker(&marker, id, purged_blobs)?;
     }
     let mut transaction = transaction(&repo, environment, OPERATION)?;
     for change in &manifest.refs {
@@ -443,29 +536,110 @@ pub fn finalize_history_purge(
     transaction.finish()?;
     crate::discard::delete_all_discards(&repo, environment)?;
     crate::undo::delete_all_undo_steps(&repo, environment)?;
-    let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
-    let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {
-        expire.push(name);
+        clear_reflog(&repo, name)?;
     }
-    expire.push("HEAD");
-    run_git(&repo, &expire, environment)?;
+    clear_reflog(&repo, HEAD)?;
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        run_git(
-            &linked,
-            &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--", "HEAD"],
-            environment,
-        )?;
+        clear_reflog(&linked, HEAD)?;
     }
-    run_git(&repo, &["gc", "--prune=now"], environment)?;
+    let removed = repack.execute()?;
     remove_manifest(&repo, id)?;
     fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
-    Ok(())
+    Ok(PurgeFinalized {
+        removed_reflogs: removed.iter().map(|path| path.display().to_string()).collect(),
+    })
+}
+
+fn read_finalize_marker(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    marker: &Path,
+    tick: &dyn Fn() -> Result<(), Error>,
+) -> Result<Option<HashSet<Oid>>, Error> {
+    let text = match fs::read_to_string(marker) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    if text == manifest.purge_id {
+        return purged_path_blobs(repo, manifest, tick).map(Some);
+    }
+    let recorded = text
+        .strip_prefix(&manifest.purge_id)
+        .and_then(|rest| rest.strip_prefix('\n'))
+        .ok_or_else(|| refused("finalize marker mismatch"))?;
+    recorded
+        .lines()
+        .map(|oid| parse_repository_oid(repo, oid).map_err(|error| git_err(OPERATION, error)))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+fn write_finalize_marker(marker: &Path, id: &str, purged: &HashSet<Oid>) -> Result<(), Error> {
+    let mut text = format!("{id}\n");
+    for oid in purged {
+        text.push_str(&oid.to_string());
+        text.push('\n');
+    }
+    crate::atomic_write::publish(marker, text.as_bytes(), true)
+        .map_err(|error| refused(error.to_string()))
+}
+
+fn dropped_by_finalize(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    expire_names: &[String],
+) -> Result<purge_repack::Dropped, Error> {
+    let mut dropped = purge_repack::Dropped {
+        reflogs: expire_names.iter().map(|name| name.as_bytes().to_vec()).collect(),
+        head_reflogs: true,
+        ..Default::default()
+    };
+    for change in &manifest.refs {
+        dropped.refs.insert(change.backup_ref.as_bytes().to_vec());
+        if change.ref_name == STASH_REF {
+            dropped.stash = Some(change_oids(repo, change)?.0);
+        }
+    }
+    let pending = pending_backups(repo)?;
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if crate::ref_ledger::is_recovery_ref(name) {
+            dropped.refs.insert(name.as_bytes().to_vec());
+        } else if !dropped.refs.contains(name.as_bytes())
+            && let Some(oid) = reference.target()
+            && pending.get(name).is_some_and(|old_oid| *old_oid == oid.to_string())
+        {
+            dropped.refs.insert(name.as_bytes().to_vec());
+            dropped.other_backups.push((name.as_bytes().to_vec(), oid));
+        }
+    }
+    Ok(dropped)
+}
+
+fn pending_backups(repo: &Repository) -> Result<HashMap<String, String>, Error> {
+    let mut backups = HashMap::new();
+    for pending in list_history_purges(repo.commondir())? {
+        for change in pending.refs {
+            if change.backup_ref
+                == format!(
+                    "{BACKUP_PREFIX}/{}/{ref_name}",
+                    pending.purge_id,
+                    ref_name = change.ref_name
+                )
+            {
+                backups.insert(change.backup_ref, change.old_oid);
+            }
+        }
+    }
+    Ok(backups)
 }
 
 pub fn list_history_purges(path: &Path) -> Result<Vec<PurgeManifest>, Error> {
@@ -537,22 +711,10 @@ fn ensure_no_remaining_purge_references(
     repo: &Repository,
     manifest: &PurgeManifest,
     purged_blobs: &HashSet<Oid>,
+    tick: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let regexes = compiled_regexes(&manifest.request)?;
-    let mut pending_backups = HashMap::new();
-    for pending in list_history_purges(repo.commondir())? {
-        for change in pending.refs {
-            if change.backup_ref
-                == format!(
-                    "{BACKUP_PREFIX}/{}/{ref_name}",
-                    pending.purge_id,
-                    ref_name = change.ref_name
-                )
-            {
-                pending_backups.insert(change.backup_ref, change.old_oid);
-            }
-        }
-    }
+    let pending_backups = pending_backups(repo)?;
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
@@ -565,7 +727,7 @@ fn ensure_no_remaining_purge_references(
             continue;
         }
         if let Some(oid) = reference.target()
-            && history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)?
+            && history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs, tick)?
         {
             return Err(refused(format!("purged content remains reachable from {name}")));
         }
@@ -573,23 +735,27 @@ fn ensure_no_remaining_purge_references(
     let mut detached = Vec::new();
     selected_detached_heads(repo, &mut detached)?;
     for (name, oid) in detached {
-        if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)? {
+        if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs, tick)? {
             return Err(refused(format!("purged content remains reachable from {name}")));
         }
     }
-    let stash_reflog = match repo.reflog("refs/stash") {
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let stash_reflog = match repo.reflog(STASH_REF) {
         Ok(reflog) => Some(reflog),
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
     if let Some(reflog) = stash_reflog {
-        let rewritten = manifest.refs.iter().find(|change| change.ref_name == "refs/stash");
+        let rewritten = manifest.refs.iter().find(|change| change.ref_name == STASH_REF);
         for entry in reflog.iter() {
             let oid = entry.id_new();
+            if !odb.exists(oid) {
+                continue;
+            }
             if rewritten.is_some_and(|change| change.old_oid == oid.to_string()) {
                 continue;
             }
-            if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)? {
+            if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs, tick)? {
                 return Err(refused("purged content remains reachable from refs/stash reflog"));
             }
         }
@@ -603,6 +769,7 @@ fn history_contains_purge(
     request: &PurgeRequest,
     regexes: &[Regex],
     purged_blobs: &HashSet<Oid>,
+    tick: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let mut target = oid;
     loop {
@@ -639,6 +806,7 @@ fn history_contains_purge(
     let mut blob_cache = HashMap::new();
     let mut oid_cache = HashMap::new();
     for item in walk {
+        tick()?;
         let oid = item.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if tree_contains_oid(repo, commit.tree_id(), purged_blobs, &mut oid_cache)?
@@ -658,7 +826,11 @@ fn history_contains_purge(
     Ok(false)
 }
 
-fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<HashSet<Oid>, Error> {
+fn purged_path_blobs(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    tick: &dyn Fn() -> Result<(), Error>,
+) -> Result<HashSet<Oid>, Error> {
     let mut blobs = HashSet::new();
     let mut old_blobs = HashSet::new();
     let mut new_blobs = HashSet::new();
@@ -667,8 +839,8 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
             .map_err(|error| git_err(OPERATION, error))?;
         let new = parse_repository_oid(repo, &change.new_oid)
             .map_err(|error| git_err(OPERATION, error))?;
-        collect_history_blobs(repo, old, &mut old_blobs)?;
-        collect_history_blobs(repo, new, &mut new_blobs)?;
+        collect_history_blobs(repo, old, &mut old_blobs, tick)?;
+        collect_history_blobs(repo, new, &mut new_blobs, tick)?;
     }
     blobs.extend(old_blobs.difference(&new_blobs).copied());
     if manifest.request.paths.is_empty() {
@@ -684,6 +856,7 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
         }
     }
     for item in walk {
+        tick()?;
         let oid = item.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         collect_purged_path_blobs(
@@ -703,6 +876,7 @@ fn collect_history_blobs(
     repo: &Repository,
     oid: Oid,
     blobs: &mut HashSet<Oid>,
+    tick: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
     match object.kind() {
@@ -712,13 +886,14 @@ fn collect_history_blobs(
         Some(ObjectType::Tree) => collect_tree_blobs(repo, oid, blobs)?,
         Some(ObjectType::Tag) => {
             let target = repo.find_tag(oid).map_err(|error| git_err(OPERATION, error))?.target_id();
-            collect_history_blobs(repo, target, blobs)?;
+            collect_history_blobs(repo, target, blobs, tick)?;
         }
         Some(ObjectType::Commit) => {
             let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
             walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
             let mut trees = HashSet::new();
             for item in walk {
+                tick()?;
                 let commit = repo
                     .find_commit(item.map_err(|error| git_err(OPERATION, error))?)
                     .map_err(|error| git_err(OPERATION, error))?;
@@ -811,13 +986,18 @@ fn reflogs_requiring_expiry(
     repo: &Repository,
     manifest: &PurgeManifest,
     purged_blobs: &HashSet<Oid>,
+    tick: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     let regexes = compiled_regexes(&manifest.request)?;
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     let mut names = Vec::new();
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        if name == "refs/stash" {
+        if name == STASH_REF
+            || crate::ref_ledger::is_recovery_ref(name)
+            || manifest.refs.iter().any(|change| change.backup_ref == name)
+        {
             continue;
         }
         let reflog = match repo.reflog(name) {
@@ -829,13 +1009,16 @@ fn reflogs_requiring_expiry(
             let mut affected = manifest.refs.iter().any(|change| change.ref_name == name);
             for entry in reflog.iter() {
                 for oid in [entry.id_old(), entry.id_new()] {
-                    if !oid.is_zero()
+                    if !affected
+                        && !oid.is_zero()
+                        && odb.exists(oid)
                         && history_contains_purge(
                             repo,
                             oid,
                             &manifest.request,
                             &regexes,
                             purged_blobs,
+                            tick,
                         )?
                     {
                         affected = true;
@@ -850,11 +1033,28 @@ fn reflogs_requiring_expiry(
     Ok(names)
 }
 
+fn clear_reflog(repo: &Repository, name: &str) -> Result<(), Error> {
+    let mut reflog = match repo.reflog(name) {
+        Ok(reflog) => reflog,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let mut changed = false;
+    while !reflog.is_empty() {
+        reflog.remove(EMPTY, false).map_err(|error| git_err(OPERATION, error))?;
+        changed = true;
+    }
+    if changed {
+        reflog.write().map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
+}
+
 fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
-    let Some(change) = manifest.refs.iter().find(|change| change.ref_name == "refs/stash") else {
+    let Some(change) = manifest.refs.iter().find(|change| change.ref_name == STASH_REF) else {
         return Ok(());
     };
-    let mut reflog = repo.reflog("refs/stash").map_err(|error| git_err(OPERATION, error))?;
+    let mut reflog = repo.reflog(STASH_REF).map_err(|error| git_err(OPERATION, error))?;
     let mut removed = false;
     while let Some(index) = reflog
         .iter()
@@ -900,15 +1100,11 @@ fn validate_worktree(repo: &Repository) -> Result<(), Error> {
     if repo.is_bare() {
         return Ok(());
     }
-    let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
-    for entry in statuses.iter() {
-        if entry.status() != Status::CURRENT {
-            return Err(refused("tracked changes in a worktree"));
-        }
+    if crate::status::dirty_workdir_paths(repo, false, true)?.is_empty() {
+        Ok(())
+    } else {
+        Err(refused("tracked changes in a worktree"))
     }
-    Ok(())
 }
 
 pub(crate) fn selected_refs(
@@ -924,7 +1120,7 @@ pub(crate) fn selected_refs(
                 if (name.starts_with(LOCAL_BRANCH_REF_PREFIX)
                     || name.starts_with("refs/tags/")
                     || name.starts_with("refs/notes/")
-                    || name == "refs/stash")
+                    || name == STASH_REF)
                     && let Some(oid) = reference.target()
                 {
                     selected.push((name.to_owned(), oid));
@@ -1745,35 +1941,44 @@ fn stage_ref_updates<'repo>(
     Ok(transaction)
 }
 
-fn run_git(
-    repo: &Repository,
-    args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut command = worktree_git_command();
-    command.args(args);
-    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let output = command.output().map_err(|error| spawn_error(OPERATION, &error))?;
-    if !output.status.success() {
-        return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
+fn reset_index_to_head(repo: &Repository) -> Result<(), Error> {
+    let head = repo.head().map_err(|error| git_err(OPERATION, error))?;
+    let target = head.peel(ObjectType::Commit).map_err(|error| git_err(OPERATION, error))?;
+    let skip_worktree = IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    let skipped: HashSet<Vec<u8>> = index
+        .iter()
+        .filter(|entry| entry.flags_extended & skip_worktree != 0)
+        .map(|entry| entry.path)
+        .collect();
+    repo.reset(&target, ResetType::Mixed, None).map_err(|error| git_err(OPERATION, error))?;
+    if !skipped.is_empty() {
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        let kept: Vec<IndexEntry> =
+            index.iter().filter(|entry| skipped.contains(&entry.path)).collect();
+        for mut entry in kept {
+            entry.flags_extended |= skip_worktree;
+            index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+        }
+        index.write().map_err(|error| git_err(OPERATION, error))?;
     }
-    Ok(())
+    repo.reference(ORIG_HEAD, target.id(), true, OPERATION)
+        .map(|_| ())
+        .map_err(|error| git_err(OPERATION, error))
 }
 
-fn refresh_worktree_indexes(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
     let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if !main.is_bare() {
-        run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+        reset_index_to_head(&main)?;
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+        reset_index_to_head(&linked)?;
     }
     Ok(())
 }

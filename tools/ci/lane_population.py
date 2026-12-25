@@ -79,7 +79,6 @@ SERIAL_BUDGET_TESTS = {
     ),
     'git-engine/git_engine_integration': (
         'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
-        'clone_process::clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone',
         'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
         'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
     ),

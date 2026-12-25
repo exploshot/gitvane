@@ -1531,3 +1531,4 @@ pub const CI_JOB_DETAIL_HEIGHT_PX: f32 = 180.0;
 pub const CI_DIALOG_WIDTH_PX: f32 = 560.0;
 pub const CI_DIALOG_HEIGHT_PX: f32 = 520.0;
 pub const CI_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+pub const CI_AWAIT_POLLS: u32 = 6;

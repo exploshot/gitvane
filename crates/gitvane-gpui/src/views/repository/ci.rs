@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use gitvane_core::ci_runs::CiRunRead;
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, ScrollHandle, Task, WeakEntity,
-    Window,
+    AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, ScrollHandle, SharedString, Task,
+    WeakEntity, Window,
 };
+use providers::contract::identity::ProviderKind;
 use shared_errors::Result;
-use shared_types::ci_runs::{CiAction, CiRunState, span_seconds};
+use shared_types::ci_runs::{CiAction, CiJob, CiRunState, CiStep, span_seconds};
 use shared_types::provider::{ProviderJobLog, ProviderRepository};
 
 use super::operations::push_note;
@@ -33,6 +34,11 @@ use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::{open_external, spawn_ci_insights};
 
 const FIRST_PAGE: u32 = 1;
+
+fn job_duration(job: &CiJob) -> Option<SharedString> {
+    let seconds = span_seconds(job.started_at, job.finished_at)?;
+    Some(copy::elapsed_label(Duration::from_secs(seconds)).into())
+}
 
 fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join("  ")
@@ -105,7 +111,8 @@ impl CheckLogHost for RepositoryView {
 impl RepositoryView {
     pub(super) fn show_ci(&mut self, cx: &mut Context<Self>) {
         self.sync_ci_link();
-        self.ci.model.failing = false;
+        self.ci.model.list_failing = false;
+        self.ci.model.run_failing = false;
         if self.ci.model.session.is_some() {
             self.load_ci_runs(FIRST_PAGE, false, cx);
             self.load_ci_run(false, cx);
@@ -126,7 +133,10 @@ impl RepositoryView {
             .repository_pull_requests
             .repository()
             .map(|linked| (linked.connection_id.clone(), linked.remote_id.clone()));
-        let changed = linked != self.ci.linked;
+        let changed = match &linked {
+            Some(_) => linked != self.ci.linked,
+            None => self.ci.linked.is_some() && self.repository_pull_requests.settled_unlinked(),
+        };
         if changed {
             self.ci.linked = linked;
             self.ci.model.disconnect();
@@ -176,9 +186,9 @@ impl RepositoryView {
                     view.ci.model.apply_page(generation, page, quiet, fetched);
                 }
                 Err(error) => {
-                    let told = quiet && view.ci.model.failing;
+                    let told = quiet && view.ci.model.list_failing;
                     if view.ci.model.fail_page(generation) && !told {
-                        view.ci.model.failing = true;
+                        view.ci.model.list_failing = true;
                         view.report_operation_error(copy::CI_LOAD_FAILED, &error, cx);
                     }
                 }
@@ -222,10 +232,11 @@ impl RepositoryView {
                         view.load_ci_runs(FIRST_PAGE, false, cx);
                     }
                     view.settle_ci_log(cx);
+                    view.load_ci_steps(cx);
                 }
                 Err(error) => {
-                    if !(quiet && view.ci.model.failing) {
-                        view.ci.model.failing = true;
+                    if !(quiet && view.ci.model.run_failing) {
+                        view.ci.model.run_failing = true;
                         view.report_operation_error(copy::CI_RUN_FAILED, &error, cx);
                     }
                 }
@@ -264,19 +275,54 @@ impl RepositoryView {
             return;
         }
         self.load_ci_runs(FIRST_PAGE, true, cx);
-        if self.ci.model.selected.as_ref().is_some_and(CiSelection::needs_poll) {
+        if self.ci.model.selected.as_mut().is_some_and(CiSelection::take_poll) {
             self.load_ci_run(true, cx);
         }
         cx.notify();
+    }
+
+    fn load_ci_steps(&mut self, cx: &mut Context<Self>) {
+        let model = &self.ci.model;
+        let Some((session, selected)) = model.session.clone().zip(model.selected.as_ref()) else {
+            return;
+        };
+        let Some(job) = selected.picked_job().filter(|job| job.steps.is_empty()) else {
+            return;
+        };
+        if session.kind() != ProviderKind::Forgejo {
+            return;
+        }
+        let generation = model.generation();
+        let job_id = job.id.clone();
+        let loading = self.runtime.ci_job_steps(session, job_id.clone());
+        self.spawn_restore(loading, cx, move |view, outcome: Result<Vec<CiStep>>, cx| {
+            if view.ci.model.generation() != generation {
+                return;
+            }
+            match outcome {
+                Ok(steps) => {
+                    if let Some(selected) = &mut view.ci.model.selected {
+                        selected.steps = Some((job_id, steps));
+                    }
+                }
+                Err(error) => view.report_operation_error(copy::CI_RUN_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
     }
 
     fn settle_ci_log(&mut self, cx: &mut Context<Self>) {
         let job_id = self.ci.log.detail.log().map(CheckLog::job_id);
         let selected = self.ci.model.selected.as_ref();
         let job = selected.zip(job_id).and_then(|(selected, id)| selected.job_by_id(id));
-        if let Some(running) = job.map(|job| job.state.active()) {
-            self.settle_check_log(running, cx);
+        let Some((state, duration)) = job.map(|job| (job.state, job_duration(job))) else {
+            return;
+        };
+        if let Some((subject, _)) = &mut self.ci.log.detail.0 {
+            subject.state = ci_check_state(state);
+            subject.duration = duration;
         }
+        self.settle_check_log(state.active(), cx);
     }
 
     pub(super) fn prepare_ci(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,7 +343,7 @@ impl RepositoryView {
         if std::mem::take(&mut self.ci.dialog_focus_pending) {
             window.focus(&self.ci.dialog_focus, cx);
         }
-        if self.ci.log.detail.0.is_some() {
+        if self.ci.seen && self.ci.log.detail.0.is_some() {
             self.prepare_check_log(window, cx);
         }
     }
@@ -327,6 +373,7 @@ impl RepositoryView {
                     .and_then(|slot| selected.detail()?.jobs.get(slot))
                     .map(|job| job.id.clone());
             }
+            self.load_ci_steps(cx);
         }
         cx.notify();
     }
@@ -376,6 +423,7 @@ impl RepositoryView {
                 if let Some(selected) = &mut self.ci.model.selected {
                     selected.job = Some(id);
                 }
+                self.load_ci_steps(cx);
             }
             CiViewAction::OpenLog(id) => self.open_ci_log(&id, cx),
             CiViewAction::Ask(action) => self.ask_ci(action),
@@ -498,6 +546,7 @@ impl RepositoryView {
         let Some(session) = self.ci.model.session.clone() else {
             return;
         };
+        let awaits = matches!(self.ci.model.dialog, Some(CiDialog::Confirm(_)));
         let (failure, sending) = match self.ci.model.dialog.take() {
             Some(CiDialog::Confirm(confirm)) => {
                 let CiConfirm { action, run } = *confirm;
@@ -524,7 +573,7 @@ impl RepositoryView {
             match outcome {
                 Ok(()) => {
                     push_note(&view.messages, copy::CI_REQUESTED, None, cx);
-                    if let Some(selected) = &mut view.ci.model.selected {
+                    if let Some(selected) = view.ci.model.selected.as_mut().filter(|_| awaits) {
                         selected.await_change();
                     }
                     view.load_ci_runs(FIRST_PAGE, false, cx);
@@ -542,7 +591,6 @@ impl RepositoryView {
         else {
             return;
         };
-        let seconds = span_seconds(job.started_at, job.finished_at);
         let subject = LogSubject {
             job_id: None,
             name: job.name.clone().into(),
@@ -550,7 +598,7 @@ impl RepositoryView {
             workflow: Some(detail.run.name.clone().into()),
             url: job.web_url.clone(),
             attempt: detail.run.attempt,
-            duration: seconds.map(|s| copy::elapsed_label(Duration::from_secs(s)).into()),
+            duration: job_duration(job),
             excerpt: None,
             rerunnable: false,
         };

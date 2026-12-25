@@ -28,6 +28,7 @@ pub(super) struct CheckLogPane<S> {
     generation: u64,
     ticks: u32,
     failing: bool,
+    seen: bool,
     find: Option<SearchInput>,
     find_focus_pending: bool,
     focus_pending: bool,
@@ -43,6 +44,7 @@ impl<S> CheckLogPane<S> {
             generation: 0,
             ticks: 0,
             failing: false,
+            seen: false,
             find: None,
             find_focus_pending: false,
             focus_pending: false,
@@ -221,7 +223,12 @@ pub(super) trait CheckLogHost: Sized + 'static {
                 if pane.generation == generation
                     && let Some(searched) = log.map(|log| log.searched().map(str::to_owned))
                 {
-                    view.reload_check_log(searched, None, cx);
+                    if std::mem::take(&mut pane.seen) {
+                        view.reload_check_log(searched, None, cx);
+                    } else {
+                        cx.notify();
+                        view.schedule_check_log_tick(generation, cx);
+                    }
                 }
             });
         })
@@ -239,6 +246,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
             return self.report_check_log(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
         }
         let query = pane.detail.log().and_then(CheckLog::search_query);
+        pane.failing = false;
         self.reload_check_log(query, Some(copy::JOB_LOADING_CHECK_LOG), cx);
     }
 
@@ -248,6 +256,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let pane = self.log_pane();
+        pane.seen = true;
         let find = pane.find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,

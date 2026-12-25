@@ -4,7 +4,7 @@ use gitvane_core::ci_runs::{CiPlan, CiRunRead, CiSession, CiWorkflows, open_ci_s
 use gitvane_core::provider_commands::job_log_dto;
 use gitvane_core::repository_pull_requests::repository_branch_ci_insights;
 use providers::transport::conditional::ConditionalFetch;
-use shared_types::ci_runs::{CiAction, CiRunFilter, CiRunPage, CiRunSnapshot};
+use shared_types::ci_runs::{CiAction, CiRunFilter, CiRunPage, CiRunSnapshot, CiStep};
 
 use super::*;
 
@@ -46,6 +46,14 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             session.job_log(&job_id, searched.as_deref()).await.map(job_log_dto)
         })
+    }
+
+    pub fn ci_job_steps(
+        &self,
+        session: Arc<CiSession>,
+        job_id: String,
+    ) -> RuntimeFuture<Vec<CiStep>> {
+        run_on(&self.handle, async move { session.job_steps(&job_id).await })
     }
 
     pub fn ci_act(

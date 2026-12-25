@@ -179,3 +179,23 @@ async fn forgejo_lists_runs_of_a_branch() {
     assert!(transport.path_and_query(1).contains("ref=refs%2Fheads%2Fmain"));
     transport.assert_exhausted(2);
 }
+
+#[tokio::test]
+async fn forgejo_jobs_take_their_times_from_the_task_list() {
+    let transport = ScriptedTransport::new(vec![
+        response(repository("https://codeberg.org")),
+        response(json!({"id":5,"workflow_id":"ci.yml","status":"success","commit_sha":HEAD})),
+        response(json!([{"id":9,"name":"unit","status":"success","task_id":77,
+            "needs":["build"]}])),
+        response(repository("https://codeberg.org")),
+        response(json!({"total_count":1,"workflow_runs":[{"id":77,"status":"success",
+            "run_started_at":STARTED,"updated_at":FINISHED}]})),
+    ]);
+    let adapter = ForgejoAdapter::new(connected(ProviderKind::Forgejo, &transport)).unwrap();
+    let snapshot =
+        adapter.ci_run(&identity(ProviderKind::Forgejo), "5", None).await.unwrap().unwrap();
+    let job = &snapshot.detail.jobs[0];
+    assert_eq!(job.finished_at.zip(job.started_at).map(|(end, start)| end - start), Some(300));
+    assert!(job.needs.is_empty());
+    transport.assert_exhausted(5);
+}

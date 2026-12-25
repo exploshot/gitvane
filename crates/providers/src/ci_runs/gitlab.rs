@@ -186,9 +186,12 @@ impl GitlabAdapter {
         let run = kept(run, known_run(known))?;
         let (mut jobs, jobs_validator) = kept(jobs, known_jobs(known, true))?;
         let (bridges, bridges_validator) = kept(bridges, known_jobs(known, false))?;
-        jobs.extend(bridges);
-        if relink {
-            self.link_pipeline(repository, &id, &mut jobs).await?;
+        match known.filter(|_| !relink) {
+            Some(known) => jobs = known.detail.jobs.clone(),
+            None => {
+                jobs.extend(bridges);
+                self.link_pipeline(repository, &id, &mut jobs).await?;
+            }
         }
         let mut snapshot = snapshot(run, (jobs, jobs_validator));
         snapshot.bridges_validator = bridges_validator;

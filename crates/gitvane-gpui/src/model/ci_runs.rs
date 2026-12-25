@@ -5,7 +5,7 @@ use gitvane_core::ci_runs::{CiPlan, CiRunRead, CiSession, CiWorkflows};
 use providers::transport::conditional::ConditionalFetch;
 use shared_types::ci_runs::{
     CiAction, CiInput, CiInputKind, CiJob, CiRun, CiRunDetail, CiRunFilter, CiRunPage,
-    CiRunSnapshot, CiRunState, CiWorkflow,
+    CiRunSnapshot, CiRunState, CiStep, CiWorkflow,
 };
 use workspace_runtime::ci_workflow::job_columns;
 
@@ -57,7 +57,14 @@ pub struct CiSelection {
     pub scene: Scene,
     pub job: Option<String>,
     pub gone: bool,
-    pub awaiting: Option<(CiRunState, Option<u32>)>,
+    pub awaiting: Option<CiAwait>,
+    pub steps: Option<(String, Vec<CiStep>)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiAwait {
+    was: (CiRunState, Option<u32>),
+    polls: u32,
 }
 
 impl CiSelection {
@@ -73,13 +80,31 @@ impl CiSelection {
         self.job_by_id(self.job.as_deref()?)
     }
 
+    pub fn steps_of<'a>(&'a self, job: &'a CiJob) -> &'a [CiStep] {
+        match &self.steps {
+            Some((id, steps)) if *id == job.id && job.steps.is_empty() => steps,
+            _ => &job.steps,
+        }
+    }
+
+    pub fn take_poll(&mut self) -> bool {
+        let due = self.needs_poll();
+        self.awaiting = self.awaiting.and_then(|awaiting| {
+            awaiting.polls.checked_sub(1).map(|polls| CiAwait { polls, ..awaiting })
+        });
+        due
+    }
+
     pub fn needs_poll(&self) -> bool {
         let finished = self.detail().is_some_and(|detail| detail.run.state.finished());
         !self.gone && (!finished || self.awaiting.is_some())
     }
 
     pub fn await_change(&mut self) {
-        self.awaiting = self.detail().map(|detail| (detail.run.state, detail.run.attempt));
+        self.awaiting = self.detail().map(|detail| CiAwait {
+            was: (detail.run.state, detail.run.attempt),
+            polls: theme::CI_AWAIT_POLLS,
+        });
     }
 }
 
@@ -178,7 +203,8 @@ pub struct CiRunsModel {
     pub selected: Option<CiSelection>,
     pub dialog: Option<CiDialog>,
     pub sending: bool,
-    pub failing: bool,
+    pub list_failing: bool,
+    pub run_failing: bool,
     generation: u64,
 }
 
@@ -211,7 +237,8 @@ impl CiRunsModel {
         self.session = None;
         self.dialog = None;
         self.sending = false;
-        self.failing = false;
+        self.list_failing = false;
+        self.run_failing = false;
         self.phase = CiListPhase::Idle;
     }
 
@@ -226,7 +253,7 @@ impl CiRunsModel {
             return false;
         }
         self.phase = CiListPhase::Loaded;
-        self.failing = false;
+        self.list_failing = false;
         let ConditionalFetch::Fresh { value, validator, .. } = fetched else {
             return true;
         };
@@ -274,6 +301,7 @@ impl CiRunsModel {
         let Some(selected) = self.selected.as_mut().filter(|selected| selected.id == id) else {
             return false;
         };
+        self.run_failing = false;
         match read {
             CiRunRead::Unchanged => {}
             CiRunRead::Gone => {
@@ -295,7 +323,7 @@ impl CiRunsModel {
                     listed.state = run.state;
                     listed.finished_at = run.finished_at;
                 }
-                if selected.awaiting.is_some_and(|was| was != (run.state, run.attempt)) {
+                if selected.awaiting.is_some_and(|a| a.was != (run.state, run.attempt)) {
                     selected.awaiting = None;
                 }
                 selected.scene = job_scene(&snapshot.detail.jobs);

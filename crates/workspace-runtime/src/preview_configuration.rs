@@ -204,9 +204,11 @@ fn read_preview_yaml(yaml: &str) -> Result<FileConfiguration, PreviewRejection> 
     if yaml.contains(char::REPLACEMENT_CHARACTER) {
         return Err(PreviewRejection::InvalidConfiguration);
     }
-    let file: FileConfiguration =
-        serde_saphyr::from_str_with_options(yaml, bounded_options(YamlLimits::strict(MAX_PREVIEW_CONFIG_BYTES)))
-            .map_err(|_| PreviewRejection::InvalidConfiguration)?;
+    let file: FileConfiguration = serde_saphyr::from_str_with_options(
+        yaml,
+        bounded_options(YamlLimits::strict(MAX_PREVIEW_CONFIG_BYTES)),
+    )
+    .map_err(|_| PreviewRejection::InvalidConfiguration)?;
     if file.schema_version != PREVIEW_SCHEMA_VERSION {
         return Err(PreviewRejection::UnsupportedVersion);
     }

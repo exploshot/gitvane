@@ -47,18 +47,16 @@ fn refused_input(reason: &str, name: &str) -> Error {
     Error::Validation { reason: format!("{reason}: {name}") }
 }
 
-fn document<T: serde::de::DeserializeOwned>(yaml: &str, anchors: bool) -> Result<T> {
-    let mut limits = YamlLimits {
+fn document<T: serde::de::DeserializeOwned>(yaml: &str) -> Result<T> {
+    let limits = YamlLimits {
         bytes: MAX_WORKFLOW_BYTES,
         depth: MAX_YAML_DEPTH,
         events: MAX_YAML_EVENTS,
         nodes: MAX_YAML_NODES,
+        anchors: MAX_YAML_ANCHORS,
+        aliases: MAX_YAML_ALIASES,
         ..YamlLimits::strict(MAX_WORKFLOW_BYTES)
     };
-    if anchors {
-        limits.anchors = MAX_YAML_ANCHORS;
-        limits.aliases = MAX_YAML_ALIASES;
-    }
     serde_saphyr::from_str_with_options(yaml, bounded_options(limits))
         .map_err(|error| Error::Validation { reason: format!("{WORKFLOW_UNREADABLE}: {error}") })
 }
@@ -174,7 +172,7 @@ pub fn parse_workflow(yaml: &str) -> Result<WorkflowFile> {
     if yaml.len() > MAX_WORKFLOW_BYTES {
         return Err(refused(WORKFLOW_TOO_LARGE));
     }
-    let root: Value = document(yaml, false)?;
+    let root: Value = document(yaml)?;
     let jobs = match root.get("jobs") {
         Some(Value::Object(jobs)) => jobs
             .iter()
@@ -221,7 +219,7 @@ pub fn parse_pipeline_inputs(yaml: &str) -> Result<Vec<CiInput>> {
     }
     let mut inputs = Vec::new();
     for text in documents(yaml) {
-        let parsed: PipelineDocument = document(&text, true)?;
+        let parsed: PipelineDocument = document(&text)?;
         if let Some(Value::Object(declared)) = parsed.spec.as_ref().and_then(|s| s.get("inputs")) {
             for (name, input) in declared {
                 inputs.push(declared_input(name, input, Declared::PipelineInput)?);
@@ -344,6 +342,7 @@ fn stage_depths(jobs: &[CiJob]) -> Vec<usize> {
 fn need_depths(jobs: &[CiJob]) -> Vec<usize> {
     let index: BTreeMap<&str, usize> =
         jobs.iter().enumerate().map(|(row, job)| (job.id.as_str(), row)).collect();
+    let ranks = stage_depths(jobs);
     let mut depths = vec![0; jobs.len()];
     let mut settled = BTreeSet::new();
     for _ in 0..jobs.len() {
@@ -352,8 +351,11 @@ fn need_depths(jobs: &[CiJob]) -> Vec<usize> {
             if settled.contains(&row) {
                 continue;
             }
-            let parents: Vec<usize> =
-                job.needs.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
+            let parents: Vec<usize> = if job.needs.is_empty() {
+                (0..jobs.len()).filter(|other| ranks.get(*other) < ranks.get(row)).collect()
+            } else {
+                job.needs.iter().filter_map(|id| index.get(id.as_str()).copied()).collect()
+            };
             if parents.iter().all(|parent| settled.contains(parent)) {
                 let depth = parents.iter().filter_map(|p| depths.get(*p)).map(|d| d + 1).max();
                 if let (Some(depth), Some(slot)) = (depth, depths.get_mut(row)) {

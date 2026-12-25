@@ -3,7 +3,7 @@ use std::time::Duration;
 use gitvane_core::ci_runs::ci_blocked_reason;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb};
-use shared_types::ci_runs::{CiAction, CiJob, CiRun, CiRunState, span_seconds};
+use shared_types::ci_runs::{CiAction, CiBlocked, CiJob, CiRun, CiRunState, span_seconds};
 use workspace_runtime::ci_workflow::job_columns;
 
 use crate::atoms::{
@@ -310,9 +310,14 @@ fn job_card(job: &CiJob, slot: usize, picked: bool, rect: crate::model::Rect, sc
     })
 }
 
-fn job_detail(model: &CiRunsModel, job: &CiJob, on_action: &ActionHandler<CiViewAction>) -> Div {
+fn job_detail(
+    model: &CiRunsModel,
+    selected: &CiSelection,
+    job: &CiJob,
+    on_action: &ActionHandler<CiViewAction>,
+) -> Div {
     let blocked = model.session.as_ref().and_then(|session| session.support().logs);
-    let steps = job.steps.iter().map(|step| {
+    let steps = selected.steps_of(job).iter().map(|step| {
         layout::row(layout::NORMAL)
             .child(badge(step.state.label(), ci_state_tone(step.state)))
             .child(div().truncate().child(step.name.clone()))
@@ -442,7 +447,12 @@ fn run_detail(
         .child(muted_text(short_oid(&run.head_oid)));
     let column = column.child(header).child(run_actions(props.model, run, on_action));
     if detail.jobs.is_empty() {
-        return column.child(empty_state(copy::CI_NO_JOBS, None, CI_EMPTY_SELECTOR));
+        let empty = if detail.jobs_offered {
+            copy::CI_NO_JOBS
+        } else {
+            ci_blocked_reason(CiBlocked::ServerVersion)
+        };
+        return column.child(empty_state(empty, None, CI_EMPTY_SELECTOR));
     }
     let graphed = detail.jobs.iter().any(|job| !job.needs.is_empty());
     let jobs = if graphed {
@@ -450,9 +460,9 @@ fn run_detail(
     } else {
         stage_groups(&detail.jobs, on_action)
     };
-    column
-        .child(jobs)
-        .children(selected.picked_job().map(|job| job_detail(props.model, job, on_action)))
+    column.child(jobs).children(
+        selected.picked_job().map(|job| job_detail(props.model, selected, job, on_action)),
+    )
 }
 
 pub fn ci_panel(

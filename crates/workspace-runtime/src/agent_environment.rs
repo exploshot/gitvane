@@ -144,9 +144,11 @@ pub fn parse_agent_environment(yaml: &str) -> Result<AgentEnvironmentConfig> {
     if yaml.len() > AGENT_CONFIG_BYTES || yaml.contains(char::REPLACEMENT_CHARACTER) {
         return Err(invalid());
     }
-    let config: AgentEnvironmentConfig =
-        serde_saphyr::from_str_with_options(yaml, bounded_options(YamlLimits::strict(AGENT_CONFIG_BYTES)))
-            .map_err(|_| invalid())?;
+    let config: AgentEnvironmentConfig = serde_saphyr::from_str_with_options(
+        yaml,
+        bounded_options(YamlLimits::strict(AGENT_CONFIG_BYTES)),
+    )
+    .map_err(|_| invalid())?;
     config.validate()?;
     Ok(config)
 }

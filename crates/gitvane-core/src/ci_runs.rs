@@ -8,7 +8,7 @@ use providers::transport::conditional::ConditionalFetch;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::ci_runs::{
     CiAction, CiActionSupport, CiBlocked, CiJobPlan, CiRun, CiRunFilter, CiRunPage, CiRunSnapshot,
-    CiWorkflow,
+    CiStep, CiWorkflow,
 };
 use shared_types::provider::ProviderRepository;
 use tokio::sync::Mutex;
@@ -241,11 +241,24 @@ impl CiSession {
     }
 
     async fn planned_jobs(&self, path: &str, revision: &str) -> Result<Vec<CiJobPlan>> {
-        let Adapter::GitHub(adapter) = &self.connection.adapter else {
-            return Ok(Vec::new());
+        let repository = &self.repository;
+        let source = match &self.connection.adapter {
+            Adapter::GitHub(adapter) => {
+                adapter.ci_workflow_source(repository, path, revision).await?
+            }
+            Adapter::Forgejo(adapter) => {
+                adapter.ci_workflow_source(repository, path, revision).await?
+            }
+            Adapter::GitLab(_) => return Ok(Vec::new()),
         };
-        let source = adapter.ci_workflow_source(&self.repository, path, revision).await?;
         Ok(parse_workflow(&source)?.jobs)
+    }
+
+    pub async fn job_steps(&self, job_id: &str) -> Result<Vec<CiStep>> {
+        match &self.connection.adapter {
+            Adapter::Forgejo(adapter) => adapter.ci_job_steps(&self.repository, job_id).await,
+            Adapter::GitHub(_) | Adapter::GitLab(_) => Ok(Vec::new()),
+        }
     }
 
     pub async fn job_log(

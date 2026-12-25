@@ -248,6 +248,8 @@ mod staging;
 mod staging_embedded_repository;
 #[path = "../staging_ignore.rs"]
 mod staging_ignore;
+#[path = "../staging_matches_git.rs"]
+mod staging_matches_git;
 #[path = "../staging_publication.rs"]
 mod staging_publication;
 #[path = "../staging_selection.rs"]
@@ -256,6 +258,8 @@ mod staging_selection;
 mod staging_snapshot;
 #[path = "../stashes.rs"]
 mod stashes;
+#[path = "../status_matches_git.rs"]
+mod status_matches_git;
 #[path = "../status_read_leaves_index.rs"]
 mod status_read_leaves_index;
 #[path = "../structural_helper.rs"]
@@ -306,6 +310,8 @@ mod working_file;
 mod worktree_checkout_integration;
 #[path = "../worktree_lock_and_removal.rs"]
 mod worktree_lock_and_removal;
+#[path = "../worktree_safety.rs"]
+mod worktree_safety;
 #[path = "../worktree_wip_diff.rs"]
 mod worktree_wip_diff;
 #[path = "../worktrees.rs"]

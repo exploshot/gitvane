@@ -338,6 +338,7 @@ pub fn checkout_submodule_commit(
         .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
     let commit =
         child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    let _change = crate::open_change::OpenChange::begin(SUBMODULE_CHECKOUT_OPERATION)?;
     crate::checkout::safe_checkout(
         &child,
         commit.as_object(),
@@ -1164,6 +1165,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         None
     };
 
+    let _change = crate::open_change::OpenChange::begin(SUBMODULE_REMOVE_OPERATION)?;
     drop(gitmodules_file);
     write_gitmodules_rewrite(&workdir.join(SUBMODULE_GITMODULES_FILE), &rewritten_gitmodules)?;
     remove_submodule_config_entries(&repository, &name)?;

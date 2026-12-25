@@ -5,7 +5,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use git_engine::{GitEnvironmentPolicy, TransportCheckpointPhase};
-use providers::git_config_credentials::GitConfigCredentialSource;
 use shared_errors::{
     CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
@@ -34,6 +33,7 @@ use super::{
     digest, is_staged, is_unstaged, rejected, shown_path, take_budget, text,
 };
 use crate::review_checkout::default_remote_name;
+use crate::stack_submission_session::session_credentials;
 use crate::team_document_endpoint::local_key_vault;
 
 const MAX_WORK_FILES: usize = 500;
@@ -470,7 +470,7 @@ impl RepositoryJob {
     ) -> Result<TransportResult> {
         let seen = self.seen.clone();
         let fetching = matches!(operation, TransportOperation::Fetch { .. });
-        let source = Arc::new(GitConfigCredentialSource::unattended(self.path.clone()));
+        let source = session_credentials(&self.session, &self.path, true)?;
         let check = move |phase: TransportCheckpointPhase| {
             if fetching {
                 seen.right.require()?;
@@ -651,6 +651,8 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         Error::Signing { .. } => Refused::SigningFailed,
         Error::Authentication { .. }
         | Error::MissingCredential { .. }
+        | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. }
         | Error::CredentialStoreUnavailable { .. }
         | Error::CredentialFile { .. } => Refused::SignInNeeded,
         Error::PushRejected { .. } | Error::PushNonFastForward { .. } => Refused::PushRefused,

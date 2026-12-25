@@ -63,7 +63,9 @@ impl ReadHandler for DaemonReadBinding {
             invalidation_receiver: Mutex::new(Some(invalidation_receiver)),
             grants: Mutex::new(grants),
             jobs: Mutex::new(BTreeMap::new()),
-            clone_jobs: Arc::new(CloneJobRegistry::new(Arc::new(GitConfigCredentials))),
+            clone_jobs: Arc::new(CloneJobRegistry::new(clone_credentials(peer_store_opener(
+                self.data_dir.clone(),
+            )))),
             clone_progress,
             clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
             worker_output,

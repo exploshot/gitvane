@@ -660,6 +660,7 @@ pub(super) fn refresh_stale_checkouts(
         repositories.push((checkout, repository, canonical_path, guard));
     }
     repositories.sort_by(|left, right| left.2.cmp(&right.2));
+    let _change = crate::open_change::OpenChange::begin(OPERATION)?;
     let mut completed_paths = Vec::with_capacity(repositories.len());
     for (index, (checkout, repository, canonical_path, guard)) in repositories.iter().enumerate() {
         if let Err(source) = force_checkout_head(repository, guard) {

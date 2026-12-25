@@ -53,6 +53,7 @@ fn add_worktree_with_placement_internal(
 
     let repo = open_repository(repo_path)?;
     let reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
+    let change = OpenChange::begin(ADD_OPERATION)?;
     let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
     let admin_root_existed =
@@ -133,12 +134,13 @@ fn add_worktree_with_placement_internal(
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     if !matches!(placement, AddPlacement::Agent(_))
-        && let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment)
+        && let Err(original) = check_out_new_worktree(&git_dir, environment)
     {
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
         drop(reservation);
+        drop(change);
         let zero = crate::validation::repository_zero_oid(&repo)
             .map_err(|err| git_err(ADD_OPERATION, err))?;
         run_post_checkout_hook(&target_path, &git_dir, zero, new_oid, environment)?;
@@ -466,6 +468,7 @@ fn add_worktree_detached_at_revision(
     ensure_worktree_name_available(repo, name)?;
     let commit = repo.find_commit(commit_oid).map_err(|err| git_err(ADD_OPERATION, err))?;
     let temp_branch_name = temporary_detach_branch_name()?;
+    let change = OpenChange::begin(ADD_OPERATION)?;
     crate::ref_transaction::create_branch(repo, &temp_branch_name, commit.id(), environment)?;
     let state = match add_worktree_with_placement_internal(
         repo_path,
@@ -500,6 +503,7 @@ fn add_worktree_detached_at_revision(
         ));
     }
     if post_checkout == PostCheckoutHook::Run {
+        drop(change);
         let zero = crate::validation::repository_zero_oid(repo)
             .map_err(|err| git_err(ADD_OPERATION, err))?;
         run_post_checkout_hook(
@@ -530,18 +534,10 @@ fn add_worktree_detached_at_revision(
     })
 }
 
-fn checkout_worktree_with_git(
-    path: &Path,
-    git_dir: &Path,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    run_worktree_git_command(path, git_dir, &[READ_TREE, HEAD_REVISION], environment)?;
-    run_worktree_git_command(
-        path,
-        git_dir,
-        &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE, CHECKOUT_UPDATE_INDEX],
-        environment,
-    )
+fn check_out_new_worktree(git_dir: &Path, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+    let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
+    crate::worktree_update::fill_new_worktree(&repo, environment)
+        .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))
 }
 
 pub(crate) fn run_post_checkout_hook(
@@ -590,20 +586,6 @@ pub(crate) fn run_post_checkout_hook(
     let captured =
         capture_drained_output(&mut command, ADD_OPERATION, None, MAX_GIT_DIAGNOSTIC_CHARS)?;
     git_command_output(captured.output)
-}
-
-fn run_worktree_git_command(
-    path: &Path,
-    git_dir: &Path,
-    args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut command = worktree_git_command();
-    command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
-    select_repository_location_without_selection(&mut command, environment);
-    command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    let output = command.output().map_err(|error| spawn_error(ADD_OPERATION, &error))?;
-    git_command_output(output)
 }
 
 fn git_command_output(output: std::process::Output) -> Result<(), Error> {

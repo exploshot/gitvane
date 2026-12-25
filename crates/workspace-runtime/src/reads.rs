@@ -2184,7 +2184,7 @@ fn dispatch_read(
             Ok(ReadResult::Status(crate::status_cache::read_status(
                 path,
                 crate::status_cache::StatusLookup::Bypass,
-                || git_engine::get_repository_status_with_checkpoint(path, checkpoint),
+                || git_engine::get_refreshing_repository_status(path, checkpoint),
             )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(

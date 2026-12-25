@@ -19,6 +19,7 @@ use shared_types::companion::{
 };
 use tokio::sync::{broadcast, oneshot};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::interrupt::Signals;
 use workspace_runtime::team_identity::local_device;
 
 use crate::GlobalArgs;
@@ -353,14 +354,13 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
             }
             std::future::pending::<Result<(), Error>>().await
         };
+        let mut signals = Signals::listen()?;
         tokio::select! {
             () = print_actions(host.acted()) => Ok(()),
             () = host.keep_phones_registered(account) => Ok(()),
             served = endpoint.serve_companions(service) => served,
             asked = asked => asked,
-            interrupt = tokio::signal::ctrl_c() => {
-                interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
-            }
+            _ = signals.received() => Ok(()),
         }
     }
     .await;

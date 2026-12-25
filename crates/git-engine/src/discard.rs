@@ -23,7 +23,7 @@ use shared_types::{
 use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
-use crate::external_filter::with_clean_filters;
+use crate::external_filter::{commit_index, with_clean_filters};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
@@ -52,7 +52,7 @@ const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 
 const TREES: [&str; 4] = ["before", "after", "index-before", "index-after"];
 const UNMERGED_STAGES: [i32; 3] = [1, 2, 3];
-const LINK_MODE: u32 = 0o120_000;
+pub(crate) const LINK_MODE: u32 = 0o120_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
 pub(crate) const GITLINK_MODE: u32 = 0o160_000;
@@ -1106,34 +1106,21 @@ fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Re
 }
 
 pub(crate) fn has_content(repo: &Repository, relative: &Path, oid: Oid) -> Result<bool, Error> {
-    let absolute = workdir(repo)?.join(relative);
-    let metadata = fs::symlink_metadata(&absolute).map_err(|error| io_error(relative, error))?;
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
-        let target = fs::read_link(&absolute).map_err(|error| io_error(relative, error))?;
-        let hashed = Oid::hash_object_ext(
-            ObjectType::Blob,
-            target.as_os_str().as_bytes(),
-            repo.object_format(),
-        )
-        .map_err(git_error)?;
-        return Ok(hashed == oid);
-    }
-    if !file_type.is_file() {
-        return Err(unsavable(&format!("{} is not a regular file or symlink", relative.display())));
-    }
-    if metadata.len() > DISCARD_MAX_FILE_BYTES {
-        return Err(Error::OutputLimitExceeded {
-            operation: OPERATION,
-            limit: DISCARD_MAX_FILE_BYTES as usize,
-        });
-    }
-    let raw = fs::read(&absolute).map_err(|error| io_error(relative, error))?;
-    let hashed = with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
-        let filtered = repo.filter_to_odb(relative, &raw).map_err(git_error)?;
-        Oid::hash_object_ext(ObjectType::Blob, &filtered, repo.object_format()).map_err(git_error)
-    })?;
-    Ok(hashed == oid)
+    let content = match fs::read(workdir(repo)?.join(relative)) {
+        Ok(content) => content,
+        Err(error) if is_absent(&error) || error.kind() == io::ErrorKind::IsADirectory => {
+            return Ok(false);
+        }
+        Err(error) => return Err(io_error(relative, error)),
+    };
+    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.filter_to_odb(relative, &content)
+            .and_then(|stored| {
+                Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
+            })
+            .map(|stored| stored == oid)
+            .map_err(git_error)
+    })
 }
 
 fn remove_empty_parents(root: &Path, relative: &Path) -> Result<(), Error> {
@@ -1153,8 +1140,7 @@ fn restore_index(repo: &Repository, before: &Files, after: &Files) -> Result<Vec
     if paths.is_empty() {
         return Ok(unstaged);
     }
-    let mut index = repo.index().map_err(git_error)?;
-    index.read(true).map_err(git_error)?;
+    let (mut index, lock) = crate::open_change::IndexLock::take(repo, OPERATION)?;
     for raw in paths {
         let relative = Path::new(OsStr::from_bytes(raw));
         let current = index.get_path(relative, 0).map(|entry| (entry.id, entry.mode));
@@ -1170,6 +1156,6 @@ fn restore_index(repo: &Repository, before: &Files, after: &Files) -> Result<Vec
             index.remove_path(relative).map_err(git_error)?;
         }
     }
-    index.write().map_err(git_error)?;
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     Ok(unstaged)
 }

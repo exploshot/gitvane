@@ -22,7 +22,9 @@ use workspace_runtime::repository_registry::LabelPolicy;
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(20);
-const CLONE_STALL: &str = "#!/bin/sh\nexec sleep 30\n";
+const STALLED_SSH: &str = "#!/bin/sh\nexec sleep 30\n";
+const STALLED_SSH_PROGRAM: &str = "stalled-ssh";
+const STALLED_URL: &str = "ssh://git@fixture.invalid/repository.git";
 const DAEMON_READY: &str = "GitVane daemon ready";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -59,23 +61,19 @@ impl Fixture {
         for name in ["config.json", "token"] {
             fs::set_permissions(runtime.join(name), fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let bin = root.join("bin");
-        fs::create_dir(&bin).unwrap();
-        fs::write(bin.join("git"), CLONE_STALL).unwrap();
-        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o700)).unwrap();
+        let stalled = root.join(STALLED_SSH_PROGRAM);
+        fs::write(&stalled, STALLED_SSH).unwrap();
+        fs::set_permissions(&stalled, fs::Permissions::from_mode(0o700)).unwrap();
         Self { _temporary: temporary, root, runtime, source }
     }
 
     async fn spawn(&self) -> Running {
-        let inherited = std::env::var_os("PATH").unwrap();
-        let mut paths = vec![self.root.join("bin")];
-        paths.extend(std::env::split_paths(&inherited));
         let mut daemon = Running(
             Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
                 .arg(&self.runtime)
                 .env("HOME", &self.root)
                 .env("GITVANE_DATA_DIR", self.root.join("app-data"))
-                .env("PATH", std::env::join_paths(paths).unwrap())
+                .env("GIT_SSH_COMMAND", self.root.join(STALLED_SSH_PROGRAM))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -134,9 +132,9 @@ async fn request(client: &Client, operation: LiveOperation) -> LiveResult {
     }
 }
 
-fn clone_request(source: &Path, destination: &Path) -> RemoteCloneRequest {
+fn stalled_clone_request(destination: &Path) -> RemoteCloneRequest {
     RemoteCloneRequest::new(
-        CloneUrl::try_from(format!("file://{}", source.display())).unwrap(),
+        CloneUrl::try_from(STALLED_URL.to_owned()).unwrap(),
         CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
@@ -153,7 +151,7 @@ async fn local_clone_id_is_returned_at_start_and_another_session_cancels_the_liv
     let started = request(
         &first,
         LiveOperation::StartLocal {
-            request: clone_request(&fixture.source, &destination),
+            request: stalled_clone_request(&destination),
             data_dir: fixture.root.join("app-data"),
         },
     )

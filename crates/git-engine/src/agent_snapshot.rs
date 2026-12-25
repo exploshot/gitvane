@@ -14,6 +14,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
 use crate::own_commits::carry_created_commits;
 use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
+use crate::status::is_plain_index;
 
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
 const MICROVM_WORKTREE_PATH: &str = "/worktree";
@@ -32,6 +33,7 @@ const RECONCILE_INDEX_BACKUP: &str = "index";
 const RECONCILE_COMPLETE_FILE: &str = "complete";
 const RECONCILE_COMPLETE_BYTES: &[u8] = b"complete\n";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_BASELINE_OPERATION: &str = "read_stage_index_baseline";
 const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
 const STAGE_PENDING_PREFIX: &str = ".gitvane-microvm-stage-";
 const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
@@ -235,6 +237,19 @@ fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> 
     remove_host_file(host, STAGE_INDEX_BASELINE, stage)
 }
 
+pub(crate) fn is_staged_for_agent(repo: &Repository) -> Result<bool> {
+    let baseline = repo.path().join(STAGE_INDEX_BASELINE);
+    match fs::symlink_metadata(&baseline) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: STAGE_BASELINE_OPERATION,
+            path: Some(baseline),
+            detail: error.to_string(),
+        }),
+    }
+}
+
 #[cfg(unix)]
 fn read_pending_marker(path: &Path) -> Result<PendingMarker> {
     let stage = MicroVmStage::Artifact;
@@ -298,6 +313,17 @@ fn remove_unstarted_guest_directory(directory: &Path) -> Result<()> {
     sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
 }
 
+fn require_plain_guest_index(
+    host: &Repository,
+    directory: &Path,
+    stage: MicroVmStage,
+) -> Result<()> {
+    match is_plain_index(&directory.join(INDEX_FILE), host.object_format()) {
+        Ok(true) => Ok(()),
+        _ => Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+}
+
 fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> Result<()> {
     let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree);
     inspect_guest_tree(directory).map_err(|_| invalid())?;
@@ -315,6 +341,7 @@ fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> 
         return Err(invalid());
     }
     let host_index = source.index().map_err(|_| invalid())?;
+    require_plain_guest_index(source, directory, MicroVmStage::Artifact).map_err(|_| invalid())?;
     let guest_index = Index::open(&directory.join(INDEX_FILE)).map_err(|_| invalid())?;
     if !indexes_match(&host_index, &guest_index) {
         return Err(invalid());
@@ -364,6 +391,7 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
         }
         copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
+        require_plain_guest_index(&host, &directory, MicroVmStage::Reconcile)?;
         let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;

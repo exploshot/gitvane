@@ -91,6 +91,9 @@ const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
+const RELEASE_TAG_VARIABLE = 'GITVANE_RELEASE_TAG'
+const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+(-(beta|rc)\.[1-9]\d*)?$/
+const RELEASE_TAG_INVALID = 'release tag must be vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N'
 const ACCOUNT_RELAY_URL_BUILD_VARIABLE = 'GITVANE_ACCOUNT_RELAY_URL_BUILD'
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
@@ -303,15 +306,39 @@ const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
 const GPUI_BINARY_STEP = 'gpui-binary'
 const PACKAGE_STEP = 'package'
+const DAEMON_PROBE_STEP = 'daemon-probe'
+const LIST_WORKSPACE_SOURCES = 'find crates vendor -type f | LC_ALL=C sort'
+const WORKSPACE_SOURCES_LIST = '/tmp/workspace-sources'
+const MACOS_APP_DAEMON_DIRECTORY = 'daemon'
+const MACOS_DAEMON_PROBE_DIRECTORY = 'probe'
+const MACOS_DAEMON_PROBE_PLATFORM = `${MACOS_DAEMON_PROBE_DIRECTORY}/platform`
+const MACOS_PART_PLATFORM_UNKNOWN = 'gpui-macos-bundle: the daemon part names no known engine platform'
+const MACOS_DAEMON_VERIFIER = `${MACOS_DAEMON_PROBE_DIRECTORY}/verify_daemon_bundle`
+const MACOS_DAEMON_NATIVE_PROBE = `${MACOS_DAEMON_PROBE_DIRECTORY}/native-probe`
+const MACOS_PARTS_INCOMPLETE = 'gpui-macos-bundle needs both --app and --daemons, or neither'
+const MACOS_SDK_REQUIRED = 'gpui-macos-bundle needs --macos-sdk unless --app and --daemons are given'
+const MACOS_PART_REVISION_MISMATCH = 'gpui-macos-bundle: a part was built from another source revision'
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   if (commit !== '' && !SOURCE_REVISION_PATTERN.test(commit)) throw new Error(SOURCE_REVISION_INVALID)
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
+function withReleaseTag(tag: string): (container: Container) => Container {
+  if (tag !== '' && !RELEASE_TAG_PATTERN.test(tag)) throw new Error(RELEASE_TAG_INVALID)
+  return container => tag === '' ? container : container.withEnvVariable(RELEASE_TAG_VARIABLE, tag)
+}
+
 function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
-  return (container) => container.withExec(['sh', '-ec', [`${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`, `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`, ...install].join('\n')])
+  return (container) => container.withExec(['sh', '-ec', [
+    `${LIST_WORKSPACE_SOURCES} > ${WORKSPACE_SOURCES_LIST}`,
+    `${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`,
+    // a file the lib pass writes there makes the bin pass rebuild (NGG-4143)
+    `${LIST_WORKSPACE_SOURCES} | LC_ALL=C comm -13 ${WORKSPACE_SOURCES_LIST} - | while IFS= read -r written; do echo "build wrote into the sources: $written"; rm -- "$written"; done`,
+    `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`,
+    ...install,
+  ].join('\n')])
 }
 
 function cliSchemaFromSource(output: string): string {
@@ -1787,9 +1814,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
+    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
   }
 
   private async gpuiMacosReleaseBinaryBody(
@@ -1797,6 +1825,31 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     accountRelayUrl: string,
+    releaseTag: string,
+  ): Promise<Directory> {
+    const app = await this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
+    const daemons = await this.gpuiMacosDaemonsBody(source, sourceRevision)
+    return this.gpuiMacosJoined(source, app, daemons, sourceRevision)
+  }
+
+  @func()
+  async gpuiMacosApp(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+    accountRelayUrl: string = '',
+    releaseTag: string = '',
+  ): Promise<Directory> {
+    await this.fetchCargoRegistry(source)
+    return this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
+  }
+
+  private async gpuiMacosAppBody(
+    source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+    accountRelayUrl: string,
+    releaseTag: string,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
@@ -1807,6 +1860,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withReleaseTag(releaseTag))
       .with(withInstalledGpuiBinaries(
         `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p git-engine -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
@@ -1823,29 +1877,63 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
-    let packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+    const packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
       .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_SCHEMA_FILE] })
+      .withFile(`${MACOS_APP_DAEMON_DIRECTORY}/${DAEMON_BINARY}`, builder.file(`${GPUI_MACOS_OUTPUT}/${DAEMON_BINARY}`))
+      .withDirectory(`${MACOS_APP_CONTENTS}/Resources`, withNotices(dag.directory(), source))
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
-    const nativeTarget = await this.nativeMuslTarget()
-    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
-      const bundle = daemonTarget === DAEMON_MACOS_TARGET
-        ? await this.macosDaemonBundleBody(builder, source, nativeTarget, sourceRevision)
-        : await this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision)
-      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
-    }
-    const bundled = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources`, withNotices(dag.directory(), source))
-    await timedStep(PACKAGE_STEP, () => bundled.sync())
-    return bundled
+    return packaged
   }
 
-  private async macosDaemonBundleBody(builder: Container, source: Directory, nativeTarget: string, sourceRevision: string): Promise<Directory> {
-    const artifacts = await this.nativeDaemonProbeArtifacts(source, nativeTarget, sourceRevision)
-    const assembled = builder
-      .withExec(['install', '-D', `${GPUI_MACOS_OUTPUT}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
-      .withFile(DAEMON_VERIFY_TOOL, artifacts.verifier)
-      .withFile(DAEMON_NATIVE_PROBE_TOOL, artifacts.daemon)
-      .withExec(['chmod', '755', DAEMON_VERIFY_TOOL, DAEMON_NATIVE_PROBE_TOOL])
-      .withExec(['python3', 'tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, 'Cargo.toml', DAEMON_VERIFY_TOOL, DAEMON_NATIVE_PROBE_TOOL])
+  @func()
+  async gpuiMacosDaemons(@argument({ ignore: SOURCE_IGNORE }) source: Directory, sourceRevision: string): Promise<Directory> {
+    await this.fetchCargoRegistry(source)
+    return this.gpuiMacosDaemonsBody(source, sourceRevision)
+  }
+
+  private async gpuiMacosDaemonsBody(source: Directory, sourceRevision: string): Promise<Directory> {
+    this.requireSourceRevision(sourceRevision)
+    const artifacts = await this.nativeDaemonProbeArtifacts(source, await this.nativeMuslTarget(), sourceRevision)
+    let daemons = dag.directory()
+      .withFile(MACOS_DAEMON_VERIFIER, artifacts.verifier)
+      .withFile(MACOS_DAEMON_NATIVE_PROBE, artifacts.daemon)
+      .withNewFile(MACOS_DAEMON_PROBE_PLATFORM, `${await dag.defaultPlatform()}\n`)
+      .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+    await timedStep(DAEMON_PROBE_STEP, () => daemons.sync())
+    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
+      if (daemonTarget === DAEMON_MACOS_TARGET) continue
+      daemons = daemons.withDirectory(daemonTarget, await this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision))
+    }
+    return daemons
+  }
+
+  private async gpuiMacosJoined(source: Directory, app: Directory, daemons: Directory, sourceRevision: string): Promise<Directory> {
+    for (const part of [app, daemons]) {
+      if ((await part.file(MACOS_SOURCE_REVISION_FILE).contents()).trim() !== sourceRevision) throw new Error(MACOS_PART_REVISION_MISMATCH)
+    }
+    let packaged = app.withoutDirectory(MACOS_APP_DAEMON_DIRECTORY)
+    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
+      const bundle = daemonTarget === DAEMON_MACOS_TARGET
+        ? await this.macosDaemonBundleBody(source, app, daemons)
+        : daemons.directory(daemonTarget)
+      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
+    }
+    await timedStep(PACKAGE_STEP, () => packaged.sync())
+    return packaged
+  }
+
+  private async macosDaemonBundleBody(source: Directory, app: Directory, daemons: Directory): Promise<Directory> {
+    const executable = { permissions: 0o755 }
+    const recorded = (await daemons.file(MACOS_DAEMON_PROBE_PLATFORM).contents()).trim()
+    const platform = [ENGINE_PLATFORM_AMD64, ENGINE_PLATFORM_ARM64].find((known) => known === recorded)
+    if (platform === undefined) throw new Error(MACOS_PART_PLATFORM_UNKNOWN)
+    const assembled = dag.container({ platform }).from(PYTHON_IMAGE)
+      .withFile(`${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`, app.file(`${MACOS_APP_DAEMON_DIRECTORY}/${DAEMON_BINARY}`), executable)
+      .withFile(DAEMON_VERIFY_TOOL, daemons.file(MACOS_DAEMON_VERIFIER), executable)
+      .withFile(DAEMON_NATIVE_PROBE_TOOL, daemons.file(MACOS_DAEMON_NATIVE_PROBE), executable)
+      .withFile('/src/Cargo.toml', source.file('Cargo.toml'))
+      .withFile('/src/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
+      .withExec(['python3', '/src/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', DAEMON_VERIFY_TOOL, DAEMON_NATIVE_PROBE_TOOL])
     await timedStep(`daemon-${DAEMON_MACOS_TARGET}`, () => assembled.sync())
     return assembled.directory(DAEMON_MACOS_OUTPUT)
   }
@@ -1855,6 +1943,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     this.requireSourceRevision(sourceRevision)
@@ -1864,6 +1953,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withReleaseTag(releaseTag))
       .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
@@ -1881,8 +1971,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
+    releaseTag: string = '',
   ): Promise<Directory> {
-    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl)
+    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag)
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
     const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
@@ -1926,20 +2017,31 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   @func()
   async gpuiMacosBundle(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    macosSdk: Directory,
     sourceRevision: string,
     sourceDateEpoch: string,
+    macosSdk?: Directory,
     certificate?: Secret,
     certificatePassword?: Secret,
     appStoreConnectApiKey?: Secret,
     accountRelayUrl: string = '',
+    app?: Directory,
+    daemons?: Directory,
+    releaseTag: string = '',
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
     const codesign = MACOS_CODESIGN_BUILDS[await dag.defaultPlatform()]
     if (codesign === undefined) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
-    await this.fetchCargoRegistry(source)
-    const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
+    if ((app === undefined) !== (daemons === undefined)) throw new Error(MACOS_PARTS_INCOMPLETE)
+    this.requireSourceRevision(sourceRevision)
+    let binary: Directory
+    if (app !== undefined && daemons !== undefined) {
+      binary = await this.gpuiMacosJoined(source, app, daemons, sourceRevision)
+    } else {
+      if (macosSdk === undefined) throw new Error(MACOS_SDK_REQUIRED)
+      await this.fetchCargoRegistry(source)
+      binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
+    }
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
     let signer = this.diskImageContainer(source, sourceDateEpoch, ['ca-certificates', 'curl'])

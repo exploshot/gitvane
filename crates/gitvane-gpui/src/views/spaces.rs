@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_item};
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div};
+use gpui::{
+    AnyElement, App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div,
+};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
-use team_docs::SpaceId;
+use team_docs::{AdmissionCode, SpaceId};
 use tokio::sync::broadcast::error::RecvError;
 use workspace_runtime::live_spaces::{SpaceEvent, SpaceNotice, SpaceReport};
 use workspace_runtime::space_admin::AdminOutcome;
@@ -20,8 +22,8 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ManagedPage, SpaceAction, SpaceDialog, SpaceSecret, SpaceState, SpaceStep, SpacesModel,
 };
-use crate::molecules::DialogFocus;
-use crate::organisms::{space_dialog, space_link_group, space_page};
+use crate::molecules::{DialogFocus, forget_copied_secret};
+use crate::organisms::{space_dialog, space_link_group, space_link_offer, space_page};
 use crate::space_backend::{Held, Next, SpaceBackend, advance, new_recovery_code};
 
 pub struct SpaceSettingsRequested(pub ManagedPage);
@@ -36,6 +38,7 @@ pub struct SpacesView {
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
     model: SpacesModel,
+    reading: HashMap<String, bool>,
     held: Held,
     focus: DialogFocus,
     focus_pending: bool,
@@ -83,6 +86,7 @@ impl SpacesView {
             jobs,
             messages,
             model: SpacesModel::default(),
+            reading: HashMap::new(),
             held: Held::Nothing,
             focus: DialogFocus::new(cx),
             focus_pending: false,
@@ -102,6 +106,30 @@ impl SpacesView {
 
     pub fn link_group(view: &Entity<Self>, path: &str, cx: &App) -> Option<Div> {
         space_link_group(&view.read(cx).model, path, &Self::handler(view))
+    }
+
+    pub fn link_offer(view: &Entity<Self>, cx: &App) -> AnyElement {
+        space_link_offer(&view.read(cx).model, &Self::handler(view))
+    }
+
+    pub fn set_open_repository(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if self.model.open == path {
+            return;
+        }
+        self.model.open = path;
+        if self.model.overview.is_some() {
+            self.load_open_link(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn load_open_link(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.model.open.clone()
+            && !self.model.links.contains_key(&path)
+            && !self.reading.contains_key(&path)
+        {
+            self.load_link(path, cx);
+        }
     }
 
     pub fn is_open(view: Option<&Entity<Self>>, cx: &App) -> bool {
@@ -136,10 +164,16 @@ impl SpacesView {
                 Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
             }
         });
+        self.load_open_link(cx);
         cx.notify();
     }
 
     pub fn load_link(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(stale) = self.reading.get_mut(&path) {
+            *stale = true;
+            return;
+        }
+        self.reading.insert(path.clone(), false);
         if self.model.overview.is_none() && !self.model.loading {
             self.reload(cx);
         }
@@ -147,6 +181,9 @@ impl SpacesView {
         let reading =
             self.backend.call(|service| async move { service.repository_link(read).await });
         self.spawn_tracked(copy::JOB_SPACE_LINK_LOADING, reading, cx, |view, outcome, cx| {
+            if view.reading.remove(&path) == Some(true) {
+                return view.load_link(path, cx);
+            }
             match outcome {
                 Ok(link) => {
                     view.model.links.insert(path, link);
@@ -315,6 +352,9 @@ impl SpacesView {
         dialog.busy = true;
         let text = SpaceSecret::new(dialog.text.trim().to_owned());
         let (step, choice) = (dialog.step.clone(), dialog.choice);
+        if matches!(step, SpaceStep::JoinCode { .. }) && AdmissionCode::decode(&text).is_ok() {
+            forget_copied_secret(&text, cx);
+        }
         let held = std::mem::take(&mut self.held);
         let working = self.backend.call(|service| advance(service, step, choice, text, held));
         self.spawn_tracked(copy::JOB_SPACE_WORK, working, cx, |view, outcome, cx| match outcome {

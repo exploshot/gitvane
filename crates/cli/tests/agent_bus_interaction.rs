@@ -406,7 +406,7 @@ fn review_bridge_text_names_the_run_and_held_and_repeated_outcomes() {
 #[tokio::test]
 async fn repeated_gv_bridge_keeps_the_receiving_run_and_held_text() {
     let ScopedBusFixture { repository, root, run_id_text, .. } = scoped_bus_fixture().await;
-    let store = open_app_sql_store(&root).expect("store");
+    let store = Arc::new(open_app_sql_store(&root).expect("store"));
     let service = BusService::new(store.bus().expect("bus"));
     service.register_gui_human().await.expect("human");
     let run = AgentRunId::try_from(run_id_text.clone()).expect("run id");

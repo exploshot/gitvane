@@ -711,7 +711,9 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
     use shared_types::provider::{
         ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderKind,
     };
-    use workspace_runtime::agent_bus::{lookup_review_comment_runs, review_comment_runs};
+    use workspace_runtime::agent_bus::{
+        ReviewedPullRequest, lookup_review_comment_runs, review_comment_runs,
+    };
     use workspace_runtime::pull_request_offline::{OfflinePullRequestRef, OfflineSelection};
 
     let fixture = fixture();
@@ -803,22 +805,34 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
             &fixture.store,
             repository_path.clone(),
             &accounts,
-            (connection.to_owned(), cache.repository.remote_repository_id.clone(), kind, 12),
+            ReviewedPullRequest {
+                connection_id: connection.to_owned(),
+                repository_remote_id: cache.repository.remote_repository_id.clone(),
+                provider_kind: kind,
+                number: 12,
+            },
             Some((author, edited)),
         )
-        .await;
-        assert_eq!(lookup.is_ok(), allowed);
+        .await
+        .expect("lookup");
+        assert_eq!(lookup.is_some(), allowed);
     }
     assert!(
         lookup_review_comment_runs(
             &fixture.store,
             repository_path.clone(),
             &[],
-            ("github-own".to_owned(), "origin".to_owned(), Some(ProviderKind::GitHub), 12),
+            ReviewedPullRequest {
+                connection_id: "github-own".to_owned(),
+                repository_remote_id: "origin".to_owned(),
+                provider_kind: Some(ProviderKind::GitHub),
+                number: 12,
+            },
             None
         )
         .await
-        .is_err()
+        .expect("lookup")
+        .is_none()
     );
     let older = review_run(&fixture, "running", Some(("hold", 50)));
     let newer = review_run(&fixture, "completed", Some(("hold", 50)));

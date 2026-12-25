@@ -563,7 +563,12 @@ impl ReviewView {
         let key = review.key();
         let bridging = self.runtime.bridge_review_comment(
             target,
-            (review.connection_id, review.remote_id, review.provider_kind, review.number),
+            workspace_runtime::agent_bus::ReviewedPullRequest {
+                connection_id: review.connection_id,
+                repository_remote_id: review.remote_id,
+                provider_kind: review.provider_kind,
+                number: review.number,
+            },
             comment,
         );
         self.spawn_tracked(
@@ -574,23 +579,15 @@ impl ReviewView {
                 Ok((bridge, reason)) => {
                     use workspace_runtime::agent_bus::ReviewBridgeOutcome;
                     let status = ReviewBridgeOutcome::from_bridge(&bridge);
-                    let text = match status {
-                        ReviewBridgeOutcome::SavedOnly => {
-                            reason.as_deref().map_or(status.text(), |reason| reason)
-                        }
-                        status => status.text(),
+                    let text = match (status, reason) {
+                        (ReviewBridgeOutcome::SavedOnly, Some(reason)) => reason,
+                        (status, _) => status.text().to_owned(),
                     };
                     if view.model.target().key() == key {
                         view.model.diff_mut().bridge_comment(comment_id, bridge);
                     }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Info,
-                            text.to_owned(),
-                            None,
-                            None,
-                            cx,
-                        )
+                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
                     });
                     cx.notify();
                 }

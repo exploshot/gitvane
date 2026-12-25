@@ -128,10 +128,9 @@ use shared_types::preview::{
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
-    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
-    ProviderReviewSubmit,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderPullRequestActionReceipt,
+    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -1333,7 +1332,7 @@ impl RepositoryRuntime {
     pub fn bridge_review_comment(
         &self,
         target: Option<PathBuf>,
-        review: (String, String, Option<ProviderKind>, u64),
+        review: workspace_runtime::agent_bus::ReviewedPullRequest,
         comment: (String, String, String, String, bool),
     ) -> RuntimeFuture<(BusReviewBridge, Option<String>)> {
         let bus = self.run_services.bus.clone();
@@ -1349,14 +1348,21 @@ impl RepositoryRuntime {
                     return Ok(Vec::new());
                 };
                 let accounts = providers?.environment.provider().accounts().await?;
-                workspace_runtime::agent_bus::lookup_review_comment_runs(
+                let runs = workspace_runtime::agent_bus::lookup_review_comment_runs(
                     &store,
                     repository_text(&repository)?.to_owned(),
                     &accounts.accounts,
                     review,
                     Some((&author, edited)),
                 )
-                .await
+                .await?;
+                Ok(match runs {
+                    Some(runs) => runs,
+                    None => {
+                        reason = Some(crate::copy::REVIEW_AGENT_BRIDGE_OTHER.to_owned());
+                        Vec::new()
+                    }
+                })
             }
             .await;
             let (bridge, failure) =

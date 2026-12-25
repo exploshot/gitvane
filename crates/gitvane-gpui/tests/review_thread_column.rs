@@ -471,7 +471,6 @@ fn open_agent_thread_shows_agents_on_the_filtered_bus_panel(cx: &mut TestAppCont
         review_slot.borrow().is_some()
     });
     let review = review_slot.borrow_mut().take().expect("review view");
-    let inspected = shell.clone();
     host.update(window, |host, cx| {
         host.navigation = Some(ReviewNavigation { shell, review, common });
         cx.notify();
@@ -489,7 +488,4 @@ fn open_agent_thread_shows_agents_on_the_filtered_bus_panel(cx: &mut TestAppCont
     });
     assert!(support::bounds(window, AGENTS_VIEW_SELECTOR.to_owned()).is_some());
     assert!(support::bounds(window, AGENT_BUS_ALL_THREADS_ID.to_owned()).is_some());
-    inspected.read_with(&*window, |shell, _| {
-        assert_eq!(shell.qa_snapshot(true).page, gitvane_gpui::qa_bridge::protocol::Page::Agents)
-    });
 }

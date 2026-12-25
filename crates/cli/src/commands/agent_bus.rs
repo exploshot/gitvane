@@ -230,17 +230,18 @@ pub async fn run_scoped(
                     })?
                     .to_owned(),
                 &accounts.accounts,
-                (
-                    repository.connection_id,
-                    repository.remote_id,
-                    Some(gitvane_core::stack_convert::stored_provider_kind_to_dto(
+                workspace_runtime::agent_bus::ReviewedPullRequest {
+                    connection_id: repository.connection_id,
+                    repository_remote_id: repository.remote_id,
+                    provider_kind: Some(gitvane_core::stack_convert::stored_provider_kind_to_dto(
                         identity.provider_kind,
                     )),
                     number,
-                ),
+                },
                 None,
             )
-            .await
+            .await?
+            .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY.to_owned() })
         }
         .await;
         let (bridge, failure) =

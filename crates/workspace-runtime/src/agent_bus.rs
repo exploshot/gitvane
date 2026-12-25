@@ -90,28 +90,36 @@ impl ReviewBridgeOutcome {
     }
 }
 
+pub struct ReviewedPullRequest {
+    pub connection_id: String,
+    pub repository_remote_id: String,
+    pub provider_kind: Option<shared_types::provider::ProviderKind>,
+    pub number: u64,
+}
+
 pub async fn lookup_review_comment_runs(
     store: &store::SqlStore,
     repository: String,
     accounts: &[shared_types::provider::ProviderAccountView],
-    review: (String, String, Option<shared_types::provider::ProviderKind>, u64),
+    review: ReviewedPullRequest,
     author: Option<(&str, bool)>,
-) -> Result<Vec<AgentRunId>> {
-    let account = accounts
-        .iter()
-        .find(|account| account.connection_id == review.0 && Some(account.kind) == review.2)
-        .ok_or_else(storage_error)?;
+) -> Result<Option<Vec<AgentRunId>>> {
+    let Some(account) = accounts.iter().find(|account| {
+        account.connection_id == review.connection_id && Some(account.kind) == review.provider_kind
+    }) else {
+        return Ok(None);
+    };
     if author.is_some_and(|(author, edited)| {
         edited || account.login.is_empty() || account.login != author
     }) {
-        return Err(reject(AgentBusRejection::InvalidReference));
+        return Ok(None);
     }
     let selection = crate::pull_request_offline::OfflineSelection {
         provider_account_id: account.provider_account_id.clone(),
-        repository_remote_id: review.1,
-        pull_request: crate::pull_request_offline::OfflinePullRequestRef::Number(review.3),
+        repository_remote_id: review.repository_remote_id,
+        pull_request: crate::pull_request_offline::OfflinePullRequestRef::Number(review.number),
     };
-    review_comment_runs(store, repository, selection).await
+    review_comment_runs(store, repository, selection).await.map(Some)
 }
 
 pub async fn review_comment_runs(

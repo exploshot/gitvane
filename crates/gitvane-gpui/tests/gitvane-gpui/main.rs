@@ -195,6 +195,8 @@ mod stash_preview;
 mod support;
 #[path = "../switch_dialog.rs"]
 mod switch_dialog;
+#[path = "../system_notification_text.rs"]
+mod system_notification_text;
 #[path = "../tab_model.rs"]
 mod tab_model;
 #[path = "../triage_l3715.rs"]

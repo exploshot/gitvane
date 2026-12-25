@@ -2,6 +2,7 @@ use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
@@ -250,6 +251,7 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
+        cx.set_app_identity(APP_ID, WINDOW_TITLE);
         let messages = cx.new(|_| MessageCentre::new());
         gitvane_gpui::description_images::install(
             image_providers,
@@ -392,7 +394,8 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
-            follow_due_builds(due_builds, jobs.clone(), messages.clone(), cx);
+            let night_builds = cx.new(|_| NightBuildTally::default());
+            follow_due_builds(due_builds, jobs.clone(), messages.clone(), night_builds.clone(), cx);
             settler.clone().compact_when_idle(
                 handle.clone(),
                 scheduler.clone(),
@@ -431,6 +434,7 @@ fn main() {
             }
             cx.new(|cx| {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)
+                    .with_night_builds(night_builds)
                     .with_repository(repository_runtime, cx)
                     .with_settings(settings_store, managed_backend.clone(), cx);
                 shell.restore_tabs(cx);

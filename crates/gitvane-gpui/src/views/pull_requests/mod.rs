@@ -8,6 +8,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
     dashboard_default_filter,
 };
+use gitvane_core::notifications::PullRequestFact;
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
@@ -20,6 +21,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::ViewerTeams;
+use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use store::SavedPaneWidths;
@@ -61,6 +63,7 @@ use crate::organisms::{
     pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
+use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::theme;
 use crate::views::pane_persistence::PanePersistence;
@@ -895,6 +898,30 @@ impl PullRequestPanel {
 
     pub fn rows(&self) -> Vec<PullRequestRowView> {
         self.row_refs().cloned().collect()
+    }
+
+    pub fn notification_facts(&self) -> RuntimeFuture<Option<Vec<PullRequestFact>>> {
+        self.runtime.notification_facts()
+    }
+
+    pub fn open_notified_review(&mut self, identity: ProviderPrIdentity, cx: &mut Context<Self>) {
+        let resolving = self.runtime.multiplan_review_target(identity);
+        self.review_open_generation += 1;
+        let generation = self.review_open_generation;
+        self.spawn_tracked(
+            copy::JOB_OPENING_NOTIFIED_REVIEW,
+            resolving,
+            cx,
+            move |panel, outcome, cx| {
+                if panel.review_open_generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(target) => panel.request_review(target, cx),
+                    Err(error) => panel.report_error(copy::NOTIFICATION_OPEN_FAILED, &error, cx),
+                }
+            },
+        );
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {

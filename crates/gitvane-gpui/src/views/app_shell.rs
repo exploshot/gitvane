@@ -3,6 +3,7 @@ mod source_dialog;
 mod tabs;
 
 mod account_watch;
+mod notifications;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -261,6 +262,7 @@ pub struct AppShell {
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
+    notices: notifications::NoticeState,
     palette: CommandPalette,
     palette_scroll: ScrollHandle,
     palette_input: Option<SearchInput>,
@@ -357,6 +359,7 @@ impl AppShell {
             store: None,
             backend: None,
             account_watch: None,
+            notices: notifications::NoticeState::default(),
             palette: CommandPalette::default(),
             palette_scroll: ScrollHandle::new(),
             palette_input: None,
@@ -1372,6 +1375,7 @@ impl AppShell {
             cx.notify();
         });
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            this.notices.set_window_in_front(window.is_window_active());
             if !window.is_window_active() {
                 this.cancel_tab_drag(cx);
             } else if let Some(view) = this.shown_repository_view().cloned() {
@@ -1382,6 +1386,7 @@ impl AppShell {
             window.focus(&this.root_focus, cx);
         });
         self.window_observers = Some((resized, deactivated, focus_lost));
+        self.follow_notifications(window, cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;

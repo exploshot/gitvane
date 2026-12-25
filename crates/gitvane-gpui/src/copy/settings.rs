@@ -115,6 +115,18 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::TeamRelay => setting("Relay", "Connects devices that cannot reach each other directly: your GitVane account's relay (none without an account), your own, or none. The relay cannot read the content, but it sees your IP address, which devices talk, when and how much. Signing out in the app applies at once; signing out with gv while the app runs, signing in or changing this applies after a restart.", "Shared programmes", "relay network phone companion roaming self-hosted"),
         SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
         SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shares weekly figures about this device's agent runs with the spaces its repositories are linked to. Per agent and repository: how many runs there were, how many finished, succeeded, reached a pull request, were merged and were edited afterwards, and how long they took. It starts with the last four finished weeks and corrects them when a figure changes. Every member of the space can see this device's totals; the relay cannot. Titles, paths, user names and prompts are never written. Turning this off or unlinking a repository removes its totals, but members can still read earlier ones in the document's history.", "Shared spaces", "agents statistics insights team privacy"),
+        SettingId::NotifyChecks => setting("Checks", "Checks of your pull requests and of those that wait for your review.", "Kinds", "ci build failed passed desktop"),
+        SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "An agent run in an open repository asks for your decision.", "Kinds", "question tool approval desktop"),
+        SettingId::NotifyAgentFinished => setting("Agent run finished", "An agent run in an open repository completed.", "Kinds", "done desktop"),
+        SettingId::NotifyAgentFailed => setting("Agent run failed", "An agent run in an open repository failed.", "Kinds", "error desktop"),
+        SettingId::NotifyNightBuild => setting("Night build summary", "One summary of the scheduled programme builds.", "Kinds", "programme morning desktop"),
+        SettingId::NotifyReviewRequested => setting("Review requested", "Someone asks you to review a pull request.", "Kinds", "reviewer desktop"),
+        SettingId::NotifyReviewReceived => setting("Review of your pull request", "Your pull request is approved or changes are requested.", "Kinds", "approved desktop"),
+        SettingId::NotifyTitles => setting("Show titles", "Add pull request titles and run names. They can appear on a locked screen.", "Content", "privacy lock screen"),
+        SettingId::NotifyQuietHours => setting("Quiet hours", "Hold notifications during these hours and show them afterwards.", "Quiet hours", "do not disturb night"),
+        SettingId::NotifyQuietFrom => setting("Quiet from", "Start of the quiet hours as HH:MM.", "Quiet hours", "time"),
+        SettingId::NotifyQuietUntil => setting("Quiet until", "End of the quiet hours as HH:MM.", "Quiet hours", "time"),
+        SettingId::NotifyNightSummaryAt => setting("Night build summary at", "Time of the morning summary as HH:MM.", "Quiet hours", "time programme"),
         SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
@@ -202,6 +214,8 @@ pub const fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::Rebase => "Rebase",
         SettingChoice::Codex => "Codex",
         SettingChoice::ClaudeCode => "Claude Code",
+        SettingChoice::FailedChecks => "Only failed",
+        SettingChoice::EveryCheck => "Every result",
         SettingChoice::Ask => "Ask me",
         SettingChoice::On => "On",
         SettingChoice::Off => "Off",
@@ -236,6 +250,7 @@ pub fn category_label(category: SettingCategory) -> &'static str {
         SettingCategory::Agents => "Agents",
         SettingCategory::Sandboxing => "Sandboxing",
         SettingCategory::Worktrees => "Worktrees",
+        SettingCategory::Notifications => "Notifications",
     }
 }
 
@@ -280,6 +295,9 @@ fn global_category_description(category: SettingCategory) -> &'static str {
         SettingCategory::Agents => "Choose agent CLIs, concurrency and inspect MCP availability.",
         SettingCategory::Sandboxing => "Configure the boundaries for agent execution.",
         SettingCategory::Worktrees => "Manage defaults for isolated repository worktrees.",
+        SettingCategory::Notifications => {
+            "Choose what GitVane tells you while its window is not in front."
+        }
     }
 }
 

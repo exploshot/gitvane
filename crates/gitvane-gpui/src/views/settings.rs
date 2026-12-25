@@ -44,13 +44,15 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::{AgentStatuses, ManagedBackend};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, failure_detail,
+};
 use crate::model::{
-    EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage, ManagedRow,
-    ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
+    DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage,
+    ManagedRow, ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
-    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, live_effect,
-    page_group, snapshot_usage_rows,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
+    live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -65,6 +67,7 @@ use crate::organisms::{
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
+use crate::system_notifications;
 use crate::theme;
 use crate::views::SpacesView;
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
@@ -181,6 +184,7 @@ pub struct SettingsView {
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentStatuses>,
     agent_status_loading: bool,
+    delivery: Option<DeliveryState>,
     snapshot_usage: Option<PullRequestSnapshotUsage>,
     snapshot_usage_loading: bool,
     saved_tabs: Option<SavedSession>,
@@ -239,6 +243,7 @@ impl SettingsView {
             agent_status_loading: false,
             snapshot_usage: None,
             snapshot_usage_loading: false,
+            delivery: None,
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
@@ -262,6 +267,7 @@ impl SettingsView {
         self.backend = Some(backend);
         self.load_agent_status(cx);
         self.load_snapshot_usage(cx);
+        self.load_delivery(cx);
     }
 
     pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
@@ -423,6 +429,67 @@ impl SettingsView {
             |view| (&mut view.snapshot_usage_loading, &mut view.snapshot_usage),
             cx,
         );
+    }
+
+    fn refresh_delivery(&self, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        cx.defer(move |cx| view.update(cx, |view, cx| view.load_delivery(cx)));
+    }
+
+    fn load_delivery(&mut self, cx: &mut Context<Self>) {
+        if self.model.page().selected != Some(SettingCategory::Notifications) {
+            return;
+        }
+        let SettingsState::Loaded(document) = self.model.state() else {
+            return;
+        };
+        let settings = match document.app_settings() {
+            Ok(settings) => settings,
+            Err(error) => {
+                let detail = Some(failure_detail(&error));
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::NOTIFICATION_SOURCE_FAILED, detail, cx)
+                });
+                return;
+            }
+        };
+        if !settings.notifications.any_enabled() {
+            self.delivery = Some(DeliveryState::Off);
+            cx.notify();
+            return;
+        }
+        if self.delivery == Some(DeliveryState::Checking) {
+            return;
+        }
+        self.delivery = Some(DeliveryState::Checking);
+        cx.notify();
+        let checking = system_notifications::check(cx);
+        cx.spawn(async move |this, cx| {
+            let answer = checking.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.delivery == Some(DeliveryState::Checking) {
+                        view.delivery = Some(DeliveryState::Answered(answer));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn delivery_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.page().selected != Some(SettingCategory::Notifications) {
+            return None;
+        }
+        self.delivery.map(|state| {
+            settings_group(
+                copy::NOTIFICATION_DELIVERY_GROUP,
+                None,
+                None,
+                Self::managed_rows(&delivery_rows(state), &[], &ModelBusy::default(), None, cx),
+            )
+        })
     }
 
     fn load_optional<T: 'static>(
@@ -1189,6 +1256,7 @@ impl SettingsView {
 
     fn settings_applied(&self, cx: &mut Context<Self>) {
         cx.emit(SettingsApplied);
+        self.refresh_delivery(cx);
         let view = cx.entity();
         cx.defer(move |cx| {
             view.update(cx, |view, cx| {
@@ -1399,6 +1467,7 @@ impl SettingsView {
         }
         if category_changed {
             self.load_snapshot_usage(cx);
+            self.load_delivery(cx);
         }
     }
 
@@ -1831,6 +1900,7 @@ impl SettingsView {
                         .chain(effective)
                         .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))
                         .chain(self.snapshot_usage_group(cx).map(IntoElement::into_any_element))
+                        .chain(self.delivery_group(cx).map(IntoElement::into_any_element))
                         .chain(preview)
                         .chain(self.danger_zone(cx)),
                 )

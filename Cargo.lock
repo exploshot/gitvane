@@ -3378,7 +3378,9 @@ name = "gitvane-gpui"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "block2 0.6.2",
  "chrono",
+ "dbus",
  "git-engine",
  "gitvane-core",
  "gpui-base",
@@ -3388,6 +3390,9 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "jiff 0.2.37",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "providers",
  "providers-remote",
  "review-analysis",

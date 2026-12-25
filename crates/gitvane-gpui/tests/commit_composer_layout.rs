@@ -5,7 +5,7 @@ use gitvane_gpui::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_SELECTOR,
     WORKING_PANEL_SELECTOR, working_group_selector, working_row_selector,
 };
-use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -158,6 +158,7 @@ fn wheeling_over_the_overlay_scrollbar_track_scrolls_the_list_to_its_last_file()
             break;
         }
         let thumb = point(list.right() - px(SCROLLBAR_EDGE_MARGIN_PX), list.center().y);
+        window.simulate_mouse_move(thumb, None, Modifiers::default());
         window.simulate_event(ScrollEvent {
             position: thumb,
             delta: ScrollDelta::Lines(point(0.0, -1.0)),

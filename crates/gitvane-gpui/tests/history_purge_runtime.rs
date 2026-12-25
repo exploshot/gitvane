@@ -16,6 +16,11 @@ fn find_select_and_preview_a_purge_through_the_real_scheduler() {
     let repository = repository_mount::init_repository(root.path());
     repository_mount::commit_files(
         &repository,
+        &[("kept.txt".to_owned(), "kept\n".to_owned())],
+        "kept file",
+    );
+    repository_mount::commit_files(
+        &repository,
         &[(LARGE_BLOB_PATH.to_owned(), LARGE_BLOB_BODY.to_owned())],
         "large blob",
     );
@@ -51,5 +56,5 @@ fn find_select_and_preview_a_purge_through_the_real_scheduler() {
         MutationOperation::PurgeHistory { request },
         purge_job_id(0),
     ));
-    assert!(preview.is_ok(), "preview rejected as a stale mutation sequence: {preview:?}");
+    assert!(preview.is_ok(), "{preview:?}");
 }

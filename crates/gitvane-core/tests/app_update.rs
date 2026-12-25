@@ -1,7 +1,9 @@
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use gitvane_core::app_update::{
-    Installation, Platform, UpdateCheck, UpdateWay, choose_update, release_address, tag_version,
+    Installation, Platform, UpdateCheck, UpdateWay, check_due, choose_update, release_address,
+    tag_version,
 };
 use providers::app_releases::{AppRelease, AppReleaseAsset};
 
@@ -113,4 +115,14 @@ fn a_release_with_only_foreign_addresses_is_not_offered() -> Result<(), String> 
     foreign.assets.clear();
     assert_eq!(chosen("v0.1.0-beta.1", &[foreign])?, None);
     Ok(())
+}
+
+#[test]
+fn a_check_is_due_after_the_interval_or_when_the_clock_was_set_back() {
+    let day = Duration::from_secs(24 * 60 * 60);
+    let now = SystemTime::UNIX_EPOCH + day * 10;
+    assert!(check_due(None, now, day));
+    assert!(!check_due(Some(now - day / 2), now, day));
+    assert!(check_due(Some(now - day), now, day));
+    assert!(check_due(Some(now + day), now, day));
 }

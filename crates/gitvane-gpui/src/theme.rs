@@ -926,6 +926,7 @@ pub const MODEL_MIN_CONCURRENCY: usize =
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const UPDATE_CHECK_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
 pub const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+pub const UPDATE_CHECK_WAKE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 pub const DUE_BUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const CHIP_GAP_PX: f32 = 5.0;

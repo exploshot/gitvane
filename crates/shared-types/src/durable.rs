@@ -659,6 +659,8 @@ pub struct AppSettings {
     pub presence: PresenceSettings,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub setup_offered: bool,
+    #[serde(default, skip_serializing_if = "crate::app_update::VersionCheckSettings::is_default")]
+    pub version_check: crate::app_update::VersionCheckSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;

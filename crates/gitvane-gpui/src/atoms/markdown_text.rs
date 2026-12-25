@@ -16,7 +16,30 @@ use crate::{copy, theme};
 #[action(no_json)]
 pub struct OpenMarkdownLink(pub String);
 
+#[derive(Clone, Copy)]
+enum Pictures {
+    Loaded,
+    Blocked,
+}
+
+impl Pictures {
+    fn apply(self, view: TextView) -> TextView {
+        match self {
+            Self::Loaded => view,
+            Self::Blocked => view.image_source(|_| {
+                ImageSource::Custom(Arc::new(|_, _| {
+                    Some(Err(ImageCacheError::Asset(copy::MARKDOWN_REMOTE_IMAGE_BLOCKED.into())))
+                }))
+            }),
+        }
+    }
+}
+
 pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
+    extensions_with(preserve_hard_wraps, Pictures::Loaded)
+}
+
+fn extensions_with(preserve_hard_wraps: bool, pictures: Pictures) -> MarkdownExtensions {
     let palette = theme::palette();
     let mut extensions = MarkdownExtensions::default();
     if preserve_hard_wraps {
@@ -111,8 +134,9 @@ pub fn markdown_extensions(preserve_hard_wraps: bool) -> MarkdownExtensions {
                             .child(title),
                     )
                     .child(
-                        markdown_view(TextView::new(&state))
-                            .markdown_extensions(markdown_extensions(preserve_hard_wraps)),
+                        pictures
+                            .apply(markdown_view(TextView::new(&state)))
+                            .markdown_extensions(extensions_with(preserve_hard_wraps, pictures)),
                     )
             });
     }
@@ -160,11 +184,9 @@ fn markdown_view(view: TextView) -> TextView {
 }
 
 pub fn offline_markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
-    markdown_text(id, source).image_source(|_| {
-        ImageSource::Custom(Arc::new(|_, _| {
-            Some(Err(ImageCacheError::Asset(copy::MARKDOWN_REMOTE_IMAGE_BLOCKED.into())))
-        }))
-    })
+    Pictures::Blocked
+        .apply(markdown_view(TextView::markdown(id, source)))
+        .markdown_extensions(extensions_with(false, Pictures::Blocked))
 }
 
 pub fn written_markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {

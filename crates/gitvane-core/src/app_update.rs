@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use providers::app_releases::{AppRelease, AppReleaseList, list_app_releases};
 use semver::Version;
@@ -56,6 +57,13 @@ pub enum UpdateCheck {
     NotPublished,
     UpToDate,
     Available(AvailableUpdate),
+}
+
+pub fn check_due(last_attempt: Option<SystemTime>, now: SystemTime, interval: Duration) -> bool {
+    match last_attempt.map(|last| now.duration_since(last)) {
+        Some(Ok(elapsed)) => elapsed >= interval,
+        Some(Err(_)) | None => true,
+    }
 }
 
 pub fn tag_version(tag: &str) -> Option<Version> {

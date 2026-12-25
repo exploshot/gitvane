@@ -11,6 +11,8 @@ pub const UPDATE_CHECK_FAILED_LINE: &str = "The check failed; see Messages";
 pub const JOB_CHECKING_UPDATE: &str = "Checking for new versions";
 pub const UPDATE_CHECK_FAILED: &str = "Could not check for a new version";
 pub const UPDATE_STORE_FAILED: &str = "The version check settings could not be saved or read";
+pub const UPDATE_RECORD_UNREADABLE: &str =
+    "The saved version check record could not be read, so it is left unchanged";
 pub const UPDATE_TITLE: &str = "New version";
 pub const UPDATE_CLOSE: &str = "Close";
 pub const UPDATE_SKIP: &str = "Skip this version";

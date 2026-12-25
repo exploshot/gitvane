@@ -8,7 +8,7 @@ use shared_errors::{Error, Result};
 use crate::transport::bounded::read_capped;
 
 pub const APP_RELEASES_URL: &str =
-    "https://api.github.com/repos/exploshot/gitvane/releases?per_page=20";
+    "https://api.github.com/repos/exploshot/gitvane/releases?per_page=100";
 pub const APP_RELEASES_USER_AGENT: &str = "GitVane (version check)";
 const APP_RELEASES_ACCEPT: &str = "application/vnd.github+json";
 const PROVIDER: &str = "GitHub releases";

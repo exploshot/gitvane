@@ -935,6 +935,10 @@ impl AppShell {
     fn apply_footer_settings(&self, settings: &AppSettings, cx: &mut Context<Self>) {
         let show = settings.performance.show_engine_metrics;
         self.footer.update(cx, |footer, cx| footer.set_show_engine_metrics(show, cx));
+        if let Some(updates) = &self.updates {
+            let automatic = settings.version_check.automatic;
+            updates.update(cx, |updates, cx| updates.set_automatic(automatic, cx));
+        }
     }
 
     fn zoom(&mut self, zoom: InterfaceZoom, cx: &mut Context<Self>) {

@@ -5,9 +5,10 @@ use shared_errors::{CommitCause, Error};
 
 use crate::{
     GitEnvironmentPolicy,
-    commit_message::{clean_message, subject},
+    commit_message::{clean_message, reflog_subject},
+    open_change::OpenChange,
     programs::{
-        hooks::{HookCall, HookName, HookOutcome, run_hook},
+        hooks::{HookCall, HookName, HookOutcome, hook_installed, run_hook},
         signer::{SignedObject, Signer, signing_wanted},
     },
     repository::git_err,
@@ -40,6 +41,7 @@ pub(crate) enum CommitKind {
     Merge,
     PickContinue,
     Pick,
+    RevertContinue,
     Revert,
     Replay,
 }
@@ -394,7 +396,7 @@ fn move_head(
     new: Oid,
     expected: HeadSnapshot,
     who: &RawIdentity,
-    reflog: &str,
+    reflog: &[u8],
 ) -> Result<(), Error> {
     let mut transaction = crate::ref_transaction::transaction(repo, policy, OPERATION)?;
     transaction.lock_ref("HEAD")?;
@@ -445,7 +447,7 @@ fn move_head(
                 let mut branch_log =
                     repo.reflog(&branch).map_err(|error| git_err(OPERATION, error))?;
                 branch_log
-                    .append(new, &signature, Some(reflog))
+                    .append_bytes(new, &signature, Some(reflog))
                     .map_err(|error| git_err(OPERATION, error))?;
                 transaction.set_reflog(&branch, branch_log)?;
             }
@@ -454,7 +456,7 @@ fn move_head(
                 || repo.reference_has_log("HEAD").map_err(|error| git_err(OPERATION, error))?
             {
                 let mut log = repo.reflog("HEAD").map_err(|error| git_err(OPERATION, error))?;
-                log.append(new, &signature, Some(reflog))
+                log.append_bytes(new, &signature, Some(reflog))
                     .map_err(|error| git_err(OPERATION, error))?;
                 transaction.set_reflog("HEAD", log)?;
             }
@@ -473,13 +475,21 @@ pub(crate) struct CommitRequestDraft<'a> {
     pub clean_up: CleanUp,
     pub hooks: HookPolicy,
     pub allow_empty: bool,
-    pub reflog: String,
+    pub reflog: Vec<u8>,
 }
 
 pub(crate) struct WrittenCommit {
     pub oid: Oid,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+fn is_fast_replay(kind: CommitKind) -> bool {
+    matches!(kind, CommitKind::Pick | CommitKind::Revert | CommitKind::Merge | CommitKind::Replay)
+}
+
+fn retains_auto_merge(kind: CommitKind) -> bool {
+    matches!(kind, CommitKind::Pick | CommitKind::Revert | CommitKind::Replay)
 }
 
 pub(crate) fn commit_index(
@@ -496,6 +506,7 @@ pub(crate) fn commit_index_at(
     request: CommitRequestDraft<'_>,
     snapshot: HeadSnapshot,
 ) -> Result<WrittenCommit, Error> {
+    let change = OpenChange::begin(OPERATION)?;
     let expected = snapshot.oid;
     let committer = identity(repo, policy, false, request.committer_date)?;
     let author = match request.author {
@@ -542,27 +553,43 @@ pub(crate) fn commit_index_at(
     } else {
         clean_message(&initial_message, CleanUp::Whitespace, &comment)
     };
-    crate::atomic_write::publish(&message_path, &initial_message, false)
-        .map_err(|error| failure(&error.to_string()))?;
-    if let Some(source) = request.hooks.prepare {
-        let mut arguments = vec![message_path.as_os_str().to_owned()];
-        match source {
-            PrepareSource::Message => arguments.push("message".into()),
-            PrepareSource::Merge => arguments.push("merge".into()),
+    let hook_needs_message_file = (request.hooks.prepare.is_some()
+        && hook_installed(repo, HookName::PrepareCommitMsg)?)
+        || (request.hooks.commit_msg && hook_installed(repo, HookName::CommitMsg)?);
+    let persist_edit_message = !is_fast_replay(request.kind) || hook_needs_message_file;
+    let message = if persist_edit_message {
+        crate::atomic_write::publish(&message_path, &initial_message, false)
+            .map_err(|error| failure(&error.to_string()))?;
+        if let Some(source) = request.hooks.prepare {
+            let mut arguments = vec![message_path.as_os_str().to_owned()];
+            match source {
+                PrepareSource::Message => arguments.push("message".into()),
+                PrepareSource::Merge => arguments.push("merge".into()),
+            }
+            hooks.run(HookName::PrepareCommitMsg, arguments, None, true)?;
         }
-        hooks.run(HookName::PrepareCommitMsg, arguments, None, true)?;
-    }
-    if request.hooks.commit_msg {
-        hooks.run(HookName::CommitMsg, vec![message_path.as_os_str().to_owned()], None, true)?;
-    }
-    let file = fs::File::open(&message_path).map_err(|error| failure(&error.to_string()))?;
-    let mut message = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_MESSAGE_BYTES + 1), &mut message)
+        if request.hooks.commit_msg {
+            hooks.run(
+                HookName::CommitMsg,
+                vec![message_path.as_os_str().to_owned()],
+                None,
+                true,
+            )?;
+        }
+        let file = fs::File::open(&message_path).map_err(|error| failure(&error.to_string()))?;
+        let mut message = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, MAX_MESSAGE_BYTES + 1),
+            &mut message,
+        )
         .map_err(|error| failure(&error.to_string()))?;
-    if message.len() as u64 > MAX_MESSAGE_BYTES {
-        return Err(failure("commit message exceeds the maximum length"));
-    }
-    let message = clean_message(&message, mode, &comment);
+        if message.len() as u64 > MAX_MESSAGE_BYTES {
+            return Err(failure("commit message exceeds the maximum length"));
+        }
+        clean_message(&message, mode, &comment)
+    } else {
+        clean_message(&initial_message, mode, &comment)
+    };
     if message.is_empty() || message.contains(&0) {
         return Err(failure(EMPTY_MESSAGE));
     }
@@ -597,7 +624,9 @@ pub(crate) fn commit_index_at(
             Err(std::env::VarError::NotPresent) => action.to_owned(),
             Err(error) => return Err(failure(&error.to_string())),
         };
-        format!("{action}: {}", String::from_utf8_lossy(&subject(&draft.message)))
+        let mut bytes = format!("{action}: ").into_bytes();
+        bytes.extend_from_slice(&reflog_subject(&draft.message));
+        bytes
     } else {
         request.reflog
     };
@@ -611,7 +640,11 @@ pub(crate) fn commit_index_at(
         }
         Err(error) => hooks.stderr.extend_from_slice(format!("warning: {error}\n").as_bytes()),
     }
-    crate::operation_state::remove_branch_state(repo, policy)?;
+    if retains_auto_merge(request.kind) {
+        crate::operation_state::remove_branch_state_keeping_auto_merge(repo, policy)?;
+    } else {
+        crate::operation_state::remove_branch_state(repo, policy)?;
+    }
     if request.hooks.post_commit {
         hooks.run(HookName::PostCommit, Vec::new(), None, false)?;
     }
@@ -623,6 +656,7 @@ pub(crate) fn commit_index_at(
         let input = format!("{old} {oid}\n");
         hooks.run(HookName::PostRewrite, vec!["amend".into()], Some(input.as_bytes()), false)?;
     }
+    change.complete();
     Ok(WrittenCommit { oid, stdout: Vec::new(), stderr: hooks.stderr })
 }
 
@@ -909,9 +943,11 @@ fn rewrite_note(
     let draft = CommitDraft {
         tree,
         parents: vec![tip],
-        author: identity(repo, policy, true, None)?,
+        author: RawIdentity::from_signature(
+            &repo.find_commit(change.0).map_err(|error| git_err(OPERATION, error))?.author(),
+        ),
         committer: who.clone(),
-        message: b"Notes added by 'git notes copy'\n".to_vec(),
+        message: b"Notes added by 'git commit --amend'\n".to_vec(),
         encoding: None,
         extra_headers: Vec::new(),
         sign: false,
@@ -923,6 +959,6 @@ fn rewrite_note(
         reference,
         Some(note),
         tip,
-        "notes: Notes added by 'git notes copy'",
+        "notes: Notes added by 'git commit --amend'",
     )
 }

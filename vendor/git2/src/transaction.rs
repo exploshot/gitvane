@@ -57,10 +57,10 @@ impl<'repo> Transaction<'repo> {
         refname: &str,
         target: Oid,
         reflog_signature: Option<&Signature<'_>>,
-        reflog_message: &str,
+        reflog_message: impl AsRef<[u8]>,
     ) -> Result<(), Error> {
         let refname = CString::new(refname)?;
-        let reflog_message = CString::new(reflog_message)?;
+        let reflog_message = CString::new(reflog_message.as_ref())?;
         unsafe {
             try_call!(raw::git_transaction_set_target(
                 self.raw,
@@ -85,11 +85,11 @@ impl<'repo> Transaction<'repo> {
         refname: &str,
         target: &str,
         reflog_signature: Option<&Signature<'_>>,
-        reflog_message: &str,
+        reflog_message: impl AsRef<[u8]>,
     ) -> Result<(), Error> {
         let refname = CString::new(refname)?;
         let target = CString::new(target)?;
-        let reflog_message = CString::new(reflog_message)?;
+        let reflog_message = CString::new(reflog_message.as_ref())?;
         unsafe {
             try_call!(raw::git_transaction_set_symbolic_target(
                 self.raw,

@@ -33,7 +33,17 @@ impl<'repo> Reflog<'repo> {
         committer: &Signature<'_>,
         msg: Option<&str>,
     ) -> Result<(), Error> {
-        let msg = crate::opt_cstr(msg)?;
+        self.append_bytes(new_oid, committer, msg.map(str::as_bytes))
+    }
+
+    /// Adds an entry like `append`, with a message that may be any bytes.
+    pub fn append_bytes(
+        &mut self,
+        new_oid: Oid,
+        committer: &Signature<'_>,
+        msg: Option<&[u8]>,
+    ) -> Result<(), Error> {
+        let msg = msg.map(std::ffi::CString::new).transpose()?;
         unsafe {
             try_call!(raw::git_reflog_append(
                 self.raw,

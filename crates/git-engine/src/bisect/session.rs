@@ -289,8 +289,7 @@ fn switch_head(
         crate::tree_switch::IgnoredFiles::Overwrite,
     )
     .map_err(|error| invalid(&error.to_string()))?;
-    let signature = crate::caller_config::signature(repo, environment, false)
-        .map_err(|error| git_err(OPERATION, error))?;
+    let signature = crate::operation_state::reflog_identity(repo, environment)?;
     let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
     transaction.lock_ref("HEAD")?;
     let message = format!("checkout: moving from {previous_name} to {expression}");

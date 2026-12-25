@@ -20,6 +20,7 @@ use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
 use crate::open_change::IndexLock;
 use crate::path_identity::encode;
+use crate::promisor::{attach, prepare_checkout};
 use crate::repository::git_err;
 use crate::status::{SparsePatterns, edited_paths};
 use crate::validation::is_absent;
@@ -57,6 +58,7 @@ pub(crate) fn update_worktree(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    prepare_checkout(repo, environment, tree)?;
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let mut changes = changes(&diff)?;
@@ -71,7 +73,9 @@ pub(crate) fn fill_new_worktree(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    attach(repo, environment)?;
     let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    prepare_checkout(repo, environment, &tree)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
     let sparse = SparsePatterns::read(repo, &index)?;

@@ -1,5 +1,5 @@
 use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
-use shared_errors::Error;
+use shared_errors::{CommitCause, Error};
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
 };
@@ -9,6 +9,7 @@ use crate::commit_writer::{
 };
 use crate::diff::tree_diff;
 use crate::git_environment::GitEnvironmentPolicy;
+use crate::open_change::OpenChange;
 use crate::operation_state::WorktreeRef;
 use crate::repository::{git_err, open_repository};
 use crate::reset::{bounded_diff_paths, resolve_commit};
@@ -42,7 +43,9 @@ pub fn revert_commit(
     request: &RevertRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
+    let change = OpenChange::begin(REVERT)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
     if request.mainline_parent_index.is_none()
@@ -58,15 +61,25 @@ pub fn revert_commit(
     head_commit(&repo, &request.commit_oid)?;
     require_clean_worktree(&repo, &request.commit_oid)?;
     require_identity(&repo, &request.commit_oid, environment)?;
+    let parent = mainline_parent(&target, mainline)?;
+    prepare_revert_checkout(&repo, environment, &target, &parent)?;
     let options = StepOptions {
         action: StepAction::Revert { mainline },
         commit: true,
         drop_empty: false,
         allow_fast_forward: false,
         reflog: REFLOG_TAG,
+        merge_options: crate::merge_options::MergeOptions::default(),
     };
-    match run_step(&repo, environment, target.id(), options, &no_checkpoint)? {
-        StepResult::Committed(_) | StepResult::Skipped => head_outcome(&repo),
+    let step = match run_step(&repo, environment, target.id(), options, &no_checkpoint) {
+        Ok(step) => step,
+        Err(Error::Commit { detail, cause: CommitCause::HookRejected }) => {
+            return Err(Error::RevertRefused { commit_oid: request.commit_oid.clone(), detail });
+        }
+        Err(error) => return Err(error),
+    };
+    let result = match step {
+        StepResult::Committed(_) | StepResult::Skipped => Ok(head_outcome(&repo)?),
         StepResult::Conflict { paths, .. } => Err(Error::RevertConflict {
             commit_oid: request.commit_oid.clone(),
             paths: paths
@@ -78,7 +91,9 @@ pub fn revert_commit(
             commit_oid: request.commit_oid.clone(),
             detail: "the previous revert is now empty".to_owned(),
         }),
-    }
+    };
+    change.complete();
+    result
 }
 
 pub fn revert_no_commit(
@@ -86,7 +101,9 @@ pub fn revert_no_commit(
     request: &RevertRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
+    let change = OpenChange::begin(REVERT)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
     if request.mainline_parent_index.is_none()
@@ -100,9 +117,10 @@ pub fn revert_no_commit(
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     head_commit(&repo, &request.commit_oid)?;
+    let parent = mainline_parent(&target, mainline)?;
+    prepare_revert_checkout(&repo, environment, &target, &parent)?;
     let mut index = repo.index().map_err(|error| git_err(REVERT, error))?;
     let ours_tree_oid = index.write_tree_to(&repo).map_err(|error| git_err(REVERT, error))?;
-    let parent = mainline_parent(&target, mainline)?;
     let request_tree = MergeRequest {
         base: MergeBase::Tree {
             tree: target.tree_id(),
@@ -113,6 +131,7 @@ pub fn revert_no_commit(
             tree: parent.tree_id(),
             label: crate::sequencer::short_oid(parent.id()),
         },
+        options: crate::merge_options::MergeOptions::default(),
     };
     let merged = merge_trees(&repo, environment, &request_tree, &no_checkpoint)?;
     let head = head_commit(&repo, &request.commit_oid)?.id();
@@ -129,6 +148,7 @@ pub fn revert_no_commit(
             merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
         message.extend(crate::commit_message::conflict_comment(&paths, COMMENT_CHAR));
         write_state_file(&repo, MERGE_MSG_FILE, &message)?;
+        change.complete();
         return Err(Error::RevertConflict {
             commit_oid: request.commit_oid.clone(),
             paths: paths
@@ -138,13 +158,36 @@ pub fn revert_no_commit(
         });
     }
     write_state_file(&repo, MERGE_MSG_FILE, &message)?;
-    head_outcome(&repo)
+    let outcome = head_outcome(&repo)?;
+    change.complete();
+    Ok(outcome)
 }
 
 fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
     let head = repo.head().and_then(|head| head.peel_to_commit());
     let oid = head.map_err(|err| git_err(REVERT, err))?.id();
     Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
+}
+
+fn checkout_tree<'repo>(
+    repo: &'repo Repository,
+    commit: &Commit<'repo>,
+) -> Result<git2::Tree<'repo>, Error> {
+    match commit.tree() {
+        Ok(tree) => Ok(tree),
+        Err(error) => Err(crate::promisor::object_lookup_error(repo, commit.id(), REVERT, error)?),
+    }
+}
+
+fn prepare_revert_checkout(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    target: &Commit<'_>,
+    parent: &Commit<'_>,
+) -> Result<(), Error> {
+    crate::promisor::prepare_checkout(repo, environment, &checkout_tree(repo, target)?)?;
+    crate::promisor::prepare_checkout(repo, environment, &checkout_tree(repo, parent)?)?;
+    Ok(())
 }
 
 pub fn revert_commit_aborting_conflicts(
@@ -165,7 +208,9 @@ pub fn continue_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
+    let change = OpenChange::begin(REVERT)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
     require_no_conflicts(&repo)?;
     let message = read_merge_message(&repo)?;
@@ -175,12 +220,12 @@ pub fn continue_revert(
         .map(|commit| commit.id())
         .map_err(|error| git_err(REVERT, error))?;
     let draft = CommitRequestDraft {
-        kind: CommitKind::Revert,
+        kind: CommitKind::RevertContinue,
         parents: vec![head],
         author: None,
         committer_date: None,
         message,
-        clean_up: CleanUp::Strip,
+        clean_up: CleanUp::Whitespace,
         hooks: HookPolicy {
             pre: None,
             prepare: Some(PrepareSource::Message),
@@ -188,13 +233,14 @@ pub fn continue_revert(
             post_commit: true,
         },
         allow_empty: false,
-        reflog: REFLOG_TAG.to_owned(),
+        reflog: Vec::new(),
     };
     let written = commit_index(&repo, environment, draft)?;
     let mut outcome = head_outcome(&repo)?;
     if !written.stderr.is_empty() {
         outcome.stderr = Some(String::from_utf8_lossy(&written.stderr).into_owned());
     }
+    change.complete();
     Ok(outcome)
 }
 
@@ -202,7 +248,9 @@ pub fn abort_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
+    let change = OpenChange::begin(REVERT)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
     let moved = sequence_head_moved(&repo)?;
     let head = repo
@@ -219,10 +267,12 @@ pub fn abort_revert(
         Some(head),
     )?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
-    Ok(CommitOutcome {
+    let outcome = CommitOutcome {
         stderr: moved.then_some(HEAD_RESTORED_NOTE.to_owned()),
         ..head_outcome(&repo)?
-    })
+    };
+    change.complete();
+    Ok(outcome)
 }
 
 fn require_identity(

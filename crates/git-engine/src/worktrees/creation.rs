@@ -561,14 +561,21 @@ pub(crate) fn run_post_checkout_hook(
     #[cfg(unix)]
     match rustix::fs::access(&hook, Access::EXEC_OK) {
         Ok(()) => {}
-        Err(Errno::NOENT | Errno::ACCESS) => return Ok(()),
+        Err(Errno::NOENT | Errno::ACCESS | Errno::NOTDIR) => return Ok(()),
         Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
     }
     #[cfg(not(unix))]
     match std::fs::metadata(&hook) {
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Err(worktree_err(ADD_OPERATION, "post-checkout hook is not a file")),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(());
+        }
         Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
     }
     let old_oid = old_oid.to_string();

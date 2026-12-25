@@ -268,6 +268,12 @@ GIT_EXTERN(int) git_remote_set_advertisement_limits(
 	git_remote *remote, size_t max_bytes, size_t max_refs);
 
 /**
+ * Ask the server to leave out blobs that are not requested by id, when it
+ * supports filters.
+ */
+GIT_EXTERN(int) git_remote_set_omit_blobs(git_remote *remote, int omit_blobs);
+
+/**
  * Get the remote's url for pushing.
  *
  * If url.*.pushInsteadOf has been configured for this URL, it

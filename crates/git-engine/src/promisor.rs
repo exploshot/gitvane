@@ -1,0 +1,290 @@
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use git2::{
+    Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Repository,
+    RepositoryInitOptions, Tree, TreeWalkMode,
+};
+use shared_errors::Error;
+
+use crate::GitEnvironmentPolicy;
+use crate::credentials::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
+use crate::external_filter::cancellation;
+use crate::git_environment::optional_config;
+use crate::remotes::{PromisedObjects, fetch_promised_objects};
+use crate::repository::{git_err, open_repository_path};
+use crate::status::SparsePatterns;
+
+const OPERATION: &str = "promised_objects";
+const PARTIAL_CLONE_KEY: &str = "extensions.partialclone";
+const PROMISOR_PATTERN: &str = "^remote\\..*\\.promisor$";
+const REMOTE_PREFIX: &str = "remote.";
+const PROMISOR_SUFFIX: &str = ".promisor";
+const ATTRIBUTES_FILE: &[u8] = b".gitattributes";
+const OBJECTS_DIRECTORY: &str = "objects";
+const PACK_DIRECTORY: &str = "pack";
+const QUARANTINE_PREFIX: &str = "tmp_objdir-promisor-";
+const PACK_EXTENSION: &str = "pack";
+const INDEX_EXTENSION: &str = "idx";
+const PROMISOR_EXTENSION: &str = "promisor";
+const MAX_WANTED_OBJECTS: usize = 4096;
+const NOT_REQUESTED: &str = "it was not requested, because this operation does not use the network";
+const NOT_SENT: &str = "the remote did not send it";
+const STATE_UNAVAILABLE: &str = "the state of the object request is unavailable";
+const CREDENTIALS_ALREADY_SET: &str = "the credentials for missing objects are already set";
+const UNNAMED_PACK: &str = "a fetched pack has no name";
+
+static CREDENTIALS: OnceLock<Arc<dyn RepositoryCredentials>> = OnceLock::new();
+
+thread_local! {
+    static REFUSED: RefCell<Option<(String, Error)>> = const { RefCell::new(None) };
+}
+
+pub fn configure_promisor_credentials(
+    credentials: Arc<dyn RepositoryCredentials>,
+) -> Result<(), Error> {
+    CREDENTIALS
+        .set(credentials)
+        .map_err(|_| Error::Validation { reason: CREDENTIALS_ALREADY_SET.to_owned() })
+}
+
+fn failed(error: git2::Error) -> Error {
+    git_err(OPERATION, error)
+}
+
+fn file_error(path: &Path, error: std::io::Error) -> Error {
+    Error::Repo { operation: OPERATION, path: Some(path.to_path_buf()), detail: error.to_string() }
+}
+
+fn missing(oid: Oid, remote: &str, detail: String) -> Error {
+    Error::PartialCloneObjectMissing { oid: oid.to_string(), remote: remote.to_owned(), detail }
+}
+
+pub(crate) fn refused_object(error: &git2::Error) -> Option<Error> {
+    if error.code() != ErrorCode::NotFound || error.class() != ErrorClass::Odb {
+        return None;
+    }
+    REFUSED.with_borrow(|refused| {
+        refused
+            .as_ref()
+            .filter(|(oid, _)| error.message().contains(oid.as_str()))
+            .map(|(_, refusal)| refusal.clone())
+    })
+}
+
+pub(crate) fn object_lookup_error(
+    repo: &Repository,
+    oid: Oid,
+    operation: &'static str,
+    error: git2::Error,
+) -> Result<Error, Error> {
+    if let Some(refusal) = refused_object(&error) {
+        return Ok(refusal);
+    }
+    if error.code() == ErrorCode::NotFound
+        && let Some(remote) = promisor_remote(repo)?
+    {
+        return Ok(missing(oid, &remote, NOT_REQUESTED.to_owned()));
+    }
+    Ok(git_err(operation, error))
+}
+
+fn promisor_remote(repo: &Repository) -> Result<Option<String>, Error> {
+    let config = repo.config().map_err(failed)?;
+    match optional_config(config.get_string(PARTIAL_CLONE_KEY), OPERATION)? {
+        Some(name) if !name.is_empty() => Ok(Some(name)),
+        _ => flagged_remote(&config),
+    }
+}
+
+fn flagged_remote(config: &Config) -> Result<Option<String>, Error> {
+    let mut entries = config.entries(Some(PROMISOR_PATTERN)).map_err(failed)?;
+    while let Some(entry) = entries.next() {
+        let key = entry.map_err(failed)?.name().map_err(failed)?.to_owned();
+        if optional_config(config.get_bool(&key), OPERATION)? == Some(true)
+            && let Some(name) =
+                key.strip_prefix(REMOTE_PREFIX).and_then(|name| name.strip_suffix(PROMISOR_SUFFIX))
+        {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+struct Promisor {
+    git_directory: PathBuf,
+    remote_name: String,
+    environment: GitEnvironmentPolicy,
+}
+
+pub(crate) fn attach(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+    attached(repo, environment).map(|_| ())
+}
+
+fn attached(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<Promisor>, Error> {
+    let Some(remote_name) = promisor_remote(repo)? else {
+        return Ok(None);
+    };
+    let promisor = |remote_name| Promisor {
+        git_directory: repo.path().to_path_buf(),
+        remote_name,
+        environment,
+    };
+    let supplier = promisor(remote_name.clone());
+    let refusals = Mutex::new(HashMap::new());
+    repo.odb()
+        .and_then(|odb| odb.set_missing_object_callback(move |oid| supplier.supply(&refusals, oid)))
+        .map_err(failed)?;
+    Ok(Some(promisor(remote_name)))
+}
+
+pub(crate) fn prepare_checkout(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    tree: &Tree<'_>,
+) -> Result<(), Error> {
+    let Some(promisor) = attached(repo, environment)? else {
+        return Ok(());
+    };
+    let index = repo.index().map_err(failed)?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let mut wanted = BTreeSet::new();
+    tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(ObjectType::Blob) {
+            let path = [root.as_bytes(), entry.name_bytes()].concat();
+            if entry.name_bytes() == ATTRIBUTES_FILE
+                || !sparse.is_configured()
+                || sparse.contains(&path)
+            {
+                wanted.insert(entry.id());
+            }
+        }
+        0
+    })
+    .map_err(failed)?;
+    promisor.fetch_absent(repo, wanted)
+}
+
+impl Promisor {
+    fn supply(&self, refusals: &Mutex<HashMap<Oid, Error>>, oid: Oid) -> bool {
+        let outcome = match refusals.lock() {
+            Ok(mut refusals) => match refusals.get(&oid) {
+                Some(refusal) => Err(refusal.clone()),
+                None => self.fetch(&[oid]).inspect_err(|refusal| {
+                    refusals.insert(oid, refusal.clone());
+                }),
+            },
+            Err(_) => Err(missing(oid, &self.remote_name, STATE_UNAVAILABLE.to_owned())),
+        };
+        match outcome {
+            Ok(()) => true,
+            Err(refusal) => {
+                REFUSED.set(Some((oid.to_string(), refusal)));
+                false
+            }
+        }
+    }
+
+    fn fetch_absent(&self, repo: &Repository, wanted: BTreeSet<Oid>) -> Result<(), Error> {
+        let odb = repo.odb().map_err(failed)?;
+        odb.refresh().map_err(failed)?;
+        let absent: Vec<Oid> = wanted
+            .into_iter()
+            .filter(|oid| !odb.exists_ext(*oid, OdbLookupFlags::NO_REFRESH))
+            .collect();
+        for batch in absent.chunks(MAX_WANTED_OBJECTS) {
+            self.fetch(batch)?;
+        }
+        odb.refresh().map_err(failed)
+    }
+
+    fn fetch(&self, wanted: &[Oid]) -> Result<(), Error> {
+        let Some(first) = wanted.first() else {
+            return Ok(());
+        };
+        cancellation()?;
+        REFUSED.set(None);
+        let absent = self.fetch_pack(wanted).map_err(|error| match cancellation() {
+            Ok(()) => missing(*first, &self.remote_name, error.to_string()),
+            Err(cancelled) => cancelled,
+        })?;
+        match absent {
+            Some(oid) => Err(missing(oid, &self.remote_name, NOT_SENT.to_owned())),
+            None => Ok(()),
+        }
+    }
+
+    fn fetch_pack(&self, wanted: &[Oid]) -> Result<Option<Oid>, Error> {
+        let repo = open_repository_path(&self.git_directory)?;
+        crate::caller_config::apply(&repo, self.environment)?;
+        let objects = repo.commondir().join(OBJECTS_DIRECTORY);
+        let directory = tempfile::Builder::new()
+            .prefix(QUARANTINE_PREFIX)
+            .tempdir_in(&objects)
+            .map_err(|error| file_error(&objects, error))?;
+        let mut options = RepositoryInitOptions::new();
+        options.bare(true).external_template(false).object_format(repo.object_format());
+        let quarantine = Repository::init_opts(directory.path(), &options).map_err(failed)?;
+        let config = repo.config().map_err(failed)?;
+        quarantine.set_config(&config).map_err(failed)?;
+        let source: Arc<dyn CredentialSource> = match CREDENTIALS.get() {
+            Some(credentials) => {
+                credentials.for_repository(repo.path(), Arc::new(AtomicBool::new(false)))
+            }
+            None => Arc::new(MissingCredentialSource),
+        };
+        let packs = directory.path().join(OBJECTS_DIRECTORY).join(PACK_DIRECTORY);
+        fetch_promised_objects(
+            &PromisedObjects {
+                repo: &repo,
+                quarantine: &quarantine,
+                packs: &packs,
+                remote_name: &self.remote_name,
+                environment: self.environment,
+                wanted,
+            },
+            source.as_ref(),
+            &|| cancellation().is_err(),
+        )?;
+        let odb = quarantine.odb().map_err(failed)?;
+        odb.refresh().map_err(failed)?;
+        if let Some(absent) = wanted.iter().find(|oid| !odb.exists(**oid)) {
+            return Ok(Some(*absent));
+        }
+        keep_packs(&packs, &objects.join(PACK_DIRECTORY))?;
+        Ok(None)
+    }
+}
+
+fn keep_packs(fetched: &Path, kept: &Path) -> Result<(), Error> {
+    fs::create_dir_all(kept).map_err(|error| file_error(kept, error))?;
+    for entry in fs::read_dir(fetched).map_err(|error| file_error(fetched, error))? {
+        let pack = entry.map_err(|error| file_error(fetched, error))?.path();
+        if pack.extension() != Some(OsStr::new(PACK_EXTENSION)) {
+            continue;
+        }
+        let name = pack
+            .file_name()
+            .ok_or_else(|| Error::Validation { reason: UNNAMED_PACK.to_owned() })?;
+        let target = kept.join(name);
+        let promise = target.with_extension(PROMISOR_EXTENSION);
+        if !promise.try_exists().map_err(|error| file_error(&promise, error))? {
+            fs::write(&promise, []).map_err(|error| file_error(&promise, error))?;
+        }
+        for extension in [PACK_EXTENSION, INDEX_EXTENSION] {
+            let target = target.with_extension(extension);
+            fs::rename(pack.with_extension(extension), &target)
+                .map_err(|error| file_error(&target, error))?;
+        }
+    }
+    Ok(())
+}

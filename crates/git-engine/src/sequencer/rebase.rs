@@ -8,19 +8,22 @@ use shared_errors::{Error, ProgramRole, RebasedLeft};
 use crate::{
     GitEnvironmentPolicy,
     autostash::{AutostashEnd, AutostashFile, apply_autostash, create_autostash},
-    caller_config,
     commit_writer::{
         CleanUp, CommitDraft, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource,
         RawIdentity, commit_index, identity, set_date, write_commit_object,
     },
+    merge_options::MergeOptions,
+    open_change::OpenChange,
     operation_state::{
-        MergeState, StateDirectory, WorktreeRef, quote_shell, remove_worktree_ref, unquote_shell,
+        MergeState, StateDirectory, WorktreeRef, quote_shell, remove_branch_state,
+        remove_branch_state_keeping_auto_merge, remove_worktree_ref, unquote_shell,
         write_worktree_ref,
     },
     programs::{
         self, Invocation, Program, ProgramLimits,
         hooks::{HookCall, HookName, HookOutcome, run_hook},
     },
+    promisor::{attach, object_lookup_error, prepare_checkout},
     ref_transaction::{self, transaction},
     repository::git_err,
     sequencer::{StepAction, StepOptions, StepResult, run_step},
@@ -61,6 +64,7 @@ pub(crate) fn start(
     policy: GitEnvironmentPolicy,
     request: Start<'_>,
 ) -> Result<(), Error> {
+    attach(repo, policy)?;
     let original = head(repo)?;
     let name = head_name(repo)?;
     let autostash = request.autostash || config_bool(repo, "rebase.autoStash", false)?;
@@ -140,6 +144,8 @@ pub(crate) fn start(
     if !autostash {
         require_clean(repo)?;
     }
+    prepare_rebase_checkout(repo, policy, request.onto, &commits)?;
+    let change = OpenChange::begin(OPERATION)?;
     files.create()?;
     let prepared = (|| {
         files.write("head-name", format!("{name}\n").as_bytes())?;
@@ -185,6 +191,7 @@ pub(crate) fn start(
         true,
     )?;
     drop(session);
+    change.complete();
     drive(repo, policy, request.action)
 }
 
@@ -194,6 +201,7 @@ pub(crate) fn resume(
     skip: bool,
     action: &str,
 ) -> Result<(), Error> {
+    let change = OpenChange::begin(OPERATION)?;
     if StateDirectory::open(repo, "rebase-apply").exists() {
         import_apply_session(repo, policy)?;
     }
@@ -216,6 +224,7 @@ pub(crate) fn resume(
             session.with_options(|| session.complete_stop())?;
         }
     }
+    change.complete();
     drive(repo, policy, action)
 }
 
@@ -231,7 +240,11 @@ pub(crate) fn abort(
     let name = read_text(&files, "head-name")?;
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
         require_clean(repo)?;
-        return files.remove_all();
+        let change = OpenChange::begin(OPERATION)?;
+        files.remove_all()?;
+        remove_branch_state(repo, policy)?;
+        change.complete();
+        return Ok(());
     }
     if name != DETACHED && name != HEAD {
         if !name.starts_with("refs/heads/") || !Reference::is_valid_name(&name) {
@@ -241,6 +254,7 @@ pub(crate) fn abort(
             return Err(failure("original branch moved during rebase; abort retained the session"));
         }
     }
+    let change = OpenChange::begin(OPERATION)?;
     tree_switch::reset_worktree_to(repo, policy, original)?;
     tree_switch::reset_index_to(repo, policy, original)?;
     let session = Session { repo, policy, files, action: action.to_owned() };
@@ -257,7 +271,10 @@ pub(crate) fn abort(
         if directory == DIRECTORY { AutostashFile::Rebase } else { AutostashFile::ApplyRebase };
     let result = apply_autostash(repo, policy, from)?;
     StateDirectory::open(repo, directory).remove_all()?;
-    report_autostash(result)
+    remove_branch_state(repo, policy)?;
+    report_autostash(result)?;
+    change.complete();
+    Ok(())
 }
 
 fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
@@ -342,40 +359,65 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
         };
         let bytes = required(&session.files, TODO)?;
         let lines = todo::parse(&bytes)?;
+        let change = OpenChange::begin(OPERATION)?;
         let Some(line) = lines.first() else {
             session.finish()?;
             drop(session);
             let result = apply_autostash(repo, policy, AutostashFile::Rebase)?;
             StateDirectory::open(repo, DIRECTORY).remove_all()?;
-            return report_autostash(result);
+            report_autostash(result)?;
+            change.complete();
+            return Ok(());
         };
         let pause = session.with_options(|| session.execute(line))?;
         session.consume(line, &bytes[line.raw.len()..])?;
         if pause {
             session.files.remove_file(HEAD_BEFORE)?;
+            change.complete();
             return Err(failure("rebase paused; continue, skip or abort the retained session"));
         }
+        change.complete();
     }
 }
 
+pub(crate) enum RebaseStrategy {
+    Merge(MergeOptions),
+    Ours,
+}
+
 impl Session<'_> {
+    fn rebase_strategy(&self) -> Result<RebaseStrategy, Error> {
+        let strategy = match self.files.read("strategy")? {
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .map_err(|error| failure(&error.to_string()))?
+                .trim()
+                .to_owned(),
+            None => String::new(),
+        };
+        if strategy == "ours" {
+            return Ok(RebaseStrategy::Ours);
+        }
+        if !strategy.is_empty() && !matches!(strategy.as_str(), "ort" | "recursive" | "resolve") {
+            return Err(failure(&format!(
+                "unsupported rebase strategy: {strategy}; session retained"
+            )));
+        }
+        let options = match self.files.read("strategy_opts")? {
+            Some(bytes) => crate::merge_options::parse_strategy_options(&bytes)?,
+            None => MergeOptions::default(),
+        };
+        Ok(RebaseStrategy::Merge(options))
+    }
+
+    fn merge_options(&self) -> Result<MergeOptions, Error> {
+        match self.rebase_strategy()? {
+            RebaseStrategy::Merge(options) => Ok(options),
+            RebaseStrategy::Ours => Ok(MergeOptions::default()),
+        }
+    }
+
     fn with_options<T>(&self, run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        if let Some(strategy) = self.files.read("strategy")? {
-            let strategy =
-                std::str::from_utf8(&strategy).map_err(|error| failure(&error.to_string()))?.trim();
-            if !matches!(strategy, "ort" | "recursive") {
-                return Err(failure(&format!(
-                    "unsupported rebase strategy: {strategy}; session retained"
-                )));
-            }
-        }
-        if let Some(options) = self.files.read("strategy_opts")?
-            && !options.trim_ascii().is_empty()
-        {
-            return Err(failure(
-                "rebase strategy options need merge-engine support; session retained",
-            ));
-        }
+        self.rebase_strategy()?;
         let Some(signing) = self.files.read("gpg_sign_opt")? else { return run() };
         let signing =
             std::str::from_utf8(&signing).map_err(|error| failure(&error.to_string()))?.trim_end();
@@ -464,6 +506,17 @@ impl Session<'_> {
         }
         self.prepare_stop(oid)?;
         let original = self.repo.find_commit(oid).map_err(git_failure)?;
+        if matches!(self.rebase_strategy()?, RebaseStrategy::Ours) {
+            let new = self.commit(
+                original.message_bytes().to_vec(),
+                Some(RawIdentity::from_signature(&original.author())),
+                vec![current],
+                "pick",
+                true,
+            )?;
+            self.rewritten(oid, new)?;
+            return self.clear_stop();
+        }
         let fast_forward = original.parent_count() == 1
             && original.parent_id(0).map_err(git_failure)? == current
             && self.files.read("gpg_sign_opt")?.is_none();
@@ -475,9 +528,10 @@ impl Session<'_> {
                 oid,
                 IgnoredFiles::Keep,
             )?;
-            let summary =
-                String::from_utf8_lossy(&crate::commit_message::subject(original.message_bytes()))
-                    .into_owned();
+            let summary = String::from_utf8_lossy(&crate::commit_message::reflog_subject(
+                original.message_bytes(),
+            ))
+            .into_owned();
             self.detach(oid, &format!("{} (pick): {summary}", self.action))?;
             self.rewritten(oid, oid)?;
             return self.clear_stop();
@@ -495,6 +549,7 @@ impl Session<'_> {
                     label: HEAD.to_owned(),
                 },
                 theirs: MergeSide { tree: original.tree_id(), label: oid.to_string() },
+                options: self.merge_options()?,
             };
             let merged = merge_trees(self.repo, self.policy, &request, &|| Ok(()))?;
             apply_merge(self.repo, self.policy, current, &merged, IgnoredFiles::Keep)?;
@@ -550,6 +605,7 @@ impl Session<'_> {
                 drop_empty: true,
                 allow_fast_forward: true,
                 reflog: &reflog,
+                merge_options: self.merge_options()?,
             },
             &|| Ok(()),
         )?;
@@ -790,6 +846,7 @@ impl Session<'_> {
                 drop_empty: false,
                 allow_fast_forward: false,
                 reflog: &reflog,
+                merge_options: self.merge_options()?,
             },
             &|| Ok(()),
         )?;
@@ -821,8 +878,8 @@ impl Session<'_> {
         step: &str,
         allow_empty: bool,
     ) -> Result<Oid, Error> {
-        let summary =
-            String::from_utf8_lossy(&crate::commit_message::subject(&message)).into_owned();
+        let mut reflog = format!("{} ({step}): ", self.action).into_bytes();
+        reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
         let result = commit_index(
             self.repo,
             self.policy,
@@ -840,7 +897,7 @@ impl Session<'_> {
                     post_commit: true,
                 },
                 allow_empty,
-                reflog: format!("{} ({step}): {summary}", self.action),
+                reflog,
             },
         )?;
         Ok(result.oid)
@@ -952,7 +1009,11 @@ impl Session<'_> {
         MergeState { heads: others.clone(), mode: Some("no-ff"), message: message.clone() }
             .write(self.repo)?;
         let mut tree = self.repo.find_commit(current).map_err(git_failure)?.tree_id();
+        let ours_strategy = matches!(self.rebase_strategy()?, RebaseStrategy::Ours);
         for (index, other) in others.iter().enumerate() {
+            if ours_strategy {
+                continue;
+            }
             let bases: Vec<Oid> = match self.repo.merge_bases(current, *other) {
                 Ok(bases) => bases.iter().copied().collect(),
                 Err(error) if error.code() == ErrorCode::NotFound => Vec::new(),
@@ -975,6 +1036,7 @@ impl Session<'_> {
                     tree: self.repo.find_commit(*other).map_err(git_failure)?.tree_id(),
                     label: labels[index].clone(),
                 },
+                options: self.merge_options()?,
             };
             let merged = merge_trees(self.repo, self.policy, &request, &|| Ok(()))?;
             if !merged.conflicts.is_empty() {
@@ -1077,8 +1139,7 @@ impl Session<'_> {
         for file in ["stopped-sha", "amend", "author-script", "message", "patch", HEAD_BEFORE] {
             self.files.remove_file(file)?;
         }
-        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
-        crate::operation_state::remove_branch_state(self.repo, self.policy)
+        crate::operation_state::remove_branch_state_keeping_auto_merge(self.repo, self.policy)
     }
 
     fn finish(&self) -> Result<(), Error> {
@@ -1114,12 +1175,12 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
+        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
         self.clear_stop()
     }
 
     fn detach(&self, oid: Oid, message: &str) -> Result<(), Error> {
-        let signature =
-            caller_config::signature(self.repo, self.policy, false).map_err(git_failure)?;
+        let signature = crate::operation_state::reflog_identity(self.repo, self.policy)?;
         let mut update = transaction(self.repo, self.policy, OPERATION)?;
         update.lock_ref(HEAD)?;
         update.set_target(HEAD, oid, Some(&signature), message)?;
@@ -1127,8 +1188,7 @@ impl Session<'_> {
     }
 
     fn restore_head(&self, oid: Oid, name: &str, message: &str, finish: bool) -> Result<(), Error> {
-        let signature =
-            caller_config::signature(self.repo, self.policy, false).map_err(git_failure)?;
+        let signature = crate::operation_state::reflog_identity(self.repo, self.policy)?;
         let mut update = transaction(self.repo, self.policy, OPERATION)?;
         update.lock_ref(HEAD)?;
         if name == DETACHED || name == "HEAD" {
@@ -1427,6 +1487,36 @@ fn config_contents(config: &Config) -> Result<String, Error> {
 
 fn git_failure(error: git2::Error) -> Error {
     git_err(OPERATION, error)
+}
+
+fn prepare_commit_checkout(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    oid: Oid,
+) -> Result<(), Error> {
+    let tree = match repo.find_commit(oid).and_then(|commit| commit.tree()) {
+        Ok(tree) => tree,
+        Err(error) => return Err(object_lookup_error(repo, oid, OPERATION, error)?),
+    };
+    prepare_checkout(repo, policy, &tree)
+}
+
+fn prepare_rebase_checkout(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    onto: Oid,
+    commits: &[Oid],
+) -> Result<(), Error> {
+    prepare_commit_checkout(repo, policy, onto)?;
+    for &oid in commits {
+        prepare_commit_checkout(repo, policy, oid)?;
+        let commit = repo.find_commit(oid).map_err(git_failure)?;
+        if commit.parent_count() > 0 {
+            let parent = commit.parent_id(0).map_err(git_failure)?;
+            prepare_commit_checkout(repo, policy, parent)?;
+        }
+    }
+    Ok(())
 }
 fn failure(detail: &str) -> Error {
     Error::Git { operation: OPERATION, detail: detail.to_owned() }

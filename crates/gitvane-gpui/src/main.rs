@@ -29,6 +29,7 @@ use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
+use providers::git_config_credentials::GitConfigCredentials;
 use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -72,6 +73,9 @@ fn main() {
     workspace_runtime::agent_run_launch::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        fail(STAGE_NETWORK, error);
+    }
+    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         fail(STAGE_NETWORK, error);
     }
     let clock = StartupClock::start();

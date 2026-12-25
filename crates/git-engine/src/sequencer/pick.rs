@@ -17,6 +17,7 @@ use super::{StepAction, StepOptions, StepResult, step_worktree_ref};
 const OPERATION: &str = "sequencer_pick";
 const COMMENT_CHAR: &str = "#";
 const MERGE_MSG_FILE: &str = "MERGE_MSG";
+const COMMIT_EDITMSG_FILE: &str = "COMMIT_EDITMSG";
 const PICK_REQUIRES_SINGLE_PARENT: &str = "cherry-pick requires a non-merge commit";
 const REVERT_MAINLINE_REQUIRED: &str = "revert of a merge commit requires a mainline parent";
 const REVERT_MAINLINE_INVALID: &str = "mainline parent index is out of range";
@@ -43,7 +44,7 @@ pub(crate) fn run_step(
     let worktree_ref = step_worktree_ref(&options.action);
     write_worktree_ref(repo, policy, worktree_ref, oid)?;
     if trees.ours.id() == trees.theirs.id() {
-        remove_worktree_ref(repo, policy, worktree_ref)?;
+        pause_as_empty(repo, policy, trees.ours.id(), &commit, &options.action)?;
         return Ok(StepResult::Empty { oid });
     }
     let merged = if options.allow_fast_forward && trees.ours.id() == trees.base.id() {
@@ -53,6 +54,7 @@ pub(crate) fn run_step(
             base: MergeBase::Tree { tree: trees.base.id(), label: trees.base_label.clone() },
             ours: MergeSide { tree: trees.ours.id(), label: "HEAD".to_owned() },
             theirs: MergeSide { tree: trees.theirs.id(), label: trees.theirs_label.clone() },
+            options: options.merge_options.clone(),
         };
         merge_trees(repo, policy, &request, checkpoint)?
     };
@@ -74,6 +76,8 @@ pub(crate) fn run_step(
     if merged.tree == head_commit.tree_id() {
         if options.drop_empty {
             remove_worktree_ref(repo, policy, worktree_ref)?;
+        } else {
+            pause_as_empty(repo, policy, merged.tree, &commit, &options.action)?;
         }
         return Ok(StepResult::Empty { oid });
     }
@@ -167,6 +171,8 @@ fn step_commit_draft<'a>(
         StepAction::Pick => (CommitKind::Pick, Some(RawIdentity::from_signature(&commit.author()))),
         StepAction::Revert { .. } => (CommitKind::Revert, None),
     };
+    let mut reflog = format!("{}: ", options.reflog).into_bytes();
+    reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
     Ok(CommitRequestDraft {
         kind,
         parents: vec![head_commit.id()],
@@ -181,7 +187,7 @@ fn step_commit_draft<'a>(
             post_commit: true,
         },
         allow_empty: false,
-        reflog: options.reflog.to_owned(),
+        reflog,
     })
 }
 
@@ -192,4 +198,34 @@ fn write_merge_message(repo: &Repository, message: &[u8]) -> Result<(), Error> {
         path: Some(path),
         detail: error.to_string(),
     })
+}
+
+fn write_commit_editmsg(repo: &Repository, message: &[u8]) -> Result<(), Error> {
+    let path = repo.path().join(COMMIT_EDITMSG_FILE);
+    atomic_write::publish(&path, message, false).map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: Some(path),
+        detail: error.to_string(),
+    })
+}
+
+fn with_trailing_newline(message: Vec<u8>) -> Vec<u8> {
+    let mut message = message;
+    if !message.ends_with(b"\n") {
+        message.push(b'\n');
+    }
+    message
+}
+
+fn pause_as_empty(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tree: Oid,
+    commit: &Commit<'_>,
+    action: &StepAction,
+) -> Result<(), Error> {
+    write_worktree_ref(repo, policy, crate::operation_state::WorktreeRef::AutoMerge, tree)?;
+    let message = with_trailing_newline(step_message(commit, action)?);
+    write_merge_message(repo, &message)?;
+    write_commit_editmsg(repo, &message)
 }

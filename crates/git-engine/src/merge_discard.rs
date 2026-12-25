@@ -9,6 +9,7 @@ use shared_types::{DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus};
 use crate::discard::{DiscardRequest, Files, capture_around, marked_changes};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge::{head_oid, process_error, remove_structural_merge_record};
+use crate::open_change::OpenChange;
 use crate::repository::{git_err, open_repository};
 use crate::reset::{PathSet, diff_paths, reset_hard_affected_paths, resized_paths};
 
@@ -27,6 +28,7 @@ pub(crate) fn discard_merge(
     confirm_without_backup: bool,
     confirmed_unsaved_paths: &[String],
 ) -> Result<MergeOutcome, Error> {
+    let change = OpenChange::begin(OPERATION)?;
     let mut repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
@@ -65,14 +67,16 @@ pub(crate) fn discard_merge(
     if after_repo.state() != RepositoryState::Clean {
         return Err(process_error(MERGE_STATE_REMAINS.to_owned()));
     }
-    Ok(MergeOutcome {
+    let outcome = MergeOutcome {
         local_changes: None,
         status: MergeStatus::Aborted,
         head_oid: head_oid(&after_repo)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
         discard,
-    })
+    };
+    change.complete();
+    Ok(outcome)
 }
 
 fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {

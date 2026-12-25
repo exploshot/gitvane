@@ -839,6 +839,9 @@ pub(crate) fn safe_checkout(
     target: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    crate::promisor::attach(repo, environment)?;
+    let tree = object.peel_to_tree().map_err(|err| git_err(CHECKOUT, err))?;
+    crate::promisor::prepare_checkout(repo, environment, &tree)?;
     let _change = OpenChange::begin(CHECKOUT)?;
     require_no_decomposed_names_replaced(repo, object, target)?;
     let mut paths = Vec::new();

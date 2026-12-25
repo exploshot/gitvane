@@ -51,6 +51,9 @@ struct git_odb {
 	git_vector backends;
 	git_cache own_cache;
 	git_commit_graph *cgraph;
+	git_odb_missing_cb missing_cb;
+	git_odb_missing_free_cb missing_free_cb;
+	void *missing_payload;
 	unsigned int do_fsync :1;
 };
 

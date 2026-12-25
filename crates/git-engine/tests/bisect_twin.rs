@@ -228,11 +228,7 @@ impl Pair {
         let state = git_engine::start_bisect(ours.path(), &request, ENV).unwrap();
         let ours_path = PathBuf::from(state.worktree_path);
         let ours_repo = Repository::open(&ours_path).unwrap();
-        let ours_log = std::fs::read(ours_repo.path().join("logs/HEAD")).unwrap();
-        let checkout_lines = ours_log.split_inclusive(|byte| *byte == b'\n').collect::<Vec<_>>();
-        assert!(checkout_lines.len() >= 2);
-        let ours_log =
-            checkout_lines[..checkout_lines.len() - 1].iter().map(|line| line.len()).sum();
+        let ours_log = std::fs::read(ours_repo.path().join("logs/HEAD")).unwrap().len();
         let mut args = vec!["bisect", "start"];
         if first_parent {
             args.push("--first-parent");

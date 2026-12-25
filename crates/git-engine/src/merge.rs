@@ -6,17 +6,21 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 
 use crate::StructuralPolicy;
+use crate::autostash::{self, AutostashFile};
+use crate::caller_config;
 use crate::commit_message::conflict_comment;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
 use crate::git_environment::GitEnvironmentPolicy;
+use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::ref_transaction::transaction;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
+use crate::switch::{self, IntegrationChangesMode};
 use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
 use crate::tree_switch::IgnoredFiles;
 
@@ -40,6 +44,8 @@ const SUPPRESS_DEST_KEY: &str = "merge.suppressdest";
 const DEFAULT_SUPPRESSED_BRANCHES: [&str; 2] = ["main", "master"];
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is absent from index";
+const MERGE_AUTOSTASH_KEY: &str = "merge.autostash";
+const MERGE_STRATEGY_REFLOG: &str = "Merge made by the 'ort' strategy.";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,29 +99,108 @@ fn run_merge(
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
-    let repo = crate::caller_config::open(repo_path, environment)?;
+    let change = OpenChange::begin(MERGE)?;
+    let mut repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
     }
     let target = resolve_target(&repo, revision)?;
-    let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
-    let before = head_ref.peel_to_commit().map_err(|error| git_err(MERGE, error))?.id();
+    let before = {
+        let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
+        head_ref.peel_to_commit().map_err(|error| git_err(MERGE, error))?.id()
+    };
     if before == target {
         return Ok(up_to_date_outcome(before));
     }
     let fast_forwardable =
         repo.graph_descendant_of(target, before).map_err(|error| git_err(MERGE, error))?;
     if flag == Some(FF_ONLY) && !fast_forwardable {
+        let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
         let branch_name = head_ref.shorthand().map_err(|error| git_err(MERGE, error))?.to_owned();
         return Err(Error::BranchFastForwardRefused {
             branch_name,
             detail: NOT_FAST_FORWARD.to_owned(),
         });
     }
-    if fast_forwardable && flag != Some(NO_FF) {
-        return fast_forward_to(&repo, environment, &head_ref, before, target, revision);
+    let no_ff = flag == Some(NO_FF);
+    let merge_bases = repo.merge_bases(before, target).map_err(|error| git_err(MERGE, error))?;
+    if merge_bases.is_empty() {
+        return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
     }
-    true_merge(&repo, environment, policy, (before, target), revision, message, flag == Some(NO_FF))
+    prepare_merge_checkout(&repo, environment, target, &merge_bases)?;
+    create_merge_autostash(&mut repo, environment)?;
+    switch::check_integration_changes(&repo, target, IntegrationChangesMode::Merge { no_ff })?;
+    crate::operation_state::write_worktree_ref(
+        &repo,
+        environment,
+        crate::operation_state::WorktreeRef::OrigHead,
+        before,
+    )?;
+    let outcome = if fast_forwardable && !no_ff {
+        let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
+        fast_forward_to(&repo, environment, &head_ref, before, target, revision, message)?
+    } else {
+        true_merge(&repo, environment, policy, (before, target), revision, message, no_ff)?
+    };
+    if matches!(outcome.status, MergeStatus::Merged) {
+        apply_pending_merge_autostash(&mut repo, environment)?;
+    }
+    change.complete();
+    Ok(outcome)
+}
+
+fn commit_tree_for_checkout(
+    repo: &Repository,
+    oid: Oid,
+) -> Result<git2::Tree<'_>, Error> {
+    match repo.find_commit(oid).and_then(|commit| commit.tree()) {
+        Ok(tree) => Ok(tree),
+        Err(error) => Err(crate::promisor::object_lookup_error(repo, oid, MERGE, error)?),
+    }
+}
+
+fn prepare_merge_checkout(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    target: Oid,
+    bases: &[Oid],
+) -> Result<(), Error> {
+    let target_tree = commit_tree_for_checkout(repo, target)?;
+    crate::promisor::prepare_checkout(repo, environment, &target_tree)?;
+    for &base in bases {
+        let base_tree = commit_tree_for_checkout(repo, base)?;
+        crate::promisor::prepare_checkout(repo, environment, &base_tree)?;
+    }
+    Ok(())
+}
+
+fn merge_autostash_enabled(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|error| git_err(MERGE, error))?;
+    match config.get_bool(MERGE_AUTOSTASH_KEY) {
+        Ok(value) => Ok(value),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err(MERGE, error)),
+    }
+}
+
+fn create_merge_autostash(
+    repo: &mut Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    if !merge_autostash_enabled(repo)? {
+        return Ok(());
+    }
+    autostash::create_autostash(repo, environment, AutostashFile::Merge)?;
+    Ok(())
+}
+
+fn apply_pending_merge_autostash(
+    repo: &mut Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    autostash::apply_autostash(repo, environment, AutostashFile::Merge)?;
+    Ok(())
 }
 
 fn resolve_target(repo: &Repository, revision: &str) -> Result<Oid, Error> {
@@ -132,13 +217,18 @@ fn fast_forward_to(
     before: Oid,
     target: Oid,
     revision: &str,
+    message: Option<&str>,
 ) -> Result<MergeOutcome, Error> {
     crate::tree_switch::switch_tree(repo, environment, Some(before), target, IgnoredFiles::Keep)?;
     let ref_name = head_ref.name().map_err(|error| git_err(MERGE, error))?;
-    let message = format!("merge {revision}: Fast-forward");
+    let mut reflog = format!("merge {revision}: Fast-forward");
+    if message.is_some() {
+        reflog.push_str(" (no commit created; -m option ignored)");
+    }
+    let signature = crate::operation_state::reflog_identity(repo, environment)?;
     let mut update = transaction(repo, environment, MERGE)?;
     update.lock_ref(ref_name)?;
-    update.set_target(ref_name, target, None, &message)?;
+    update.set_target(ref_name, target, Some(&signature), &reflog)?;
     update.finish()?;
     Ok(MergeOutcome {
         local_changes: None,
@@ -157,6 +247,7 @@ pub(crate) fn fast_forward_merge(
     target: Oid,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
+    let change = OpenChange::begin(MERGE)?;
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     if head.name().map_err(|error| git_err(MERGE, error))? != branch_ref
@@ -171,14 +262,16 @@ pub(crate) fn fast_forward_merge(
         target,
         IgnoredFiles::Keep,
     )?;
+    let signature = crate::operation_state::reflog_identity(&repo, environment)?;
     let mut update = transaction(&repo, environment, MERGE)?;
     update.lock_ref(branch_ref)?;
-    update.set_target(branch_ref, target, None, "pull: Fast-forward")?;
+    update.set_target(branch_ref, target, Some(&signature), "pull: Fast-forward")?;
     update.finish()?;
-    let after = open_repository(repo_path)?;
-    let head = after.head().map_err(|error| git_err(MERGE, error))?;
-    Ok(head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
-        && head.target() == Some(target))
+    let head = repo.head().map_err(|error| git_err(MERGE, error))?;
+    let moved = head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
+        && head.target() == Some(target);
+    change.complete();
+    Ok(moved)
 }
 
 fn true_merge(
@@ -194,18 +287,17 @@ fn true_merge(
     let before_commit = repo.find_commit(before).map_err(|error| git_err(MERGE, error))?;
     let target_commit = repo.find_commit(target).map_err(|error| git_err(MERGE, error))?;
     let bases = repo.merge_bases(before, target).map_err(|error| git_err(MERGE, error))?;
-    if bases.is_empty() {
-        return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
-    }
     let base = MergeBase::Commits(bases.iter().copied().collect());
     let request = MergeRequest {
         base,
         ours: MergeSide { tree: before_commit.tree_id(), label: "HEAD".to_owned() },
         theirs: MergeSide { tree: target_commit.tree_id(), label: revision.to_owned() },
+        options: crate::merge_options::MergeOptions::default(),
     };
     let mut merged = merge_trees(repo, environment, &request, &no_checkpoint)?;
+    let had_conflicts = !merged.conflicts.is_empty();
     let mut structurally_resolved_paths = Vec::new();
-    if !merged.conflicts.is_empty() && policy.is_enabled() {
+    if had_conflicts && policy.is_enabled() {
         let mut index = index_from_tree_merge(repo, &merged)?;
         let resolved = structural_replay::resolve_merge_conflicts_in_memory(repo, &mut index)?;
         if !resolved.is_empty() {
@@ -221,16 +313,20 @@ fn true_merge(
         message: full_message.clone(),
     }
     .write(repo)?;
-    if !merged.conflicts.is_empty() {
-        let paths: Vec<Vec<u8>> =
-            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
-        let mut with_comment = full_message;
-        with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
-        write_merge_msg(repo, &with_comment)?;
+    if had_conflicts {
+        let still_conflicted = !merged.conflicts.is_empty();
+        if still_conflicted {
+            let paths: Vec<Vec<u8>> =
+                merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+            let mut with_comment = full_message;
+            with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
+            write_merge_msg(repo, &with_comment)?;
+        }
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
+        let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
         return Ok(MergeOutcome {
             local_changes: None,
-            status: MergeStatus::Conflicted,
+            status,
             head_oid: before.to_string(),
             structurally_resolved_paths,
             cleanup: MergeCleanup::default(),
@@ -251,7 +347,7 @@ fn true_merge(
             post_commit: false,
         },
         allow_empty: true,
-        reflog: "merge".to_owned(),
+        reflog: format!("merge {revision}: {MERGE_STRATEGY_REFLOG}").into_bytes(),
     };
     let written = commit_index(repo, environment, draft)?;
     run_post_merge_hook(repo, environment)?;
@@ -347,19 +443,42 @@ pub fn continue_merge(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
-    let _ = policy;
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
     if message.is_some_and(|value| value.trim().is_empty()) {
         return Err(Error::Validation { reason: BLANK_MESSAGE.to_owned() });
     }
-    let repo = crate::caller_config::open(repo_path, environment)?;
+    let change = OpenChange::begin(MERGE)?;
+    let mut repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
     let state = MergeState::read(&repo)?
         .ok_or_else(|| Error::Validation { reason: INVALID_STATE.to_owned() })?;
+    let mut index = repo.index().map_err(|error| git_err(MERGE, error))?;
+    index.read(true).map_err(|error| git_err(MERGE, error))?;
+    if index.has_conflicts() {
+        let resolved = if policy.is_enabled() {
+            structural_replay::resolve_merge_conflicts(&repo, &mut index)?
+        } else {
+            Vec::new()
+        };
+        write_structural_merge_record(&repo, &head_oid(&repo)?, &resolved)?;
+        let status =
+            if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
+        let outcome = MergeOutcome {
+            local_changes: None,
+            status,
+            head_oid: head_oid(&repo)?,
+            structurally_resolved_paths: resolved,
+            cleanup: MergeCleanup::default(),
+            discard: DiscardCaptureOutcome::default(),
+        };
+        change.complete();
+        return Ok(outcome);
+    }
     let head = repo
         .head()
         .and_then(|head| head.peel_to_commit())
@@ -371,54 +490,77 @@ pub fn continue_merge(
         Some(text) => text.as_bytes().to_vec(),
         None => state.message,
     };
+    let message_path = repo.path().join(MERGE_MESSAGE_FILE);
+    let original_message = std::fs::read(&message_path).map_err(|error| Error::Repo {
+        operation: MERGE,
+        path: Some(message_path.clone()),
+        detail: error.to_string(),
+    })?;
+    if message.is_some() {
+        write_merge_msg(&repo, &final_message)?;
+    }
     let draft = CommitRequestDraft {
         kind: CommitKind::MergeContinue,
         parents,
         author: None,
         committer_date: None,
         message: final_message,
-        clean_up: CleanUp::Strip,
+        clean_up: CleanUp::Whitespace,
         hooks: HookPolicy {
-            pre: None,
+            pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
             commit_msg: true,
             post_commit: false,
         },
         allow_empty: true,
-        reflog: "merge".to_owned(),
+        reflog: Vec::new(),
     };
-    let written = commit_index(&repo, environment, draft)?;
+    let written = match commit_index(&repo, environment, draft) {
+        Ok(written) => written,
+        Err(error) => {
+            if message.is_some() {
+                write_merge_msg(&repo, &original_message)?;
+            }
+            return Err(error);
+        }
+    };
     run_post_merge_hook(&repo, environment)?;
-    Ok(MergeOutcome {
+    apply_pending_merge_autostash(&mut repo, environment)?;
+    let outcome = MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
         head_oid: written.oid.to_string(),
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
         discard: DiscardCaptureOutcome::default(),
-    })
+    };
+    change.complete();
+    Ok(outcome)
 }
 
 pub fn abort_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let change = OpenChange::begin(MERGE)?;
+    let mut repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
-    let head = repo
+    let head_tree = repo
         .head()
         .and_then(|head| head.peel_to_commit())
+        .map(|commit| commit.tree_id())
         .map_err(|error| git_err(MERGE, error))?;
-    crate::tree_switch::reset_merge(&repo, environment, head.tree_id())?;
+    crate::tree_switch::reset_merge(&repo, environment, head_tree)?;
+    apply_pending_merge_autostash(&mut repo, environment)?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     remove_structural_merge_record(&repo)?;
-    let after = open_repository(repo_path)?;
+    change.complete();
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Aborted,
-        head_oid: head_oid(&after)?,
+        head_oid: head_oid(&repo)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
         discard: DiscardCaptureOutcome::default(),

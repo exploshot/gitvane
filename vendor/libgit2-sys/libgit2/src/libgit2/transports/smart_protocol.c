@@ -265,6 +265,12 @@ int git_smart__detect_caps(
 			continue;
 		}
 
+		if (!git__prefixcmp(ptr, GIT_CAP_FILTER)) {
+			caps->common = caps->filter = 1;
+			ptr += strlen(GIT_CAP_FILTER);
+			continue;
+		}
+
 		/* We don't know this capability, so skip it */
 		ptr = strchr(ptr, ' ');
 	}
@@ -387,8 +393,12 @@ static int cap_not_sup_err(const char *cap_name)
 /* Disables server capabilities we're not interested in */
 static int setup_caps(
 	transport_smart_caps *caps,
-	const git_fetch_negotiation *wants)
+	const git_fetch_negotiation *wants,
+	bool omit_blobs)
 {
+	if (!omit_blobs)
+		caps->filter = 0;
+
 	if (wants->depth > 0) {
 		if (!caps->shallow)
 			return cap_not_sup_err(GIT_CAP_SHALLOW);
@@ -431,7 +441,7 @@ int git_smart__negotiate_fetch(
 	unsigned int i;
 	git_oid oid;
 
-	if ((error = setup_caps(&t->caps, wants)) < 0 ||
+	if ((error = setup_caps(&t->caps, wants, t->owner->omit_blobs)) < 0 ||
 	    (error = setup_shallow_roots(&t->shallow_roots, wants)) < 0)
 		return error;
 

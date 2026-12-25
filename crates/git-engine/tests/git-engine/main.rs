@@ -37,6 +37,8 @@ mod caller_config;
 mod cancel_reads;
 #[path = "../case_fold_data_loss.rs"]
 mod case_fold_data_loss;
+#[path = "../case_only_rename_abort.rs"]
+mod case_only_rename_abort;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -153,6 +155,9 @@ mod local_pull_request_merge;
 mod merge_operations_twin;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
+#[cfg(unix)]
+#[path = "../merge_strategy_options.rs"]
+mod merge_strategy_options;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
 #[cfg(unix)]
@@ -160,6 +165,8 @@ mod merge_structural;
 mod merge_twin;
 #[path = "../overlap.rs"]
 mod overlap;
+#[path = "../partial_clone_fetch.rs"]
+mod partial_clone_fetch;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
 #[path = "../persisted_history_layout.rs"]
@@ -233,6 +240,8 @@ mod revision_tree_listing;
 mod sha256_repository;
 #[path = "../signing.rs"]
 mod signing;
+#[path = "../sparse_split_index_twin.rs"]
+mod sparse_split_index_twin;
 #[path = "../ssh_transport.rs"]
 mod ssh_transport;
 #[path = "../stack_export_projection.rs"]

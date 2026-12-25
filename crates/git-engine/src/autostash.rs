@@ -4,9 +4,10 @@ use git2::{Oid, Repository};
 use shared_errors::Error;
 
 use crate::{
-    GitEnvironmentPolicy, atomic_write, caller_config,
+    GitEnvironmentPolicy, atomic_write,
     commit_writer::{CommitDraft, identity, write_commit_object},
     external_filter::with_clean_filters,
+    open_change::OpenChange,
     ref_transaction::transaction,
     repository::git_err,
     tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees},
@@ -22,6 +23,7 @@ const MAX_REF_BYTES: u64 = 128;
 pub(crate) enum AutostashFile {
     Rebase,
     ApplyRebase,
+    Merge,
 }
 
 impl AutostashFile {
@@ -29,6 +31,7 @@ impl AutostashFile {
         repo.path().join(match self {
             Self::Rebase => "rebase-merge/autostash",
             Self::ApplyRebase => "rebase-apply/autostash",
+            Self::Merge => "MERGE_AUTOSTASH",
         })
     }
 
@@ -61,6 +64,7 @@ pub(crate) fn create_autostash(
     policy: GitEnvironmentPolicy,
     to: AutostashFile,
 ) -> Result<Option<Oid>, Error> {
+    let change = OpenChange::begin(OPERATION)?;
     if to.read(repo)?.is_some() {
         return Err(failure("an autostash already exists; recover it before starting another"));
     }
@@ -109,6 +113,7 @@ pub(crate) fn create_autostash(
         .map_err(|error| failure(&error.to_string()))?;
     tree_switch::reset_worktree_to(repo, policy, head.tree_id())?;
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
+    change.complete();
     Ok(Some(stash))
 }
 
@@ -117,6 +122,7 @@ pub(crate) fn apply_autostash(
     policy: GitEnvironmentPolicy,
     from: AutostashFile,
 ) -> Result<AutostashEnd, Error> {
+    let change = OpenChange::begin(OPERATION)?;
     let Some(stash) = from.read(repo)? else { return Ok(AutostashEnd::None) };
     let saved = repo.find_commit(stash).map_err(|error| git_err(OPERATION, error))?;
     let base = saved.parent(0).map_err(|error| git_err(OPERATION, error))?;
@@ -124,10 +130,12 @@ pub(crate) fn apply_autostash(
         .head()
         .and_then(|head| head.peel_to_commit())
         .map_err(|error| git_err(OPERATION, error))?;
+    prepare_autostash_checkout(repo, policy, &base, &head, &saved)?;
     let request = MergeRequest {
         base: MergeBase::Tree { tree: base.tree_id(), label: "Stash base".to_owned() },
         ours: MergeSide { tree: head.tree_id(), label: "Updated upstream".to_owned() },
         theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".to_owned() },
+        options: crate::merge_options::MergeOptions::default(),
     };
     let merged = merge_trees(repo, policy, &request, &|| Ok(()))?;
     if let Err(error) = apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep) {
@@ -137,16 +145,36 @@ pub(crate) fn apply_autostash(
     if !merged.conflicts.is_empty() {
         keep_in_stash(repo, policy, stash)?;
         from.remove(repo)?;
+        change.complete();
         return Ok(AutostashEnd::KeptInStash(stash));
     }
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     from.remove(repo)?;
+    change.complete();
     Ok(AutostashEnd::Applied)
 }
 
+fn prepare_autostash_checkout(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    base: &git2::Commit<'_>,
+    head: &git2::Commit<'_>,
+    saved: &git2::Commit<'_>,
+) -> Result<(), Error> {
+    for commit in [base, head, saved] {
+        let tree = match commit.tree() {
+            Ok(tree) => tree,
+            Err(error) => {
+                return Err(crate::promisor::object_lookup_error(repo, commit.id(), OPERATION, error)?);
+            }
+        };
+        crate::promisor::prepare_checkout(repo, policy, &tree)?;
+    }
+    Ok(())
+}
+
 fn keep_in_stash(repo: &Repository, policy: GitEnvironmentPolicy, oid: Oid) -> Result<(), Error> {
-    let signature =
-        caller_config::signature(repo, policy, false).map_err(|error| git_err(OPERATION, error))?;
+    let signature = crate::operation_state::reflog_identity(repo, policy)?;
     let mut update = transaction(repo, policy, OPERATION)?;
     update.lock_ref(STASH_REF)?;
     let mut log = repo.reflog(STASH_REF).map_err(|error| git_err(OPERATION, error))?;

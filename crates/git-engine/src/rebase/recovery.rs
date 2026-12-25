@@ -1,4 +1,5 @@
 use super::*;
+use crate::open_change::OpenChange;
 
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
 const RECOVERY_JOURNAL_VERSION: u32 = 3;
@@ -25,9 +26,12 @@ pub fn cleanup_rebase_session(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let source = crate::caller_config::open(repo_path, environment)?;
+    let change = OpenChange::begin(REBASE_EXECUTE_STEP)?;
     let registration_lock = lock_session(&source)?;
     let result = cleanup_registered(&source, &pause, environment);
-    release_session(result, registration_lock)
+    release_session(result, registration_lock)?;
+    change.complete();
+    Ok(())
 }
 
 fn cleanup_registered(
@@ -587,9 +591,12 @@ pub(super) fn retained_recovery(
 
 pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecovery, Error> {
     let source = open_repository(repo_path)?;
+    let change = OpenChange::begin(REBASE_EXECUTE_STEP)?;
     let registration_lock = lock_session(&source)?;
     let result = abort_registered(&source, pause);
-    release_session(result, registration_lock)
+    let recovery = release_session(result, registration_lock)?;
+    change.complete();
+    Ok(recovery)
 }
 
 fn abort_registered(source: &Repository, pause: RebasePause) -> Result<RebaseRecovery, Error> {

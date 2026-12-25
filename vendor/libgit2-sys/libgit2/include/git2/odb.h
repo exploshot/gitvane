@@ -242,6 +242,34 @@ GIT_EXTERN(int) git_odb_read_header(size_t *len_out, git_object_t *type_out, git
 GIT_EXTERN(int) git_odb_exists(git_odb *db, const git_oid *id);
 
 /**
+ * Asked for an object that no backend holds. Returns 0 once the object has
+ * been added to the database, any other value when it stays missing.
+ */
+typedef int GIT_CALLBACK(git_odb_missing_cb)(const git_oid *id, void *payload);
+
+/** Releases the payload of a `git_odb_missing_cb`. */
+typedef void GIT_CALLBACK(git_odb_missing_free_cb)(void *payload);
+
+/**
+ * Set the callback that can supply missing objects.
+ *
+ * It is called by reads of an object or its header, without a lock held and
+ * possibly from several threads. Existence checks and lookups by prefix do
+ * not call it. The database owns the payload.
+ *
+ * @param db the database
+ * @param missing_cb the callback, or NULL to remove it
+ * @param free_cb releases the payload, may be NULL
+ * @param payload passed to both callbacks
+ * @return 0 or an error code
+ */
+GIT_EXTERN(int) git_odb_set_missing_cb(
+	git_odb *db,
+	git_odb_missing_cb missing_cb,
+	git_odb_missing_free_cb free_cb,
+	void *payload);
+
+/**
  * Determine if the given object can be found in the object database, with
  * extended options.
  *

@@ -264,9 +264,17 @@ fn snapshot(
             let path = folder.join(entry.file_name());
             if path == Path::new(".git")
                 || (admin
-                    && ["objects", "index", "hooks", "logs"]
-                        .iter()
-                        .any(|name| path == Path::new(name)))
+                    && [
+                        "objects",
+                        "index",
+                        "hooks",
+                        "logs",
+                        "worktrees",
+                        "packed-refs",
+                        "gitvane-checkout.lock",
+                    ]
+                    .iter()
+                    .any(|name| path == Path::new(name)))
             {
                 continue;
             }
@@ -396,6 +404,11 @@ fn assert_linked_worktrees_match(twin: &TwinRepos) {
             snapshot(left.path(), &twin.gitvane_path, true),
             snapshot(right.path(), &twin.git_path, true),
             "linked state files"
+        );
+        assert_eq!(
+            read_optional(&left.path().join("logs").join("HEAD")).as_deref().map(shown),
+            read_optional(&right.path().join("logs").join("HEAD")).as_deref().map(shown),
+            "linked reflog for {name} diverged"
         );
     }
 }

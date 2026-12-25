@@ -298,6 +298,7 @@ fn pull_branch_with_conflict_policy(
     environment: crate::GitEnvironmentPolicy,
     policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
+    let change = crate::open_change::OpenChange::begin(PULL)?;
     let PullControl { cancelled, checkpoint, abort_conflicts, changes, prompt } = control;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
@@ -585,12 +586,16 @@ fn pull_branch_with_conflict_policy(
         }),
         None => integrate(),
     };
-    result.map_err(|mut error| {
+    let result = result.map_err(|mut error| {
         if let Error::SwitchMutationRefused { context, .. } = &mut error {
             context.pull_rebase = Some(pull_policy == PullPolicy::Rebase);
         }
         error
-    })
+    });
+    if result.is_ok() {
+        change.complete();
+    }
+    result
 }
 
 fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {

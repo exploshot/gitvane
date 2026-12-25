@@ -68,6 +68,7 @@ mod managed_review_commits;
 mod merge;
 mod merge_cleanup;
 mod merge_discard;
+mod merge_options;
 mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
@@ -91,6 +92,7 @@ mod preview_configuration_export;
 mod preview_snapshot;
 mod programs;
 mod project_config;
+mod promisor;
 mod pull;
 mod push_target;
 mod rebase;
@@ -330,6 +332,7 @@ pub use preview_snapshot::{
     materialize_preview_revision_with_record, recover_preview_snapshot,
 };
 pub use project_config::{read_project_file, write_project_files};
+pub use promisor::configure_promisor_credentials;
 pub use pull::{
     PullCheckpoint, configured_pull_policy, disposable_worktree_folders, has_tracked_changes,
     pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_changes,

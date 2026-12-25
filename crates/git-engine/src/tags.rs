@@ -5,6 +5,7 @@ use shared_errors::Error;
 use shared_types::{TagCreateOutcome, TagCreateRequest};
 
 use crate::git_environment::GitEnvironmentPolicy;
+use crate::open_change::OpenChange;
 use crate::programs::signer::{SignedObject, signing_wanted};
 use crate::repository::{git_err, open_repository};
 use crate::tag_sort::TagSort;
@@ -105,13 +106,16 @@ pub fn delete_tag(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     validated_tag_name(tag_name)?;
+    let change = OpenChange::begin(DELETE_TAG)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
     let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
     transaction.lock_ref(&name)?;
     repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
     transaction.remove(&name)?;
-    transaction.finish()
+    transaction.finish()?;
+    change.complete();
+    Ok(())
 }
 
 pub fn create_tag(
@@ -123,6 +127,7 @@ pub fn create_tag(
     if request.sign && request.annotation.is_none() {
         return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
     }
+    let change = OpenChange::begin(CREATE_TAG)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let target_oid = validated_oid(&request.target_oid)?;
     let target_object =
@@ -172,6 +177,7 @@ pub fn create_tag(
         &format!("tag: tagging {}", target_object.id()),
     )?;
     transaction.finish()?;
+    change.complete();
     Ok(TagCreateOutcome {
         tag_name: request.tag_name.clone(),
         tag_oid: oid.to_string(),

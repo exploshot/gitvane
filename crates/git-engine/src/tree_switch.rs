@@ -1,17 +1,21 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, Index, ObjectType, Oid, Repository, Tree, build::CheckoutBuilder};
+use git2::{
+    ErrorCode, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode, build::CheckoutBuilder,
+};
 use shared_errors::{BranchIntegrationRejection, Error};
 
 use crate::GitEnvironmentPolicy;
-use crate::checkout_filters::{materialize_from, requires_filters};
+use crate::checkout_filters::{materialize_from, require_unfiltered_checkout, requires_filters};
 use crate::discard::index_entry;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use crate::open_change::OpenChange;
-use crate::ref_transaction::update as update_ref;
+pub(crate) use crate::promisor::object_lookup_error;
+use crate::promisor::{attach, prepare_checkout};
+use crate::ref_transaction::transaction;
 use crate::repository::git_err;
 use crate::status::SparsePatterns;
 
@@ -22,8 +26,10 @@ const RESET_REFLOG_PREFIX: &str = "reset: moving to ";
 const DETACHED_HEAD_NAME: &str = "HEAD";
 const UNBORN_HEAD_UNSUPPORTED: &str = "reset requires HEAD to resolve to a commit";
 const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
+const SYMBOLIC_HEAD_UPDATE: &str = "expected a direct reference or an absent reference";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const IGNORE_CASE_KEY: &str = "core.ignorecase";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IgnoredFiles {
@@ -36,6 +42,16 @@ pub(crate) enum ResetKind {
     Soft,
     Mixed,
     Hard,
+    Merge,
+}
+
+fn config_flag(repo: &Repository, key: &str) -> Result<bool, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    match config.get_bool(key) {
+        Ok(value) => Ok(value),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }
 
 pub(crate) fn switch_tree(
@@ -45,8 +61,10 @@ pub(crate) fn switch_tree(
     to: Oid,
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
-    let change = OpenChange::begin(OPERATION)?;
+    attach(repo, policy)?;
     let to_tree = find_tree(repo, to)?;
+    prepare_checkout(repo, policy, &to_tree)?;
+    let change = OpenChange::begin(OPERATION)?;
     let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
     let touched = tree_diff_paths(repo, from_tree.as_ref(), &to_tree)?;
     refuse_index_divergence(repo, from_tree.as_ref(), &to_tree, &touched)?;
@@ -72,13 +90,16 @@ pub(crate) fn reset_index_to(
     policy: GitEnvironmentPolicy,
     tree: Oid,
 ) -> Result<(), Error> {
+    attach(repo, policy)?;
     let change = OpenChange::begin(OPERATION)?;
     let target_tree = find_tree(repo, tree)?;
     let repo_path = workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
         let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
         index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        let sparse = SparsePatterns::read(repo, &index)?;
         index.read_tree(&target_tree).map_err(|error| git_err(OPERATION, error))?;
+        restore_sparse_flags(&mut index, &sparse)?;
         match index.write() {
             Ok(()) => Ok(IndexAttempt::Complete(())),
             Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
@@ -95,13 +116,15 @@ pub(crate) fn reset_worktree_to(
     policy: GitEnvironmentPolicy,
     tree: Oid,
 ) -> Result<(), Error> {
-    let change = OpenChange::begin(OPERATION)?;
+    attach(repo, policy)?;
     let target_tree = find_tree(repo, tree)?;
+    prepare_checkout(repo, policy, &target_tree)?;
+    let change = OpenChange::begin(OPERATION)?;
     let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-    let touched = index_diff_paths(repo, &target_tree, &index)?;
+    let touched = hard_reset_touched_paths(repo, &target_tree, &index)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     let (included, excluded) = sparse_split(&sparse, &target_tree, &touched)?;
-    run_safe_checkout(repo, None, &target_tree, &included, false, IgnoredFiles::Overwrite)?;
+    run_forced_checkout(repo, &target_tree, &included)?;
     let skip_worktree_changed = apply_sparse_entries(repo, &excluded)?;
     notify_index_changed(repo, policy, true, skip_worktree_changed)?;
     change.complete();
@@ -113,13 +136,17 @@ pub(crate) fn reset_merge(
     policy: GitEnvironmentPolicy,
     tree: Oid,
 ) -> Result<(), Error> {
-    let change = OpenChange::begin(OPERATION)?;
+    attach(repo, policy)?;
     let target_tree = find_tree(repo, tree)?;
+    prepare_checkout(repo, policy, &target_tree)?;
+    let change = OpenChange::begin(OPERATION)?;
     let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-    let touched = merge_touched_paths(&target_tree, &index)?;
-    refuse_unstaged_edit_within(repo, &touched)?;
-    let touched_list: Vec<Vec<u8>> = touched.iter().cloned().collect();
-    run_safe_checkout(repo, None, &target_tree, &touched_list, false, IgnoredFiles::Overwrite)?;
+    let (conflicts, changed) = merge_touched_paths(&target_tree, &index)?;
+    refuse_unstaged_edit_within(repo, &changed)?;
+    let touched: Vec<Vec<u8>> =
+        conflicts.union(&changed).cloned().collect::<BTreeSet<_>>().into_iter().collect();
+    refuse_case_only_collisions(repo, &target_tree, &touched)?;
+    run_forced_checkout(repo, &target_tree, &touched)?;
     let repo_path = workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
         let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
@@ -174,6 +201,7 @@ pub(crate) fn reset_to(
             reset_worktree_to(repo, policy, target)?;
             reset_index_to(repo, policy, target)?;
         }
+        ResetKind::Merge => reset_merge(repo, policy, target)?,
     }
     crate::operation_state::write_worktree_ref(
         repo,
@@ -186,7 +214,7 @@ pub(crate) fn reset_to(
         Some(oid) => oid,
         None => old,
     };
-    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)?;
+    move_head_reference(repo, policy, &head_ref_name, target, expected, &message)?;
     if let Err(error) = crate::tree_merge::rerere::clear(repo) {
         tracing::warn!(%error, "rerere reset cleanup failed");
     }
@@ -207,9 +235,10 @@ pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), 
 }
 
 fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
-    repo.find_object(oid, None)
-        .and_then(|object| object.peel_to_tree())
-        .map_err(|error| git_err(OPERATION, error))
+    match repo.find_object(oid, None).and_then(|object| object.peel_to_tree()) {
+        Ok(tree) => Ok(tree),
+        Err(error) => Err(object_lookup_error(repo, oid, OPERATION, error)?),
+    }
 }
 
 fn workdir_path(repo: &Repository) -> Result<String, Error> {
@@ -254,19 +283,60 @@ fn collect_delta_paths(diff: &git2::Diff<'_>) -> BTreeSet<Vec<u8>> {
     paths
 }
 
-fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
-    let mut touched = BTreeSet::new();
+fn merge_touched_paths(
+    target: &Tree<'_>,
+    index: &Index,
+) -> Result<(BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>), Error> {
+    let mut conflicts = BTreeSet::new();
+    let mut changed = BTreeSet::new();
+    let mut present = BTreeSet::new();
     for entry in index.iter() {
+        present.insert(entry.path.clone());
         let stage = (entry.flags & INDEX_STAGE_MASK) >> STAGE_SHIFT;
         if stage != 0 {
-            touched.insert(entry.path.clone());
+            conflicts.insert(entry.path.clone());
             continue;
         }
         match target.get_path(Path::new(OsStr::from_bytes(&entry.path))) {
             Ok(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {}
             _ => {
-                touched.insert(entry.path.clone());
+                changed.insert(entry.path.clone());
             }
+        }
+    }
+    target
+        .walk(TreeWalkMode::PreOrder, |root, entry| {
+            if entry.kind() == Some(ObjectType::Tree) {
+                return 0;
+            }
+            let mut full = root.as_bytes().to_vec();
+            full.extend_from_slice(entry.name_bytes());
+            if !present.contains(&full) {
+                changed.insert(full);
+            }
+            0
+        })
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok((conflicts, changed))
+}
+
+fn hard_reset_touched_paths(
+    repo: &Repository,
+    target: &Tree<'_>,
+    index: &Index,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut touched = index_diff_paths(repo, target, index)?;
+    let mut options = git2::DiffOptions::new();
+    options.update_index(false);
+    let dirty = repo
+        .diff_index_to_workdir(Some(index), Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    touched.extend(collect_delta_paths(&dirty));
+    touched.extend(crate::reset::resized_paths(repo, index)?);
+    touched.extend(crate::discard::marked_changes(repo, index)?);
+    for entry in index.iter() {
+        if (entry.flags & INDEX_STAGE_MASK) != 0 {
+            touched.insert(entry.path.clone());
         }
     }
     Ok(touched)
@@ -292,6 +362,33 @@ fn refuse_unstaged_edit_within(
     let matching: Vec<Vec<u8>> =
         touched.iter().filter(|path| dirty.contains(path.as_slice())).cloned().collect();
     refuse_if_any(matching)
+}
+
+fn refuse_case_only_collisions(
+    repo: &Repository,
+    target: &Tree<'_>,
+    touched: &[Vec<u8>],
+) -> Result<(), Error> {
+    if !config_flag(repo, IGNORE_CASE_KEY)? {
+        return Ok(());
+    }
+    let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for path in touched {
+        if target.get_path(Path::new(OsStr::from_bytes(path))).is_err() {
+            continue;
+        }
+        let key = String::from_utf8_lossy(path).to_lowercase();
+        if let Some(first) = folded.get(&key)
+            && first.as_slice() != path.as_slice()
+        {
+            return Err(Error::CaseOnlyPathCollision {
+                first: String::from_utf8_lossy(first).into_owned(),
+                second: String::from_utf8_lossy(path).into_owned(),
+            });
+        }
+        folded.insert(key, path.clone());
+    }
+    Ok(())
 }
 
 fn refuse_index_divergence(
@@ -403,13 +500,33 @@ fn run_safe_checkout(
         }
         true
     });
-    let result = repo.checkout_tree(target.as_object(), Some(&mut checkout));
+    let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
+        .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
     match result {
         Ok(()) => Ok(()),
         Err(_) if !conflicting.is_empty() => refuse_if_any(conflicting),
         Err(error) => Err(git_err(OPERATION, error)),
     }
+}
+
+fn run_forced_checkout(
+    repo: &Repository,
+    target: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().update_index(true).disable_pathspec_match(true);
+    for path in paths {
+        checkout.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
+        .checkout_tree(target.as_object(), Some(&mut checkout));
+    drop(checkout);
+    result.map_err(|error| git_err(OPERATION, error))
 }
 
 type SparseEntry = (Vec<u8>, Oid, u32);
@@ -466,6 +583,23 @@ fn apply_sparse_entries(repo: &Repository, excluded: &[SparseEntry]) -> Result<b
 
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
+fn restore_sparse_flags(index: &mut Index, sparse: &SparsePatterns) -> Result<(), Error> {
+    let entries: Vec<_> = index.iter().collect();
+    for mut entry in entries {
+        let skip = !sparse.contains(&entry.path);
+        if skip == (entry.flags_extended & SKIP_WORKTREE_FLAG != 0) {
+            continue;
+        }
+        if skip {
+            entry.flags_extended |= SKIP_WORKTREE_FLAG;
+        } else {
+            entry.flags_extended &= !SKIP_WORKTREE_FLAG;
+        }
+        index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
+}
+
 fn head_reference_name(repo: &Repository) -> Result<String, Error> {
     match repo.head() {
         Ok(head) => head.name().map(ToOwned::to_owned).map_err(|error| git_err(OPERATION, error)),
@@ -493,6 +627,39 @@ fn resolve_old_tip(repo: &Repository, reference_name: &str) -> Result<Oid, Error
         }
         Err(error) => Err(git_err(OPERATION, error)),
     }
+}
+
+fn move_head_reference(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    name: &str,
+    target: Oid,
+    expected: Oid,
+    message: &str,
+) -> Result<(), Error> {
+    let signature = crate::operation_state::reflog_identity(repo, policy)?;
+    let mut update = transaction(repo, policy, OPERATION)?;
+    update.lock_ref(name)?;
+    let current = match repo.find_reference(name) {
+        Ok(reference) if reference.kind() == Some(git2::ReferenceType::Direct) => {
+            reference.target()
+        }
+        Ok(_) => return Err(Error::Validation { reason: SYMBOLIC_HEAD_UPDATE.to_owned() }),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    if current != (!expected.is_zero()).then_some(expected) {
+        return Err(Error::RefOldValueMismatch {
+            ref_name: name.to_owned(),
+            expected: expected.to_string(),
+            actual: current.map(|oid| oid.to_string()),
+        });
+    }
+    update.set_target(name, target, Some(&signature), message)?;
+    let mut log = repo.reflog(name).map_err(|error| git_err(OPERATION, error))?;
+    log.append(target, &signature, Some(message)).map_err(|error| git_err(OPERATION, error))?;
+    update.set_reflog(name, log)?;
+    update.finish()
 }
 
 pub(crate) fn notify_index_changed(

@@ -20,6 +20,7 @@ use crate::{
     diff::workdir_diff,
     discard::{DiscardRequest, Files, capture_around, marked_changes, standing},
     git_environment::GitEnvironmentPolicy,
+    open_change::OpenChange,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     tree_switch::{self, ResetKind},
@@ -50,12 +51,14 @@ pub fn reset_branch(
     environment: GitEnvironmentPolicy,
 ) -> Result<ResetOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
+    let change = OpenChange::begin(RESET)?;
     let holder = reset_holder(repo_path, request)?;
     let repo_path = match &holder {
         Some(path) => path.as_str(),
         None => repo_path,
     };
     let repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
     require_checked_out_branch(&repo, &request.branch_name, &request.target_oid)?;
     let expected = require_expected_tip_and_clean_tree(&repo, repo_path, request)?;
@@ -89,6 +92,7 @@ pub fn reset_branch(
         require_dropped_commits_unpushed(&repo, request, target.id())?;
         let commit =
             reset_and_land(&repo, request, environment, expected, target.id(), expression)?;
+        change.complete();
         return Ok(ResetOutcome { commit, discard: DiscardCaptureOutcome::default() });
     }
     let head_tree = repo
@@ -122,6 +126,7 @@ pub fn reset_branch(
         },
         || reset_and_land(&repo, request, environment, expected, target.id(), expression),
     )?;
+    change.complete();
     Ok(ResetOutcome { commit, discard })
 }
 
@@ -343,7 +348,10 @@ pub(crate) fn resolve_commit<'repo>(
     operation: &'static str,
 ) -> Result<Commit<'repo>, Error> {
     let oid = validated_oid(oid)?;
-    repo.find_commit(oid).map_err(|err| git_err(operation, err))
+    match repo.find_commit(oid) {
+        Ok(commit) => Ok(commit),
+        Err(error) => Err(tree_switch::object_lookup_error(repo, oid, operation, error)?),
+    }
 }
 
 fn dropped_walk<'r>(

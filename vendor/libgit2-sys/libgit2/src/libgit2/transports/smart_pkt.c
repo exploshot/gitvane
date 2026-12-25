@@ -24,6 +24,7 @@
 #define PKT_FLUSH_STR   "0000"
 #define PKT_HAVE_PREFIX "have "
 #define PKT_WANT_PREFIX "want "
+#define PKT_FILTER_BLOB_NONE "filter blob:none\n"
 
 #define PKT_LEN_SIZE    4
 #define PKT_MAX_SIZE    0xffff
@@ -732,6 +733,9 @@ static int buffer_want_with_caps(
 	if (caps->shallow)
 		git_str_puts(&str, GIT_CAP_SHALLOW " ");
 
+	if (caps->filter)
+		git_str_puts(&str, GIT_CAP_FILTER " ");
+
 	if (git_str_oom(&str))
 		return -1;
 
@@ -832,6 +836,15 @@ int git_pkt_buffer_wants(
 		git_str_printf(buf,"%04x%s", (unsigned int)git_str_len(&deepen_buf) + 4, git_str_cstr(&deepen_buf));
 
 		git_str_dispose(&deepen_buf);
+
+		if (git_str_oom(buf))
+			return -1;
+	}
+
+	if (caps->filter) {
+		git_str_printf(buf, "%04x%s",
+			(unsigned int)(PKT_LEN_SIZE + CONST_STRLEN(PKT_FILTER_BLOB_NONE)),
+			PKT_FILTER_BLOB_NONE);
 
 		if (git_str_oom(buf))
 			return -1;

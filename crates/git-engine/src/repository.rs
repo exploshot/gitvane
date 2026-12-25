@@ -2452,6 +2452,9 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
 }
 
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
+    if let Some(refusal) = crate::promisor::refused_object(&err) {
+        return refusal;
+    }
     let detail = err.message().to_string();
     match err.code() {
         git2::ErrorCode::Locked => Error::GitContention { operation, detail },

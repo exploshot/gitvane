@@ -235,7 +235,10 @@ fn continue_merge_replaces_merge_message_atomically_and_restores_it_on_failure()
 
     let error = merge.continue_with_replacement().expect_err("hook refuses merge commit");
 
-    assert!(matches!(error, shared_errors::Error::Git { .. }));
+    assert!(matches!(
+        error,
+        shared_errors::Error::Commit { cause: shared_errors::CommitCause::HookRejected, .. }
+    ));
     assert_eq!(std::fs::read(merge.repo.path().join(MERGE_MESSAGE_SEEN)).unwrap(), original);
     assert_eq!(std::fs::read(&message_path).unwrap(), original);
     let mut entries_after = merge.git_directory_entries();

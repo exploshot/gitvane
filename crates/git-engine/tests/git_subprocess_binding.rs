@@ -7,7 +7,6 @@ use std::process::Command;
 const CHILD_CHECKOUT: &str = "GITVANE_TEST_CHECKOUT";
 const CHILD_METADATA: &str = "GITVANE_TEST_METADATA";
 const CHILD_TARGET: &str = "GITVANE_TEST_TARGET";
-const REAL_GIT: &str = "GITVANE_TEST_REAL_GIT";
 
 fn git(program: &Path, checkout: &Path, arguments: &[&str]) -> std::process::Output {
     Command::new(program).arg("-C").arg(checkout).args(arguments).output().unwrap()
@@ -47,50 +46,77 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
     assert!(branch.status.success());
     let branch = std::str::from_utf8(&branch.stdout).unwrap().trim();
     assert!(git(git_path, &checkout, &["checkout", "-b", "topic"]).status.success());
-    std::fs::write(&file, "topic\n").unwrap();
-    assert!(git(git_path, &checkout, &["commit", "-am", "topic"]).status.success());
+    std::fs::write(checkout.join("topic-only.txt"), "topic\n").unwrap();
+    assert!(git(git_path, &checkout, &["add", "topic-only.txt"]).status.success());
+    assert!(git(git_path, &checkout, &["commit", "-m", "topic"]).status.success());
     assert!(git(git_path, &checkout, &["checkout", branch]).status.success());
-    std::fs::write(&file, "main\n").unwrap();
-    assert!(git(git_path, &checkout, &["commit", "-am", "main"]).status.success());
-    assert!(!git(git_path, &checkout, &["merge", "topic"]).status.success());
+    std::fs::write(checkout.join("main-only.txt"), "main\n").unwrap();
+    assert!(git(git_path, &checkout, &["add", "main-only.txt"]).status.success());
+    assert!(git(git_path, &checkout, &["commit", "-m", "main"]).status.success());
+    let before_abort = git(git_path, &checkout, &["rev-parse", "HEAD"]);
+    assert!(before_abort.status.success());
+    let before_abort = std::str::from_utf8(&before_abort.stdout).unwrap().trim().to_owned();
+    assert!(
+        git(git_path, &checkout, &["merge", "--no-commit", "--no-ff", "topic"]).status.success()
+    );
     assert!(metadata.join("MERGE_HEAD").exists());
-    let unrelated = git2::Repository::init(&target).unwrap();
-    unrelated.config().unwrap().set_str("core.worktree", checkout.to_str().unwrap()).unwrap();
+
+    let replacement = git2::Repository::init(&target).unwrap();
+    let replacement_head_before = replacement.head().ok().and_then(|head| head.target());
     let target = target.canonicalize().unwrap();
 
-    let bin = root.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let launcher = bin.join("git");
+    let marker = root.path().join("hook-ran");
+    let hooks = metadata.join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
     script_fixture::write_executable(
-        &launcher,
-        "#!/bin/sh\nprintf 'gitdir: %s\\n' \"$GITVANE_TEST_TARGET\" > \"$GITVANE_TEST_CHECKOUT/.git\"\nexec \"$GITVANE_TEST_REAL_GIT\" \"$@\"\n",
+        &hooks.join("post-index-change"),
+        &format!(
+            "#!/bin/sh\nprintf 'gitdir: %s\\n' '{}' > '{}'\n: > '{}'\n",
+            target.join(".git").display(),
+            checkout.join(".git").display(),
+            marker.display(),
+        ),
     );
-    assert!(std::fs::symlink_metadata(&launcher).unwrap().file_type().is_symlink());
-    assert!(script_fixture::body_path(&launcher).is_file());
-    let mut paths = vec![bin];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let path = std::env::join_paths(paths).unwrap();
+
     let child = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
         .arg("git_subprocess_binding::subprocess_binding_child")
-        .env("PATH", path)
         .env(CHILD_CHECKOUT, &checkout)
         .env(CHILD_METADATA, &metadata)
-        .env(CHILD_TARGET, target.join(".git"))
-        .env(REAL_GIT, git_path)
+        .env(CHILD_TARGET, &target)
         .output()
         .unwrap();
     assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
-    assert!(!metadata.join("MERGE_HEAD").exists());
-    assert!(target.join(".git").exists());
+    assert!(marker.exists(), "post-index-change hook did not run");
+    assert!(
+        !metadata.join("MERGE_HEAD").exists(),
+        "original admitted directory was not cleaned up"
+    );
+    let after_abort = Command::new(git_path)
+        .arg("--git-dir")
+        .arg(&metadata)
+        .arg("rev-parse")
+        .arg("HEAD")
+        .output()
+        .unwrap();
+    assert!(after_abort.status.success());
+    assert_eq!(std::str::from_utf8(&after_abort.stdout).unwrap().trim(), before_abort);
+    let replacement = git2::Repository::open(&target).unwrap();
+    assert_eq!(
+        replacement.head().ok().and_then(|head| head.target()),
+        replacement_head_before,
+        "the replacement directory must stay untouched"
+    );
 }
 
 #[test]
 fn subprocess_binding_child() {
     let Some(checkout) = std::env::var_os(CHILD_CHECKOUT) else { return };
     let metadata = std::env::var_os(CHILD_METADATA).unwrap();
+    let target = std::env::var_os(CHILD_TARGET).unwrap();
     let checkout = Path::new(&checkout);
     let metadata = Path::new(&metadata);
+    let target = Path::new(&target);
     let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
     assert_eq!(admitted.gitdir(), metadata);
     let result = git_engine::with_repository_binding(checkout, &admitted, || {
@@ -98,9 +124,22 @@ fn subprocess_binding_child() {
             checkout.to_str().unwrap(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
-        .map(|_| ())
     });
-    assert!(result.is_err());
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(".git")).unwrap(),
+        format!("gitdir: {}\n", target.join(".git").display()),
+        "the checkout .git pointer must carry the hook's redirect"
+    );
+    let reopened = git_engine::repository_metadata(checkout.to_str().unwrap());
+    assert!(
+        matches!(
+            reopened,
+            Err(shared_errors::Error::RepositoryMetadataChanged { role: "common directory", ref path })
+                if *path == checkout.join(".git")
+        ),
+        "{reopened:?}"
+    );
 }
 
 #[test]
@@ -144,7 +183,7 @@ fn bound_open_refuses_replaced_repository_through_canonical_equivalent_path() {
     });
     assert!(matches!(
         result,
-        Err(shared_errors::Error::RepositoryMetadataChanged { role: "common directory", path })
-            if path == checkout.join(".git")
+        Err(shared_errors::Error::RepositoryMetadataChanged { role: "common directory", ref path })
+            if *path == checkout.join(".git")
     ));
 }

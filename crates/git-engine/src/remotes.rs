@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use git2::{
-    AutotagOption, Branch, Direction, ErrorCode, FetchOptions, FetchPrune, IntoCString, Oid,
-    ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
-    RemoteUpdateFlags, Repository,
+    AutotagOption, Branch, Direction, ErrorCode, FetchOptions, FetchPrune, IntoCString, ObjectType,
+    Oid, ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
+    RemoteUpdateFlags, Repository, TreeWalkMode,
 };
 use shared_errors::{
     AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
@@ -20,6 +20,7 @@ use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
     git_environment::{config_values, optional_config},
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
+    open_change::OpenChange,
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
@@ -29,7 +30,7 @@ use crate::{
         sanitized_rejected_ref_name, scrub_userinfo, scrubbed_detail, url_without_userinfo,
         validated_fetch_refspec, validated_push_refspec,
     },
-    repository::{git_err, open_repository},
+    repository::{git_err, open_repository, open_repository_path},
     validation::canonical_input_path,
     watch_paths::WORKTREE_METADATA_DIRECTORY,
 };
@@ -46,11 +47,16 @@ pub use ssh_identity::ssh_login_user;
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
 
+const NON_UTF8_REPOSITORY_PATH: &str = "the repository path is not valid UTF-8";
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";
 const GIT_PREFIX: &str = "git://";
 const BRANCH_CONFIG_PREFIX: &str = "branch.";
 const BRANCH_REMOTE_SUFFIX: &str = ".remote";
+const BRANCH_PUSH_REMOTE_SUFFIX: &str = ".pushremote";
+const BRANCH_PUSH_REMOTE_CANONICAL_SUFFIX: &str = ".pushRemote";
+const REMOTE_PUSH_DEFAULT_KEY: &str = "remote.pushdefault";
+const REMOTE_PUSH_DEFAULT_CANONICAL_KEY: &str = "remote.pushDefault";
 const BRANCH_MERGE_SUFFIX: &str = ".merge";
 const BRANCH_REBASE_SUFFIX: &str = ".rebase";
 const BRANCH_REBASE_PATTERN: &str = "^branch\\..*\\.rebase$";
@@ -212,8 +218,10 @@ pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutati
             });
         }
     }
+    let change = OpenChange::begin(REMOTE_MUTATION_OPERATION)?;
     repo.set_config(&config.open_level(git2::ConfigLevel::Local).map_err(fault)?).map_err(fault)?;
     repo.remote(name, url).map_err(fault)?;
+    change.complete();
     Ok(RemoteMutationOutcome { stdout: String::new(), stderr: String::new(), exit_code: 0 })
 }
 
@@ -273,6 +281,7 @@ fn mutate_remote(
             return Ok(remote_mutation_outcome(0, String::new()));
         }
     }
+    let change = OpenChange::begin(REMOTE_MUTATION_OPERATION)?;
     let mut edit = RemoteConfigEdit::open(&repo)?;
     edit_remote_config(edit.staged.path(), old, new)?;
     let remote = repo.find_remote(old).map_err(remote_mutation_fault)?;
@@ -318,10 +327,7 @@ fn mutate_remote(
         }
     }
     let signature = if new.is_some() && !changes.is_empty() {
-        Some(
-            crate::caller_config::signature(&repo, environment, false)
-                .map_err(remote_mutation_fault)?,
-        )
+        Some(crate::operation_state::reflog_identity(&repo, environment)?)
     } else {
         None
     };
@@ -337,10 +343,6 @@ fn mutate_remote(
     for name in names {
         transaction.lock_ref(name)?;
     }
-    let message = match new {
-        Some(new) => format!("remote: renamed {old} to {new}"),
-        None => format!("remote: removed {old}"),
-    };
     for (old, new, target, symbolic) in &changes {
         let current = repo.find_reference(old).map_err(remote_mutation_fault)?;
         if current.target() != *target
@@ -351,6 +353,7 @@ fn mutate_remote(
             ));
         }
         if let Some(new) = new {
+            let message = format!("remote: renamed {old} to {new}");
             match repo.find_reference(new) {
                 Ok(_) => {
                     return Err(remote_mutation_error(
@@ -370,6 +373,7 @@ fn mutate_remote(
     }
     for (old, new, _, symbolic) in &changes {
         if let (Some(new), Some(symbolic)) = (new, symbolic) {
+            let message = format!("remote: renamed {old} to {new}");
             let target = match symbolic.strip_prefix(&old_refs) {
                 Some(suffix) => format!(
                     "{}{suffix}",
@@ -390,11 +394,16 @@ fn mutate_remote(
     if let Err(error) = transaction.finish() {
         return Err(crate::worktrees::with_rollback(error, edit.restore()));
     }
-    for (old, new, _, _) in &changes {
-        if let Some(new) = new
-            && repo.reference_has_log(old).map_err(remote_mutation_fault)?
-        {
+    for (old, new, _, symbolic) in &changes {
+        let Some(new) = new else {
+            continue;
+        };
+        let message = format!("remote: renamed {old} to {new}");
+        let has_log = repo.reference_has_log(old).map_err(remote_mutation_fault)?;
+        if has_log {
             repo.reflog_rename(old, new).map_err(remote_mutation_fault)?;
+        }
+        if has_log || symbolic.is_some() {
             let mut log = repo.reflog(new).map_err(remote_mutation_fault)?;
             let signature = signature
                 .as_ref()
@@ -404,6 +413,7 @@ fn mutate_remote(
             log.write().map_err(remote_mutation_fault)?;
         }
     }
+    change.complete();
     Ok(remote_mutation_outcome(0, String::new()))
 }
 
@@ -450,20 +460,41 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
         }
     }
     for (key, value) in &entries {
-        if (key == "remote.pushdefault"
+        if (key == REMOTE_PUSH_DEFAULT_KEY
             || (key.starts_with(BRANCH_CONFIG_PREFIX)
-                && (key.ends_with(BRANCH_REMOTE_SUFFIX) || key.ends_with(".pushremote"))))
+                && (key.ends_with(BRANCH_REMOTE_SUFFIX)
+                    || key.ends_with(BRANCH_PUSH_REMOTE_SUFFIX))))
             && value.as_deref() == Some(old)
         {
+            let canonical_key = if key == REMOTE_PUSH_DEFAULT_KEY {
+                REMOTE_PUSH_DEFAULT_CANONICAL_KEY.to_owned()
+            } else if let Some(branch) = key.strip_suffix(BRANCH_PUSH_REMOTE_SUFFIX) {
+                format!("{branch}{BRANCH_PUSH_REMOTE_CANONICAL_SUFFIX}")
+            } else {
+                key.clone()
+            };
             match new {
-                Some(new) => config.set_str(key, new),
-                None => config.remove_multivar(key, CONFIG_VALUES_PATTERN),
+                Some(new) => config.set_str(&canonical_key, new),
+                None => config.remove_multivar(&canonical_key, CONFIG_VALUES_PATTERN),
             }
             .map_err(remote_mutation_fault)?;
         } else if detached.iter().any(|branch| key == &format!("{branch}.merge")) {
             config.remove_multivar(key, CONFIG_VALUES_PATTERN).map_err(remote_mutation_fault)?;
         }
     }
+    let empty_branch_sections: BTreeSet<String> = if new.is_none() {
+        let remaining = remote_config_entries(&config)?;
+        detached
+            .iter()
+            .filter(|branch| {
+                let prefix = format!("{branch}.");
+                !remaining.iter().any(|(key, _)| key.starts_with(&prefix))
+            })
+            .cloned()
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     drop(config);
     let text =
         std::fs::read_to_string(path).map_err(|error| remote_mutation_error(&error.to_string()))?;
@@ -496,6 +527,9 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
                 result.extend_from_slice(format!("[remote \"{escaped}\"]").as_bytes());
                 result.extend_from_slice(&block.as_bytes()[header_end..]);
             }
+            copied = *end;
+        } else if empty_branch_sections.contains(section) {
+            result.extend_from_slice(&text.as_bytes()[copied..*start]);
             copied = *end;
         }
     }
@@ -1339,6 +1373,97 @@ pub fn fetch_missing_review_commits(
     absent_review_commits(&open_repository(repo_path)?, &oids)
 }
 
+pub(crate) struct PromisedObjects<'a> {
+    pub(crate) repo: &'a Repository,
+    pub(crate) quarantine: &'a Repository,
+    pub(crate) packs: &'a Path,
+    pub(crate) remote_name: &'a str,
+    pub(crate) environment: GitEnvironmentPolicy,
+    pub(crate) wanted: &'a [Oid],
+}
+
+pub(crate) fn fetch_promised_objects(
+    request: &PromisedObjects<'_>,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Error> {
+    let PromisedObjects { repo, quarantine, environment, wanted, .. } = *request;
+    let remote_name = validated_remote_name(request.remote_name)?;
+    let directory = match repo.workdir() {
+        Some(workdir) => workdir,
+        None => repo.path(),
+    };
+    let directory = directory
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+    let url =
+        effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)?;
+    if let Some(path) = filesystem_remote_path(&url)? {
+        return pack_local_objects(&path, request, cancelled);
+    }
+    let named = match environment {
+        GitEnvironmentPolicy::ScrubInherited => Some(find_remote(quarantine, &remote_name)?),
+        GitEnvironmentPolicy::HonourCaller => None,
+    };
+    let mut remote = match named {
+        Some(remote) if fetch_url(&remote)? == url => remote,
+        _ => quarantine
+            .remote_anonymous(&url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
+    };
+    remote.set_omit_blobs(true).map_err(|error| git_err(OP_FETCH, error))?;
+    let context = SshContext {
+        remote_name: Some(&remote_name),
+        cancelled: Some(cancelled),
+        ..SshContext::new(repo, environment)
+    };
+    let session = RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context)?;
+    let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
+    callbacks.transfer_progress(|_| !cancelled());
+    callbacks.sideband_progress(|_| !cancelled());
+    let mut options = FetchOptions::new();
+    options.remote_callbacks(callbacks).proxy_options(proxy);
+    options.follow_redirects(RemoteRedirect::None);
+    options.prune(FetchPrune::Off);
+    options.download_tags(AutotagOption::None);
+    let refspecs: Vec<String> = wanted.iter().map(Oid::to_string).collect();
+    let (transferred, closed) = download_and_disconnect(&mut remote, &refspecs, options);
+    transferred.map_err(|error| session.error(OP_FETCH, error))?;
+    closed.map_err(|error| session.error(OP_FETCH, error))?;
+    session.authenticated()
+}
+
+fn pack_local_objects(
+    path: &Path,
+    request: &PromisedObjects<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Error> {
+    let fault = |error| git_err(OP_FETCH, error);
+    let source = open_repository_path(path)?;
+    let mut selected = Vec::new();
+    for oid in request.wanted {
+        let object = source.find_object(*oid, None).map_err(fault)?;
+        selected.push(*oid);
+        if matches!(object.kind(), Some(ObjectType::Commit | ObjectType::Tree)) {
+            let tree = object.peel_to_tree().map_err(fault)?;
+            selected.push(tree.id());
+            tree.walk(TreeWalkMode::PreOrder, |_, entry| {
+                if entry.kind() == Some(ObjectType::Tree) {
+                    selected.push(entry.id());
+                }
+                0
+            })
+            .map_err(fault)?;
+        }
+    }
+    let mut pack = source.packbuilder().map_err(fault)?;
+    pack.set_progress_callback(|_, _, _| !cancelled()).map_err(fault)?;
+    for oid in selected {
+        pack.insert_object(oid, None).map_err(fault)?;
+    }
+    pack.write(request.packs, 0).map_err(fault)
+}
+
 pub(crate) fn download_and_disconnect<S: AsRef<str> + IntoCString + Clone>(
     remote: &mut Remote<'_>,
     refspecs: &[S],
@@ -1716,6 +1841,7 @@ fn fetch_remote_inner(
         AutotagOption::Auto => AutotagOption::None,
         policy => policy,
     };
+    let change = OpenChange::begin(OP_FETCH)?;
     remote
         .update_tips(Some(&mut observer), RemoteUpdateFlags::UPDATE_FETCHHEAD, tip_tag_policy, None)
         .map_err(|err| session.error(OP_FETCH, err))?;
@@ -1734,6 +1860,7 @@ fn fetch_remote_inner(
             new_oid: oid.to_string(),
         });
     }
+    change.complete();
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
 }
 
@@ -2334,6 +2461,7 @@ fn update_pushed_tracking_refs(
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }
+    let change = OpenChange::begin(OP_PUSH)?;
     for refspec in refspecs {
         let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
             continue;
@@ -2341,6 +2469,7 @@ fn update_pushed_tracking_refs(
         repo.reference(&tracking_ref, oid, true, OP_PUSH)
             .map_err(|error| git_err(OP_PUSH, error))?;
     }
+    change.complete();
     Ok(())
 }
 
@@ -2357,6 +2486,7 @@ fn remove_deleted_tracking_refs(
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }
+    let change = OpenChange::begin(OP_PUSH)?;
     for refspec in refspecs {
         let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
             continue;
@@ -2369,6 +2499,7 @@ fn remove_deleted_tracking_refs(
             Err(error) => return Err(git_err(OP_PUSH, error)),
         }
     }
+    change.complete();
     Ok(())
 }
 

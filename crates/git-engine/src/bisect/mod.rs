@@ -10,7 +10,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectRequest, BisectState, BisectVerdict};
 
-use crate::GitEnvironmentPolicy;
+use crate::{GitEnvironmentPolicy, open_change::OpenChange};
 use crate::validation::validated_oid;
 use crate::worktrees::WorktreePlacement;
 
@@ -258,6 +258,7 @@ pub fn start_bisect(
         validated_oid(&next)?
     };
     let (admin_name, folder_name) = bisect_worktree_names(&repo, bad_id)?;
+    let change = OpenChange::begin(START_OPERATION)?;
     let created = crate::worktrees::add_detached_worktree(
         repo_path,
         &admin_name,
@@ -286,10 +287,12 @@ pub fn start_bisect(
             reason: BisectRejection::Git { detail: "bisect start produced no state".to_owned() },
         })
     })();
-    outcome.map_err(|error| {
+    let state = outcome.map_err(|error| {
         let notes = cleanup_start_worktree(&linked, repo_path, &worktree_path, environment);
         with_cleanup_failures(error, &notes)
-    })
+    })?;
+    change.complete();
+    Ok(state)
 }
 
 pub fn step_bisect(
@@ -330,10 +333,14 @@ pub fn step_bisect(
             return Err(Error::Bisect { reason: BisectRejection::LocalChanges { paths, total } });
         }
     }
+    let change = OpenChange::begin(STEP_OPERATION)?;
     let end = session::step(&linked, expected, verdict, environment)?;
     tracing::debug!(commit = ?end.commit(), "bisect advanced");
-    read::read_one_worktree_bisect_state(&linked, worktree_path, is_ours, environment, &|| Ok(()))?
-        .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })
+    let state = read::read_one_worktree_bisect_state(
+        &linked, worktree_path, is_ours, environment, &|| Ok(()),
+    )?.ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
+    change.complete();
+    Ok(state)
 }
 
 pub fn stop_bisect(
@@ -351,7 +358,9 @@ pub fn stop_bisect(
         if !read::bisect_is_running(&linked)? {
             return Err(Error::Bisect { reason: BisectRejection::NotRunning });
         }
+        let change = OpenChange::begin(STOP_OPERATION)?;
         reset_bisect(&linked, environment, STOP_OPERATION, false)?;
+        change.complete();
         return Ok(None);
     }
     let (modified, untracked) = crate::worktrees::worktree_dirty_counts(repo_path, worktree_path)?;
@@ -371,6 +380,7 @@ pub fn stop_bisect(
         .or(options.confirm_without_backup.then_some(empty_confirmation));
     let force_level =
         if options.force { STOP_FORCE_DIRTY | STOP_FORCE_LOCKED } else { STOP_FORCE_DIRTY };
+    let change = OpenChange::begin(STOP_OPERATION)?;
     let state = crate::worktrees::stage_worktree_removal(
         repo_path,
         worktree_path,
@@ -378,5 +388,6 @@ pub fn stop_bisect(
         confirmation,
         staged,
     )?;
+    change.complete();
     Ok(Some(state.worktree.path))
 }

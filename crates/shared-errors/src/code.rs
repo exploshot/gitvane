@@ -883,6 +883,8 @@ define_error_codes! {
     Error::TagExists { .. } => "tag_exists", Refused,
     Error::RefWriteProtected { .. } => "ref_write_protected", Refused,
     Error::RefOldValueMismatch { .. } => "ref_old_value_mismatch", Conflict,
+    Error::PartialCloneObjectMissing { .. } => "partial_clone_object_missing", NotFound,
+    Error::CaseOnlyPathCollision { .. } => "case_only_path_collision", Conflict,
     Error::TagTargetInvalid { .. } => "tag_target_invalid", InvalidInput,
     Error::RevertFileRefused { .. } => "revert_file_refused", Refused,
     Error::PatchRejected { .. } => "patch_rejected", Refused,

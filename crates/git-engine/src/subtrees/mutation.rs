@@ -78,6 +78,7 @@ pub fn add_subtree_with_remote(
     let configured_remote = configured_remote.as_ref();
     checkpoint()?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(ADD_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(ADD_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
@@ -87,6 +88,7 @@ pub fn add_subtree_with_remote(
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
+    let change = crate::open_change::OpenChange::begin(ADD_OPERATION)?;
     let fetched = fetch_anonymous(
         ADD_OPERATION,
         prefix,
@@ -128,6 +130,7 @@ pub fn add_subtree_with_remote(
         .and_then(|commit| advance_head(&repo, head.id(), commit))
         .map_err(|err| recover(git_err(ADD_OPERATION, err)))?;
 
+    change.complete();
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
         split_commit: Some(fetched.id().to_string()),
@@ -148,6 +151,7 @@ pub fn pull_subtree_with_remote(
     let configured_remote = configured_remote.as_ref();
     checkpoint()?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(PULL_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PULL_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
@@ -163,6 +167,7 @@ pub fn pull_subtree_with_remote(
 
     let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
+    let change = crate::open_change::OpenChange::begin(PULL_OPERATION)?;
     let fetched = fetch_anonymous(
         PULL_OPERATION,
         prefix,
@@ -224,6 +229,7 @@ pub fn pull_subtree_with_remote(
         .and_then(|commit| advance_head(&repo, head.id(), commit))
         .map_err(|err| recover(git_err(PULL_OPERATION, err)))?;
 
+    change.complete();
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
         split_commit: Some(fetched.id().to_string()),
@@ -265,6 +271,7 @@ pub fn push_subtree_with_remote(
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_clean_operation(PUSH_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PUSH_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(PUSH_OPERATION, err))?;

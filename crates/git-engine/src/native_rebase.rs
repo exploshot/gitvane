@@ -12,11 +12,12 @@ use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::GitEnvironmentPolicy,
+    open_change::OpenChange,
     rebase::{
         checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
         list_rebase_recoveries,
     },
-    repository::open_repository,
+    repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     sequencer::rebase as native_sequencer,
     structural_replay,
@@ -59,15 +60,14 @@ impl RebaseOrigin {
     }
 
     fn recorded_in(repo: &Repository) -> Result<Self, Error> {
-        let reflog =
-            repo.reflog(HEAD_REFERENCE).map_err(|error| rebase_error(error.to_string()))?;
+        let reflog = repo.reflog(HEAD_REFERENCE).map_err(|error| git_err(OPERATION, error))?;
         let start_action = reflog
             .iter()
             .find_map(|entry| match entry.message() {
                 Ok(message) => {
                     message.and_then(start_entry_action).map(|action| Ok(action.to_owned()))
                 }
-                Err(error) => Some(Err(rebase_error(error.to_string()))),
+                Err(error) => Some(Err(git_err(OPERATION, error))),
             })
             .transpose()?;
         Ok(match start_action.as_deref() {
@@ -182,6 +182,7 @@ fn run_native_rebase_with_autostash(
     let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;
     let mut repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     if native_rebase_state(&repo) {
         return Err(Error::RebaseInProgress);
     }
@@ -190,9 +191,9 @@ fn run_native_rebase_with_autostash(
     }
     let actual_head = repo
         .head()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .peel_to_commit()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .id();
     if actual_head != expected_head {
         return Err(rebase_error(SOURCE_CHANGED.to_owned()));
@@ -213,7 +214,7 @@ fn run_native_rebase_with_autostash(
     let replay_base_in_history = replay_base == expected_head
         || repo
             .graph_descendant_of(expected_head, replay_base)
-            .map_err(|error| rebase_error(error.to_string()))?;
+            .map_err(|error| git_err(OPERATION, error))?;
     if !replay_base_in_history {
         preflight_untracked_collision(&repo, expected_head, replay_base)?;
     }
@@ -239,21 +240,21 @@ fn run_native_rebase_with_autostash(
     }
     let after = repo
         .head()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .peel_to_commit()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .id();
     let replayed_nothing = after == actual_head
         || (newbase.is_none()
             && repo
                 .graph_descendant_of(actual_head, upstream)
-                .map_err(|error| rebase_error(error.to_string()))?);
+                .map_err(|error| git_err(OPERATION, error))?);
     let applied_step_count = if replayed_nothing {
         NO_STEPS_APPLIED
     } else {
         let (applied, _) = repo
             .graph_ahead_behind(after, replay_base)
-            .map_err(|error| rebase_error(error.to_string()))?;
+            .map_err(|error| git_err(OPERATION, error))?;
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
@@ -280,7 +281,7 @@ fn replay_collision(
     upstream: Oid,
     newbase: Option<Oid>,
 ) -> Result<Option<PathBuf>, Error> {
-    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let failed = |error: git2::Error| git_err(OPERATION, error);
     let base = match newbase {
         Some(base) => base,
         None => upstream,
@@ -307,7 +308,7 @@ pub(crate) fn added_path_collision(
     head: Oid,
     targets: &[Oid],
 ) -> Result<Option<PathBuf>, Error> {
-    let failed = |error: git2::Error| rebase_error(error.to_string());
+    let failed = |error: git2::Error| git_err(OPERATION, error);
     let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
     let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
     let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
@@ -383,45 +384,47 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
     let head_tree = repo
         .find_commit(head)
         .and_then(|commit| commit.tree())
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     let staged = repo
         .diff_tree_to_index(Some(&head_tree), None, None)
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     let mut options = DiffOptions::new();
     options.update_index(false);
     let unstaged = repo
         .diff_index_to_workdir(None, Some(&mut options))
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     if staged.deltas().next().is_some() || unstaged.deltas().next().is_some() {
         return Ok(());
     }
     let tree = repo
         .find_object(target, None)
         .and_then(|object| object.peel_to_tree())
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
 fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
     let tree = repo
         .find_commit(head)
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .tree()
-        .map_err(|error| rebase_error(error.to_string()))?;
-    let index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     let diff = repo
         .diff_tree_to_index(Some(&tree), Some(&index), None)
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     if diff.deltas().next().is_none() {
         return Ok(None);
     }
-    let tree = crate::commit::staged_tree(repo, |error| rebase_error(error.to_string()))?.id();
+    let change = OpenChange::begin(OPERATION)?;
+    let tree = crate::commit::staged_tree(repo, |error| git_err(OPERATION, error))?.id();
+    change.complete();
     Ok(Some(StagedChanges { head, tree }))
 }
 
 fn unmerged_index(repo: &Repository) -> Result<bool, Error> {
-    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
-    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
     Ok(index.has_conflicts())
 }
 
@@ -432,18 +435,19 @@ fn restore_staged_entries(
 ) -> Result<(), Error> {
     let old_tree = repo
         .find_commit(staged.head)
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .tree()
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     let rebased_tree = repo
         .head()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .peel_to_commit()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .tree()
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| git_err(OPERATION, error))?;
     let staged_tree =
-        repo.find_tree(staged.tree).map_err(|error| rebase_error(error.to_string()))?;
+        repo.find_tree(staged.tree).map_err(|error| git_err(OPERATION, error))?;
+    let change = OpenChange::begin(OPERATION)?;
     let merged = merge_trees(
         repo,
         environment,
@@ -451,13 +455,16 @@ fn restore_staged_entries(
             base: MergeBase::Tree { tree: old_tree.id(), label: "Stash base".to_owned() },
             ours: MergeSide { tree: rebased_tree.id(), label: "Updated upstream".to_owned() },
             theirs: MergeSide { tree: staged_tree.id(), label: "Stashed changes".to_owned() },
+            options: crate::merge_options::MergeOptions::default(),
         },
         &|| Ok(()),
     )?;
     if !merged.conflicts.is_empty() {
         return Err(Error::RebasedLocalChanges { left: RebasedLeft::StagingNotRestored });
     }
-    tree_switch::reset_index_to(repo, environment, merged.tree)
+    tree_switch::reset_index_to(repo, environment, merged.tree)?;
+    change.complete();
+    Ok(())
 }
 
 pub fn continue_native_rebase(
@@ -483,6 +490,7 @@ fn run_native_rebase_step(
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
     let mut repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_native_rebase(&repo)?;
     let origin = RebaseOrigin::recorded_in(&repo)?;
     run_with_policy(
@@ -501,6 +509,7 @@ pub fn abort_native_rebase(
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     let mut repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     require_native_rebase(&repo)?;
     let mode = RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false };
     run(&mut repo, repo_path, &[ABORT_FLAG], mode, environment)?;
@@ -582,8 +591,10 @@ fn run_with_policy(
             Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
                 if policy.is_enabled() =>
             {
-                let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+                let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+                let change = OpenChange::begin(OPERATION)?;
                 structural_replay::resolve_merge_conflicts(repo, &mut index)?;
+                change.complete();
                 if index.has_conflicts() {
                     return Err(Error::RebaseConflict {
                         commit_oid,
@@ -609,9 +620,9 @@ fn run_with_policy(
 fn head_oid(repo: &Repository) -> Result<String, Error> {
     Ok(repo
         .head()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .peel_to_commit()
-        .map_err(|error| rebase_error(error.to_string()))?
+        .map_err(|error| git_err(OPERATION, error))?
         .id()
         .to_string())
 }

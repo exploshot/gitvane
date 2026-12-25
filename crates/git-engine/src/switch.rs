@@ -288,6 +288,7 @@ pub fn switch_with_changes(
     request: &SwitchWithChangesRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<SwitchWithChangesOutcome, Error> {
+    let change = crate::open_change::OpenChange::begin(SWITCH)?;
     let repo = open_repository(repo_path)?;
     crate::checkout::require_clean_operation(&repo)?;
     let before = head_state(&repo)?;
@@ -396,6 +397,7 @@ pub fn switch_with_changes(
         }
     }
     outcome.stash = stash;
+    change.complete();
     Ok(outcome)
 }
 
@@ -608,6 +610,7 @@ pub fn with_integration_changes<T>(
     if request.choice == SwitchChangesChoice::StashAndReturn {
         return Err(Error::Validation { reason: INTEGRATION_RETURN_UNAVAILABLE.to_owned() });
     }
+    let change = crate::open_change::OpenChange::begin(SWITCH)?;
     let repo = open_repository(repo_path)?;
     crate::checkout::require_clean_operation(&repo)?;
     let before = head_state(&repo)?;
@@ -675,7 +678,11 @@ pub fn with_integration_changes<T>(
             }
         }
     }
-    result.map(|outcome| (outcome, local_changes))
+    let result = result.map(|outcome| (outcome, local_changes));
+    if result.is_ok() {
+        change.complete();
+    }
+    result
 }
 
 fn perform_switch(

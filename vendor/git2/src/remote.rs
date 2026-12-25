@@ -112,6 +112,16 @@ impl<'repo> Remote<'repo> {
         Ok(())
     }
 
+    /// Ask the server to leave out blobs that are not requested by id.
+    ///
+    /// Servers without filter support send them all the same.
+    pub fn set_omit_blobs(&mut self, omit_blobs: bool) -> Result<(), Error> {
+        unsafe {
+            try_call!(raw::git_remote_set_omit_blobs(self.raw, omit_blobs));
+        }
+        Ok(())
+    }
+
     /// Ensure the remote name is well-formed.
     pub fn is_valid_name(remote_name: &str) -> bool {
         crate::init();

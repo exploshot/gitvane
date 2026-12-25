@@ -23,6 +23,7 @@ use shared_types::{
 
 use crate::StructuralPolicy;
 use crate::checkout_reservations::lock_common;
+use crate::open_change::OpenChange;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{ValidatedStack, rejected};
 use crate::structural_replay::DroppedEntity;
@@ -145,9 +146,17 @@ pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     cancellation: &dyn StackRestackCancellation,
     journal: &mut J,
 ) -> RestackResult {
-    with_dropped_entities(|| {
+    let change = match OpenChange::begin(OPERATION) {
+        Ok(change) => change,
+        Err(error) => return RestackResult { operation: Err(error), dropped_entities: Vec::new() },
+    };
+    let result = with_dropped_entities(|| {
         apply_restack_inner(context, operation_id, validated, preview, cancellation, journal)
-    })
+    });
+    if result.operation.is_ok() {
+        change.complete();
+    }
+    result
 }
 
 pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
@@ -157,9 +166,17 @@ pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    with_dropped_entities(|| {
+    let change = match OpenChange::begin(OPERATION) {
+        Ok(change) => change,
+        Err(error) => return RestackResult { operation: Err(error), dropped_entities: Vec::new() },
+    };
+    let result = with_dropped_entities(|| {
         continue_restack_inner(context, validated, operation, branch_name, journal)
-    })
+    });
+    if result.operation.is_ok() {
+        change.complete();
+    }
+    result
 }
 
 pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(

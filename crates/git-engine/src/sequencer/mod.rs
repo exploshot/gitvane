@@ -9,6 +9,7 @@ pub(crate) use pick::run_step;
 use git2::{Oid, Repository};
 use shared_errors::Error;
 
+use crate::merge_options::MergeOptions;
 use crate::operation_state::{SequencerFiles, WorktreeRef};
 
 pub(crate) enum StepResult {
@@ -29,6 +30,7 @@ pub(crate) struct StepOptions<'a> {
     pub(crate) drop_empty: bool,
     pub(crate) allow_fast_forward: bool,
     pub(crate) reflog: &'a str,
+    pub(crate) merge_options: MergeOptions,
 }
 
 pub(crate) fn step_worktree_ref(action: &StepAction) -> WorktreeRef {

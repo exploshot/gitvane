@@ -22,8 +22,6 @@ fn twins(name: &str) -> TwinRepos {
         repo.set_head("refs/heads/main").unwrap();
         let mut config = repo.config().unwrap();
         config.set_i64("gc.auto", 0).unwrap();
-        config.set_bool("rerere.enabled", true).unwrap();
-        config.set_bool("rerere.autoUpdate", false).unwrap();
         fs::write(path.join(FILE), "lead\nbase\ntrail\n").unwrap();
         real_git(path, &["add", FILE]);
         real_git(path, &["commit", "-qm", "base"]);
@@ -33,6 +31,10 @@ fn twins(name: &str) -> TwinRepos {
         real_git(path, &["checkout", "-q", "main"]);
         fs::write(path.join(FILE), "lead\na-ours\ntrail\n").unwrap();
         real_git(path, &["commit", "-qam", "ours"]);
+        config.set_bool("rerere.enabled", true).unwrap();
+        config.set_bool("rerere.autoUpdate", false).unwrap();
+        assert!(cache(&repo).is_empty(), "rerere cache must start empty");
+        assert!(tracking(&repo).is_none(), "rerere tracking must start absent");
     }
     twin
 }

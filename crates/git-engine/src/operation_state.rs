@@ -1,3 +1,4 @@
+use std::ffi::CStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -208,11 +209,30 @@ pub(crate) fn remove_branch_state(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    remove_branch_state_with(repo, policy, true)
+}
+
+pub(crate) fn remove_branch_state_keeping_auto_merge(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    remove_branch_state_with(repo, policy, false)
+}
+
+fn remove_branch_state_with(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    clear_auto_merge: bool,
+) -> Result<(), Error> {
     restore_autostash(repo, policy)?;
     for file in [MERGE_HEAD_FILE, MERGE_MODE_FILE, MERGE_MSG_FILE, MERGE_RR_FILE, SQUASH_MSG_FILE] {
         remove_optional(&state_path(repo, file))?;
     }
-    for name in [WorktreeRef::AutoMerge, WorktreeRef::CherryPickHead, WorktreeRef::RevertHead] {
+    let mut cleared = vec![WorktreeRef::CherryPickHead, WorktreeRef::RevertHead];
+    if clear_auto_merge {
+        cleared.push(WorktreeRef::AutoMerge);
+    }
+    for name in cleared {
         remove_worktree_ref(repo, policy, name)?;
     }
     if let Some(files) = SequencerFiles::read(repo)?
@@ -400,4 +420,104 @@ pub(crate) fn unquote_shell(text: &str) -> Option<Vec<String>> {
         tokens.push(token);
     }
     Some(tokens)
+}
+
+const FALLBACK_REFLOG_NAME: &str = "gitvane";
+const UNRESOLVED_DOMAIN_SUFFIX: &str = ".(none)";
+const FALLBACK_HOSTNAME: &str = "localhost";
+const INITIAL_PASSWD_BUFFER_BYTES: usize = 16384;
+const MAX_PASSWD_BUFFER_BYTES: usize = 1024 * 1024;
+
+enum PasswdLookup {
+    Found(String, String),
+    TooSmall,
+    Absent,
+}
+
+fn passwd_entry(uid: libc::uid_t, buffer: &mut [u8]) -> PasswdLookup {
+    let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(
+            uid,
+            &mut passwd,
+            buffer.as_mut_ptr().cast::<libc::c_char>(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status == libc::ERANGE {
+        return PasswdLookup::TooSmall;
+    }
+    if status != 0 || result.is_null() || passwd.pw_name.is_null() {
+        return PasswdLookup::Absent;
+    }
+    let login = unsafe { CStr::from_ptr(passwd.pw_name) }.to_string_lossy().into_owned();
+    let real_name = if passwd.pw_gecos.is_null() {
+        login.clone()
+    } else {
+        let gecos = unsafe { CStr::from_ptr(passwd.pw_gecos) }.to_string_lossy().into_owned();
+        match gecos.split(',').next() {
+            Some(value) if !value.is_empty() => value.to_owned(),
+            _ => login.clone(),
+        }
+    };
+    PasswdLookup::Found(real_name, login)
+}
+
+fn passwd_identity() -> Option<(String, String)> {
+    let uid = unsafe { libc::geteuid() };
+    let mut buffer_len = INITIAL_PASSWD_BUFFER_BYTES;
+    loop {
+        let mut buffer = vec![0u8; buffer_len];
+        match passwd_entry(uid, &mut buffer) {
+            PasswdLookup::Found(real_name, login) => return Some((real_name, login)),
+            PasswdLookup::TooSmall if buffer_len < MAX_PASSWD_BUFFER_BYTES => buffer_len *= 2,
+            PasswdLookup::TooSmall | PasswdLookup::Absent => return None,
+        }
+    }
+}
+
+fn system_hostname() -> Option<String> {
+    let mut buffer = vec![0u8; 256];
+    let status =
+        unsafe { libc::gethostname(buffer.as_mut_ptr().cast::<libc::c_char>(), buffer.len()) };
+    if status != 0 {
+        return None;
+    }
+    let end = match buffer.iter().position(|byte| *byte == 0) {
+        Some(index) => index,
+        None => buffer.len(),
+    };
+    let hostname = String::from_utf8_lossy(&buffer[..end]).into_owned();
+    if hostname.is_empty() { None } else { Some(hostname) }
+}
+
+// see NGG-4248: no getaddrinfo FQDN enrichment, unlike git's ident.c
+fn default_identity() -> (String, String) {
+    let (name, login) = match passwd_identity() {
+        Some(identity) => identity,
+        None => (FALLBACK_REFLOG_NAME.to_owned(), FALLBACK_REFLOG_NAME.to_owned()),
+    };
+    let host = match system_hostname() {
+        Some(host) => host,
+        None => FALLBACK_HOSTNAME.to_owned(),
+    };
+    let domain =
+        if host.contains('.') { host } else { format!("{host}{UNRESOLVED_DOMAIN_SUFFIX}") };
+    (name, format!("{login}@{domain}"))
+}
+
+pub(crate) fn reflog_identity(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+) -> Result<git2::Signature<'static>, Error> {
+    match crate::caller_config::signature(repo, policy, false) {
+        Ok(signature) => Ok(signature),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            let (name, email) = default_identity();
+            git2::Signature::now(&name, &email).map_err(|error| git_err(OPERATION, error))
+        }
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }

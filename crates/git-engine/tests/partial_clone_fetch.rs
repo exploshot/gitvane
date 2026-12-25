@@ -1,0 +1,386 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use git_engine::{
+    CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy,
+    RepositoryCredentials, SshTransport, StructuralPolicy,
+};
+use shared_errors::Error;
+use shared_types::{BundleCreateRequest, CheckoutRequest, DiffTarget, ResetMode, ResetRequest};
+use test_support::{git, git_command};
+
+use crate::common::script_fixture;
+
+const FILTERS: [&str; 2] = ["blob:none", "tree:0"];
+const UNKNOWN_OID: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
+const BASE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+const MAIN: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\nEIGHT\n";
+const FEATURE: &str = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+const MERGED: &str = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\nEIGHT\n";
+const ISOLATED: &str = "GITVANE_PARTIAL_CLONE_ISOLATED";
+const SSH_TEST: &str =
+    "partial_clone_fetch::a_smart_server_sends_the_wanted_blobs_and_no_excluded_ones";
+
+struct Fixture {
+    root: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = Self { root };
+        let source = fixture.source();
+        std::fs::create_dir_all(source.join("docs/deep")).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.test"),
+            ("commit.gpgsign", "false"),
+            ("uploadpack.allowFilter", "true"),
+            ("uploadpack.allowAnySHA1InWant", "true"),
+        ] {
+            git(&source, &["config", key, value]);
+        }
+        fixture.commit("shared.txt", BASE);
+        fixture.commit("docs/deep/guide.txt", "guide\n");
+        git(&source, &["switch", "-qc", "feature"]);
+        fixture.commit("shared.txt", FEATURE);
+        fixture.commit("docs/deep/feature.txt", "feature\n");
+        git(&source, &["switch", "-q", "main"]);
+        fixture.commit("shared.txt", MAIN);
+        fixture.commit("docs/deep/guide.txt", "guide for main\n");
+        fixture
+    }
+
+    fn source(&self) -> PathBuf {
+        self.root.path().join("source")
+    }
+
+    fn commit(&self, path: &str, content: &str) {
+        let source = self.source();
+        std::fs::write(source.join(path), content).unwrap();
+        git(&source, &["add", "."]);
+        git(&source, &["commit", "-qm", path]);
+    }
+
+    fn clone_with(&self, arguments: &[&str]) -> PathBuf {
+        let target = self.root.path().join("clone");
+        let url = format!("file://{}", self.source().display());
+        let mut command = vec!["clone", "-q"];
+        command.extend(arguments);
+        command.extend([url.as_str(), target.to_str().unwrap()]);
+        git(self.root.path(), &command);
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.test"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(&target, &["config", key, value]);
+        }
+        git(&target, &["branch", "-q", "feature", "origin/feature"]);
+        target
+    }
+
+    fn partial(&self, filter: &str) -> PathBuf {
+        let clone = self.clone_with(&[&format!("--filter={filter}")]);
+        assert!(!missing(&clone).is_empty(), "{filter} left nothing out");
+        clone
+    }
+
+    fn disconnect(&self) {
+        std::fs::rename(self.source(), self.root.path().join("moved")).unwrap();
+    }
+}
+
+fn offline(path: &Path, arguments: &[&str]) -> String {
+    let output = git_command(path).env("GIT_NO_LAZY_FETCH", "1").args(arguments).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn missing(path: &Path) -> Vec<String> {
+    offline(path, &["rev-list", "--objects", "--missing=print", "--all"])
+        .lines()
+        .filter_map(|line| line.strip_prefix('?').map(str::to_owned))
+        .collect()
+}
+
+fn packs(path: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut packs = BTreeMap::<String, Vec<String>>::new();
+    for entry in std::fs::read_dir(path.join(".git/objects/pack")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let (stem, extension) = name.split_once('.').unwrap();
+        packs.entry(stem.to_owned()).or_default().push(extension.to_owned());
+    }
+    packs
+}
+
+fn state(path: &Path) -> Vec<String> {
+    vec![
+        offline(path, &["symbolic-ref", "HEAD"]),
+        offline(path, &["for-each-ref"]),
+        offline(path, &["status", "--porcelain=v2"]),
+        offline(path, &["ls-files", "--stage"]),
+        std::fs::read_to_string(path.join("shared.txt")).unwrap(),
+        format!("{}", path.join(".git/MERGE_HEAD").exists()),
+        format!("{}", path.join(".git/rebase-merge").exists()),
+        format!("{:?}", packs(path)),
+    ]
+}
+
+fn assert_sound(path: &Path) {
+    offline(path, &["fsck"]);
+    offline(path, &["rev-list", "--missing=error", "HEAD"]);
+    let packs = packs(path);
+    assert!(!packs.is_empty());
+    for (name, extensions) in packs {
+        if extensions.iter().any(|extension| extension == "promisor") {
+            assert!(extensions.iter().any(|extension| extension == "pack"), "{name}");
+            assert!(extensions.iter().any(|extension| extension == "idx"), "{name}");
+        }
+    }
+    let left = std::fs::read_dir(path.join(".git/objects"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    assert!(left.iter().any(|name| name == "pack"));
+    assert!(!left.iter().any(|name| name.starts_with("tmp_")), "{left:?}");
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+fn switch(path: &Path, target: &str) -> Result<(), Error> {
+    git_engine::checkout_branch(text(path), &CheckoutRequest { target: target.to_owned() }, POLICY)
+        .map(|_| ())
+}
+
+fn merge(path: &Path) -> Result<(), Error> {
+    git_engine::start_merge(text(path), "feature", true, None, POLICY, StructuralPolicy::Disabled)
+        .map(|_| ())
+}
+
+fn rebase(path: &Path) -> Result<(), Error> {
+    let upstream = offline(path, &["rev-parse", "feature"]);
+    let head = offline(path, &["rev-parse", "HEAD"]);
+    git_engine::run_native_rebase(
+        text(path),
+        upstream.trim(),
+        head.trim(),
+        POLICY,
+        StructuralPolicy::Disabled,
+    )
+    .map(|_| ())
+}
+
+fn reset(path: &Path, target: &str) -> Result<(), Error> {
+    git_engine::reset_branch(
+        text(path),
+        &ResetRequest {
+            branch_name: "main".to_owned(),
+            target_oid: target.to_owned(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+            confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
+        },
+        POLICY,
+    )
+    .map(|_| ())
+}
+
+fn assert_unsupplied(error: &Error) {
+    assert!(
+        matches!(
+            error,
+            Error::PartialCloneObjectMissing { oid, remote, detail }
+                if oid.len() == UNKNOWN_OID.len() && remote == "origin" && !detail.is_empty()
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_switch_fetches_the_missing_objects() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        let before = packs(&clone).len();
+        switch(&clone, "feature").unwrap();
+        assert!(packs(&clone).len() > before, "{filter}");
+        assert_eq!(std::fs::read_to_string(clone.join("shared.txt")).unwrap(), FEATURE);
+        assert!(clone.join("docs/deep/feature.txt").is_file());
+        assert_eq!(offline(&clone, &["status", "--porcelain"]), "");
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn a_merge_fetches_the_missing_objects() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        merge(&clone).unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("shared.txt")).unwrap(), MERGED);
+        assert_eq!(offline(&clone, &["rev-list", "--parents", "-1", "HEAD"]).split(' ').count(), 3);
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn a_rebase_fetches_the_missing_objects() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        rebase(&clone).unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("shared.txt")).unwrap(), MERGED);
+        offline(&clone, &["merge-base", "--is-ancestor", "feature", "HEAD"]);
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn a_bundle_of_a_partial_clone_is_complete() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        let file = fixture.root.path().join("all.bundle");
+        git_engine::bundle_create(
+            text(&clone),
+            &BundleCreateRequest { file: text(&file).to_owned(), revisions: Vec::new(), all: true },
+            POLICY,
+        )
+        .unwrap();
+        let restored = fixture.root.path().join("restored");
+        git(fixture.root.path(), &["clone", "-q", text(&file), text(&restored)]);
+        offline(&restored, &["fsck", "--full"]);
+        assert!(missing(&restored).is_empty(), "{filter}");
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn an_unreachable_remote_leaves_everything_unchanged() {
+    let operations: [(&str, fn(&Path) -> Result<(), Error>); 4] = [
+        ("switch", |path| switch(path, "feature")),
+        ("merge", merge),
+        ("rebase", rebase),
+        ("reset", |path| {
+            let target = offline(path, &["rev-parse", "feature"]);
+            reset(path, target.trim())
+        }),
+    ];
+    for filter in FILTERS {
+        for (name, operation) in operations {
+            let fixture = Fixture::new();
+            let clone = fixture.partial(filter);
+            fixture.disconnect();
+            let before = state(&clone);
+            let error = operation(&clone).expect_err(name);
+            assert_unsupplied(&error);
+            assert_eq!(state(&clone), before, "{name} {filter}");
+            assert_sound(&clone);
+        }
+    }
+}
+
+#[test]
+fn an_object_the_remote_lacks_is_named_with_the_remote() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("blob:none");
+    let error = reset(&clone, UNKNOWN_OID).unwrap_err();
+    assert_unsupplied(&error);
+    assert!(error.to_string().contains(UNKNOWN_OID), "{error}");
+}
+
+#[test]
+fn a_complete_clone_does_not_ask_the_remote() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone_with(&[]);
+    assert!(missing(&clone).is_empty());
+    let error = reset(&clone, UNKNOWN_OID).unwrap_err();
+    assert!(!matches!(error, Error::PartialCloneObjectMissing { .. }), "{error:?}");
+    fixture.disconnect();
+    let before = packs(&clone);
+    switch(&clone, "feature").unwrap();
+    switch(&clone, "main").unwrap();
+    merge(&clone).unwrap();
+    assert_eq!(packs(&clone), before);
+    assert_eq!(std::fs::read_to_string(clone.join("shared.txt")).unwrap(), MERGED);
+}
+
+#[test]
+fn a_diff_reads_only_what_is_local() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("blob:none");
+    let target = DiffTarget::TreeToTree {
+        old_sha: offline(&clone, &["rev-parse", "main"]).trim().to_owned(),
+        new_sha: offline(&clone, &["rev-parse", "feature"]).trim().to_owned(),
+    };
+    let before = packs(&clone);
+    git_engine::get_diff(text(&clone), &target).unwrap_err();
+    assert_eq!(packs(&clone), before);
+    switch(&clone, "feature").unwrap();
+    fixture.disconnect();
+    let files = git_engine::get_diff(text(&clone), &target).unwrap();
+    assert_eq!(files.len(), 3);
+}
+
+struct UserConfigSsh;
+
+impl RepositoryCredentials for UserConfigSsh {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
+        Arc::new(Self)
+    }
+}
+
+impl CredentialSource for UserConfigSsh {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("SSH transport called the libgit2 credential callback")
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn a_smart_server_sends_the_wanted_blobs_and_no_excluded_ones() {
+    if std::env::var_os(ISOLATED).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", SSH_TEST, "--nocapture"])
+            .env(ISOLATED, "1")
+            .env_remove("GIT_SSH_COMMAND")
+            .env_remove("GIT_SSH")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(report.contains("running 1 test"), "{report}");
+        return;
+    }
+    git_engine::configure_promisor_credentials(Arc::new(UserConfigSsh)).unwrap();
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        git(&clone, &["sparse-checkout", "set", "--no-cone", "/shared.txt"]);
+        let ssh = script_fixture::write_executable(
+            &fixture.root.path().join("ssh-local"),
+            &format!("#!/bin/sh\nexec git upload-pack '{}'\n", fixture.source().display()),
+        );
+        git(&clone, &["config", "core.sshCommand", text(&ssh)]);
+        git(&clone, &["remote", "set-url", "origin", "git@example.test:repository.git"]);
+        let excluded = git(&fixture.source(), &["rev-parse", "feature:docs/deep/feature.txt"]);
+        switch(&clone, "feature").unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("shared.txt")).unwrap(), FEATURE);
+        assert!(!clone.join("docs/deep/feature.txt").exists());
+        assert!(missing(&clone).contains(&excluded), "{filter}");
+        assert_sound(&clone);
+    }
+}

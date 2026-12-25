@@ -5,8 +5,9 @@ use gitvane_cli::{
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
     views,
 };
+use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::Error;
-use std::{io::IsTerminal, process::ExitCode};
+use std::{io::IsTerminal, process::ExitCode, sync::Arc};
 use workspace_runtime::interrupt::{Signals, wait_if_ending};
 
 const JSON_FLAG: &str = "--json";
@@ -18,6 +19,9 @@ fn main() -> ExitCode {
     agents::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        return report_internal(&error);
+    }
+    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         return report_internal(&error);
     }
     run_with_runtime()

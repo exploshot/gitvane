@@ -39,6 +39,7 @@
 #define GIT_CAP_OBJECT_FORMAT "object-format="
 #define GIT_CAP_AGENT "agent="
 #define GIT_CAP_PUSH_OPTIONS "push-options"
+#define GIT_CAP_FILTER "filter"
 
 extern bool git_smart__ofs_delta_enabled;
 
@@ -148,7 +149,8 @@ typedef struct transport_smart_caps {
 	             want_tip_sha1:1,
 	             want_reachable_sha1:1,
 	             shallow:1,
-	             push_options:1;
+	             push_options:1,
+	             filter:1;
 	char *object_format;
 	char *agent;
 } transport_smart_caps;

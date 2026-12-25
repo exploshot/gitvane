@@ -233,8 +233,14 @@ fn a_sequence_given_up_with_a_reset_is_forgotten_without_losing_picks_or_staged_
     assert_no_operation(&fixture);
 }
 
+#[cfg(unix)]
 #[test]
 fn failed_quit_preserves_its_diagnostic_without_continue_or_abort_advice() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const UNWRITABLE_DIRECTORY_MODE: u32 = 0o555;
+    const WRITABLE_DIRECTORY_MODE: u32 = 0o755;
+
     let fixture = fixture("cherry-pick-quit-refused");
     let (_, first, conflict, last) = conflicting_sequence(&fixture);
     let picks = [first.to_string(), conflict.to_string(), last.to_string()];
@@ -246,19 +252,26 @@ fn failed_quit_preserves_its_diagnostic_without_continue_or_abort_advice() {
     let before = head(&repo);
     let index = std::fs::read(repo.path().join("index")).unwrap();
     let todo = std::fs::read(repo.path().join("sequencer/todo")).unwrap();
-    repo.config().unwrap().set_str("core.abbrev", "invalid").unwrap();
-    let output =
-        test_support::git_command(path(&fixture)).args(["cherry-pick", "--quit"]).output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("core.abbrev"));
+    let sequencer_directory = repo.path().join("sequencer");
+    std::fs::set_permissions(
+        &sequencer_directory,
+        std::fs::Permissions::from_mode(UNWRITABLE_DIRECTORY_MODE),
+    )
+    .unwrap();
 
     let error = forget_sequence(path(&fixture), ENVIRONMENT).unwrap_err();
 
-    let Error::Git { operation, detail } = error else {
-        panic!("expected git's quit failure");
+    std::fs::set_permissions(
+        &sequencer_directory,
+        std::fs::Permissions::from_mode(WRITABLE_DIRECTORY_MODE),
+    )
+    .unwrap();
+    let Error::Repo { operation, path: failed_path, detail } = error else {
+        panic!("expected a permission-denied removal failure, got {error:?}");
     };
-    assert_eq!(operation, "cherry_pick");
-    assert!(detail.contains("core.abbrev"), "{detail}");
+    assert_eq!(operation, "operation_state");
+    assert_eq!(failed_path, Some(sequencer_directory));
+    assert!(detail.contains("Permission denied"), "{detail}");
     assert!(!detail.contains("retry continue or abort"), "{detail}");
     assert!(!detail.contains("blocking paths"), "{detail}");
     assert_eq!(head(&repo), before);

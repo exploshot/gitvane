@@ -170,7 +170,7 @@ fn write_commit(
                 post_commit: true,
             },
             allow_empty: amend,
-            reflog: String::new(),
+            reflog: Vec::new(),
         },
         snapshot,
     )?;

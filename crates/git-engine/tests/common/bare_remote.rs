@@ -19,6 +19,8 @@ const INITIAL_MESSAGE: &str = "initial commit";
 const REMOTE_MESSAGE: &str = "remote commit";
 pub const BARE_DIRECTORY: &str = "remote.git";
 const CLONE_DIRECTORY: &str = "local";
+const FIXTURE_COMMITTER_NAME: &str = "Fixture Committer";
+const FIXTURE_COMMITTER_EMAIL: &str = "fixture-committer@example.test";
 
 struct ScratchDirectory {
     path: PathBuf,
@@ -64,6 +66,7 @@ impl BareRemoteFixture {
         remote.set_head(MAIN_REF).unwrap();
         let local = Repository::clone(bare_path.to_str().unwrap(), root.path.join(CLONE_DIRECTORY))
             .unwrap();
+        test_support::configure_identity(&local, FIXTURE_COMMITTER_NAME, FIXTURE_COMMITTER_EMAIL);
         install_pre_push_hook(&local, "#!/bin/sh\nexit 0\n");
         {
             let tracking =

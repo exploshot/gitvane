@@ -41,6 +41,7 @@ struct git_remote {
 	git_fetch_negotiation nego;
 	size_t advertisement_max_bytes;
 	size_t advertisement_max_refs;
+	unsigned int omit_blobs :1;
 };
 
 int git_remote__urlfordirection(git_str *url_out, struct git_remote *remote, int direction, const git_remote_callbacks *callbacks);

@@ -57,7 +57,7 @@ impl<'repo> RefTransaction<'repo> {
         name: &str,
         target: Oid,
         signature: Option<&Signature<'_>>,
-        message: &str,
+        message: impl AsRef<[u8]>,
     ) -> Result<(), SharedError> {
         self.inner
             .set_target(name, target, signature, message)
@@ -70,7 +70,7 @@ impl<'repo> RefTransaction<'repo> {
         name: &str,
         target: &str,
         signature: Option<&Signature<'_>>,
-        message: &str,
+        message: impl AsRef<[u8]>,
     ) -> Result<(), SharedError> {
         self.inner
             .set_symbolic_target(name, target, signature, message)
@@ -446,7 +446,7 @@ pub(crate) fn update(
     name: &str,
     new: Option<Oid>,
     expected: Oid,
-    message: &str,
+    message: impl AsRef<[u8]>,
 ) -> Result<(), SharedError> {
     let mut transaction = transaction(repo, environment, HOOK)?;
     transaction.lock_ref(name)?;

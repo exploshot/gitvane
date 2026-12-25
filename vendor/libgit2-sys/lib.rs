@@ -2291,6 +2291,10 @@ pub type git_stash_cb = Option<
 pub type git_packbuilder_foreach_cb =
     Option<extern "C" fn(*const c_void, size_t, *mut c_void) -> c_int>;
 
+pub type git_odb_missing_cb =
+    Option<extern "C" fn(id: *const git_oid, payload: *mut c_void) -> c_int>;
+pub type git_odb_missing_free_cb = Option<extern "C" fn(payload: *mut c_void)>;
+
 pub type git_odb_foreach_cb =
     Option<extern "C" fn(id: *const git_oid, payload: *mut c_void) -> c_int>;
 
@@ -2827,6 +2831,7 @@ extern "C" {
         max_bytes: size_t,
         max_refs: size_t,
     ) -> c_int;
+    pub fn git_remote_set_omit_blobs(remote: *mut git_remote, omit_blobs: c_int) -> c_int;
     pub fn git_remote_connect_ext(
         remote: *mut git_remote,
         direction: git_direction,
@@ -4869,6 +4874,12 @@ extern "C" {
     ) -> c_int;
 
     pub fn git_odb_exists(odb: *mut git_odb, oid: *const git_oid) -> c_int;
+    pub fn git_odb_set_missing_cb(
+        db: *mut git_odb,
+        missing_cb: git_odb_missing_cb,
+        free_cb: git_odb_missing_free_cb,
+        payload: *mut c_void,
+    ) -> c_int;
     pub fn git_odb_exists_ext(odb: *mut git_odb, oid: *const git_oid, flags: c_uint) -> c_int;
 
     pub fn git_odb_refresh(odb: *mut git_odb) -> c_int;

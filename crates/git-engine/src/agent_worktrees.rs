@@ -444,6 +444,7 @@ pub fn position_agent_worktree(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
+    let change = crate::open_change::OpenChange::begin("position_agent_worktree")?;
     let repo = open_admitted_linked_worktree(&identity.canonical_path, "position_agent_worktree")?;
     let oid =
         crate::validation::parse_repository_oid(&repo, base_oid).map_err(|_| invalid_request())?;
@@ -455,6 +456,7 @@ pub fn position_agent_worktree(
         .checkout_tree(commit.as_object(), Some(&mut checkout))
         .map_err(|error| git_err("position_agent_worktree", error))?;
     repo.set_head_detached(oid).map_err(|error| git_err("position_agent_worktree", error))?;
+    change.complete();
     Ok(())
 }
 

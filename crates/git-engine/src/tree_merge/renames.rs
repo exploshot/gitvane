@@ -6,8 +6,9 @@ use shared_errors::Error;
 use super::{
     ConflictStages, ContentMergeRequest, ContentSide, FlatEntries, MergeAccumulator, MergeContext,
     OPERATION, blob_bytes, effective_marker_size, is_binary, merge_blob_content, path_text,
-    stage_entry,
+    renormalized, stage_entry,
 };
+use crate::merge_options::RenameMode;
 use crate::repository::git_err;
 
 const DEFAULT_RENAME_LIMIT: usize = 1000;
@@ -39,11 +40,12 @@ struct RenameCase<'a> {
 
 pub(super) fn detect(
     repo: &Repository,
+    options: &crate::merge_options::MergeOptions,
     base: &FlatEntries,
     ours: &FlatEntries,
     theirs: &FlatEntries,
 ) -> Result<DetectedRenames, Error> {
-    if !renames_enabled(repo)? {
+    if !renames_enabled(repo, options)? {
         return Ok(DetectedRenames {
             handled: BTreeSet::new(),
             ours: BTreeMap::new(),
@@ -51,12 +53,21 @@ pub(super) fn detect(
         });
     }
     let limit = rename_limit(repo)?;
-    let ours_renames = detect_side(repo, base, ours, limit)?;
-    let theirs_renames = detect_side(repo, base, theirs, limit)?;
+    let threshold = similarity_threshold(options);
+    let ours_renames = detect_side(repo, base, ours, limit, threshold)?;
+    let theirs_renames = detect_side(repo, base, theirs, limit, threshold)?;
     Ok(DetectedRenames { handled: BTreeSet::new(), ours: ours_renames, theirs: theirs_renames })
 }
 
-fn renames_enabled(repo: &Repository) -> Result<bool, Error> {
+fn renames_enabled(
+    repo: &Repository,
+    options: &crate::merge_options::MergeOptions,
+) -> Result<bool, Error> {
+    match options.renames {
+        RenameMode::Disabled => return Ok(false),
+        RenameMode::Enabled(_) => return Ok(true),
+        RenameMode::Unspecified => {}
+    }
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     match config.get_bool("merge.renames") {
         Ok(value) => Ok(value),
@@ -68,6 +79,13 @@ fn renames_enabled(repo: &Repository) -> Result<bool, Error> {
             }
         }
         Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn similarity_threshold(options: &crate::merge_options::MergeOptions) -> f32 {
+    match options.renames {
+        RenameMode::Enabled(Some(percent)) => f32::from(percent) / 100.0,
+        _ => SIMILARITY_THRESHOLD,
     }
 }
 
@@ -115,6 +133,7 @@ fn detect_side(
     base: &FlatEntries,
     target: &FlatEntries,
     limit: usize,
+    threshold: f32,
 ) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, Error> {
     let mut deleted: Vec<Vec<u8>> =
         base.keys().filter(|path| !target.contains_key(*path)).cloned().collect();
@@ -149,22 +168,18 @@ fn detect_side(
     let mut scored: Vec<(f32, Vec<u8>, Vec<u8>)> = Vec::new();
     for old in &deleted {
         let Some((old_oid, _)) = base.get(old) else { continue };
-        let Ok(old_bytes) = repo.find_blob(*old_oid).map(|blob| blob.content().to_vec()) else {
-            continue;
-        };
+        let old_bytes = blob_bytes(repo, *old_oid)?;
         if is_binary(&old_bytes) {
             continue;
         }
         for new in &remaining_added {
             let Some((new_oid, _)) = target.get(new) else { continue };
-            let Ok(new_bytes) = repo.find_blob(*new_oid).map(|blob| blob.content().to_vec()) else {
-                continue;
-            };
+            let new_bytes = blob_bytes(repo, *new_oid)?;
             if is_binary(&new_bytes) {
                 continue;
             }
             let score = similarity_score(&old_bytes, &new_bytes);
-            if score >= SIMILARITY_THRESHOLD {
+            if score >= threshold {
                 scored.push((score, old.clone(), new.clone()));
             }
         }
@@ -361,9 +376,10 @@ fn merge_renamed(
     };
     let (ours_oid, ours_mode) = ours_entry;
     let (theirs_oid, theirs_mode) = theirs_entry;
-    let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
-    let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
-    if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
+    let favor = ctx.options.file_favor;
+    let ours_bytes = renormalized(ctx, result_path, blob_bytes(ctx.repo, ours_oid)?)?;
+    let theirs_bytes = renormalized(ctx, result_path, blob_bytes(ctx.repo, theirs_oid)?)?;
+    if favor == FileFavor::Normal && (is_binary(&ours_bytes) || is_binary(&theirs_bytes)) {
         if !ctx.recording() {
             acc.result.insert(result_path.to_vec(), ours_entry);
             return Ok(());
@@ -382,7 +398,7 @@ fn merge_renamed(
         return Ok(());
     }
     let base_bytes = match base_entry {
-        Some((oid, _)) => Some(blob_bytes(ctx.repo, oid)?),
+        Some((oid, _)) => Some(renormalized(ctx, result_path, blob_bytes(ctx.repo, oid)?)?),
         None => None,
     };
     let marker_size = effective_marker_size(ctx, result_path)?;
@@ -393,7 +409,9 @@ fn merge_renamed(
         theirs: ContentSide { bytes: Some(&theirs_bytes), label: ctx.their_label },
         style: ctx.style,
         marker_size,
-        favor: FileFavor::Normal,
+        favor,
+        diff_algorithm: ctx.options.diff_algorithm,
+        whitespace: ctx.options.whitespace,
     })?;
     let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
     acc.result.insert(result_path.to_vec(), (blob_oid, ours_mode));

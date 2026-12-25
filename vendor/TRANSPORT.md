@@ -36,6 +36,19 @@ close-on-exec, closes the status pipe after startup and reaps a child that fails
 to exec. SSH write failures retain their diagnostic through child shutdown;
 writes after the session ends report end of file.
 
+## Objects a partial clone left out
+
+`git_odb_set_missing_cb` (`Odb::set_missing_object_callback`) sets a callback
+that may supply an object no backend holds. `git_odb_read` and
+`git_odb_read_header` call it after the refreshed lookup failed, with no lock
+held, and look once more when it reports success. Existence checks and lookups by
+prefix never call it. While it is set, `git_object__is_valid` accepts a missing
+tree or blob, so trees and index entries may name objects the clone left out.
+
+`git_remote_set_omit_blobs` (`Remote::set_omit_blobs`) sends the `filter`
+capability and `filter blob:none` when the server offers it, as git does when it
+fetches a missing object. Blobs requested by id are still sent.
+
 ## Push connection
 
 The advertisement connection idles while a push builds its pack, and a server

@@ -47,6 +47,14 @@ pub(crate) fn subject(message: &[u8]) -> Vec<u8> {
     result
 }
 
+pub(crate) fn reflog_subject(message: &[u8]) -> Vec<u8> {
+    let end = match message.iter().position(|byte| *byte == b'\n') {
+        Some(index) => index,
+        None => message.len(),
+    };
+    message[..end].trim_ascii().to_vec()
+}
+
 pub(crate) fn conflict_comment(paths: &[Vec<u8>], comment: &str) -> Vec<u8> {
     let mut result = format!("\n{comment} Conflicts:\n").into_bytes();
     for path in paths {

@@ -15,6 +15,7 @@ use crate::local_pull_request::{
     local_pull_request_for_merge, prepare_local_pull_request_merge,
 };
 use crate::merge::index_from_tree_merge;
+use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::repository::{git_err, observed_ref_target, open_repository};
@@ -195,6 +196,7 @@ where
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
     let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
     let repository = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repository, environment)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
@@ -271,6 +273,7 @@ where
         base: MergeBase::Commits(bases.iter().copied().collect()),
         ours: MergeSide { tree: base.tree_id(), label: target_branch.clone() },
         theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.clone() },
+        options: crate::merge_options::MergeOptions::default(),
     };
     let mut merged = merge_trees(&repository, environment, &merge_request, &no_checkpoint)?;
     let mut index = index_from_tree_merge(&repository, &merged)?;
@@ -292,6 +295,7 @@ where
         }));
     }
     let message = merge_message(request, &pull_request.title)?;
+    let change = OpenChange::begin(COMMIT_LOCAL_MERGE_OPERATION)?;
     let merge_oid = commit_local_merge(
         &repository,
         MergeCommit {
@@ -308,11 +312,13 @@ where
         match prepare_local_pull_request_merge(&repository, &pull_request, merge_oid)? {
             MarkLocalPullRequestMergedOutcome::Prepared(oid) => oid,
             MarkLocalPullRequestMergedOutcome::RevisionExhausted => {
+                change.complete();
                 return Ok(MergeLocalPullRequestOutcome::Refused(
                     LocalMergeRefusal::RevisionExhausted,
                 ));
             }
             MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
+                change.complete();
                 return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
                     cause,
                 }));
@@ -320,6 +326,7 @@ where
         };
     let unresolved_threads = rendezvous()?;
     if unresolved_threads > 0 {
+        change.complete();
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::UnresolvedThreads {
             count: unresolved_threads,
         }));
@@ -335,9 +342,11 @@ where
         let observed_metadata =
             observed_ref_target(&repository, &metadata_ref, "observe_local_merge_metadata")?;
         if observed_metadata.is_none() {
+            change.complete();
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
         }
         if observed_metadata.as_deref() != Some(pull_request.revision_oid.as_str()) {
+            change.complete();
             return Ok(MergeLocalPullRequestOutcome::Refused(
                 LocalMergeRefusal::ChangedDuringMerge,
             ));
@@ -345,6 +354,7 @@ where
         let observed =
             observed_ref_target(&repository, &target_branch, "observe_local_merge_target")?;
         if observed.as_deref() != Some(expected_target_oid) {
+            change.complete();
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
                 expected: expected_target_oid.to_owned(),
                 observed,
@@ -352,6 +362,7 @@ where
         }
         return Err(Error::Git { operation: "update_local_merge_refs", detail });
     }
+    change.complete();
     Ok(MergeLocalPullRequestOutcome::Merged { merge_oid: merge_oid.to_string(), target_branch })
 }
 
@@ -495,7 +506,7 @@ fn commit_in_worktree(
                     post_commit: false,
                 },
                 allow_empty: true,
-                reflog: "merge".to_owned(),
+                reflog: b"merge".to_vec(),
             };
             let written = commit_index(&worktree, environment, draft)?;
             Ok(written.oid)
@@ -523,7 +534,7 @@ fn commit_in_worktree(
                     post_commit: true,
                 },
                 allow_empty: true,
-                reflog: "commit".to_owned(),
+                reflog: b"commit".to_vec(),
             };
             let written = commit_index(&worktree, environment, draft)?;
             Ok(written.oid)

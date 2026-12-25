@@ -1014,6 +1014,13 @@ int git_remote_set_advertisement_limits(
 	return 0;
 }
 
+int git_remote_set_omit_blobs(git_remote *remote, int omit_blobs)
+{
+	GIT_ASSERT_ARG(remote);
+	remote->omit_blobs = !!omit_blobs;
+	return 0;
+}
+
 int git_remote_ls(const git_remote_head ***out, size_t *size, git_remote *remote)
 {
 	GIT_ASSERT_ARG(remote);

@@ -151,6 +151,7 @@ struct SpawnConfig<'a> {
     isolate: bool,
     stdout_limit: usize,
     stderr_limit: usize,
+    merge_stdout_into_stderr: bool,
 }
 
 fn prepare_command(
@@ -166,8 +167,19 @@ fn prepare_command(
     select_repository_location_with_optional_worktree(&mut command, repo, policy)?;
     command.envs(config.environment.iter().map(|(key, value)| (*key, value.as_os_str())));
     command.current_dir(config.directory);
-    let (stdout, stdout_stdio) = DrainedOutput::new(config.stdout_limit, true).map_err(failed)?;
-    let (stderr, stderr_stdio) = DrainedOutput::new(config.stderr_limit, true).map_err(failed)?;
+    let (stdout, stdout_stdio, stderr, stderr_stdio) = if config.merge_stdout_into_stderr {
+        let (stderr, stderr_stdio, stdout_stdio) =
+            DrainedOutput::new_merged(config.stderr_limit, true).map_err(failed)?;
+        let (stdout, unused_stdio) = DrainedOutput::new(0, false).map_err(failed)?;
+        drop(unused_stdio);
+        (stdout, stdout_stdio, stderr, stderr_stdio)
+    } else {
+        let (stdout, stdout_stdio) =
+            DrainedOutput::new(config.stdout_limit, true).map_err(failed)?;
+        let (stderr, stderr_stdio) =
+            DrainedOutput::new(config.stderr_limit, true).map_err(failed)?;
+        (stdout, stdout_stdio, stderr, stderr_stdio)
+    };
     command.stdout(stdout_stdio);
     command.stderr(stderr_stdio);
     command.stdin(if config.has_input { Stdio::piped() } else { Stdio::null() });
@@ -201,6 +213,7 @@ pub(crate) fn run(
         isolate,
         stdout_limit: limits.stdout,
         stderr_limit: limits.stderr,
+        merge_stdout_into_stderr: matches!(role, ProgramRole::Hook),
     };
     let prepared = prepare_command(repo, policy, &config, build_command(&invocation))?;
     let PreparedSpawn { mut command, mut stdout, mut stderr } = prepared;
@@ -334,9 +347,25 @@ impl DrainedOutput {
         ))
     }
 
+    fn new_merged(limit: usize, keep_tail: bool) -> std::io::Result<(Self, Stdio, Stdio)> {
+        let (reader, writer) = std::io::pipe()?;
+        rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::NONBLOCK)
+            .map_err(std::io::Error::from)?;
+        let other_writer = writer.try_clone()?;
+        Ok((
+            Self { reader, bytes: Vec::new(), limit, exceeded: false, keep_tail },
+            Stdio::from(writer),
+            Stdio::from(other_writer),
+        ))
+    }
+
+    fn content_budget(&self) -> usize {
+        if self.keep_tail { self.limit.saturating_sub(1) } else { self.limit }
+    }
+
     pub(crate) fn finish(mut self) -> (Vec<u8>, bool) {
         if self.keep_tail && self.exceeded {
-            self.bytes.insert(self.limit / 2, b'\n');
+            self.bytes.insert(self.content_budget() / 2, b'\n');
         }
         (self.bytes, self.exceeded)
     }
@@ -347,16 +376,17 @@ impl DrainedOutput {
             match self.reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
+                    let budget = self.content_budget();
                     let retained = if self.keep_tail {
                         read
                     } else {
-                        read.min(self.limit.saturating_sub(self.bytes.len()))
+                        read.min(budget.saturating_sub(self.bytes.len()))
                     };
                     self.bytes.extend_from_slice(&buffer[..retained]);
                     self.exceeded |= retained < read;
-                    if self.bytes.len() > self.limit {
-                        let half = self.limit / 2;
-                        self.bytes.drain(half..self.bytes.len() - (self.limit - half));
+                    if self.bytes.len() > budget {
+                        let half = budget / 2;
+                        self.bytes.drain(half..self.bytes.len() - (budget - half));
                         self.exceeded = true;
                     }
                 }

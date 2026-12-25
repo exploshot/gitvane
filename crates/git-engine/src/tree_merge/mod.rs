@@ -48,6 +48,7 @@ pub(crate) struct MergeRequest {
     pub(crate) base: MergeBase,
     pub(crate) ours: MergeSide,
     pub(crate) theirs: MergeSide,
+    pub(crate) options: crate::merge_options::MergeOptions,
 }
 
 pub(crate) struct ConflictStages {
@@ -72,6 +73,7 @@ struct MergeContext<'a> {
     base_label: &'a str,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
     depth: u16,
+    options: &'a crate::merge_options::MergeOptions,
 }
 
 impl MergeContext<'_> {
@@ -99,6 +101,7 @@ pub(crate) fn merge_trees(
     request: &MergeRequest,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<TreeMerge, Error> {
+    crate::promisor::attach(repo, policy)?;
     merge_trees_at_depth(repo, policy, request, 0, checkpoint)
 }
 
@@ -109,14 +112,29 @@ fn merge_trees_at_depth(
     depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<TreeMerge, Error> {
-    let (base_tree, base_label) = resolve_base(repo, policy, &request.base, depth, checkpoint)?;
+    let (base_tree, base_label) =
+        resolve_base(repo, policy, &request.base, &request.options, depth, checkpoint)?;
     let ours_tree = find_tree(repo, request.ours.tree)?;
     let theirs_tree = find_tree(repo, request.theirs.tree)?;
     let style = conflict_style_from_config(repo)?;
-    let base_entries = flatten_tree(&base_tree)?;
+    let base_entries_unshifted = flatten_tree(&base_tree)?;
     let ours_entries = flatten_tree(&ours_tree)?;
-    let theirs_entries = flatten_tree(&theirs_tree)?;
-    let mut renamed = renames::detect(repo, &base_entries, &ours_entries, &theirs_entries)?;
+    let theirs_entries_unshifted = flatten_tree(&theirs_tree)?;
+    let shift = match (depth, request.options.subtree_shift.as_deref()) {
+        (0, Some(requested)) => {
+            resolve_subtree_shift(&ours_entries, &theirs_entries_unshifted, requested)
+        }
+        _ => None,
+    };
+    let (base_entries, theirs_entries) = match &shift {
+        Some(shift) => (
+            shift_entries(&base_entries_unshifted, shift),
+            shift_entries(&theirs_entries_unshifted, shift),
+        ),
+        None => (base_entries_unshifted, theirs_entries_unshifted),
+    };
+    let mut renamed =
+        renames::detect(repo, &request.options, &base_entries, &ours_entries, &theirs_entries)?;
     let mut paths: BTreeSet<Vec<u8>> = BTreeSet::new();
     paths.extend(base_entries.keys().cloned());
     paths.extend(ours_entries.keys().cloned());
@@ -133,6 +151,7 @@ fn merge_trees_at_depth(
         base_label: &base_label,
         checkpoint,
         depth,
+        options: &request.options,
     };
     let mut acc = MergeAccumulator {
         result: &mut result,
@@ -173,6 +192,12 @@ pub(crate) fn apply_merge(
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
     tree_switch::switch_tree(repo, policy, Some(head), merge.tree, ignored)?;
+    crate::operation_state::write_worktree_ref(
+        repo,
+        policy,
+        crate::operation_state::WorktreeRef::AutoMerge,
+        merge.tree,
+    )?;
     if merge.conflicts.is_empty() {
         return Ok(());
     }
@@ -204,12 +229,6 @@ pub(crate) fn apply_merge(
             Err(error) => Err(git_err(OPERATION, error)),
         }
     })?;
-    crate::operation_state::write_worktree_ref(
-        repo,
-        policy,
-        crate::operation_state::WorktreeRef::AutoMerge,
-        merge.tree,
-    )?;
     tree_switch::notify_index_changed(repo, policy, true, false)?;
     match rerere::run(repo, policy) {
         Ok(messages) => {
@@ -226,13 +245,15 @@ fn resolve_base<'repo>(
     repo: &'repo Repository,
     policy: GitEnvironmentPolicy,
     base: &MergeBase,
+    options: &crate::merge_options::MergeOptions,
     depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(Tree<'repo>, String), Error> {
     match base {
         MergeBase::Tree { tree, label } => Ok((find_tree(repo, *tree)?, label.clone())),
         MergeBase::Commits(commits) => {
-            let (tree_oid, label) = virtual_base(repo, policy, commits, depth, checkpoint)?;
+            let (tree_oid, label) =
+                virtual_base(repo, policy, commits, options, depth, checkpoint)?;
             Ok((find_tree(repo, tree_oid)?, label))
         }
     }
@@ -242,6 +263,7 @@ fn virtual_base(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     commits: &[Oid],
+    options: &crate::merge_options::MergeOptions,
     depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(Oid, String), Error> {
@@ -260,7 +282,7 @@ fn virtual_base(
     let (inner_tree_oid, inner_label) = if inner.len() >= commits.len() {
         (write_empty_tree(repo)?, String::new())
     } else {
-        virtual_base(repo, policy, &inner, depth + 1, checkpoint)?
+        virtual_base(repo, policy, &inner, options, depth + 1, checkpoint)?
     };
     let mut remaining = commits.iter();
     let Some(&first) = remaining.next() else {
@@ -278,6 +300,7 @@ fn virtual_base(
             base: MergeBase::Tree { tree: inner_tree_oid, label: inner_label.clone() },
             ours: MergeSide { tree: tree_oid, label: label.clone() },
             theirs: MergeSide { tree: next_tree_oid, label: short_label(next) },
+            options: options.clone(),
         };
         let synthesized = merge_trees_at_depth(repo, policy, &request, depth + 1, checkpoint)?;
         tree_oid = synthesized.tree;
@@ -287,9 +310,10 @@ fn virtual_base(
 }
 
 fn commit_tree_oid(repo: &Repository, commit: Oid) -> Result<Oid, Error> {
-    repo.find_commit(commit)
-        .map(|commit| commit.tree_id())
-        .map_err(|error| git_err(OPERATION, error))
+    match repo.find_commit(commit) {
+        Ok(found) => Ok(found.tree_id()),
+        Err(error) => Err(tree_switch::object_lookup_error(repo, commit, OPERATION, error)?),
+    }
 }
 
 fn write_empty_tree(repo: &Repository) -> Result<Oid, Error> {
@@ -303,9 +327,10 @@ fn short_label(oid: Oid) -> String {
 }
 
 fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
-    repo.find_object(oid, None)
-        .and_then(|object| object.peel_to_tree())
-        .map_err(|error| git_err(OPERATION, error))
+    match repo.find_object(oid, None).and_then(|object| object.peel_to_tree()) {
+        Ok(tree) => Ok(tree),
+        Err(error) => Err(tree_switch::object_lookup_error(repo, oid, OPERATION, error)?),
+    }
 }
 
 fn workdir_path(repo: &Repository) -> Result<String, Error> {
@@ -330,6 +355,108 @@ fn flatten_tree(tree: &Tree<'_>) -> Result<FlatEntries, Error> {
     })
     .map_err(|error| git_err(OPERATION, error))?;
     Ok(entries)
+}
+
+#[derive(Clone)]
+enum SubtreeShift {
+    Prefix(Vec<u8>),
+    Strip(Vec<u8>),
+}
+
+fn with_prefix(prefix: &[u8], path: &[u8]) -> Vec<u8> {
+    let mut shifted = Vec::with_capacity(prefix.len() + 1 + path.len());
+    shifted.extend_from_slice(prefix);
+    shifted.push(b'/');
+    shifted.extend_from_slice(path);
+    shifted
+}
+
+fn has_entries_under(entries: &FlatEntries, prefix: &[u8]) -> bool {
+    let mut needle = prefix.to_vec();
+    needle.push(b'/');
+    entries.keys().any(|key| key.starts_with(needle.as_slice()))
+}
+
+fn shift_entries(entries: &FlatEntries, shift: &SubtreeShift) -> FlatEntries {
+    match shift {
+        SubtreeShift::Prefix(prefix) => {
+            entries.iter().map(|(path, entry)| (with_prefix(prefix, path), *entry)).collect()
+        }
+        SubtreeShift::Strip(prefix) => {
+            let mut needle = prefix.clone();
+            needle.push(b'/');
+            entries
+                .iter()
+                .filter_map(|(path, entry)| {
+                    path.strip_prefix(needle.as_slice()).map(|rest| (rest.to_vec(), *entry))
+                })
+                .collect()
+        }
+    }
+}
+
+fn top_level_components(entries: &FlatEntries) -> BTreeSet<Vec<u8>> {
+    let mut names = BTreeSet::new();
+    for path in entries.keys() {
+        if let Some(index) = path.iter().position(|&byte| byte == b'/') {
+            names.insert(path[..index].to_vec());
+        }
+    }
+    names
+}
+
+fn shift_overlap_score(ours: &FlatEntries, theirs: &FlatEntries, shift: &SubtreeShift) -> usize {
+    shift_entries(theirs, shift).keys().filter(|path| ours.contains_key(path.as_slice())).count()
+}
+
+fn explicit_subtree_shift(
+    ours: &FlatEntries,
+    theirs: &FlatEntries,
+    path: &[u8],
+) -> Option<SubtreeShift> {
+    if has_entries_under(ours, path) {
+        return Some(SubtreeShift::Prefix(path.to_vec()));
+    }
+    if has_entries_under(theirs, path) {
+        return Some(SubtreeShift::Strip(path.to_vec()));
+    }
+    None
+}
+
+fn guessed_subtree_shift(ours: &FlatEntries, theirs: &FlatEntries) -> Option<SubtreeShift> {
+    let mut best: Option<(usize, SubtreeShift)> = None;
+    let mut consider = |candidate: SubtreeShift, best: &mut Option<(usize, SubtreeShift)>| {
+        let score = shift_overlap_score(ours, theirs, &candidate);
+        let better = match best {
+            Some((best_score, _)) => score > *best_score,
+            None => score > 0,
+        };
+        if better {
+            *best = Some((score, candidate));
+        }
+    };
+    for name in top_level_components(ours) {
+        consider(SubtreeShift::Prefix(name), &mut best);
+    }
+    for name in top_level_components(theirs) {
+        consider(SubtreeShift::Strip(name), &mut best);
+    }
+    best.map(|(_, shift)| shift)
+}
+
+// NGG-4248: approximates git's undocumented shift-guessing heuristic by
+// picking the single top-level rename that maximizes path overlap; git's own
+// guess may pick a different depth or direction on ambiguous trees.
+fn resolve_subtree_shift(
+    ours: &FlatEntries,
+    theirs: &FlatEntries,
+    requested: &[u8],
+) -> Option<SubtreeShift> {
+    if requested.is_empty() {
+        guessed_subtree_shift(ours, theirs)
+    } else {
+        explicit_subtree_shift(ours, theirs, requested)
+    }
 }
 
 fn classify_path(
@@ -447,22 +574,20 @@ fn handle_conflict(
         MergeAttribute::Binary => {
             return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
         }
-        MergeAttribute::Driver(name) => (Some(name), FileFavor::Normal),
-        MergeAttribute::Text => (None, FileFavor::Normal),
+        MergeAttribute::Driver(name) => (Some(name), ctx.options.file_favor),
+        MergeAttribute::Text => (None, ctx.options.file_favor),
         MergeAttribute::Union => (None, FileFavor::Union),
-        MergeAttribute::Default => (None, FileFavor::Normal),
+        MergeAttribute::Default => (None, ctx.options.file_favor),
     };
     if let Some(name) = driver_name {
         return handle_driver_conflict(ctx, path, entries, &name, acc);
     }
-    if favor == FileFavor::Normal {
-        let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
-        let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
-        if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
-            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
-        }
+    let ours_bytes = renormalized_blob(ctx, path, ours_oid)?;
+    let theirs_bytes = renormalized_blob(ctx, path, theirs_oid)?;
+    if favor == FileFavor::Normal && (is_binary(&ours_bytes) || is_binary(&theirs_bytes)) {
+        return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
     }
-    content_merge_and_record(ctx, path, entries, favor, acc)
+    content_merge_and_record(ctx, path, entries, favor, &ours_bytes, &theirs_bytes, acc)
 }
 
 fn handle_binary_conflict(
@@ -572,12 +697,20 @@ fn handle_driver_conflict(
         return Ok(());
     };
     let Some(command) = driver_command(ctx.repo, driver_name)? else {
-        let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
-        let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
+        let ours_bytes = renormalized_blob(ctx, path, ours_oid)?;
+        let theirs_bytes = renormalized_blob(ctx, path, theirs_oid)?;
         if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
             return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
         }
-        return content_merge_and_record(ctx, path, entries, FileFavor::Normal, acc);
+        return content_merge_and_record(
+            ctx,
+            path,
+            entries,
+            ctx.options.file_favor,
+            &ours_bytes,
+            &theirs_bytes,
+            acc,
+        );
     };
     let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
     let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
@@ -622,32 +755,45 @@ fn effective_marker_size(ctx: &MergeContext<'_>, path: &[u8]) -> Result<u16, Err
     Ok(base + MARKER_SIZE_DEPTH_STEP * ctx.depth)
 }
 
+fn renormalized(ctx: &MergeContext<'_>, path: &[u8], bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if !ctx.options.renormalize {
+        return Ok(bytes);
+    }
+    let native = Path::new(OsStr::from_bytes(path));
+    ctx.repo.filter_to_odb(native, &bytes).map_err(|error| git_err(OPERATION, error))
+}
+
+fn renormalized_blob(ctx: &MergeContext<'_>, path: &[u8], oid: Oid) -> Result<Vec<u8>, Error> {
+    renormalized(ctx, path, blob_bytes(ctx.repo, oid)?)
+}
+
 fn content_merge_and_record(
     ctx: &MergeContext<'_>,
     path: &[u8],
     entries: PathEntries,
     favor: FileFavor,
+    ours_bytes: &[u8],
+    theirs_bytes: &[u8],
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let (Some((ours_oid, ours_mode)), Some((theirs_oid, _))) = (entries.ours, entries.theirs)
-    else {
+    let (Some((_, ours_mode)), Some(_)) = (entries.ours, entries.theirs) else {
         return Ok(());
     };
-    let ours_bytes = blob_bytes(ctx.repo, ours_oid)?;
-    let theirs_bytes = blob_bytes(ctx.repo, theirs_oid)?;
     let base_bytes = match entries.base {
-        Some((oid, _)) => Some(blob_bytes(ctx.repo, oid)?),
+        Some((oid, _)) => Some(renormalized_blob(ctx, path, oid)?),
         None => None,
     };
     let marker_size = effective_marker_size(ctx, path)?;
     let merged = merge_blob_content(&ContentMergeRequest {
         path,
         base: ContentSide { bytes: base_bytes.as_deref(), label: ctx.base_label },
-        ours: ContentSide { bytes: Some(&ours_bytes), label: ctx.our_label },
-        theirs: ContentSide { bytes: Some(&theirs_bytes), label: ctx.their_label },
+        ours: ContentSide { bytes: Some(ours_bytes), label: ctx.our_label },
+        theirs: ContentSide { bytes: Some(theirs_bytes), label: ctx.their_label },
         style: ctx.style,
         marker_size,
         favor,
+        diff_algorithm: ctx.options.diff_algorithm,
+        whitespace: ctx.options.whitespace,
     })?;
     let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
     if merged.clean {

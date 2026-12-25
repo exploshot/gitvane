@@ -660,6 +660,9 @@ static void odb_free(git_odb *db)
 	if (locked)
 		git_mutex_unlock(&db->lock);
 
+	if (db->missing_free_cb)
+		db->missing_free_cb(db->missing_payload);
+
 	git_commit_graph_free(db->cgraph);
 	git_vector_dispose(&db->backends);
 	git_cache_dispose(&db->own_cache);
@@ -675,6 +678,31 @@ void git_odb_free(git_odb *db)
 		return;
 
 	GIT_REFCOUNT_DEC(db, odb_free);
+}
+
+int git_odb_set_missing_cb(
+	git_odb *db,
+	git_odb_missing_cb missing_cb,
+	git_odb_missing_free_cb free_cb,
+	void *payload)
+{
+	GIT_ASSERT_ARG(db);
+
+	if (db->missing_free_cb)
+		db->missing_free_cb(db->missing_payload);
+
+	db->missing_cb = missing_cb;
+	db->missing_free_cb = free_cb;
+	db->missing_payload = payload;
+
+	return 0;
+}
+
+static bool odb_supply_missing(git_odb *db, const git_oid *id)
+{
+	return db->missing_cb &&
+		db->missing_cb(id, db->missing_payload) == 0 &&
+		git_odb_refresh(db) == 0;
 }
 
 static int odb_exists_1(
@@ -1068,6 +1096,9 @@ int git_odb__read_header_or_object(
 	if (error == GIT_ENOTFOUND && !git_odb_refresh(db))
 		error = odb_read_header_1(len_p, type_p, db, id, true);
 
+	if (error == GIT_ENOTFOUND && odb_supply_missing(db, id))
+		error = odb_read_header_1(len_p, type_p, db, id, true);
+
 	if (error == GIT_ENOTFOUND)
 		return git_odb__error_notfound("cannot read header for", id, git_oid_hexsize(db->options.oid_type));
 
@@ -1189,6 +1220,9 @@ int git_odb_read(git_odb_object **out, git_odb *db, const git_oid *id)
 	error = odb_read_1(out, db, id, false);
 
 	if (error == GIT_ENOTFOUND && !git_odb_refresh(db))
+		error = odb_read_1(out, db, id, true);
+
+	if (error == GIT_ENOTFOUND && odb_supply_missing(db, id))
 		error = odb_read_1(out, db, id, true);
 
 	if (error == GIT_ENOTFOUND)

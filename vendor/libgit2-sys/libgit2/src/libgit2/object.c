@@ -16,6 +16,7 @@
 #include "hash.h"
 #include "tree.h"
 #include "blob.h"
+#include "odb.h"
 #include "oid.h"
 #include "tag.h"
 
@@ -595,8 +596,16 @@ bool git_object__is_valid(
 	if (!git_object__strict_input_validation)
 		return true;
 
-	if ((error = git_repository_odb__weakptr(&odb, repo)) < 0 ||
-		(error = git_odb_read_header(&len, &actual_type, odb, id)) < 0)
+	if ((error = git_repository_odb__weakptr(&odb, repo)) < 0)
+		return false;
+
+	/* A partial clone may name trees and blobs that it does not hold. */
+	if (odb->missing_cb && !git_oid_is_zero(id) &&
+	    (expected_type == GIT_OBJECT_TREE || expected_type == GIT_OBJECT_BLOB) &&
+	    !git_odb_exists(odb, id))
+		return true;
+
+	if ((error = git_odb_read_header(&len, &actual_type, odb, id)) < 0)
 		return false;
 
 	if (expected_type != GIT_OBJECT_ANY && expected_type != actual_type) {

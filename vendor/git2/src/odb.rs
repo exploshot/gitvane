@@ -84,6 +84,31 @@ impl<'repo> Odb<'repo> {
         Ok(unsafe { Odb::from_raw(out) })
     }
 
+    /// Supply objects that no backend of this database holds.
+    ///
+    /// `supply` is called by reads of an object or its header and returns
+    /// `true` once the object was added to the database. Existence checks and
+    /// lookups by prefix never call it. It may run on several threads and must
+    /// not read the same missing object from this database.
+    pub fn set_missing_object_callback<F>(&self, supply: F) -> Result<(), Error>
+    where
+        F: Fn(Oid) -> bool + Send + Sync + std::panic::RefUnwindSafe + 'static,
+    {
+        let payload = Box::into_raw(Box::new(supply));
+        let missing_cb: raw::git_odb_missing_cb = Some(missing_object_cb::<F>);
+        let free_cb: raw::git_odb_missing_free_cb = Some(missing_object_free_cb::<F>);
+        unsafe {
+            // Only fails for a NULL database, which `Odb` cannot hold.
+            try_call!(raw::git_odb_set_missing_cb(
+                self.raw,
+                missing_cb,
+                free_cb,
+                payload as *mut c_void
+            ));
+        }
+        Ok(())
+    }
+
     /// Create object database reading stream.
     ///
     /// Note that most backends do not support streaming reads because they store their objects as compressed/delta'ed blobs.
@@ -552,6 +577,27 @@ pub type ForeachCb<'a> = dyn FnMut(&Oid) -> bool + 'a;
 
 struct ForeachCbData<'a> {
     pub callback: &'a mut ForeachCb<'a>,
+}
+
+extern "C" fn missing_object_cb<F>(id: *const raw::git_oid, payload: *mut c_void) -> c_int
+where
+    F: Fn(Oid) -> bool + Send + Sync + std::panic::RefUnwindSafe + 'static,
+{
+    // SAFETY: the payload is the `Box<F>` that the database owns, and `F` is
+    // shared between threads only through `&F`.
+    let supply = unsafe { &*(payload as *const F) };
+    let id = unsafe { Oid::from_raw(id) };
+    match panic::wrap(move || supply(id)) {
+        Some(true) => 0,
+        _ => raw::GIT_ENOTFOUND,
+    }
+}
+
+extern "C" fn missing_object_free_cb<F>(payload: *mut c_void) {
+    // SAFETY: the database frees the payload once, when it is replaced or when
+    // the database itself is freed.
+    let supply = unsafe { Box::from_raw(payload as *mut F) };
+    panic::wrap(std::panic::AssertUnwindSafe(move || drop(supply)));
 }
 
 extern "C" fn foreach_cb(id: *const raw::git_oid, payload: *mut c_void) -> c_int {

@@ -125,6 +125,13 @@ fn configured_hooks(repo: &Repository, name: HookName) -> Result<Vec<ConfiguredH
         .collect())
 }
 
+pub(crate) fn hook_installed(repo: &Repository, name: HookName) -> Result<bool, Error> {
+    if configured_hooks(repo, name)?.iter().any(|configured| configured.enabled) {
+        return Ok(true);
+    }
+    Ok(matches!(lookup_hook_file(repo, name)?, HookFile::Executable(_)))
+}
+
 pub(crate) fn run_hook(
     repo: &Repository,
     policy: GitEnvironmentPolicy,

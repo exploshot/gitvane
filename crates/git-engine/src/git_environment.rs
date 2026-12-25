@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::io::{ErrorKind, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -202,27 +202,7 @@ pub(crate) fn capture_capped_output(
     stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<Output, Error> {
-    capture_output(command, operation, stdout_limit, stderr_limit, None)
-}
-
-pub(crate) fn capture_capped_output_cancellable(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Output, Error> {
-    capture_output(command, operation, stdout_limit, stderr_limit, Some(checkpoint))
-}
-
-fn capture_output(
-    command: &mut Command,
-    operation: &'static str,
-    stdout_limit: Option<usize>,
-    stderr_limit: usize,
-    checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
-) -> Result<Output, Error> {
-    if checkpoint.is_none() && PROCESS_LIMIT.get().is_some() {
+    if PROCESS_LIMIT.get().is_some() {
         command.stdin(Stdio::null());
         let captured = capture_drained_output(command, operation, stdout_limit, stderr_limit)?;
         if let (true, Some(limit)) = (captured.stdout_exceeded, stdout_limit) {
@@ -253,10 +233,8 @@ fn capture_output(
         }
         (_, None) => None,
     };
-    let status = match checkpoint {
-        Some(checkpoint) => wait_until_cancelled(&mut child, operation, checkpoint),
-        None => child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() }),
-    }?;
+    let status =
+        child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     let stdout_result = match stdout_reader {
         Some(reader) => reader.join().map_err(|_| Error::Git {
             operation,
@@ -500,27 +478,6 @@ fn signal_group(group: Pid, signal: Signal) {
     match kill_process_group(group, signal) {
         Ok(()) | Err(Errno::SRCH) => {}
         Err(error) => tracing::warn!(%error, "a timed out process group was not signalled"),
-    }
-}
-
-fn wait_until_cancelled(
-    child: &mut Child,
-    operation: &'static str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<ExitStatus, Error> {
-    let git_error = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
-    loop {
-        if let Some(status) = child.try_wait().map_err(git_error)? {
-            return Ok(status);
-        }
-        if let Err(cancelled) = checkpoint() {
-            let killed = child.kill();
-            let reaped = child.wait();
-            killed.map_err(git_error)?;
-            reaped.map_err(git_error)?;
-            return Err(cancelled);
-        }
-        thread::sleep(CHILD_POLL_INTERVAL);
     }
 }
 

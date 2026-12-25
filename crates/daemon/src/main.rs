@@ -9,6 +9,7 @@ mod worker_backend;
 mod worker_catalog;
 
 use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
+use providers::git_config_credentials::GitConfigCredentials;
 use providers_remote::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
@@ -143,6 +144,10 @@ fn main() {
     let failure_marker =
         if preparing { shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER } else { FAILED };
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        eprintln!("{failure_marker}: {error}");
+        std::process::exit(1);
+    }
+    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         eprintln!("{failure_marker}: {error}");
         std::process::exit(1);
     }

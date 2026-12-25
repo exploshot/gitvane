@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use git_engine::{GitEnvironmentPolicy, StructuralPolicy, start_merge};
+use git_engine::{GitEnvironmentPolicy, MergeStatus, StructuralPolicy, start_merge};
 use git2::Oid;
 
 use crate::common::git_twin::{
@@ -264,14 +264,24 @@ fn merge_table_matches_stock_git() {
         GitEnvironmentPolicy::HonourCaller,
         StructuralPolicy::Disabled,
     );
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => panic!(
+            "{case}: gitvane merge failed: {error:?} control stderr={}",
+            String::from_utf8_lossy(&control.stderr)
+        ),
+    };
+    let gitvane_conflicted = matches!(outcome.status, MergeStatus::Conflicted);
+    let control_conflicted = !control.status.success();
     assert_eq!(
-        result.is_ok(),
-        control.status.success(),
-        "{case}: gitvane={result:?} control stderr={}",
+        gitvane_conflicted,
+        control_conflicted,
+        "{case}: gitvane conflicted={gitvane_conflicted} control conflicted={control_conflicted} control stderr={}",
         String::from_utf8_lossy(&control.stderr)
     );
-    if control.status.success() {
-        let outcome = result.expect("merge succeeds");
+    if control_conflicted {
+        assert_eq!(outcome.head_oid, before, "{case}: a conflicted merge must not move HEAD");
+    } else {
         assert_ne!(before, outcome.head_oid, "{case}: merge produced no new commit");
         let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
         assert_eq!(outcome.head_oid, git_head, "{case}: head diverged");
@@ -375,14 +385,24 @@ fn random_histories_match_git() {
         GitEnvironmentPolicy::HonourCaller,
         StructuralPolicy::Disabled,
     );
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => panic!(
+            "pair {index}: gitvane merge failed: {error:?} control stderr={}",
+            String::from_utf8_lossy(&control.stderr)
+        ),
+    };
+    let gitvane_conflicted = matches!(outcome.status, MergeStatus::Conflicted);
+    let control_conflicted = !control.status.success();
     assert_eq!(
-        result.is_ok(),
-        control.status.success(),
-        "pair {index}: gitvane={result:?} control stderr={}",
+        gitvane_conflicted,
+        control_conflicted,
+        "pair {index}: gitvane conflicted={gitvane_conflicted} control conflicted={control_conflicted} control stderr={}",
         String::from_utf8_lossy(&control.stderr)
     );
-    if control.status.success() {
-        let outcome = result.expect("merge succeeds");
+    if control_conflicted {
+        assert_eq!(outcome.head_oid, before, "pair {index}: a conflicted merge must not move HEAD");
+    } else {
         assert_ne!(before, outcome.head_oid, "pair {index}: merge produced no new commit");
         let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
         assert_eq!(outcome.head_oid, git_head, "pair {index}: head diverged");

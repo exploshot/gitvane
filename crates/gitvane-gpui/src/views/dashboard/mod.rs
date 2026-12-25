@@ -992,9 +992,12 @@ async fn report_clone_cancel(
     messages: &Entity<MessageCentre>,
     cx: &mut AsyncApp,
 ) {
-    if let Err(error) = cancelling.await {
-        deliver_from_task(messages, copy::CLONE_CANCEL_FAILED, Some(error.to_string()), cx);
-    }
+    let refused = match cancelling.await {
+        Ok(outcome) if outcome.accepted => return,
+        Ok(_) => copy::CLONE_CANCEL_TOO_LATE.to_owned(),
+        Err(error) => error.to_string(),
+    };
+    deliver_from_task(messages, copy::CLONE_CANCEL_FAILED, Some(refused), cx);
 }
 
 async fn follow_clone(

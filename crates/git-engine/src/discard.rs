@@ -397,16 +397,47 @@ pub(crate) fn unsavable_count(
     if paths.len() > DISCARD_MAX_PATHS {
         return Ok(paths.len());
     }
-    let after: Files = paths.iter().map(|raw| (raw.clone(), (Oid::ZERO_SHA1, FILE_MODE))).collect();
-    let (mut size, mut unsavable) = (0u64, 0);
+    let index = repo.index().map_err(git_error)?;
+    let after: Files = paths
+        .iter()
+        .filter_map(|raw| {
+            let entry = index.get_path(Path::new(OsStr::from_bytes(raw)), 0)?;
+            Some((raw.clone(), (entry.id, entry.mode)))
+        })
+        .collect();
+    let mut candidates = Vec::new();
+    let mut size = 0u64;
     for raw in paths {
         checkpoint()?;
-        match inspect(repo, raw, &after) {
-            Ok(bytes) => size = size.saturating_add(bytes),
-            Err(_) => unsavable += 1,
+        if let Ok(bytes) = inspect(repo, raw, &after) {
+            size = size.saturating_add(bytes);
+            candidates.push(raw);
         }
     }
-    Ok(if size > DISCARD_MAX_REPO_BYTES { paths.len() } else { unsavable })
+    let unsavable = paths.len() - candidates.len();
+    if exceeds_repo_limit(size) {
+        return Ok(paths.len());
+    }
+    let mut blobs = BTreeMap::new();
+    for raw in candidates {
+        checkpoint()?;
+        let found = present(repo, raw, DISCARD_MAX_FILE_BYTES)?;
+        let next = after.get(raw).filter(|(_, mode)| *mode != GITLINK_MODE);
+        if found.as_ref().map(|(_, entry)| entry) == next {
+            continue;
+        }
+        if let Some((content, (oid, _))) = found {
+            blobs.insert(oid, content.len() as u64);
+        }
+        if let Some((oid, _)) = next {
+            blobs.insert(*oid, blob_size(repo, *oid)?);
+        }
+    }
+    Ok(if exceeds_repo_limit(blobs.values().sum()) { paths.len() } else { unsavable })
+}
+
+fn exceeds_repo_limit(bytes: u64) -> bool {
+    bytes > DISCARD_MAX_REPO_BYTES
 }
 
 fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>, Entry)>, Error> {
@@ -469,7 +500,7 @@ fn collect(
             }
         }
     }
-    if size > DISCARD_MAX_REPO_BYTES {
+    if exceeds_repo_limit(size) {
         return Err(too_large());
     }
     let index = repo.index().map_err(git_error)?;
@@ -504,7 +535,7 @@ fn collect(
     }
     drop_unchanged(before, after);
     drop_unchanged(index_before, index_after);
-    match blob_sizes(repo, &files)?.values().sum::<u64>() > DISCARD_MAX_REPO_BYTES {
+    match exceeds_repo_limit(blob_sizes(repo, &files)?.values().sum()) {
         true => Err(too_large()),
         false => Ok((files, states)),
     }

@@ -159,6 +159,7 @@ fn deletion_previews_say_what_would_be_lost() {
     });
     let lost = previews.each_ref().map(|preview| preview.discarded_commits.len());
     assert_eq!(lost, [0, 0, 0, 0], "the tag still holds the orphan commit");
+    assert_eq!(previews[3].discarded_paths, [FILE_B]);
     assert_eq!(
         previews.map(|preview| preview.loss.unwrap()),
         [

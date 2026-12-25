@@ -46,6 +46,6 @@ for executable in "$app/Contents/MacOS/gitvane-gpui" "$app/$gv" "$daemon/gitvane
   }
 done
 mkdir -p "$output"
-(cd "$(dirname "$app")" && zip -qry "$output/${bundle%.app}.app.zip" "$bundle")
+python3 "$tools"/gpui_macos_dmg.py "$app" "$output/${bundle%.app}.dmg"
 printf '%s\n' "$mode" > "$output/signing.txt"
-(cd "$output" && sha256sum -- *.app.zip > SHA256SUMS)
+(cd "$output" && sha256sum -- *.dmg > SHA256SUMS)

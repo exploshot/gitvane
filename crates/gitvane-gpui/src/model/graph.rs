@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use workspace_runtime::commit_query::CommitQuery;
 
 use chrono::{DateTime, FixedOffset};
 use gpui::SharedString;
@@ -577,6 +578,10 @@ impl GraphModel {
         DEFAULT_GRAPH_NODE_LIMIT as usize
     }
 
+    pub fn history_ended(&self) -> bool {
+        self.failed || self.exhausted()
+    }
+
     fn exhausted(&self) -> bool {
         !self.fresh && (!self.rows.has_more() || self.len() >= Self::node_limit())
     }
@@ -766,29 +771,36 @@ impl GraphModel {
                 || !query.trim().is_empty())
     }
 
-    fn matches_query(&self, node: &CommitNode, query: &str) -> bool {
-        commit_matches(node, query)
+    fn matches_query(&self, node: &CommitNode, query: &CommitQuery) -> bool {
+        query.matches(node)
             || self
                 .refs
                 .get(&node.sha)
-                .is_some_and(|refs| refs.iter().any(|row| row.name.to_lowercase().contains(query)))
+                .is_some_and(|refs| refs.iter().any(|row| query.found_in(&row.name)))
     }
 
     fn matching(&self, query: &str) -> Rc<VecDeque<usize>> {
-        let query = query.trim().to_lowercase();
+        let commit = CommitQuery::new(query);
         let origin = self.rows.origin();
         let end = origin + self.len();
         let mut cached = self.match_count.borrow_mut();
         let mut entry = match cached.take() {
-            Some(entry) if entry.query == query && entry.first >= origin && entry.end <= end => {
+            Some(entry)
+                if entry.query == commit.text() && entry.first >= origin && entry.end <= end =>
+            {
                 entry
             }
-            _ => MatchCount { query, first: end, end, indices: Rc::default() },
+            _ => MatchCount {
+                query: commit.text().to_owned(),
+                first: end,
+                end,
+                indices: Rc::default(),
+            },
         };
         let nodes = self.rows.nodes();
         let matches = |absolute: usize| {
             let node = &nodes[absolute - origin];
-            self.matches_query(node, &entry.query).then_some(absolute)
+            self.matches_query(node, &commit).then_some(absolute)
         };
         let tail: Vec<usize> = (entry.end..end).filter_map(matches).collect();
         let head: Vec<usize> = (origin..entry.first).filter_map(matches).collect();
@@ -1145,10 +1157,4 @@ impl GraphModel {
             refs,
         }
     }
-}
-
-pub fn commit_matches(node: &CommitNode, needle: &str) -> bool {
-    node.summary.to_lowercase().contains(needle)
-        || node.author.name.to_lowercase().contains(needle)
-        || node.sha.to_lowercase().contains(needle)
 }

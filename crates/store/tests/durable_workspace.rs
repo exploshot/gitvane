@@ -41,6 +41,7 @@ fn session_payload(store: &SqlStore) -> Vec<u8> {
 
 fn session() -> WorkspaceSession {
     WorkspaceSession {
+        palette_uses: Default::default(),
         tabs: vec![WorkspaceTab {
             id: "repo".into(),
             title: "repository".into(),

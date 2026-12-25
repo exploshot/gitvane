@@ -15,7 +15,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, PR_NAV_SELECTOR, QUEUE_FOOTER_ID, RAIL_DASHBOARD_ID,
+    MESSAGE_TOAST_SELECTOR, PR_NAV_SELECTOR, QUEUE_CONNECT_ID, QUEUE_FOOTER_ID, RAIL_DASHBOARD_ID,
     TAB_UNAVAILABLE_BODY_ID, message_entry_selector, repository_action_selector, tab_close_id,
     tab_local_selector, tab_remote_host_selector, tab_repository_id, tab_unavailable_selector,
     toast_action_selector, unavailable_state_selector,
@@ -478,7 +478,11 @@ fn enable_session_restore(store: &SqlStore) {
 }
 
 fn seed_session(store: &SqlStore, tabs: Vec<SessionTab>, active: &str) {
-    let session = WorkspaceSession { tabs, active_tab_id: Some(active.to_owned()) };
+    let session = WorkspaceSession {
+        tabs,
+        active_tab_id: Some(active.to_owned()),
+        ..WorkspaceSession::default()
+    };
     store::put_workspace_session(store, &session).expect("seed session");
 }
 
@@ -712,19 +716,18 @@ impl Render for TabHost {
     }
 }
 
-#[test]
-fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
-    let fixture = fixture(Vec::new());
-    let data = tempfile::tempdir().expect("data directory");
-    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
-    let session = dashboard_session(&fixture, &store);
+fn mount_queue<'a>(
+    cx: &'a mut TestAppContext,
+    fixture: &Fixture,
+    store: Arc<SqlStore>,
+) -> &'a mut VisualTestContext {
+    let session = dashboard_session(fixture, &store);
     let repository_runtime = RepositoryRuntime::new(fixture._tokio.handle().clone(), session);
     let environment = Arc::new(
         ProviderEnvironment::from_store(store, SpendCaller::ManualRefresh).expect("environment"),
     );
     let pr_runtime =
         Arc::new(PullRequestRuntime::new(fixture._tokio.handle().clone(), environment));
-    let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let messages = cx.new(|_| MessageCentre::new());
@@ -734,12 +737,20 @@ fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
         DashboardView::new(fixture.runtime.clone(), messages.clone(), probe, cx)
             .with_pull_requests(panel, cx)
     });
-    let shell_dashboard = dashboard.clone();
-    let shell_messages = messages.clone();
     let (_shell, window) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, shell_messages, cx).with_repository(repository_runtime, cx)
+        AppShell::new(dashboard, messages, cx).with_repository(repository_runtime, cx)
     });
     support::redraw(window);
+    window
+}
+
+#[test]
+fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let mut cx = TestAppContext::single();
+    let window = mount_queue(&mut cx, &fixture, store);
     assert!(support::bounds(window, PR_NAV_SELECTOR.to_owned()).is_none());
     click_support::click(window, QUEUE_FOOTER_ID.to_owned());
     support::redraw(window);
@@ -747,4 +758,19 @@ fn clicking_the_queue_pull_requests_link_shows_the_pull_requests_view() {
         support::bounds(window, PR_NAV_SELECTOR.to_owned()).is_some(),
         "the pull requests view never showed after the queue link was clicked"
     );
+}
+
+#[test]
+fn without_an_account_the_queue_footer_offers_to_connect_one() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let mut cx = TestAppContext::single();
+    let window = mount_queue(&mut cx, &fixture, store);
+    let offered = (0..POLL_ATTEMPTS).any(|_| {
+        std::thread::sleep(POLL_INTERVAL);
+        support::redraw(window);
+        support::bounds(window, QUEUE_CONNECT_ID.to_owned()).is_some()
+    });
+    assert!(offered, "no connect action in the queue footer");
 }

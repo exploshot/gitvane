@@ -5,10 +5,11 @@ use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_errors::ErrorClass;
+use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
     PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
+    SwitchChangesChoice, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -18,6 +19,9 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const PULL_STASH_HELP: &str = "Stash local changes that block the pull, and leave them stashed";
+const PULL_CARRY_HELP: &str = "Carry local changes along when they block the pull";
+const PULL_UNTRACKED_HELP: &str = "Agree to stash all untracked files if any would be overwritten";
 const LFS_SKIP_PUSH_ENV: &str = "GIT_LFS_SKIP_PUSH";
 const LFS_TRUE_VALUES: [&str; 5] = ["true", "1", "on", "yes", "t"];
 const PUSH_ALL_REMOTES_COMMAND: &str = "push.all_remotes";
@@ -137,9 +141,48 @@ pub async fn fetch(
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
 }
 
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct PullChangesArgs {
+    #[arg(help = PULL_STASH_HELP, long, conflicts_with = "carry")]
+    pub stash: bool,
+    #[arg(help = PULL_CARRY_HELP, long)]
+    pub carry: bool,
+    #[arg(help = PULL_UNTRACKED_HELP, long)]
+    pub include_untracked: bool,
+}
+
+impl PullChangesArgs {
+    fn choice(&self) -> Option<SwitchChangesChoice> {
+        match (self.stash, self.carry) {
+            (true, _) => Some(SwitchChangesChoice::StashAndSwitch),
+            (false, true) => Some(SwitchChangesChoice::Carry),
+            (false, false) => None,
+        }
+    }
+}
+
+fn changes_in_the_way(failure: &Failure) -> Option<&SwitchMutationContext> {
+    let error = match failure {
+        Failure::Local(error) => error,
+        Failure::LocalWithWarning { error, .. } => error,
+        _ => return None,
+    };
+    match error {
+        Error::SwitchMutationRefused {
+            reason:
+                SwitchMutationRefusal::FilesInTheWay { .. }
+                | SwitchMutationRefusal::UntrackedConsentRequired { .. },
+            context,
+            ..
+        } => Some(context),
+        _ => None,
+    }
+}
+
 pub async fn pull(
     target: &Target,
     policy: Option<PullPolicyArg>,
+    changes: PullChangesArgs,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let (policy, policy_missing) = match policy {
@@ -154,7 +197,25 @@ pub async fn pull(
         }
     };
     let request = PullRequest { target: None, expected_branch: None, policy };
-    let response = target.transport(TransportOperation::Pull { request }, token).await?;
+    let first =
+        target.transport(TransportOperation::Pull { request: request.clone() }, token).await;
+    let response = match (first, changes.choice()) {
+        (Err(failure), Some(choice)) => match changes_in_the_way(&failure) {
+            Some(context) => {
+                let changes = SwitchWithChangesRequest {
+                    target: context.target.clone(),
+                    choice,
+                    include_untracked: changes.include_untracked,
+                    expected_head_oid: context.head_oid.clone(),
+                    expected_branch: context.head_branch.clone(),
+                };
+                let operation = TransportOperation::PullWithChanges { request, changes };
+                target.transport(operation, token).await?
+            }
+            None => return Err(failure),
+        },
+        (first, _) => first?,
+    };
     let result = &response.result;
     expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
     if policy_missing

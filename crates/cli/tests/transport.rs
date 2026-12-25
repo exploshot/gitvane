@@ -403,6 +403,31 @@ fn pull_fast_forwards_the_current_branch() {
     assert_eq!(repo.head().unwrap().target(), Some(advanced));
 }
 
+#[test]
+fn pull_stashes_blocking_changes_only_when_asked() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "pull-stash-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let advanced = commit_in_bare(&bare, &branch, fixture.head);
+    std::fs::write(fixture.path.join("advance.txt"), "local change\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
+    assert_ne!(exit, 0, "{reply}");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().target(), Some(fixture.head));
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["pull", "--policy", "fast-forward-only", "--stash", "--include-untracked"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(repo.head().unwrap().target(), Some(advanced));
+}
+
 fn pull_without_policy_in(repository: &Path, global_config: &Path) -> (i32, serde_json::Value) {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")

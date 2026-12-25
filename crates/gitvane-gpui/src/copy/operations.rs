@@ -98,16 +98,14 @@ pub const CONFLICT_ANCESTOR: &str = "Base";
 pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
 pub const CONFLICT_HIDE_ANCESTOR: &str = "Hide base";
 pub const CONFLICT_RESULT_PLACEHOLDER: &str = "Result is empty";
-pub const CONFLICT_LINE_PICKER_HEADING: &str = "Pick individual lines";
+pub const CONFLICT_HUNKS_HEADING: &str = "Conflicts in this file";
 pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
-pub const CONFLICT_STATE_OURS: &str = "ours";
-pub const CONFLICT_STATE_THEIRS: &str = "theirs";
 pub const CONFLICT_STATE_BOTH: &str = "both";
 pub const CONFLICT_STATE_NEITHER: &str = "neither";
 pub const CONFLICT_STATE_LINES: &str = "mixed lines";
 pub const CONFLICT_STATE_EDITED: &str = "edited";
-pub const CONFLICT_TAKE_BOTH_OURS_FIRST: &str = "Both, ours first";
-pub const CONFLICT_TAKE_BOTH_THEIRS_FIRST: &str = "Both, theirs first";
+pub const CONFLICT_TAKE_BOTH_OURS_FIRST: &str = "Both, left first";
+pub const CONFLICT_TAKE_BOTH_THEIRS_FIRST: &str = "Both, right first";
 pub const CONFLICT_TAKE_NEITHER: &str = "Neither";
 pub const CONFLICT_NEXT_OPEN: &str = "Next open conflict";
 pub const CONFLICT_REDO: &str = "Redo";
@@ -119,7 +117,7 @@ pub const CONFLICT_CHOICES_KEPT_UNAVAILABLE: &str =
     "The repository became unavailable; your conflict choices were kept for when it returns.";
 pub const CONFLICT_BLANK_LINE: &str = "(blank line)";
 pub const CONFLICT_REBASE_SIDES_SWAPPED: &str =
-    "During this rebase, ours and theirs are swapped: theirs is your original work.";
+    "During a rebase the sides are swapped: your own work is on the right.";
 
 pub const MARK_DONE: &str = "\u{2713}";
 pub const REBASE_DROPPED_NOTE: &str = "removed";
@@ -182,6 +180,10 @@ pub fn conflict_hunk_label(index: usize, state: &str) -> String {
 
 pub fn conflict_take_side(side_name: &str) -> String {
     format!("Take {side_name}")
+}
+
+pub fn conflict_pick_lines(side_name: &str) -> String {
+    format!("Pick lines from {side_name}")
 }
 
 pub const CONFLICT_WHOLE_FILE: &str = "Whole file";

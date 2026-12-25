@@ -41,7 +41,8 @@ use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
     HunkPick, HunkState, IntegrationDialog, LineSelection, ManagementConfirmation, OperationAction,
     OperationKind, PageMove, RebaseDraft, RebaseTyped, RecoveryRow, RepositoryData, ResultEditor,
-    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug, short_oid,
+    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug,
+    middle_ellipsis, short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
@@ -285,18 +286,19 @@ fn take_side_button(
     branch_name: &str,
     on_action: &ActionHandler<OperationAction>,
 ) -> Stateful<Div> {
-    let label = SharedString::from(copy::conflict_take_side(branch_name));
-    secondary_button(id, label.clone(), action_click(on_action, OperationAction::ChooseSide(side)))
-        .max_w(px(theme::CONFLICT_TAKE_LABEL_MAX_WIDTH_PX))
-        .truncate()
-        .hint(label)
+    let label = copy::conflict_take_side(&middle_ellipsis(
+        branch_name,
+        theme::CONFLICT_TAKE_LABEL_MAX_CHARS,
+    ));
+    secondary_button(id, label, action_click(on_action, OperationAction::ChooseSide(side)))
+        .hint(copy::conflict_take_side(branch_name))
 }
 
-fn hunk_state_label(state: HunkState) -> &'static str {
+fn hunk_state_label<'a>(state: HunkState, ours: &'a str, theirs: &'a str) -> &'a str {
     match state {
         HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED,
-        HunkState::Ours => copy::CONFLICT_STATE_OURS,
-        HunkState::Theirs => copy::CONFLICT_STATE_THEIRS,
+        HunkState::Ours => ours,
+        HunkState::Theirs => theirs,
         HunkState::Both => copy::CONFLICT_STATE_BOTH,
         HunkState::Neither => copy::CONFLICT_STATE_NEITHER,
         HunkState::Lines => copy::CONFLICT_STATE_LINES,
@@ -432,10 +434,15 @@ fn hunk_rows<'a>(
         Some(
             layout::inline(layout::LOOSE)
                 .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
-                .child(muted_text(SharedString::from(copy::conflict_hunk_label(
-                    index,
-                    hunk_state_label(state),
-                ))))
+                .child(
+                    muted_text(SharedString::from(copy::conflict_hunk_label(
+                        index,
+                        hunk_state_label(state, ours, theirs),
+                    )))
+                    .w(px(theme::CONFLICT_HUNK_LABEL_WIDTH_PX))
+                    .flex_none()
+                    .truncate(),
+                )
                 .children(hunk_choice_buttons(index, ours, theirs, on_action)),
         )
     })
@@ -588,6 +595,10 @@ fn conflict_submit(
     )
 }
 
+fn conflict_section(min_width_px: f32) -> Div {
+    v_flex().flex_1().min_w(px(min_width_px)).h(px(theme::CONFLICT_HUNKS_HEIGHT_PX))
+}
+
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
@@ -735,40 +746,51 @@ pub fn conflicts_panel(
         )
         .child(toolbar)
         .child(
-            scrollbar_frame(
-                (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
-                &scrolls.hunks,
-                v_flex().id(CONFLICT_HUNK_LIST_ID).children(selected.editor.iter().flat_map(
-                    |editor| {
-                        hunk_rows(
-                            editor,
-                            selected.hunk_cursor(),
-                            selected.title(ConflictSide::Ours),
-                            selected.title(ConflictSide::Theirs),
-                            on_action,
-                        )
-                    },
-                )),
-            )
-            .h(px(theme::CONFLICT_HUNKS_HEIGHT_PX))
-            .flex_none(),
-        )
-        .child(
-            v_flex()
-                .h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX
-                    + theme::CONFLICT_LINE_PICKER_HEADING_HEIGHT_PX))
+            layout::wrap(layout::LOOSE)
                 .flex_none()
                 .child(
-                    div()
-                        .flex_none()
-                        .h(px(theme::CONFLICT_LINE_PICKER_HEADING_HEIGHT_PX))
-                        .child(section_title(copy::CONFLICT_LINE_PICKER_HEADING)),
+                    conflict_section(theme::CONFLICT_HUNKS_MIN_WIDTH_PX)
+                        .child(section_title(copy::CONFLICT_HUNKS_HEADING))
+                        .child(
+                            scrollbar_frame(
+                                (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
+                                &scrolls.hunks,
+                                v_flex().id(CONFLICT_HUNK_LIST_ID).children(
+                                    selected.editor.iter().flat_map(|editor| {
+                                        hunk_rows(
+                                            editor,
+                                            selected.hunk_cursor(),
+                                            selected.title(ConflictSide::Ours),
+                                            selected.title(ConflictSide::Theirs),
+                                            on_action,
+                                        )
+                                    }),
+                                ),
+                            )
+                            .flex_1()
+                            .min_h_0(),
+                        ),
                 )
-                .child(div().flex_1().min_h_0().children(selected.editor.as_ref().and_then(
-                    |editor| {
-                        hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action)
-                    },
-                ))),
+                .child(
+                    conflict_section(theme::CONFLICT_LINE_PICKER_MIN_WIDTH_PX)
+                        .child(layout::row(layout::COMPACT).children(
+                            [ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
+                                layout::flexible().truncate().child(section_title(
+                                    copy::conflict_pick_lines(selected.title(side)),
+                                ))
+                            }),
+                        ))
+                        .child(div().flex_1().min_h_0().children(
+                            selected.editor.as_ref().and_then(|editor| {
+                                hunk_line_picker(
+                                    editor,
+                                    selected.hunk_cursor(),
+                                    &scrolls.lines,
+                                    on_action,
+                                )
+                            }),
+                        )),
+                ),
         )
 }
 

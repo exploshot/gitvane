@@ -4,7 +4,7 @@ use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
-use providers::git_config_credentials::GitConfigCredentials;
+use gitvane_core::stack_submission_session::clone_credentials;
 use shared_errors::Error;
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
@@ -170,9 +170,10 @@ pub async fn run_foreground_local(
     }
     let request = clone_request(url, destination, depth)?;
     let sql_store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let accounts = Arc::clone(&sql_store);
     let registry = LocalCloneRegistry::new(
         Arc::new(RepositoryScope::default()),
-        Arc::new(GitConfigCredentials),
+        clone_credentials(Box::new(move || Ok(Arc::clone(&accounts)))),
     );
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let start = registry.start_with_store(

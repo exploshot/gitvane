@@ -28,7 +28,7 @@ use crate::theme;
 pub enum ForgeCloneEvent {
     Close,
     ConnectAccount,
-    Clone { requests: Vec<RemoteCloneRequest>, folder: String },
+    Clone { requests: Vec<RemoteCloneRequest>, folder: String, account: Option<String> },
 }
 
 pub struct ForgeCloneView {
@@ -172,7 +172,11 @@ impl ForgeCloneView {
     }
 
     fn emit_clone(&mut self, requests: Vec<RemoteCloneRequest>, cx: &mut Context<Self>) {
-        cx.emit(ForgeCloneEvent::Clone { requests, folder: self.folder.clone() });
+        cx.emit(ForgeCloneEvent::Clone {
+            requests,
+            folder: self.folder.clone(),
+            account: self.browser.connection_id(),
+        });
     }
 
     fn browse(&mut self, cx: &mut Context<Self>) {

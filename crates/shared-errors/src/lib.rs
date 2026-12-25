@@ -1092,7 +1092,7 @@ pub enum Error {
         advertised_remote_oid: Option<String>,
     },
 
-    #[error("credential for '{host}' is missing")]
+    #[error("no sign-in for '{host}'; connect an account for it or set up a Git credential helper")]
     MissingCredential { host: String, username: Option<String> },
 
     #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]

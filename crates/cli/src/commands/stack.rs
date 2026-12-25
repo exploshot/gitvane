@@ -1231,7 +1231,7 @@ async fn push_recovery_credentials(
             find_linked_account_blocking(&sql, &canonical, &common)
         })
         .await?;
-    Ok(recovery_credentials(found.lookup, store, local.path()).await?)
+    Ok(recovery_credentials(found.lookup, store, local.path())?)
 }
 
 async fn submission_provider(

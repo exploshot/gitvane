@@ -44,7 +44,6 @@ const HELPER_STATE: &str = "git credential helper state is unavailable";
 const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
-const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 #[cfg(unix)]
 const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const USERNAME_KEY: &str = "username";
@@ -260,7 +259,7 @@ impl GitConfigCredentialSource {
         };
         let status = capture.status;
         let mut output = std::mem::take(&mut capture.stdout.bytes);
-        if action == FILL_ACTION && status.code() == Some(GIT_MISSING_CREDENTIAL_EXIT) {
+        if action == FILL_ACTION && !status.success() {
             output.fill(0);
             return Ok(None);
         }

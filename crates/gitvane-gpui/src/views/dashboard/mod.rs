@@ -21,7 +21,8 @@ use shared_errors::{Error, Result};
 use shared_types::AgentRunId;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneJobUpdate, RemoteCloneRequest,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
+    RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
@@ -437,8 +438,13 @@ impl DashboardView {
         .detach();
     }
 
-    pub fn clone_repository(&mut self, request: RemoteCloneRequest, cx: &mut Context<Self>) {
-        let started = self.runtime.start_clone(request);
+    pub fn clone_repository(
+        &mut self,
+        request: RemoteCloneRequest,
+        account: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let started = self.runtime.start_clone(request, account);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -464,7 +470,7 @@ impl DashboardView {
                             .deliver(&messages, cx),
                     }
                 }
-                deliver_unsuccessful_clone(&messages, completion, cx);
+                deliver_unsuccessful_clone(&messages, completion, Some(accounts_action(this)), cx);
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
         })
@@ -921,6 +927,14 @@ fn redeploy_action(
     })
 }
 
+fn accounts_action(view: WeakEntity<DashboardView>) -> ToastAction {
+    ToastAction::new(copy::SPACE_OPEN_ACCOUNTS, move |_, cx| {
+        if let Some(view) = view.upgrade() {
+            view.update(cx, |_, cx| cx.emit(DashboardEvent::ConnectAccount));
+        }
+    })
+}
+
 fn undo_action(
     view: WeakEntity<DashboardView>,
     messages: Entity<MessageCentre>,
@@ -1037,7 +1051,7 @@ fn finish_remote_clone(
             Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
         }
     }
-    deliver_unsuccessful_clone(messages, completion, cx);
+    deliver_unsuccessful_clone(messages, completion, None, cx);
 }
 
 fn cloned_repository_uri(
@@ -1056,6 +1070,7 @@ fn cloned_repository_uri(
 fn deliver_unsuccessful_clone(
     messages: &Entity<MessageCentre>,
     completion: Option<CloneCompletion>,
+    accounts: Option<ToastAction>,
     cx: &mut AsyncApp,
 ) {
     match completion {
@@ -1068,7 +1083,13 @@ fn deliver_unsuccessful_clone(
         }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
-            Notice::reopen(copy::clone_failure(failure), detail).deliver(messages, cx);
+            let notice = Notice::reopen(copy::clone_failure(failure), detail);
+            match accounts {
+                Some(accounts) if failure == CloneFailure::AuthenticationRejected => {
+                    notice.with_action(accounts).deliver(messages, cx)
+                }
+                _ => notice.deliver(messages, cx),
+            }
         }
         None => Notice::reopen(copy::CLONE_PROGRESS_LOST, None).deliver(messages, cx),
     }
@@ -1155,6 +1176,7 @@ pub enum DashboardEvent {
     Opened(PathBuf),
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     OpenClone,
+    ConnectAccount,
     ShowPullRequests,
     ShowProgramme(String),
     ShowReview(Box<ReviewTarget>),

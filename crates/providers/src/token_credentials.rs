@@ -4,9 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::contract::auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore};
-use crate::contract::identity::AccountScope;
-use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
+use crate::contract::auth::ApiToken;
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
@@ -16,7 +14,6 @@ use shared_types::provider::{ProviderKind, ProviderProfile, ProviderTokenKind};
 
 const TOKEN_USERNAME: &str = "oauth2";
 const GITHUB_TOKEN_USERNAME: &str = "x-access-token";
-const PROVIDER_CREDENTIAL_MISMATCH: &str = "stored provider credential does not match its account";
 const MAX_TOKEN_BYTES: u64 = crate::contract::auth::MAX_TOKEN_BYTES as u64;
 const MAX_TOKEN_FILE_BYTES: u64 = MAX_TOKEN_BYTES + b"\r\n".len() as u64;
 const UNREADABLE_TOKEN_FILE: &str = "token file cannot be opened or read";
@@ -138,10 +135,12 @@ impl CredentialSource for EnvFileCredentialSource {
     }
 }
 
+pub type AccountToken = Box<dyn Fn() -> Result<ApiToken> + Send + Sync>;
+
 pub struct StoredProviderCredentialSource {
     remote: RemoteIdentity,
-    scope: AccountScope,
     profile: ProviderProfile,
+    token: AccountToken,
     fallback: Arc<dyn CredentialSource>,
     attempted: AtomicBool,
 }
@@ -149,66 +148,64 @@ pub struct StoredProviderCredentialSource {
 impl StoredProviderCredentialSource {
     pub fn new(
         remote: RemoteIdentity,
-        scope: AccountScope,
         profile: ProviderProfile,
+        token: AccountToken,
         fallback: Arc<dyn CredentialSource>,
     ) -> Self {
-        Self { remote, scope, profile, fallback, attempted: AtomicBool::new(false) }
-    }
-
-    fn token(&self) -> Result<ApiToken> {
-        match (&self.profile.oauth, self.profile.token_kind) {
-            (Some(record), ProviderTokenKind::OAuth) => {
-                let envelope = OsOAuthCredentialStore.load(&self.scope)?;
-                let binding = envelope.binding();
-                if binding.scope_id != self.scope.id()
-                    || binding.client_id != record.client_id
-                    || binding.grant != record.grant
-                {
-                    return Err(Error::Validation {
-                        reason: PROVIDER_CREDENTIAL_MISMATCH.to_owned(),
-                    });
-                }
-                envelope.access().to_api_token()
-            }
-            (None, ProviderTokenKind::PersonalAccess) => OsApiCredentialStore.load(&self.scope),
-            _ => Err(Error::Validation { reason: PROVIDER_CREDENTIAL_MISMATCH.to_owned() }),
-        }
+        Self { remote, profile, token, fallback, attempted: AtomicBool::new(false) }
     }
 
     fn account_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        let username = match request.username_from_url() {
-            Some(username) => username,
-            None => self.username(),
-        };
-        let token = self.token()?;
+        let token = (self.token)()?;
         Ok(GitCredential::UserPassPlaintext {
-            username: username.to_owned(),
+            username: self.username(request).to_owned(),
             secret: SecretBytes::from(token.expose_bytes().to_vec()),
         })
     }
 
-    fn username(&self) -> &str {
-        match (self.profile.account.kind, self.profile.token_kind) {
-            (ProviderKind::GitHub, _) => GITHUB_TOKEN_USERNAME,
-            (ProviderKind::GitLab, ProviderTokenKind::OAuth) => TOKEN_USERNAME,
-            (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess)
-            | (ProviderKind::Forgejo, _) => &self.profile.account.login,
+    fn username<'a>(&'a self, request: &'a CredentialRequest) -> &'a str {
+        match request.username_from_url() {
+            Some(username) => username,
+            None => token_username(&self.profile),
         }
     }
 }
 
+fn refused(request: &CredentialRequest) -> Error {
+    Error::Authentication {
+        host: request.remote().host().to_owned(),
+        username: request.username_from_url().map(str::to_owned),
+    }
+}
+
+fn token_username(profile: &ProviderProfile) -> &str {
+    match (profile.account.kind, profile.token_kind) {
+        (ProviderKind::GitHub, _) => GITHUB_TOKEN_USERNAME,
+        (ProviderKind::GitLab, ProviderTokenKind::OAuth) => TOKEN_USERNAME,
+        (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) | (ProviderKind::Forgejo, _) => {
+            &profile.account.login
+        }
+    }
+}
+
+pub fn account_answers(profile: &ProviderProfile, request: &CredentialRequest) -> bool {
+    let serves_remote = RemoteIdentity::parse(&profile.account.web_origin)
+        .is_ok_and(|origin| origin == *request.remote());
+    serves_remote
+        && request.remote().scheme() == RemoteScheme::Https
+        && request.username_from_url().is_none_or(|username| {
+            username.eq_ignore_ascii_case(&profile.account.login)
+                || username == token_username(profile)
+        })
+}
+
 impl CredentialSource for StoredProviderCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        if request.remote() != &self.remote || request.remote().scheme() != RemoteScheme::Https {
+        if request.remote() != &self.remote || !account_answers(&self.profile, request) {
             return self.fallback.credential(request);
         }
         if request.allowed().username && !request.allowed().user_pass_plaintext {
-            let username = match request.username_from_url() {
-                Some(username) => username,
-                None => self.username(),
-            };
-            return Ok(GitCredential::Username { username: username.to_owned() });
+            return Ok(GitCredential::Username { username: self.username(request).to_owned() });
         }
         if !request.allowed().user_pass_plaintext {
             return self.fallback.credential(request);
@@ -220,16 +217,21 @@ impl CredentialSource for StoredProviderCredentialSource {
                     | Error::Authentication { .. }
                     | Error::Git { .. }
                     | Error::Repo { .. },
-                ) if !self.attempted.swap(true, Ordering::AcqRel) => {
-                    self.account_credential(request)
+                ) => {
+                    if self.attempted.swap(true, Ordering::AcqRel) {
+                        Err(refused(request))
+                    } else {
+                        self.account_credential(request)
+                    }
                 }
                 answered => answered,
             };
         }
         if self.attempted.swap(true, Ordering::AcqRel) {
-            return self.fallback.credential(request);
+            return self.fallback.credential(request).map_err(|_| refused(request));
         }
         self.account_credential(request)
+            .or_else(|cause| self.fallback.credential(request).map_err(|_| cause))
     }
 
     fn authenticated(&self) {

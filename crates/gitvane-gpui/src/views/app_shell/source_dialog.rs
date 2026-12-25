@@ -105,11 +105,11 @@ impl AppShell {
                 this.forge_clone = None;
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             }
-            ForgeCloneEvent::Clone { requests, folder } => {
+            ForgeCloneEvent::Clone { requests, folder, account } => {
                 this.last_clone_folder = Some(folder.clone());
                 for request in requests {
                     this.dashboard.update(cx, |dashboard, cx| {
-                        dashboard.clone_repository(request.clone(), cx)
+                        dashboard.clone_repository(request.clone(), account.clone(), cx)
                     });
                 }
             }
@@ -470,7 +470,7 @@ impl AppShell {
                         (CloneTarget::Local, _) => {
                             self.last_clone_folder = Some(folder);
                             self.dashboard.update(cx, |dashboard, cx| {
-                                dashboard.clone_repository(request, cx)
+                                dashboard.clone_repository(request, None, cx)
                             });
                             Ok(())
                         }

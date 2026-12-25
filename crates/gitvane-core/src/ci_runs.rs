@@ -45,7 +45,7 @@ pub enum CiRunRead {
     Fresh { detail: CiRunDetail, plan: CiPlan, validator: Option<String> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
 pub struct CiWorkflows {
     pub workflows: Vec<CiWorkflow>,
     pub problems: Vec<String>,

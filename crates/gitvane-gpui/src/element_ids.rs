@@ -1236,6 +1236,7 @@ pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
 pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
 pub const AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED: &str = "agent-access-settings-not-allowed";
+pub const AGENT_ACCESS_DOCS_ID: &str = "agent-access-docs";
 pub const AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER: &str =
     "agent-access-settings-on-this-computer";
 pub const AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM: &str = "agent-access-settings-in-microvm";

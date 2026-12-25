@@ -155,6 +155,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "ai.models",
     "ai.off",
     "ai.consent",
+    "ai.forget",
     "settings.set",
     "issue.jira.transition",
     "issue.jira.comment",

@@ -144,6 +144,20 @@ pub fn ai_help_consent_action(directory: &str, service: &str) -> String {
     format!("Forget AI help consent for {directory} with {service}")
 }
 
+const AI_HELP_CONSENT_FOLDER_UNKNOWN: &str = "Folder not known";
+pub const AI_HELP_CONSENT_UNREADABLE: &str = "This choice cannot be read, so it is not used";
+
+pub fn ai_help_consent_folder(directory: Option<&str>) -> String {
+    match directory {
+        Some(directory) => directory.to_owned(),
+        None => AI_HELP_CONSENT_FOLDER_UNKNOWN.to_owned(),
+    }
+}
+
+pub fn ai_help_unreadable_consent_action(directory: &str) -> String {
+    format!("Forget the unreadable AI help consent for {directory}")
+}
+
 pub const AI_HELP_CONSENT_ALLOWED: &str = "Allowed";
 pub const AI_HELP_CONSENT_DECLINED: &str = "Not allowed";
 

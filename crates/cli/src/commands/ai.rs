@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpStatus, AiHelpTestReport, ai_help_consent_service, ai_help_status, list_ai_help_models,
-    set_ai_help_consent, set_ai_help_settings, test_ai_help_connection,
+    AiHelpConsentClone, AiHelpConsentQuestion, AiHelpConsentRecord, AiHelpConsents, AiHelpStatus,
+    AiHelpTestReport, UnreadableAiHelpConsent, ai_help_consent_question, ai_help_status,
+    forget_ai_help_consent, list_ai_help_consents, list_ai_help_models, set_ai_help_consent,
+    set_ai_help_settings, test_ai_help_connection,
 };
 use serde::Serialize;
 use shared_errors::Error;
@@ -29,7 +31,16 @@ const INVALID_CONFIGURATION: &str = "choose --service local --address or --servi
 const AI_DISABLED: &str = "AI help is off\n";
 const MODEL_NOT_NAMED: &str = "the service did not name its model";
 const CONSENT_NEEDS_TERMINAL: &str =
-    "without a terminal, pass --allow with the address of the service, or --decline";
+    "without a terminal, pass --allow with the address of the service and --model, or --decline";
+const CONSENT_ALLOWED: &str = "allowed";
+const CONSENT_DECLINED: &str = "declined";
+const CONSENT_FOR_EARLIER_CLONE: &str = "made for an earlier copy of this folder, not used";
+const CONSENT_FOLDER_UNREADABLE: &str = "this folder cannot be read now, not used";
+const CONSENT_UNREADABLE: &str = "this choice cannot be read, not used";
+const CONSENT_ID_UNKNOWN: &str = "no saved choice has this ID; gv ai status lists them";
+const ACCOUNT_REMOVED: &str = "account removed";
+const FOLDER_UNKNOWN: &str = "folder not known";
+const SAVED_CHOICES: &str = "saved choices, remove one with gv ai forget <ID>:\n";
 const CONSENT_PROMPT: &str = "Anything but y declines it [y/N] ";
 
 fn invalid(reason: &str) -> Error {
@@ -90,9 +101,62 @@ fn service_text(service: &AiHelpServiceIdentity) -> String {
     )
 }
 
-fn consent_text(repository: &str, service: &AiHelpServiceIdentity, allowed: bool) -> String {
-    let answer = if allowed { "allowed" } else { "declined" };
-    format!("AI help {answer} for {repository}\n{}", service_text(service))
+fn repository_text(question: &AiHelpConsentQuestion) -> String {
+    let below = question
+        .named_folder()
+        .map(|named| format!("you named {}, which lies below it\n", views::sanitize(named)));
+    format!(
+        "repository: {}\n{}",
+        views::sanitize(question.repository_directory()),
+        String::from_iter(below)
+    )
+}
+
+fn consent_text(question: &AiHelpConsentQuestion, allowed: bool) -> String {
+    let answer = if allowed { CONSENT_ALLOWED } else { CONSENT_DECLINED };
+    format!("AI help {answer}\n{}{}", repository_text(question), service_text(question.service()))
+}
+
+fn saved_consent_text(record: &AiHelpConsentRecord) -> String {
+    let answer = match (record.made_for, record.granted) {
+        (AiHelpConsentClone::Earlier, _) => CONSENT_FOR_EARLIER_CLONE,
+        (AiHelpConsentClone::Unreadable, _) => CONSENT_FOLDER_UNREADABLE,
+        (AiHelpConsentClone::Current, true) => CONSENT_ALLOWED,
+        (AiHelpConsentClone::Current, false) => CONSENT_DECLINED,
+    };
+    let account = match &record.account_label {
+        Some(label) => views::sanitize(label),
+        None => ACCOUNT_REMOVED.to_owned(),
+    };
+    format!(
+        "{} {}: {answer} ({}, {}, {account})\n",
+        record.id,
+        views::sanitize(&record.repository_directory),
+        views::sanitize(&record.address),
+        views::sanitize(&record.model)
+    )
+}
+
+fn unreadable_consent_text(record: &UnreadableAiHelpConsent) -> String {
+    let directory = match &record.repository_directory {
+        Some(directory) => views::sanitize(directory),
+        None => FOLDER_UNKNOWN.to_owned(),
+    };
+    format!(
+        "{} {directory}: {CONSENT_UNREADABLE} ({})\n",
+        record.id,
+        views::sanitize(&record.reason)
+    )
+}
+
+fn consents_text(consents: &AiHelpConsents) -> String {
+    let choices = consents
+        .readable
+        .iter()
+        .map(saved_consent_text)
+        .chain(consents.unreadable.iter().map(unreadable_consent_text))
+        .collect::<String>();
+    if choices.is_empty() { choices } else { format!("{SAVED_CHOICES}{choices}") }
 }
 
 fn test_text(report: &AiHelpTestReport) -> String {
@@ -120,52 +184,80 @@ fn test_text(report: &AiHelpTestReport) -> String {
 #[derive(Serialize)]
 struct SavedConsent<'a> {
     repository: &'a str,
+    named_folder: Option<&'a str>,
     service: &'a AiHelpServiceIdentity,
     allowed: bool,
 }
 
-fn named_service(address: &str, service: &AiHelpServiceIdentity) -> Result<(), Failure> {
-    eprint!("{}", service_text(service));
-    if address.trim_end_matches('/') == service.address.trim_end_matches('/') {
+#[derive(Serialize)]
+struct StatusReport<'a> {
+    #[serde(flatten)]
+    status: &'a AiHelpStatus,
+    consents: &'a AiHelpConsents,
+}
+
+#[derive(Serialize)]
+struct ForgottenConsent<'a> {
+    forgotten: &'a str,
+}
+
+fn require_named_service(
+    address: &str,
+    models: &[String],
+    service: &AiHelpServiceIdentity,
+) -> Result<(), Failure> {
+    let saved = service.models.distinct_models();
+    if address.trim_end_matches('/') == service.address.trim_end_matches('/')
+        && saved.iter().all(|saved| models.iter().any(|named| named == saved))
+        && models.iter().all(|named| saved.contains(&named.as_str()))
+    {
         return Ok(());
     }
     let reason = format!(
-        "--allow names {}, but the saved service is {}; nothing was allowed",
+        "--allow names {} with {}, but the saved service is {} with {}; nothing was allowed",
         views::sanitize(address),
-        views::sanitize(&service.address)
+        views::sanitize(&models.join(", ")),
+        views::sanitize(&service.address),
+        views::sanitize(&saved.join(", "))
     );
     Err(Error::Validation { reason }.into())
 }
 
-async fn asked_consent(repository: &str, service: &AiHelpServiceIdentity) -> Result<bool, Failure> {
+async fn asked_consent(question: &AiHelpConsentQuestion) -> Result<bool, Failure> {
     history::require_terminal(CONSENT_NEEDS_TERMINAL)?;
     eprint!(
-        "Allow AI help to send content of {repository} to this service?\n{}{CONSENT_PROMPT}",
-        service_text(service)
+        "Allow AI help to send content of this repository to this service?\n{}{}{CONSENT_PROMPT}",
+        repository_text(question),
+        service_text(question.service())
     );
     let answer = companion::read_answer().await?;
     Ok(answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM))
 }
 
 async fn consent(store: Arc<store::SqlStore>, args: ConsentArgs) -> Result<Output, Failure> {
-    let ConsentArgs { repository, allow, decline } = args;
+    let ConsentArgs { repository, allow, model, decline } = args;
     let endpoint = if is_remote_endpoint(&repository) {
         parse_repository_endpoint(&repository)?
     } else {
-        RepositoryEndpoint::Local { path: repository.as_str().into() }
+        RepositoryEndpoint::Local { path: repository.into() }
     };
-    let service = ai_help_consent_service(Arc::clone(&store), endpoint.clone()).await?;
+    let question = ai_help_consent_question(Arc::clone(&store), endpoint).await?;
     let allowed = match (allow, decline) {
         (Some(address), _) => {
-            named_service(&address, &service)?;
+            require_named_service(&address, &model, question.service())?;
             true
         }
         (None, true) => false,
-        (None, false) => asked_consent(&repository, &service).await?,
+        (None, false) => asked_consent(&question).await?,
     };
-    set_ai_help_consent(store, endpoint, service.clone(), allowed).await?;
-    let saved = SavedConsent { repository: &repository, service: &service, allowed };
-    Output::new("ai.consent", &saved, consent_text(&repository, &service, allowed))
+    set_ai_help_consent(store, question.clone(), allowed).await?;
+    let saved = SavedConsent {
+        repository: question.repository_directory(),
+        named_folder: question.named_folder(),
+        service: question.service(),
+        allowed,
+    };
+    Output::new("ai.consent", &saved, consent_text(&question, allowed))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -223,17 +315,27 @@ pub struct ConsentArgs {
     #[arg(
         long,
         value_name = "SERVICE_ADDRESS",
+        requires = "model",
         conflicts_with = "decline",
-        help = "Allow the saved service, named by its address as gv ai status shows it"
+        help = "Allow the saved service, named by its address and --model as gv ai status shows them"
     )]
     pub allow: Option<String>,
+    #[arg(
+        long,
+        value_name = "MODEL",
+        requires = "allow",
+        help = "Model of the saved service; repeat it for every model in use"
+    )]
+    pub model: Vec<String>,
     #[arg(long)]
     pub decline: bool,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AiCommand {
-    #[command(about = "Show the configured AI help service and whether a key is stored")]
+    #[command(
+        about = "Show the configured AI help service, whether a key is stored and the saved repository choices"
+    )]
     Status,
     #[command(about = "Configure AI help for this computer")]
     Set(SetArgs),
@@ -241,6 +343,11 @@ pub enum AiCommand {
         about = "Allow or decline repository material for the configured service and models; asks when neither is given"
     )]
     Consent(ConsentArgs),
+    #[command(about = "Remove a saved repository choice, also one that cannot be read")]
+    Forget {
+        #[arg(value_name = "ID", help = "ID of the choice as gv ai status shows it")]
+        id: String,
+    },
     #[command(about = "List models using the configured service and its key")]
     Models,
     #[command(about = "Turn AI help off")]
@@ -259,6 +366,13 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
             Output::new("ai.set", &status, status_text(&status))
         }
         AiCommand::Consent(args) => consent(store, args).await,
+        AiCommand::Forget { id } => {
+            if !forget_ai_help_consent(store, id.clone()).await? {
+                return Err(invalid(CONSENT_ID_UNKNOWN).into());
+            }
+            let text = format!("forgot {id}\n");
+            Output::new("ai.forget", &ForgottenConsent { forgotten: &id }, text)
+        }
         AiCommand::Off => {
             set_ai_help_settings(store, AiHelpSettings::default()).await?;
             Output::new("ai.off", &AiHelpSettings::default(), AI_DISABLED.to_owned())
@@ -269,9 +383,10 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
             Output::new("ai.models", &models, models.join("\n"))
         }
         AiCommand::Status => {
-            let status = ai_help_status(store).await?;
-            let text = status_text(&status);
-            Output::new("ai.status", &status, text)
+            let status = ai_help_status(Arc::clone(&store)).await?;
+            let consents = list_ai_help_consents(store).await?;
+            let text = format!("{}{}", status_text(&status), consents_text(&consents));
+            Output::new("ai.status", &StatusReport { status: &status, consents: &consents }, text)
         }
         AiCommand::Test => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);

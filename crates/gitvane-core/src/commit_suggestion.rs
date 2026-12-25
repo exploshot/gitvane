@@ -88,16 +88,10 @@ fn diff_candidate_path(file: &DiffFile) -> Option<String> {
     file.new_path.clone().or_else(|| file.old_path.clone())
 }
 
-fn rename_note(file: &DiffFile) -> String {
-    let old = match file.old_path.as_deref() {
-        Some(path) => path,
-        None => "",
-    };
-    let new = match file.new_path.as_deref() {
-        Some(path) => path,
-        None => "",
-    };
-    format!("renamed {old}{RENAME_ARROW}{new}")
+fn rename_note(file: &DiffFile) -> Option<String> {
+    let (old, new) = (file.old_path.as_deref()?, file.new_path.as_deref()?);
+    matches!(file.status, DiffFileStatus::Renamed)
+        .then(|| format!("renamed {old}{RENAME_ARROW}{new}"))
 }
 
 fn rendered_hunks(file: &DiffFile) -> String {
@@ -132,14 +126,11 @@ pub fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
                     ignored: false,
                 });
             }
-            let renamed = matches!(file.status, DiffFileStatus::Renamed);
-            let mut content = if renamed { rename_note(file) } else { String::new() };
-            if !(renamed && file.hunks.is_empty()) {
-                if !content.is_empty() {
-                    content.push('\n');
-                }
-                content.push_str(&rendered_hunks(file));
-            }
+            let content = match rename_note(file) {
+                Some(note) if file.hunks.is_empty() => note,
+                Some(note) => format!("{note}\n{}", rendered_hunks(file)),
+                None => rendered_hunks(file),
+            };
             Some(MaterialCandidate { path, content: content.into_bytes(), ignored: false })
         })
         .collect()

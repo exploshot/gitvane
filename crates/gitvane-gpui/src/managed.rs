@@ -1066,10 +1066,8 @@ impl ManagedBackend {
                 ManagedCommand::SetAiHelpSettings(settings) => {
                     ai_help::set_ai_help_settings(store, settings).await.map(|()| None)
                 }
-                ManagedCommand::RevokeAiHelpConsent { directory, service_identity } => {
-                    ai_help::revoke_ai_help_consent(store, directory, service_identity)
-                        .await
-                        .map(|()| None)
+                ManagedCommand::RevokeAiHelpConsent { id } => {
+                    ai_help::forget_ai_help_consent(store, id).await.map(|_| None)
                 }
             }
         })

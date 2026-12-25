@@ -237,7 +237,7 @@ impl ReadOperation {
             Self::MessageInsights { message } => message
                 .as_ref()
                 .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
-            Self::MessageInsightsSample {} => true,
+            Self::MessageInsightsSample {} | Self::CommitMessageRules {} => true,
             Self::CurrentFileHotspots { .. } | Self::CurrentOwnershipGaps { .. } => true,
             Self::FileHotspots { snapshot: value, .. } => snapshot(value),
             Self::Coupling { paths } => {

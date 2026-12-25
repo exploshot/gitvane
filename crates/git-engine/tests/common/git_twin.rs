@@ -189,11 +189,19 @@ fn ref_listing(path: &Path) -> BTreeMap<String, RefTargets> {
 }
 
 pub fn assert_refs_match(twin: &TwinRepos) {
-    assert_same_entries(
-        &ref_listing(&twin.gitvane_path),
-        &ref_listing(&twin.git_path),
-        "refs diverged",
-    );
+    let ours = ref_listing(&twin.gitvane_path);
+    let git = ref_listing(&twin.git_path);
+    let mut what = "refs diverged".to_owned();
+    for (name, targets) in &git {
+        if ours.get(name).is_some_and(|found| found != targets) {
+            for path in [&twin.gitvane_path, &twin.git_path] {
+                what.push_str(&format!("\n{}\n", path.display()));
+                what.push_str(&real_git(path, &["log", "-g", "-3", "--format=raw", "--raw", name]));
+                what.push_str(&real_git(path, &["log", "-3", "-m", "--format=raw", "--raw", name]));
+            }
+        }
+    }
+    assert_same_entries(&ours, &git, &what);
 }
 
 pub fn assert_head_matches(twin: &TwinRepos) {

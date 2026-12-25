@@ -134,6 +134,13 @@ fn continue_resumed_sequence(
     if SequencerFiles::read(repo)?.is_none() {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
+    // git never wrote CHERRY_PICK_HEAD for this -n conflict (confirmed:
+    // exp-pickoptions), so this path, not continue_with_resolution_commit,
+    // is the one a git-started -n sequence resumes through; it needs the
+    // same refusal regardless of remaining steps (NGG-4248).
+    if crate::sequencer::read_sequencer_options(repo)?.no_commit {
+        return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
+    }
     let remaining = pending_remaining(repo)?;
     run_sequence(repo, environment, remaining.clone(), !remaining.is_empty())
 }

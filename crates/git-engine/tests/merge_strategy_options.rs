@@ -185,10 +185,16 @@ fn resolve(path: &Path, file: &str, content: &[u8]) {
     real_git(path, &["add", "--", file]);
 }
 
-// -X subtree=vendor/lib shifts our side under that prefix, so the real
-// conflict path is nested there too (exp-join16/seq/t6, NGG-4248).
-fn conflict_path(case: &str, file: &str) -> String {
-    if case.starts_with("subtree") { format!("vendor/lib/{file}") } else { file.to_owned() }
+// A strategy option (no-renames, subtree=...) changes which path is really
+// conflicted (old-name.txt instead of subject.txt, or shifted under the
+// subtree prefix): ask git which paths are unmerged instead of guessing
+// one name per fixture (NGG-4248).
+fn resolve_conflicts(path: &Path, content: &[u8]) {
+    let output = real_git_output(path, &["diff", "--name-only", "--diff-filter=U"]);
+    assert!(output.status.success(), "list unmerged paths");
+    for file in String::from_utf8_lossy(&output.stdout).lines() {
+        resolve(path, file, content);
+    }
 }
 
 #[test]
@@ -213,7 +219,7 @@ fn strategy_options_match_stock_git() {
     );
     assert!(twin.git.path().join("rebase-merge").is_dir(), "{case}: git rebase-merge state");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        resolve(path, &conflict_path(&case, "trigger.txt"), RESOLVED_TRIGGER);
+        resolve_conflicts(path, RESOLVED_TRIGGER);
     }
     let control_first = real_git_output(&twin.git_path, &["rebase", "--continue"]);
     let gitvane_path = twin.gitvane_path.to_str().expect("gitvane path utf8");
@@ -232,7 +238,7 @@ fn strategy_options_match_stock_git() {
         );
         assert!(gitvane_first.is_err(), "{case}: gitvane must also re-pause");
         for path in [&twin.gitvane_path, &twin.git_path] {
-            resolve(path, &conflict_path(&case, "subject.txt"), RESOLVED_SUBJECT);
+            resolve_conflicts(path, RESOLVED_SUBJECT);
         }
         let control_second = real_git_output(&twin.git_path, &["rebase", "--continue"]);
         assert!(

@@ -28,6 +28,7 @@ const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
 const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
 const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
+const NO_COMMIT_CONTINUE_UNSUPPORTED: &str = "revert --no-commit cannot continue past a conflict";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 const REFLOG_TAG: &str = "revert";
@@ -218,6 +219,12 @@ pub fn continue_revert(
     crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
     require_no_conflicts(&repo)?;
+    // Sibling of cherry_pick.rs continue_with_resolution_commit: -n never
+    // commits, so continuing past a conflict needs the index, not HEAD, as
+    // the base; real git refuses the same way (NGG-4248).
+    if crate::sequencer::read_sequencer_options(&repo)?.no_commit {
+        return Err(Error::Validation { reason: NO_COMMIT_CONTINUE_UNSUPPORTED.to_owned() });
+    }
     let message = read_merge_message(&repo)?;
     let head = repo
         .head()

@@ -41,6 +41,7 @@ const HEAD: &str = "HEAD";
 const DETACHED: &str = "detached HEAD";
 const LABEL_PREFIX: &str = "refs/rewritten/";
 const HEAD_BEFORE: &str = "gitvane-head-before";
+const APPLY_ORIGIN: &str = "gitvane-apply-origin";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 pub(crate) struct Start<'a> {
@@ -340,6 +341,7 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
     if let Some(stash) = source.read("autostash")? {
         target.write("autostash", &stash)?;
     }
+    target.write(APPLY_ORIGIN, b"")?;
     write_worktree_ref(repo, policy, WorktreeRef::RebaseHead, current)?;
     source.remove_all()
 }
@@ -493,7 +495,9 @@ impl Session<'_> {
                 let target = self.resolve_label(label)?;
                 tree_switch::reset_worktree_to(self.repo, self.policy, target)?;
                 tree_switch::reset_index_to(self.repo, self.policy, target)?;
-                self.detach(target, &format!("{} (reset): {label}", self.action))?;
+                // git quotes the label in this reflog subject (exp-rebasehead
+                // /interactive-labels, NGG-4248).
+                self.detach(target, &format!("{} (reset): '{label}'", self.action))?;
             }
             Command::UpdateRef(name) => self.update_ref(name)?,
             Command::Merge { original, heads } => self.merge(original.as_deref(), heads)?,
@@ -779,7 +783,11 @@ impl Session<'_> {
                 vec![current]
             };
             let clean_up = self.continuation_cleanup_mode()?;
-            self.commit_with_cleanup(message, Some(author), parents, "continue", true, clean_up)?
+            // A session imported from the apply backend finishes its first
+            // stopped step as "(pick)", not "(continue)" (exp-rebasehead
+            // /apply-backend vs plain-merge, NGG-4248).
+            let verb = if self.files.read(APPLY_ORIGIN)?.is_some() { "pick" } else { "continue" };
+            self.commit_with_cleanup(message, Some(author), parents, verb, true, clean_up)?
         } else {
             current
         };
@@ -1180,13 +1188,16 @@ impl Session<'_> {
         let name = read_text(&self.files, "head-name")?;
         for (name, old, new) in self.update_refs()? {
             if !new.is_zero() {
+                // Fixed literal, not an action-word reflog subject (exp
+                // -rebasehead/update-refs vs rebase_twin update-refs case,
+                // NGG-4248).
                 ref_transaction::update(
                     self.repo,
                     self.policy,
                     &name,
                     Some(new),
                     old,
-                    &format!("{} (finish)", self.action),
+                    "rewritten during rebase",
                 )?;
             }
         }
@@ -1207,9 +1218,13 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
-        // git removes REBASE_HEAD once the last step lands; only --abort
-        // cleared it before (NGG-4248 join16, exp-join16/seq/t7).
-        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
+        // The merge backend never removes REBASE_HEAD here: --skip/--continue
+        // to the end, and --quit, all leave it at its last value; only
+        // --abort clears it. The apply backend does remove it on finish
+        // (proof: ~/privat/ngg-wt/logs/rebasehead-rule.txt, NGG-4248).
+        if self.files.read(APPLY_ORIGIN)?.is_some() {
+            remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
+        }
         self.clear_stop()
     }
 

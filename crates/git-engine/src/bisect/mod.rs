@@ -13,7 +13,18 @@ use crate::validation::validated_oid;
 use crate::worktrees::WorktreePlacement;
 
 pub use preview::preview_bisect;
-pub use read::read_bisect_states;
+pub use read::{BisectRangeQuery, read_bisect_states};
+
+pub fn possible_bisect_commits(
+    repo_path: &str,
+    query: &BisectRangeQuery<'_>,
+    skipped: &[String],
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let repo = crate::repository::open_repository(repo_path)?;
+    read::possible_commits(&repo, environment, query, skipped, checkpoint)
+}
 
 const START_OPERATION: &str = "start_bisect";
 const STEP_OPERATION: &str = "step_bisect";
@@ -258,7 +269,7 @@ pub fn start_bisect(
     } else {
         let bad_text = bad_id.to_string();
         let good_text = vec![good_id.to_string()];
-        let query = read::BisectRangeQuery {
+        let query = BisectRangeQuery {
             bad: &bad_text,
             good: &good_text,
             first_parent: request.first_parent,

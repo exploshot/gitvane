@@ -286,6 +286,16 @@ impl RoutedTransport {
                 "number": 7, "reviewThreads": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
                     "nodes": [untouched, edited]}}}, "rateLimit": {"cost": 1}}})
+        } else if request.path == GRAPHQL_PATH && request.body.contains("ReviewSummaryEdits") {
+            json!({"data": {"nodes": [
+                {"__typename": "PullRequestReview", "id": "review-1", "lastEditedAt": null},
+                {"__typename": "PullRequestReview", "id": "review-2", "lastEditedAt": GITHUB_EDITED_UPDATED_AT}
+            ], "rateLimit": {"cost": 1}}})
+        } else if request.path.ends_with("/pulls/7/reviews") {
+            json!([
+                {"id": 1, "node_id": "review-1", "user": {"login": "reviewer"}, "state": "COMMENTED", "body": "original", "commit_id": GITHUB_HEAD, "submitted_at": GITHUB_CURSOR},
+                {"id": 2, "node_id": "review-2", "user": {"login": "reviewer"}, "state": "COMMENTED", "body": "edited", "commit_id": GITHUB_HEAD, "submitted_at": GITHUB_CURSOR}
+            ])
         } else if request.path.ends_with(REPOSITORY_PATH_SUFFIX) {
             json!({"id": 42, "full_name": "group/project", "fork": false,
                 "default_branch": "main",
@@ -403,6 +413,13 @@ async fn a_github_thread_state_change_without_a_new_comment_still_returns_every_
         panic!("a bumped updatedAt must produce a delta");
     };
     assert_eq!(delta.conversation.threads.len(), 2);
+    assert_eq!(delta.conversation.reviews.len(), 2);
+    assert_eq!(delta.conversation.reviews[0].last_edited_at, None);
+    assert_eq!(
+        delta.conversation.reviews[1].last_edited_at.as_ref().map(Timestamp::as_str),
+        Some(GITHUB_EDITED_UPDATED_AT)
+    );
+    assert_eq!(transport.count(|request| request.body.contains("ReviewSummaryEdits")), 1);
 }
 
 #[tokio::test]

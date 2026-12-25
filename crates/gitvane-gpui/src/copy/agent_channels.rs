@@ -11,6 +11,7 @@ pub const AGENT_BUS_UNAVAILABLE_TITLE: &str = "Message bus not running";
 pub const AGENT_BUS_UNAVAILABLE: &str =
     "The message bus is not started in this session, so run messages cannot be shown or sent.";
 pub const AGENT_BUS_EMPTY: &str = "No messages involve this run yet.";
+pub const AGENT_BUS_ALL_THREADS: &str = "All threads";
 pub const AGENT_BUS_CONVERSATION: &str = "Conversation";
 pub const AGENT_BUS_MAILBOXES: &str = "Mailboxes";
 pub const AGENT_BUS_HELD: &str = "Held deliveries";

@@ -10,6 +10,11 @@ const RELATIVE_UNITS: [(i64, i64, &str); 3] = [
 ];
 const RELATIVE_LONGEST_SUFFIX: &str = "d";
 
+pub fn fetch_relative(last_fetched_unix: Option<i64>, now: i64) -> Option<String> {
+    let timestamp = last_fetched_unix?;
+    (timestamp <= now).then(|| relative_short(timestamp, now))
+}
+
 pub fn relative_short(timestamp: i64, now: i64) -> String {
     let elapsed = now.saturating_sub(timestamp).max(0);
     if elapsed < RELATIVE_NOW_SECONDS {

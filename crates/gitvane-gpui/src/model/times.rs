@@ -1,4 +1,4 @@
-pub use gitvane_core::relative_time::relative_short;
+pub use gitvane_core::relative_time::{fetch_relative, relative_short};
 use std::fmt::Display;
 use std::time::SystemTime;
 

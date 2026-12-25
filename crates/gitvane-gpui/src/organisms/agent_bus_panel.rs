@@ -145,6 +145,13 @@ pub fn agent_bus_panel(
         .scroll_y(AGENT_BUS_PANEL_SELECTOR)
         .p_3()
         .gap_3()
+        .children(model.thread_selected().then(|| {
+            secondary_button(
+                crate::element_ids::AGENT_BUS_ALL_THREADS_ID,
+                copy::AGENT_BUS_ALL_THREADS,
+                action_click(on_action, ChannelAction::AllThreads),
+            )
+        }))
         .children(question)
         .child(steer_row)
         .child(titled_section(

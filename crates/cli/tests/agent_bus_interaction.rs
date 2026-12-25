@@ -327,3 +327,115 @@ fn seed_note_thread(root: &Path) {
     seed.put_thread(&StoredBusThread::note(NOTE_THREAD, NOTE_THREAD_CREATED_AT_MS))
         .expect("note thread");
 }
+
+#[test]
+fn bridge_uses_provider_pull_request_arguments_and_saves_lookup_failures() {
+    let directory = fixture();
+    let repository = common::repository();
+    let checkout = repository.path;
+    let output = invoke_scoped(
+        directory.path(),
+        &checkout,
+        &[
+            "bridge",
+            REVIEW_REF,
+            FIRST_COMMENT,
+            "--body",
+            BRIDGE_BODY,
+            "--repository",
+            "invalid-json",
+            "--number",
+            "12",
+        ],
+        false,
+    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("text");
+    assert!(text.contains("Saved in your messages only; agent lookup failed"));
+    assert!(text.contains("provider review repository is invalid"));
+    let inbox = json_success(directory.path(), &["inbox"], "agent.bus.inbox");
+    let rows = inbox["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["message"]["body"], BRIDGE_BODY);
+    let head = invoke(
+        directory.path(),
+        &["bridge", REVIEW_REF, SECOND_COMMENT, "--body", BRIDGE_BODY, "--head", "abc123"],
+        false,
+    );
+    assert!(!head.status.success());
+    let help = invoke(directory.path(), &["bridge", "--help"], false);
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout).expect("help").contains("as your own comment"));
+}
+
+#[test]
+fn review_bridge_text_names_the_run_and_held_and_repeated_outcomes() {
+    use shared_types::agent_bus::{BusPrincipalId, BusReviewBridge, BusThreadId};
+    let run = AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]);
+    let mut bridge = BusReviewBridge {
+        duplicate: false,
+        held: false,
+        receiving_run: Some(run),
+        principal_id: BusPrincipalId("review".to_owned()),
+        thread_id: BusThreadId("review-thread".to_owned()),
+        review_ref: REVIEW_REF.to_owned(),
+    };
+    for (duplicate, held, expected) in [
+        (false, false, "Sent to the agent and saved in your messages"),
+        (false, true, "Saved in your messages; the agent message waits until you release it"),
+        (true, false, "Already sent to the agent and saved in your messages"),
+        (true, true, "Already saved; the agent message waits until you release it"),
+    ] {
+        bridge.duplicate = duplicate;
+        bridge.held = held;
+        let text = gitvane_cli::views::review_bridge(&bridge);
+        assert_eq!(text, format!("review\treview-thread\t{REVIEW_REF}\trun={run}\t{expected}"));
+    }
+    bridge.receiving_run = None;
+    assert!(
+        gitvane_cli::views::review_bridge(&bridge)
+            .ends_with("Previously saved in your messages only; no new message was sent")
+    );
+    bridge.duplicate = false;
+    assert!(
+        gitvane_cli::views::review_bridge(&bridge)
+            .ends_with("Saved in your messages; no agent can receive it")
+    );
+}
+
+#[tokio::test]
+async fn repeated_gv_bridge_keeps_the_receiving_run_and_held_text() {
+    let ScopedBusFixture { repository, root, run_id_text, .. } = scoped_bus_fixture().await;
+    let store = Arc::new(open_app_sql_store(&root).expect("store"));
+    let service = BusService::new(store.bus().expect("bus"));
+    service.register_gui_human().await.expect("human");
+    let run = AgentRunId::try_from(run_id_text.clone()).expect("run id");
+    for (mode, comment, expected) in [
+        ("accept", FIRST_COMMENT, "Already sent to the agent and saved in your messages"),
+        ("hold", SECOND_COMMENT, "Already saved; the agent message waits until you release it"),
+    ] {
+        let changed = invoke_scoped(
+            &root,
+            &repository.path,
+            &["mailbox-mode", &run_id_text, &run_id_text, "--set", mode],
+            false,
+        );
+        assert!(changed.status.success(), "{}", String::from_utf8_lossy(&changed.stderr));
+        let (bridge, failure) = service
+            .bridge_review_comment(
+                REVIEW_REF.to_owned(),
+                comment.to_owned(),
+                BRIDGE_BODY.to_owned(),
+                Ok(vec![run]),
+            )
+            .await
+            .expect("first send");
+        assert!(failure.is_none());
+        assert_eq!(bridge.receiving_run, Some(run));
+        let output = invoke(&root, &["bridge", REVIEW_REF, comment, "--body", BRIDGE_BODY], false);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let text = String::from_utf8(output.stdout).expect("text");
+        assert!(text.contains(&format!("run={run}")));
+        assert!(text.trim_end().ends_with(expected));
+    }
+}

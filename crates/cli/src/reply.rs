@@ -221,7 +221,9 @@ impl Failure {
                 }
                 CloneFailure::DestinationConflict => ErrorClass::Conflict,
                 CloneFailure::AuthenticationRejected => ErrorClass::Credential,
-                CloneFailure::HostUnreachable => ErrorClass::Transport,
+                CloneFailure::HostUnreachable | CloneFailure::LocalNetworkUnreachable => {
+                    ErrorClass::Transport
+                }
                 CloneFailure::GitFailed => ErrorClass::Internal,
             },
             Self::CloneCheckout { .. } => ErrorClass::Internal,

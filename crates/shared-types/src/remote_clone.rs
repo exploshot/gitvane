@@ -527,6 +527,7 @@ pub enum CloneFailure {
     DestinationConflict,
     AuthenticationRejected,
     HostUnreachable,
+    LocalNetworkUnreachable,
     GitFailed,
     DaemonRefused,
 }

@@ -393,6 +393,11 @@ fn transfer_failure(error: &Error) -> CloneFailure {
         Error::Authentication { .. } | Error::MissingCredential { .. } => {
             CloneFailure::AuthenticationRejected
         }
+        Error::Transport { host, cause, .. }
+            if shared_errors::local_network_may_block(host, *cause) =>
+        {
+            CloneFailure::LocalNetworkUnreachable
+        }
         Error::Transport {
             cause:
                 TransportCause::Dns

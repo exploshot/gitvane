@@ -3,6 +3,7 @@ mod source_dialog;
 mod tabs;
 
 mod account_watch;
+mod palette;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +28,7 @@ use crate::atoms::{ActionHandler, FocusRing, SearchInput};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
+    KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -37,26 +38,27 @@ use crate::messages::{
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
     HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
-    PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteHealth, RemoteHealthBoard,
-    RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut,
-    RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft,
-    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, local_listing_error,
-    palette_entries, repository_display, unavailable_line, unavailable_reason,
+    PaletteStep, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
+    ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
+    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
+    SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, WizardStep,
+    default_clone_folder, local_listing_error, repository_display, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{
-    FocusTrap, IssueClick, WindowControlHandler, dismissable_overlay, perform_window_control,
-    window_resize_edges,
+    FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
+    perform_window_control, window_resize_edges,
 };
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, palette_child_index, repository_recovery,
-    shortcuts_modal, source_dialog, tab_strip,
+    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
+    source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
 use crate::remote::RemoteRuntime;
+use crate::runtime::index_ready::IndexSubscription;
 use crate::runtime::{RepositoryRuntime, is_remote_path};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
@@ -98,7 +100,9 @@ use shared_types::{
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use tokio::sync::broadcast;
-use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::operational_settings::{
+    InterfaceZoom, app_settings, update_app_settings, zoom_interface,
+};
 use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
@@ -265,6 +269,10 @@ pub struct AppShell {
     palette_scroll: ScrollHandle,
     palette_input: Option<SearchInput>,
     palette_return_focus: Option<FocusHandle>,
+    palette_search: Option<IndexSubscription>,
+    palette_ranking: Option<gpui::Task<()>>,
+    palette_debounce: Option<gpui::Task<()>>,
+    palette_watch: Vec<gpui::Subscription>,
 }
 
 impl AppShell {
@@ -361,6 +369,10 @@ impl AppShell {
             palette_scroll: ScrollHandle::new(),
             palette_input: None,
             palette_return_focus: None,
+            palette_search: None,
+            palette_ranking: None,
+            palette_debounce: None,
+            palette_watch: Vec::new(),
         }
     }
 
@@ -386,7 +398,7 @@ impl AppShell {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
             DashboardEvent::ShowReview(target) => this.open_review((**target).clone(), cx),
-            DashboardEvent::ShowAgents(run) => this.show_agent_run(*run, cx),
+            DashboardEvent::ShowAgents(run) => this.show_agent_run(*run, None, cx),
             DashboardEvent::ReopenFailed { path, detail } => {
                 let failure = detail.clone().map(SharedString::from);
                 this.return_to_clone &= detail.is_none();
@@ -673,6 +685,7 @@ impl AppShell {
         let applied_store = Arc::clone(&store);
         self.feedback.update(cx, |feedback, cx| feedback.attach_store(Arc::clone(&store), cx));
         let store_handle = Arc::clone(&store);
+        self.load_palette_uses(&store, cx);
         self.watch_account_hints(&backend, cx);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
@@ -770,20 +783,34 @@ impl AppShell {
         }
     }
 
-    fn show_agent_run(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+    fn show_agent_run(
+        &mut self,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(agents) = &self.agents {
-            agents.update(cx, |view, cx| view.show_run(run, cx));
+            agents.update(cx, |view, cx| match thread {
+                Some(thread) => view.show_thread(run, thread, cx),
+                None => view.show_run(run, cx),
+            });
         }
         self.select_page(ShellPage::Agents, cx);
     }
 
-    fn open_agent_run(&mut self, repository: &Path, run: AgentRunId, cx: &mut Context<Self>) {
+    fn open_agent_run(
+        &mut self,
+        repository: &Path,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         if self.tabs.index_of_path(repository).is_none() {
             return self.report_run_repository_closed(cx);
         }
         self.last_repository = Some(repository.to_path_buf());
         self.sync_agent_repositories(cx);
-        self.show_agent_run(run, cx);
+        self.show_agent_run(run, thread, cx);
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
@@ -992,8 +1019,8 @@ impl AppShell {
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&event_key, target.clone(), cx),
-            ReviewEvent::OpenAgentRun { common, run } => {
-                this.open_review_run(common.clone(), *run, cx)
+            ReviewEvent::OpenAgentRun { common, run, thread } => {
+                this.open_review_run(common.clone(), *run, thread.clone(), cx)
             }
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
@@ -1110,12 +1137,18 @@ impl AppShell {
         .detach();
     }
 
-    fn open_review_run(&mut self, common: PathBuf, run: AgentRunId, cx: &mut Context<Self>) {
+    fn open_review_run(
+        &mut self,
+        common: PathBuf,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+        cx: &mut Context<Self>,
+    ) {
         self.resolve_repository_tab(
             common,
             copy::REVIEW_RUN_OPEN_FAILED,
             move |shell, tab, cx| match tab {
-                Some(tab) => shell.open_agent_run(&tab, run, cx),
+                Some(tab) => shell.open_agent_run(&tab, run, thread, cx),
                 None => shell.report_run_repository_closed(cx),
             },
             cx,
@@ -1543,7 +1576,7 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
-            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, cx),
+            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }
@@ -1818,76 +1851,6 @@ impl AppShell {
         })
     }
 
-    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette.clear();
-        if self.palette_input.is_none() {
-            self.close_chrome_menus();
-            if self.footer.read(cx).shortcuts_open() {
-                self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
-            }
-            self.palette_return_focus = window.focused(cx);
-            let input =
-                SearchInput::new(copy::PALETTE_PLACEHOLDER, window, cx, |shell, query, _, cx| {
-                    shell.palette.set_query(query);
-                    shell.reveal_palette_selection(cx);
-                    cx.notify();
-                });
-            input.focus(window, cx);
-            self.palette_input = Some(input);
-            self.reveal_palette_selection(cx);
-        } else {
-            self.palette_input = None;
-            match self.palette_return_focus.take() {
-                Some(previous) => window.focus(&previous, cx),
-                None => window.blur(cx),
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn palette_entries(&self, cx: &App) -> Vec<PaletteEntry> {
-        let dashboard = self.dashboard.read(cx);
-        let pull_requests: Vec<_> = dashboard
-            .pull_request_panel()
-            .into_iter()
-            .flat_map(|panel| panel.read(cx).rows())
-            .collect();
-        let refs: Vec<_> =
-            self.repository_view().iter().flat_map(|view| view.read(cx).palette_refs()).collect();
-        palette_entries(
-            &PaletteSources {
-                registry: cx.global::<ShortcutRegistry>(),
-                repositories: &dashboard.model().rows,
-                refs: &refs,
-                pull_requests: &pull_requests,
-                repository_open: self.repository_view().is_some(),
-            },
-            self.palette.query(),
-        )
-    }
-
-    fn run_target(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_palette(window, cx);
-        match target {
-            PaletteTarget::Command(id) => self.run_command(id, window, cx),
-            PaletteTarget::Action(action) => self.run_action(action, cx),
-            PaletteTarget::Repository(path) => {
-                self.dashboard.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
-            }
-            PaletteTarget::Ref(id) => {
-                if let Some(view) = self.repository_view() {
-                    view.update(cx, |view, cx| view.select(&id, cx));
-                    self.select_page(ShellPage::Workspace, cx);
-                }
-            }
-            PaletteTarget::PullRequest(row) => {
-                if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
-                    panel.update(cx, |panel, cx| panel.open_row(&row, cx));
-                }
-            }
-        }
-    }
-
     fn run_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
         match action {
             PaletteAction::Settings => self.open_settings(SettingsDestination::Global, cx),
@@ -1932,7 +1895,7 @@ impl AppShell {
     fn run_command(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let action = cx
             .global::<ShortcutRegistry>()
-            .commands("")
+            .commands()
             .into_iter()
             .find(|entry| entry.id == id)
             .map(|entry| entry.action());
@@ -1943,43 +1906,6 @@ impl AppShell {
                 self.report(copy::COMMAND_NOT_FOUND, error, cx);
             }
         }
-    }
-
-    fn step_palette(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
-        let count = self.palette_entries(cx).len();
-        self.palette.step(step, count);
-        self.reveal_palette_selection(cx);
-        cx.notify();
-    }
-
-    fn reveal_palette_selection(&self, cx: &App) {
-        let entries = self.palette_entries(cx);
-        let child = self
-            .palette
-            .active(entries.len())
-            .and_then(|active| palette_child_index(&entries, active));
-        if let Some(child) = child {
-            self.palette_scroll.scroll_to_item(child);
-        }
-    }
-
-    fn palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = self.palette_entries(cx);
-        match event.keystroke.key.as_str() {
-            KEY_ESCAPE => self.toggle_palette(window, cx),
-            KEY_ENTER => {
-                if let Some(entry) = self
-                    .palette
-                    .active(entries.len())
-                    .and_then(|index| entries.get(index))
-                    .filter(|entry| entry.disabled_reason.is_none())
-                {
-                    self.run_target(entry.target.clone(), window, cx);
-                }
-            }
-            _ => {}
-        }
-        cx.notify();
     }
 
     fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {

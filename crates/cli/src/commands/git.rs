@@ -467,12 +467,15 @@ pub(super) fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 
-fn remote_warning(preview: &shared_types::OperationConsequence) -> Option<String> {
-    preview
-        .remote_rewrite
-        .as_ref()
-        .map(shared_types::RemoteRewrite::warning_text)
-        .filter(|text| !text.is_empty())
+fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option<String>, Error> {
+    let Some(warning) = preview.remote_rewrite.as_ref() else {
+        return Ok(None);
+    };
+    let now =
+        providers::contract::time::Clock::unix_seconds(&providers::contract::time::SystemClock)?;
+    let fetch_note = gitvane_core::relative_time::fetch_relative(warning.last_fetched_unix, now);
+    let text = warning.warning_text(fetch_note.as_deref());
+    Ok((!text.is_empty()).then_some(text))
 }
 
 pub(crate) async fn warn_rewrite(
@@ -483,7 +486,7 @@ pub(crate) async fn warn_rewrite(
     let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-            remote_warning(&preview)
+            remote_warning(&preview)?
         }
         Err(_) if yes => {
             eprintln!("{}", views::sanitize(REMOTE_CHECK_FAILED));
@@ -764,7 +767,7 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let mut text = structured_text(&preview)?;
-            if let Some(warning) = remote_warning(&preview) {
+            if let Some(warning) = remote_warning(&preview)? {
                 text.push_str(&views::sanitize(&warning));
                 text.push('\n');
             }

@@ -100,6 +100,13 @@ def macho():
     return header + segment + signature + b'populated executable fixture' + b'sign'
 
 
+def built_for(major, minor=0):
+    command = struct.pack('<IIIIII', validator.MACHO_BUILD_VERSION, validator.MACHO_BUILD_VERSION_SIZE,
+                          1, major << 16 | minor << 8, 0, 0)
+    header = struct.pack('<IIIIIIII', 0xfeedfacf, bundle.MACHO_CPU_ARM64, 0, 2, 1, len(command), 0, 0)
+    return header + command
+
+
 def count_macho_rejections(cases):
     rejected = 0
     for data in cases:
@@ -118,12 +125,15 @@ class DaemonBundle(unittest.TestCase):
             info = {key: key for key in validator.REQUIRED_KEYS}
             info['CFBundleExecutable'] = 'gitvane'
             info['CFBundleIconFile'] = 'gitvane.icns'
+            info['LSMinimumSystemVersion'] = '13.0'
             tools = [f'Contents/MacOS/{name}' for name in validator.COMMAND_LINE_TOOLS]
             for path in ('Contents/MacOS/gitvane', *tools, 'Contents/Resources/gitvane.icns', validator.SEAL):
                 destination = app / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(b'fixture')
-            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+            (app / 'Contents/MacOS/gitvane').write_bytes(built_for(13))
+            plist = app / 'Contents/Info.plist'
+            plist.write_bytes(plistlib.dumps(info))
             cargo = root / 'Cargo.toml'
             cargo.write_text(f'[workspace.package]\nversion = "{VERSION}"\n')
             for target in (bundle.MACOS_TARGET, *bundle.TARGETS):
@@ -139,6 +149,13 @@ class DaemonBundle(unittest.TestCase):
                     probe = identity() | {'arch': bundle.TARGETS[target][1]}
                     bundle.produce(directory, target, VERSION, json.dumps(probe))
             validator.validate(app, cargo)
+            without_network_text = {key: value for key, value in info.items()
+                                    if key != 'NSLocalNetworkUsageDescription'}
+            for broken in (without_network_text, info | {'LSMinimumSystemVersion': '11.0'}):
+                plist.write_bytes(plistlib.dumps(broken))
+                with self.assertRaises(ValueError):
+                    validator.validate(app, cargo)
+            plist.write_bytes(plistlib.dumps(info))
             self.assertEqual(len(bundle.TARGETS), 2)
             for target in bundle.TARGETS:
                 directory = app / validator.DAEMON_BUNDLES / target

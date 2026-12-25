@@ -638,6 +638,7 @@ impl RepositoryView {
         let effect = self.graph.apply(generation, outcome);
         self.drop_retired_rows(cx);
         self.refresh_graph_hover();
+        self.refresh_bisect_marks();
         match effect {
             PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
@@ -671,6 +672,7 @@ impl RepositoryView {
             PageEffect::Abandoned | PageEffect::Stopped => self.finish_first_page(cx),
             PageEffect::Stale => {}
         }
+        self.seek_awaited_hit(cx);
         self.refresh_insights(cx);
         self.sync_history_job(cx);
         self.check_deferred_selection(cx);

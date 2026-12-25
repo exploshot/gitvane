@@ -69,7 +69,7 @@ pub async fn list_remote_directory(
         .await
         .map_err(|source| io("spawn_ssh_directory", source))?;
     let captured = capture(&mut child, config.timeout).await?;
-    let refusal = failure(captured.status, &captured.stderr);
+    let refusal = failure(captured.status, &captured.stderr, request.host());
     if let Some(error) = refusal {
         return Err(error);
     }
@@ -114,13 +114,18 @@ async fn reap(child: &mut Child, primary: Error) -> Error {
     }
 }
 
-fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
+fn failure(status: ExitStatus, stderr: &[u8], host: &str) -> Option<Error> {
     match status.code() {
         Some(0) => None,
         Some(SSH_FAILURE_EXIT) => Some(match ssh_capture::classify_session_failure(stderr) {
             SessionFailure::HostKeyUnverified => Error::HostKeyUnverified,
             SessionFailure::AuthenticationFailed => Error::AuthenticationFailed,
-            SessionFailure::HostUnreachable => Error::HostUnreachable,
+            SessionFailure::HostUnreachable => Error::HostUnreachable {
+                hint: shared_errors::local_network_hint(
+                    host,
+                    shared_errors::TransportCause::Unreachable,
+                ),
+            },
             SessionFailure::SessionFailed => {
                 Error::SessionFailed { tail: shared_errors::StderrTail::from_stderr(stderr) }
             }

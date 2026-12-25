@@ -353,7 +353,7 @@ async fn the_headline_failures_each_bind_to_their_own_variant() {
     let Err(unreachable) = list(&fixture, text(&base)).await else {
         panic!("an unreachable host produced a listing");
     };
-    let SshDirectoryError::HostUnreachable = unreachable else {
+    let SshDirectoryError::HostUnreachable { .. } = unreachable else {
         panic!("an unreachable host collapsed into {unreachable:?}");
     };
 

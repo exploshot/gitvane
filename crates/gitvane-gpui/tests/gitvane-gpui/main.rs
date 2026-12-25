@@ -4,6 +4,10 @@ mod account_watch;
 mod agent_run_history;
 #[path = "../agent_start_question.rs"]
 mod agent_start_question;
+#[path = "../agent_threads.rs"]
+mod agent_threads;
+#[path = "../amend_note_fetch.rs"]
+mod amend_note_fetch;
 #[path = "../bisect.rs"]
 mod bisect;
 #[path = "../blame_picture.rs"]
@@ -12,6 +16,10 @@ mod blame_picture;
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../command_palette.rs"]
+mod command_palette;
+#[path = "../commit_composer_layout.rs"]
+mod commit_composer_layout;
 #[path = "../commit_detail.rs"]
 mod commit_detail;
 #[path = "../commit_graph.rs"]
@@ -217,3 +225,6 @@ mod worktree_inspection;
 mod worktree_overlap;
 #[path = "../written_markdown.rs"]
 mod written_markdown;
+
+#[path = "../status_bar.rs"]
+mod status_bar;

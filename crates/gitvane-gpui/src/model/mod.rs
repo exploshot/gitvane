@@ -136,6 +136,8 @@ mod node_canvas;
 mod operations;
 mod outbox_conflicts;
 mod ownership_gaps;
+mod palette_match;
+mod palette_results;
 mod person_picture;
 mod pr_list_query;
 mod pr_qualifiers;
@@ -252,10 +254,10 @@ pub use agent_task_draft::{
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
-    BisectPreviewAction, BisectPreviewForm, BisectResultAction, BisectResultView, BisectRunAction,
-    BisectRunLocation, BisectRunModel, BisectRunProgressView, BisectRunStage, BisectStopStage,
-    CommitPullRequestsOutcome, bisect_bar, bisect_marks, bisect_result, bisect_verdict_label,
-    own_bisect_worktree_paths, primary_bisect,
+    BisectPossibleRange, BisectPreviewAction, BisectPreviewForm, BisectResultAction,
+    BisectResultView, BisectRunAction, BisectRunLocation, BisectRunModel, BisectRunProgressView,
+    BisectRunStage, BisectStopStage, CommitPullRequestsOutcome, PossibleBisectQuery, bisect_bar,
+    bisect_marks, bisect_result, bisect_verdict_label, own_bisect_worktree_paths, primary_bisect,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};
@@ -278,8 +280,8 @@ pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
 };
 pub use command_palette::{
-    CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
-    PaletteTarget, palette_entries,
+    CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
+    PaletteRepository, PaletteScope, PaletteSources, PaletteStep, PaletteTarget, palette_entries,
 };
 pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
 pub use commit_card::{
@@ -532,6 +534,9 @@ pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
 };
+pub use palette_match::{Needle, PaletteMatch};
+use palette_results::Ranked;
+pub use palette_results::{CommitRanking, FileRanking};
 pub use pr_list_query::{
     Adornment, CiBucket, FacetKey, FacetOption, FacetRefusal, HintProblem, MAX_QUERY_TERMS,
     PrFacet, PrListQuery, PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion,

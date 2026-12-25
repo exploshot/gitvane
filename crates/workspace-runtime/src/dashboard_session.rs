@@ -28,7 +28,7 @@ use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
 use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
-use crate::lfs_files::{LeftFiles, ask_for_left_files};
+use crate::lfs_files::ask_for_left_files;
 use crate::mutations::{
     AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
     MutationOperation, MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
@@ -459,12 +459,10 @@ impl DashboardSession {
     ) -> Result<MutationResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
             let outcome = self.reopen.mutate(endpoint.clone(), operation).await;
-            let named = match &outcome {
-                Ok(MutationResult::StoreLfsObject(false)) => return outcome,
-                Ok(MutationResult::StoreLfsObject(true)) => LeftFiles::Failed,
-                _ => LeftFiles::All,
-            };
-            ask_for_left_files(&self.reopen, endpoint, named);
+            if !matches!(outcome, Ok(MutationResult::StoreLfsObject(false))) {
+                let only_failed = matches!(outcome, Ok(MutationResult::StoreLfsObject(true)));
+                ask_for_left_files(&self.reopen, endpoint, only_failed);
+            }
             return outcome;
         }
         execute_guarded_mutation(
@@ -668,7 +666,7 @@ impl DashboardSession {
                     Ok(()) => pending.await,
                     Err(error) => Err(error),
                 };
-            ask_for_left_files(&self.reopen, endpoint, LeftFiles::All);
+            ask_for_left_files(&self.reopen, endpoint, false);
             return CredentialSettlement { result, warning: None };
         }
         let data_dir = match crate::app_data::app_data_dir() {

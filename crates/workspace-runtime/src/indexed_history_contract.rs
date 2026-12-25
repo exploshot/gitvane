@@ -381,7 +381,7 @@ impl ReadOperation {
             | Self::DiffFiles { .. }
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
-            | Self::LfsFilesLeft {}
+            | Self::LfsFilesLeft { .. }
             | Self::LfsDownloadInfo { .. }
             | Self::ImageBlob { .. }
             | Self::UassetSummary { .. }

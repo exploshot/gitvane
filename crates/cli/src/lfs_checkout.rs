@@ -7,7 +7,7 @@ use gitvane_core::lfs_checkout::{
 };
 use gitvane_core::lfs_download::LfsDownloads;
 use gitvane_core::remote_lfs::{NamedFiles, RemoteWorkspace, named_files};
-use shared_errors::Error;
+use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::{LfsDownloadRequest, LfsDownloadResult};
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,11 +19,16 @@ const LEFT_AS_POINTERS: &str = "these Git LFS files stayed pointers";
 const ALLOWED_BY: &str = "to download them this once, run";
 const REMEMBERED_BY: &str =
     "to sign in there, remember this address for the workspace and download them, run";
+const ONCE_WITHOUT_SIGN_IN: &str = "this is not the remembered address; to download them there this once, without a sign-in, and send them to the remote computer, run";
+const RECEIVES_FILES: &str =
+    "; the remote computer then receives the files of the repository there";
 const INSIDE: &str = " (inside a private network or on this computer)";
 const NOT_NAMED: &str = "warning: the Git LFS files of the daemon were not downloaded";
 const PULL_COMMAND: &str = "gv lfs pull";
 const SERVER_FLAG: &str = "--allow-server";
 const STORAGE_FLAG: &str = "--allow-storage";
+const PRIVATE_SERVER_FLAG: &str = "--allow-private-server";
+const INSTEAD_OF_FLAG: &str = "--instead-of";
 const QUOTE: char = '\'';
 const QUOTED_QUOTE: &str = "'\\''";
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
@@ -62,17 +67,37 @@ fn remember(files: Vec<LeftPointer>) {
 
 pub fn permission_line(permission: &LfsPermission) -> String {
     let (explained, flag) = match permission {
-        LfsPermission::Server(_) => (ALLOWED_BY.to_owned(), SERVER_FLAG),
-        LfsPermission::Storage(_) => (ALLOWED_BY.to_owned(), STORAGE_FLAG),
-        LfsPermission::Workspace { is_inside: false, .. } => {
-            (REMEMBERED_BY.to_owned(), SERVER_FLAG)
-        }
-        LfsPermission::Workspace { is_inside: true, .. } => {
-            (format!("{REMEMBERED_BY}{INSIDE}"), STORAGE_FLAG)
+        LfsPermission::Server(_) => (ALLOWED_BY, SERVER_FLAG),
+        LfsPermission::ServerInside(_) => (ALLOWED_BY, PRIVATE_SERVER_FLAG),
+        LfsPermission::Storage(_) => (ALLOWED_BY, STORAGE_FLAG),
+        LfsPermission::Workspace { is_inside, .. } => (REMEMBERED_BY, workspace_flag(*is_inside)),
+        LfsPermission::WorkspaceOnce { is_inside, .. } => {
+            (ONCE_WITHOUT_SIGN_IN, workspace_flag(*is_inside))
         }
     };
-    let origin = permission.origin().replace(QUOTE, QUOTED_QUOTE);
-    format!("{explained}: {PULL_COMMAND} {flag} {QUOTE}{origin}{QUOTE}")
+    let place = match permission {
+        LfsPermission::Workspace { is_inside: true, .. }
+        | LfsPermission::WorkspaceOnce { is_inside: true, .. } => INSIDE,
+        _ => "",
+    };
+    let command = format!("{PULL_COMMAND} {flag} {}", shell_word(permission.origin()));
+    match permission {
+        LfsPermission::Workspace { .. } => {
+            format!("{explained}{place}: {command}{RECEIVES_FILES}")
+        }
+        LfsPermission::WorkspaceOnce { remembered, .. } => {
+            format!("{explained}{place}: {command} {INSTEAD_OF_FLAG} {}", shell_word(remembered))
+        }
+        _ => format!("{explained}: {command}"),
+    }
+}
+
+fn workspace_flag(is_inside: bool) -> &'static str {
+    if is_inside { STORAGE_FLAG } else { SERVER_FLAG }
+}
+
+fn shell_word(text: &str) -> String {
+    format!("{QUOTE}{}{QUOTE}", text.replace(QUOTE, QUOTED_QUOTE))
 }
 
 fn announce(objects: usize, bytes: u64) {
@@ -135,10 +160,18 @@ async fn fill_remote_files(
 async fn load_named_files(
     target: &Target,
     permission: Option<&LfsPermission>,
+    is_agent: bool,
 ) -> Result<usize, Failure> {
-    let NamedFiles { missing, lines } = named_files(left_files_of(&DaemonHost(target)).await?)?;
+    let NamedFiles { missing, lines } =
+        named_files(left_files_of(&DaemonHost(target), false).await?)?;
     left().files.extend(lines);
     if missing.is_empty() {
+        return Ok(0);
+    }
+    if is_agent {
+        let reason = Error::LfsDownload { host: None, reason: LfsDownloadRefusal::RemoteWorkspace };
+        let leave = |file| LeftPointer { file, reason: reason.clone() };
+        remember(missing.into_iter().map(leave).collect());
         return Ok(0);
     }
     let named = missing.len();
@@ -148,8 +181,8 @@ async fn load_named_files(
     Ok(filled)
 }
 
-pub async fn load_remote_files(target: &Target) {
-    if let Err(failure) = load_named_files(target, None).await {
+pub async fn load_remote_files(target: &Target, is_agent: bool) {
+    if let Err(failure) = load_named_files(target, None, is_agent).await {
         eprintln!("{NOT_NAMED}: {}", crate::output::terminal_safe_field(&failure.message()));
     }
 }
@@ -160,7 +193,7 @@ pub async fn pull_for_remote(
 ) -> Result<usize, Failure> {
     let filled =
         target.mutate(MutationOperation::FillLfsPointers {}).await?.into_fill_lfs_pointers()?;
-    Ok(filled + load_named_files(target, permission).await?)
+    Ok(filled + load_named_files(target, permission, false).await?)
 }
 
 pub fn take_left_files() -> Option<String> {

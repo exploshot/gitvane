@@ -120,7 +120,9 @@ impl AppShell {
             let Some(shell) = this.upgrade() else { return };
             shell.update(cx, |shell, cx| match filled {
                 Ok(left) => {
-                    let (questions, others) = split_questions(left);
+                    let is_open = shell.repository_tabs().any(|(_, path)| path == repository);
+                    let (questions, others) =
+                        if is_open { split_questions(left) } else { (Vec::new(), left) };
                     shell.name_left_files(&left_pointer_lines(&others), cx);
                     for question in questions {
                         let repository = repository.clone();

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
 use crate::SqlStore;
-use crate::engine::{CONFIRMED_LFS_ADDRESSES, RecordKey, RecordVersion};
+use crate::engine::{CONFIRMED_LFS_ADDRESSES, RecordKey};
 use crate::error::{current_unix_seconds, store_failure};
 use crate::schema::remote_endpoint_key;
 use crate::sql::payload_bytes_of;
@@ -58,11 +58,18 @@ pub fn confirm_lfs_address(
     store.write_blocking(payload_bytes_of(&confirmed)?, move || {
         let key = RecordKey::new().text(&confirmed.workspace);
         durable.update(|snapshot, writes| {
-            if snapshot.version(&CONFIRMED_LFS_ADDRESSES, &key)? == RecordVersion::ABSENT
-                && snapshot.scan_prefix(&CONFIRMED_LFS_ADDRESSES, &RecordKey::new())?.len()
-                    >= MAX_WORKSPACES
-            {
-                return Err(invalid("too many workspaces have a confirmed address"));
+            match snapshot.get(&CONFIRMED_LFS_ADDRESSES, &key)? {
+                Some(known) if known.value.address != confirmed.address => {
+                    return Err(invalid("another address is remembered for this workspace"));
+                }
+                Some(_) => {}
+                None => {
+                    let known =
+                        snapshot.scan_prefix(&CONFIRMED_LFS_ADDRESSES, &RecordKey::new())?;
+                    if known.len() >= MAX_WORKSPACES {
+                        return Err(invalid("too many workspaces have a confirmed address"));
+                    }
+                }
             }
             writes.put(&CONFIRMED_LFS_ADDRESSES, &key, &confirmed)
         })

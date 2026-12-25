@@ -11,7 +11,7 @@ use git_engine::{
     FailedObjects, GitEnvironmentPolicy, LeftPointer, LfsFile, LfsObject, LfsObjectSource,
     LfsPermission, LfsServer, TransferAgent, checkout_commit, configure_lfs_objects,
     fill_lfs_pointers, fill_stored_lfs_object, get_repository_status, receive_lfs_part,
-    remove_lfs_uploads, stage_file, store_lfs_object,
+    retire_lfs_uploads, stage_file, store_lfs_object,
 };
 use git2::{FileMode, Oid, Repository, Signature};
 use sha2::{Digest, Sha256};
@@ -918,7 +918,14 @@ fn an_uploaded_object_is_checked_and_fills_only_its_unchanged_pointers() {
     }
     assert!(receive_lfs_part(root, &blob, 5, rest).is_err());
     assert!(!receive_lfs_part(root, &blob, 0, first).unwrap());
-    remove_lfs_uploads(root).unwrap();
+    retire_lfs_uploads(root).unwrap();
+    let names = upload_folder(&fixture);
+    assert_eq!(names.len(), 1, "a fresh upload may belong to another daemon");
+    let upload = fixture.repository.commondir().join("lfs/tmp").join(&names[0]);
+    let two_days = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    let old = std::time::SystemTime::now() - two_days;
+    fs::File::options().write(true).open(upload).unwrap().set_modified(old).unwrap();
+    retire_lfs_uploads(root).unwrap();
     assert!(upload_folder(&fixture).is_empty());
 
     assert!(!receive_lfs_part(root, &blob, 0, first).unwrap());

@@ -342,6 +342,7 @@ async fn an_ssh_lfs_download_without_an_account_never_asks_the_git_helper() {
         &shared_types::LfsDownloadRequest {
             allow_server: None,
             allow_storage: None,
+            instead_of: None,
             blob_oid,
             remote_name: None,
             preview: Some(shared_types::LfsPreviewUse::Image),

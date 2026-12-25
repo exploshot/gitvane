@@ -38,19 +38,32 @@ pub enum LfsCommand {
         allow_server: Option<String>,
         #[arg(long, value_parser = crate::parse_text, help = "Allow private storage at this exact host for this download only")]
         allow_storage: Option<String>,
+        #[arg(long, value_name = "ADDRESS", value_parser = crate::parse_text, help = "For a remote workspace: the remembered address that the allowed one differs from; it stays remembered and no sign-in is sent")]
+        instead_of: Option<String>,
     },
     #[command(about = "Download the files of this checkout that are still Git LFS pointers")]
     Pull {
-        #[arg(long, value_name = "HOST", conflicts_with = "allow_storage", value_parser = crate::parse_text, help = "Allow this exact server named by the repository for this call only, without a sign-in; for a remote workspace, remember this full address and sign in there")]
+        #[arg(long, value_name = "HOST", conflicts_with_all = ["allow_storage", "allow_private_server"], value_parser = crate::parse_text, help = "Allow this exact server named by the repository for this call only, without a sign-in; for a remote workspace, remember this full address and sign in there")]
         allow_server: Option<String>,
+        #[arg(long, value_name = "HOST", conflicts_with = "allow_storage", value_parser = crate::parse_text, help = "Allow this exact server named by the repository inside a private network for this call only, without a sign-in")]
+        allow_private_server: Option<String>,
         #[arg(long, value_name = "HOST", value_parser = crate::parse_text, help = "Allow private storage at this exact host for this call only, without a sign-in; for a remote workspace, remember this full address inside a private network")]
         allow_storage: Option<String>,
+        #[arg(long, value_name = "ADDRESS", conflicts_with = "allow_private_server", value_parser = crate::parse_text, help = "For a remote workspace: the remembered address that the allowed one differs from; it stays remembered and no sign-in is sent")]
+        instead_of: Option<String>,
     },
 }
 
 pub async fn run(command: LfsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        LfsCommand::Download { object, remote_name, preview, allow_server, allow_storage } => {
+        LfsCommand::Download {
+            object,
+            remote_name,
+            preview,
+            allow_server,
+            allow_storage,
+            instead_of,
+        } => {
             download(
                 target,
                 LfsDownloadRequest {
@@ -59,24 +72,35 @@ pub async fn run(command: LfsCommand, target: &Target) -> Result<Output, Failure
                     preview: Some(preview.into()),
                     allow_server,
                     allow_storage,
+                    instead_of,
                 },
             )
             .await
         }
-        LfsCommand::Pull { allow_server, allow_storage } => {
-            pull(target, permission(allow_server, allow_storage)).await
+        LfsCommand::Pull { allow_server, allow_private_server, allow_storage, instead_of } => {
+            let permission = match allow_private_server {
+                Some(origin) => Some(LfsPermission::ServerInside(origin)),
+                None => permission(allow_server, allow_storage, instead_of),
+            };
+            pull(target, permission).await
         }
     }
 }
 
-fn permission(server: Option<String>, storage: Option<String>) -> Option<LfsPermission> {
+fn permission(
+    server: Option<String>,
+    storage: Option<String>,
+    instead_of: Option<String>,
+) -> Option<LfsPermission> {
+    let workspace = |address, is_inside| match instead_of {
+        Some(remembered) => LfsPermission::WorkspaceOnce { address, remembered, is_inside },
+        None => LfsPermission::Workspace { address, is_inside },
+    };
     match (server, storage) {
         (Some(address), _) if address.starts_with(ADDRESS_PREFIX) => {
-            Some(LfsPermission::Workspace { address, is_inside: false })
+            Some(workspace(address, false))
         }
-        (_, Some(address)) if address.starts_with(ADDRESS_PREFIX) => {
-            Some(LfsPermission::Workspace { address, is_inside: true })
-        }
+        (_, Some(address)) if address.starts_with(ADDRESS_PREFIX) => Some(workspace(address, true)),
         (Some(host), _) => Some(LfsPermission::Server(host)),
         (None, Some(host)) => Some(LfsPermission::Storage(host)),
         (None, None) => None,

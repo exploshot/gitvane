@@ -399,6 +399,7 @@ async fn only_a_confirmed_remote_workspace_address_receives_a_credential() {
     let source = LfsEndpointSource::from_remote_workspace(local_source.url()).unwrap();
     let host = source.remote().host();
     assert!(source.is_foreign());
+    let endpoint = LfsEndpoint::new(&source, Some(host)).unwrap();
     let credential = git_engine::GitCredential::UserPassPlaintext {
         username: "ada".to_owned(),
         secret: git_engine::SecretBytes::from(b"must-not-leak".to_vec()),
@@ -423,11 +424,20 @@ async fn only_a_confirmed_remote_workspace_address_receives_a_credential() {
     ));
     let address = reqwest::Url::parse(source.url()).unwrap();
     let inside = ["127.0.0.1:443".parse().unwrap()];
-    for (reach, is_open) in [(Reach::Outside, false), (Reach::Inside, true)] {
-        let confirmed = LfsEndpoint::new(&source, None).unwrap().confirmed(reach);
+    let mut checked = 0;
+    for (reach, may_sign_in) in [
+        (Reach::Outside, true),
+        (Reach::Inside, true),
+        (Reach::Outside, false),
+        (Reach::Inside, false),
+    ] {
+        let confirmed = LfsEndpoint::new(&source, None).unwrap().confirmed(reach, may_sign_in);
         let transport = reply();
         request_download(transport.as_ref(), &confirmed, Some(&credential), &object).await.unwrap();
-        assert!(transport.header(0, "authorization").is_some());
-        assert_eq!(confirmed.validate_storage_addresses(&address, &inside).is_ok(), is_open);
+        assert_eq!(transport.header(0, "authorization").is_some(), may_sign_in);
+        let is_open = confirmed.validate_storage_addresses(&address, &inside).is_ok();
+        assert_eq!(is_open, reach == Reach::Inside);
+        checked += 1;
     }
+    assert_eq!(checked, 4);
 }

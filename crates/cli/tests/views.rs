@@ -60,15 +60,28 @@ fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
     use gitvane_cli::lfs_checkout::permission_line;
     let pull = |flags: &[&str]| Cli::try_parse_from(["gv", "lfs", "pull"].iter().chain(flags));
     let accepted = [
-        (vec![], None, None),
-        (vec!["--allow-server", "files.example.test"], Some("files.example.test"), None),
-        (vec!["--allow-storage", "10.0.0.1:8443"], None, Some("10.0.0.1:8443")),
+        (vec![], [None; 4]),
+        (
+            vec!["--allow-server", "files.example.test"],
+            [Some("files.example.test"), None, None, None],
+        ),
+        (vec!["--allow-private-server", "10.0.0.1"], [None, Some("10.0.0.1"), None, None]),
+        (vec!["--allow-storage", "10.0.0.1:8443"], [None, None, Some("10.0.0.1:8443"), None]),
+        (
+            vec![
+                "--allow-server",
+                "https://new.example.test",
+                "--instead-of",
+                "https://old.example.test",
+            ],
+            [Some("https://new.example.test"), None, None, Some("https://old.example.test")],
+        ),
     ];
-    for (flags, server, storage) in accepted {
-        let command = LfsCommand::Pull {
-            allow_server: server.map(str::to_owned),
-            allow_storage: storage.map(str::to_owned),
-        };
+    for (flags, values) in accepted {
+        let [allow_server, allow_private_server, allow_storage, instead_of] =
+            values.map(|value| value.map(str::to_owned));
+        let command =
+            LfsCommand::Pull { allow_server, allow_private_server, allow_storage, instead_of };
         assert_eq!(pull(&flags).unwrap().command, Command::Lfs { command });
     }
     for flags in [
@@ -77,6 +90,7 @@ fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
         vec!["--allow-storage"],
         vec!["--allow-server", "a.example.test", "--allow-storage", "b.example.test"],
         vec!["--allow-server", "a.example.test", "--allow-server", "b.example.test"],
+        vec!["--allow-server", "a.example.test", "--allow-private-server", "a.example.test"],
     ] {
         assert!(pull(&flags).is_err(), "{flags:?}");
     }
@@ -88,9 +102,19 @@ fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
     for (is_inside, flag) in [(false, "server"), (true, "storage")] {
         let line =
             permission_line(&LfsPermission::Workspace { address: address.clone(), is_inside });
-        assert!(line.ends_with(&format!("gv lfs pull --allow-{flag} '{address}'")), "{line}");
+        let command = format!("gv lfs pull --allow-{flag} '{address}'");
+        assert!(line.contains(&command), "{line}");
+        assert!(line.contains("receives the files of the repository"), "{line}");
+        assert_eq!(line.contains("private network"), is_inside, "{line}");
+        let remembered = "https://old.example.test/lfs".to_owned();
+        let once = LfsPermission::WorkspaceOnce { address: address.clone(), remembered, is_inside };
+        let line = permission_line(&once);
+        let command = format!("{command} --instead-of 'https://old.example.test/lfs'");
+        assert!(line.ends_with(&command) && line.contains("without a sign-in"), "{line}");
         assert_eq!(line.contains("private network"), is_inside, "{line}");
     }
+    let line = permission_line(&LfsPermission::ServerInside("10.0.0.1".to_owned()));
+    assert!(line.ends_with("gv lfs pull --allow-private-server '10.0.0.1'"), "{line}");
 }
 
 #[test]
@@ -116,6 +140,7 @@ fn lfs_download_accepts_only_explicit_host_flags_and_has_no_yes_to_all() {
                 preview: PreviewArg::Image,
                 allow_server: Some("files.example.test".to_owned()),
                 allow_storage: Some("storage.example.test".to_owned()),
+                instead_of: None,
             }
         }
     );

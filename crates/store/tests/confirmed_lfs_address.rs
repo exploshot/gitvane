@@ -52,6 +52,10 @@ fn a_confirmed_address_belongs_to_one_workspace_until_it_is_forgotten() {
     confirm_lfs_address(&store, WORKSPACE, ADDRESS, true).expect("confirm again");
     assert_eq!(known(WORKSPACE), Some((ADDRESS.to_owned(), true)));
 
+    let other = format!("{ADDRESS}/other");
+    assert!(confirm_lfs_address(&store, WORKSPACE, &other, false).is_err());
+    assert_eq!(known(WORKSPACE), Some((ADDRESS.to_owned(), true)));
+
     assert!(forget_lfs_address(&store, WORKSPACE).expect("forget"));
     assert!(!forget_lfs_address(&store, WORKSPACE).expect("forget twice"));
     assert_eq!(known(WORKSPACE), None);

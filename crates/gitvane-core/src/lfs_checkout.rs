@@ -25,14 +25,11 @@ use tokio::sync::Semaphore;
 use workspace_runtime::lfs_files::record_left_files;
 
 use crate::lfs_download::{
-    BATCH_CREDENTIAL_KINDS, MAX_CONCURRENT_LFS_DOWNLOADS, blocking_task_failed, cancelled,
-    racing_cancel, run_blocking,
+    BATCH_CREDENTIAL_KINDS, MAX_CONCURRENT_LFS_DOWNLOADS, cancelled, racing_cancel, room_for,
+    run_blocking,
 };
 use crate::stack_submission_session::{StoreOpener, linked_repository_source};
 
-const ALL_ROOM: u32 = MAX_CONCURRENT_LFS_DOWNLOADS as u32;
-const ROOM_PER_OBJECT: u32 = 1;
-const LARGE_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
 const OBJECTS_PER_REQUEST: usize = 100;
 const MAX_NAMED_FILES: usize = 20;
 const CHECKOUT_DOWNLOADS: &str = "lfs-checkout";
@@ -593,8 +590,7 @@ impl<'a> Session<'a> {
         object: &LfsObject,
         room: &Semaphore,
     ) -> Result<()> {
-        let share = if object.size() > LARGE_OBJECT_BYTES { ALL_ROOM } else { ROOM_PER_OBJECT };
-        let _room = room.acquire_many(share).await.map_err(|_| blocking_task_failed())?;
+        let _room = room_for(room, object).await?;
         let progress = ObjectProgress { stop: self.stop, counted: AtomicU64::new(0) };
         let downloaded = self.connection.download(action, object, &progress).await;
         if downloaded.is_err() {
@@ -662,6 +658,9 @@ pub(crate) fn concerns_one_object(error: &Error) -> bool {
                     | LfsDownloadRefusal::StorageAddressRefused
                     | LfsDownloadRefusal::AddressNotAllowed
                     | LfsDownloadRefusal::StorageNeedsConsent
+                    | LfsDownloadRefusal::RepositoryServerInside
+                    | LfsDownloadRefusal::AlreadyRunning
+                    | LfsDownloadRefusal::TooManyWaiting
                     | LfsDownloadRefusal::StorageHeadersRefused
                     | LfsDownloadRefusal::ContentMismatch
                     | LfsDownloadRefusal::AnswerInvalid,

@@ -448,9 +448,9 @@ impl RepositoryView {
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
             automatic_review_settings_group(&self.settings.reviews, &on_review)
         } else if tab == RepositorySettingsTab::General {
-            let index = body.as_ref().map_or(0, RepositorySettingsBody::row_count);
             let on_action = self.settings_handler(cx);
-            self.settings.lfs_address_row().map(|row| lfs_address_group(&row, index, &on_action))
+            let rows: usize = body.iter().map(RepositorySettingsBody::row_count).sum();
+            self.settings.lfs_address_row().map(|row| lfs_address_group(&row, rows, &on_action))
         } else {
             body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx))
         };

@@ -8,7 +8,9 @@ use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     GitEnvironmentPolicy, LfsObject, MissingCredentialSource, RemoteIntent,
 };
-use providers::lfs::{LfsEndpoint, LfsProgress, LfsTrust, fetch_object, request_download};
+use providers::lfs::{
+    DownloadAction, LfsEndpoint, LfsProgress, LfsTrust, fetch_object, request_download,
+};
 use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};
 use shared_types::{LfsDownloadRequest, LfsDownloadResult};
 use tokio::sync::{Semaphore, SemaphorePermit, TryAcquireError};
@@ -22,6 +24,9 @@ const DOWNLOAD_CANCEL_REASON: &str = "the Git LFS object download was cancelled"
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(crate) const MAX_CONCURRENT_LFS_DOWNLOADS: usize = 4;
+const ALL_ROOM: u32 = MAX_CONCURRENT_LFS_DOWNLOADS as u32;
+const ROOM_PER_OBJECT: u32 = 1;
+const LARGE_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const BATCH_CREDENTIAL_KINDS: AllowedCredentialKinds = AllowedCredentialKinds {
     default_helper: true,
     username: false,
@@ -32,6 +37,7 @@ pub(crate) const BATCH_CREDENTIAL_KINDS: AllowedCredentialKinds = AllowedCredent
 pub struct LfsDownloads {
     in_flight: Mutex<HashSet<String>>,
     concurrency: Semaphore,
+    memory: Semaphore,
 }
 
 impl Default for LfsDownloads {
@@ -45,6 +51,7 @@ impl LfsDownloads {
         Self {
             in_flight: Mutex::new(HashSet::new()),
             concurrency: Semaphore::new(MAX_CONCURRENT_LFS_DOWNLOADS),
+            memory: Semaphore::new(MAX_CONCURRENT_LFS_DOWNLOADS),
         }
     }
 
@@ -70,6 +77,40 @@ impl LfsDownloads {
         };
         Ok(Reservation { downloads: self, key: key.to_owned(), _permit: permit })
     }
+
+    pub(crate) async fn reserve_when_free(
+        &self,
+        key: &str,
+        progress: &dyn LfsProgress,
+    ) -> Result<Reservation<'_>> {
+        racing_cancel(progress, key, async {
+            loop {
+                match self.reserve(key) {
+                    Err(Error::LfsDownload { .. }) => {
+                        tokio::time::sleep(CANCEL_POLL_INTERVAL).await;
+                    }
+                    reserved => return reserved,
+                }
+            }
+        })
+        .await
+    }
+
+    pub(crate) async fn memory_for(
+        &self,
+        object: &LfsObject,
+        progress: &dyn LfsProgress,
+    ) -> Result<SemaphorePermit<'_>> {
+        racing_cancel(progress, object.oid(), room_for(&self.memory, object)).await
+    }
+}
+
+pub(crate) async fn room_for<'a>(
+    room: &'a Semaphore,
+    object: &LfsObject,
+) -> Result<SemaphorePermit<'a>> {
+    let share = if object.size() > LARGE_OBJECT_BYTES { ALL_ROOM } else { ROOM_PER_OBJECT };
+    room.acquire_many(share).await.map_err(|_| blocking_task_failed())
 }
 
 fn recovered_in_flight(
@@ -255,7 +296,19 @@ pub async fn download_lfs_object(
     let key = format!("{repo_path}:{}", object.oid());
     let reservation = downloads.reserve(&key)?;
 
-    let bytes = download_bytes(&object, &endpoint, credential.as_ref(), progress).await?;
+    let _memory = downloads.memory_for(&object, progress).await?;
+    let known = credential.as_ref().map(|(credential, _)| credential);
+    let action = request_action(&object, &endpoint, known, progress).await;
+    if let Some((_, credentials)) = &credential {
+        match &action {
+            Ok(_) => credentials.authenticated(),
+            Err(Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. }) => {
+                credentials.rejected()
+            }
+            Err(_) => {}
+        }
+    }
+    let bytes = fetch_bytes(&action?, &object, &endpoint, progress).await?;
 
     if progress.cancelled() {
         return Err(cancelled(object.oid()));
@@ -275,34 +328,26 @@ pub async fn download_lfs_object(
     })
 }
 
-pub(crate) async fn download_bytes(
+pub(crate) async fn request_action(
     object: &LfsObject,
     endpoint: &LfsEndpoint,
-    sign_in: Option<&SignIn>,
+    credential: Option<&GitCredential>,
+    progress: &dyn LfsProgress,
+) -> Result<DownloadAction> {
+    racing_cancel(progress, object.oid(), async {
+        let transport = endpoint.transport(&LfsTrust::none()).await?;
+        request_download(&transport, endpoint, credential, object).await
+    })
+    .await
+}
+
+pub(crate) async fn fetch_bytes(
+    action: &DownloadAction,
+    object: &LfsObject,
+    endpoint: &LfsEndpoint,
     progress: &dyn LfsProgress,
 ) -> Result<Vec<u8>> {
-    let transport =
-        racing_cancel(progress, object.oid(), endpoint.transport(&LfsTrust::none())).await?;
-    let batch = racing_cancel(
-        progress,
-        object.oid(),
-        request_download(&transport, endpoint, sign_in.map(|(credential, _)| credential), object),
-    )
-    .await;
-    if let Some((_, credentials)) = sign_in {
-        match &batch {
-            Ok(_) => credentials.authenticated(),
-            Err(Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. }) => {
-                credentials.rejected()
-            }
-            Err(_) => {}
-        }
-    }
-    let action = batch?;
-    racing_cancel(
-        progress,
-        object.oid(),
-        fetch_object(&action, endpoint, &LfsTrust::none(), object, progress),
-    )
-    .await
+    let trust = LfsTrust::none();
+    let fetching = fetch_object(action, endpoint, &trust, object, progress);
+    racing_cancel(progress, object.oid(), fetching).await
 }

@@ -169,6 +169,7 @@ impl ReviewView {
             preview: Some(target.preview),
             allow_server: None,
             allow_storage: None,
+            instead_of: None,
         };
         self.start_lfs_download_request(target, request, cx);
     }

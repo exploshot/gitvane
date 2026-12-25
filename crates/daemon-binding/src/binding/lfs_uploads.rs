@@ -18,8 +18,8 @@ struct Sender {
     repository: String,
 }
 
-#[derive(Default)]
-pub(super) struct LfsUploads(Mutex<BTreeMap<Key, Sender>>);
+#[derive(Clone, Default)]
+pub(super) struct LfsUploads(Arc<Mutex<BTreeMap<Key, Sender>>>);
 
 impl LfsUploads {
     fn open(&self) -> MutexGuard<'_, BTreeMap<Key, Sender>> {
@@ -47,7 +47,7 @@ impl LfsUploads {
         let key = (admission.common().to_path_buf(), blob_oid.clone());
         let mut open = self.open();
         match open.get(&key) {
-            Some(sender) if sender.session != session.id => {
+            Some(sender) if sender.session != session.id || sender.repository != repository => {
                 return refused(LfsDownloadRefusal::AlreadyRunning);
             }
             Some(_) => {}

@@ -40,13 +40,26 @@ impl ConsentText {
     ) -> Self {
         let address = sanitize(permission.origin());
         let repository = sanitize(&repository.to_string_lossy());
-        let is_storage = matches!(permission, LfsPermission::Storage(_));
+        let is_storage =
+            matches!(permission, LfsPermission::Storage(_) | LfsPermission::ServerInside(_));
         match (permission, files) {
             (LfsPermission::Workspace { is_inside, .. }, files) => Self {
                 title: copy::LFS_WORKSPACE_CONSENT_TITLE,
                 body: copy::lfs_workspace_consent_body(&address, *is_inside, &repository),
                 once: copy::LFS_WORKSPACE_CONSENT_REMEMBERED,
                 accept: copy::LFS_WORKSPACE_CONSENT_ACCEPT,
+                files: files.into_iter().flatten().collect(),
+            },
+            (LfsPermission::WorkspaceOnce { remembered, is_inside, .. }, files) => Self {
+                title: copy::LFS_WORKSPACE_CHANGED_TITLE,
+                body: copy::lfs_workspace_changed_body(
+                    &address,
+                    &sanitize(remembered),
+                    *is_inside,
+                    &repository,
+                ),
+                once: copy::LFS_WORKSPACE_CHANGED_ONCE,
+                accept: copy::LFS_CONSENT_ACCEPT,
                 files: files.into_iter().flatten().collect(),
             },
             (_, None) => Self {
@@ -107,9 +120,18 @@ impl LfsConsent {
         match &permission {
             LfsPermission::Server(_) => retry.allow_server = host,
             LfsPermission::Storage(_) => retry.allow_storage = host,
-            LfsPermission::Workspace { is_inside, .. } => {
+            LfsPermission::ServerInside(_) => {
+                retry.allow_storage.clone_from(&host);
+                retry.allow_server = host;
+            }
+            LfsPermission::Workspace { is_inside, .. }
+            | LfsPermission::WorkspaceOnce { is_inside, .. } => {
                 retry.allow_storage = host.clone().filter(|_| *is_inside);
                 retry.allow_server = host;
+                retry.instead_of = match &permission {
+                    LfsPermission::WorkspaceOnce { remembered, .. } => Some(remembered.clone()),
+                    _ => None,
+                };
             }
         }
         let text = ConsentText::asking(&permission, repository, None);

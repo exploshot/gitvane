@@ -822,6 +822,8 @@ pub struct LfsDownloadRequest {
     pub allow_server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_storage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
     pub blob_oid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,

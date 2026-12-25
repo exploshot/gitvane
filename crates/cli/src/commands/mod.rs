@@ -1094,7 +1094,7 @@ where
     };
     let output = dispatch(command, &target, global, placement, mcp).await;
     if output.is_ok() && target.has_changed_remote() {
-        Box::pin(load_remote_files(&target)).await;
+        Box::pin(load_remote_files(&target, mcp)).await;
     }
     let closed = close(target).await;
     match insights_command {

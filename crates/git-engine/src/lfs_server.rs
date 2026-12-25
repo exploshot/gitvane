@@ -75,8 +75,10 @@ fn failed(error: git2::Error) -> Error {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LfsPermission {
     Server(String),
+    ServerInside(String),
     Storage(String),
     Workspace { address: String, is_inside: bool },
+    WorkspaceOnce { address: String, remembered: String, is_inside: bool },
 }
 
 impl LfsPermission {
@@ -88,8 +90,19 @@ impl LfsPermission {
             } => Some(Self::Server(origin.clone())),
             Error::LfsDownload {
                 host: Some(origin),
+                reason: LfsDownloadRefusal::RepositoryServerInside,
+            } => Some(Self::ServerInside(origin.clone())),
+            Error::LfsDownload {
+                host: Some(origin),
                 reason: LfsDownloadRefusal::StorageNeedsConsent,
             } => Some(Self::Storage(origin.clone())),
+            Error::LfsAddressChanged { address, remembered, is_inside } => {
+                Some(Self::WorkspaceOnce {
+                    address: address.clone(),
+                    remembered: remembered.clone(),
+                    is_inside: *is_inside,
+                })
+            }
             Error::LfsDownload {
                 host: Some(address),
                 reason: LfsDownloadRefusal::RemoteNeedsConsent,
@@ -104,8 +117,8 @@ impl LfsPermission {
 
     pub fn origin(&self) -> &str {
         match self {
-            Self::Server(origin) | Self::Storage(origin) => origin,
-            Self::Workspace { address, .. } => address,
+            Self::Server(origin) | Self::ServerInside(origin) | Self::Storage(origin) => origin,
+            Self::Workspace { address, .. } | Self::WorkspaceOnce { address, .. } => address,
         }
     }
 }
@@ -345,8 +358,12 @@ impl LfsServer {
                 && transfers.standalone.is_none()
             {
                 let origin = lfs_origin(&address.url);
-                let permitted = permission.as_ref().map(LfsPermission::origin);
-                if permitted != Some(origin.as_str()) {
+                let is_permitted = matches!(
+                    &permission,
+                    Some(LfsPermission::Server(allowed) | LfsPermission::ServerInside(allowed))
+                        if *allowed == origin
+                );
+                if !is_permitted {
                     let reason = LfsDownloadRefusal::RepositoryNamesOtherServer;
                     return Err(refused(Some(&origin), reason));
                 }
@@ -417,8 +434,12 @@ impl LfsServer {
     }
 
     pub fn is_permitted_storage(&self, url: &Url) -> bool {
-        !self.is_own(url)
-            && self.permission.as_ref() == Some(&LfsPermission::Storage(lfs_origin(url)))
+        let is_allowed = matches!(
+            &self.permission,
+            Some(LfsPermission::ServerInside(allowed) | LfsPermission::Storage(allowed))
+                if *allowed == lfs_origin(url)
+        );
+        is_allowed && !self.is_own(url)
     }
 
     pub fn trusted_hosts(&self) -> Result<Vec<String>, Error> {

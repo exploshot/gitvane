@@ -149,7 +149,12 @@ impl AddressPolicy {
         if self.server.is_permitted_storage(url) {
             return Ok(askable);
         }
-        Err(refusal(&lfs_origin(url), LfsDownloadRefusal::StorageNeedsConsent))
+        let reason = if is_repository_server {
+            LfsDownloadRefusal::RepositoryServerInside
+        } else {
+            LfsDownloadRefusal::StorageNeedsConsent
+        };
+        Err(refusal(&lfs_origin(url), reason))
     }
 
     async fn known(&self) -> Result<&Known> {

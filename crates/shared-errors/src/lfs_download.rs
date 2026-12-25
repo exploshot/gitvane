@@ -30,6 +30,10 @@ pub enum LfsDownloadRefusal {
     StorageAddressRefused,
     #[error("the storage host needs permission for this download on a private network")]
     StorageNeedsConsent,
+    #[error(
+        "the Git LFS server named by the repository is inside a private network; permission is required for this download"
+    )]
+    RepositoryServerInside,
     #[error("the storage answer named headers GitVane does not send")]
     StorageHeadersRefused,
     #[error("the storage server refused the download")]

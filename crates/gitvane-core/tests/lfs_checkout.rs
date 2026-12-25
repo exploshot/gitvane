@@ -39,6 +39,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const ATTRIBUTES: &[u8] = b"*.bin filter=lfs\n";
 const CONTENT: &[u8] = b"the large content\n";
 const SECOND: &[u8] = b"the second content\n";
+const THIRD: &[u8] = b"the third content\n";
 const STORED_BASIC: &str = "basic ywrhonn0b3jlzc1zzwnyzxq=";
 const POLL: Duration = Duration::from_millis(5);
 const READ_LIMIT: Duration = Duration::from_secs(5);
@@ -427,7 +428,7 @@ impl Fixture {
         let questions = self.questions();
         assert_eq!(questions.len(), 2, "{:?}", self.left());
         let origin = question.permission.origin().to_owned();
-        assert_eq!(questions[1].permission, LfsPermission::Storage(origin));
+        assert_eq!(questions[1].permission, LfsPermission::ServerInside(origin));
         self.allow(&questions[1])
     }
 
@@ -1093,8 +1094,16 @@ fn the_ssh_command_keeps_the_path_and_the_port() {
         let calls = fixture.grant_over_ssh(&format!("https://127.0.0.1:{}", forge.port));
         serve_objects(&forge, &format!("https://127.0.0.1:{}/objects", forge.port));
         fixture.checkout(None, &[("a.bin", CONTENT)]);
+        if remote.contains("[::1]") {
+            let named = LfsPermission::Storage(format!("127.0.0.1:{}", forge.port));
+            let question = fixture.assert_asked(&named);
+            assert!(forge.requests().is_empty());
+            assert_eq!(fixture.allow(&question), 1, "{:?}", fixture.left());
+        }
         assert_eq!(fixture.read("a.bin"), CONTENT, "{remote}: {:?}", fixture.left());
-        assert_eq!(std::fs::read_to_string(&calls).unwrap().trim_end(), expected);
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        assert!(calls.contains(expected), "{calls}");
+        assert!(calls.lines().all(|call| call == expected), "{calls}");
     }
 }
 
@@ -1557,10 +1566,10 @@ fn a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_addre
         server.serve(move |request| {
             if request.target.ends_with("/objects/batch") {
                 Reply::batch(request, &storage, json!({}))
-            } else if request.target.ends_with(&hash(SECOND)) {
-                Reply::content(SECOND.to_vec())
             } else {
-                Reply::content(CONTENT.to_vec())
+                let mut contents = [CONTENT, SECOND, THIRD].into_iter();
+                let asked = contents.find(|content| request.target.ends_with(&hash(content)));
+                Reply::content(asked.unwrap().to_vec())
             }
         });
     }
@@ -1569,9 +1578,10 @@ fn a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_addre
     let global = std::env::var_os(GLOBAL_CONFIG).unwrap();
     std::fs::write(&global, b"").unwrap();
     git2::Config::open(Path::new(&global)).unwrap().set_str("credential.helper", &helper).unwrap();
-    fixture.checkout(None, &[("a.bin", CONTENT), ("b.bin", SECOND)]);
-    let (first, second) =
-        (pointer_file(&fixture, "a.bin", CONTENT), pointer_file(&fixture, "b.bin", SECOND));
+    let contents = [("a.bin", CONTENT), ("b.bin", SECOND), ("c.bin", THIRD)];
+    fixture.checkout(None, &contents);
+    let [first, second, third] =
+        contents.map(|(name, content)| pointer_file(&fixture, name, content));
     let address = |server: &Server| format!("https://localhost:{}/team/lfs", server.port);
     let host = RemoteHost {
         root: fixture.root().to_str().unwrap(),
@@ -1613,7 +1623,7 @@ fn a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_addre
     ];
     let mut refused = 0;
     for permission in insufficient {
-        assert_eq!(load(&first, permission), [question.clone()]);
+        assert_eq!(load(&first, permission), std::slice::from_ref(&question));
         refused += 1;
         assert_eq!(*host.given_up.lock().unwrap(), refused);
     }
@@ -1634,16 +1644,48 @@ fn a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_addre
     assert!(calls.contains("get"), "{calls}");
 
     *host.address.lock().unwrap() = address(&other);
-    assert_eq!(load(&second, None), [yes(address(&other), true)]);
+    let once = |remembered: String, is_inside| LfsPermission::WorkspaceOnce {
+        address: address(&other),
+        remembered,
+        is_inside,
+    };
+    let changed = once(address(&forge), true);
+    let insufficient = [
+        None,
+        Some(yes(address(&other), true)),
+        Some(once(address(&forge), false)),
+        Some(once(address(&other), true)),
+    ];
+    let mut refused = 0;
+    for permission in insufficient {
+        assert_eq!(load(&second, permission), std::slice::from_ref(&changed));
+        refused += 1;
+    }
+    assert_eq!(refused, 4);
     assert!(other.requests().is_empty());
+
+    assert!(load(&second, Some(changed.clone())).is_empty());
+    assert_eq!(fixture.read("b.bin"), SECOND);
+    assert_eq!(other.requests().len(), 2);
+    assert_without_secret(&other, &["authorization", "basic"]);
     assert_eq!(fixture.helper_calls(), calls);
     assert_eq!(remembered(), Some(address(&forge)));
+    assert_eq!(load(&third, None), std::slice::from_ref(&changed));
 
     *host.address.lock().unwrap() = address(&forge);
-    assert!(load(&second, None).is_empty());
-    assert_eq!(fixture.read("b.bin"), SECOND);
+    let downloads = LfsDownloads::new();
+    let workspace =
+        RemoteWorkspace { host: &host, store: Arc::clone(&database), endpoint: WORKSPACE };
+    let fill = || workspace.fill_pointers(&downloads, vec![third.clone()], None, &Never);
+    let (left, right) = runtime.block_on(async { tokio::join!(fill(), fill()) });
+    assert!(left.unwrap().is_empty() && right.unwrap().is_empty());
+    assert_eq!(fixture.read("c.bin"), THIRD);
+    assert_eq!(forge.requests().len(), 4);
 
     assert!(store::forget_lfs_address(&database, WORKSPACE).unwrap());
-    let third = pointer_file(&fixture, "c.bin", b"the third content\n");
-    assert_eq!(load(&third, None), [yes(address(&forge), true)]);
+    let fourth = pointer_file(&fixture, "d.bin", b"the fourth content\n");
+    for permission in [None, Some(once(address(&other), true)), Some(changed)] {
+        assert_eq!(load(&fourth, permission), [yes(address(&forge), true)]);
+    }
+    assert_eq!(remembered(), None);
 }

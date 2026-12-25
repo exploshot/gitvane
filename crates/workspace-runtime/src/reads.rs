@@ -135,7 +135,9 @@ pub fn retry_automatic_refresh<T>(
     deny_unknown_fields
 )]
 pub enum ReadOperation {
-    LfsFilesLeft {},
+    LfsFilesLeft {
+        only_failed: bool,
+    },
     LfsDownloadInfo {
         blob_oid: String,
         preview: Option<shared_types::LfsPreviewUse>,
@@ -739,7 +741,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
-            Self::LfsFilesLeft {} => "read_lfs_files_left",
+            Self::LfsFilesLeft { .. } => "read_lfs_files_left",
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
@@ -869,7 +871,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
-            Self::LfsFilesLeft {} => GitOperationKind::Read,
+            Self::LfsFilesLeft { .. } => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::UassetSummary { .. } => GitOperationKind::Read,
@@ -1144,7 +1146,7 @@ impl ReadResult {
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
-                | (Self::LfsFilesLeft(_), ReadOperation::LfsFilesLeft {})
+                | (Self::LfsFilesLeft(_), ReadOperation::LfsFilesLeft { .. })
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
@@ -2239,8 +2241,9 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
-        ReadOperation::LfsFilesLeft {} => {
-            crate::lfs_files::take_left_files(Path::new(path)).map(ReadResult::LfsFilesLeft)
+        ReadOperation::LfsFilesLeft { only_failed } => {
+            crate::lfs_files::take_left_files(Path::new(path), only_failed)
+                .map(ReadResult::LfsFilesLeft)
         }
         ReadOperation::LfsDownloadInfo { blob_oid, preview, remote_name } => {
             let object = git_engine::lfs_object_to_download(path, &blob_oid, preview)?;

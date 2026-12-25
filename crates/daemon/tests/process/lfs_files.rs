@@ -1,8 +1,12 @@
 use super::merge_recovery::start_daemon;
 use super::{REPLY_SUCCESS, TOKEN, gv_remote, hello, setup};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use git2::Repository;
+use gitvane_cli::Cli;
+use gitvane_cli::lfs_checkout::{load_remote_files, take_left_files};
+use gitvane_cli::target::Target;
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use sha2::{Digest, Sha256};
 use shared_types::remote_protocol::RpcResponse;
@@ -10,7 +14,7 @@ use shared_types::{LeftLfsFile, LfsPart};
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::net::UnixStream;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -18,6 +22,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const LARGE_FILE: &str = "large.bin";
 const CONTENT: &[u8] = b"123456789";
 const OTHER_CONTENT: &[u8] = b"987654321";
+const GRANT: &str = "Fixture repository";
 const LEFTOVER: &str = "gitvane-lfs-upload-leftover";
 const UPLOAD_LIMIT: Duration = Duration::from_secs(10);
 const UPLOAD_POLL: Duration = Duration::from_millis(10);
@@ -45,8 +50,11 @@ async fn ask(client: &Client, operation: RepositoryOperation) -> Result<Reposito
     }
 }
 
-async fn left_files(client: &Client) -> Vec<LeftLfsFile> {
-    match ask(client, RepositoryOperation::Read(ReadOperation::LfsFilesLeft {})).await.unwrap() {
+async fn left_files(client: &Client, only_failed: bool) -> Vec<LeftLfsFile> {
+    match ask(client, RepositoryOperation::Read(ReadOperation::LfsFilesLeft { only_failed }))
+        .await
+        .unwrap()
+    {
         RepositoryResult::Read(ReadResult::LfsFilesLeft(files)) => files,
         _ => panic!("wrong result for the files left"),
     }
@@ -93,7 +101,8 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
 
     let folder = repository.commondir().join("lfs/tmp");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join(LEFTOVER), b"half").unwrap();
+    let leftover = std::fs::File::create(folder.join(LEFTOVER)).unwrap();
+    leftover.set_modified(SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60)).unwrap();
 
     let _daemon = start_daemon(root.path()).await;
     let reply = gv_remote(root.path(), &["checkout", "--commit", &target.to_string()]).await;
@@ -111,13 +120,25 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
         ask(&client, filled).await.unwrap(),
         RepositoryResult::Mutation(MutationResult::FillLfsPointers(0))
     ));
-    let named = left_files(&client).await;
+    assert!(left_files(&client, true).await.is_empty());
+    let named = left_files(&client, false).await;
     assert_eq!(named.len(), 1, "{named:?}");
     let blob = repository.find_commit(target).unwrap().tree().unwrap();
     let blob = blob.get_name(LARGE_FILE).unwrap().id().to_string();
     assert_eq!((named[0].path.as_str(), named[0].blob_oid.as_str()), (LARGE_FILE, blob.as_str()));
     assert_eq!((named[0].size, &named[0].reason), (CONTENT.len() as u64, &None));
-    assert!(left_files(&client).await.is_empty());
+    assert!(left_files(&client, false).await.is_empty());
+
+    let filled = RepositoryOperation::Mutation(MutationOperation::FillLfsPointers {});
+    ask(&client, filled).await.unwrap();
+    let arguments = ["gv", "--remote", root.path().to_str().unwrap(), "--grant", GRANT, "status"];
+    let agent = Target::open(&Cli::try_parse_from(arguments).unwrap().global).await.unwrap();
+    load_remote_files(&agent, true).await;
+    agent.close().await.unwrap();
+    let message = take_left_files().unwrap();
+    assert!(message.contains(LARGE_FILE) && message.contains("use Download"), "{message}");
+    assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert!(left_files(&client, false).await.is_empty());
 
     let (first, rest) = CONTENT.split_at(4);
     let (_, wrong) = OTHER_CONTENT.split_at(4);
@@ -151,7 +172,7 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
     assert_eq!(send(&client, &blob, Some((4, rest))).await, Ok(true));
     assert_eq!(std::fs::read(&written).unwrap(), CONTENT);
     assert_eq!(uploads(&repository), 0);
-    assert!(left_files(&client).await.is_empty());
+    assert!(left_files(&client, false).await.is_empty());
     assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert!(!asked.exists());
 }

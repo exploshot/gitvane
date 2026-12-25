@@ -130,18 +130,7 @@ pub fn abandon_lfs_upload(repo_path: &str, blob_oid: &str) -> Result<(), Error> 
     removed(&upload_path(&open_repository(repo_path)?, &object)?)
 }
 
-pub fn remove_lfs_uploads(repo_path: &str) -> Result<(), Error> {
+pub fn retire_lfs_uploads(repo_path: &str) -> Result<(), Error> {
     let folder = lfs_temporary_directory(&open_repository(repo_path)?)?;
-    let failed = |error| store_write_error(&folder, error);
-    let entries = match fs::read_dir(&folder) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        entries => entries.map_err(failed)?,
-    };
-    for entry in entries {
-        let entry = entry.map_err(failed)?;
-        if entry.file_name().as_encoded_bytes().starts_with(UPLOAD_PREFIX.as_bytes()) {
-            removed(&entry.path())?;
-        }
-    }
-    Ok(())
+    if folder.is_dir() { retire_stale_write_attempts(&folder) } else { Ok(()) }
 }

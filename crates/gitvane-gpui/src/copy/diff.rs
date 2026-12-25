@@ -167,6 +167,8 @@ pub const LFS_CHECKOUT_CONSENT_TITLE: &str = "Load Git LFS files from another se
 pub const LFS_WORKSPACE_CONSENT_TITLE: &str = "Load large files for this remote workspace?";
 pub const LFS_WORKSPACE_CONSENT_ACCEPT: &str = "Remember and download";
 pub const LFS_WORKSPACE_CONSENT_REMEMBERED: &str = "GitVane remembers this address for this workspace and asks again when it changes. You can forget it in the repository settings, under General.";
+pub const LFS_WORKSPACE_CHANGED_TITLE: &str = "Load large files from a new address?";
+pub const LFS_WORKSPACE_CHANGED_ONCE: &str = "This permission is for one download. The remembered address stays. To use the new address with your sign-in, forget the old one in the repository settings, under General, and confirm the new one.";
 pub const LFS_CHECKOUT_CONSENT_ONCE: &str = "This permission is for one download of the files below. Nothing is remembered. Files you have changed since then are not touched.";
 pub const LFS_CHECKOUT_FAILED: &str = "Could not download the Git LFS files";
 
@@ -174,14 +176,26 @@ pub fn lfs_more_files(count: usize) -> String {
     format!("and {count} more")
 }
 
-pub fn lfs_workspace_consent_body(address: &str, is_inside: bool, workspace: &str) -> String {
-    let place = if is_inside {
-        " This address is inside a private network or on this computer."
-    } else {
-        ""
-    };
+fn lfs_address_place(is_inside: bool) -> &'static str {
+    if is_inside { " This address is inside a private network or on this computer." } else { "" }
+}
+
+pub fn lfs_workspace_changed_body(
+    address: &str,
+    remembered: &str,
+    is_inside: bool,
+    workspace: &str,
+) -> String {
+    let place = lfs_address_place(is_inside);
     format!(
-        "The remote workspace {workspace} names this address for its large files: {address}.{place} This computer downloads the files there and sends them to the workspace. Your sign-in for that address is sent only to it, never to the remote computer."
+        "The address for the large files of the remote workspace {workspace} has changed. Remembered: {remembered}. New: {address}.{place} This computer downloads the files at the new address without a sign-in and sends them to the remote computer."
+    )
+}
+
+pub fn lfs_workspace_consent_body(address: &str, is_inside: bool, workspace: &str) -> String {
+    let place = lfs_address_place(is_inside);
+    format!(
+        "The remote workspace {workspace} names this address for its large files: {address}.{place} This computer downloads the files there and sends them to the workspace: the remote computer receives the files of the repository at this address. Your sign-in for that address is sent only to it, never to the remote computer."
     )
 }
 

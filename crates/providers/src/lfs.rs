@@ -72,8 +72,8 @@ impl LfsEndpoint {
         })
     }
 
-    pub fn confirmed(self, reach: Reach) -> Self {
-        Self { foreign: false, reach: Some(reach), ..self }
+    pub fn confirmed(self, reach: Reach, may_sign_in: bool) -> Self {
+        Self { foreign: !may_sign_in, reach: Some(reach), ..self }
     }
 
     pub async fn reach(&self) -> Result<Reach> {
@@ -409,7 +409,7 @@ async fn receive_body(
     if response.content_length().is_some_and(|declared| declared != object.size()) {
         return Err(refusal(host, LfsDownloadRefusal::ContentMismatch));
     }
-    let mut body = Vec::with_capacity(object.size() as usize);
+    let mut body = Vec::new();
     let started = std::time::Instant::now();
     loop {
         if progress.cancelled() {
@@ -478,7 +478,7 @@ impl LfsEndpoint {
         if addresses.is_empty() {
             return Err(refusal(self.host(), LfsDownloadRefusal::Unreachable));
         }
-        if !self.foreign && href.origin() == self.url.origin() {
+        if (!self.foreign || self.reach.is_some()) && href.origin() == self.url.origin() {
             return match self.reach {
                 Some(confirmed) if self.reach_of(addresses)? > confirmed => {
                     Err(refusal(host, LfsDownloadRefusal::StorageAddressRefused))

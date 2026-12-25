@@ -136,6 +136,7 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
         preview: Some(LfsPreviewUse::Image),
         allow_server: None,
         allow_storage: None,
+        instead_of: None,
     };
     let error = Error::LfsDownload {
         host: Some("files.example.test".to_owned()),
@@ -195,11 +196,20 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
     assert_eq!(decisions.borrow().last(), Some(&None));
     let address = "https://files.example.test:8443/team/lfs";
     let workspace = Path::new("remote://build.example.test/work/files");
-    for (reason, is_inside) in [
-        (LfsDownloadRefusal::RemoteNeedsConsent, false),
-        (LfsDownloadRefusal::RemoteInsideNeedsConsent, true),
+    let remembered = "https://old.example.test/team/lfs";
+    let first = |reason| Error::LfsDownload { host: Some(address.to_owned()), reason };
+    let changed = |is_inside| Error::LfsAddressChanged {
+        address: address.to_owned(),
+        remembered: remembered.to_owned(),
+        is_inside,
+    };
+    let mut asked_kinds = 0;
+    for (error, is_inside, instead_of) in [
+        (first(LfsDownloadRefusal::RemoteNeedsConsent), false, None),
+        (first(LfsDownloadRefusal::RemoteInsideNeedsConsent), true, None),
+        (changed(false), false, Some(remembered)),
+        (changed(true), true, Some(remembered)),
     ] {
-        let error = Error::LfsDownload { host: Some(address.to_owned()), reason };
         let handler = Rc::clone(&on_decide);
         let asked = (workspace, &request);
         dialog.update(window, |dialog, cx| {
@@ -213,10 +223,20 @@ fn lfs_consent_keeps_its_size_and_escape_declines_each_kind() {
         let accepted = decisions.borrow().last().unwrap().clone().unwrap();
         assert_eq!(accepted.allow_server.as_deref(), Some(address));
         assert_eq!(accepted.allow_storage.as_deref(), is_inside.then_some(address));
-        let text = copy::lfs_workspace_consent_body(address, is_inside, "remote://build/work");
-        assert!(text.contains(address) && text.contains("remote://build/work"), "{text}");
+        assert_eq!(accepted.instead_of.as_deref(), instead_of);
+        let workspace = "remote://build/work";
+        let text = match instead_of {
+            Some(old) => copy::lfs_workspace_changed_body(address, old, is_inside, workspace),
+            None => copy::lfs_workspace_consent_body(address, is_inside, workspace),
+        };
+        assert!(text.contains(address) && text.contains(workspace), "{text}");
+        assert!(text.contains("remote computer"), "{text}");
+        assert_eq!(text.contains("without a sign-in"), instead_of.is_some(), "{text}");
+        assert_eq!(text.contains(remembered), instead_of.is_some(), "{text}");
         assert_eq!(text.contains("private network"), is_inside, "{text}");
+        asked_kinds += 1;
     }
+    assert_eq!(asked_kinds, 4);
     assert_eq!(request.allow_server, None);
     assert_eq!(request.allow_storage, None);
 }

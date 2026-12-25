@@ -269,7 +269,7 @@ pub use lfs_pointer::{
     LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object, take_lfs_file,
 };
 pub use lfs_server::{LfsAddress, LfsHop, LfsPermission, LfsServer, TransferAgent, lfs_origin};
-pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, remove_lfs_uploads};
+pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, retire_lfs_uploads};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,

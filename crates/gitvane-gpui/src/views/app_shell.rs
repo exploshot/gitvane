@@ -91,7 +91,7 @@ use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{
-    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteRepositoryEvent,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent,
     RemoteRepositoryEventKind, SshConfigHost,
 };
 use shared_types::remote_events::InvalidationKind;
@@ -567,6 +567,7 @@ impl AppShell {
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
+                    shell.report_connection_loss(&event, cx);
                     cx.notify();
                 });
             }
@@ -608,6 +609,22 @@ impl AppShell {
         }
         self.tab_changed(cx);
         Ok(())
+    }
+
+    fn report_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+        let RemoteRepositoryEventKind::Disconnected {
+            reason: RemoteDisconnectReason::TransportLost,
+            cause,
+        } = event.event()
+        else {
+            return;
+        };
+        let session = event.session_id().as_str();
+        let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
+        let detail = cause.as_ref().map(copy::remote_loss_detail);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, copy::REMOTE_CONNECTION_LOST, detail, cx)
+        });
     }
 
     fn apply_remote_invalidation(

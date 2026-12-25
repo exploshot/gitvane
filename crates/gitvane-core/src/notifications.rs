@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, NotificationRejection, Result};
-use shared_types::agent_runtime::{AgentRun, AgentRunId, RunAttempt, RunKind, RunState};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunKind, RunState,
+};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::ProviderPrIdentity;
@@ -356,6 +358,14 @@ struct KnownRun {
     attempt: RunAttempt,
     title: Option<String>,
     repository: Option<String>,
+    actual_isolation: Option<IsolationClass>,
+}
+
+fn is_active(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+    )
 }
 
 #[derive(Debug, Default)]
@@ -386,6 +396,14 @@ pub fn folder_name(repository: &str) -> Option<String> {
 }
 
 impl AgentRunWatch {
+    pub fn host_running(&self, repository: &str) -> bool {
+        self.runs.values().any(|run| {
+            run.repository.as_deref() == Some(repository)
+                && run.actual_isolation == Some(IsolationClass::Host)
+                && is_active(run.state)
+        })
+    }
+
     pub fn ended_since_ms(&self) -> Option<i64> {
         let first = self.first_scan_ms?;
         self.last_scan_ms.map(|last| last.saturating_sub(ENDED_OVERLAP_MS).max(first))
@@ -409,6 +427,7 @@ impl AgentRunWatch {
                 attempt: run.attempt,
                 title: run.display_name,
                 repository,
+                actual_isolation: run.actual_isolation,
             };
             let changed = match self.runs.get(&run.run_id) {
                 Some(held) => (held.state, held.attempt) != (known.state, known.attempt),

@@ -146,8 +146,10 @@ impl AppShell {
 
     fn terminal_agent_notice(&self) -> Option<&'static str> {
         let directory = self.terminal.tabs.active()?.directory();
-        (self.terminal_host_agent.as_deref() == Some(directory))
-            .then_some(copy::TERMINAL_AGENT_RUN_NOTICE)
+        let matches_active_repository = self.terminal_host_agent.as_deref() == Some(directory);
+        let matches_elsewhere =
+            directory.to_str().is_some_and(|path| self.notices.host_running(path));
+        (matches_active_repository || matches_elsewhere).then_some(copy::TERMINAL_AGENT_RUN_NOTICE)
     }
 
     pub(super) fn terminal_panel_open(&self) -> bool {
@@ -254,6 +256,19 @@ impl AppShell {
             self.focus_terminal(window, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn toggle_terminal_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.question.is_some() {
+            return;
+        }
+        if self.terminal.open {
+            self.terminal.open = false;
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        } else {
+            self.open_terminal(window, cx);
+        }
     }
 
     fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -732,11 +747,19 @@ impl AppShell {
             .active()
             .and_then(|tab| terminal_end_message(tab, &on_action))
             .map(|element| element.into_any_element());
+        let match_summary = (self.terminal.search_evaluated
+            && !self.terminal.search_query.is_empty())
+        .then(|| {
+            active_view
+                .as_ref()
+                .and_then(|view| view.read(cx).search_match_count(&self.terminal.search_query))
+        })
+        .flatten();
         let has_match = self.terminal.search_query.is_empty()
             || !self.terminal.search_evaluated
-            || active_view.as_ref().is_some_and(|view| view.read(cx).search_hit().is_some());
+            || match_summary.is_none_or(|(_, total)| total > 0);
         let search_bar = self.terminal.search_open.then(|| {
-            terminal_search_bar(&self.terminal.search_query, has_match, &on_action)
+            terminal_search_bar(&self.terminal.search_query, has_match, match_summary, &on_action)
                 .into_any_element()
         });
         let body = match active_view {

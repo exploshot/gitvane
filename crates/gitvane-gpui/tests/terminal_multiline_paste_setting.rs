@@ -37,11 +37,12 @@ fn invisible_characters_keep_asking_even_when_the_setting_is_off() {
 }
 
 #[test]
-fn typed_multiline_text_is_sent_directly_when_the_setting_is_off() {
+fn typed_multiline_text_only_drops_the_line_count_question_when_the_setting_is_off() {
     let mut tabs = TerminalTabs::new();
     let id = tabs.open(request()).expect("tab opens");
     let session = tabs.tab(id).expect("tab exists").session().cloned().expect("session");
 
     assert!(session.send_text("one\ntwo", true).is_err());
-    session.send_text("one\ntwo", false).expect("multiline text is accepted without asking");
+    session.send_text("one\ntwo", false).expect("plain multiline text is accepted without asking");
+    assert!(session.send_text("one\u{202e}two", false).is_err());
 }

@@ -178,6 +178,16 @@ fn an_old_settings_file_without_the_multiline_paste_field_defaults_it_on_and_rou
 }
 
 #[test]
+fn a_default_settings_file_omits_the_multiline_paste_key_at_its_default() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    put_app_settings(&store, &AppSettings::default()).expect("write default settings");
+    let exported =
+        std::fs::read_to_string(root.path().join(SETTINGS_FILE_NAME)).expect("exported settings");
+    assert!(!exported.contains("askBeforeMultilinePaste"));
+}
+
+#[test]
 fn invalid_settings_files_are_rejected_with_the_offending_line() {
     let cases: [(&str, String, u32); 3] = [
         ("unknown key", "version = 1\n[general]\nbogus = true\n".to_owned(), 3),

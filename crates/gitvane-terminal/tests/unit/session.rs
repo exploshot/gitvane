@@ -406,6 +406,9 @@ mod lifecycle {
         assert!(
             session.find(&"a".repeat(257), crate::screen::FindDirection::Forward, None).is_err()
         );
+        assert_eq!(session.find_all("CONFIRMED4378").unwrap().len(), 1);
+        assert!(session.find_all("NEVER_PRINTED_4378").unwrap().is_empty());
+        assert!(session.find_all(&"a".repeat(257)).is_err());
         session.select(crate::keys::SelectionChange::Clear).unwrap();
         assert!(session.selected_text().is_none());
         session.scroll(crate::keys::ScrollBy::Top).unwrap();

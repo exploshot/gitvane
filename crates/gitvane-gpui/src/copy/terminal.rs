@@ -57,6 +57,10 @@ pub const TERMINAL_SEARCH_PREVIOUS: &str = "Previous match";
 pub const TERMINAL_SEARCH_CLOSE: &str = "Close search";
 pub const TERMINAL_SEARCH_NO_MATCH: &str = "No matches";
 
+pub fn terminal_search_match_count(index: usize, total: usize) -> String {
+    format!("{index} of {total}")
+}
+
 pub const TERMINAL_FOOTER_LABEL: &str = "Terminal";
 pub const TERMINAL_UNAVAILABLE_NO_REPOSITORY: &str = "Open a repository to use the terminal";
 pub const TERMINAL_UNAVAILABLE_REMOTE: &str =

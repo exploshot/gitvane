@@ -82,8 +82,8 @@ use crate::shortcuts::{
     ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
     ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ReviewToggleTree, ShortcutRegistry,
     ShowAgents, ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, ToggleTerminal, UnstageSelected, ZoomIn, ZoomOut,
-    ZoomReset, rebind_keys,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, ToggleTerminal, ToggleTerminalPanel,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{

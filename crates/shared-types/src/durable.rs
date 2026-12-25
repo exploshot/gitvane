@@ -95,10 +95,15 @@ const fn default_interface_scale_percent() -> u16 {
     DEFAULT_INTERFACE_SCALE_PERCENT
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct GeneralSettings {
     pub restore_session_on_launch: bool,
+    #[serde(skip_serializing_if = "is_true")]
     pub ask_before_multiline_paste: bool,
 }
 

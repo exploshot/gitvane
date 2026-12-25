@@ -535,10 +535,10 @@ impl Session {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        if ask_multiline && sanitized.contains('\r') {
+        if paste::needs_confirmation(&sanitized, ask_multiline).is_some() {
             return Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation });
         }
-        write_raw(&self.shared, sanitized.as_bytes())
+        self.write_paste(&sanitized)
     }
 
     pub fn running_program(&self) -> Result<Option<String>, Error> {
@@ -716,6 +716,26 @@ impl Session {
             }
         }
         Ok(None)
+    }
+
+    pub fn find_all(&self, query: &str) -> Result<Vec<FindHit>, Error> {
+        if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(Error::Terminal { reason: TerminalError::InvalidSearch });
+        }
+        let (top, bottom) = {
+            let screen = self.shared.screen.lock();
+            (screen.topmost_line(), screen.bottommost_line())
+        };
+        let lines: Vec<i32> = (top..=bottom).collect();
+        let mut hits = Vec::new();
+        for batch in lines.chunks(SEARCH_BATCH_LINES) {
+            let screen = self.shared.screen.lock();
+            for &line in batch {
+                hits.extend(screen.find_in_line(query, line));
+            }
+            MutexGuard::unlock_fair(screen);
+        }
+        Ok(hits)
     }
 
     pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {

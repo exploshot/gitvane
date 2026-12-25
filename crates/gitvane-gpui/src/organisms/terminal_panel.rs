@@ -178,6 +178,7 @@ fn action_edit(
 pub fn terminal_search_bar(
     query: &str,
     has_match: bool,
+    match_summary: Option<(usize, usize)>,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
     modal_bar()
@@ -196,9 +197,15 @@ pub fn terminal_search_bar(
                 .on_enter_action(on_action, TerminalPanelAction::SearchNext),
             ),
         )
-        .when(!query.is_empty() && !has_match, |bar| {
-            bar.child(muted_text(copy::TERMINAL_SEARCH_NO_MATCH))
-        })
+        .child(div().w(px(theme::TERMINAL_SEARCH_COUNT_WIDTH_PX)).flex_none().children(
+            match_summary.map(|(index, total)| {
+                muted_text(if total == 0 {
+                    copy::TERMINAL_SEARCH_NO_MATCH.to_owned()
+                } else {
+                    copy::terminal_search_match_count(index, total)
+                })
+            }),
+        ))
         .child(div().flex_1())
         .child(icon_button(
             TERMINAL_SEARCH_PREVIOUS_ID,

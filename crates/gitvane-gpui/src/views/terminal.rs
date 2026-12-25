@@ -167,6 +167,14 @@ impl TerminalView {
         self.search_hit
     }
 
+    pub fn search_match_count(&self, query: &str) -> Option<(usize, usize)> {
+        let hits = self.session.find_all(query).ok()?;
+        let total = hits.len();
+        let index =
+            self.search_hit.and_then(|hit| hits.iter().position(|candidate| *candidate == hit));
+        Some((index.map_or(0, |position| position + 1), total))
+    }
+
     fn shell_directory(&self, cx: &mut Context<Self>) -> Option<PathBuf> {
         match self.session.working_directory() {
             Ok(directory) => Some(directory),

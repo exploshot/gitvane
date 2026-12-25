@@ -72,7 +72,8 @@ actions!(
         PullRequestApprove,
         IssueStartWork,
         IssueOpenInProvider,
-        ToggleTerminal
+        ToggleTerminal,
+        ToggleTerminalPanel
     ]
 );
 

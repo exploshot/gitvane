@@ -33,7 +33,7 @@ use crate::organisms::{
     repository_label, status_bar,
 };
 use crate::runtime::run_on;
-use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry, ToggleTerminal};
+use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry, ToggleTerminalPanel};
 use crate::theme;
 use crate::views::{AppUpdates, DashboardView};
 use gpui_base::v_flex;
@@ -295,7 +295,7 @@ impl StatusFooter {
             );
         let on_click: Option<ClickHandler> = summary.disabled_reason.is_none().then(|| {
             Box::new(cx.listener(|_, _: &ClickEvent, window, cx| {
-                window.dispatch_action(Box::new(ToggleTerminal), cx)
+                window.dispatch_action(Box::new(ToggleTerminalPanel), cx)
             })) as ClickHandler
         });
         let button = pressable(body, TERMINAL_FOOTER_TOGGLE_ID, on_click)

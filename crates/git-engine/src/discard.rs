@@ -35,6 +35,9 @@ pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
+const CLEANUP_INTERVAL_SECONDS: i64 = 24 * 60 * 60;
+const CLEANUP_TIME_FILE: &str = "discard-cleanup";
+const CLEANUP_TIME_MAX_BYTES: u64 = 32;
 const DISCARD_MESSAGE_VERSION: u32 = 1;
 const REMOVED_WORKTREE_IN_OPERATION: &str =
     "a merge, rebase or similar operation is still in progress in this worktree";
@@ -874,14 +877,63 @@ pub(crate) fn delete_all_discards(
     Ok(removed)
 }
 
+fn cleanup_due(path: &Path, now: i64) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut content = String::new();
+    let read = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .and_then(|file| file.take(CLEANUP_TIME_MAX_BYTES + 1).read_to_string(&mut content));
+    match read {
+        Ok(_) if content.len() as u64 <= CLEANUP_TIME_MAX_BYTES => match content.parse::<i64>() {
+            Ok(previous) if previous >= 0 && previous <= now => {
+                now - previous >= CLEANUP_INTERVAL_SECONDS
+            }
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+pub fn expire_discards(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<usize, Error> {
+    let repo = open_repository(repo_path)?;
+    if repo.is_bare()
+        || !marker_path(&repo, "")
+            .try_exists()
+            .map_err(|error| io_error(repo.commondir(), error))?
+        || discard_refs(&repo)?.is_empty()
+    {
+        return Ok(0);
+    }
+    let timestamp =
+        repo.commondir().join(crate::ref_ledger::RECOVERY_MARKER_ROOT).join(CLEANUP_TIME_FILE);
+    if !cleanup_due(&timestamp, unix_now()?) {
+        return Ok(0);
+    }
+    let Some(_lease) = crate::checkout_reservations::try_lock_common(repo.commondir())? else {
+        return Ok(0);
+    };
+    let now = unix_now()?;
+    if !cleanup_due(&timestamp, now) {
+        return Ok(0);
+    }
+    let removed = cleanup(&repo, None, environment, &mut 0);
+    publish(&timestamp, now.to_string().as_bytes(), false)
+        .map_err(|error| io_error(&timestamp, error))?;
+    removed
+}
+
 // NGG-4365: oldest evicted first; a blob shared by entries counts once.
 fn cleanup(
     repo: &Repository,
     kept: Option<&str>,
     environment: GitEnvironmentPolicy,
     evicted: &mut usize,
-) -> Result<(), Error> {
+) -> Result<usize, Error> {
     let now = unix_now()?;
+    let mut removed = 0;
     let mut unreadable = Ok(());
     let mut entries = Vec::new();
     let glob = format!("{DISCARD_REF_PREFIX}*");
@@ -911,12 +963,14 @@ fn cleanup(
             Ok(reference) => {
                 remove_entry(repo, &reference, environment)?;
                 *evicted += usize::from(!expired);
+                removed += 1;
             }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_error(error)),
         }
     }
-    unreadable
+    unreadable?;
+    Ok(removed)
 }
 
 pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcome, Error> {

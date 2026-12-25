@@ -34,6 +34,28 @@ pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
 
 #[cfg(unix)]
 pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
+    let file = open_common_lock(common)?;
+    hold_within_wait(&file, common)?;
+    if let Err(error) = record_holder(&file) {
+        tracing::warn!(%error, "checkout reservation holder was not recorded");
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub(crate) fn try_lock_common(common: &Path) -> Result<Option<std::fs::File>, Error> {
+    use rustix::fs::{FlockOperation, flock};
+
+    let file = open_common_lock(common)?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(refusal(error.to_string())),
+    }
+}
+
+#[cfg(unix)]
+fn open_common_lock(common: &Path) -> Result<std::fs::File, Error> {
     use rustix::fs::{Mode, OFlags, open, openat};
 
     let directory = open(
@@ -52,10 +74,6 @@ pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
     let file = std::fs::File::from(descriptor);
     if !file.metadata().map_err(|error| refusal(error.to_string()))?.is_file() {
         return Err(refusal("checkout reservation lock is not a regular file"));
-    }
-    hold_within_wait(&file, common)?;
-    if let Err(error) = record_holder(&file) {
-        tracing::warn!(%error, "checkout reservation holder was not recorded");
     }
     Ok(file)
 }

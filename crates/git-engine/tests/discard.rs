@@ -103,6 +103,60 @@ fn assert_save_required_for(error: &Error, path: &str) {
 }
 
 #[test]
+fn standalone_cleanup_removes_expired_and_keeps_fresh_discards() {
+    let fixture = BareRemoteFixture::new("discard-standalone-cleanup");
+    let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
+    let fresh = craft_aged_discard_entry(&fixture.local, 0);
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 2);
+
+    assert_eq!(
+        git_engine::expire_discards(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .unwrap(),
+        1
+    );
+
+    let entries = git_engine::list_discards(path).unwrap().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, fresh);
+    assert_eq!(
+        fixture
+            .local
+            .find_reference(&format!("{DISCARD_REF_PREFIX}{expired}"))
+            .err()
+            .map(|error| error.code()),
+        Some(git2::ErrorCode::NotFound)
+    );
+}
+
+#[test]
+fn standalone_cleanup_runs_at_most_once_a_day() {
+    let fixture = BareRemoteFixture::new("discard-cleanup-daily");
+    craft_aged_discard_entry(&fixture.local, 0);
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 1);
+    assert_eq!(
+        git_engine::expire_discards(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .unwrap(),
+        0
+    );
+    let timestamp = fixture.local.commondir().join("gitvane/discard-cleanup");
+    let completed = std::fs::read(&timestamp).unwrap();
+    let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);
+    assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 2);
+
+    assert_eq!(
+        git_engine::expire_discards(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .unwrap(),
+        0
+    );
+
+    assert_eq!(git_engine::list_discards(path).unwrap().entries.len(), 2);
+    assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{expired}")).is_ok());
+    assert_eq!(std::fs::read(timestamp).unwrap(), completed);
+}
+
+#[test]
 fn opening_is_read_only_and_writing_cleans_expired_discards() {
     let fixture = BareRemoteFixture::new("discard-open-cleanup");
     let expired = craft_aged_discard_entry(&fixture.local, RETENTION_SECONDS + 1);

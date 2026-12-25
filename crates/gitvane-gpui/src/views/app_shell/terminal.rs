@@ -6,9 +6,10 @@ pub(super) enum TerminalBusyAction {
     RestartTab(TerminalTabId),
 }
 
-pub(super) struct TerminalBusyPrompt {
-    action: TerminalBusyAction,
-    programs: Vec<String>,
+pub(super) enum TerminalQuestion {
+    Busy { action: TerminalBusyAction, programs: Vec<String> },
+    Paste { id: TerminalTabId, request: TerminalPasteRequest },
+    Quit { programs: Vec<String> },
 }
 
 pub(super) struct TerminalPanelState {
@@ -22,10 +23,8 @@ pub(super) struct TerminalPanelState {
     search_query: String,
     search_evaluated: bool,
     bell: Vec<TerminalTabId>,
-    busy_prompt: Option<TerminalBusyPrompt>,
-    pending_paste: Option<(TerminalTabId, TerminalPasteRequest)>,
+    question: Option<TerminalQuestion>,
     paste_scroll: ScrollHandle,
-    quit_confirm_programs: Option<Vec<String>>,
     descriptor_limit: Option<u64>,
     question_focus: DialogFocus,
     redacted: bool,
@@ -45,10 +44,8 @@ impl TerminalPanelState {
             search_query: String::new(),
             search_evaluated: false,
             bell: Vec::new(),
-            busy_prompt: None,
-            pending_paste: None,
+            question: None,
             paste_scroll: ScrollHandle::new(),
-            quit_confirm_programs: None,
             descriptor_limit: None,
             question_focus: DialogFocus::new(cx),
             redacted: false,
@@ -149,7 +146,8 @@ impl AppShell {
     }
 
     pub(super) fn request_terminal_quit_confirmation(&mut self, cx: &mut Context<Self>) {
-        self.terminal.quit_confirm_programs = Some(self.all_running_programs());
+        self.terminal.question =
+            Some(TerminalQuestion::Quit { programs: self.all_running_programs() });
         cx.notify();
     }
 
@@ -218,6 +216,9 @@ impl AppShell {
     }
 
     pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.question.is_some() {
+            return;
+        }
         if !self.terminal.open {
             self.open_terminal(window, cx);
             return;
@@ -296,10 +297,10 @@ impl AppShell {
     }
 
     fn close_terminal_tab(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {
+        self.forget_pending_dialogs_for(id);
         self.terminal.tabs.close(id);
         self.terminal.views.remove(&id);
         self.terminal.bell.retain(|bell_id| *bell_id != id);
-        self.forget_pending_dialogs_for(id);
         if self.terminal.tabs.is_empty() {
             self.terminal.open = false;
         }
@@ -323,6 +324,13 @@ impl AppShell {
             .collect()
     }
 
+    fn ask(&mut self, question: TerminalQuestion, cx: &mut Context<Self>) {
+        if self.terminal.question.is_none() {
+            self.terminal.question = Some(question);
+            cx.notify();
+        }
+    }
+
     fn request_busy_confirmation(
         &mut self,
         action: TerminalBusyAction,
@@ -333,8 +341,7 @@ impl AppShell {
         if programs.is_empty() {
             return false;
         }
-        self.terminal.busy_prompt = Some(TerminalBusyPrompt { action, programs });
-        cx.notify();
+        self.ask(TerminalQuestion::Busy { action, programs }, cx);
         true
     }
 
@@ -397,8 +404,7 @@ impl AppShell {
                 self.open_terminal_link(id, link.clone(), directory, cx)
             }
             TerminalViewEvent::PasteNeedsConfirmation(request) => {
-                self.terminal.pending_paste = Some((id, request.clone()));
-                cx.notify();
+                self.ask(TerminalQuestion::Paste { id, request: request.clone() }, cx);
             }
             TerminalViewEvent::InputRejected(error) => {
                 let key = MessageKey::bare(
@@ -485,11 +491,13 @@ impl AppShell {
                 }
             }
             TerminalPanelAction::ConfirmCloseTab => {
-                if let Some(prompt) = self.terminal.busy_prompt.take() {
-                    self.execute_busy_action(prompt.action, cx);
+                if let Some(TerminalQuestion::Busy { action, .. }) = self.terminal.question.take() {
+                    self.execute_busy_action(action, cx);
                 }
             }
-            TerminalPanelAction::CancelCloseTab => self.terminal.busy_prompt = None,
+            TerminalPanelAction::CancelCloseTab | TerminalPanelAction::CancelPaste => {
+                self.terminal.question = None
+            }
             TerminalPanelAction::RestartTab(id) => {
                 if !self.request_busy_confirmation(TerminalBusyAction::RestartTab(id), &[id], cx) {
                     self.restart_terminal_tab(id, cx);
@@ -531,13 +539,12 @@ impl AppShell {
                 self.clear_active_terminal_search(cx);
             }
             TerminalPanelAction::ConfirmPaste => {
-                if let Some((id, request)) = self.terminal.pending_paste.take()
+                if let Some(TerminalQuestion::Paste { id, request }) = self.terminal.question.take()
                     && let Some(view) = self.terminal.views.get(&id).cloned()
                 {
                     view.update(cx, |view, cx| view.confirm_paste(&request.text, cx));
                 }
             }
-            TerminalPanelAction::CancelPaste => self.terminal.pending_paste = None,
         }
         self.sync_terminal_visibility(cx);
         cx.notify();
@@ -579,20 +586,21 @@ impl AppShell {
     }
 
     fn forget_pending_dialogs_for(&mut self, id: TerminalTabId) {
-        let stale = match self.terminal.busy_prompt.as_ref().map(|prompt| &prompt.action) {
-            Some(TerminalBusyAction::CloseTab(target) | TerminalBusyAction::RestartTab(target)) => {
-                *target == id
-            }
-            Some(TerminalBusyAction::CloseRepositoryTabs(path)) => {
-                self.terminal.tabs.tab(id).is_some_and(|tab| tab.directory() == path)
-            }
-            None => false,
+        let stale = match &self.terminal.question {
+            Some(TerminalQuestion::Busy {
+                action:
+                    TerminalBusyAction::CloseTab(target) | TerminalBusyAction::RestartTab(target),
+                ..
+            })
+            | Some(TerminalQuestion::Paste { id: target, .. }) => *target == id,
+            Some(TerminalQuestion::Busy {
+                action: TerminalBusyAction::CloseRepositoryTabs(path),
+                ..
+            }) => self.terminal.tabs.tab(id).is_some_and(|tab| tab.directory() == path),
+            Some(TerminalQuestion::Quit { .. }) | None => false,
         };
         if stale {
-            self.terminal.busy_prompt = None;
-        }
-        if self.terminal.pending_paste.as_ref().is_some_and(|(paste_id, _)| *paste_id == id) {
-            self.terminal.pending_paste = None;
+            self.terminal.question = None;
         }
     }
 
@@ -709,14 +717,6 @@ impl AppShell {
             Some(view) => view.into_any_element(),
             None => div().size_full().into_any_element(),
         };
-        let paste_confirmation = self.terminal.pending_paste.as_ref().map(|(_, request)| {
-            terminal_paste_confirmation(
-                &request.preview,
-                &self.terminal.paste_scroll,
-                &self.terminal.question_focus.trap,
-                &on_action,
-            )
-        });
         Some(
             div()
                 .debug_selector(|| TERMINAL_PANEL_SELECTOR.to_owned())
@@ -753,7 +753,6 @@ impl AppShell {
                         ))
                         .children(active_tab_end_message),
                 )
-                .children(paste_confirmation)
                 .into_any_element(),
         )
     }
@@ -763,15 +762,29 @@ impl AppShell {
     }
 
     pub(super) fn follow_terminal_questions(&mut self, window: &mut Window, cx: &mut App) {
-        let open = self.terminal.busy_prompt.is_some()
-            || self.terminal.pending_paste.is_some()
-            || self.terminal.quit_confirm_programs.is_some();
-        self.terminal.question_focus.follow(open, window, cx);
+        self.terminal.question_focus.follow(self.terminal.question.is_some(), window, cx);
     }
 
-    pub(super) fn terminal_busy_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let prompt = self.terminal.busy_prompt.as_ref()?;
-        let subject = match &prompt.action {
+    pub(super) fn terminal_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match self.terminal.question.as_ref()? {
+            TerminalQuestion::Busy { action, programs } => self.busy_question(action, programs, cx),
+            TerminalQuestion::Paste { request, .. } => Some(terminal_paste_confirmation(
+                &request.preview,
+                &self.terminal.paste_scroll,
+                &self.terminal.question_focus.trap,
+                &self.terminal_action_handler(cx),
+            )),
+            TerminalQuestion::Quit { programs } => Some(self.quit_question(programs, cx)),
+        }
+    }
+
+    fn busy_question(
+        &self,
+        action: &TerminalBusyAction,
+        programs: &[String],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let subject = match action {
             TerminalBusyAction::CloseTab(id) | TerminalBusyAction::RestartTab(id) => {
                 self.terminal.tabs.tab(*id).map(TerminalTab::name)?
             }
@@ -780,7 +793,7 @@ impl AppShell {
                 |name| name.to_string_lossy().into_owned(),
             ),
         };
-        let (title, confirm_label) = match &prompt.action {
+        let (title, confirm_label) = match action {
             TerminalBusyAction::RestartTab(_) => (copy::TERMINAL_RESTART, copy::TERMINAL_RESTART),
             TerminalBusyAction::CloseTab(_) | TerminalBusyAction::CloseRepositoryTabs(_) => {
                 (copy::TERMINAL_CLOSE_TAB, copy::TERMINAL_CLOSE_TAB_CONFIRM)
@@ -790,14 +803,13 @@ impl AppShell {
             title,
             confirm_label,
             &subject,
-            &prompt.programs,
+            programs,
             &self.terminal.question_focus.trap,
             &self.terminal_action_handler(cx),
         ))
     }
 
-    pub(super) fn terminal_quit_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let programs = self.terminal.quit_confirm_programs.as_ref()?;
+    fn quit_question(&self, programs: &[String], cx: &mut Context<Self>) -> AnyElement {
         let confirm_shell = cx.entity();
         let cancel_shell = cx.entity();
         let text = ManagementConfirmation {
@@ -814,7 +826,7 @@ impl AppShell {
             rewrites_published: false,
             reserves_space: true,
         };
-        Some(trapped_modal(
+        trapped_modal(
             labelled_confirmation(
                 TERMINAL_QUIT_CONFIRMATION,
                 &text,
@@ -829,7 +841,7 @@ impl AppShell {
                 }),
             ),
             &self.terminal.question_focus.trap,
-        ))
+        )
     }
 
     fn confirm_terminal_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -837,12 +849,12 @@ impl AppShell {
         for id in closing {
             self.close_terminal_tab(id, cx);
         }
-        self.terminal.quit_confirm_programs = None;
+        self.terminal.question = None;
         window.dispatch_action(Box::new(quit::QuitApplication), cx);
     }
 
     fn cancel_terminal_quit(&mut self, cx: &mut Context<Self>) {
-        self.terminal.quit_confirm_programs = None;
+        self.terminal.question = None;
         cx.notify();
     }
 }

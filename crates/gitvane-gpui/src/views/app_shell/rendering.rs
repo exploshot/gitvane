@@ -493,8 +493,7 @@ impl Render for AppShell {
             .children(self.spaces.clone())
             .children(self.updates.clone())
             .child(self.feedback.clone())
-            .children(self.terminal_busy_overlay(cx))
-            .children(self.terminal_quit_overlay(cx))
+            .children(self.terminal_question(cx))
             .children(window_resize_edges(window))
     }
 }

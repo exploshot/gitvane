@@ -20,7 +20,7 @@ const REPOSITORY_TAB_INDEX: usize = 0;
 const BUSY_POLL_BUDGET: Duration = Duration::from_secs(5);
 
 fn make_busy(session: &Session) {
-    session.send_text("sleep 5").expect("text is accepted as input");
+    session.send_text("sleep 60").expect("text is accepted as input");
     session
         .send_key(KeyPress { code: KeyCode::Enter, modifiers: KeyModifiers::default() })
         .expect("enter is accepted as input");
@@ -267,6 +267,21 @@ fn quitting_with_a_busy_terminal_asks_first() {
         support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
     });
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
+
+    click_support::click(window, TERMINAL_QUIT_CONFIRMATION.cancel_id.to_owned());
+    repository_mount::wait_until(window, "the quit question never went away", |window| {
+        support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_none()
+    });
+    click_support::click(window, first_terminal_tab_close_selector());
+    repository_mount::wait_until(window, "the busy-tab question never appeared", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_some()
+    });
+    window.dispatch_action(QuitApplication);
+    repository_mount::wait_until(window, "quitting never replaced the open question", |window| {
+        support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
+            && support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned())
+                .is_none()
+    });
 }
 
 #[test]

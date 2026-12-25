@@ -949,61 +949,56 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             Some(name) => name,
             None => UNKNOWN_TOOL,
         };
-        let decision = match GitVaneTool::from_wire_name(name) {
+        let authorized = match GitVaneTool::from_wire_name(name) {
             Some(tool)
                 if !ambiguous
                     && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
                     && self.grant.approved_tools().contains(&tool) =>
             {
-                match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await {
-                    Ok(ToolDecision::Allowed) => {
-                        ToolDecision::Denied { source: ToolDecisionSource::Validation }
-                    }
-                    Ok(denied) => denied,
-                    Err(error) => {
-                        self.audit_failed_call(
-                            sequence,
-                            name,
-                            &format!("{:x}", Sha256::digest(raw)),
-                            start,
-                            ToolDecision::AuthorizationFailed,
-                            &error,
-                        )
-                        .await?;
-                        return Err(error);
-                    }
-                }
+                self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await.map(
+                    |decision| match decision {
+                        ToolDecision::Allowed => {
+                            ToolDecision::Denied { source: ToolDecisionSource::Validation }
+                        }
+                        denied => denied,
+                    },
+                )
             }
             _ if !ambiguous
                 && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
                 && named_bus_tool(name).is_some() =>
             {
-                match self
-                    .executor
+                self.executor
                     .authorize_bus(
                         &self.grant,
                         named_bus_tool(name)
                             .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
                     )
                     .await
-                {
-                    Ok(true) => ToolDecision::Denied { source: ToolDecisionSource::Validation },
-                    Ok(false) => ToolDecision::Denied { source: ToolDecisionSource::Broker },
-                    Err(error) => {
-                        self.audit_failed_call(
-                            sequence,
-                            name,
-                            &format!("{:x}", Sha256::digest(raw)),
-                            start,
-                            ToolDecision::AuthorizationFailed,
-                            &error,
-                        )
-                        .await?;
-                        return Err(error);
-                    }
-                }
+                    .map(|allowed| ToolDecision::Denied {
+                        source: if allowed {
+                            ToolDecisionSource::Validation
+                        } else {
+                            ToolDecisionSource::Broker
+                        },
+                    })
             }
-            _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+            _ => Ok(ToolDecision::Denied { source: ToolDecisionSource::Validation }),
+        };
+        let decision = match authorized {
+            Ok(decision) => decision,
+            Err(error) => {
+                self.audit_failed_call(
+                    sequence,
+                    name,
+                    &format!("{:x}", Sha256::digest(raw)),
+                    start,
+                    ToolDecision::AuthorizationFailed,
+                    &error,
+                )
+                .await?;
+                return Err(error);
+            }
         };
         let result = CallToolResult::error(vec![ContentBlock::text(
             if matches!(decision, ToolDecision::Denied { source: ToolDecisionSource::Validation }) {

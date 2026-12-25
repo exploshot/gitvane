@@ -133,6 +133,7 @@ fn offer() -> StackLandOffer {
     StackLandOffer {
         preview: preview(),
         rehearsal: StackLandRehearsal {
+            queued: None,
             writes: vec![StackLandWrite {
                 branch_name: BOTTOM.to_owned(),
                 change_request_number: 11,
@@ -186,10 +187,20 @@ fn a_landing_goes_on_only_when_the_queued_pull_request_changed() {
     let (mut model, _) = waiting_model();
     assert!(model.landing_step(|_| open("head-11", 1)).is_none());
     assert!(model.landing_step(|_| open("head-11", 1)).is_none());
-    assert!(model.landing_step(|_| OpenPullRequest::Unknown).is_none());
     let step = model.landing_step(|_| open("head-11", 2));
     assert!(matches!(step, Some(StackPlan::ContinueLanding(..))));
     assert!(model.landing_step(|_| OpenPullRequest::Gone).is_none());
+}
+
+#[test]
+fn a_queued_layer_missing_from_a_cut_off_list_is_read_by_its_number() {
+    let (mut model, _) = waiting_model();
+    let step = model.landing_step(|_| OpenPullRequest::Unknown);
+    assert!(matches!(step, Some(StackPlan::ReadLayer(_, 11))));
+    assert!(model.layer_read(12, OpenPullRequest::Gone).is_none());
+    assert!(model.layer_read(11, open("head-11", 1)).is_none());
+    let step = model.layer_read(11, OpenPullRequest::Gone);
+    assert!(matches!(step, Some(StackPlan::ContinueLanding(..))));
 }
 
 #[test]

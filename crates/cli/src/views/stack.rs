@@ -544,6 +544,12 @@ pub fn land_preview(approval: &StackLandApproval, stop: Option<&str>, token: &st
     if preview.merge_queue {
         text.push_str(&format!("\n{LAND_QUEUE_NOTE}"));
     }
+    if let Some(number) = approval.queued {
+        text.push_str(&format!(
+            "\nA landing is under way: #{number} is already in the merge queue, and confirming \
+             carries on from it."
+        ));
+    }
     for write in &approval.writes {
         let action = match write.action {
             StackLandAction::Unstack => "leaves the native stack",

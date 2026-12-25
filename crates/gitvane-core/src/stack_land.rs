@@ -937,6 +937,7 @@ pub struct StackLandRun {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackLandRehearsal {
+    pub queued: Option<u64>,
     pub writes: Vec<StackLandWrite>,
     pub stop: Option<String>,
 }
@@ -1300,7 +1301,15 @@ pub fn rehearse_with_provider(
             writes.push(listed_write(plan, StackLandAction::Enqueue, true));
         }
     }
-    Ok(StackLandRehearsal { writes, stop: receipt.failure })
+    let queued = receipt
+        .results_bottom_to_top
+        .iter()
+        .filter(|result| result.state == StackLandState::Queued)
+        .map(|result| result.change_request_number)
+        .find(|number| {
+            writes.iter().all(|write| write.change_request_number != *number || write.later)
+        });
+    Ok(StackLandRehearsal { queued, writes, stop: receipt.failure })
 }
 
 pub fn rehearse_stack_land_impl(
@@ -1318,6 +1327,27 @@ pub fn rehearse_stack_land_impl(
     rehearse_with_provider(&repo_path, preview, &ConnectedStackLandProvider::new(repositories))
 }
 
+pub fn read_land_layer_impl(
+    store: &store::SqlStore,
+    provider: &dyn SubmissionProvider,
+    canonical: &Path,
+    working_path: &Path,
+    preview: &StackLandPreview,
+    number: u64,
+) -> Result<ChangeRequest> {
+    let identity = path_string(canonical)?;
+    let repo_path = path_string(working_path)?;
+    let stack = block_on(load_stack(store, &identity, preview.stack_id.as_str()))?;
+    validate_repository_identity(&stack, &identity, &repo_path, PREVIEW_COMMAND)?;
+    let plan = preview
+        .requests_bottom_to_top
+        .iter()
+        .find(|plan| plan.binding.change_request_number == number)
+        .ok_or_else(|| preview_stale(preview))?;
+    let repositories = block_on(bound_repositories(store, provider, &stack))?;
+    ConnectedStackLandProvider::new(repositories).request(&plan.binding)
+}
+
 pub fn confirm_rehearsed_stack_land_impl(
     store: Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
@@ -1330,8 +1360,11 @@ pub fn confirm_rehearsed_stack_land_impl(
     if now != offer.rehearsal {
         return Err(preview_stale(&offer.preview));
     }
-    let approval =
-        StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes, queued: None };
+    let approval = StackLandApproval {
+        preview: offer.preview,
+        writes: offer.rehearsal.writes,
+        queued: offer.rehearsal.queued,
+    };
     confirm_stack_land_impl(store, provider, canonical, working_path, approval, stop)
 }
 

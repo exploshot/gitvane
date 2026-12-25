@@ -1,8 +1,6 @@
-use gitvane_core::stack_land::StackLandPreview;
 use shared_types::provider::ProviderRequestState;
 
 use super::*;
-use crate::model::OpenPullRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackLandLine {
@@ -167,11 +165,15 @@ impl StackModel {
         let landing = self.landing.as_mut()?;
         let waiting = landing.waiting.as_mut()?;
         let moved = match observe(waiting.number) {
-            OpenPullRequest::Unknown => false,
+            OpenPullRequest::Unknown => {
+                let preview = Box::new(waiting.approval.preview.clone());
+                return Some(StackPlan::ReadLayer(preview, waiting.number));
+            }
             OpenPullRequest::Gone => true,
             OpenPullRequest::Open { head, updated_at } => {
-                let touched = waiting.updated_at.is_some() && waiting.updated_at != updated_at;
-                waiting.updated_at = updated_at;
+                let touched =
+                    waiting.updated_at.zip(updated_at).is_some_and(|(seen, now)| seen != now);
+                waiting.updated_at = updated_at.or(waiting.updated_at);
                 head != waiting.head || touched
             }
         };
@@ -180,6 +182,14 @@ impl StackModel {
         }
         let waiting = landing.waiting.take()?;
         Some(StackPlan::ContinueLanding(Box::new(waiting.approval), landing.stop.clone()))
+    }
+
+    pub fn layer_read(&mut self, number: u64, observed: OpenPullRequest) -> Option<StackPlan> {
+        let waiting = self.landing.as_ref()?.waiting.as_ref()?;
+        if waiting.number != number {
+            return None;
+        }
+        self.landing_step(|_| observed)
     }
 
     pub fn request_mark_merged(&mut self, branch_name: &str) -> Result<(), StackRefusal> {
@@ -242,6 +252,7 @@ impl StackModel {
             subject: copy::stack_land_subject(repository, &stack_label(stack)),
             trunk: preview.trunk_branch.clone(),
             note: match preview.merge_queue {
+                true if offer.rehearsal.queued.is_some() => copy::STACK_LAND_UNDER_WAY_NOTE,
                 true => copy::STACK_LAND_QUEUE_NOTE,
                 false => copy::STACK_LAND_CONTAINED_NOTE,
             },

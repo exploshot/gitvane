@@ -1595,7 +1595,8 @@ async fn land_preview(
         Ok((preview, rehearsal))
     })
     .await?;
-    let approval = StackLandApproval { preview, writes: rehearsal.writes, queued: None };
+    let approval =
+        StackLandApproval { preview, writes: rehearsal.writes, queued: rehearsal.queued };
     let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
     let text =
         views::stack::land_preview(&approval, rehearsal.stop.as_deref(), &confirmation_token);

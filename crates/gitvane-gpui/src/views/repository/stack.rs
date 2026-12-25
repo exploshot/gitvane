@@ -562,6 +562,11 @@ impl RepositoryView {
                         view.reload(cx);
                     }
                 }
+                Ok(StackOutcome::LayerRead(number, observed)) => {
+                    if let Some(plan) = view.stack.layer_read(number, observed) {
+                        view.spawn_stack_plan(plan, cx);
+                    }
+                }
                 Ok(StackOutcome::Recovered) => {
                     view.announce(copy::STACK_RECOVERED, cx);
                     view.stack.clear_preview();

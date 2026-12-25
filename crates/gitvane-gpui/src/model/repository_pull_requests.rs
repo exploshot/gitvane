@@ -1205,16 +1205,18 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn open_pull_request(&self, number: u64) -> OpenPullRequest {
-        if !self.open_listing_complete {
-            return OpenPullRequest::Unknown;
-        }
-        self.open_pull_requests
+        let listed = self
+            .open_pull_requests
             .iter()
-            .find(|pull_request| u64::try_from(pull_request.number) == Ok(number))
-            .map_or(OpenPullRequest::Gone, |pull_request| OpenPullRequest::Open {
+            .find(|pull_request| u64::try_from(pull_request.number) == Ok(number));
+        match listed {
+            Some(pull_request) => OpenPullRequest::Open {
                 head: pull_request.head_oid.clone(),
                 updated_at: pull_request.provider_updated_at,
-            })
+            },
+            None if self.open_listing_complete => OpenPullRequest::Gone,
+            None => OpenPullRequest::Unknown,
+        }
     }
 
     pub fn apply_loaded(

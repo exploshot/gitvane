@@ -55,6 +55,8 @@ pub struct TerminalView {
     search_query: Option<String>,
     search_summary: Option<(usize, usize)>,
     search_refreshing: bool,
+    search_stepping: bool,
+    search_refresh_due: bool,
     search_gate: LoadGate,
     font_size_px: f32,
     redacted: bool,
@@ -124,6 +126,8 @@ impl TerminalView {
             search_query: None,
             search_summary: None,
             search_refreshing: false,
+            search_stepping: false,
+            search_refresh_due: false,
             search_gate: LoadGate::default(),
             font_size_px,
             redacted: false,
@@ -164,6 +168,7 @@ impl TerminalView {
         self.visible = visible;
         if visible {
             self.session.snapshot(Rc::make_mut(&mut self.snapshot));
+            self.refresh_search_summary(cx);
             cx.notify();
         }
     }
@@ -210,6 +215,8 @@ impl TerminalView {
 
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.search_gate.begin();
+        self.search_stepping = false;
+        self.search_refresh_due = false;
         self.search_query = None;
         self.search_summary = None;
         self.set_search_hit(None, cx);
@@ -222,6 +229,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.search_gate.begin();
+        self.search_stepping = true;
         let session = self.session.clone();
         let query = query.to_owned();
         let from = self.search_hit;
@@ -235,10 +243,7 @@ impl TerminalView {
                 })
                 .await;
             let Some(view) = this.upgrade() else { return };
-            view.update(cx, |view, cx| match outcome {
-                Ok((hit, summary)) => view.apply_search_step(generation, hit, summary, cx),
-                Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
-            });
+            view.update(cx, |view, cx| view.apply_search_step(generation, outcome, cx));
         })
         .detach();
     }
@@ -246,29 +251,38 @@ impl TerminalView {
     fn apply_search_step(
         &mut self,
         generation: u64,
-        hit: Option<FindHit>,
-        summary: (Option<usize>, usize),
+        outcome: Result<(Option<FindHit>, (Option<usize>, usize)), Error>,
         cx: &mut Context<Self>,
     ) {
         if !self.search_gate.admits(generation) {
             return;
         }
-        self.set_search_hit(hit, cx);
-        self.search_summary = Some((summary.0.map_or(0, |index| index + 1), summary.1));
+        self.search_stepping = false;
+        match outcome {
+            Ok((hit, (position, total))) => {
+                self.set_search_hit(hit, cx);
+                self.search_summary = Some((position.map_or(0, |index| index + 1), total));
+            }
+            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+        }
+        self.run_due_search_refresh(cx);
+    }
+
+    fn run_due_search_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.search_refresh_due) {
+            self.refresh_search_summary(cx);
+        }
     }
 
     fn refresh_search_summary(&mut self, cx: &mut Context<Self>) {
-        let generation = self.search_gate.begin();
-        if self.search_refreshing {
-            return;
-        }
-        self.run_search_refresh(generation, cx);
-    }
-
-    fn run_search_refresh(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(query) = self.search_query.clone() else {
             return;
         };
+        if self.search_refreshing || self.search_stepping {
+            self.search_refresh_due = true;
+            return;
+        }
+        let generation = self.search_gate.current();
         self.search_refreshing = true;
         let session = self.session.clone();
         let current = self.search_hit;
@@ -296,10 +310,7 @@ impl TerminalView {
             Ok(_) => {}
             Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
         }
-        let latest = self.search_gate.current();
-        if latest != generation {
-            self.run_search_refresh(latest, cx);
-        }
+        self.run_due_search_refresh(cx);
     }
 
     fn pull_change(&mut self, cx: &mut Context<Self>) -> bool {

@@ -1623,3 +1623,19 @@ async fn stopping_every_preview_ends_a_start_that_is_still_fetching_guest_files(
         PreviewSessionOutcome::Absent
     );
 }
+
+#[test]
+fn the_base_takes_the_head_configuration_and_still_needs_its_own_approval() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let head = fixture.identity.clone();
+    let base = PreviewIdentity { revision: "b".repeat(PREVIEW_OID_BYTES), ..head.clone() };
+
+    fixture.service.copy_configuration(head.clone(), base.clone()).expect("copy");
+
+    let copied = fixture.service.settings(base.clone()).expect("read").expect("settings");
+    let source = fixture.service.settings(head).expect("read").expect("settings");
+    assert_eq!(copied.proposal, source.proposal);
+    assert_eq!(copied.local_authorization, None);
+    let other = PreviewIdentity { pull_request_id: "55".repeat(16), ..base.clone() };
+    fixture.service.copy_configuration(base, other).expect_err("another pull request");
+}

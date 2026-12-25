@@ -23,7 +23,7 @@ use shared_types::preview::{
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
-use shared_types::repository_configuration::ResolutionContext;
+use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 use tokio::sync::watch;
 
@@ -981,6 +981,24 @@ impl PreviewService {
             Ok(crate::preview_configuration::write_preview_configuration(&path, &proposal))
         })
         .await
+    }
+
+    pub fn copy_configuration(
+        &self,
+        source: PreviewIdentity,
+        target: PreviewIdentity,
+    ) -> Result<()> {
+        let running = self.live.lock().map_err(|_| state_error())?.contains_key(&target);
+        if running
+            || source.repository_identity != target.repository_identity
+            || source.pull_request_id != target.pull_request_id
+        {
+            return Err(invalid());
+        }
+        let proposal = self.settings(source)?.ok_or_else(invalid)?.proposal;
+        let prior = self.settings(target.clone())?.map(|settings| settings.proposal_sha256);
+        let layer = PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal };
+        self.save_proposals(target, vec![layer], ResolutionContext::default(), prior).map(|_| ())
     }
 
     pub async fn configuration_context(

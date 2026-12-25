@@ -1202,6 +1202,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "team-document.sync",
         "team-document.sync-peer",
         "team-document.serve",
+        "multiplan.presence",
         "feedback.submit",
         "store.compact",
         "store.export",

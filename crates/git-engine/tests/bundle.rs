@@ -5,6 +5,7 @@ use git_engine::{GitEnvironmentPolicy, bundle_create, bundle_fetch, bundle_verif
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use test_support::{commit_staged_to, stage_all, test_signature};
 
@@ -288,6 +289,14 @@ fn mine_bundle_header(
     read_bundle_header(&path)
 }
 
+fn distinct(
+    (prerequisites, heads): (Vec<String>, Vec<(String, String)>),
+) -> (Vec<String>, Vec<(String, String)>) {
+    let mut names = HashSet::new();
+    let heads = heads.into_iter().filter(|(_, name)| names.insert(name.clone())).collect();
+    (prerequisites, heads)
+}
+
 struct ArgumentFormCase {
     label: &'static str,
     revisions: Vec<String>,
@@ -309,6 +318,9 @@ fn create_matches_real_git_header_for_every_argument_form() {
     repo.branch("feat/sub", &base_commit, false).unwrap();
     repo.tag_lightweight("v1-light", base_commit.as_object(), false).unwrap();
     repo.tag("v1", base_commit.as_object(), &test_signature(), "annotated", false).unwrap();
+    let blob = repo.blob(b"tagged\n").unwrap();
+    repo.tag("blob", &repo.find_object(blob, None).unwrap(), &test_signature(), "blob", false)
+        .unwrap();
     repo.reference("refs/remotes/origin/main", base, true, "seed").unwrap();
     repo.reference_symbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/main", true, "seed")
         .unwrap();
@@ -395,8 +407,32 @@ fn create_matches_real_git_header_for_every_argument_form() {
             all: false,
             git_args: vec!["merged^@".to_owned()],
         },
+        ArgumentFormCase {
+            label: "all_without_an_annotated_tag",
+            revisions: vec!["^v1".to_owned()],
+            all: true,
+            git_args: vec!["--all".to_owned(), "^v1".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "all_without_the_commit_of_a_tag",
+            revisions: vec!["^v1^{}".to_owned()],
+            all: true,
+            git_args: vec!["--all".to_owned(), "^v1^{}".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "tag_of_an_excluded_commit",
+            revisions: vec!["v1".to_owned(), "^feature".to_owned()],
+            all: false,
+            git_args: vec!["v1".to_owned(), "^feature".to_owned()],
+        },
+        ArgumentFormCase {
+            label: "tagged_blob",
+            revisions: vec!["blob".to_owned(), "ahead".to_owned(), "HEAD".to_owned()],
+            all: false,
+            git_args: vec!["blob".to_owned(), "ahead".to_owned(), "HEAD".to_owned()],
+        },
     ];
-    assert_eq!(cases.len(), 12, "argument-form table must cover every case under review");
+    assert_eq!(cases.len(), 16, "argument-form table must cover every case under review");
 
     for case in cases {
         let mine = mine_bundle_header(
@@ -411,7 +447,7 @@ fn create_matches_real_git_header_for_every_argument_form() {
             &format!("real-{}.bundle", case.label),
             &case.git_args.iter().map(String::as_str).collect::<Vec<_>>(),
         );
-        assert_eq!(mine, real, "argument form {} diverges from real git", case.label);
+        assert_eq!(mine, distinct(real), "argument form {} diverges from real git", case.label);
     }
 }
 
@@ -527,10 +563,10 @@ fn fetch_into_a_shallow_repository_succeeds() {
     let source = Repository::init(&source_path).unwrap();
     write_file(&source_path, FILE, CONTENT);
     stage_all(&source);
-    commit_all(&source, "first", None);
+    let first = commit_all(&source, "first", None);
     write_file(&source_path, FILE, "second\n");
     stage_all(&source);
-    commit_all(&source, "second", None);
+    let second = commit_all(&source, "second", Some(first));
 
     let target_path = scratch_repo_path("bundle-shallow-target");
     std::fs::remove_dir_all(&target_path).ok();
@@ -541,7 +577,7 @@ fn fetch_into_a_shallow_repository_succeeds() {
             "--quiet",
             "--depth",
             "1",
-            source_path.to_str().unwrap(),
+            &format!("file://{}", source_path.display()),
             target_path.to_str().unwrap(),
         ],
     );
@@ -549,11 +585,11 @@ fn fetch_into_a_shallow_repository_succeeds() {
 
     write_file(&source_path, FILE, "third\n");
     stage_all(&source);
-    let third = commit_all(&source, "third", None);
+    let third = commit_all(&source, "third", Some(second));
     let bundle_path = source_path.join(BUNDLE_FILE);
     let request = BundleCreateRequest {
         file: bundle_path.to_str().unwrap().to_owned(),
-        revisions: Vec::new(),
+        revisions: vec![format!("^{second}")],
         all: true,
     };
     bundle_create(source_path.to_str().unwrap(), &request).unwrap();
@@ -563,4 +599,199 @@ fn fetch_into_a_shallow_repository_succeeds() {
     bundle_fetch(target_path.to_str().unwrap(), &fetch_request, ENV).unwrap();
     let target = Repository::open(&target_path).unwrap();
     assert!(target.find_commit(third).is_ok(), "the shallow target must gain the new commit");
+}
+
+struct Incoming {
+    source: Repository,
+    target: Repository,
+    target_path: PathBuf,
+    file: String,
+    base: git2::Oid,
+    tip: git2::Oid,
+}
+
+fn incoming(name: &str) -> Incoming {
+    let source_path = scratch_repo_path(name);
+    let source = Repository::init(&source_path).unwrap();
+    write_file(&source_path, FILE, CONTENT);
+    stage_all(&source);
+    let signature = test_signature();
+    let base = commit_staged_to(&source, Some("refs/heads/work"), &[], "base", &signature);
+    source
+        .tag("v1", source.find_commit(base).unwrap().as_object(), &signature, "v1", false)
+        .unwrap();
+    write_file(&source_path, FILE, "next\n");
+    stage_all(&source);
+    let tip = commit_staged_to(&source, Some("refs/heads/work"), &[base], "tip", &signature);
+    commit_staged_to(&source, Some("refs/heads/other"), &[base], "other", &signature);
+    let file = source_path.join(BUNDLE_FILE).to_str().unwrap().to_owned();
+    let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
+    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+    let target_path = scratch_repo_path(name);
+    let target = Repository::init(&target_path).unwrap();
+    Incoming { source, target, target_path, file, base, tip }
+}
+
+impl Incoming {
+    fn fetch_into(&self, path: &Path, refspecs: &[&str]) -> Result<(), Error> {
+        let refspecs = refspecs.iter().map(|refspec| (*refspec).to_owned()).collect();
+        let request = BundleFetchRequest { file: self.file.clone(), refspecs };
+        bundle_fetch(path.to_str().unwrap(), &request, ENV).map(drop)
+    }
+
+    fn fetch(&self, refspecs: &[&str]) -> Result<(), Error> {
+        self.fetch_into(&self.target_path, refspecs)
+    }
+
+    fn object_files(&self) -> Vec<String> {
+        let objects = self.target.commondir().join("objects");
+        let mut names: Vec<String> = [objects.clone(), objects.join("pack")]
+            .iter()
+            .flat_map(|directory| std::fs::read_dir(directory).unwrap())
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn refs(&self) -> Vec<(String, git2::Oid)> {
+        self.target
+            .references()
+            .unwrap()
+            .map(|reference| {
+                let reference = reference.unwrap();
+                (reference.name().unwrap().to_owned(), reference.target().unwrap())
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn fetch_from_a_linked_worktree_stores_the_pack_in_the_common_directory() {
+    let incoming = incoming("bundle-linked-worktree");
+    let signature = test_signature();
+    commit_staged_to(&incoming.target, Some("HEAD"), &[], "local", &signature);
+    let linked = scratch_repo_path("bundle-linked-worktree-checkout");
+    incoming.target.worktree("linked", &linked, None).unwrap();
+    incoming.fetch_into(&linked, &["work:refs/remotes/bundle/work"]).unwrap();
+    assert_eq!(incoming.target.refname_to_id("refs/remotes/bundle/work").unwrap(), incoming.tip);
+    assert!(incoming.target.find_commit(incoming.tip).is_ok());
+    let packs = incoming.object_files().iter().filter(|name| name.ends_with(".pack")).count();
+    assert_eq!(packs, 1);
+}
+
+#[test]
+fn fetch_refuses_a_head_whose_name_is_no_reference_name() {
+    for name in ["refs/heads/a..b", "refs/heads/x~1", "refs/heads/end.lock", "refs/heads/"] {
+        let incoming = incoming("bundle-bad-name");
+        let bytes = std::fs::read(&incoming.file).unwrap();
+        let mut hostile = format!("# v2 git bundle\n{} {name}\n\n", incoming.tip).into_bytes();
+        hostile.extend_from_slice(&bytes[pack_offset(Path::new(&incoming.file))..]);
+        std::fs::write(&incoming.file, hostile).unwrap();
+        let before = incoming.object_files();
+        let error = incoming.fetch(&[]).unwrap_err();
+        assert!(matches!(error, Error::BundleRefused { .. }), "{name}: {error}");
+        assert!(incoming.refs().is_empty(), "{name}");
+        assert_eq!(incoming.object_files(), before, "{name}");
+    }
+}
+
+#[test]
+fn fetch_expands_short_sources_and_refuses_a_missing_one() {
+    let incoming = incoming("bundle-short-sources");
+    let before = incoming.object_files();
+    for refspecs in [
+        &["work:refs/remotes/bundle/work", "missing:refs/remotes/bundle/missing"][..],
+        &["missing"],
+        &["work:refs/remotes/bundle/one", "other:refs/remotes/bundle/one"],
+        &["refs/heads/*:refs/remotes/bundle/one"],
+        &["refs/heads/*"],
+    ] {
+        let error = incoming.fetch(refspecs).unwrap_err();
+        assert!(matches!(error, Error::BundleRefused { .. }), "{refspecs:?}: {error}");
+        assert!(incoming.refs().is_empty(), "{refspecs:?}");
+        assert_eq!(incoming.object_files(), before, "{refspecs:?}");
+    }
+    let tag = incoming.source.refname_to_id("refs/tags/v1").unwrap();
+    incoming
+        .fetch(&["work:refs/remotes/bundle/work", "v1:refs/remotes/bundle/v1", "other"])
+        .unwrap();
+    assert_eq!(
+        incoming.refs(),
+        [
+            ("refs/remotes/bundle/v1".to_owned(), tag),
+            ("refs/remotes/bundle/work".to_owned(), incoming.tip)
+        ]
+    );
+}
+
+#[test]
+fn fetch_leaves_out_the_sources_of_a_negative_refspec() {
+    let incoming = incoming("bundle-negative");
+    incoming.fetch(&["refs/heads/*:refs/remotes/bundle/*", "^refs/heads/o*"]).unwrap();
+    assert_eq!(incoming.refs(), [("refs/remotes/bundle/work".to_owned(), incoming.tip)]);
+}
+
+#[test]
+fn fetch_refuses_an_update_that_is_no_fast_forward_and_moves_nothing() {
+    let incoming = incoming("bundle-not-fast-forward");
+    let moved = "refs/remotes/bundle/moved";
+    let tag = incoming.source.refname_to_id("refs/tags/v1").unwrap();
+    incoming.fetch(&[&format!("v1:{moved}")]).unwrap();
+    incoming.fetch(&[&format!("work:{moved}")]).unwrap();
+    assert_eq!(incoming.refs(), [(moved.to_owned(), incoming.tip)]);
+    let before = incoming.object_files();
+    for source in ["other", "v1"] {
+        let refspec = format!("{source}:{moved}");
+        let error = incoming.fetch(&["other:refs/remotes/bundle/fresh", &refspec]).unwrap_err();
+        assert!(matches!(error, Error::BundleRefused { .. }), "{source}: {error}");
+        assert_eq!(incoming.refs(), [(moved.to_owned(), incoming.tip)], "{source}");
+        assert_eq!(incoming.object_files(), before, "{source}");
+    }
+    assert_eq!(incoming.target.find_tag(tag).unwrap().target_id(), incoming.base);
+}
+
+#[test]
+fn verify_accepts_a_prerequisite_exactly_when_its_history_is_complete() {
+    let incoming = incoming("bundle-prerequisite");
+    let source_path = incoming.source.workdir().unwrap();
+    let file = source_path.join("incremental.bundle").to_str().unwrap().to_owned();
+    let request = BundleCreateRequest {
+        file: file.clone(),
+        revisions: vec!["work".to_owned(), "^v1".to_owned()],
+        all: false,
+    };
+    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+    let (prerequisites, _) = read_bundle_header(Path::new(&file));
+    assert_eq!(prerequisites, [incoming.base.to_string()]);
+    let target = incoming.target_path.to_str().unwrap();
+    let source_odb = incoming.source.odb().unwrap();
+    let target_odb = incoming.target.odb().unwrap();
+    let base = incoming.source.find_commit(incoming.base).unwrap();
+    let tree = base.tree().unwrap();
+    let blob = tree.get_name(FILE).unwrap().id();
+    for oid in [incoming.base, tree.id(), blob] {
+        let error = bundle_verify(target, &file).unwrap_err();
+        assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
+        let object = source_odb.read(oid).unwrap();
+        target_odb.write(object.kind(), object.data()).unwrap();
+    }
+    bundle_verify(target, &file).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn stored_files_have_the_modes_git_gives_them() {
+    use std::os::unix::fs::PermissionsExt;
+    let incoming = incoming("bundle-modes");
+    incoming.target.config().unwrap().set_str("core.sharedRepository", "0640").unwrap();
+    incoming.fetch(&[]).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let pack = incoming.target.commondir().join("objects/pack");
+    let modes: Vec<u32> =
+        std::fs::read_dir(pack).unwrap().map(|entry| mode(&entry.unwrap().path())).collect();
+    assert_eq!(modes, [0o440, 0o440]);
+    let plain = incoming.target_path.join("plain");
+    std::fs::write(&plain, "").unwrap();
+    assert_eq!(mode(Path::new(&incoming.file)), mode(&plain));
 }

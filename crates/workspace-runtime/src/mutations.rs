@@ -1121,7 +1121,10 @@ where
         )?)?,
     });
     let common = admission.common().to_path_buf();
-    let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
+    let interruption = if matches!(
+        &operation,
+        MutationOperation::PurgeHistory { .. } | MutationOperation::FinalizeHistoryPurge { .. }
+    ) {
         MutationInterruption::ResumableAtSafePoint
     } else {
         MutationInterruption::Unsupported
@@ -1800,10 +1803,12 @@ fn dispatch_mutation(
                 .map(MutationResult::UndoHistoryPurge)
         }
         MutationOperation::FinalizeHistoryPurge { purge_id } => {
-            git_engine::history_purge::finalize_history_purge(
+            git_engine::history_purge::finalize_history_purge_with_publication(
                 Path::new(path),
                 &purge_id,
                 environment,
+                progress,
+                begin_publication,
             )
             .map(MutationResult::FinalizeHistoryPurge)
         }

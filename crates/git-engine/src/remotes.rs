@@ -1418,7 +1418,7 @@ fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
     matched
 }
 
-fn excluded_by_refspecs(refspecs: &[String], name: &str) -> bool {
+pub(crate) fn excluded_by_refspecs(refspecs: &[String], name: &str) -> bool {
     refspecs
         .iter()
         .filter_map(|spec| spec.strip_prefix(REFSPEC_NEGATIVE_PREFIX))

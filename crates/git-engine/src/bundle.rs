@@ -3,14 +3,19 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{ObjectFormat, Oid, Repository};
+use git2::{ObjectFormat, ObjectType, Odb, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest, BundleHead, BundleReport};
+use tempfile::TempPath;
 
 use crate::GitEnvironmentPolicy;
-use crate::bundle_file::{self, BundleHeader};
-use crate::purge_repack::{Walker, is_partial_clone, shallow_boundaries};
-use crate::ref_transaction::transaction;
+use crate::bundle_file::{
+    self, BundleHeader, head_target, parse_bundle_oid, peeled_commit, refusal, refused,
+    selected_commits, tag_chain,
+};
+use crate::purge_repack::{Walker, is_partial_clone, sync_path};
+use crate::ref_transaction::{RefTransaction, transaction};
+use crate::remotes::excluded_by_refspecs;
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "bundle";
@@ -19,7 +24,12 @@ const FORCE_PREFIX: char = '+';
 const REFSPEC_SEPARATOR: char = ':';
 const DESTINATION_PREFIX: &str = "refs/remotes/bundle/";
 const DESTINATION_ESCAPE: &str = "..";
-const DEFAULT_REFSPEC: &str = "+refs/heads/*:refs/remotes/bundle/*";
+const DEFAULT_REFSPEC: &str = "refs/heads/*:refs/remotes/bundle/*";
+const NEGATIVE_PREFIX: char = '^';
+const WILDCARD: char = '*';
+const QUARANTINE_PREFIX: &str = "tmp_objdir-bundle-";
+const ALTERNATE_OF_QUARANTINE: &str = "..\n";
+const REFS_PER_TRANSACTION: usize = 128;
 const MAX_ARGUMENT_BYTES: usize = 4096;
 const MAX_ARGUMENTS: usize = 256;
 const PATH_NOT_ABSOLUTE: &str = "bundle path must be absolute";
@@ -36,7 +46,6 @@ const NO_REVISIONS: &str = "pass at least one revision range or all";
 const ALREADY_EXISTS: &str = "bundle file already exists";
 const PARENT_MISSING: &str = "bundle directory does not exist";
 const NOT_A_FILE: &str = "bundle path is not a regular file";
-const MALFORMED_HEAD: &str = "bundle lists a malformed head";
 
 pub fn bundle_create(
     repo_path: &str,
@@ -49,9 +58,8 @@ pub fn bundle_create(
     require_revision_arguments(&request.revisions)?;
     require_absent_file(&file, &request.file)?;
     let repository = open_repository(repo_path)?;
-    bundle_file::create(&repository, request, &file)?;
-    let header = bundle_file::read_header(&file, &request.file)?;
-    Ok(BundleReport { file: request.file.clone(), heads: header_to_heads(&header, &request.file)? })
+    let header = bundle_file::create(&repository, request, &file)?;
+    Ok(report(&request.file, header))
 }
 
 pub fn bundle_verify(repo_path: &str, file: &str) -> Result<BundleReport, Error> {
@@ -59,11 +67,8 @@ pub fn bundle_verify(repo_path: &str, file: &str) -> Result<BundleReport, Error>
     require_regular_file(&path, file)?;
     let repository = open_repository(repo_path)?;
     let header = bundle_file::read_header(&path, file)?;
-    require_matching_object_format(&repository, &header, file)?;
-    verify_prerequisites(&repository, &header, file)?;
-    let scratch = tempfile::tempdir().map_err(|error| refused(file, error.to_string()))?;
-    bundle_file::index_pack(&repository, &path, header.pack_offset, scratch.path(), file)?;
-    Ok(BundleReport { file: file.to_owned(), heads: header_to_heads(&header, file)? })
+    verify_header(&repository, &header, file)?;
+    Ok(report(file, header))
 }
 
 pub fn bundle_fetch(
@@ -72,34 +77,70 @@ pub fn bundle_fetch(
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
     let path = absolute_path(&request.file)?;
-    let file = &request.file;
+    let file = request.file.as_str();
     require_regular_file(&path, file)?;
     require_arguments(&request.refspecs)?;
     request.refspecs.iter().try_for_each(|refspec| require_bundle_destination(refspec))?;
     let repository = open_repository(repo_path)?;
     let header = bundle_file::read_header(&path, file)?;
-    require_matching_object_format(&repository, &header, file)?;
-    verify_prerequisites(&repository, &header, file)?;
-    let pack_directory = repository.path().join("objects").join("pack");
-    bundle_file::index_pack(&repository, &path, header.pack_offset, &pack_directory, file)?;
-    let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
-    odb.refresh().map_err(|error| git_err(OPERATION, error))?;
-    let updates = resolve_refspec_updates(&header, &request.refspecs);
-    if !updates.is_empty() {
-        let tips: Vec<Oid> = updates.iter().map(|(_, oid)| *oid).collect();
-        verify_reachable_from_tips(&repository, &tips, file)?;
-        apply_ref_updates(&repository, &updates, environment)?;
+    verify_header(&repository, &header, file)?;
+    let updates = resolve_refspec_updates(&header, &request.refspecs, file)?;
+
+    let objects = repository.commondir().join("objects");
+    let quarantine = quarantine_in(&objects).map_err(|error| refused(file, error.to_string()))?;
+    let quarantine_pack = quarantine.path().join("pack");
+    let name =
+        bundle_file::index_pack(&repository, &path, header.pack_offset, &quarantine_pack, file)
+            .map_err(|error| refusal(file, error))?;
+    let incoming =
+        Repository::open(repository.path()).map_err(|error| git_err(OPERATION, error))?;
+    let odb = Odb::open_ext(quarantine.path(), repository.object_format())
+        .map_err(|error| git_err(OPERATION, error))?;
+    incoming.set_odb(&odb).map_err(|error| git_err(OPERATION, error))?;
+    let tips: Vec<Oid> = header
+        .heads
+        .iter()
+        .map(|(_, oid)| *oid)
+        .chain(updates.iter().map(|update| update.oid))
+        .collect();
+    verify_connected(&incoming, &tips).map_err(|error| refusal(file, error))?;
+    let mut pending = Vec::new();
+    for update in updates {
+        if moves_reference(&incoming, &update, file)? {
+            pending.push(update);
+        }
     }
-    Ok(BundleReport { file: file.clone(), heads: header_to_heads(&header, file)? })
+
+    let mut installed = install_pack(&quarantine_pack, &objects.join("pack"), &name)
+        .map_err(|error| refused(file, error.to_string()))?;
+    sync_path(&objects.join("pack")).map_err(|error| refusal(file, error))?;
+    for updates in pending.chunks(REFS_PER_TRANSACTION) {
+        let refs = prepare_updates(&repository, &incoming, updates, environment, file)?;
+        if let Err(error) = keep_files(std::mem::take(&mut installed), file) {
+            return Err(refs.abort(error));
+        }
+        refs.finish()?;
+    }
+    keep_files(installed, file)?;
+    Ok(report(file, header))
 }
 
-fn header_to_heads(header: &BundleHeader, file: &str) -> Result<Vec<BundleHead>, Error> {
-    let mut heads = Vec::with_capacity(header.heads.len());
-    for (name_bytes, oid) in &header.heads {
-        let name = std::str::from_utf8(name_bytes).map_err(|_| refused(file, MALFORMED_HEAD))?;
-        heads.push(BundleHead { ref_name: name.to_owned(), oid: oid.to_string() });
+fn report(file: &str, header: BundleHeader) -> BundleReport {
+    let heads = header
+        .heads
+        .into_iter()
+        .map(|(ref_name, oid)| BundleHead { ref_name, oid: oid.to_string() })
+        .collect();
+    BundleReport { file: file.to_owned(), heads }
+}
+
+fn verify_header(repo: &Repository, header: &BundleHeader, file: &str) -> Result<(), Error> {
+    require_matching_object_format(repo, header, file)?;
+    for oid in &header.prerequisites {
+        repo.find_commit(*oid)
+            .map_err(|error| refused(file, format!("missing prerequisite {oid}: {error}")))?;
     }
-    Ok(heads)
+    verify_connected(repo, &header.prerequisites).map_err(|error| refusal(file, error))
 }
 
 fn require_matching_object_format(
@@ -115,76 +156,188 @@ fn require_matching_object_format(
     }
 }
 
-fn verify_prerequisites(repo: &Repository, header: &BundleHeader, file: &str) -> Result<(), Error> {
-    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
-    for oid in &header.prerequisites {
-        if !odb.exists(*oid) {
-            return Err(refused(file, format!("missing prerequisite {oid}")));
+fn reference_tips(repo: &Repository) -> Result<Vec<Oid>, Error> {
+    let mut tips: Vec<Oid> = head_target(repo)?.into_iter().collect();
+    for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
+        tips.extend(reference.map_err(|error| git_err(OPERATION, error))?.target());
+    }
+    tips.sort_unstable();
+    tips.dedup();
+    Ok(tips)
+}
+
+fn verify_connected(repo: &Repository, tips: &[Oid]) -> Result<(), Error> {
+    if tips.is_empty() {
+        return Ok(());
+    }
+    let commits = selected_commits(repo, tips, &reference_tips(repo)?)?;
+    let mut walker = Walker::with_partial_clone(repo, commits.clone(), is_partial_clone(repo)?);
+    for oid in &commits {
+        walker.enqueue(*oid)?;
+    }
+    for tip in tips {
+        let (_, target) = tag_chain(repo, *tip)?;
+        if target.kind() != Some(ObjectType::Commit) {
+            walker.enqueue(target.id())?;
         }
+    }
+    walker.drain(&|| Ok(()))
+}
+
+struct RefUpdate {
+    source: String,
+    name: String,
+    oid: Oid,
+    force: bool,
+}
+
+fn resolve_source(header: &BundleHeader, source: &str, file: &str) -> Result<(String, Oid), Error> {
+    for candidate in [
+        source.to_owned(),
+        format!("refs/{source}"),
+        format!("refs/tags/{source}"),
+        format!("refs/heads/{source}"),
+        format!("refs/remotes/{source}"),
+        format!("refs/remotes/{source}/HEAD"),
+    ] {
+        if let Some((_, oid)) = header.heads.iter().find(|(name, _)| *name == candidate) {
+            return Ok((candidate, *oid));
+        }
+    }
+    match parse_bundle_oid(source, header.sha256, file) {
+        Ok(oid) => Ok((source.to_owned(), oid)),
+        Err(_) => Err(refused(file, format!("bundle has no source {source}"))),
+    }
+}
+
+fn expand_pattern(name: &str, source: &str, destination: &str) -> Option<String> {
+    let (source_prefix, source_suffix) = source.split_once(WILDCARD)?;
+    let (prefix, suffix) = destination.split_once(WILDCARD)?;
+    let matched = name.strip_prefix(source_prefix)?.strip_suffix(source_suffix)?;
+    Some(format!("{prefix}{matched}{suffix}"))
+}
+
+fn resolve_refspec_updates(
+    header: &BundleHeader,
+    refspecs: &[String],
+    file: &str,
+) -> Result<Vec<RefUpdate>, Error> {
+    let force = refspecs.is_empty();
+    let default = [DEFAULT_REFSPEC.to_owned()];
+    let refspecs: &[String] = if force { &default } else { refspecs };
+    let wildcards = |pattern: &str| pattern.matches(WILDCARD).count();
+    let mut found = Vec::new();
+    for refspec in refspecs {
+        let (source, destination) = match refspec.split_once(REFSPEC_SEPARATOR) {
+            Some((source, destination)) => (source, Some(destination)),
+            None => (refspec.as_str(), None),
+        };
+        let is_negative = source.starts_with(NEGATIVE_PREFIX);
+        match (wildcards(source), destination) {
+            (0 | 1, None) if is_negative => {}
+            (0, None) => {
+                resolve_source(header, source, file)?;
+            }
+            (0, Some(destination)) if !is_negative && wildcards(destination) == 0 => {
+                let (source, oid) = resolve_source(header, source, file)?;
+                found.push(RefUpdate { source, name: destination.to_owned(), oid, force });
+            }
+            (1, Some(destination)) if !is_negative && wildcards(destination) == 1 => {
+                found.extend(header.heads.iter().filter_map(|(head, oid)| {
+                    let name = expand_pattern(head, source, destination)?;
+                    Some(RefUpdate { source: head.clone(), name, oid: *oid, force })
+                }));
+            }
+            _ => return Err(refused(file, format!("invalid refspec {refspec}"))),
+        }
+    }
+    found.retain(|update| !excluded_by_refspecs(refspecs, &update.source));
+    let mut updates: BTreeMap<String, RefUpdate> = BTreeMap::new();
+    for update in found {
+        if !Reference::is_valid_name(&update.name) {
+            return Err(refused(file, format!("invalid destination {}", update.name)));
+        }
+        if let Some(other) = updates.get(&update.name)
+            && other.source != update.source
+        {
+            return Err(refused(
+                file,
+                format!("{} and {} both go to {}", other.source, update.source, update.name),
+            ));
+        }
+        updates.insert(update.name.clone(), update);
+    }
+    Ok(updates.into_values().collect())
+}
+
+fn moves_reference(repo: &Repository, update: &RefUpdate, file: &str) -> Result<bool, Error> {
+    let reference = match repo.find_reference(&update.name) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(true),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let current = reference
+        .target()
+        .ok_or_else(|| refused(file, format!("destination {} is symbolic", update.name)))?;
+    if current == update.oid {
+        return Ok(false);
+    }
+    if update.force {
+        return Ok(true);
+    }
+    if let (Some(old), Some(new)) =
+        (peeled_commit(repo, current)?, peeled_commit(repo, update.oid)?)
+        && old != new
+        && !repo.graph_descendant_of(new, old).map_err(|error| git_err(OPERATION, error))?
+    {
+        return Err(refused(file, format!("non-fast-forward update of {}", update.name)));
+    }
+    Ok(true)
+}
+
+fn prepare_updates<'repo>(
+    repo: &'repo Repository,
+    incoming: &Repository,
+    updates: &[RefUpdate],
+    environment: GitEnvironmentPolicy,
+    file: &str,
+) -> Result<RefTransaction<'repo>, Error> {
+    let mut refs = transaction(repo, environment, OPERATION)?;
+    for update in updates {
+        refs.lock_ref(&update.name)?;
+        moves_reference(incoming, update, file)?;
+        refs.set_target(&update.name, update.oid, None, BUNDLE_FETCH_MESSAGE)?;
+    }
+    refs.prepare()
+}
+
+fn quarantine_in(objects: &Path) -> std::io::Result<tempfile::TempDir> {
+    let quarantine = tempfile::Builder::new().prefix(QUARANTINE_PREFIX).tempdir_in(objects)?;
+    let info = quarantine.path().join("info");
+    fs::create_dir(&info)?;
+    fs::write(info.join("alternates"), ALTERNATE_OF_QUARANTINE)?;
+    Ok(quarantine)
+}
+
+fn install_pack(source: &Path, directory: &Path, name: &str) -> std::io::Result<Vec<TempPath>> {
+    fs::create_dir_all(directory)?;
+    let mut installed = Vec::new();
+    for extension in ["pack", "idx"] {
+        let file_name = format!("pack-{name}.{extension}");
+        let destination = directory.join(&file_name);
+        if !destination.try_exists()? {
+            fs::rename(source.join(file_name), &destination)?;
+            installed.push(TempPath::try_from_path(destination)?);
+        }
+    }
+    Ok(installed)
+}
+
+fn keep_files(files: Vec<TempPath>, file: &str) -> Result<(), Error> {
+    for path in files {
+        path.keep().map_err(|error| refused(file, error.to_string()))?;
     }
     Ok(())
-}
-
-fn verify_reachable_from_tips(repo: &Repository, tips: &[Oid], file: &str) -> Result<(), Error> {
-    let wrap = |error: Error| refused(file, error.to_string());
-    let shallow = shallow_boundaries(repo).map_err(wrap)?;
-    let partial_clone = is_partial_clone(repo).map_err(wrap)?;
-    let mut walker = Walker::with_partial_clone(repo, shallow, partial_clone);
-    for tip in tips {
-        walker.enqueue(*tip).map_err(wrap)?;
-    }
-    walker.drain(&|| Ok(())).map_err(wrap)
-}
-
-fn strip_force(refspec: &str) -> &str {
-    refspec.strip_prefix(FORCE_PREFIX).unwrap_or(refspec)
-}
-
-fn expand_refspec(
-    bundle_name: &str,
-    source_pattern: &str,
-    destination_pattern: &str,
-) -> Option<String> {
-    match (source_pattern.strip_suffix('*'), destination_pattern.strip_suffix('*')) {
-        (Some(source_prefix), Some(destination_prefix)) => bundle_name
-            .strip_prefix(source_prefix)
-            .map(|suffix| format!("{destination_prefix}{suffix}")),
-        (None, None) => (bundle_name == source_pattern).then(|| destination_pattern.to_owned()),
-        _ => None,
-    }
-}
-
-fn resolve_refspec_updates(header: &BundleHeader, refspecs: &[String]) -> Vec<(String, Oid)> {
-    let effective: Vec<&str> = if refspecs.is_empty() {
-        vec![DEFAULT_REFSPEC]
-    } else {
-        refspecs.iter().map(String::as_str).collect()
-    };
-    let mut updates: BTreeMap<String, Oid> = BTreeMap::new();
-    for refspec in effective {
-        let refspec = strip_force(refspec);
-        let Some((source, destination)) = refspec.split_once(REFSPEC_SEPARATOR) else { continue };
-        for (name_bytes, oid) in &header.heads {
-            let Ok(name) = std::str::from_utf8(name_bytes) else { continue };
-            if let Some(destination_name) = expand_refspec(name, source, destination) {
-                updates.insert(destination_name, *oid);
-            }
-        }
-    }
-    updates.into_iter().collect()
-}
-
-fn apply_ref_updates(
-    repo: &Repository,
-    updates: &[(String, Oid)],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut txn = transaction(repo, environment, OPERATION)?;
-    for (name, oid) in updates {
-        txn.lock_ref(name)?;
-        txn.set_target(name, *oid, None, BUNDLE_FETCH_MESSAGE)?;
-    }
-    txn.finish()
 }
 
 fn absolute_path(file: &str) -> Result<PathBuf, Error> {
@@ -248,10 +401,6 @@ fn require_bundle_destination(refspec: &str) -> Result<(), Error> {
         return Ok(());
     }
     Err(Error::BundleDestinationRefused { destination: destination.to_owned() })
-}
-
-fn refused(file: &str, detail: impl Into<String>) -> Error {
-    Error::BundleRefused { file: file.to_owned(), detail: detail.into() }
 }
 
 fn require_absent_file(path: &Path, file: &str) -> Result<(), Error> {

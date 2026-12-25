@@ -74,7 +74,10 @@ pub(crate) fn publish_streamed(
 ) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
     check_destination_is_safe(path, create_new)?;
-    let mut temporary = tempfile::Builder::new().tempfile_in(parent)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(NEW_FILE_MODE));
+    let mut temporary = builder.tempfile_in(parent)?;
     write(temporary.as_file_mut())?;
     sync_file(temporary.as_file())?;
     check_destination_is_safe(path, create_new)?;

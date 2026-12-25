@@ -76,7 +76,6 @@ pub mod token_scope;
 pub mod transport;
 mod wire;
 pub use wire::MAX_PROSE_BYTES;
-pub mod youtrack;
 
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,

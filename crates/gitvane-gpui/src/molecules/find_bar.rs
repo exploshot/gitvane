@@ -63,7 +63,8 @@ pub fn find_bar(
         .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
+        .flex_wrap()
         .gap(px(theme::SPACE_8_PX))
-        .child(field(trailing).flex_1().min_w_0())
-        .child(scope)
+        .child(field(trailing).flex_1().min_w(px(theme::FIND_FIELD_MIN_WIDTH_PX)))
+        .child(scope.flex_none())
 }

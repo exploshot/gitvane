@@ -285,9 +285,8 @@ fn the_pick_lines_box_stays_inside_its_column_in_a_narrow_window() {
 }
 
 #[test]
-fn a_long_conflicting_line_keeps_its_button_inside_the_pick_lines_column() {
-    const LONG_LINE: &str =
-        "this-is-a-single-very-long-conflicting-line-that-does-not-fit-the-pick-lines-column";
+fn a_long_conflicting_lines_text_ends_inside_the_buttons_padding() {
+    const LONG_LINE: &str = "this-is-a-single-very-long-conflicting-line-that-does-not-fit-the-pick-lines-column-and-keeps-going-for-a-lot-longer-than-that-column-could-ever-be";
 
     let root = tempfile::tempdir().expect("root");
     let tokio = Runtime::new().expect("tokio runtime");
@@ -297,13 +296,24 @@ fn a_long_conflicting_line_keeps_its_button_inside_the_pick_lines_column() {
 
     let section = support::bounds(window, CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
         .expect("line picker section never rendered");
-    let selector = conflict_hunk_line_id(0, CONFLICT_PANE_OURS_SLUG, 0).to_string();
-    let line_button =
-        support::bounds(window, selector).expect("the long line button never rendered");
+    let button_selector = conflict_hunk_line_id(0, CONFLICT_PANE_OURS_SLUG, 0).to_string();
+    let line_button = support::bounds(window, button_selector.clone())
+        .expect("the long line button never rendered");
+    let label_selector = format!("{button_selector}-label");
+    let label =
+        support::bounds(window, label_selector).expect("the long line label never rendered");
+
     assert!(
         line_button.right() <= section.right(),
         "the long line button right edge {:?} escapes its column right edge {:?}",
         line_button.right(),
         section.right()
+    );
+    assert!(
+        label.right() < line_button.right(),
+        "the label right edge {:?} must end before the button's own right edge {:?} \
+         to leave its padding visible",
+        label.right(),
+        line_button.right()
     );
 }

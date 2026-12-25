@@ -181,7 +181,6 @@ fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
     for (name, count) in [("origin/feature", 1), ("fork/feature", 2)] {
         assert_eq!(warning.branches[name], count);
     }
-    assert!(warning.last_fetched_at.is_some());
     assert!(warning.last_fetched_unix.is_some());
 }
 
@@ -207,7 +206,7 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     let own = preview.remote_rewrite.unwrap();
     assert_eq!(own.published_commits, 2);
     assert!(own.own_branch);
-    assert!(own.warning_text().contains("(2 on origin/feature, 2 on origin/anchor)"));
+    assert!(own.warning_text(None).contains("(2 on origin/feature, 2 on origin/anchor)"));
     assert_eq!(own.touches_default_branch, Some(false));
     repo.reference(ORIGIN_MAIN, fixture.tip, true, "fixture").unwrap();
     let preview =
@@ -228,14 +227,13 @@ fn the_short_note_names_the_consequence_before_the_shortened_branches() {
         branches: ["origin/feature", "origin/main", "origin/release"]
             .map(|name| (name.to_owned(), 1))
             .into(),
-        last_fetched_at: None,
         last_fetched_unix: None,
         touches_default_branch: Some(true),
         own_branch: false,
         rewritten_branch: Some("main".to_owned()),
     };
     assert_eq!(
-        rewrite.summary_text(),
+        rewrite.summary_text(None),
         "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
          this. 1 commit is already on origin/main and 2 more."
     );

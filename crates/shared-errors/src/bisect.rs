@@ -28,4 +28,6 @@ pub enum BisectRejection {
         "automatic runs require a bisect started by GitVane in its own worktree; use gv bisect start, or use git bisect run for a bisect started elsewhere or in the main checkout"
     )]
     RunRequiresOwnWorktree,
+    #[error("the bisect range has more possible commits than can be shown")]
+    TooManyPossibleCommits,
 }

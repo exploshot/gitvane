@@ -14,6 +14,8 @@ mod blame_picture;
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../commit_composer_layout.rs"]
+mod commit_composer_layout;
 #[path = "../commit_detail.rs"]
 mod commit_detail;
 #[path = "../commit_graph.rs"]

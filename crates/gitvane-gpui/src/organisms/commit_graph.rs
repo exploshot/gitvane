@@ -187,7 +187,7 @@ fn commit_item(
             heat: props.model.snapshot().and_then(|snapshot| {
                 props.heat.percent(snapshot, (props.model.origin() + view.index) as u64)
             }),
-            bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref()).copied()),
+            bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref())),
         },
         props.columns,
         menu,

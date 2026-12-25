@@ -206,10 +206,12 @@ async fn preview(
     let result =
         target.read(ReadOperation::PreviewBranchIntegration { source_ref, target_ref }).await?;
     expect_read!(result, PreviewBranchIntegration(preview), PREVIEW_COMMAND);
-    Output::new(PREVIEW_COMMAND, &preview, preview_text(&preview))
+    let now =
+        providers::contract::time::Clock::unix_seconds(&providers::contract::time::SystemClock)?;
+    Output::new(PREVIEW_COMMAND, &preview, preview_text(&preview, now))
 }
 
-fn preview_text(preview: &BranchIntegrationPreview) -> String {
+fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
     let mut text = format!(
         "Integrate {} at {}\n",
         views::sanitize(&preview.source_ref),
@@ -227,7 +229,11 @@ fn preview_text(preview: &BranchIntegrationPreview) -> String {
         let rebase = match candidate
             .remote_rewrite
             .as_ref()
-            .map(shared_types::RemoteRewrite::warning_text)
+            .map(|warning| {
+                let fetch_note =
+                    gitvane_core::relative_time::fetch_relative(warning.last_fetched_unix, now);
+                warning.warning_text(fetch_note.as_deref())
+            })
             .filter(|warning| !warning.is_empty())
         {
             Some(warning) => format!("{rebase}. {warning}"),

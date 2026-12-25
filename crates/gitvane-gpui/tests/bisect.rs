@@ -8,7 +8,9 @@ use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID,
     commit_bisect_mark_selector, commit_row_selector, context_item_id, palette_row_selector,
 };
-use gitvane_gpui::model::{BisectRunLocation, BisectRunModel, BisectRunStage};
+use gitvane_gpui::model::{
+    BisectRunLocation, BisectRunModel, BisectRunStage, CommitPullRequestsOutcome,
+};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::OpenCommandPalette;
 use gpui::{
@@ -206,24 +208,44 @@ fn bisect_bar_appearing_and_disappearing_keeps_the_graph_in_place() {
     );
 }
 
+fn first_bisect_commit(repository: &Path, bad: &str, good: &str) -> String {
+    let text = git(repository, &["rev-list", "--bisect-vars", bad, "--not", good]);
+    text.lines()
+        .find_map(|line| {
+            line.strip_prefix("bisect_rev=").map(|value| value.trim_matches('\'').to_owned())
+        })
+        .expect("bisect_rev in rev-list --bisect-vars output")
+}
+
 #[test]
-fn testing_marks_the_remaining_range_and_clears_on_stop() {
+fn testing_marks_the_remaining_range_but_not_a_commit_outside_it_and_clears_on_stop() {
     let (root, repository) = fixture(COMMITS);
     let bad = git(&repository, &["rev-parse", "HEAD"]);
     let good = git(&repository, &["rev-parse", "HEAD~20"]);
-    let untested = git(&repository, &["rev-parse", "HEAD~10"]);
+    let outside = git(&repository, &["rev-parse", "HEAD~25"]);
     git(&repository, &["bisect", "start", &bad, &good]);
+    let current = first_bisect_commit(&repository, &bad, &good);
+    let possible = (1..20)
+        .map(|offset| git(&repository, &["rev-parse", &format!("HEAD~{offset}")]))
+        .find(|sha| sha != &current)
+        .expect("a commit other than the midpoint");
+
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
+    wait_for_row(window, &outside);
     repository_mount::wait_until(window, "the possible mark never appeared", |window| {
-        support::bounds(window, commit_bisect_mark_selector(&untested)).is_some()
+        support::bounds(window, commit_bisect_mark_selector(&possible)).is_some()
     });
+    assert!(
+        support::bounds(window, commit_bisect_mark_selector(&outside)).is_none(),
+        "a commit outside the good/bad range must not carry a bisect mark"
+    );
 
     git(&repository, &["bisect", "reset"]);
     repository_mount::wait_until(window, "the possible mark never cleared", |window| {
-        support::bounds(window, commit_bisect_mark_selector(&untested)).is_none()
+        support::bounds(window, commit_bisect_mark_selector(&possible)).is_none()
     });
 }
 
@@ -469,30 +491,84 @@ fn a_form_closed_while_the_choice_is_saved_stays_closed() {
     assert!(!model.awaits(saving), "a save of the closed form must not answer the new one");
 }
 
-#[test]
-fn a_found_commits_pull_request_arrives_without_moving_the_result_layout() {
-    let (root, repository) = fixture(2);
-    let bad = git(&repository, &["rev-parse", "HEAD"]);
-    let good = git(&repository, &["rev-parse", "HEAD~2"]);
-    git(&repository, &["bisect", "start", &bad, &good]);
-    git(&repository, &["bisect", "bad"]);
+struct ResultProbe {
+    found_commit: String,
+    pull_requests: Option<CommitPullRequestsOutcome>,
+    tested_scroll: gpui::ScrollHandle,
+    candidate_scroll: gpui::ScrollHandle,
+    focus: gpui::FocusHandle,
+}
 
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-
-    repository_mount::wait_until(window, "the bisect result never opened", |window| {
-        support::bounds(window, BISECT_RESULT_SELECTOR.to_owned()).is_some()
-    });
-    let before = support::bounds(window, BISECT_RESULT_CLOSE_ID.to_owned())
-        .expect("close button bounds before the pull request arrives");
-
-    for _ in 0..20 {
-        support::redraw(window);
-        std::thread::sleep(std::time::Duration::from_millis(25));
+impl ResultProbe {
+    fn new(
+        found_commit: String,
+        pull_requests: Option<CommitPullRequestsOutcome>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        Self {
+            found_commit,
+            pull_requests,
+            tested_scroll: gpui::ScrollHandle::default(),
+            candidate_scroll: gpui::ScrollHandle::default(),
+            focus: cx.focus_handle(),
+        }
     }
-    let after = support::bounds(window, BISECT_RESULT_CLOSE_ID.to_owned())
-        .expect("close button bounds after the pull request arrives");
+}
+
+impl gpui::Render for ResultProbe {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let result =
+            gitvane_gpui::model::BisectResultView::Found { commit: self.found_commit.clone() };
+        let handler: gitvane_gpui::atoms::ActionHandler<gitvane_gpui::model::BisectResultAction> =
+            std::rc::Rc::new(|_, _| {});
+        gitvane_gpui::organisms::bisect_result_modal(
+            &gitvane_gpui::organisms::BisectResultProps {
+                marks: &[],
+                result: &result,
+                result_commit: None,
+                commit_name: &|sha: &str| sha.to_owned(),
+                pull_requests: self.pull_requests.as_ref(),
+                revert_target: None,
+                revert_confirm: None,
+                tested_scroll: &self.tested_scroll,
+                candidate_scroll: &self.candidate_scroll,
+                focus: &self.focus,
+            },
+            &handler,
+        )
+    }
+}
+
+fn fake_pull_request() -> CommitPullRequestsOutcome {
+    CommitPullRequestsOutcome::Found(vec![
+        providers::contract::commit_pull_requests::CommitPullRequest {
+            number: 42,
+            title: "Fix the regression".to_owned(),
+            state: providers::contract::dto::ChangeRequestState::Open,
+            web_url: "https://example.test/pr/42".to_owned(),
+            merged: false,
+            base_branch: "main".to_owned(),
+        },
+    ])
+}
+
+#[test]
+fn a_found_commits_pull_request_arriving_does_not_move_the_results_close_button() {
+    let mut cx = TestAppContext::single();
+    let (_loading, window_loading) =
+        cx.add_window_view(|_, cx| ResultProbe::new("deadbeef".to_owned(), None, cx));
+    let before = support::bounds(window_loading, BISECT_RESULT_CLOSE_ID.to_owned())
+        .expect("close button never rendered while the pull request is loading");
+
+    let (_arrived, window_arrived) = cx.add_window_view(|_, cx| {
+        ResultProbe::new("deadbeef".to_owned(), Some(fake_pull_request()), cx)
+    });
+    let after = support::bounds(window_arrived, BISECT_RESULT_CLOSE_ID.to_owned())
+        .expect("close button never rendered once the pull request arrived");
 
     assert_eq!(before, after, "the close button moved when the pull request result arrived");
 }

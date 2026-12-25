@@ -529,7 +529,7 @@ fn bisect_vars_oracle(path: &Path, bad: Oid, good: Oid) -> (String, u32, u32) {
 }
 
 #[test]
-fn preview_start_and_a_step_find_the_right_commit_in_a_ten_thousand_commit_history() {
+fn a_full_bisect_run_over_ten_thousand_commits_finds_the_predetermined_bug_within_reported_steps() {
     const TOTAL: usize = 10_000;
     const FIRST_BAD_INDEX: usize = 6_000;
     let scratch = init_repo("bisect-scale");
@@ -561,19 +561,146 @@ fn preview_start_and_a_step_find_the_right_commit_in_a_ten_thousand_commit_histo
     assert_eq!(preview.commits, oracle_remaining);
     assert_eq!(preview.steps, Some(oracle_steps));
 
-    let state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    let mut state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
     assert_eq!(state.current.as_deref(), Some(oracle_commit.as_str()));
     assert!(matches!(state.phase, BisectPhase::Testing));
 
-    let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
-    let verdict = if is_descendant_or_equal(repo, current, bug) {
-        BisectVerdict::Bad
-    } else {
-        BisectVerdict::Good
-    };
-    let stepped = step(repo_path, &state, verdict);
-    assert_ne!(stepped.current, state.current);
-    assert!(matches!(stepped.phase, BisectPhase::Testing));
+    let mut steps_taken = 0;
+    for _ in 0..oracle_steps {
+        if matches!(state.phase, BisectPhase::Found { .. }) {
+            break;
+        }
+        let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
+        let verdict = if is_descendant_or_equal(repo, current, bug) {
+            BisectVerdict::Bad
+        } else {
+            BisectVerdict::Good
+        };
+        state = step(repo_path, &state, verdict);
+        steps_taken += 1;
+    }
+    match &state.phase {
+        BisectPhase::Found { commit } => assert_eq!(commit, &bug.to_string()),
+        other => {
+            panic!("expected Found within {oracle_steps} steps, got {other:?} after {steps_taken}")
+        }
+    }
+    assert!(
+        steps_taken <= oracle_steps,
+        "{steps_taken} steps taken, expected at most {oracle_steps}"
+    );
 
-    stop_with_backup(repo_path, &stepped.worktree_path);
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn possible_bisect_commits_excludes_skipped_and_respects_paths() {
+    let scratch = init_repo("bisect-possible-paths");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mut tip = good;
+    let mut commits = Vec::new();
+    for index in 1..=6 {
+        let files: [(&str, &str); 1] =
+            if index % 2 == 0 { [(TRACKED_FILE, "touched")] } else { [("other.txt", "touched")] };
+        tip = commit_child_tree(repo, None, tip, &files, &format!("c{index}"), &sig);
+        commits.push(tip);
+    }
+    let bad = tip;
+    let repo_path = scratch.path();
+    let good_text = vec![good.to_string()];
+
+    let all = git_engine::possible_bisect_commits(
+        repo_path,
+        &bad.to_string(),
+        &good_text,
+        &[],
+        false,
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(all.len(), 6);
+
+    let skipped = vec![commits[2].to_string()];
+    let minus_skipped = git_engine::possible_bisect_commits(
+        repo_path,
+        &bad.to_string(),
+        &good_text,
+        &skipped,
+        false,
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(minus_skipped.len(), 5);
+    assert!(!minus_skipped.contains(&commits[2].to_string()));
+
+    let paths = vec![TRACKED_FILE.to_owned()];
+    let path_limited = git_engine::possible_bisect_commits(
+        repo_path,
+        &bad.to_string(),
+        &good_text,
+        &[],
+        false,
+        &paths,
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(path_limited.len(), 3);
+}
+
+#[test]
+fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
+    let scratch = init_repo("bisect-possible-first-parent");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mainline = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "mainline", &sig);
+    let side = commit_child_tree(repo, None, good, &[("side.txt", "1")], "side", &sig);
+    let mainline_commit = repo.find_commit(mainline).unwrap();
+    let side_commit = repo.find_commit(side).unwrap();
+    let merge_tree = {
+        let mut builder = repo.treebuilder(Some(&mainline_commit.tree().unwrap())).unwrap();
+        let blob = repo.blob(b"merged").unwrap();
+        builder.insert("merged.txt", blob, 0o100644).unwrap();
+        repo.find_tree(builder.write().unwrap()).unwrap()
+    };
+    let bad = repo
+        .commit(None, &sig, &sig, "merge", &merge_tree, &[&mainline_commit, &side_commit])
+        .unwrap();
+    let repo_path = scratch.path();
+    let good_text = vec![good.to_string()];
+
+    let first_parent_only = git_engine::possible_bisect_commits(
+        repo_path,
+        &bad.to_string(),
+        &good_text,
+        &[],
+        true,
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(first_parent_only.contains(&mainline.to_string()));
+    assert!(first_parent_only.contains(&bad.to_string()));
+    assert!(!first_parent_only.contains(&side.to_string()));
+
+    let full = git_engine::possible_bisect_commits(
+        repo_path,
+        &bad.to_string(),
+        &good_text,
+        &[],
+        false,
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(full.contains(&side.to_string()));
 }

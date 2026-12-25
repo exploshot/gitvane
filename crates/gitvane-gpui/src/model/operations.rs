@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::SystemTime;
 
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
@@ -12,6 +13,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
 use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
 use super::repository::{OperationKind, RepositoryData};
+use super::times::{epoch_seconds, fetch_relative};
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,11 +279,11 @@ impl IntegrationDialog {
     }
 
     pub fn rewrite_warning(&self) -> Option<String> {
-        self.candidate()?
-            .remote_rewrite
-            .as_ref()
-            .map(shared_types::RemoteRewrite::warning_text)
-            .filter(|text| !text.is_empty())
+        let warning = self.candidate()?.remote_rewrite.as_ref()?;
+        let now = epoch_seconds(SystemTime::now());
+        let fetch_note = fetch_relative(warning.last_fetched_unix, now);
+        let text = warning.warning_text(fetch_note.as_deref());
+        (!text.is_empty()).then_some(text)
     }
 
     pub fn moved_commits(&self) -> &[String] {

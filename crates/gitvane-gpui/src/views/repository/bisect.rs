@@ -3,7 +3,9 @@ use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict
 use workspace_runtime::bisect_run::BisectRunEnd;
 
 use crate::element_ids::BISECT_STOP_CONFIRMATION;
-use crate::model::{BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal};
+use crate::model::{
+    BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal, PossibleBisectQuery,
+};
 use crate::organisms::discard_confirmation;
 use crate::runtime::bisect::BisectRunEvent;
 
@@ -29,7 +31,7 @@ impl RepositoryView {
     pub(super) fn refresh_bisect_marks(&mut self) {
         let open_path = self.path.to_string_lossy();
         self.bisect_marks_cache = match primary_bisect(self.bisect_states(), &open_path) {
-            Some((state, _)) => bisect_marks(state, &self.graph),
+            Some((state, _)) => bisect_marks(state, self.bisect.possible_range.possible()),
             None => BisectMarks::default(),
         };
     }
@@ -37,14 +39,17 @@ impl RepositoryView {
     pub(super) fn sync_bisect(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
         let open_path = self.path.to_string_lossy();
         let primary = primary_bisect(&data.bisect_states, &open_path);
+        let state = primary.map(|(state, _)| state);
+        if let Some((generation, query)) = self.bisect.possible_range.refresh(state) {
+            self.load_possible_bisect_commits(query, generation, cx);
+        }
         self.bisect_marks_cache = match primary {
-            Some((state, _)) => bisect_marks(state, &self.graph),
+            Some((state, _)) => bisect_marks(state, self.bisect.possible_range.possible()),
             None => BisectMarks::default(),
         };
         self.management.set_bisecting(
             own_bisect_worktree_paths(&data.bisect_states).into_iter().map(str::to_owned).collect(),
         );
-        let state = primary.map(|(state, _)| state);
         if self.bisect.note_state(state) {
             self.bisect_result_modal.open();
         }
@@ -54,6 +59,31 @@ impl RepositoryView {
         {
             self.load_bisect_pull_requests(commit, cx);
         }
+    }
+
+    fn load_possible_bisect_commits(
+        &mut self,
+        query: PossibleBisectQuery,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.path.clone();
+        let loading = self.runtime.read_operation(
+            path,
+            ReadOperation::PossibleBisectCommits {
+                bad: query.bad,
+                good: query.good,
+                skipped: query.skipped,
+                first_parent: query.first_parent,
+                paths: query.paths,
+            },
+            ReadResult::into_possible_bisect_commits,
+        );
+        self.spawn_restore(loading, cx, move |view, outcome, cx| {
+            view.bisect.possible_range.resolve(generation, outcome.unwrap_or_default());
+            view.refresh_bisect_marks();
+            cx.notify();
+        });
     }
 
     fn bisect_commit_ref(&self, sha: &str) -> Option<BisectCommitRef<'_>> {

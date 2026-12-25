@@ -354,7 +354,6 @@ fn line_toggle(
         )
         .max_w_full()
         .min_w_0()
-        .truncate()
         .hint(label),
     )
 }

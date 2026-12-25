@@ -655,18 +655,28 @@ async fn untrusted_messages_are_fenced_filtered_and_bounded_instead_of_instructi
 #[tokio::test]
 async fn an_unusable_rules_file_is_left_out_with_its_reason() {
     let repository = Repository {
-        rules: vec![CommitMessageRule {
-            source: ".gitmessage".to_owned(),
-            content: String::new(),
-            omission: Some(MaterialOmission::TooLarge),
-        }],
+        rules: vec![
+            CommitMessageRule {
+                source: ".gitmessage".to_owned(),
+                content: String::new(),
+                omission: Some(MaterialOmission::TooLarge),
+            },
+            CommitMessageRule {
+                source: ".env".to_owned(),
+                content: "GREETING=walnut".to_owned(),
+                omission: None,
+            },
+        ],
         ..Repository::staged(DiffTarget::IndexToHead)
     };
     let gathered = repository.gather(false, new_hint()).await.expect("material");
     let collected =
         gitvane_core::ai_help::collect_material(gathered.material, AI_HELP_MAX_MATERIAL_BYTES)
             .expect("collected");
-    assert_eq!(collected.omitted.len(), 1);
+    assert_eq!(collected.omitted.len(), 2);
     assert_eq!(collected.omitted[0].path, "/commit message/rules: .gitmessage");
     assert_eq!(collected.omitted[0].reason, MaterialOmission::TooLarge);
+    assert_eq!(collected.omitted[1].path, "/commit message/rules: .env");
+    assert_eq!(collected.omitted[1].reason, MaterialOmission::SecretLooking);
+    assert!(!collected.text.contains("walnut"));
 }

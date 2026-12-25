@@ -141,10 +141,11 @@ fn material_from_diff(files: &[DiffFile]) -> Vec<MaterialCandidate> {
 }
 
 fn rule_candidate(rule: CommitMessageRule) -> MaterialCandidate {
+    let secret = is_secret_path(&rule.source).then_some(MaterialOmission::SecretLooking);
     MaterialCandidate {
         path: format!("{RULE_ENTRY_PREFIX}{}", rule.source),
         content: rule.content.into_bytes(),
-        omission: rule.omission,
+        omission: rule.omission.or(secret),
     }
 }
 

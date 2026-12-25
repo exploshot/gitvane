@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -302,8 +301,8 @@ fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
             partial_clone = true;
         }
         if name.eq_ignore_ascii_case(REFSTORAGE_EXTENSION) {
-            reftable =
-                entry.value().is_some_and(|value| value.eq_ignore_ascii_case(REFTABLE_VALUE));
+            let value = entry.value().map_err(|error| git_err(OPERATION, error))?;
+            reftable = value.eq_ignore_ascii_case(REFTABLE_VALUE);
         }
     }
     let sparse_index = match config.get_bool(SPARSE_INDEX_CONFIG) {

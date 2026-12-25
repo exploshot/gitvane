@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::{CommitPullRequest, CommitPullRequests};
+use shared_errors::{Error, Result};
 use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
@@ -83,6 +84,16 @@ fn possible_range_fingerprint(state: &BisectState) -> String {
     )
 }
 
+fn possible_query(state: &BisectState) -> Option<PossibleBisectQuery> {
+    Some(PossibleBisectQuery {
+        bad: state.bad.first()?.clone(),
+        good: state.good.clone(),
+        skipped: state.skipped.clone(),
+        first_parent: state.first_parent,
+        paths: state.paths.clone()?,
+    })
+}
+
 #[derive(Default)]
 pub struct BisectPossibleRange {
     fingerprint: Option<String>,
@@ -97,7 +108,8 @@ impl BisectPossibleRange {
 
     pub fn refresh(&mut self, state: Option<&BisectState>) -> Option<(u64, PossibleBisectQuery)> {
         let testing = state.filter(|state| matches!(state.phase, BisectPhase::Testing));
-        let Some(state) = testing else {
+        let query = testing.and_then(possible_query);
+        let (Some(state), Some(query)) = (testing, query) else {
             self.clear();
             return None;
         };
@@ -106,27 +118,29 @@ impl BisectPossibleRange {
             return None;
         }
         self.fingerprint = Some(fingerprint);
-        self.possible = Arc::new(HashSet::new());
-        let query = PossibleBisectQuery {
-            bad: state.bad.first().cloned().unwrap_or_default(),
-            good: state.good.clone(),
-            skipped: state.skipped.clone(),
-            first_parent: state.first_parent,
-            paths: state.paths.clone().unwrap_or_default(),
-        };
         Some((self.loads.begin(), query))
     }
 
     fn clear(&mut self) {
-        self.fingerprint = None;
-        if !self.possible.is_empty() {
+        if self.fingerprint.take().is_some() {
+            self.loads.begin();
             self.possible = Arc::new(HashSet::new());
         }
     }
 
-    pub fn resolve(&mut self, generation: u64, commits: Vec<String>) {
-        if self.loads.admits(generation) {
-            self.possible = Arc::new(commits.into_iter().collect());
+    pub fn resolve(&mut self, generation: u64, outcome: Result<Vec<String>>) -> Option<Error> {
+        if !self.loads.admits(generation) {
+            return None;
+        }
+        match outcome {
+            Ok(commits) => {
+                self.possible = Arc::new(commits.into_iter().collect());
+                None
+            }
+            Err(error) => {
+                self.possible = Arc::new(HashSet::new());
+                Some(error)
+            }
         }
     }
 }

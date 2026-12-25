@@ -13,7 +13,7 @@ use shared_types::bisect::{
 
 use crate::GitEnvironmentPolicy;
 use crate::git_environment::{capture_capped_output_cancellable, git_command};
-use crate::validation::is_canonical_oid;
+use crate::validation::{canonical_oid, is_canonical_oid};
 
 pub(super) const READ_OPERATION: &str = "read_bisect_state";
 pub(super) const BISECT_ADMIN_PREFIX: &str = "gitvane-bisect-";
@@ -31,11 +31,11 @@ const BISECT_EXPECTED_REV_FILE: &str = "BISECT_EXPECTED_REV";
 const BISECT_SMALL_FILE_MAX_BYTES: u64 = 4096;
 const BISECT_LOG_MAX_BYTES: u64 = 1024 * 1024;
 const MAX_REV_LIST_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
-const BISECT_OID_LINE_BYTES: usize = 48;
-const MAX_POSSIBLE_BISECT_OUTPUT_BYTES: usize = (MAX_BISECT_CANDIDATES + 1) * BISECT_OID_LINE_BYTES;
+const BISECT_OID_LINE_BYTES: usize = 65;
 const MAX_BISECT_STDERR_BYTES: usize = 64 * 1024;
 const MAX_ERROR_CHARS: usize = 4096;
 const SKIP_TERM: &str = "skip";
+const POSSIBLE_COMMIT_INVALID: &str = "a bisect range takes full commit ids only";
 const PATH_SEPARATOR_TOKEN: &str = "--";
 const SKIPPED_WALL_LINE: &str = "# only skipped commits left to test";
 
@@ -417,12 +417,17 @@ pub(super) fn possible_commits(
     skipped: &[String],
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
+    canonical_oid(query.bad, POSSIBLE_COMMIT_INVALID)?;
+    for commit in query.good {
+        canonical_oid(commit, POSSIBLE_COMMIT_INVALID)?;
+    }
+    let max_lines = MAX_BISECT_CANDIDATES.saturating_add(skipped.len()).saturating_add(1);
     let stdout = run_git_bisect_query(
         repo,
         environment,
-        &["rev-list"],
+        &["rev-list", &format!("--max-count={max_lines}")],
         query,
-        MAX_POSSIBLE_BISECT_OUTPUT_BYTES,
+        max_lines.saturating_mul(BISECT_OID_LINE_BYTES),
         checkpoint,
     )?;
     let skip: HashSet<&str> = skipped.iter().map(String::as_str).collect();

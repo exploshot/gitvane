@@ -47,7 +47,7 @@ pub fn button(
         gpui::FontWeight::MEDIUM
     };
     let label = label.into();
-    let label_selector = format!("{selector}-label");
+    let label_selector = selector.clone();
     named(
         pressable(
             div()
@@ -67,7 +67,7 @@ pub fn button(
                         .min_w_0()
                         .truncate()
                         .child(label.clone())
-                        .debug_selector(move || label_selector.clone()),
+                        .debug_selector(move || format!("{label_selector}-label")),
                 ),
             id,
             on_click,

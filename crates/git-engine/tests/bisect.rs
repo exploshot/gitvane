@@ -704,3 +704,27 @@ fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
     .unwrap();
     assert!(full.contains(&side.to_string()));
 }
+
+#[test]
+fn possible_bisect_commits_refuses_anything_but_full_commit_ids() {
+    let scratch = init_repo("bisect-possible-arguments");
+    let sig = test_signature();
+    let tip = commit_blob_tree(&scratch.repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig)
+        .to_string();
+    let output = scratch.path.join("written.txt");
+    let injected = format!("--output={}", output.display());
+    for (bad, good) in [(injected.as_str(), tip.as_str()), (tip.as_str(), injected.as_str())] {
+        let refused = git_engine::possible_bisect_commits(
+            scratch.path(),
+            bad,
+            &[good.to_owned()],
+            &[],
+            false,
+            &[],
+            ENV,
+            &|| Ok(()),
+        );
+        assert!(matches!(refused, Err(Error::Validation { .. })));
+    }
+    assert!(!output.exists());
+}

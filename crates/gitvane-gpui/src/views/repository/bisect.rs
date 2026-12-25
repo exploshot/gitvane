@@ -80,7 +80,9 @@ impl RepositoryView {
             ReadResult::into_possible_bisect_commits,
         );
         self.spawn_restore(loading, cx, move |view, outcome, cx| {
-            view.bisect.possible_range.resolve(generation, outcome.unwrap_or_default());
+            if let Some(error) = view.bisect.possible_range.resolve(generation, outcome) {
+                view.report_command_error(copy::BISECT_POSSIBLE_FAILED, &error, cx);
+            }
             view.refresh_bisect_marks();
             cx.notify();
         });

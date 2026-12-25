@@ -624,10 +624,12 @@ gpui-linux-binary:
 	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
 
 GPUI_BUNDLE_TARGET ?= linux
+GPUI_BUNDLE_APP ?=
+GPUI_BUNDLE_DAEMONS ?=
 
 gpui-bundle:
 	@set -eu; \
-	case "$(GPUI_BUNDLE_TARGET)" in linux|macos) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux or macos' >&2; exit 1;; esac; \
+	case "$(GPUI_BUNDLE_TARGET)" in linux|macos|macos-app|macos-daemons) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux, macos, macos-app or macos-daemons' >&2; exit 1;; esac; \
 	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
 	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
@@ -636,14 +638,21 @@ gpui-bundle:
 	$(GATE_PRECOMMAND) mkdir -p dist; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-bundle.XXXXXX); \
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
-	if [ "$(GPUI_BUNDLE_TARGET)" = linux ]; then \
-		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle"; \
-	else \
-		$(GPUI_MACOS_PREPARE) secrets=''; \
+	case "$(GPUI_BUNDLE_TARGET)" in \
+	linux) \
+		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+	macos-app) \
+		$(GPUI_MACOS_PREPARE) $(DAGGER_RUN) gpui-macos-app --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+	macos-daemons) \
+		$(DAGGER_RUN) gpui-macos-daemons --source=. --source-revision="$$revision" export --path="$$temporary/bundle";; \
+	macos) \
+		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_DAEMONS)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --daemons="$(GPUI_BUNDLE_DAEMONS)"; \
+		else $(GPUI_MACOS_PREPARE) set -- --macos-sdk="$$sdk" $(RELEASE_TAG_ARG); fi; \
+		secrets=''; \
 		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \
 			if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ]; then secrets="$$secrets --app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY"; fi; fi; \
-		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) $$secrets export --path="$$temporary/bundle"; \
-	fi; \
+		$(DAGGER_RUN) gpui-macos-bundle --source=. "$$@" --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $$secrets export --path="$$temporary/bundle";; \
+	esac; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \
 	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"; \

@@ -96,13 +96,17 @@ class LeaseSizingTests(unittest.TestCase):
 
     def test_release_artifacts_compile_serially_inside_one_lease(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        body = method_body(source, 'gpuiMacosReleaseBinaryBody')
-        self.assertIn('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)', body)
-        self.assertNotIn('Promise.all', body)
-        self.assertLess(body.index('() => builder.sync()'),
-                         body.index('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)'))
-        self.assertIn('this.macosDaemonBundleBody(', body)
-        self.assertIn('this.daemonBuildBody(', body)
+        whole = method_body(source, 'gpuiMacosReleaseBinaryBody')
+        daemons = method_body(source, 'gpuiMacosDaemonsBody')
+        for body in (whole, daemons):
+            self.assertNotIn('Promise.all', body)
+        self.assertLess(whole.index('this.gpuiMacosAppBody('), whole.index('this.gpuiMacosDaemonsBody('))
+        self.assertIn('this.gpuiMacosJoined(', whole)
+        self.assertIn('() => builder.sync()', method_body(source, 'gpuiMacosAppBody'))
+        self.assertIn('this.daemonBuildBody(', daemons)
+        joined = method_body(source, 'gpuiMacosJoined')
+        self.assertIn('this.macosDaemonBundleBody(', joined)
+        self.assertIn('MACOS_PART_REVISION_MISMATCH', joined)
 
     def test_release_targets_request_a_broker_lease_even_with_a_pinned_engine(self):
         source = (ROOT / 'Makefile').read_text()

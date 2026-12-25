@@ -940,5 +940,6 @@ define_error_codes! {
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::AnswerMalformed } => "commit_suggestion_answer_malformed", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::MergeInProgress } => "commit_suggestion_merge_in_progress", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::NoCommitToAmend } => "commit_suggestion_no_commit_to_amend", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::PreviousSuggestionMalformed } => "commit_suggestion_previous_malformed", InvalidInput,
     Error::CommitSuggestion { .. } => "commit_suggestion_refused", Refused,
 }

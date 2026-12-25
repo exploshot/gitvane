@@ -2,8 +2,10 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 
 use gitvane_core::commit_suggestion::{
-    author_style, build_instruction, check_amend_target, check_not_merging, material_from_diff,
-    prepare_commit_suggestion, send_commit_suggestion, ticket_from_branch, validate_hint,
+    author_style, build_instruction, check_amend_target, check_not_merging,
+    material_from_commit_rules, material_from_diff, parse_previous_suggestion,
+    prepare_commit_suggestion, send_commit_suggestion, stored_ticket_from_branch,
+    ticket_from_branch, validate_hint,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::AiHelpConsentState;
@@ -31,6 +33,11 @@ const CONFIRM_OPERATION: &str = "commit_suggest_confirm";
 const PAID_NOTE: &str = "this request may cost money\n";
 const LOCAL_NOTE: &str = "this request costs nothing (local service)\n";
 const LEFT_OUT_NONE: &str = "nothing was left out\n";
+const SIZE_CONFIRM_PROMPT: &str = "\nSend this much? [y/N] ";
+const SIZE_CONFIRM_REQUIRED: &str =
+    "commit --suggest requires a terminal confirmation or --yes before sending this size";
+const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
+const NO_MODEL_NAME: &str = "unknown model";
 
 pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     let Target::Local(local) = target else {
@@ -53,7 +60,8 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         Some(again) => again.into(),
         None => CommitSuggestionHintKind::New,
     };
-    let hint = CommitSuggestionHint { kind, typed_text: args.suggest_hint.clone(), previous: None };
+    let previous = args.suggest_previous.as_deref().map(parse_previous_suggestion).transpose()?;
+    let hint = CommitSuggestionHint { kind, typed_text: args.suggest_hint.clone(), previous };
     validate_hint(&hint)?;
 
     let (files, amend_old_message) = if args.amend {
@@ -65,7 +73,13 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
             .into_diff()?;
         (diff, None)
     };
-    let material = material_from_diff(&files);
+    let mut material = material_from_diff(&files);
+    let staged_paths = material.iter().map(|candidate| candidate.path.clone()).collect();
+
+    let rules =
+        target.read(ReadOperation::CommitMessageRules {}).await?.into_commit_message_rules()?;
+    let has_commit_rules = !rules.is_empty();
+    material.extend(material_from_commit_rules(&rules));
 
     let history_request =
         GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: SAMPLE_LIMIT };
@@ -76,24 +90,26 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     let author_commits: Vec<_> =
         page.nodes.into_iter().filter(|node| node.author.email == identity.email).collect();
     let style = author_style(&author_commits);
-    let staged_paths = material.iter().map(|candidate| candidate.path.clone()).collect();
     let sample = message_insights::sample(&author_commits, staged_paths, true);
     let insights = message_insights::analyze_sample(&sample, None);
     let branch_text = match status.head.as_deref() {
         Some(branch) => branch,
         None => "",
     };
-    let ticket = ticket_from_branch(branch_text, &insights.ticket_keys);
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let bindings = store::get_repository_tracker_bindings(&store, local.path())?;
+    let ticket = stored_ticket_from_branch(branch_text, &bindings)
+        .or_else(|| ticket_from_branch(branch_text, &insights.ticket_keys));
     let instruction = build_instruction(
         &insights,
         &style,
         ticket.as_deref(),
         &hint,
         amend_old_message.as_deref(),
+        has_commit_rules,
     );
 
     let repository = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
-    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let (_sender, cancel) = tokio::sync::watch::channel(false);
     let prepared =
         prepare_commit_suggestion(Arc::clone(&store), repository, instruction, material).await?;
@@ -115,6 +131,15 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         ""
     };
     let left_out = format_left_out(&details.omitted, &details.shortened);
+    let size_must_be_shown = details.size_must_be_shown;
+    let request_bytes = details.request_bytes;
+    let estimated_tokens = details.estimated_tokens;
+    let prepared = if size_must_be_shown {
+        confirm_size(request_bytes, estimated_tokens, args.yes)?;
+        prepared.size_shown()
+    } else {
+        prepared
+    };
 
     let (message, response) = send_commit_suggestion(Arc::clone(&store), prepared, cancel).await?;
     let mut text = format!("{}\n", views::sanitize(&message.title));
@@ -123,13 +148,16 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
     }
     text.push_str(cost_note);
     text.push_str(&left_out);
-    text.push_str(&format!(
-        "model: {}, time: {:.1}s\n",
-        response.model,
-        response.elapsed_ms as f64 / 1000.0
-    ));
+    let model = match response.model.as_deref() {
+        Some(model) => model,
+        None => NO_MODEL_NAME,
+    };
+    text.push_str(&format!("model: {model}, time: {:.1}s\n", response.elapsed_ms as f64 / 1000.0));
     if response.cut_off {
         text.push_str("the answer was cut off before it finished\n");
+    }
+    if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
+        text.push_str(&format!("{paid_use_unsaved}\n"));
     }
     confirm_commit(&text, args.yes)?;
 
@@ -188,17 +216,29 @@ async fn amend_material(target: &Target) -> Result<(Vec<DiffFile>, Option<String
         .into_iter()
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: head_sha.clone() })?;
-    let diff_target = match commit.parents.first() {
-        Some(parent) => {
-            DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: head_sha.clone() }
+    let files = match commit.parents.first() {
+        Some(parent) => target
+            .read(ReadOperation::Diff {
+                target: DiffTarget::TreeToIndex { old_sha: parent.clone() },
+            })
+            .await?
+            .into_diff()?,
+        None => {
+            let old_files = target
+                .read(ReadOperation::Diff {
+                    target: DiffTarget::EmptyTreeToTree { new_sha: head_sha.clone() },
+                })
+                .await?
+                .into_diff()?;
+            let new_files = target
+                .read(ReadOperation::Diff { target: DiffTarget::IndexToHead })
+                .await?
+                .into_diff()?;
+            let mut files = old_files;
+            files.extend(new_files);
+            files
         }
-        None => DiffTarget::EmptyTreeToTree { new_sha: head_sha.clone() },
     };
-    let old_files = target.read(ReadOperation::Diff { target: diff_target }).await?.into_diff()?;
-    let new_files =
-        target.read(ReadOperation::Diff { target: DiffTarget::IndexToHead }).await?.into_diff()?;
-    let mut files = old_files;
-    files.extend(new_files);
     let old_message = match &commit.body {
         Some(body) if !body.is_empty() => format!("{}\n\n{body}", commit.summary),
         _ => commit.summary.clone(),
@@ -231,6 +271,36 @@ fn format_left_out(
     text
 }
 
+fn confirm_yes_no(
+    yes: bool,
+    prompt: &str,
+    required_reason: &str,
+    declined_reason: &str,
+) -> Result<(), Failure> {
+    let failure = |error: io::Error| Error::Repo {
+        operation: CONFIRM_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    };
+    let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
+    if !interactive && !yes {
+        return Err(Error::Validation { reason: required_reason.to_owned() }.into());
+    }
+    if yes {
+        return Ok(());
+    }
+    let mut stderr = io::stderr();
+    stderr.write_all(prompt.as_bytes()).map_err(failure)?;
+    stderr.flush().map_err(failure)?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).map_err(failure)?;
+    if answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes") {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: declined_reason.to_owned() }.into())
+    }
+}
+
 fn confirm_commit(text: &str, yes: bool) -> Result<(), Failure> {
     let failure = |error: io::Error| Error::Repo {
         operation: CONFIRM_OPERATION,
@@ -239,21 +309,16 @@ fn confirm_commit(text: &str, yes: bool) -> Result<(), Failure> {
     };
     print!("{text}");
     io::stdout().flush().map_err(failure)?;
-    let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
-    if !interactive && !yes {
-        return Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into());
-    }
-    if yes {
-        return Ok(());
-    }
-    let mut stderr = io::stderr();
-    stderr.write_all(CONFIRM_PROMPT.as_bytes()).map_err(failure)?;
-    stderr.flush().map_err(failure)?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer).map_err(failure)?;
-    if answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes") {
-        Ok(())
-    } else {
-        Err(Error::Validation { reason: CONFIRM_DECLINED.to_owned() }.into())
-    }
+    confirm_yes_no(yes, CONFIRM_PROMPT, CONFIRM_REQUIRED, CONFIRM_DECLINED)
+}
+
+fn confirm_size(request_bytes: usize, estimated_tokens: usize, yes: bool) -> Result<(), Failure> {
+    let failure = |error: io::Error| Error::Repo {
+        operation: CONFIRM_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    };
+    println!("this request is {request_bytes} bytes (about {estimated_tokens} estimated tokens)");
+    io::stdout().flush().map_err(failure)?;
+    confirm_yes_no(yes, SIZE_CONFIRM_PROMPT, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED)
 }

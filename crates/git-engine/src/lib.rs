@@ -27,6 +27,8 @@ pub use commit_churn::commit_churn;
 mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
+mod commit_message_rules;
+pub use commit_message_rules::commit_message_rules;
 mod bundle;
 mod caller_config;
 mod capped_output;

@@ -568,7 +568,7 @@ fn mcp_hides_commit_suggest_from_agents() {
     let tools = listed["result"]["tools"].as_array().expect("MCP tools");
     let commit = tools.iter().find(|tool| tool["name"] == "commit").expect("commit tool");
     let properties = &commit["inputSchema"]["properties"];
-    for hidden in ["suggest", "suggest_hint", "suggest_again"] {
+    for hidden in ["suggest", "suggest_hint", "suggest_again", "suggest_previous"] {
         assert!(properties[hidden].is_null(), "{hidden} must not be offered to agents: {commit}");
     }
     let required = commit["inputSchema"]["required"].as_array().expect("required list");

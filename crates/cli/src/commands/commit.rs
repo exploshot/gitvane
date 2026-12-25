@@ -35,6 +35,7 @@ const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given"
 const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; needs --yes or a terminal to commit. Never offered to agents (see NGG-4380)";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
 const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
+const SUGGEST_PREVIOUS_HELP: &str = "The last printed suggestion (title, a blank line, then an optional body); required with --suggest-again";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum SuggestAgainArg {
@@ -75,6 +76,19 @@ pub struct CommitArgs {
     pub suggest_hint: Option<String>,
     #[arg(long, value_enum, help = SUGGEST_AGAIN_HELP, requires = "suggest")]
     pub suggest_again: Option<SuggestAgainArg>,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = SUGGEST_PREVIOUS_HELP,
+        requires = "suggest",
+        required_if_eq_any = [
+            ("suggest_again", "again"),
+            ("suggest_again", "shorter"),
+            ("suggest_again", "more-detail"),
+        ],
+        value_parser = parse_text,
+    )]
+    pub suggest_previous: Option<String>,
 }
 
 pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {

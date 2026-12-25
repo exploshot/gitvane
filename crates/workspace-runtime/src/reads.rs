@@ -10,7 +10,8 @@ use shared_types::{
     DependencyTreeView, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
 };
 use shared_types::{
-    CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
+    CommitIdentity, CommitMessageRule, ContextTargetState, DestructiveOperation,
+    OperationConsequence,
 };
 use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
@@ -336,6 +337,7 @@ pub enum ReadOperation {
     },
 
     CommitIdentity {},
+    CommitMessageRules {},
     DestructivePreview {
         operation: DestructiveOperation,
     },
@@ -588,6 +590,7 @@ pub enum ReadResult {
     Changelog(crate::changelog::ChangelogReport),
 
     CommitIdentity(Option<CommitIdentity>),
+    CommitMessageRules(Vec<CommitMessageRule>),
     DestructivePreview(OperationConsequence),
     ContextTarget(ContextTargetState),
     UnmergedBranches(Vec<String>),
@@ -710,6 +713,7 @@ impl ReadOperation {
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
+            Self::CommitMessageRules { .. } => "get_commit_message_rules",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::ContextTarget { .. } => "inspect_context_target",
             Self::UnmergedBranches { .. } => "get_unmerged_branches",
@@ -834,6 +838,7 @@ impl ReadOperation {
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
+            Self::CommitMessageRules { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. }
             | Self::UnmergedBranches { .. }
@@ -860,7 +865,8 @@ impl ReadOperation {
                 DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => GitOperationKind::Read,
                 DiffTarget::TreeToTree { .. }
                 | DiffTarget::EmptyTreeToTree { .. }
-                | DiffTarget::TreeToWorkdir { .. } => GitOperationKind::BackgroundRead,
+                | DiffTarget::TreeToWorkdir { .. }
+                | DiffTarget::TreeToIndex { .. } => GitOperationKind::BackgroundRead,
             },
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
@@ -959,6 +965,7 @@ impl ReadResult {
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
+        into_commit_message_rules => CommitMessageRules: Vec<CommitMessageRule>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_context_target => ContextTarget: ContextTargetState,
         into_unmerged_branches => UnmergedBranches: Vec<String>,
@@ -1109,6 +1116,7 @@ impl ReadResult {
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::Changelog(_), ReadOperation::Changelog { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
+                | (Self::CommitMessageRules(_), ReadOperation::CommitMessageRules { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
                 | (Self::UnmergedBranches(_), ReadOperation::UnmergedBranches { .. })
@@ -2072,6 +2080,9 @@ fn dispatch_read(
 
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
+        }
+        ReadOperation::CommitMessageRules {} => {
+            git_engine::commit_message_rules(path, environment).map(ReadResult::CommitMessageRules)
         }
         ReadOperation::CommitPatch { commit_oid } => {
             git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)

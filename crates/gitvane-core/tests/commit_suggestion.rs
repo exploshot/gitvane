@@ -1,11 +1,12 @@
 use gitvane_core::commit_suggestion::{
-    author_style, check_not_merging, material_from_diff, parse_suggested_message,
-    ticket_from_branch, validate_hint,
+    author_style, check_not_merging, material_from_diff, parse_previous_suggestion,
+    parse_suggested_message, stored_ticket_from_branch, ticket_from_branch, validate_hint,
 };
 use shared_errors::{CommitSuggestionRefusal, Error};
 use shared_types::commit_suggestion::{CommitSuggestionHint, CommitSuggestionHintKind};
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, Signature,
+    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
+    RepositoryTrackerBinding, Signature,
 };
 
 fn signature(email: &str) -> Signature {
@@ -225,6 +226,44 @@ fn ticket_from_branch_combines_a_bare_number_with_the_single_known_project() {
 fn ticket_from_branch_recognises_a_full_key_already_in_the_branch_name() {
     let keys = vec!["NGG".to_owned()];
     assert_eq!(ticket_from_branch("fix/NGG-99-bug", &keys), Some("NGG-99".to_owned()));
+}
+
+#[test]
+fn stored_ticket_from_branch_prefers_the_bound_tracker_prefix() {
+    let bindings = vec![RepositoryTrackerBinding {
+        repository_path: "repo".to_owned(),
+        connection_id: "connection".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    }];
+    assert_eq!(
+        stored_ticket_from_branch("feat/4380-suggest-message", &bindings),
+        Some("NGG-4380".to_owned())
+    );
+    assert_eq!(stored_ticket_from_branch("feat/4380-suggest-message", &[]), None);
+    assert_eq!(
+        stored_ticket_from_branch("fix/NGG-99-bug", &[]),
+        Some("NGG-99".to_owned()),
+        "a fully written ticket key needs no bound prefix"
+    );
+}
+
+#[test]
+fn parse_previous_suggestion_reads_title_and_body() {
+    let message = parse_previous_suggestion("fix: title\n\nbody text").expect("parsed");
+    assert_eq!(message.title, "fix: title");
+    assert_eq!(message.body.as_deref(), Some("body text"));
+
+    let title_only = parse_previous_suggestion("fix: title only").expect("parsed");
+    assert_eq!(title_only.title, "fix: title only");
+    assert_eq!(title_only.body, None);
+}
+
+#[test]
+fn parse_previous_suggestion_rejects_an_empty_title() {
+    expect_refusal(
+        parse_previous_suggestion("\n\nbody").expect_err("empty title"),
+        CommitSuggestionRefusal::PreviousSuggestionMalformed,
+    );
 }
 
 #[test]

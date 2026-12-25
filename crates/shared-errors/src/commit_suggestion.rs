@@ -13,4 +13,6 @@ pub enum CommitSuggestionRefusal {
     AnswerMalformed,
     #[error("commit suggestions run only against a local repository; see NGG-4380")]
     RemoteWorkspaceUnsupported,
+    #[error("--suggest-previous needs a title, a blank line, then an optional body")]
+    PreviousSuggestionMalformed,
 }

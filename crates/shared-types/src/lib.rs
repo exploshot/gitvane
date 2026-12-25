@@ -434,6 +434,13 @@ pub struct CommitIdentity {
     pub email: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMessageRule {
+    pub source: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {
@@ -897,6 +904,10 @@ pub enum DiffTarget {
     #[serde(rename_all = "camelCase")]
     TreeToWorkdir {
         sha: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    TreeToIndex {
+        old_sha: String,
     },
 }
 

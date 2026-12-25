@@ -13,7 +13,9 @@ use rustix::io::Errno;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
 
-use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
+use crate::diff::{
+    live_diff, live_diff_with_untracked, tree_diff, tree_to_index_diff, workdir_diff,
+};
 use crate::repository::{core_symlinks_enabled, git_err, open_repository};
 use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
 use crate::validation::validated_diff_path;
@@ -296,6 +298,7 @@ pub fn get_diff_file_stats_with_checkpoint(
             }
             DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true)?,
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
+            DiffTarget::TreeToIndex { old_sha } => tree_to_index_diff(&repo, old_sha)?,
         };
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
         let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
@@ -358,6 +361,7 @@ pub fn get_diff_file_stats_with_checkpoint(
         }
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true),
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha),
+        DiffTarget::TreeToIndex { old_sha } => tree_to_index_diff(&repo, old_sha),
     };
     let diff = match diff {
         Ok(diff) => diff,

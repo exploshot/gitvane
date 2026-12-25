@@ -50,6 +50,8 @@ mod code;
 mod commit;
 #[path = "../commit_git_parity.rs"]
 mod commit_git_parity;
+#[path = "../commit_suggest.rs"]
+mod commit_suggest;
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../concurrent_linked_commits.rs"]

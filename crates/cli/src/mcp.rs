@@ -81,7 +81,8 @@ const RESOURCE_DIR_TOOLS: [&str; 3] =
     ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
 const COMMIT_TOOL: &str = "commit";
 const MESSAGE_ARG: &str = "message";
-const COMMIT_SUGGEST_ARGS: [&str; 3] = ["suggest", "suggest_hint", "suggest_again"];
+const COMMIT_SUGGEST_ARGS: [&str; 4] =
+    ["suggest", "suggest_hint", "suggest_again", "suggest_previous"];
 const COMMIT_SUGGEST_REFUSED: &str =
     "MCP commit tool does not offer --suggest; a human confirms the suggestion (see NGG-4380)";
 const TOOL_PATH_SEPARATOR: char = '.';

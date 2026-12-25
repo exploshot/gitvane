@@ -3,18 +3,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 
-use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, div, px};
 
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, action_click, badge, focus_ring, icon_button, lane_canvas,
-    meta_text, muted_text, press, pressable, text_action,
+    BadgeTone, IconButtonKind, IconName, ScrollRegion, action_click, badge, focus_ring,
+    icon_button, lane_canvas, meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_open_pr_id,
-    stack_table_cell_id, stack_table_row_id,
+    STACK_TABLE_SCROLL_ID, STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id,
+    stack_open_pr_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
@@ -161,7 +161,7 @@ pub fn branch_table(
     tree: &StackTree,
     cards: &StackCards<'_>,
     on_action: &StackHandler,
-) -> Option<Div> {
+) -> Option<AnyElement> {
     let focus = tree.handle.clone();
     let on_key = Rc::clone(&tree.on_key);
     if rows.is_empty() {
@@ -173,12 +173,22 @@ pub fn branch_table(
             .track_focus(&tree.handle)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
             .on_key_down(move |event, _, cx| on_key(event, cx))
-            .flex()
-            .flex_col()
-            .child(table_header())
-            .children(
-                rows.iter().enumerate().map(|(index, row)| table_row(index, row, cards, on_action)),
+            .flex_none()
+            .h_auto()
+            .scroll_x(STACK_TABLE_SCROLL_ID)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(theme::STACK_TABLE_MIN_WIDTH_PX))
+                    .child(table_header())
+                    .children(
+                        rows.iter()
+                            .enumerate()
+                            .map(|(index, row)| table_row(index, row, cards, on_action)),
+                    )
+                    .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
             )
-            .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
+            .into_any_element(),
     )
 }

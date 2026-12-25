@@ -1219,7 +1219,7 @@ fn only_one_saved_dialog_is_open_and_the_name_prompt_closes_with_its_repository(
         views: Vec::new(),
         last_sort_order: None,
     }));
-    model.set_query("stack:Alpha".to_owned());
+    model.set_query("is:draft".to_owned());
     model.begin_view_naming().expect("the name prompt opens");
     model.edit_view_name("drafts".to_owned());
     model.begin_load();

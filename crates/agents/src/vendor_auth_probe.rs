@@ -1,6 +1,7 @@
+use crate::directory_walk::open_directory_without_links;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rustix::fs::{
-    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat,
     openat, renameat_with, statat, unlinkat,
 };
 use serde::de::value::MapAccessDeserializer;
@@ -16,11 +17,10 @@ use std::io::{Read, Write};
 use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
 
-const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CLAUDE_ACCOUNT_FILE: &str = ".claude.json";
@@ -64,23 +64,7 @@ fn open_directory(path: &Path) -> Result<File> {
     if !path.is_absolute() {
         return Err(unavailable());
     }
-    let mut directory = File::from(
-        open(Path::new(ROOT_DIRECTORY), DIRECTORY_FLAGS, Mode::empty())
-            .map_err(|_| unavailable())?,
-    );
-    for component in path.components() {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(name) => {
-                directory = File::from(
-                    openat(&directory, name, DIRECTORY_FLAGS, Mode::empty())
-                        .map_err(|_| unavailable())?,
-                );
-            }
-            _ => return Err(unavailable()),
-        }
-    }
-    Ok(directory)
+    open_directory_without_links(path).ok_or_else(unavailable)
 }
 
 fn credential_name(tool: AccountToolKind) -> Result<&'static OsStr> {

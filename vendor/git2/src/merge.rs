@@ -330,6 +330,11 @@ impl MergeFileOptions {
         self.flag(raw::GIT_MERGE_FILE_DIFF_MINIMAL, minimal)
     }
 
+    /// Use the "histogram diff" algorithm, git's merge default (NGG-4248)
+    pub fn histogram(&mut self, histogram: bool) -> &mut MergeFileOptions {
+        self.flag(raw::GIT_MERGE_FILE_DIFF_HISTOGRAM, histogram)
+    }
+
     /// Create zdiff3 ("zealous diff3")-style files
     pub fn style_zdiff3(&mut self, zdiff3: bool) -> &mut MergeFileOptions {
         self.flag(raw::GIT_MERGE_FILE_STYLE_ZDIFF3, zdiff3)

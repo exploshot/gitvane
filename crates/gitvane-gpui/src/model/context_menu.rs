@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
     CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
@@ -243,6 +245,7 @@ pub enum ContextTarget {
         path: String,
         group: WorkingGroup,
         stash: StashSelection,
+        checkout: PathBuf,
     },
     File {
         index: usize,
@@ -569,7 +572,7 @@ pub enum ContextEffect {
     SelectWorkingFile { path: String, group: WorkingGroup },
     OpenWorkingFile(String),
     RevealWorkingFile(String),
-    WorkingPlan(OperationPlan),
+    WorkingPlan { checkout: PathBuf, plan: OperationPlan },
     PurgeFromHistory(String),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
@@ -1013,9 +1016,9 @@ fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
 }
 
 impl ContextEffect {
-    fn in_shown_worktree(self) -> Self {
+    fn in_worktree(self, checkout: &Path) -> Self {
         match self {
-            Self::Plan(plan) => Self::WorkingPlan(plan),
+            Self::Plan(plan) => Self::WorkingPlan { checkout: checkout.to_path_buf(), plan },
             other => other,
         }
     }
@@ -1160,7 +1163,7 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, group, .. }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => plan(
+        (ContextTarget::WorkingFile { path, checkout, .. }, C::RestoreFile) => plan(
             command,
             MutationOperation::RestorePaths {
                 paths: vec![path.clone()],
@@ -1168,8 +1171,11 @@ fn effect_on_mainline(
                 confirmed_unsaved_paths: Vec::new(),
             },
         )?
-        .in_shown_worktree(),
-        (ContextTarget::WorkingFile { stash, .. }, C::StashFiles | C::StashUntrackedFiles) => plan(
+        .in_worktree(checkout),
+        (
+            ContextTarget::WorkingFile { stash, checkout, .. },
+            C::StashFiles | C::StashUntrackedFiles,
+        ) => plan(
             command,
             MutationOperation::SaveStash {
                 request: StashSaveRequest {
@@ -1180,7 +1186,7 @@ fn effect_on_mainline(
                 },
             },
         )?
-        .in_shown_worktree(),
+        .in_worktree(checkout),
         (ContextTarget::WorkingFile { path, group, .. }, C::IgnoreFile) => {
             ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group }
         }

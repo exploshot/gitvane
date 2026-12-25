@@ -1,6 +1,6 @@
 mod locked;
 mod mutation;
-mod partial;
+mod save;
 mod staged;
 
 pub(crate) use mutation::pop_stash_reporting_removal;

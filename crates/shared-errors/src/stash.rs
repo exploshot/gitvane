@@ -62,10 +62,7 @@ pub enum StashMutationRefusal {
         render_conflict_paths(paths)
     )]
     UntrackedFilesAlreadyTracked { paths: Vec<String> },
-    #[error(
-        "cannot stash only these files: {} has a conflict; resolve it first",
-        render_conflict_paths(paths)
-    )]
+    #[error("cannot stash: {} has a conflict; resolve it first", render_conflict_paths(paths))]
     PathsConflicted { paths: Vec<String> },
     #[error(
         "cannot stash only these files: {} is a folder, a submodule, ignored, one half of a rename \
@@ -78,6 +75,11 @@ pub enum StashMutationRefusal {
         render_conflict_paths(paths)
     )]
     UntrackedNotIncluded { paths: Vec<String> },
+    #[error(
+        "stash {stash_oid} was saved, but {} changed while it was written and was left as it is",
+        render_conflict_paths(paths)
+    )]
+    FilesChangedWhileSaved { stash_oid: String, paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // The stash at `index` was resolved by the caller against

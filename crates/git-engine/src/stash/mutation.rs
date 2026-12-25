@@ -9,8 +9,7 @@ use std::time::UNIX_EPOCH;
 use git2::build::CheckoutBuilder;
 use git2::{
     CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryFlag,
-    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status,
-    StatusOptions,
+    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -36,7 +35,6 @@ const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
-pub(super) const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
@@ -71,7 +69,7 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
     .union(Status::CONFLICTED);
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
-    let mut repository = open_repository(repo_path)?;
+    let repository = open_repository(repo_path)?;
     let index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
     if let Some(entry) = index.iter().find(crate::commit::is_intent_to_add) {
         let path = String::from_utf8(entry.path).map_err(|error| Error::Validation {
@@ -81,21 +79,30 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
-    if !request.paths.is_empty() {
+    if request.paths.is_empty() {
+        refuse_whole_save_losses(&repository, &index, request.include_untracked)?;
+    } else {
         require_marked_files_unchanged(&repository, &index)?;
-        return super::partial::save(repo_path, &repository, request);
     }
-    with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
-        require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
+    super::save::save(repo_path, &repository, request)
+}
+
+fn refuse_whole_save_losses(
+    repository: &Repository,
+    index: &Index,
+    include_untracked: bool,
+) -> Result<(), Error> {
+    with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        require_local_changes(SAVE_OPERATION, repository, include_untracked)
     })?;
-    require_marked_files_unchanged(&repository, &index)?;
-    let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
+    require_marked_files_unchanged(repository, index)?;
+    let paths = unsaved_in_untracked_folders(repository, index, include_untracked)?;
     if !paths.is_empty() {
         let refusal = StashMutationRefusal::UnsavedFilesInUntrackedFolder { paths };
         return Err(refused(SAVE_OPERATION, refusal));
     }
-    let paths = untracked_files_replaced(&repository, &index, request.include_untracked)?;
-    let renamed = renamed_by_case(&repository, &index, &paths)?;
+    let paths = untracked_files_replaced(repository, index, include_untracked)?;
+    let renamed = renamed_by_case(repository, index, &paths)?;
     if !renamed.is_empty() {
         let refusal = StashMutationRefusal::RenamedFileChanged { paths: renamed };
         return Err(refused(SAVE_OPERATION, refusal));
@@ -104,42 +111,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths: encoded(&paths) };
         return Err(refused(SAVE_OPERATION, refusal));
     }
-    let signature = repository
-        .signature()
-        .map_err(|_| refused(SAVE_OPERATION, StashMutationRefusal::MissingIdentity))?;
-
-    let mut flags = StashFlags::DEFAULT;
-    if request.include_untracked {
-        flags |= StashFlags::INCLUDE_UNTRACKED;
-    }
-    if request.keep_index {
-        flags |= StashFlags::KEEP_INDEX;
-    }
-    let filters = open_repository(repo_path)?;
-    let interrupted = |error: String| Error::Git {
-        operation: SAVE_OPERATION,
-        detail: format!("{error}; changes may be in the stash list"),
-    };
-    let environment = GitEnvironmentPolicy::ScrubInherited;
-    let oid = writing_through_filters(&filters, environment, FilterUse::Stash, || {
-        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
-    })
-    .map_err(|error| interrupted(error.to_string()))?
-    .map_err(|error| interrupted(error.to_string()))?;
-    let saved = || {
-        crate::stash::list_stashes(repo_path)?
-            .entries
-            .into_iter()
-            .find(|entry| entry.oid == oid.to_string())
-            .ok_or_else(|| Error::Git {
-                operation: SAVE_OPERATION,
-                detail: SAVED_STASH_MISSING.to_owned(),
-            })
-    };
-    saved().map_err(|error| Error::Git {
-        operation: SAVE_OPERATION,
-        detail: format!("stash {oid}: {error}; changes may be in the stash list"),
-    })
+    Ok(())
 }
 
 fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Result<(), Error> {
@@ -405,15 +377,6 @@ pub(crate) fn pop_stash_reporting_removal(
         request.reinstate_index,
     )?;
     Ok(stash.remove())
-}
-
-fn writing_through_filters<T>(
-    filters: &Repository,
-    environment: GitEnvironmentPolicy,
-    filter_use: FilterUse,
-    write: impl FnOnce() -> Result<T, git2::Error>,
-) -> Result<Result<T, git2::Error>, Error> {
-    with_filters(filters, environment, filter_use, &|| Ok(()), || Ok(write()))
 }
 
 fn apply_without_conflict(

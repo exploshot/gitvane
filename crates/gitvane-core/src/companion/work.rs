@@ -686,7 +686,8 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             | StashMutationRefusal::RenamedFileChanged { .. }
             | StashMutationRefusal::PathsConflicted { .. }
             | StashMutationRefusal::PathsNotSeparable { .. }
-            | StashMutationRefusal::UntrackedNotIncluded { .. } => Refused::StashRefused,
+            | StashMutationRefusal::UntrackedNotIncluded { .. }
+            | StashMutationRefusal::FilesChangedWhileSaved { .. } => Refused::StashRefused,
         },
         Error::SwitchMutationRefused { reason, .. } => match reason {
             SwitchMutationRefusal::FilesInTheWay { ref ignored, .. } if !ignored.is_empty() => {

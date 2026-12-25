@@ -399,6 +399,7 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
         path: "conflict.rs".to_owned(),
         group: WorkingGroup::Conflicted,
         stash: Default::default(),
+        checkout: Default::default(),
     };
     let menu = items(&target, None);
     let ignore = menu

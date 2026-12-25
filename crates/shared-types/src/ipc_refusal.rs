@@ -622,6 +622,7 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     PathsConflicted { .. },
     PathsNotSeparable { .. },
     UntrackedNotIncluded { .. },
+    FilesChangedWhileSaved { .. },
     MissingIdentity,
     EntryMoved { .. },
 });

@@ -852,3 +852,73 @@ fn pop_refuses_a_staged_or_partly_staged_stashed_file_and_keeps_the_stash() {
         assert_eq!(listing.entries.len(), 1);
     }
 }
+
+#[test]
+fn saving_leaves_a_file_that_changed_meanwhile_and_names_it() {
+    const LATE_CLEAN: &str = "cat; if [ -e .git/index.lock ] && [ ! -e .git/late ]; then \
+         touch .git/late; echo later > a.txt; \
+         git add -- b.txt 2>/dev/null || touch .git/refused; fi";
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.late.clean", LATE_CLEAN).unwrap();
+    write_file(root, ".gitattributes", "z.dat filter=late\n");
+    for path in ["a.txt", "b.txt", "z.dat"] {
+        write_file(root, path, "base\n");
+    }
+    test_support::git(root, &["add", "--", ".gitattributes", "a.txt", "b.txt", "z.dat"]);
+    commit(&fixture.repository, "files");
+    for path in ["a.txt", "b.txt", "z.dat"] {
+        write_file(root, path, "mine\n");
+    }
+
+    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::FilesChangedWhileSaved { paths, .. },
+                ..
+            } if *paths == ["a.txt"]
+        ),
+        "{error:?}"
+    );
+    assert_eq!(disk(&fixture, "a.txt"), "later\n");
+    assert_eq!(disk(&fixture, "b.txt"), "base\n");
+    assert_eq!(disk(&fixture, "z.dat"), "base\n");
+    assert!(root.join(".git/refused").exists(), "staging during the save must be refused");
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    let oid = git2::Oid::from_str(&listing.entries[0].oid).unwrap();
+    let stash = fixture.repository.find_commit(oid).unwrap();
+    assert_eq!(saved_in(&stash, &fixture.repository, "a.txt").unwrap(), "mine\n");
+}
+
+#[test]
+fn saving_a_folder_leaves_absent_sparse_files_alone() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    std::fs::create_dir(root.join("folder")).unwrap();
+    for path in ["folder/kept", "folder/sparse"] {
+        write_file(root, path, "base\n");
+        test_support::git(root, &["add", "--", path]);
+    }
+    commit(&fixture.repository, "files");
+    test_support::git(root, &["update-index", "--skip-worktree", "folder/sparse"]);
+    std::fs::remove_file(root.join("folder/sparse")).unwrap();
+    write_file(root, "folder/kept", "mine\n");
+
+    let request = paths_request(&["folder"], false);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+
+    assert!(!root.join("folder/sparse").exists());
+    assert_eq!(disk(&fixture, "folder/kept"), "base\n");
+    let oid = git2::Oid::from_str(&entry.oid).unwrap();
+    let stash = fixture.repository.find_commit(oid).unwrap();
+    assert_eq!(saved_in(&stash, &fixture.repository, "folder/sparse").unwrap(), "base\n");
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    let sparse = index.get_path(Path::new("folder/sparse"), 0).unwrap();
+    let skip = git2::IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+    assert_ne!(sparse.flags_extended & skip, 0);
+}

@@ -259,6 +259,7 @@ impl RepositoryView {
                 path: row.path.clone(),
                 group: row.group,
                 stash: self.shown().stash_selection(index),
+                checkout: self.shown_path(),
             })
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
@@ -674,7 +675,10 @@ impl RepositoryView {
         let label =
             if checks_remote { copy::JOB_CHECKING_REMOTE } else { copy::JOB_PREVIEWING_REMOVAL };
         let path = match operation {
-            DestructiveOperation::DiscardFiles { .. } => self.shown_path(),
+            DestructiveOperation::DiscardFiles { .. } => match self.context.target() {
+                Some(ContextTarget::WorkingFile { checkout, .. }) => checkout.clone(),
+                _ => self.shown_path(),
+            },
             _ => self.path.clone(),
         };
         let reading = self.runtime.preview_destructive(path, operation);
@@ -740,7 +744,7 @@ impl RepositoryView {
     pub(super) fn apply_context_effect(&mut self, effect: ContextEffect, cx: &mut Context<Self>) {
         match effect {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
-            ContextEffect::WorkingPlan(plan) => self.spawn_plan_at(self.shown_path(), plan, cx),
+            ContextEffect::WorkingPlan { checkout, plan } => self.spawn_plan_at(checkout, plan, cx),
             ContextEffect::Switch(target) => self.spawn_switch(target, None, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),

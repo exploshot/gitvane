@@ -628,6 +628,28 @@ fn rejected_saved_rows_keep_their_rejection_details() {
 }
 
 #[test]
+fn an_unsupported_saved_condition_is_refused_by_its_name() {
+    use gitvane_gpui::model::SavedSnapshot;
+    use shared_types::saved_pr_view_ipc::{SavedPrViewRejectionDto, SavedPrViewRejectionReason};
+
+    let mut saved = SavedPullRequests::default();
+    saved.apply_snapshot(SavedSnapshot {
+        rejected_views: vec![SavedPrViewRejectionDto {
+            id: "view".to_owned(),
+            name: "nested view".to_owned(),
+            sort_order: 0,
+            origin: SavedPrViewOrigin::Custom,
+            filter_json: Some(r#"{"and":[{"or":[{"author":"ada"}]}]}"#.to_owned()),
+            reason: SavedPrViewRejectionReason::UnsupportedPredicate { predicate: "or".to_owned() },
+        }],
+        ..SavedSnapshot::default()
+    });
+    let reasons = saved.edit_view("view").expect("repair editor");
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].to_string().contains("\"or\""), "{}", reasons[0]);
+}
+
+#[test]
 fn whitespace_only_qualifiers_show_a_hint_and_cannot_be_saved() {
     use gitvane_gpui::model::PrListQuery;
 

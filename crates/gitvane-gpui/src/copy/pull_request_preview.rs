@@ -190,3 +190,5 @@ pub const PREVIEW_MODAL_TITLE: &str = "Preview and comparison";
 pub const PREVIEW_DISMISS: &str = "Close preview";
 pub const PREVIEW_LOOKING: &str = "Looking for a local repository…";
 pub const PREVIEW_NOT_LOCAL: &str = "Repository is not cloned here or could not be located.";
+pub const PREVIEW_UNAVAILABLE: &str = "The preview is not available.";
+pub const PREVIEW_FAILED: &str = "Could not prepare the preview";

@@ -25,6 +25,7 @@ const DEFAULT_PACK_MODE: u32 = 0;
 const UNPACKED_PREFIX: &str = ".gitvane-bundle-";
 const COMMON_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/heads/master"];
 const CANCELLED: &str = "the clone was cancelled";
+const NON_UTF8_SOURCE: &str = "the absolute path of the source is not valid UTF-8";
 const LINKED_OTHER_KIND: &str = "an object file of the source changed while it was cloned";
 const OBJECT_FILE_MODE: u32 = 0o444;
 
@@ -68,6 +69,14 @@ fn advance(progress: &mut ObjectProgress<'_>, completed: usize, total: usize) ->
     if progress(completed, total) { Ok(()) } else { Err(refused(CANCELLED)) }
 }
 
+fn absolute_url(path: &str) -> Result<String, Error> {
+    std::path::absolute(path)
+        .map_err(io_failure)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::Validation { reason: NON_UTF8_SOURCE.to_owned() })
+}
+
 impl CloneSource {
     pub(crate) fn resolve(
         url: &str,
@@ -88,8 +97,12 @@ impl CloneSource {
             Some(suffix) => format!("{scheme}{path}{suffix}"),
             None => url.to_owned(),
         };
-        let Some(repository) = filesystem_remote_path(&remote_url)? else {
+        let Some(repository) = filesystem_remote_path(&remote_url, None)? else {
             return Ok(None);
+        };
+        let remote_url = match scheme.is_empty() && Path::new(&remote_url).is_relative() {
+            true => absolute_url(&remote_url)?,
+            false => remote_url,
         };
         if !is_bundle(&repository)? {
             let shares_files = scheme.is_empty();

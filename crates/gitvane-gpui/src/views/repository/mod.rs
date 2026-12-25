@@ -80,14 +80,14 @@ use crate::messages::{
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
-    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
-    CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
-    CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
-    ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter, ContextAction,
-    ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
-    DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
-    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
+    CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
+    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles,
+    CompareForm, ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter,
+    ContextAction, ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel,
+    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus,
+    DiscardTarget, DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn,
+    GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
     IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
     LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
@@ -1273,6 +1273,9 @@ impl RepositoryView {
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
                 self.resolve_picture_origin(cx);
+                if self.subview == RepositorySubview::Ci {
+                    self.ci_action(CiViewAction::Reload, cx);
+                }
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),

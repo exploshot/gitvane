@@ -8,7 +8,10 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
+use crate::GitEnvironmentPolicy;
+use crate::checkout_filters::restoring_on_failure;
 use crate::diff::resolve_tree;
+use crate::external_filter::{FilterUse, with_filters};
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::{
     canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
@@ -98,9 +101,14 @@ pub fn apply_patch(
     let diff = Diff::from_buffer(patch_text)
         .map_err(|err| Error::PatchRejected { detail: err.message().to_string() })?;
     let delta_paths = validated_delta_paths(&repo, &diff)?;
-    check_applies(&repo, &diff, &delta_paths)?;
-    repo.apply(&diff, ApplyLocation::WorkDir, None)
-        .map_err(|failure| apply_failure(&failure, &delta_paths))?;
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    with_filters(&repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        check_applies(&repo, &diff, &delta_paths)
+    })?;
+    apply_filtered(&repo, &diff, || {
+        repo.apply(&diff, ApplyLocation::WorkDir, None)
+            .map_err(|failure| apply_failure(&failure, &delta_paths))
+    })?;
     let applied_paths: BTreeSet<String> = delta_paths.into_iter().collect();
     Ok(PatchApplyOutcome {
         applied_paths: applied_paths.into_iter().collect(),
@@ -139,12 +147,25 @@ pub fn revert_hunk(
     }
     let mut options = ApplyOptions::new();
     options.hunk_callback(|hunk| hunk.is_some_and(|hunk| hunk_range(&hunk) == wanted));
-    repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options))
-        .map_err(|failure| apply_failure(&failure, &delta_paths))?;
+    apply_filtered(&repo, &diff, || {
+        repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options))
+            .map_err(|failure| apply_failure(&failure, &delta_paths))
+    })?;
     Ok(PatchApplyOutcome {
         applied_paths: delta_paths,
         conflicted_paths: Vec::new(),
         skipped_paths: Vec::new(),
+    })
+}
+
+fn apply_filtered(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    apply: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    restoring_on_failure(repo, diff, environment, || {
+        with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), apply)
     })
 }
 

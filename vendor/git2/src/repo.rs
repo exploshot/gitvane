@@ -1910,6 +1910,18 @@ impl Repository {
         }
     }
 
+    /// Resolves a `.gitmodules` URL against the default remote, as git does.
+    pub fn submodule_resolve_url(&self, url: &str) -> Result<String, Error> {
+        let url = CString::new(url)?;
+        let buf = Buf::new();
+        unsafe {
+            try_call!(raw::git_submodule_resolve_url(buf.raw(), self.raw(), url));
+        }
+        std::str::from_utf8(&buf)
+            .map(str::to_owned)
+            .map_err(|_| Error::from_str("the resolved submodule URL is not UTF-8"))
+    }
+
     /// Get the status for a submodule.
     ///
     /// This looks at a submodule and tries to determine the status.  It

@@ -251,7 +251,7 @@ pub(crate) fn restoring_on_failure(
     for delta in diff.deltas() {
         cancellation()?;
         for file in [delta.old_file(), delta.new_file()] {
-            if !file.exists() || file.mode() == git2::FileMode::Commit {
+            if file.mode() == git2::FileMode::Commit {
                 continue;
             }
             if let Some(path) = file.path() {

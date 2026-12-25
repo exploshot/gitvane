@@ -2674,7 +2674,6 @@ pub const CI_OPEN_ID: &str = "ci-open";
 pub const CI_RUNS_PANEL_SELECTOR: &str = "ci-panel";
 pub const CI_LIST_ID: &str = "ci-run-list";
 pub const CI_RUN_PREFIX: &str = "ci-run";
-pub const CI_RUNS_REFRESH_ID: &str = "ci-refresh";
 pub const CI_APPLY_ID: &str = "ci-apply";
 pub const CI_CLEAR_ID: &str = "ci-clear";
 pub const CI_START_ID: &str = "ci-start";

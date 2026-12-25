@@ -9,6 +9,7 @@ use shared_types::ci_runs::{
 };
 use workspace_runtime::ci_workflow::job_columns;
 
+use crate::copy;
 use crate::model::{Rect, Scene, SceneEdge};
 use crate::theme;
 
@@ -216,6 +217,15 @@ fn present(value: &str) -> Option<String> {
 impl CiRunsModel {
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn empty_lines(&self) -> (&'static str, Option<&'static str>) {
+        match self.phase {
+            CiListPhase::Unlinked => (copy::CI_UNLINKED, Some(copy::CI_UNLINKED_DETAIL)),
+            CiListPhase::Loading | CiListPhase::Idle => (copy::CI_LOADING, None),
+            CiListPhase::Loaded => (copy::CI_RUNS_NO_MATCH, None),
+            CiListPhase::Failed => (copy::CI_LOAD_FAILED, Some(copy::CI_LOAD_FAILED_DETAIL)),
+        }
     }
 
     pub fn apply_filter(&mut self) {

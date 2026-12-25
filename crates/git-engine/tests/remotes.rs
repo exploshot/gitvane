@@ -1231,7 +1231,7 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
     let tip = fixture.advance_remote().to_string();
     let source = CountingCredentialSource::default();
 
-    for repository in [local, linked.as_path(), bare.as_path()] {
+    for repository in [bare.as_path(), local, linked.as_path()] {
         test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
         fetch_remote(
             repository.to_str().unwrap(),
@@ -1247,6 +1247,7 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
         assert!(recorded.contains(&format!("of {url}")), "{recorded}");
     }
     test_support::git(local, &["reset", "--hard", TRACKING_REF]);
+    assert_eq!(test_support::git(local, &["rev-parse", "HEAD"]), tip);
     advance_local(&fixture);
     let pushed = source.push(&fixture).unwrap();
     assert_eq!(test_support::git(local, &["ls-remote", ORIGIN, MAIN_REF]), {

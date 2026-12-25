@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use gitvane_gpui::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, WORKING_LIST_SELECTOR, WORKING_PANEL_SELECTOR,
-    working_row_selector,
+    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_SELECTOR,
+    WORKING_PANEL_SELECTOR, working_row_selector,
 };
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tokio::runtime::Runtime;
@@ -16,6 +16,7 @@ const WINDOW_HEIGHT_PX: f32 = 700.0;
 const CHANGED_PER_GROUP: usize = 2;
 const CHANGE_GROUPS: usize = 3;
 const WHEEL_STEPS: usize = 20;
+const LONG_LIST_FILES: usize = 5_000;
 
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("directory");
@@ -89,4 +90,36 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
         });
     }
     assert_eq!(reached, (0..files).collect::<BTreeSet<_>>());
+}
+
+#[test]
+fn a_long_list_stays_inside_the_panel_and_draws_only_its_window() {
+    let (root, repository) = fixture();
+    for index in 0..LONG_LIST_FILES {
+        std::fs::write(repository.join(format!("untracked-{index}")), "new\n").expect("new file");
+    }
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    window.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+    repository_mount::wait_until(window, "the changed files", |window| {
+        support::bounds(window, working_row_selector(0)).is_some()
+    });
+    support::redraw(window);
+
+    let changes = shell.read_with(&*window, |shell, cx| {
+        let view = shell.repository_view().expect("repository").read(cx);
+        view.footer_branch(cx).map(|branch| branch.changes)
+    });
+    assert_eq!(changes, Some(LONG_LIST_FILES));
+    let mut bounds = |selector: &str| {
+        support::bounds(window, selector.to_owned()).expect("element never rendered")
+    };
+    let panel = bounds(WORKING_PANEL_SELECTOR);
+    let list = bounds(WORKING_LIST_SELECTOR);
+    let composer = bounds(COMPOSER_SELECTOR);
+    assert!(f32::from(panel.bottom()) <= WINDOW_HEIGHT_PX, "panel {panel:?}");
+    assert!(list.bottom() <= composer.top(), "list {list:?} under the form {composer:?}");
+    assert!(composer.bottom() <= panel.bottom(), "form {composer:?} outside {panel:?}");
+    assert!(support::bounds(window, working_row_selector(LONG_LIST_FILES - 1)).is_none());
 }

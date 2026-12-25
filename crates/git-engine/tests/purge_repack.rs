@@ -585,7 +585,8 @@ fn a_sparse_checkout_with_a_sparse_index_stays_sparse_and_clean() {
 #[test]
 fn a_reflog_entry_naming_a_pruned_object_does_not_stop_finalize() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
+    let path = &directory.path().join("repository");
+    let with_git = &directory.path().join("with-git");
     init_repo(path);
     add_base_commit(path);
     git(path, &["branch", "side"]);
@@ -595,15 +596,32 @@ fn a_reflog_entry_naming_a_pruned_object_does_not_stop_finalize() {
     let recorded = fs::read_to_string(&log).unwrap();
     let base = git(path, &["rev-parse", "side"]);
     let pruned = "1".repeat(base.len());
-    let identity = "Fixture <fixture@example.test> 1 +0000";
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let identity = format!("Fixture <fixture@example.test> {now} +0000");
     let zero = "0".repeat(base.len());
     fs::write(
         &log,
         format!("{zero} {pruned} {identity}\told\n{pruned} {base} {identity}\tback\n{recorded}"),
     )
     .unwrap();
+    let copied =
+        std::process::Command::new("cp").arg("-R").args([path, with_git]).status().unwrap();
+    assert!(copied.success());
+    git(with_git, &["gc", "-q", "--prune=now"]);
     finalize_history_purge(path, &report.purge_id, ENV).unwrap();
-    assert_fsck_is_clean(path);
+    let kept = fs::read(&log).unwrap();
+    assert_eq!(kept, fs::read(with_git.join(".git/logs/refs/heads/side")).unwrap());
+    let complaints = |checked: &std::path::Path| {
+        let output = test_support::git_command(checked)
+            .args(["fsck", "--full", "--no-dangling"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let found = complaints(path);
+    assert_eq!(found, complaints(with_git), "only what real git leaves behind as well");
+    assert_eq!(found.lines().count(), 2, "{found}");
+    assert!(found.lines().all(|line| line.ends_with(&pruned)), "{found}");
 }
 
 #[test]

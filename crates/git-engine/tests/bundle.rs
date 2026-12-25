@@ -391,9 +391,9 @@ fn create_matches_real_git_header_for_every_argument_form() {
         },
         ArgumentFormCase {
             label: "caret_exclusion",
-            revisions: vec![main_short.clone(), "^feature".to_owned()],
+            revisions: vec!["ahead".to_owned(), "^feature".to_owned()],
             all: false,
-            git_args: vec![main_short.clone(), "^feature".to_owned()],
+            git_args: vec!["ahead".to_owned(), "^feature".to_owned()],
         },
         ArgumentFormCase {
             label: "caret_bang_parents",
@@ -449,6 +449,22 @@ fn create_matches_real_git_header_for_every_argument_form() {
         );
         assert_eq!(mine, distinct(real), "argument form {} diverges from real git", case.label);
     }
+
+    let nothing_left = [main_short.as_str(), "^feature"];
+    let real = std::process::Command::new("git")
+        .args(["bundle", "create", "real-empty.bundle"])
+        .args(nothing_left)
+        .current_dir(&source)
+        .output()
+        .unwrap();
+    assert!(!real.status.success(), "real git refuses an empty bundle");
+    let request = BundleCreateRequest {
+        file: source.join("mine-empty.bundle").to_str().unwrap().to_owned(),
+        revisions: nothing_left.map(str::to_owned).to_vec(),
+        all: false,
+    };
+    let error = bundle_create(source.to_str().unwrap(), &request).unwrap_err();
+    assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
 }
 
 #[test]

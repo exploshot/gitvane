@@ -1,12 +1,15 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use git2::{Commit, Object, ObjectFormat, ObjectType, Oid, Reference, References, Repository};
 use shared_errors::Error;
 use shared_types::BundleCreateRequest;
 
+use crate::atomic_write::sync_file;
 use crate::purge_repack::{Walker, is_partial_clone, settle_pack};
 use crate::ref_ledger::is_recovery_ref_bytes;
 use crate::repository::git_err;
@@ -25,7 +28,30 @@ const REF_FLAGS: [(&str, &str); 3] =
     [("--branches", "refs/heads/"), ("--tags", "refs/tags/"), ("--remotes", "refs/remotes/")];
 const TRIPLE_DOT: &str = "...";
 const DOUBLE_DOT: &str = "..";
+const CURRENT_DIRECTORY: &str = ".";
+#[cfg(unix)]
+const NEW_BUNDLE_MODE: u32 = 0o666;
 const PACKBUILDER_AUTO_THREADS: u32 = 0;
+
+fn publish_new(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new(CURRENT_DIRECTORY),
+    };
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(NEW_BUNDLE_MODE));
+    let mut temporary = builder.tempfile_in(parent)?;
+    write(temporary.as_file_mut())?;
+    sync_file(temporary.as_file())?;
+    temporary.persist_noclobber(path).map_err(|error| error.error)?;
+    #[cfg(unix)]
+    sync_file(&File::open(parent)?)?;
+    Ok(())
+}
 
 pub(crate) fn refused(file: &str, detail: impl Into<String>) -> Error {
     Error::BundleRefused { file: file.to_owned(), detail: detail.into() }
@@ -540,7 +566,7 @@ pub(crate) fn create(
     let heads = ref_lines(wanted.named, &pack_objects, file)?;
     let header = encode_header(repo, &prerequisites, &heads, file)?;
     let mut write_error: Option<Error> = None;
-    let outcome = crate::atomic_write::publish_streamed(destination, true, |destination_file| {
+    let outcome = publish_new(destination, |destination_file| {
         destination_file.write_all(&header)?;
         if let Err(error) = write_pack(destination_file, repo, &pack_objects, file) {
             write_error = Some(error);

@@ -12,7 +12,7 @@ use std::{
 
 use git2::{
     IndexEntry, IndexEntryExtendedFlag, ObjectType, Oid, Reference, ReferenceType, Repository,
-    ResetType, Sort, Status, StatusOptions,
+    ResetType, Sort,
 };
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
@@ -1019,15 +1019,11 @@ fn validate_worktree(repo: &Repository) -> Result<(), Error> {
     if repo.is_bare() {
         return Ok(());
     }
-    let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
-    for entry in statuses.iter() {
-        if entry.status() != Status::CURRENT {
-            return Err(refused("tracked changes in a worktree"));
-        }
+    if crate::status::dirty_workdir_paths(repo, false, true)?.is_empty() {
+        Ok(())
+    } else {
+        Err(refused("tracked changes in a worktree"))
     }
-    Ok(())
 }
 
 pub(crate) fn selected_refs(

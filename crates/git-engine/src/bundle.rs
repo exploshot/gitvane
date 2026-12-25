@@ -92,8 +92,7 @@ pub fn bundle_fetch(
     let name =
         bundle_file::index_pack(&repository, &path, header.pack_offset, &quarantine_pack, file)
             .map_err(|error| refusal(file, error))?;
-    let incoming =
-        Repository::open(repository.path()).map_err(|error| git_err(OPERATION, error))?;
+    let incoming = open_repository(repo_path)?;
     let odb = Odb::open_ext(quarantine.path(), repository.object_format())
         .map_err(|error| git_err(OPERATION, error))?;
     incoming.set_odb(&odb).map_err(|error| git_err(OPERATION, error))?;

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandPalette, CommitRanking, FileRanking, Needle, PaletteEntry, PaletteRepository,
-    PaletteScope, PaletteSources, PaletteStep, PaletteTarget, RefRowKind, RefRowView,
+    CommandPalette, CommitRanking, FileRanking, HighlightStep, Needle, PaletteEntry,
+    PaletteRepository, PaletteScope, PaletteSources, PaletteTarget, RefRowKind, RefRowView,
     palette_entries,
 };
 use gitvane_gpui::shortcuts::{FETCH_REPOSITORY_ID, Platform, ShortcutRegistry};
@@ -204,7 +204,7 @@ fn a_held_entry_stays_selected_while_results_arrive() {
     let uses = BTreeMap::new();
     let mut palette = CommandPalette::default();
     palette.set_entries(entries("@", None, &uses), None);
-    palette.step(PaletteStep::Next, palette.entries().len());
+    palette.step(HighlightStep::Next, palette.entries().len());
     let held = palette.active_entry().map(|entry| entry.key.clone());
     let mut reordered = entries("@", None, &uses);
     reordered.reverse();

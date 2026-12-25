@@ -9,7 +9,7 @@ use crate::atoms::reveal_row;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_F10, KEY_MENU, KEY_UP};
 use crate::model::{
-    Listing, ManagementAction, ManagementTab, PaletteStep, WorktreeEntry, WorktreeListRow,
+    HighlightStep, Listing, ManagementAction, ManagementTab, WorktreeEntry, WorktreeListRow,
     WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
 use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
@@ -94,8 +94,8 @@ impl RepositoryView {
             return false;
         }
         match keystroke.key.as_str() {
-            KEY_UP => self.step_worktree(PaletteStep::Previous, cx),
-            KEY_DOWN => self.step_worktree(PaletteStep::Next, cx),
+            KEY_UP => self.step_worktree(HighlightStep::Previous, cx),
+            KEY_DOWN => self.step_worktree(HighlightStep::Next, cx),
             KEY_ENTER if self.worktrees_modal.modal.focus.is_focused(window) => {
                 self.open_selected_worktree(cx);
                 true
@@ -106,7 +106,7 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn step_worktree(&mut self, step: PaletteStep, cx: &mut Context<Self>) -> bool {
+    pub(super) fn step_worktree(&mut self, step: HighlightStep, cx: &mut Context<Self>) -> bool {
         if !self.worktrees_keys_live() {
             return false;
         }

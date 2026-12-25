@@ -8,8 +8,8 @@ use gpui_component::scroll::Scrollable;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, ScrollRegion, TooltipExt,
-    action_press, action_press_if, button, chevron_action, icon_button, icon_sized, input_field,
-    muted_text, section_title, toggle,
+    action_click, action_press, action_press_if, button, chevron_action, icon_button, icon_sized,
+    input_field, muted_text, section_title, toggle,
 };
 use shared_types::COOLDOWN_MAX_DAYS;
 
@@ -28,7 +28,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, disabled_reason,
-    labelled_row, menu_row, open_on_arrows, settings_group, switcher_dropdown,
+    labelled_row, menu_highlight, menu_row, open_on_arrows, settings_group, switcher_dropdown,
 };
 use crate::theme;
 
@@ -159,10 +159,8 @@ fn ref_row(
         action_press(on_action, DependencyAction::SetRefMenu((!open).then_some(side))),
     )
     .hint(value);
-    let opener = Rc::clone(on_action);
-    let trigger = open_on_arrows(trigger, open, move |cx| {
-        opener(DependencyAction::SetRefMenu(Some(side)), cx);
-    });
+    let opener = action_click(on_action, DependencyAction::SetRefMenu(Some(side)));
+    let trigger = open_on_arrows(trigger, open, opener);
     let panel = filter.filter(|_| open).map(|filter| SwitcherPanel {
         title: None,
         search: Some(input_field(filter).into_any_element()),
@@ -170,15 +168,16 @@ fn ref_row(
             .choices
             .iter()
             .map(|(index, name)| {
-                menu_row(
+                let row = menu_row(
                     choice_id(selector, *index),
                     SharedString::from(name.clone()),
                     false,
                     action_press(on_action, DependencyAction::PickRef(*index)),
-                )
-                .into_any_element()
+                );
+                menu_highlight(row, refs.highlighted == Some(*index)).into_any_element()
             })
             .collect(),
+        highlighted: refs.choices.iter().position(|(index, _)| refs.highlighted == Some(*index)),
         empty: copy::DEPENDENCY_REF_EMPTY,
         footer: Vec::new(),
     });

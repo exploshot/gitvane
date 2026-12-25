@@ -14,7 +14,7 @@ use crate::element_ids::{
     RAIL_PULL_REQUESTS_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellPage};
-use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row, open_on_arrows};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -38,6 +38,8 @@ fn account_menu(
     )
     .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
     .hint(copy::ACCOUNT_MENU);
+    let opener = action_click(on_chrome, ChromeAction::ToggleAccountMenu);
+    let trigger = open_on_arrows(trigger, open, opener);
     let panel = open.then(|| {
         v_flex()
             .p(px(theme::MENU_PADDING_PX))

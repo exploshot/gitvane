@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{App, Div, FocusHandle, MouseDownEvent, SharedString, Window, div};
 
-use crate::atoms::{ClickHandler, IconButtonKind, IconName, focus_ring, icon, icon_button};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, focus_ring, icon, icon_button, press};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -48,13 +50,17 @@ pub fn overflow_menu(
         return None;
     }
     let panel = open.then(|| v_flex().children(items.into_iter().map(row)).into_any_element());
+    let on_toggle = Rc::new(on_toggle);
+    let toggle = Rc::clone(&on_toggle);
     let trigger = icon_button(
         trigger_id,
         IconName::Ellipsis,
         tooltip,
         IconButtonKind::Chrome,
-        Some(on_toggle),
+        press(move |event, window, cx| toggle(event, window, cx)),
     );
+    let trigger =
+        open_on_arrows(trigger, open, move |event, window, cx| on_toggle(event, window, cx));
     let trigger = match focus {
         Some(handle) => focus_ring(trigger, &handle),
         None => trigger,

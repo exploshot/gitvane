@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{IconName, ScrollRegion, icon, press};
+use crate::atoms::{IconName, icon, press};
 use crate::atoms::{
     caps_title, muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top,
     secondary_button, virtual_list,
@@ -19,14 +19,17 @@ use crate::model::{
     triage::{Inbox, reviewed},
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row, section_frame,
+    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_list, menu_row, open_on_arrows,
+    section_frame,
 };
 use crate::views::open_external;
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
 use gitvane_core::repository_pull_requests::TriageLinks;
 use gpui::relative;
-use gpui::{Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{
+    ClickEvent, Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb,
+};
 use gpui_base::{h_flex, v_flex};
 use shared_types::jira_outbox::{ASSIGNEE_CLEAR, JiraEdit, JiraField, JiraQueueAction};
 use shared_types::outbox::OutboxState;
@@ -860,21 +863,22 @@ impl RepositoryView {
         let mut bar = layout::wrap(layout::COMPACT).items_center();
         for (facet, label) in Facet::ALL.into_iter().zip(copy::TRIAGE_FILTER_NAMES) {
             let selected = filters.selected.get(&facet).map_or(label, |item| item.label.as_str());
-            let trigger = secondary_button(
-                ("filter-trigger", facet as usize),
-                format!("{selected}  ▾"),
-                cx.listener(move |this, _, _, cx| {
+            let toggle =
+                move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                     let open = &mut this.triage.filters.open;
                     *open = if *open == Some(facet) { None } else { Some(facet) };
                     cx.notify();
-                }),
+                };
+            let trigger = secondary_button(
+                ("filter-trigger", facet as usize),
+                format!("{selected}  ▾"),
+                cx.listener(toggle),
             );
+            let trigger = open_on_arrows(trigger, filters.open == Some(facet), cx.listener(toggle));
             let menu = (filters.open == Some(facet)).then(|| {
-                let mut options = v_flex()
-                    .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-                    .scroll_y_fit("triage-options");
+                let mut options = Vec::new();
                 if facet == Facet::Project {
-                    options = options.child(menu_row(
+                    options.push(menu_row(
                         "filter-project",
                         copy::TRIAGE_ADD,
                         false,
@@ -886,7 +890,7 @@ impl RepositoryView {
                         })),
                     ));
                 }
-                options = options.child(menu_row(
+                options.push(menu_row(
                     "filter-clear",
                     copy::TRIAGE_CLEAR,
                     false,
@@ -896,7 +900,7 @@ impl RepositoryView {
                     })),
                 ));
                 for (i, item) in facet.choices(&self.triage.inbox.views).into_iter().enumerate() {
-                    options = options.child(menu_row(
+                    options.push(menu_row(
                         ("filter-option", i),
                         item.label.clone(),
                         false,
@@ -906,7 +910,8 @@ impl RepositoryView {
                         })),
                     ));
                 }
-                options.into_any_element()
+                let rows = options.into_iter().map(IntoElement::into_any_element).collect();
+                menu_list("triage-options", rows, None)
             });
             bar = bar.child(dropdown_host(
                 ("triage-filter", facet as usize),

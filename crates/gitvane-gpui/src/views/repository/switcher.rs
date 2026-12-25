@@ -1,4 +1,7 @@
 use super::*;
+use crate::element_ids::DEPENDENCIES_REF_FILTER_ID;
+use crate::model::DependencyAction;
+use gpui::Focusable;
 
 impl RepositoryView {
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
@@ -30,13 +33,19 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Div {
         let focus = self.toolbar_focus.handle(&switcher.id, cx);
-        let on_click = press_if(
-            enabled,
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_switcher(menu, cx)),
-        );
+        let toggle =
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.toggle_switcher(menu, cx)
+            };
+        let on_click = press_if(enabled, cx.listener(toggle));
+        let open = panel.is_some();
+        let opener = cx.listener(toggle);
+        let id = switcher.id.clone();
+        let button = switcher_button(switcher, &focus, on_click)
+            .when(enabled, |button| open_on_arrows(button, open, opener));
         switcher_dropdown(
-            switcher.id.clone(),
-            switcher_button(switcher, &focus, on_click),
+            id,
+            button,
             panel,
             align,
             width_px,
@@ -121,6 +130,7 @@ impl RepositoryView {
             title: Some(spec.title),
             search: Some(search),
             rows,
+            highlighted: active,
             empty: spec.empty,
             footer: self.switcher_footer(menu, cx),
         }
@@ -233,9 +243,14 @@ impl RepositoryView {
         context
     }
 
-    pub(super) fn switcher_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub(super) fn switcher_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(menu) = self.switcher_menu else {
-            return false;
+            return keystroke.key == KEY_ENTER && self.pick_highlighted_ref(window, cx);
         };
         match keystroke.key.as_str() {
             KEY_ENTER => self.switcher_enter(menu, cx),
@@ -246,11 +261,26 @@ impl RepositoryView {
         true
     }
 
-    pub(super) fn step_list(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
+    fn pick_highlighted_ref(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let typing = self
+            .searches
+            .get(DEPENDENCIES_REF_FILTER_ID)
+            .is_some_and(|search| search.state().focus_handle(cx).is_focused(window));
+        let picked = self.history_deps_mut().highlighted_ref().filter(|_| typing);
+        picked
+            .iter()
+            .for_each(|index| self.dependency_action(DependencyAction::PickRef(*index), cx));
+        picked.is_some()
+    }
+
+    pub(super) fn step_list(&mut self, step: HighlightStep, cx: &mut Context<Self>) {
         if let Some(menu) = self.switcher_menu {
             let count = self.switcher_entries(menu).len();
             self.switcher_search.step(step, count);
-        } else if !self.step_worktree(step, cx) {
+        } else if !(self.history_deps_mut().step_ref(step)
+            || matches!(step, HighlightStep::Next | HighlightStep::Previous)
+                && self.step_worktree(step, cx))
+        {
             return;
         }
         cx.stop_propagation();

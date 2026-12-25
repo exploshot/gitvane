@@ -36,7 +36,7 @@ use crate::model::{
 use crate::molecules::{
     DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
-    review_header_controls, untitled_panel_header,
+    open_on_arrows, review_header_controls, untitled_panel_header,
 };
 use crate::organisms::ThreadIntent;
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
@@ -305,7 +305,11 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         action_press_if(ready(props), on_action, ReviewAction::SetOverflow(!props.overflow_open)),
     )
     .h(px(theme::CONTROL_H_PX))
-    .debug_selector(|| REVIEW_MORE_ID.to_owned());
+    .debug_selector(|| REVIEW_MORE_ID.to_owned())
+    .when(ready(props), |trigger| {
+        let opener = action_click(on_action, ReviewAction::SetOverflow(true));
+        open_on_arrows(trigger, props.overflow_open, opener)
+    });
     dropdown_host(
         REVIEW_MORE_ID,
         trigger,
@@ -349,7 +353,11 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         ),
     )
     .h(px(theme::CONTROL_H_PX))
-    .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned());
+    .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned())
+    .when(ready(props), |trigger| {
+        let opener = action_click(on_action, ReviewAction::SetVerdictMenu(true));
+        open_on_arrows(trigger, props.verdict_menu_open, opener)
+    });
     dropdown_host(
         REVIEW_VERDICT_MENU_ID,
         trigger,

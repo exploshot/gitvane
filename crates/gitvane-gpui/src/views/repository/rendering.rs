@@ -133,7 +133,7 @@ impl Render for RepositoryView {
                 let handled = if event.keystroke.key == KEY_ESCAPE {
                     this.close_topmost_surface(cx)
                 } else {
-                    this.switcher_key(&event.keystroke, cx)
+                    this.switcher_key(&event.keystroke, window, cx)
                         || this.worktrees_key(&event.keystroke, window, cx)
                 };
                 if handled {
@@ -142,12 +142,22 @@ impl Render for RepositoryView {
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(PaletteStep::Previous, cx);
+                    this.step_list(HighlightStep::Previous, cx);
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(PaletteStep::Next, cx);
+                    this.step_list(HighlightStep::Next, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveHome, _, cx| {
+                if !this.preview_host.read(cx).is_modal_open() {
+                    this.step_list(HighlightStep::First, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveEnd, _, cx| {
+                if !this.preview_host.read(cx).is_modal_open() {
+                    this.step_list(HighlightStep::Last, cx);
                 }
             }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {

@@ -63,6 +63,7 @@ mod lfs_download;
 mod local_pull_request_row;
 mod log_box;
 mod managed_row;
+mod menu_list;
 mod menu_row;
 mod message_card;
 mod messages_trigger;
@@ -217,6 +218,7 @@ pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{detail_text, managed_row, value_row};
+pub use menu_list::menu_list;
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
     menu_separator, reason_menu_row,

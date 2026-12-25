@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, div, px};
+use gpui::{Div, ElementId, SharedString, div};
 
-use crate::atoms::{ActionHandler, ScrollRegion, press, secondary_button};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::atoms::{ActionHandler, action_click, press, secondary_button};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_list, menu_row, open_on_arrows};
 use crate::theme;
 
 pub struct PickerRow {
@@ -24,15 +24,14 @@ pub fn picker_dropdown(
     let trigger =
         secondary_button(ElementId::from(id.clone()), label, move |_, _, cx| toggle(!open, cx))
             .truncate();
+    let trigger = open_on_arrows(trigger, open, action_click(on_open, true));
     let panel = rows.map(|rows| {
-        gpui_base::v_flex()
-            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-            .scroll_y_fit(SharedString::from(format!("{id}-rows")))
-            .children(rows.into_iter().enumerate().map(|(index, row)| {
-                let pick = Rc::clone(on_pick);
-                menu_row(row.id, row.label, false, press(move |_, _, cx| pick(index, cx)))
-            }))
-            .into_any_element()
+        let rows = rows.into_iter().enumerate().map(|(index, row)| {
+            let pick = Rc::clone(on_pick);
+            menu_row(row.id, row.label, false, press(move |_, _, cx| pick(index, cx)))
+                .into_any_element()
+        });
+        menu_list(format!("{id}-rows"), rows.collect(), None)
     });
     let dismiss = Rc::clone(on_open);
     div().flex().min_w_0().child(

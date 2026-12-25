@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, Permissions};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -21,10 +21,10 @@ use shared_types::{
 };
 
 use crate::atomic_write::{publish, publish_if_matches};
-use crate::checkout_filters::{command, recovery_path};
+use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
 use crate::external_filter::with_clean_filters;
-use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
+use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
 use crate::ref_ledger::DISCARD_REF_PREFIX;
@@ -60,7 +60,6 @@ const EXECUTE_BITS: u32 = 0o111;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
 const READ_BITS: u32 = 0o444;
 const GIT_DIRECTORY_NAME: &str = ".git";
-const HASH_OUTPUT_BYTES: usize = 4096;
 
 const NO_WORKDIR: &str = "repository has no working directory";
 const MALFORMED_METADATA: &str = "discard entry metadata could not be parsed";
@@ -1107,13 +1106,34 @@ fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Re
 }
 
 pub(crate) fn has_content(repo: &Repository, relative: &Path, oid: Oid) -> Result<bool, Error> {
-    let mut attributes_path = OsString::from("--path=");
-    attributes_path.push(relative);
-    let mut hash = command(repo, GitEnvironmentPolicy::ScrubInherited)?;
-    hash.arg("hash-object").arg(attributes_path).arg("--").arg(relative);
-    let output =
-        capture_capped_output(&mut hash, OPERATION, Some(HASH_OUTPUT_BYTES), HASH_OUTPUT_BYTES)?;
-    Ok(output.stdout.trim_ascii() == oid.to_string().as_bytes())
+    let absolute = workdir(repo)?.join(relative);
+    let metadata = fs::symlink_metadata(&absolute).map_err(|error| io_error(relative, error))?;
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        let target = fs::read_link(&absolute).map_err(|error| io_error(relative, error))?;
+        let hashed = Oid::hash_object_ext(
+            ObjectType::Blob,
+            target.as_os_str().as_bytes(),
+            repo.object_format(),
+        )
+        .map_err(git_error)?;
+        return Ok(hashed == oid);
+    }
+    if !file_type.is_file() {
+        return Err(unsavable(&format!("{} is not a regular file or symlink", relative.display())));
+    }
+    if metadata.len() > DISCARD_MAX_FILE_BYTES {
+        return Err(Error::OutputLimitExceeded {
+            operation: OPERATION,
+            limit: DISCARD_MAX_FILE_BYTES as usize,
+        });
+    }
+    let raw = fs::read(&absolute).map_err(|error| io_error(relative, error))?;
+    let hashed = with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        let filtered = repo.filter_to_odb(relative, &raw).map_err(git_error)?;
+        Oid::hash_object_ext(ObjectType::Blob, &filtered, repo.object_format()).map_err(git_error)
+    })?;
+    Ok(hashed == oid)
 }
 
 fn remove_empty_parents(root: &Path, relative: &Path) -> Result<(), Error> {

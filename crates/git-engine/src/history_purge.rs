@@ -9,7 +9,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{ObjectType, Oid, Reference, ReferenceType, Repository, Sort, Status, StatusOptions};
+use git2::{
+    ObjectType, Oid, Reference, ReferenceType, Repository, ResetType, Sort, Status, StatusOptions,
+};
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
@@ -19,10 +21,8 @@ use shared_types::history_purge::{
 };
 
 use crate::{
-    git_environment::{
-        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
-        worktree_git_command,
-    },
+    git_environment::GitEnvironmentPolicy,
+    purge_repack,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     sequence_state::repository_operation_in_progress,
@@ -274,7 +274,7 @@ fn purge_history_inner(
         }
     }
     publish_purge(&repo, &manifest, environment)?;
-    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+    refresh_worktree_indexes(&repo).map_err(|error| {
         refused(format!(
             "purge {} committed; worktree index refresh failed: {error}",
             report.purge_id
@@ -357,7 +357,7 @@ pub fn undo_history_purge(
     }
     apply_ref_updates(&repo, &restores, environment)?;
     discard_purge(&repo, &manifest, environment)?;
-    refresh_worktree_indexes(&repo, environment).map_err(|error| {
+    refresh_worktree_indexes(&repo).map_err(|error| {
         refused(format!(
             "purge {} restored; worktree index refresh failed: {error}",
             manifest.purge_id
@@ -444,25 +444,20 @@ pub fn finalize_history_purge(
     crate::discard::delete_all_discards(&repo, environment)?;
     crate::undo::delete_all_undo_steps(&repo, environment)?;
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
-    let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {
-        expire.push(name);
+        clear_reflog(&repo, name)?;
     }
-    expire.push("HEAD");
-    run_git(&repo, &expire, environment)?;
+    clear_reflog(&repo, HEAD)?;
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        run_git(
-            &linked,
-            &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--", "HEAD"],
-            environment,
-        )?;
+        clear_reflog(&linked, HEAD)?;
     }
-    run_git(&repo, &["gc", "--prune=now"], environment)?;
+    let repack_plan = purge_repack::plan(&repo, &|| Ok(()))?;
+    purge_repack::execute(&repo, repack_plan)?;
     remove_manifest(&repo, id)?;
     fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
     Ok(())
@@ -848,6 +843,23 @@ fn reflogs_requiring_expiry(
         }
     }
     Ok(names)
+}
+
+fn clear_reflog(repo: &Repository, name: &str) -> Result<(), Error> {
+    let mut reflog = match repo.reflog(name) {
+        Ok(reflog) => reflog,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let mut changed = false;
+    while !reflog.is_empty() {
+        reflog.remove(EMPTY, false).map_err(|error| git_err(OPERATION, error))?;
+        changed = true;
+    }
+    if changed {
+        reflog.write().map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
 }
 
 fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {
@@ -1745,35 +1757,23 @@ fn stage_ref_updates<'repo>(
     Ok(transaction)
 }
 
-fn run_git(
-    repo: &Repository,
-    args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let mut command = worktree_git_command();
-    command.args(args);
-    select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let output = command.output().map_err(|error| spawn_error(OPERATION, &error))?;
-    if !output.status.success() {
-        return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
-    }
-    Ok(())
+fn reset_index_to_head(repo: &Repository) -> Result<(), Error> {
+    let head = repo.head().map_err(|error| git_err(OPERATION, error))?;
+    let target = head.peel(ObjectType::Commit).map_err(|error| git_err(OPERATION, error))?;
+    repo.reset(&target, ResetType::Mixed, None).map_err(|error| git_err(OPERATION, error))
 }
 
-fn refresh_worktree_indexes(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
     let main = open_repository_directory(repo.commondir(), OPERATION)?;
     if !main.is_bare() {
-        run_git(&main, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+        reset_index_to_head(&main)?;
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;
+        reset_index_to_head(&linked)?;
     }
     Ok(())
 }

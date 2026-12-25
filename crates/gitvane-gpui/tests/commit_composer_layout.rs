@@ -1,5 +1,10 @@
-use gitvane_gpui::element_ids::{COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, WORKING_PANEL_SELECTOR};
-use gpui::{TestAppContext, px, size};
+use std::collections::BTreeSet;
+
+use gitvane_gpui::element_ids::{
+    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, WORKING_LIST_SELECTOR, WORKING_PANEL_SELECTOR,
+    working_row_selector,
+};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -8,6 +13,9 @@ use crate::support;
 
 const WINDOW_WIDTH_PX: f32 = 1100.0;
 const WINDOW_HEIGHT_PX: f32 = 700.0;
+const CHANGED_PER_GROUP: usize = 2;
+const CHANGE_GROUPS: usize = 3;
+const WHEEL_STEPS: usize = 20;
 
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("directory");
@@ -40,4 +48,45 @@ fn the_reserved_amend_note_keeps_the_commit_button_inside_a_1100x700_window() {
         bottom <= WINDOW_HEIGHT_PX,
         "commit button bottom {bottom} exceeds the {WINDOW_HEIGHT_PX}px window"
     );
+}
+
+#[test]
+fn every_changed_file_of_a_small_window_can_be_scrolled_into_the_list() {
+    let (root, repository) = fixture();
+    for index in 0..CHANGED_PER_GROUP {
+        for name in [format!("staged-{index}"), format!("unstaged-{index}")] {
+            repository_mount::commit_files(&repository, &[(name, "one\n".to_owned())], "tracked");
+        }
+    }
+    for index in 0..CHANGED_PER_GROUP {
+        for name in [format!("staged-{index}"), format!("unstaged-{index}")] {
+            std::fs::write(repository.join(name), "two\n").expect("modified file");
+        }
+        crate::git_fixture::git(&repository, &["add", &format!("staged-{index}")]);
+        std::fs::write(repository.join(format!("untracked-{index}")), "new\n").expect("new file");
+    }
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    window.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+    repository_mount::wait_until(window, "the changed files", |window| {
+        support::bounds(window, working_row_selector(0)).is_some()
+    });
+
+    let files = CHANGED_PER_GROUP * CHANGE_GROUPS;
+    let mut reached = BTreeSet::new();
+    for _ in 0..WHEEL_STEPS {
+        support::redraw(window);
+        let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
+        reached.extend((0..files).filter(|index| {
+            support::bounds(window, working_row_selector(*index))
+                .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
+        }));
+        window.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            ..Default::default()
+        });
+    }
+    assert_eq!(reached, (0..files).collect::<BTreeSet<_>>());
 }

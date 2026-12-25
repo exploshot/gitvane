@@ -738,7 +738,7 @@ pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
 pub const OWNERSHIP_NOTICE_SELECTOR: &str = "ownership-gaps-notice";
-pub const WORKING_LIST_SELECTOR: &str = "working-list";
+pub const WORKING_LIST_SELECTOR: &str = WORKING_LIST_ID;
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
@@ -791,6 +791,7 @@ formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u3
 prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
+pub const COMPOSER_SCROLL_ID: &str = "commit-composer-scroll";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
 pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";

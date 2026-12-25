@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    uncommitted_row_selector, working_row_selector,
+    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_TITLE_SELECTOR, uncommitted_row_selector,
+    working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -144,7 +144,7 @@ fn selecting_a_linked_worktree_wip_row_lists_its_two_files_and_their_diff() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &fixture);
     mounted.wait_for(&linked_row(&fixture));
-    assert!(!mounted.present(WORKING_LIST_SELECTOR));
+    assert!(!mounted.present(&working_row_selector(0)));
     mounted.click(&linked_row(&fixture));
     mounted.wait_for(&working_row_selector(1));
     assert!(mounted.present(WORKING_TITLE_SELECTOR));

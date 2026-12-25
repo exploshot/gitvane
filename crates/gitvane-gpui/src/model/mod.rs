@@ -718,7 +718,7 @@ pub use thread_ui::{
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
-    ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,
+    ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;

@@ -13,12 +13,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR, working_action_id,
-    working_bulk_id, working_group_id, working_row_id, working_row_selector,
+    WORKING_LIST_ID, WORKING_TITLE_SELECTOR, working_action_id, working_bulk_id, working_group_id,
+    working_row_id, working_row_selector,
 };
 use crate::model::{
-    OwnershipGapsModel, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus,
-    WorkingTreeModel,
+    OwnershipGapsModel, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus, WorkingTreeModel,
 };
 use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
 use crate::theme::{self, ThemeStyle};
@@ -32,7 +31,7 @@ pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
 pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
     pub ownership: Option<&'a OwnershipGapsModel>,
-    pub scrolls: &'a [ScrollHandle; SECTION_COUNT],
+    pub scroll: &'a ScrollHandle,
     pub title: SharedString,
     pub path: Option<SharedString>,
 }
@@ -170,56 +169,45 @@ fn file_row(
         .into_any_element()
 }
 
-fn section(
-    working: &WorkingSection,
-    slot: usize,
-    scroll: &ScrollHandle,
-    props: &WorkingTree,
-    actions: &WorkingActions,
-) -> AnyElement {
-    let WorkingSection { group, count, filtered, collapsed, files } = working;
-    let model = props.model;
-    let idle = !model.mutating();
-    let bulk_enabled = idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
-    let header = div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(header_row(
-        *group,
-        *count,
-        *filtered,
-        *collapsed,
-        bulk_enabled,
-        actions,
-    ));
-    let window = scrolled_rows(scroll, files.len(), theme::COMMIT_ROW_HEIGHT_PX);
-    let rows = files[window.clone()]
-        .iter()
-        .map(|(index, row)| file_row(model, *index, row, actions, idle))
-        .collect();
-    let list = (!files.is_empty()).then(|| {
-        virtual_list(
-            (WORKING_LIST_ID, slot),
-            scroll,
-            files.len(),
-            window,
-            theme::COMMIT_ROW_HEIGHT_PX,
-            rows,
-        )
-        .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
-    });
-    let group_element = v_flex().min_h_0();
-    let group_element =
-        if list.is_some() { group_element.flex_1() } else { group_element.flex_none() };
-    group_element.child(header).children(list).into_any_element()
+enum ListRow<'a> {
+    Heading(&'a WorkingSection),
+    File(usize, &'a WorkingRow),
 }
 
-fn sections(props: &WorkingTree, actions: &WorkingActions) -> Vec<AnyElement> {
-    props
+fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
+    let model = props.model;
+    let idle = !model.mutating();
+    match *row {
+        ListRow::Heading(section) => {
+            let WorkingSection { group, count, filtered, collapsed, .. } = *section;
+            let bulk_enabled =
+                idle && group != WorkingGroup::Untracked && model.bulk_count(group) > 0;
+            header_row(group, count, filtered, collapsed, bulk_enabled, actions)
+        }
+        ListRow::File(index, row) => file_row(model, index, row, actions, idle),
+    }
+}
+
+fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
+    let listed: Vec<_> = props
         .model
         .sections()
         .iter()
-        .zip(props.scrolls)
-        .enumerate()
-        .map(|(slot, (working, scroll))| section(working, slot, scroll, props, actions))
-        .collect()
+        .flat_map(|section| {
+            let files = section.files.iter().map(|(index, row)| ListRow::File(*index, row));
+            std::iter::once(ListRow::Heading(section)).chain(files)
+        })
+        .collect();
+    let window = scrolled_rows(props.scroll, listed.len(), theme::COMMIT_ROW_HEIGHT_PX);
+    let rows = listed[window.clone()].iter().map(|row| list_row(row, props, actions)).collect();
+    virtual_list(
+        WORKING_LIST_ID,
+        props.scroll,
+        listed.len(),
+        window,
+        theme::COMMIT_ROW_HEIGHT_PX,
+        rows,
+    )
 }
 
 pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) -> Div {
@@ -228,13 +216,10 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
             skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS).p_3().into_any_element()
         }
         WorkingStatus::Failed | WorkingStatus::Unavailable(_) => div().into_any_element(),
-        WorkingStatus::Ready => {
-            v_flex().flex_1().min_h_0().children(sections(props, actions)).into_any_element()
-        }
+        WorkingStatus::Ready => file_list(props, actions).into_any_element(),
     };
     surface(SurfaceVariant::Standard)
         .flex_1()
-        .min_h_0()
         .child(
             panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
         )
@@ -250,5 +235,5 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
         .child(div().px(px(theme::SPACE_16_PX)).pb_2().child(filter))
-        .child(v_flex().flex_1().min_h_0().child(body))
+        .child(v_flex().flex_1().min_h(px(theme::WORKING_LIST_MIN_HEIGHT_PX)).child(body))
 }

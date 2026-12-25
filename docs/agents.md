@@ -5,7 +5,7 @@ GitVane starts coding agents only where you allow it. You decide this for each r
 | Choice | What it means |
 |---|---|
 | **Not allowed** | No agent starts in this repository. |
-| **On this computer** | The agent runs as you. It can read and change your files, use your keys and your network, and change GitVane's own settings. |
+| **On this computer** | The agent runs as you. It can read and change your files, use your keys and your network, change GitVane's own settings and approve its own requests. |
 | **In a microVM** | The agent runs in a small virtual machine and works on a copy of the repository's files. This needs virtualization on this computer and a download. |
 
 GitVane never switches between the last two on its own. If a microVM cannot start, the run fails with the reason.
@@ -27,6 +27,31 @@ A microVM on Linux needs hardware virtualization enabled and read/write access t
 The choice is stored in your own GitVane data on this computer. Repository files, team documents, pull requests and remotes cannot set or change it. For a repository on another machine, set it on that machine.
 
 A repository that already had agent runs in a microVM keeps **In a microVM** without a question.
+
+## What agents may do through GitVane
+
+GitVane offers agents tools of its own. In the settings of the repository, under **Agents**, you decide for each group:
+
+| Group | Key | Start value |
+|---|---|---|
+| Read the repository: status, changes, files and search in the run's own copy | `read` | Allowed |
+| Change the run's own copy: suggest how to resolve a conflict | `worktree` | Ask me |
+| Reviews: draft a suggestion | `reviews` | Ask me |
+| Tickets: suggest links in a team document | `tickets` | Ask me |
+| Delivery: suggest the commit that is handed over | `delivery` | Ask me |
+
+**Allowed** needs no answer. **Ask me** waits for your answer to each call. **Not allowed** refuses the call. The start values count once you have allowed agents in this repository. While agents are not allowed there, every tool is refused.
+
+```
+gv repo settings get agents.tools.read
+gv repo settings set agents.tools.reviews allowed
+gv repo settings set agents.tools.reviews ask-me
+gv repo settings set agents.tools.delivery not-allowed
+```
+
+`gv` changes these settings only in a terminal, and `gv mcp` does not offer them. They are stored in your own GitVane data on this computer, never in the repository. A change counts for new runs. Agents that run now lose these tools until they start again.
+
+**These settings and your approvals protect you only in a microVM.** An agent on this computer runs as you, so it can change them and answer its own requests.
 
 ## On this computer
 

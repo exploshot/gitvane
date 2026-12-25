@@ -1,12 +1,10 @@
-use std::io::{IsTerminal, Read};
 use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpStatus, ai_help_status, list_ai_help_models, set_ai_help_settings,
+    AiHelpStatus, ai_help_status, list_ai_help_models, set_ai_help_consent, set_ai_help_settings,
     test_ai_help_connection,
 };
-use providers::model_keys::{MAX_MODEL_SECRET_BYTES, ModelSecret};
 use shared_errors::Error;
 use shared_types::account_registry::AccountId;
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
@@ -15,14 +13,13 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 
 const PAID_SERVICE_NOTE: &str = "may cost money\n";
+const LOCAL_COST_NOTE: &str = "costs nothing\n";
 const UNKNOWN_COST_NOTE: &str = "cost not known\n";
 const KEY_STORED_YES: &str = "yes";
 const KEY_STORED_NO: &str = "no";
-const INVALID_CONFIGURATION: &str = "choose --service, --address for local/compatible or --account for openrouter, and --model or all three function models; OpenRouter reuses its account key";
-const KEY_STDIN_REQUIRED: &str = "pipe the key to standard input with --key-stdin";
-const KEY_READ_FAILED: &str = "could not read the key from standard input";
+const INVALID_CONFIGURATION: &str = "choose --service local --address or --service account --account, and --model or all three function models";
 const AI_DISABLED: &str = "AI help is off\n";
-const KEY_LINE_END_BYTES: usize = 2;
+const CONSENT_SAVED: &str = "AI help consent saved for this repository and its configured models\n";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -36,8 +33,7 @@ fn service_label(service: &AiHelpService) -> &'static str {
     match service {
         AiHelpService::Off => "off",
         AiHelpService::Local { .. } => "local",
-        AiHelpService::OpenRouter { .. } => "openrouter",
-        AiHelpService::Compatible { .. } => "an own address",
+        AiHelpService::Account { .. } => "account",
     }
 }
 
@@ -52,8 +48,7 @@ fn status_text(status: &AiHelpStatus) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ServiceArg {
     Local,
-    Openrouter,
-    Compatible,
+    Account,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -62,7 +57,10 @@ pub struct SetArgs {
     pub service: ServiceArg,
     #[arg(long)]
     pub address: Option<String>,
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Existing account ID; add one with gv account model api-key openrouter <label>, or gv account model api-key compatible <label> --url <address> --model <model>; the key is read from standard input"
+    )]
     pub account: Option<String>,
     #[arg(long)]
     pub model: Option<String>,
@@ -72,18 +70,13 @@ pub struct SetArgs {
     pub explain_model: Option<String>,
     #[arg(long)]
     pub split_model: Option<String>,
-    #[arg(long, help = "Read this exact address's key from standard input")]
-    pub key_stdin: bool,
 }
 
 impl SetArgs {
     fn settings(self) -> Result<AiHelpSettings, Error> {
-        let service = match (self.service, self.address, self.account, self.key_stdin) {
-            (ServiceArg::Local, Some(address), None, _) => AiHelpService::Local { address },
-            (ServiceArg::Compatible, Some(address), None, _) => {
-                AiHelpService::Compatible { address }
-            }
-            (ServiceArg::Openrouter, None, Some(account), false) => AiHelpService::OpenRouter {
+        let service = match (self.service, self.address, self.account) {
+            (ServiceArg::Local, Some(address), None) => AiHelpService::Local { address },
+            (ServiceArg::Account, None, Some(account)) => AiHelpService::Account {
                 account: AccountId::try_from(account)
                     .map_err(|reason| Error::AccountRegistry { reason })?,
             },
@@ -100,24 +93,14 @@ impl SetArgs {
     }
 }
 
-fn read_key() -> Result<ModelSecret, Error> {
-    let stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        return Err(invalid(KEY_STDIN_REQUIRED));
-    }
-    let mut bytes = Vec::new();
-    stdin
-        .lock()
-        .take((MAX_MODEL_SECRET_BYTES + KEY_LINE_END_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| invalid(KEY_READ_FAILED))?;
-    if bytes.ends_with(b"\n") {
-        bytes.pop();
-    }
-    if bytes.ends_with(b"\r") {
-        bytes.pop();
-    }
-    ModelSecret::new(bytes)
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct ConsentArgs {
+    #[arg(value_name = "REPOSITORY")]
+    pub repository: String,
+    #[arg(long, required_unless_present = "decline", conflicts_with = "decline")]
+    pub allow: bool,
+    #[arg(long)]
+    pub decline: bool,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -126,6 +109,8 @@ pub enum AiCommand {
     Status,
     #[command(about = "Configure AI help for this computer")]
     Set(SetArgs),
+    #[command(about = "Allow or decline repository material for the configured service and models")]
+    Consent(ConsentArgs),
     #[command(about = "List models using the configured service and its key")]
     Models,
     #[command(about = "Turn AI help off")]
@@ -138,15 +123,17 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
     let store = ai_store()?;
     match command {
         AiCommand::Set(args) => {
-            let key_stdin = args.key_stdin;
             let settings = args.settings()?;
-            let key = if key_stdin { Some(read_key()?) } else { None };
-            set_ai_help_settings(Arc::clone(&store), settings, key).await?;
+            set_ai_help_settings(Arc::clone(&store), settings).await?;
             let status = ai_help_status(store).await?;
             Output::new("ai.set", &status, status_text(&status))
         }
+        AiCommand::Consent(args) => {
+            set_ai_help_consent(store, args.repository, args.allow).await?;
+            Output::new("ai.consent", &args.allow, CONSENT_SAVED.to_owned())
+        }
         AiCommand::Off => {
-            set_ai_help_settings(store, AiHelpSettings::default(), None).await?;
+            set_ai_help_settings(store, AiHelpSettings::default()).await?;
             Output::new("ai.off", &AiHelpSettings::default(), AI_DISABLED.to_owned())
         }
         AiCommand::Models => {
@@ -166,7 +153,13 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
                 "model: {}\ntime: {:.1}s\n{}",
                 answer.model,
                 answer.elapsed_ms as f64 / 1000.0,
-                if answer.paid { PAID_SERVICE_NOTE } else { UNKNOWN_COST_NOTE }
+                if answer.local {
+                    LOCAL_COST_NOTE
+                } else if answer.paid {
+                    PAID_SERVICE_NOTE
+                } else {
+                    UNKNOWN_COST_NOTE
+                }
             );
             Output::new("ai.test", &answer, text)
         }

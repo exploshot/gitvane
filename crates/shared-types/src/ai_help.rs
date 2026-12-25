@@ -30,11 +30,8 @@ pub enum AiHelpService {
     Local {
         address: String,
     },
-    OpenRouter {
+    Account {
         account: AccountId,
-    },
-    Compatible {
-        address: String,
     },
 }
 

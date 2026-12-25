@@ -4,15 +4,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use providers::ai_help_client::{
-    AiHelpAnswer, address_allowed, ai_help_key_handle, ask_question, is_loopback_address,
-    list_models, may_cost_money,
+    AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
 };
-use providers::model_keys::{
-    ModelKeychain, ModelSecret, OsModelKeychain, model_key_stored, store_model_key,
-};
+use providers::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain, model_key_stored};
 use serde::Serialize;
 use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::account_registry::OPENROUTER_SERVICE_URL;
+use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AI_HELP_MAX_PER_FILE_BYTES, AI_HELP_MAX_QUESTION_BYTES,
     AI_HELP_TEST_QUESTION, AiHelpConsentState, AiHelpFunction, AiHelpService, AiHelpSettings,
@@ -20,6 +17,7 @@ use shared_types::ai_help::{
 };
 use store::SqlStore;
 use tokio::sync::watch;
+use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::code_index::{is_secret_path, secret_lines};
 use workspace_runtime::repository_scope::repository_identity_from_directory;
@@ -28,7 +26,8 @@ const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
 const MATERIAL_BOUNDARY_BYTES: usize = 32;
 const PROMPT_SEPARATOR: &str = "\n\n";
 const INVALID_MODEL: &str = "choose a nonempty model for every AI help function";
-const INVALID_ACCOUNT: &str = "choose an enabled OpenRouter model account";
+const INVALID_ACCOUNT: &str = "AI help account is missing, disabled or incompatible; choose an enabled OpenRouter or OpenAI-compatible account and grant consent again";
+const INVALID_DIRECTORY: &str = "AI help repository path must be UTF-8";
 const BOUNDARY_UNAVAILABLE: &str = "AI help material boundary unavailable";
 const GENERATED_SUFFIXES: [&str; 2] = [".min.js", ".min.css"];
 const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
@@ -61,89 +60,63 @@ fn now_ms() -> Result<i64> {
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
-fn service_address(service: &AiHelpService) -> Option<&str> {
-    match service {
-        AiHelpService::Local { address } | AiHelpService::Compatible { address } => {
-            Some(address.as_str())
+fn connection(store: &SqlStore, service: &AiHelpService) -> Result<(String, Option<String>)> {
+    let (address, handle) = match service {
+        AiHelpService::Off => return Err(refused(AiHelpRefusal::Off)),
+        AiHelpService::Local { address } => {
+            if !is_loopback_address(address)? {
+                return Err(refused(AiHelpRefusal::AddressNotAllowed));
+            }
+            (address.clone(), None)
         }
-        AiHelpService::OpenRouter { .. } => Some(OPENROUTER_SERVICE_URL),
-        AiHelpService::Off => None,
-    }
-}
-
-fn key_handle(store: &SqlStore, service: &AiHelpService) -> Result<Option<String>> {
-    match service {
-        AiHelpService::Off => Ok(None),
-        AiHelpService::OpenRouter { account } => {
+        AiHelpService::Account { account } => {
             let registry = store.load_configured_account_registry()?;
             let profile = registry
                 .accounts()
                 .iter()
                 .find(|profile| &profile.id == account && profile.enabled)
                 .ok_or_else(|| Error::Validation { reason: INVALID_ACCOUNT.to_owned() })?;
-            if profile.credential.service_url(profile.tool) != Some(OPENROUTER_SERVICE_URL) {
-                return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() });
+            if !account_usable(profile) {
+                return Err(Error::OpenAiKeysDisabled);
             }
-            let handle = profile
+            match (&profile.credential, profile.tool) {
+                (AccountCredentialReference::OpenAiCompatible { .. }, _)
+                | (AccountCredentialReference::ApiKey { .. }, AccountToolKind::Codex) => {}
+                _ => return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() }),
+            }
+            let address = profile
                 .credential
-                .key_handle()
+                .service_url(profile.tool)
                 .ok_or_else(|| Error::Validation { reason: INVALID_ACCOUNT.to_owned() })?;
-            Ok(Some(handle.to_owned()))
+            let handle = profile.credential.key_handle().ok_or(Error::ModelKeyMissing)?;
+            (address.to_owned(), Some(handle.to_owned()))
         }
-        AiHelpService::Local { address } | AiHelpService::Compatible { address } => {
-            ai_help_key_handle(address).map(Some)
-        }
+    };
+    if !address_allowed(&address) {
+        return Err(refused(AiHelpRefusal::AddressNotAllowed));
     }
+    Ok((address, handle))
 }
 
-async fn load_ai_help_key(
-    store: Arc<SqlStore>,
-    service: AiHelpService,
-) -> Result<Option<ModelSecret>> {
-    blocking(move || {
-        let Some(handle) = key_handle(&store, &service)? else { return Ok(None) };
-        if model_key_stored(&handle)? {
-            Ok(Some(OsModelKeychain.read(&handle)?))
-        } else if matches!(service, AiHelpService::OpenRouter { .. }) {
-            Err(Error::ModelKeyMissing)
-        } else {
-            Ok(None)
-        }
-    })
-    .await
+async fn load_ai_help_key(handle: Option<String>) -> Result<Option<ModelSecret>> {
+    blocking(move || handle.map(|handle| OsModelKeychain.read(&handle)).transpose()).await
 }
 
-pub async fn ai_help_settings(store: Arc<SqlStore>) -> Result<AiHelpSettings> {
+async fn ai_help_settings(store: Arc<SqlStore>) -> Result<AiHelpSettings> {
     blocking(move || store::get_ai_help_settings(&store)).await
 }
 
-pub async fn set_ai_help_settings(
-    store: Arc<SqlStore>,
-    settings: AiHelpSettings,
-    secret: Option<ModelSecret>,
-) -> Result<()> {
-    if let Some(address) = service_address(&settings.service) {
-        if !address_allowed(address) {
-            return Err(refused(AiHelpRefusal::AddressNotAllowed));
-        }
-        if matches!(settings.service, AiHelpService::Local { .. }) && !is_loopback_address(address)?
-        {
-            return Err(refused(AiHelpRefusal::AddressNotAllowed));
-        }
-        if AiHelpFunction::ALL
+pub async fn set_ai_help_settings(store: Arc<SqlStore>, settings: AiHelpSettings) -> Result<()> {
+    if !matches!(settings.service, AiHelpService::Off)
+        && AiHelpFunction::ALL
             .iter()
             .any(|function| settings.models.model_for(*function).trim().is_empty())
-        {
-            return Err(Error::Validation { reason: INVALID_MODEL.to_owned() });
-        }
+    {
+        return Err(Error::Validation { reason: INVALID_MODEL.to_owned() });
     }
     blocking(move || {
-        let handle = key_handle(&store, &settings.service)?;
-        if let Some(secret) = secret {
-            if matches!(settings.service, AiHelpService::Off | AiHelpService::OpenRouter { .. }) {
-                return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() });
-            }
-            store_model_key(&handle.ok_or(Error::ModelKeyMissing)?, &secret)?;
+        if !matches!(settings.service, AiHelpService::Off) {
+            connection(&store, &settings.service)?;
         }
         store::set_ai_help_settings(&store, &settings)
     })
@@ -159,9 +132,12 @@ pub struct AiHelpStatus {
 pub async fn ai_help_status(store: Arc<SqlStore>) -> Result<AiHelpStatus> {
     let settings = ai_help_settings(Arc::clone(&store)).await?;
     let service = settings.service.clone();
-    let key_present = blocking(move || match key_handle(&store, &service)? {
-        Some(handle) => model_key_stored(&handle),
-        None => Ok(false),
+    let key_present = blocking(move || match service {
+        AiHelpService::Off | AiHelpService::Local { .. } => Ok(false),
+        AiHelpService::Account { .. } => {
+            let handle = connection(&store, &service)?.1.ok_or(Error::ModelKeyMissing)?;
+            model_key_stored(&handle)
+        }
     })
     .await?;
     Ok(AiHelpStatus { settings, key_present })
@@ -172,66 +148,72 @@ pub async fn list_ai_help_models(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<Vec<String>> {
     let settings = ai_help_settings(Arc::clone(&store)).await?;
-    let address = active_address(&settings.service)?;
-    let key = load_ai_help_key(store, settings.service).await?;
+    let (address, handle) = blocking(move || connection(&store, &settings.service)).await?;
+    let key = load_ai_help_key(handle).await?;
     list_models(&address, key.as_ref(), &mut cancel).await
 }
 
-fn consent_identity(service: &AiHelpService, model: &str) -> Result<String> {
-    serde_json::to_string(&(service, service_address(service), model))
+fn consent_identity(service: &AiHelpService, address: &str, model: &str) -> Result<String> {
+    let account = match service {
+        AiHelpService::Account { account } => Some(account),
+        AiHelpService::Local { .. } | AiHelpService::Off => None,
+    };
+    serde_json::to_string(&(address, model, account))
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
-pub async fn ai_help_consent_state(
-    store: Arc<SqlStore>,
-    repository_directory: String,
-    service: AiHelpService,
-    model: String,
+fn consent_directory(directory: &str) -> Result<String> {
+    let path = Path::new(directory)
+        .canonicalize()
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: INVALID_DIRECTORY.to_owned() })
+}
+
+fn consent_state(
+    store: &SqlStore,
+    repository_directory: &str,
+    service: &AiHelpService,
+    address: &str,
+    model: &str,
 ) -> Result<AiHelpConsentState> {
-    let Some(address) = service_address(&service).map(str::to_owned) else {
-        return Ok(AiHelpConsentState::NotRequired);
-    };
-    if is_loopback_address(&address)? {
+    if matches!(service, AiHelpService::Local { .. }) {
         return Ok(AiHelpConsentState::NotRequired);
     }
-    let service_identity = consent_identity(&service, &model)?;
-    blocking(move || {
-        let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
-        match store::get_ai_help_consent(
-            &store,
-            &repository_directory,
-            &identity,
-            &service_identity,
-        )? {
-            Some(true) => Ok(AiHelpConsentState::Granted),
-            Some(false) => Ok(AiHelpConsentState::Declined),
-            None => Ok(AiHelpConsentState::NeedsConsent),
-        }
-    })
-    .await
+    let repository_directory = consent_directory(repository_directory)?;
+    let service_identity = consent_identity(service, address, model)?;
+    let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
+    match store::get_ai_help_consent(store, &repository_directory, &identity, &service_identity)? {
+        Some(true) => Ok(AiHelpConsentState::Granted),
+        Some(false) => Ok(AiHelpConsentState::Declined),
+        None => Ok(AiHelpConsentState::NeedsConsent),
+    }
 }
 
 pub async fn set_ai_help_consent(
     store: Arc<SqlStore>,
     repository_directory: String,
-    service: AiHelpService,
-    model: String,
     granted: bool,
 ) -> Result<()> {
-    if service_address(&service).is_none() {
-        return Ok(());
-    }
-    let service_identity = consent_identity(&service, &model)?;
     blocking(move || {
+        let settings = store::get_ai_help_settings(&store)?;
+        let (address, _) = connection(&store, &settings.service)?;
+        let repository_directory = consent_directory(&repository_directory)?;
         let identity = repository_identity_from_directory(Path::new(&repository_directory))?;
-        store::set_ai_help_consent(
-            &store,
-            &repository_directory,
-            &identity,
-            &service_identity,
-            granted,
-            now_ms()?,
-        )
+        for function in AiHelpFunction::ALL {
+            let service_identity =
+                consent_identity(&settings.service, &address, settings.models.model_for(function))?;
+            store::set_ai_help_consent(
+                &store,
+                &repository_directory,
+                &identity,
+                &service_identity,
+                granted,
+                now_ms()?,
+            )?;
+        }
+        Ok(())
     })
     .await
 }
@@ -427,11 +409,8 @@ pub struct AiHelpAskResponse {
     pub shortened: Vec<ShortenedMaterial>,
     pub request_bytes: usize,
     pub paid: bool,
+    pub local: bool,
     pub cut_off: bool,
-}
-
-fn active_address(service: &AiHelpService) -> Result<String> {
-    service_address(service).map(str::to_owned).ok_or_else(|| refused(AiHelpRefusal::Off))
 }
 
 pub async fn ask(
@@ -443,22 +422,23 @@ pub async fn ask(
         return Err(refused(AiHelpRefusal::InstructionTooLarge));
     }
     let settings = ai_help_settings(Arc::clone(&store)).await?;
-    let address = active_address(&settings.service)?;
-    let paid = may_cost_money(&address)?;
     let model = settings.models.model_for(request.function).to_owned();
-    match ai_help_consent_state(
-        Arc::clone(&store),
-        request.repository_directory.clone(),
-        settings.service.clone(),
-        model.clone(),
-    )
-    .await?
-    {
+    let directory = request.repository_directory;
+    let consent_model = model.clone();
+    let (address, handle, consent) = blocking(move || {
+        let (address, handle) = connection(&store, &settings.service)?;
+        let consent =
+            consent_state(&store, &directory, &settings.service, &address, &consent_model)?;
+        Ok((address, handle, consent))
+    })
+    .await?;
+    let paid = may_cost_money(&address)?;
+    match consent {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
         AiHelpConsentState::Declined => return Err(refused(AiHelpRefusal::ConsentDeclined)),
         AiHelpConsentState::NeedsConsent => return Err(refused(AiHelpRefusal::ConsentRequired)),
     }
-    let key = load_ai_help_key(store, settings.service).await?;
+    let key = load_ai_help_key(handle).await?;
     let collected = collect_material(
         request.material,
         AI_HELP_MAX_MATERIAL_BYTES
@@ -476,6 +456,7 @@ pub async fn ask(
         shortened: collected.shortened,
         request_bytes,
         paid,
+        local: is_loopback_address(&address)?,
         cut_off: answer.cut_off,
     })
 }
@@ -485,10 +466,10 @@ pub async fn test_ai_help_connection(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<AiHelpAskResponse> {
     let settings = ai_help_settings(Arc::clone(&store)).await?;
-    let address = active_address(&settings.service)?;
-    let paid = may_cost_money(&address)?;
-    let key = load_ai_help_key(store, settings.service.clone()).await?;
     let model = settings.models.model_for(AiHelpFunction::Message).to_owned();
+    let (address, handle) = blocking(move || connection(&store, &settings.service)).await?;
+    let paid = may_cost_money(&address)?;
+    let key = load_ai_help_key(handle).await?;
     let answer =
         ask_question(&address, key.as_ref(), &model, AI_HELP_TEST_QUESTION, &mut cancel).await?;
     Ok(AiHelpAskResponse {
@@ -499,6 +480,7 @@ pub async fn test_ai_help_connection(
         shortened: Vec::new(),
         request_bytes: AI_HELP_TEST_QUESTION.len(),
         paid,
+        local: is_loopback_address(&address)?,
         cut_off: answer.cut_off,
     })
 }

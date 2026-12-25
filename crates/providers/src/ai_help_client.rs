@@ -24,14 +24,6 @@ const LENGTH_FINISH_REASON: &str = "length";
 const BEARER_PREFIX: &[u8] = b"Bearer ";
 const MAX_ANSWER_TOKENS: u32 = 2_048;
 
-pub fn ai_help_key_handle(address: &str) -> Result<String> {
-    if !address_allowed(address) {
-        return Err(refused(AiHelpRefusal::AddressNotAllowed));
-    }
-    let digest = blake3::hash(address.as_bytes());
-    Ok(crate::model_keys::model_key_handle(&format!("ai-help-address-{digest}")))
-}
-
 fn refused(reason: AiHelpRefusal) -> Error {
     Error::AiHelp { reason }
 }
@@ -148,7 +140,7 @@ fn status_error(status: StatusCode, body: &[u8], key: Option<&ModelSecret>) -> O
             Some(message) => message,
             None => raw.as_ref(),
         };
-    let cleaned = clean_text(message, key);
+    let cleaned = clean_line(message, key);
     let message = truncate_bytes(&cleaned, MAX_SERVICE_MESSAGE_BYTES);
     Some(Error::Validation { reason: format!("service HTTP {}: {message}", status.as_u16()) })
 }
@@ -240,7 +232,7 @@ pub async fn list_models(
         }
         let parsed: ModelListBody = serde_json::from_slice(&body)
             .map_err(|_| refused(AiHelpRefusal::FormatNotUnderstood))?;
-        Ok(parsed.data.into_iter().map(|entry| clean_text(&entry.id, key)).collect())
+        Ok(parsed.data.into_iter().map(|entry| clean_line(&entry.id, key)).collect())
     })
     .await
 }
@@ -288,6 +280,10 @@ fn clean_text(text: &str, key: Option<&ModelSecret>) -> String {
         Some(key) => text.replace(String::from_utf8_lossy(key.as_bytes()).as_ref(), "[redacted]"),
         None => text,
     }
+}
+
+fn clean_line(text: &str, key: Option<&ModelSecret>) -> String {
+    clean_text(text, key).replace(['\n', '\u{2028}', '\u{2029}'], " ")
 }
 
 pub async fn ask_question(
@@ -338,7 +334,7 @@ pub async fn ask_question(
         let text = clean_text(&choice.message.content, key);
         let cut_off = text.len() > AI_HELP_MAX_ANSWER_BYTES;
         let text = if cut_off { truncate_bytes(&text, AI_HELP_MAX_ANSWER_BYTES) } else { text };
-        Ok((clean_text(&answered_model, key), text, cut_off))
+        Ok((clean_line(&answered_model, key), text, cut_off))
     })
     .await?;
     Ok(AiHelpAnswer { text, model: answered_model, elapsed: started.elapsed(), cut_off })

@@ -4,12 +4,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use providers::ai_help_client::{
-    AiHelpAnswer, address_allowed, ai_help_key_handle, ask_question, is_loopback_address,
-    list_models, may_cost_money,
+    AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
 };
 use providers::model_keys::ModelSecret;
 use shared_errors::{AiHelpRefusal, Error};
-use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, AI_HELP_REQUEST_TIMEOUT_SECONDS};
+use shared_types::ai_help::AI_HELP_MAX_ANSWER_BYTES;
 use tokio::sync::watch;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -98,22 +97,6 @@ fn https_is_required_except_on_loopback() {
     assert!(is_loopback_address("http://localhost:1234/v1").expect("loopback"));
     assert!(is_loopback_address("http://localhost.:1234/v1").expect("loopback dot"));
     assert!(is_loopback_address("http://[::ffff:127.0.0.1]:1234/v1").expect("mapped"));
-    let original = ai_help_key_handle("https://example.test/a").expect("handle");
-    let alternatives = [
-        "http://localhost/a",
-        "https://other.test/a",
-        "https://example.test:444/a",
-        "https://example.test/b",
-        "https://example.test/a/",
-    ];
-    let mut checked = 0;
-    for address in alternatives {
-        assert_ne!(original, ai_help_key_handle(address).expect("different handle"));
-        checked += 1;
-    }
-    assert!(checked > 0);
-    assert_eq!(checked, alternatives.len());
-    assert_eq!(original, ai_help_key_handle("https://example.test/a").expect("same handle"));
     assert!(may_cost_money("https://openrouter.ai/api/v1").expect("openrouter"));
     assert!(may_cost_money("https://public.example/v1").expect("public"));
     assert!(!may_cost_money("https://192.168.1.5/v1").expect("private"));
@@ -206,7 +189,7 @@ async fn a_wrong_key_is_reported_and_never_leaks_the_key() {
     assert!(!format!("{error}").contains(FAKE_KEY));
     expect_refusal(error, AiHelpRefusal::WrongKey);
     server.join().expect("server");
-    let body = serde_json::json!({"error": {"message": format!("{}\u{200b}{}\u{202e}{}", &FAKE_KEY[..3], &FAKE_KEY[3..], "x".repeat(2000))}}).to_string();
+    let body = serde_json::json!({"error": {"message": format!("\n\u{2028}\u{2029}{}\u{200b}{}\u{202e}{}", &FAKE_KEY[..3], &FAKE_KEY[3..], "x".repeat(2000))}}).to_string();
     let (address, server) =
         serve_once(Duration::ZERO, move || http_response("429 Too Many Requests", &body));
     let error = ask_question(&address, Some(&key), "model", "hello", &mut always_open())
@@ -215,7 +198,7 @@ async fn a_wrong_key_is_reported_and_never_leaks_the_key() {
     let message = error.to_string();
     assert!(message.contains("429"));
     assert!(!message.contains(FAKE_KEY));
-    assert!(!message.contains('\u{202e}'));
+    assert!(!message.contains(['\n', '\r', '\u{2028}', '\u{2029}', '\u{202e}']));
     assert!(message.len() < 600);
     server.join().expect("server");
 }
@@ -267,29 +250,28 @@ async fn a_slow_local_model_within_the_two_minute_budget_still_answers() {
     server.join().expect("server");
 }
 
-#[test]
-fn the_configured_timeout_covers_the_two_minute_floor() {
-    assert!(AI_HELP_REQUEST_TIMEOUT_SECONDS >= 120);
-}
-
 #[tokio::test]
 async fn listed_models_are_returned_in_order() {
     let (address, server) = serve_once(Duration::ZERO, || {
-        http_response("200 OK", "{\"data\":[{\"id\":\"llama3\"},{\"id\":\"phi3\"}]}")
+        http_response(
+            "200 OK",
+            "{\"data\":[{\"id\":\"llama3\\nkey stored: yes\\u2028\\u2029\"},{\"id\":\"phi3\"}]}",
+        )
     });
     let mut cancel = always_open();
     let models = list_models(&address, None, &mut cancel).await.expect("models");
-    assert_eq!(models, vec!["llama3".to_owned(), "phi3".to_owned()]);
+    assert_eq!(models, vec!["llama3 key stored: yes  ".to_owned(), "phi3".to_owned()]);
     server.join().expect("server");
 }
 
 #[tokio::test]
 async fn the_answer_has_its_control_characters_stripped() {
-    let body = "{\"model\":\"local\",\"choices\":[{\"message\":{\"content\":\"line one\\u0007\\nline two\"},\"finish_reason\":\"stop\"}]}";
+    let body = "{\"model\":\"local\\nkey stored: yes\\u2028\\u2029\",\"choices\":[{\"message\":{\"content\":\"line one\\u0007\\nline two\"},\"finish_reason\":\"stop\"}]}";
     let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", body));
     let mut cancel = always_open();
     let answer = ask_question(&address, None, "model", "hello", &mut cancel).await.expect("answer");
     assert_eq!(answer.text, "line one\nline two");
+    assert_eq!(answer.model, "local key stored: yes  ");
     server.join().expect("server");
     let text = format!("\u{202e}\u{2066}\u{200b}\u{feff}{}", "界".repeat(AI_HELP_MAX_ANSWER_BYTES));
     let body =

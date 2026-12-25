@@ -637,6 +637,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "ai.set",
         "ai.models",
         "ai.off",
+        "ai.consent",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
@@ -949,7 +950,6 @@ fn initialize_and_list_match_the_clap_tree() {
         "http://localhost:11434/v1",
         "--model",
         "local",
-        "--key-stdin",
     ])
     .expect("set");
     assert!(matches!(
@@ -975,7 +975,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "ai",
         "set",
         "--service",
-        "openrouter",
+        "account",
         "--account",
         "12345678-1234-4234-8234-123456789abc",
         "--message-model",
@@ -987,6 +987,25 @@ fn initialize_and_list_match_the_clap_tree() {
     ])
     .expect("per function");
     Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
+    Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow"]).expect("allow");
+    Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", "."]).is_err());
+    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", "--decline"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "ai",
+            "set",
+            "--service",
+            "local",
+            "--address",
+            "http://localhost/v1",
+            "--model",
+            "local",
+            "--key-stdin",
+        ])
+        .is_err()
+    );
     let data = tempfile::tempdir().expect("data");
     let (exit, reply) = common::json_command(data.path(), &["ai", "off"]);
     assert_eq!(exit, 0, "{reply}");
@@ -1062,6 +1081,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "ai.set",
         "ai.models",
         "ai.off",
+        "ai.consent",
         "account.gitvane.disconnect",
         "settings.set",
         "issue.provider.list",

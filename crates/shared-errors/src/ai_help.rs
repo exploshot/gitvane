@@ -9,7 +9,9 @@ pub enum AiHelpRefusal {
     ServiceNotRunning,
     #[error("the configured model is not offered by this service")]
     ModelMissing,
-    #[error("the service did not accept the key; replace the configured service or account key")]
+    #[error(
+        "the service did not accept the key; replace it with gv account model replace-key <account>"
+    )]
     WrongKey,
     #[error("the answer was cut off before it finished; shorten the material or try again")]
     AnswerCutOff,
@@ -25,7 +27,9 @@ pub enum AiHelpRefusal {
     RedirectRefused,
     #[error("the request was cancelled")]
     Cancelled,
-    #[error("this address needs consent for this repository first")]
+    #[error(
+        "this address, model and account need repository consent; run gv ai consent <repository> --allow or --decline"
+    )]
     ConsentRequired,
     #[error("consent for this repository was declined")]
     ConsentDeclined,

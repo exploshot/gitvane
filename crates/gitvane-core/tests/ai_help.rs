@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use gitvane_core::ai_help::{
-    AiHelpAskRequest, MaterialCandidate, ai_help_consent_state, ai_help_settings, ask,
-    collect_material, set_ai_help_consent, set_ai_help_settings, test_ai_help_connection,
+    AiHelpAskRequest, MaterialCandidate, ask, collect_material, set_ai_help_consent,
+    set_ai_help_settings, test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
-    AI_HELP_MAX_MATERIAL_BYTES, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
-    AiHelpService, AiHelpSettings, MaterialOmission, MaterialShortenReason,
+    AI_HELP_MAX_MATERIAL_BYTES, AiHelpFunction, AiHelpModelAssignment, AiHelpService,
+    AiHelpSettings, MaterialOmission, MaterialShortenReason,
 };
 use store::open_app_sql_store;
 use tokio::sync::watch;
@@ -15,7 +15,7 @@ use tokio::sync::watch;
 fn repository(root: &std::path::Path) -> std::path::PathBuf {
     let path = root.join("repo");
     std::fs::create_dir_all(&path).expect("create repository");
-    path
+    path.canonicalize().expect("canonical repository")
 }
 
 fn never_cancelled() -> watch::Receiver<bool> {
@@ -29,136 +29,128 @@ fn expect_refusal(error: Error, reason: AiHelpRefusal) {
     }
 }
 
+async fn expect_ask_refusal(store: &Arc<store::SqlStore>, directory: &str, reason: AiHelpRefusal) {
+    expect_refusal(
+        ask(Arc::clone(store), request(directory), never_cancelled()).await.expect_err("refused"),
+        reason,
+    );
+}
+
+fn account(store: &store::SqlStore, address: &str, id: &str) -> AiHelpService {
+    use shared_types::account_registry::{
+        AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+    };
+    let id = AccountId::try_from(id.to_owned()).expect("account id");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Add(AccountProfile {
+                id: id.clone(),
+                tool: AccountToolKind::Codex,
+                label: "AI help account".to_owned(),
+                credential: AccountCredentialReference::OpenAiCompatible {
+                    handle: providers::model_keys::model_key_handle(id.as_str()),
+                    url: address.to_owned(),
+                    model: "model".to_owned(),
+                },
+                enabled: true,
+                concurrency_cap: 1,
+                key_account_use: KeyAccountUse::Unasked,
+                run_limit: None,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .expect("add account");
+    AiHelpService::Account { account: id }
+}
+
+const ACCOUNT_ID: &str = "12345678-1234-4234-8234-123456789abc";
+const OTHER_ACCOUNT_ID: &str = "22345678-1234-4234-8234-123456789abc";
+const ADDRESS: &str = "https://api.example.test/v1";
+
+fn request(directory: &str) -> AiHelpAskRequest {
+    AiHelpAskRequest {
+        repository_directory: directory.to_owned(),
+        function: AiHelpFunction::Message,
+        instruction: "summarize".to_owned(),
+        material: Vec::new(),
+    }
+}
+
 #[tokio::test]
 async fn settings_default_to_off_and_validate_the_address_on_set() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-
-    assert_eq!(ai_help_settings(Arc::clone(&store)).await.expect("get"), AiHelpSettings::default());
-
-    let invalid = AiHelpSettings {
-        service: AiHelpService::Compatible { address: "http://api.example.test/v1".to_owned() },
-        models: AiHelpModelAssignment::default(),
-    };
-    let error = set_ai_help_settings(Arc::clone(&store), invalid, None).await.expect_err("refused");
-    expect_refusal(error, AiHelpRefusal::AddressNotAllowed);
-
-    let valid = AiHelpSettings {
-        service: AiHelpService::Local { address: "http://localhost:11434/v1".to_owned() },
+    assert_eq!(store::get_ai_help_settings(&store).expect("get"), AiHelpSettings::default());
+    let mut settings = AiHelpSettings {
+        service: AiHelpService::Local { address: ADDRESS.to_owned() },
         models: AiHelpModelAssignment::Shared { model: "llama3".to_owned() },
     };
-    set_ai_help_settings(Arc::clone(&store), valid.clone(), None).await.expect("set");
-    assert_eq!(ai_help_settings(store).await.expect("get"), valid);
+    let error =
+        set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect_err("remote local");
+    expect_refusal(error, AiHelpRefusal::AddressNotAllowed);
+    settings.service = AiHelpService::Local { address: "http://localhost:11434/v1".to_owned() };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
+    assert_eq!(store::get_ai_help_settings(&store).expect("get"), settings);
+    let (_sender, cancel) = watch::channel(true);
+    let error = ask(store, request(""), cancel).await.expect_err("local bypasses consent and keys");
+    expect_refusal(error, AiHelpRefusal::Cancelled);
 }
 
 #[tokio::test]
-async fn a_loopback_service_never_needs_consent() {
+async fn consent_covers_configured_models_and_is_bound_to_address_model_account_and_repository() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let repo = repository(scratch.path());
-    let directory = repo.to_string_lossy().into_owned();
-
-    let state = ai_help_consent_state(
-        Arc::clone(&store),
-        directory,
-        AiHelpService::Local { address: "http://localhost:11434/v1".to_owned() },
-        "model".to_owned(),
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let service = account(&store, ADDRESS, ACCOUNT_ID);
+    let mut settings = AiHelpSettings {
+        service: service.clone(),
+        models: AiHelpModelAssignment::PerFunction {
+            message: "message".to_owned(),
+            explain: "explain".to_owned(),
+            split: "split".to_owned(),
+        },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+    set_ai_help_consent(Arc::clone(&store), format!("{directory}/."), true).await.expect("allow");
+    let identity = workspace_runtime::repository_scope::repository_identity_from_directory(
+        std::path::Path::new(&directory),
     )
-    .await
-    .expect("state");
-    assert_eq!(state, AiHelpConsentState::NotRequired);
-}
-
-#[tokio::test]
-async fn a_non_loopback_service_asks_once_and_remembers_the_answer() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let repo = repository(scratch.path());
-    let directory = repo.to_string_lossy().into_owned();
-    let service = AiHelpService::Compatible { address: "https://api.example.test/v1".to_owned() };
-
-    assert_eq!(
-        ai_help_consent_state(
-            Arc::clone(&store),
-            directory.clone(),
-            service.clone(),
-            "model".to_owned()
+    .expect("identity");
+    let AiHelpService::Account { account: id } = &service else { panic!("account") };
+    for function in AiHelpFunction::ALL {
+        let key = serde_json::to_string(&(ADDRESS, settings.models.model_for(function), Some(id)))
+            .expect("key");
+        assert_eq!(
+            store::get_ai_help_consent(&store, &directory, &identity, &key).expect("consent"),
+            Some(true)
+        );
+    }
+    let other_directory =
+        repository(&scratch.path().join("other")).to_str().expect("directory").to_owned();
+    expect_ask_refusal(&store, &other_directory, AiHelpRefusal::ConsentRequired).await;
+    set_ai_help_consent(Arc::clone(&store), directory.clone(), false).await.expect("decline");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentDeclined).await;
+    settings.models = AiHelpModelAssignment::Shared { model: "other".to_owned() };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("change model");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+    settings.models = AiHelpModelAssignment::Shared { model: "message".to_owned() };
+    settings.service = account(&store, ADDRESS, OTHER_ACCOUNT_ID);
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("other account");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Remove(id.clone()),
         )
-        .await
-        .expect("state"),
-        AiHelpConsentState::NeedsConsent
-    );
-
-    set_ai_help_consent(
-        Arc::clone(&store),
-        directory.clone(),
-        service.clone(),
-        "model".to_owned(),
-        true,
-    )
-    .await
-    .expect("grant");
-
-    assert_eq!(
-        ai_help_consent_state(
-            Arc::clone(&store),
-            directory.clone(),
-            service.clone(),
-            "model".to_owned()
-        )
-        .await
-        .expect("state"),
-        AiHelpConsentState::Granted
-    );
-    assert_eq!(
-        ai_help_consent_state(
-            Arc::clone(&store),
-            directory.clone(),
-            service.clone(),
-            "other-company/model".to_owned()
-        )
-        .await
-        .expect("changed model"),
-        AiHelpConsentState::NeedsConsent
-    );
-    let changed_service =
-        AiHelpService::Local { address: "https://api.example.test/v1".to_owned() };
-    assert_eq!(
-        ai_help_consent_state(
-            Arc::clone(&store),
-            directory.clone(),
-            changed_service,
-            "model".to_owned()
-        )
-        .await
-        .expect("changed service"),
-        AiHelpConsentState::NeedsConsent
-    );
-    let changed_address =
-        AiHelpService::Compatible { address: "https://other.example.test/v1".to_owned() };
-    assert_eq!(
-        ai_help_consent_state(
-            Arc::clone(&store),
-            directory.clone(),
-            changed_address,
-            "model".to_owned()
-        )
-        .await
-        .expect("changed address"),
-        AiHelpConsentState::NeedsConsent
-    );
-    let other_repo = repository(&scratch.path().join("other"));
-    assert_eq!(
-        ai_help_consent_state(
-            store,
-            other_repo.to_string_lossy().into_owned(),
-            service,
-            "model".to_owned()
-        )
-        .await
-        .expect("changed repository"),
-        AiHelpConsentState::NeedsConsent
-    );
+        .expect("remove account");
+    settings.service = account(&store, "https://other.example.test/v1", ACCOUNT_ID);
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("new address");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
 }
 
 #[tokio::test]
@@ -167,35 +159,6 @@ async fn ai_help_off_refuses_before_any_network_call() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let error = test_ai_help_connection(store, never_cancelled()).await.expect_err("off");
     expect_refusal(error, AiHelpRefusal::Off);
-}
-
-#[tokio::test]
-async fn asking_without_consent_is_refused_before_any_material_is_sent() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let repo = repository(scratch.path());
-    let directory = repo.to_string_lossy().into_owned();
-    set_ai_help_settings(
-        Arc::clone(&store),
-        AiHelpSettings {
-            service: AiHelpService::Compatible {
-                address: "https://api.example.test/v1".to_owned(),
-            },
-            models: AiHelpModelAssignment::Shared { model: "gpt".to_owned() },
-        },
-        None,
-    )
-    .await
-    .expect("set");
-
-    let request = AiHelpAskRequest {
-        repository_directory: directory,
-        function: AiHelpFunction::Message,
-        instruction: "summarize".to_owned(),
-        material: Vec::new(),
-    };
-    let error = ask(store, request, never_cancelled()).await.expect_err("consent required");
-    expect_refusal(error, AiHelpRefusal::ConsentRequired);
 }
 
 #[test]
@@ -386,60 +349,37 @@ async fn an_instruction_over_the_byte_limit_has_its_own_error() {
 }
 
 #[tokio::test]
-async fn openrouter_requires_an_existing_enabled_account() {
+async fn account_requires_an_existing_enabled_registry_entry() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let service = account(&store, ADDRESS, ACCOUNT_ID);
     let settings = AiHelpSettings {
-        service: AiHelpService::OpenRouter {
-            account: shared_types::account_registry::AccountId::try_from(
-                "12345678-1234-4234-8234-123456789abc".to_owned(),
-            )
-            .expect("id"),
-        },
-        models: AiHelpModelAssignment::Shared { model: "company/model".to_owned() },
+        service: service.clone(),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
     };
-    assert!(set_ai_help_settings(Arc::clone(&store), settings.clone(), None).await.is_err());
-    assert_eq!(
-        ai_help_settings(Arc::clone(&store)).await.expect("settings"),
-        AiHelpSettings::default()
-    );
-    let AiHelpService::OpenRouter { account } = &settings.service else { panic!("openrouter") };
-    let handle = providers::model_keys::model_key_handle(account.as_str());
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("select account");
+    assert_eq!(store::get_ai_help_settings(&store).expect("settings"), settings);
+    let AiHelpService::Account { account } = service else { panic!("account") };
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     let (_, revision) = store
-        .mutate_configured_account_registry(
-            revision,
-            store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
-                id: account.clone(),
-                tool: shared_types::account_registry::AccountToolKind::Codex,
-                label: "OpenRouter".to_owned(),
-                credential:
-                    shared_types::account_registry::AccountCredentialReference::OpenAiCompatible {
-                        handle: handle.clone(),
-                        url: shared_types::account_registry::OPENROUTER_SERVICE_URL.to_owned(),
-                        model: "company/model".to_owned(),
-                    },
-                enabled: true,
-                concurrency_cap: 1,
-                key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
-                run_limit: None,
-                created_at_unix_seconds: 1,
-                updated_at_unix_seconds: 1,
-            }),
-        )
-        .expect("existing model account");
-    set_ai_help_settings(Arc::clone(&store), settings.clone(), None)
-        .await
-        .expect("select existing account");
-    assert_eq!(ai_help_settings(Arc::clone(&store)).await.expect("settings"), settings);
-    let registry = store.load_configured_account_registry().expect("registry");
-    assert_eq!(registry.accounts().len(), 1);
-    assert_eq!(registry.accounts()[0].credential.key_handle(), Some(handle.as_str()));
-    store
         .mutate_configured_account_registry(
             revision,
             store::AccountRegistryMutation::SetEnabled { account: account.clone(), enabled: false },
         )
         .expect("disable");
-    assert!(set_ai_help_settings(store, settings, None).await.is_err());
+    assert!(set_ai_help_settings(Arc::clone(&store), settings.clone()).await.is_err());
+    let error = ask(Arc::clone(&store), request(""), never_cancelled())
+        .await
+        .expect_err("disabled account");
+    assert!(error.to_string().contains("AI help account is missing, disabled or incompatible"));
+    assert!(set_ai_help_consent(Arc::clone(&store), String::new(), true).await.is_err());
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Remove(account),
+        )
+        .expect("remove");
+    assert!(set_ai_help_settings(Arc::clone(&store), settings).await.is_err());
+    let error = ask(store, request(""), never_cancelled()).await.expect_err("missing account");
+    assert!(error.to_string().contains("AI help account is missing, disabled or incompatible"));
 }

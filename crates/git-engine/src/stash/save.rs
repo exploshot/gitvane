@@ -41,6 +41,7 @@ const ATTRIBUTES_FILE: &[u8] = b".gitattributes";
 
 type Version = (Oid, u32);
 type Stamp = (u64, [i64; 4], u64, u32);
+type Restored = (BTreeSet<Vec<u8>>, Result<(), Error>);
 
 struct Listings {
     conventions: Conventions,
@@ -479,7 +480,7 @@ fn restore(
     trees: &Trees,
     changed: &[&Selected],
     keep_index: bool,
-) -> Result<(BTreeSet<Vec<u8>>, Result<(), Error>), Error> {
+) -> Result<Restored, Error> {
     let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
     let worktree = repository.find_tree(trees.worktree).map_err(failed)?;
     let untracked =

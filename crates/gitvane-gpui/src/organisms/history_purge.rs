@@ -14,8 +14,7 @@ use crate::element_ids::{
     PURGE_FINALIZE_CONFIRM_ID, PURGE_GITIGNORE_ID, PURGE_KEEP_EMPTY_ID, PURGE_LOAD_PREVIOUS_ID,
     PURGE_PANEL_SCROLL_ID, PURGE_PANEL_SELECTOR, PURGE_PREVIEW_ID, PURGE_RUN_ID,
     PURGE_SLUG_CONFIRM, PURGE_SLUG_PATHS, PURGE_SLUG_REFS, PURGE_SLUG_RESULT, PURGE_SLUG_SECRETS,
-    SCROLL_FRAME_SUFFIX, purge_blob_id, purge_field_id, purge_finalize_id, purge_previous_slug,
-    purge_undo_id,
+    purge_blob_id, purge_field_id, purge_finalize_id, purge_previous_slug, purge_undo_id,
 };
 use crate::model::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeStep, PurgeTarget, SizeAudit, short_oid,
@@ -390,5 +389,5 @@ pub fn history_purge_panel(
         )
         .child(body)
         .child(previous_section(model, on_action));
-    scrollbar_frame((PURGE_PANEL_SCROLL_ID, SCROLL_FRAME_SUFFIX), scroll, content)
+    scrollbar_frame(PURGE_PANEL_SCROLL_ID, scroll, content)
 }

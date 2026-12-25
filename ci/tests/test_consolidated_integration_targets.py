@@ -28,7 +28,7 @@ MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 18
 AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 17
-EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
+EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 6
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)

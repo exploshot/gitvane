@@ -470,6 +470,7 @@ pub enum AgentRunAction {
     PickStartAnswer(StartAnswer),
     ConfirmStartAnswer,
     CancelStartQuestion,
+    OpenAgentsDocs,
     OpenAgentAccessQuestion,
 }
 

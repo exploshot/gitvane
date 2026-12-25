@@ -14,11 +14,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM, AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
-    AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER, AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION,
-    REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
-    agent_tool_group_id, agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id,
-    repo_settings_tab_id,
+    AGENT_ACCESS_DOCS_ID, AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
+    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
+    AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
+    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, agent_tool_group_id,
+    agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
     AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
@@ -204,10 +204,15 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         )
         .into_any_element()
     });
+    let docs = text_action(
+        AGENT_ACCESS_DOCS_ID,
+        copy::AGENT_ACCESS_DOCS_LINK,
+        action_press(on_action, RepositorySettingsAction::OpenAgentsDocs),
+    );
     settings_group(
         RepositorySettingsTab::Agents.group_title(),
         None,
-        None,
+        Some(docs.into_any_element()),
         [help, active_runs].into_iter().chain(options),
     )
 }

@@ -772,11 +772,15 @@ pub enum Command {
     Push {
         #[arg(help = "Remote to push to; defaults to the current branch upstream remote; with --set-upstream and no branch, the configured push remote or origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: Option<String>,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch or refs/tags/NAME; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
         branch: Option<String>,
         #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,
-        #[arg(help = "Delete the branch on the remote", long, requires = "remote_name")]
+        #[arg(
+            help = "Delete the branch, or the tag given as refs/tags/NAME, on the remote",
+            long,
+            requires = "remote_name"
+        )]
         delete: bool,
         #[arg(help = "Push the current branch to every configured remote in turn", long, conflicts_with_all = ["remote_name", "branch", "set_upstream", "delete"])]
         all_remotes: bool,

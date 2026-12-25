@@ -50,8 +50,6 @@ mod oauth_sessions;
 mod oauth_sign_in;
 #[path = "../oauth_units.rs"]
 mod oauth_units;
-#[path = "../os_keychain.rs"]
-mod os_keychain;
 #[path = "../password_manager.rs"]
 mod password_manager;
 #[path = "../per_pr_conditional.rs"]

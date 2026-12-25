@@ -613,6 +613,7 @@ pub fn is_cancelled(error: &Error) -> bool {
 pub fn is_user_cancelled(error: &Error) -> bool {
     match error {
         Error::JobCancelled { cause, .. } => *cause == JobCancellationCause::RequestedByUser,
+        Error::AiHelp { reason: shared_errors::AiHelpRefusal::Cancelled } => true,
         error => error.is_job_cancelled(),
     }
 }

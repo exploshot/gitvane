@@ -68,13 +68,18 @@ pub fn ai_help_account_eligible(profile: &AccountProfile) -> bool {
     )
 }
 
+pub fn validate_ai_help_local_address(address: &str) -> Result<()> {
+    if !is_loopback_address(address)? || !address_allowed(address) {
+        return Err(refused(AiHelpRefusal::AddressNotAllowed));
+    }
+    Ok(())
+}
+
 fn connection(store: &SqlStore, service: &AiHelpService) -> Result<(String, Option<String>)> {
     let (address, handle) = match service {
         AiHelpService::Off => return Err(refused(AiHelpRefusal::Off)),
         AiHelpService::Local { address } => {
-            if !is_loopback_address(address)? {
-                return Err(refused(AiHelpRefusal::AddressNotAllowed));
-            }
+            validate_ai_help_local_address(address)?;
             (address.clone(), None)
         }
         AiHelpService::Account { account } => {
@@ -129,8 +134,18 @@ pub struct LocalAiHelpService {
 }
 
 pub async fn find_local_ai_help_service(
+    address: Option<String>,
     cancel: watch::Receiver<bool>,
 ) -> Result<Option<LocalAiHelpService>> {
+    if *cancel.borrow() {
+        return Err(refused(AiHelpRefusal::Cancelled));
+    }
+    if let Some(address) = address {
+        validate_ai_help_local_address(&address)?;
+        let mut cancel = cancel;
+        let models = list_models(&address, None, &mut cancel).await?;
+        return Ok(Some(LocalAiHelpService { address, models }));
+    }
     for address in LOCAL_SERVICE_CANDIDATES {
         let mut probe = cancel.clone();
         match list_models(address, None, &mut probe).await {
@@ -197,14 +212,8 @@ pub async fn list_ai_help_models(
     cancel: watch::Receiver<bool>,
 ) -> Result<Vec<String>> {
     let settings = ai_help_settings(Arc::clone(&store)).await?;
-    list_ai_help_models_for(store, settings.service, cancel).await
-}
-
-pub async fn list_ai_help_models_for(
-    store: Arc<SqlStore>,
-    service: AiHelpService,
-    mut cancel: watch::Receiver<bool>,
-) -> Result<Vec<String>> {
+    let service = settings.service;
+    let mut cancel = cancel;
     let (address, handle) = blocking(move || connection(&store, &service)).await?;
     let key = load_ai_help_key(handle).await?;
     list_models(&address, key.as_ref(), &mut cancel).await
@@ -279,29 +288,31 @@ pub async fn set_ai_help_consent(
 pub struct AiHelpConsentRecord {
     pub repository_directory: String,
     pub set_at_ms: i64,
+    pub granted: bool,
 }
-
-const CONSENT_NOT_FOUND: &str = "no AI help consent is recorded for this repository";
 
 pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<Vec<AiHelpConsentRecord>> {
     blocking(move || {
-        let mut latest: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+        let mut latest: std::collections::BTreeMap<String, AiHelpConsentRecord> =
+            std::collections::BTreeMap::new();
         for (repository_directory, record) in store::list_ai_help_consents(&store)? {
-            if !record.granted {
-                continue;
-            }
+            let candidate = AiHelpConsentRecord {
+                repository_directory: repository_directory.clone(),
+                set_at_ms: record.set_at_ms,
+                granted: record.granted,
+            };
             latest
                 .entry(repository_directory)
-                .and_modify(|set_at_ms| *set_at_ms = (*set_at_ms).max(record.set_at_ms))
-                .or_insert(record.set_at_ms);
+                .and_modify(|previous| {
+                    if (candidate.set_at_ms, !candidate.granted)
+                        > (previous.set_at_ms, !previous.granted)
+                    {
+                        *previous = candidate.clone();
+                    }
+                })
+                .or_insert(candidate);
         }
-        Ok(latest
-            .into_iter()
-            .map(|(repository_directory, set_at_ms)| AiHelpConsentRecord {
-                repository_directory,
-                set_at_ms,
-            })
-            .collect())
+        Ok(latest.into_values().collect())
     })
     .await
 }
@@ -312,17 +323,11 @@ pub async fn revoke_ai_help_consent(
 ) -> Result<()> {
     blocking(move || {
         let rows = store::list_ai_help_consents(&store)?;
-        let mut revoked = false;
         for (directory, record) in rows {
             if directory != repository_directory {
                 continue;
             }
-            if store::delete_ai_help_consent(&store, &directory, &record.service_identity)? {
-                revoked = true;
-            }
-        }
-        if !revoked {
-            return Err(Error::Validation { reason: CONSENT_NOT_FOUND.to_owned() });
+            store::delete_ai_help_consent(&store, &directory, &record.service_identity)?;
         }
         Ok(())
     })
@@ -588,9 +593,17 @@ pub async fn ask(
 
 pub async fn test_ai_help_connection(
     store: Arc<SqlStore>,
-    mut cancel: watch::Receiver<bool>,
+    cancel: watch::Receiver<bool>,
 ) -> Result<AiHelpAskResponse> {
     let settings = ai_help_settings(Arc::clone(&store)).await?;
+    test_ai_help_connection_with_settings(store, settings, cancel).await
+}
+
+pub async fn test_ai_help_connection_with_settings(
+    store: Arc<SqlStore>,
+    settings: AiHelpSettings,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<AiHelpAskResponse> {
     let model = settings.models.model_for(AiHelpFunction::Message).to_owned();
     let (address, handle) = blocking(move || connection(&store, &settings.service)).await?;
     let paid = may_cost_money(&address)?;

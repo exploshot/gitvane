@@ -132,8 +132,11 @@ fn clicking_revoke_dispatches_begin_revoke_for_that_repository() {
     cx.update(gpui_component::init);
     let repository = "/home/dev/code/gitvane".to_owned();
     let (mut host, actions) = AiHelpHost::new(AiHelpForm::default(), false);
-    host.consents =
-        vec![AiHelpConsentRecord { repository_directory: repository.clone(), set_at_ms: 1 }];
+    host.consents = vec![AiHelpConsentRecord {
+        repository_directory: repository.clone(),
+        set_at_ms: 1,
+        granted: false,
+    }];
     let (_, window) = cx.add_window_view(|_, _| host);
     support::redraw(window);
 

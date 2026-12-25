@@ -352,19 +352,46 @@ impl ManagedBackend {
         run_on(&self.handle, core_snapshot_usage(Arc::clone(&self.store), self.data_dir.clone()))
     }
 
+    pub fn profile_changes(&self) -> store::ProfileChangeFeed {
+        self.store.profile_change_feed()
+    }
+
+    pub fn profile_changed_within(
+        &self,
+        mut changes: store::ProfileChangeFeed,
+        limit: std::time::Duration,
+    ) -> RuntimeFuture<(store::ProfileChangeFeed, bool)> {
+        run_on(&self.handle, async move {
+            let changed = changes.changed_within(limit).await?;
+            Ok((changes, changed))
+        })
+    }
+
     pub fn ai_help_overview(&self) -> RuntimeFuture<AiHelpOverview> {
         run_on(&self.handle, ai_help::ai_help_overview(Arc::clone(&self.store)))
     }
 
     pub fn ai_help_find_local(
         &self,
+        address: Option<String>,
         cancel: watch::Receiver<bool>,
     ) -> RuntimeFuture<Option<LocalAiHelpService>> {
-        run_on(&self.handle, ai_help::find_local_ai_help_service(cancel))
+        run_on(&self.handle, ai_help::find_local_ai_help_service(address, cancel))
     }
 
-    pub fn ai_help_test(&self, cancel: watch::Receiver<bool>) -> RuntimeFuture<AiHelpAskResponse> {
-        run_on(&self.handle, ai_help::test_ai_help_connection(Arc::clone(&self.store), cancel))
+    pub fn ai_help_test(
+        &self,
+        settings: shared_types::ai_help::AiHelpSettings,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<AiHelpAskResponse> {
+        run_on(
+            &self.handle,
+            ai_help::test_ai_help_connection_with_settings(
+                Arc::clone(&self.store),
+                settings,
+                cancel,
+            ),
+        )
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {

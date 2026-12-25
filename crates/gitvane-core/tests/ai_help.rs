@@ -440,12 +440,18 @@ async fn consents_are_listed_and_revoke_clears_every_function_for_the_repository
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
 
     assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list before"), Vec::new());
-    assert!(revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.is_err());
+    revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.expect("already forgotten");
 
     set_ai_help_consent(Arc::clone(&store), directory.clone(), true).await.expect("allow");
     let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list after consent");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].repository_directory, directory);
+    assert!(listed[0].granted);
+    set_ai_help_consent(Arc::clone(&store), directory.clone(), false).await.expect("decline");
+    let declined = list_ai_help_consents(Arc::clone(&store)).await.expect("list refusal");
+    assert_eq!(declined.len(), listed.len());
+    assert_eq!(declined[0].repository_directory, directory);
+    assert!(!declined[0].granted);
 
     revoke_ai_help_consent(Arc::clone(&store), directory.clone()).await.expect("revoke");
     assert_eq!(
@@ -453,4 +459,48 @@ async fn consents_are_listed_and_revoke_clears_every_function_for_the_repository
         Vec::new()
     );
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+}
+
+#[tokio::test]
+async fn finding_a_typed_local_address_lists_models_at_that_exact_address() {
+    use gitvane_core::ai_help::find_local_ai_help_service;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let address = format!("http://{}/custom/v1", listener.local_addr().expect("address"));
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.expect("connection");
+        let mut reader = BufReader::new(socket);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.expect("request line");
+        assert_eq!(request, "GET /custom/v1/models HTTP/1.1\r\n");
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).await.expect("header") > 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let body = r#"{"data":[{"id":"typed-model"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        reader.get_mut().write_all(response.as_bytes()).await.expect("response");
+    });
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        find_local_ai_help_service(Some(address.clone()), never_cancelled()),
+    )
+    .await
+    .expect("search completes")
+    .expect("find")
+    .expect("typed service");
+    assert_eq!(found.address, address);
+    assert_eq!(found.models, vec!["typed-model".to_owned()]);
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("server finishes")
+        .expect("server task");
 }

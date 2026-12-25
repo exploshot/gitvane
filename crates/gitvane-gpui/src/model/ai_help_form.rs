@@ -1,4 +1,4 @@
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
 use crate::copy;
@@ -46,7 +46,9 @@ pub enum AiHelpAction {
     SetPerFunction(bool),
     SetAssignmentMenu(bool),
     Edit(AiHelpFormField, String),
-    PickDiscoveredModel(String),
+    SetModelMenu(Option<AiHelpFormField>),
+    PickDiscoveredModel(AiHelpFormField, String),
+    CheckAddress,
     Find,
     Test,
     Save,
@@ -58,6 +60,7 @@ pub enum AiHelpAction {
 pub enum AiHelpFormRefusal {
     AddressRequired,
     AccountRequired,
+    AccountUnavailable,
     ModelRequired(AiHelpFormField),
 }
 
@@ -66,9 +69,24 @@ impl AiHelpFormRefusal {
         match self {
             Self::AddressRequired => copy::AI_HELP_FORM_ADDRESS_REQUIRED,
             Self::AccountRequired => copy::AI_HELP_FORM_ACCOUNT_REQUIRED,
+            Self::AccountUnavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE,
             Self::ModelRequired(_) => copy::AI_HELP_FORM_MODEL_REQUIRED,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiHelpDiscovery {
+    Ignored,
+    NotFound,
+    Found(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiHelpAccountState<'a> {
+    Unchosen,
+    Unavailable,
+    Available(&'a AccountProfile),
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -84,6 +102,10 @@ pub struct AiHelpForm {
     service_menu: bool,
     account_menu: bool,
     assignment_menu: bool,
+    model_menu: Option<AiHelpFormField>,
+    revision: u64,
+    pub test_line: Option<String>,
+    pub test_failed: bool,
 }
 
 impl AiHelpForm {
@@ -116,7 +138,72 @@ impl AiHelpForm {
             service_menu: false,
             account_menu: false,
             assignment_menu: false,
+            ..Self::default()
         }
+    }
+
+    pub fn account_state<'a>(&self, accounts: &'a [AccountProfile]) -> AiHelpAccountState<'a> {
+        match &self.account {
+            None => AiHelpAccountState::Unchosen,
+            Some(id) => match accounts.iter().find(|profile| &profile.id == id) {
+                Some(profile) => AiHelpAccountState::Available(profile),
+                None => AiHelpAccountState::Unavailable,
+            },
+        }
+    }
+
+    pub fn submit_with_accounts(
+        &self,
+        accounts: &[AccountProfile],
+    ) -> Result<ManagedCommand, AiHelpFormRefusal> {
+        if self.choice == AiHelpServiceChoice::Account {
+            match self.account_state(accounts) {
+                AiHelpAccountState::Unchosen => return Err(AiHelpFormRefusal::AccountRequired),
+                AiHelpAccountState::Unavailable => {
+                    return Err(AiHelpFormRefusal::AccountUnavailable);
+                }
+                AiHelpAccountState::Available(_) => {}
+            }
+        }
+        self.submit()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn invalidate_test(&mut self) {
+        self.revision += 1;
+        self.test_line = None;
+        self.test_failed = false;
+    }
+
+    pub fn accept_test(&mut self, revision: u64, line: Option<String>, failed: bool) -> bool {
+        if revision != self.revision {
+            return false;
+        }
+        self.test_line = line;
+        self.test_failed = failed;
+        true
+    }
+
+    pub fn reload(&mut self, previous: &AiHelpSettings, next: &AiHelpSettings) {
+        if self.matches_settings(previous) {
+            let revision = self.revision;
+            *self = Self::from_settings(next);
+            self.revision = revision;
+        }
+        if previous != next {
+            self.invalidate_test();
+        }
+    }
+
+    pub fn model_menu(&self) -> Option<AiHelpFormField> {
+        self.model_menu
+    }
+
+    pub fn set_model_menu(&mut self, field: Option<AiHelpFormField>) {
+        self.model_menu = field;
     }
 
     pub fn service_menu(&self) -> bool {
@@ -151,30 +238,54 @@ impl AiHelpForm {
     }
 
     pub fn set_choice(&mut self, choice: AiHelpServiceChoice) {
+        self.invalidate_test();
         self.choice = choice;
         self.service_menu = false;
     }
 
     pub fn set_account(&mut self, account: AccountId) {
+        self.invalidate_test();
         self.account = Some(account);
         self.account_menu = false;
     }
 
     pub fn set_per_function(&mut self, per_function: bool) {
+        self.invalidate_test();
         self.per_function = per_function;
         self.assignment_menu = false;
     }
 
-    pub fn apply_local_discovery(&mut self, address: String) {
-        self.choice = AiHelpServiceChoice::Local;
-        self.address = address;
+    pub fn complete_discovery(
+        &mut self,
+        revision: u64,
+        cancelled: bool,
+        outcome: shared_errors::Result<Option<gitvane_core::ai_help::LocalAiHelpService>>,
+    ) -> shared_errors::Result<AiHelpDiscovery> {
+        if cancelled || self.revision != revision {
+            return Ok(AiHelpDiscovery::Ignored);
+        }
+        match outcome {
+            Err(shared_errors::Error::AiHelp {
+                reason: shared_errors::AiHelpRefusal::Cancelled,
+            }) => Ok(AiHelpDiscovery::Ignored),
+            Err(error) => Err(error),
+            Ok(None) => Ok(AiHelpDiscovery::NotFound),
+            Ok(Some(found)) => {
+                if self.apply_local_discovery(revision, found.address) {
+                    Ok(AiHelpDiscovery::Found(found.models))
+                } else {
+                    Ok(AiHelpDiscovery::Ignored)
+                }
+            }
+        }
     }
 
-    pub fn apply_discovered_model(&mut self, model: String) {
-        self.shared_model = model.clone();
-        self.message_model = model.clone();
-        self.explain_model = model.clone();
-        self.split_model = model;
+    pub fn apply_local_discovery(&mut self, revision: u64, address: String) -> bool {
+        if self.revision != revision || self.choice != AiHelpServiceChoice::Local {
+            return false;
+        }
+        self.set_text(AiHelpFormField::Address, address);
+        true
     }
 
     pub fn fields(&self) -> &'static [AiHelpFormField] {
@@ -201,6 +312,7 @@ impl AiHelpForm {
     }
 
     pub fn set_text(&mut self, field: AiHelpFormField, value: String) {
+        self.invalidate_test();
         match field {
             AiHelpFormField::Address => self.address = value,
             AiHelpFormField::SharedModel => self.shared_model = value,

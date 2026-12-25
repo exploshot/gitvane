@@ -174,6 +174,7 @@ pub struct SettingsView {
     syntax_language: SyntaxLanguage,
     syntax_hex: Option<(SyntaxKind, String)>,
     focus_out: Option<Subscription>,
+    ai_help_activation: Option<Subscription>,
     search: Option<SearchInput>,
     shortcuts: ShortcutRegistry,
     watch_task: Option<Task<()>>,
@@ -234,6 +235,7 @@ impl SettingsView {
             syntax_language: theme::DEFAULT_SYNTAX_LANGUAGE,
             syntax_hex: None,
             focus_out: None,
+            ai_help_activation: None,
             search: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
             watch_task: None,
@@ -752,6 +754,9 @@ impl SettingsView {
                 });
                 if let Some(engine) = engine {
                     view.show_engine_outcome(engine, cx);
+                }
+                if let ManagedCommand::SetAiHelpSettings(settings) = &command {
+                    view.ai_help_saved(settings);
                 }
                 if command.changes_provider_accounts() {
                     cx.emit(ProviderAccountsChanged);
@@ -1925,6 +1930,15 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ai_help_activation.is_none() {
+            self.ai_help_activation =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() && this.managed_page() == Some(ManagedPage::AiHelp)
+                    {
+                        this.refresh_ai_help(cx);
+                    }
+                }));
+        }
         if self.focus_out.is_none() {
             self.focus_out = Some(
                 cx.on_focus_out(&self.focus, window, |this, _, _, cx| this.commit_editing(cx)),

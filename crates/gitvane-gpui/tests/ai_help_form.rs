@@ -119,23 +119,88 @@ fn setting_choice_account_or_per_function_closes_their_own_menu() {
 }
 
 #[test]
-fn applying_local_discovery_switches_choice_and_fills_the_address() {
+fn discovery_only_applies_to_the_local_form_revision_that_started_it() {
     let mut form = AiHelpForm::default();
-    form.set_choice(AiHelpServiceChoice::Account);
-    form.apply_local_discovery("http://localhost:1234/v1".to_owned());
-    assert_eq!(form.choice, AiHelpServiceChoice::Local);
+    form.set_choice(AiHelpServiceChoice::Local);
+    let revision = form.revision();
+    assert!(form.apply_local_discovery(revision, "http://localhost:1234/v1".to_owned()));
     assert_eq!(form.address, "http://localhost:1234/v1");
+    let revision = form.revision();
+    form.set_text(AiHelpFormField::Address, "http://localhost:8080/v1".to_owned());
+    assert!(!form.apply_local_discovery(revision, "http://localhost:11434/v1".to_owned()));
+    assert_eq!(form.address, "http://localhost:8080/v1");
+    let revision = form.revision();
+    form.set_choice(AiHelpServiceChoice::Account);
+    assert!(!form.apply_local_discovery(revision, "http://localhost:11434/v1".to_owned()));
+    assert_eq!(form.choice, AiHelpServiceChoice::Account);
 }
 
 #[test]
-fn applying_a_discovered_model_fills_every_model_field() {
+fn test_results_are_cleared_on_edits_and_save_and_late_results_are_rejected() {
+    let settings =
+        shared(AiHelpService::Local { address: "http://localhost:8080/v1".to_owned() }, "model");
+    let mut form = AiHelpForm::from_settings(&settings);
+    let revision = form.revision();
+    assert!(form.accept_test(revision, Some("Local answer".to_owned()), false));
+    form.set_choice(AiHelpServiceChoice::Account);
+    assert_eq!(form.test_line, None);
+    assert!(!form.accept_test(revision, Some("Late local answer".to_owned()), false));
+    let revision = form.revision();
+    assert!(form.accept_test(revision, Some("Account answer".to_owned()), false));
+    form.invalidate_test();
+    assert_eq!(form.test_line, None);
+    assert!(!form.accept_test(revision, None, true));
+    assert!(!form.test_failed);
+}
+
+#[test]
+fn reload_preserves_unsaved_input_and_accepts_changes_when_clean() {
+    let saved =
+        shared(AiHelpService::Local { address: "http://localhost:8080/v1".to_owned() }, "saved");
+    let next = shared(saved.service.clone(), "other window");
+    let mut form = AiHelpForm::from_settings(&saved);
+    form.set_text(AiHelpFormField::SharedModel, "unsaved".to_owned());
+    form.reload(&saved, &saved);
+    assert_eq!(form.text(AiHelpFormField::SharedModel), "unsaved");
+    form.reload(&saved, &next);
+    assert_eq!(form.text(AiHelpFormField::SharedModel), "unsaved");
+    let mut clean = AiHelpForm::from_settings(&saved);
+    clean.reload(&saved, &next);
+    assert_eq!(submitted(&clean), next);
+}
+
+#[test]
+fn missing_saved_account_has_a_distinct_state_and_blocks_save() {
+    use gitvane_gpui::model::AiHelpAccountState;
     let mut form = AiHelpForm::default();
-    form.set_per_function(true);
-    form.apply_discovered_model("llama3".to_owned());
-    assert_eq!(form.text(AiHelpFormField::SharedModel), "llama3");
-    assert_eq!(form.text(AiHelpFormField::MessageModel), "llama3");
-    assert_eq!(form.text(AiHelpFormField::ExplainModel), "llama3");
-    assert_eq!(form.text(AiHelpFormField::SplitModel), "llama3");
+    form.set_choice(AiHelpServiceChoice::Account);
+    assert_eq!(form.account_state(&[]), AiHelpAccountState::Unchosen);
+    form.set_account(account(ACCOUNT_ID));
+    assert_eq!(form.account_state(&[]), AiHelpAccountState::Unavailable);
+    assert_eq!(form.submit_with_accounts(&[]), Err(AiHelpFormRefusal::AccountUnavailable));
+}
+
+#[test]
+fn cancelled_ai_search_does_not_produce_a_missing_service_report() {
+    use gitvane_gpui::jobs::{JobOutcome, failure_outcome};
+    use gitvane_gpui::model::AiHelpDiscovery;
+    use shared_errors::{AiHelpRefusal, Error};
+    let mut form = AiHelpForm::default();
+    form.set_choice(AiHelpServiceChoice::Local);
+    let error = Error::AiHelp { reason: AiHelpRefusal::Cancelled };
+    assert_eq!(failure_outcome(&error), JobOutcome::Cancelled);
+    assert_eq!(
+        form.complete_discovery(form.revision(), false, Err(error)).expect("cancelled search"),
+        AiHelpDiscovery::Ignored
+    );
+    assert_eq!(
+        form.complete_discovery(form.revision(), true, Ok(None)).expect("cancelled empty result"),
+        AiHelpDiscovery::Ignored
+    );
+    assert_eq!(
+        form.complete_discovery(form.revision(), false, Ok(None)).expect("completed search"),
+        AiHelpDiscovery::NotFound
+    );
 }
 
 #[test]

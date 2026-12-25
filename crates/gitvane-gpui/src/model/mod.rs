@@ -257,7 +257,8 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use ai_help_form::{
-    AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpFormRefusal, AiHelpServiceChoice,
+    AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
+    AiHelpFormRefusal, AiHelpServiceChoice,
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,

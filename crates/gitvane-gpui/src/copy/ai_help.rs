@@ -29,7 +29,6 @@ pub const AI_HELP_FIND_FAILED: &str = "No local model service could be found";
 pub const AI_HELP_FIND_NONE_FOUND: &str = "No local model service answered on this machine.";
 
 pub const AI_HELP_ACCOUNT_LABEL: &str = "Account";
-pub const AI_HELP_ACCOUNT_EMPTY: &str = "No connected account can be used for AI help yet.";
 pub const AI_HELP_ACCOUNT_OPEN_PROVIDERS: &str = "Open model providers";
 
 pub const AI_HELP_ASSIGNMENT_LABEL: &str = "Models";
@@ -55,7 +54,7 @@ pub fn ai_help_test_result(model: &str, elapsed_ms: u64, paid: bool, local: bool
     if paid {
         parts.push(AI_HELP_TEST_PAID_NOTE.to_owned());
     }
-    parts.join(" - ")
+    parts.join(". ")
 }
 
 pub const AI_HELP_LOAD_GROUP: &str = "ai-help-load";
@@ -66,18 +65,27 @@ pub const AI_HELP_SAVE: &str = "Save";
 pub const AI_HELP_UNSAVED: &str = "Unsaved changes";
 
 pub const AI_HELP_DESTINATION_OFF: &str = "AI help is off; nothing is sent anywhere.";
-pub const AI_HELP_DESTINATION_ACCOUNT_PREFIX: &str = "Requests go to the connected account";
+pub const AI_HELP_ACCOUNT_UNCHOSEN: &str = "No account chosen";
+pub const AI_HELP_ACCOUNT_UNAVAILABLE: &str = "The saved account is no longer available";
+pub const AI_HELP_DESTINATION_INVALID: &str = "Enter a valid address on this computer.";
+pub const AI_HELP_MODEL_PICK: &str = "Found models";
+
 pub fn ai_help_destination_local(address: &str) -> String {
-    if address.trim().is_empty() {
-        "Requests go to the local address you set below; nothing leaves this machine.".to_owned()
-    } else {
-        format!("Requests go to {}; nothing leaves this machine.", address.trim())
-    }
+    format!("Requests go to {address}. Nothing leaves this computer.")
 }
 
-pub const AI_HELP_CONSENT_GROUP_TITLE: &str = "Repositories with consent";
-pub const AI_HELP_CONSENT_EMPTY: &str = "No repository has given consent yet.";
-pub const AI_HELP_CONSENT_REVOKE: &str = "Revoke";
+pub fn ai_help_destination_account(address: &str) -> String {
+    format!("Requests go to {address}.")
+}
+
+pub fn ai_help_consent_action(directory: &str) -> String {
+    format!("Forget AI help consent for {directory}")
+}
+
+pub const AI_HELP_CONSENT_ALLOWED: &str = "Allowed";
+pub const AI_HELP_CONSENT_DECLINED: &str = "Not allowed";
+pub const AI_HELP_CONSENT_GROUP_TITLE: &str = "Repository choices";
+pub const AI_HELP_CONSENT_EMPTY: &str = "No repository choices have been saved yet.";
 pub const AI_HELP_REVOKE_TITLE: &str = "Forget AI help consent for";
 pub const AI_HELP_REVOKE_WARNING: &str =
     "GitVane asks again before sending this repository's content to AI help next time.";

@@ -843,7 +843,7 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     std::fs::write(repository.path.join(NOTES), lines("a", "staged")).unwrap();
     test_support::stage(&repository.repo, NOTES);
     std::fs::write(repository.path.join(NOTES), lines("a", "unstaged")).unwrap();
-    let reply = call(&fixture, true, &pull).await;
+    let reply = call(&fixture, false, &pull).await;
     assert_eq!(reply["status"], "success", "{reply}");
     assert_eq!(index_notes(), lines("remote", "staged"), "{reply}");
     let worktree = std::fs::read_to_string(repository.path.join(NOTES)).unwrap();
@@ -852,6 +852,13 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     advance(first, &[("advance.txt", "advanced\n")]);
     std::fs::write(repository.path.join("advance.txt"), "local change\n").unwrap();
     let reply = call(&fixture, true, &pull).await;
+    assert_eq!(reply["code"], "switch_mutation_refused", "{reply}");
+    assert_eq!(repository.repo.head().unwrap().target(), Some(first), "{reply}");
+    let untracked = std::fs::read_to_string(repository.path.join("advance.txt")).unwrap();
+    assert_eq!(untracked, "local change\n", "{reply}");
+    assert!(repository.repo.refname_to_id("refs/stash").is_err(), "{reply}");
+
+    let reply = call(&fixture, false, &pull).await;
     let stash = repository.repo.refname_to_id("refs/stash");
     let stash = stash.unwrap_or_else(|error| panic!("{error}: {reply}")).to_string();
     assert!(reply.to_string().contains(&stash), "{reply}");

@@ -50,7 +50,8 @@ fn switch_choices(untracked: &[String], ignored: &[String]) -> &'static str {
     if !ignored.is_empty() {
         "Move the ignored files before retrying."
     } else if !untracked.is_empty() {
-        "Stash the changes together with the untracked files, then retry, or cancel."
+        "Untracked files cannot be carried along: stash them with the other changes and \
+         leave them stashed, or cancel."
     } else {
         "Commit or stash the changes, then retry, or cancel."
     }

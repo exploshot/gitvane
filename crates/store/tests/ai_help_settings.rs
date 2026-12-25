@@ -33,31 +33,6 @@ fn settings_are_off_by_default_and_round_trip() {
     set_ai_help_settings(&store, &settings).expect("set");
 
     assert_eq!(get_ai_help_settings(&store).expect("get after set"), settings);
-    drop(store);
-    let path = scratch.path().join("legacy.engine.redb");
-    let settings_prefix = store::engine::AI_HELP_SETTINGS.prefix();
-    let consent_prefix = store::engine::AI_HELP_CONSENT.prefix();
-    let records =
-        [(settings_prefix.bytes.to_vec(), vec![1]), (consent_prefix.bytes.to_vec(), vec![1])];
-    crate::legacy_records::legacy_engine(&path, 26, &records);
-    for (key, _) in &records {
-        assert_eq!(crate::legacy_records::records_with_prefix(&path, key).len(), 1);
-    }
-    let engine =
-        store::engine::Engine::open(&path, store::engine::DEFAULT_COMMIT_LIMITS).expect("migrate");
-    engine.close().expect("close");
-    let mut checked = 0;
-    for (key, _) in &records {
-        assert_eq!(crate::legacy_records::records_with_prefix(&path, key).len(), 0);
-        assert_eq!(
-            crate::legacy_records::records_with_prefix(&store::engine::backup_path(&path), key)
-                .len(),
-            1
-        );
-        checked += 1;
-    }
-    assert!(checked > 0);
-    assert_eq!(checked, records.len());
 }
 
 #[test]

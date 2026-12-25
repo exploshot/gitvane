@@ -1130,6 +1130,9 @@ impl NodeFacts {
     fn forget_release_status(&mut self) {
         (self.facet, self.risk, self.status) = self.matched;
         self.note = StatusNote::None;
+        if let Some(release) = &mut self.release {
+            release.cooldown_ends_day = None;
+        }
     }
 
     fn status_unreported(&self) -> bool {

@@ -1524,6 +1524,22 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     result
 }
 
+pub(crate) fn open_for_configuration(path: &Path) -> Result<Option<Repository>, Error> {
+    let selected = REPOSITORY_SELECTION
+        .get()
+        .filter(|selection| selection.root.as_path() == path)
+        .and_then(|selection| selection.git_dir.as_deref());
+    let git_directory = match selected {
+        Some(git_directory) => git_directory,
+        None => path,
+    };
+    match Repository::open(git_directory) {
+        Ok(repository) => Ok(Some(repository)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPEN_OPERATION, error)),
+    }
+}
+
 pub(crate) fn capture_repository_binding() -> Option<RepositoryBinding> {
     REPOSITORY_BINDING.with(|binding| binding.borrow().clone())
 }

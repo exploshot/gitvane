@@ -19,6 +19,7 @@ pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
 mod clone_process;
+mod clone_source;
 mod command_failure;
 mod commit;
 mod commit_churn;
@@ -32,6 +33,7 @@ mod capped_output;
 mod code_index;
 mod conflicts;
 mod consequences;
+mod credential_config;
 mod credentials;
 mod diff;
 mod diff_context;
@@ -193,7 +195,7 @@ pub use cherry_pick::{
     cherry_pick_in_progress, continue_cherry_pick, forget_sequence, skip_cherry_pick,
 };
 #[cfg(unix)]
-pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
+pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
     amend_commit, author_signature_at, create_commit, current_author_signature,
     get_commit_identity, staged_fingerprint,
@@ -211,6 +213,7 @@ pub use conflicts::{
     resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;
+pub use credential_config::{CredentialConfig, RepositoryHelpers, credential_config};
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
@@ -305,7 +308,7 @@ pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
-pub use own_commits::is_own_commit;
+pub use own_commits::{amended_commits, is_own_commit, worktree_created_commits};
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
 pub use preview_configuration_export::{

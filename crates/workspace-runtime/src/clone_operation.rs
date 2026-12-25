@@ -123,10 +123,28 @@ impl CloneJobRegistry {
             + Send
             + 'static,
     {
+        self.start_with_credentials(job_id, request, Arc::clone(&self.credentials), publisher, run)
+    }
+
+    pub fn start_with_credentials<F>(
+        self: &Arc<Self>,
+        job_id: RemoteCloneJobId,
+        request: RemoteCloneRequest,
+        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+        publisher: Arc<dyn CloneProgressPublisher>,
+        run: F,
+    ) -> Result<CloneStartOutcome>
+    where
+        F: FnOnce(
+                git_engine::CloneProcess,
+                &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
+            ) -> Result<CloneCompletion>
+            + Send
+            + 'static,
+    {
         let destination = request.destination().clone();
         let normalized_destination = normalize_destination(&destination)?;
-        let process =
-            new_clone_process(&request, destination.clone(), Arc::clone(&self.credentials));
+        let process = new_clone_process(&request, destination.clone(), credentials);
         let handle = process.cancel_handle();
         {
             let mut state = lock(&self.state)?;

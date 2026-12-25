@@ -24,7 +24,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
+use git_engine::GitEnvironmentPolicy;
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -99,13 +99,14 @@ use gitvane_core::saved_pr_views::{
 use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
-use gitvane_core::stack_submission_session::CredentialWarningSink;
+use gitvane_core::stack_submission_session::{
+    CredentialWarningSink, account_clone_credentials, clone_credentials, session_credentials,
+};
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::CommitPullRequests;
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
@@ -175,6 +176,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_commit_marks::{LoadedCommitMarks, agent_commit_marks};
 use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
@@ -819,9 +821,23 @@ impl LocalClones {
         Self { registry, store }
     }
 
-    fn start(&self, request: RemoteCloneRequest) -> Result<(CloneStartOutcome, CloneUpdates)> {
+    fn start(
+        &self,
+        request: RemoteCloneRequest,
+        account: Option<&str>,
+    ) -> Result<(CloneStartOutcome, CloneUpdates)> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let started = self.registry.start_with_store(
+        let chosen = match account {
+            Some(account) => Some(
+                self.registry.with_credentials(account_clone_credentials(&self.store, account)?),
+            ),
+            None => None,
+        };
+        let registry = match &chosen {
+            Some(chosen) => chosen,
+            None => &self.registry,
+        };
+        let started = registry.start_with_store(
             request,
             Arc::new(CloneUpdateSink(sender)),
             LocalCloneConsent::Granted,
@@ -902,12 +918,13 @@ impl DashboardRuntime {
     pub fn start_clone(
         &self,
         request: RemoteCloneRequest,
+        account: Option<String>,
     ) -> RuntimeFuture<(CloneStartOutcome, CloneUpdates)> {
         let clones = self.clones.clone();
         self.run(async move {
             clones
                 .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
-                .start(request)
+                .start(request, account.as_deref())
         })
     }
 
@@ -925,8 +942,9 @@ impl DashboardRuntime {
     }
 
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        let registry =
-            LocalCloneRegistry::new(session.repository_scope(), Arc::new(GitConfigCredentials));
+        let store = session.store();
+        let credentials = clone_credentials(Box::new(move || Ok(Arc::clone(&store))));
+        let registry = LocalCloneRegistry::new(session.repository_scope(), credentials);
         let clones = LocalClones::new(registry, session.store());
         Self::new(
             handle,
@@ -1853,7 +1871,7 @@ impl RepositoryRuntime {
             ReadResult::into_configured_pull_policy,
         );
         self.on_session(move |session| async move {
-            let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
+            let credentials = session_credentials(&session, &path, false)?;
             let report = session
                 .read_from_remote(
                     path,
@@ -1890,8 +1908,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         request: shared_types::FetchRequest,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
-        let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
-        self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
+        self.transport_with(path, TransportOperation::Fetch { request }, true, None)
     }
 
     pub fn transport(
@@ -1900,18 +1917,18 @@ impl RepositoryRuntime {
         operation: TransportOperation,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
-        let credentials = GitConfigCredentials.for_repository(&path, Arc::default());
-        self.transport_with(path, operation, credentials, job)
+        self.transport_with(path, operation, false, job)
     }
 
     fn transport_with(
         &self,
         path: PathBuf,
         operation: TransportOperation,
-        credentials: Arc<dyn git_engine::CredentialSource>,
+        unattended: bool,
         job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         self.on_session(move |session| async move {
+            let credentials = session_credentials(&session, &path, unattended)?;
             let operation = with_configured_refspecs(&session, &path, operation).await?;
             Ok(session
                 .transport(
@@ -1934,6 +1951,17 @@ impl RepositoryRuntime {
             in_background_lane(session.load(path, ReadOperation::CommitIdentity {}))
                 .await?
                 .into_get_commit_identity()
+        })
+    }
+
+    pub fn agent_commit_marks(
+        &self,
+        path: PathBuf,
+        known_clock: Option<u64>,
+    ) -> RuntimeFuture<Option<LoadedCommitMarks>> {
+        self.on_session(move |session| async move {
+            let path = path_text(&path)?.to_owned();
+            agent_commit_marks(&session.store(), path, known_clock).await
         })
     }
 

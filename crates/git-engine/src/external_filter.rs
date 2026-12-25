@@ -18,7 +18,7 @@ use shared_errors::Error;
 
 use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
-use crate::git_environment::GitEnvironmentPolicy;
+use crate::git_environment::{GitEnvironmentPolicy, process_cancelled};
 use crate::lfs_pointer::{pointer_of, stored_content};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
@@ -109,10 +109,14 @@ pub(crate) enum FilterUse {
 
 pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
+fn cancelled() -> Error {
+    Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() }
+}
+
 pub(crate) fn cancelled_by(flag: &AtomicBool) -> impl Fn() -> Result<(), Error> {
     move || {
         if flag.load(Ordering::Relaxed) {
-            return Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() });
+            return Err(cancelled());
         }
         Ok(())
     }
@@ -219,6 +223,7 @@ impl Limits<'_> {
     fn is_cancelled(&self) -> bool {
         let stopped = match self.stopped.take() {
             Some(stopped) => Some(stopped),
+            None if process_cancelled() => Some(cancelled()),
             None => (self.checkpoint)().err(),
         };
         let cancelled = stopped.is_some();

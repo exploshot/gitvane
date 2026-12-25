@@ -65,7 +65,7 @@ use gitvane_core::cli_provider::resolve_linked_account;
 use gitvane_core::guarded_pull_request::discover_remotes;
 use gitvane_core::live_jobs::LiveJobController;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
-use providers::git_config_credentials::GitConfigCredentials;
+use gitvane_core::stack_submission_session::{clone_credentials, peer_store_opener};
 use providers::transport::SpendCaller;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,

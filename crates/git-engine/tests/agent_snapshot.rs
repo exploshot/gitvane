@@ -131,3 +131,53 @@ fn a_guest_index_that_needs_another_file_or_tree_is_refused() {
     fs::write(&file, index).expect("plain guest index");
     discard_unstarted_microvm_worktree_gitdir(&worktree).expect("discard guest");
 }
+
+fn committed(repo: &Repository, parent: git2::Oid, author: &str, seconds: i64) -> git2::Oid {
+    let time = git2::Time::new(seconds, 0);
+    let author = Signature::new(AUTHOR, author, &time).expect("author");
+    let committer = Signature::new(AUTHOR, EMAIL, &time).expect("committer");
+    let parent = repo.find_commit(parent).expect("parent");
+    let tree = parent.tree().expect("tree");
+    let message = "fixture";
+    repo.commit(None, &author, &committer, message, &tree, &[&parent]).expect("commit")
+}
+
+#[test]
+fn oversized_guest_reflog_is_skipped_without_refusing_the_harvest() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    git_engine::stage_microvm_worktree_gitdir(&worktree).expect("stage");
+    let logs = worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).join("logs");
+    fs::create_dir_all(&logs).expect("logs");
+    fs::write(logs.join("HEAD"), vec![b'\n'; 20_000]).expect("oversized reflog");
+
+    git_engine::reconcile_microvm_worktree_gitdir(&worktree).expect("harvest");
+
+    assert!(!worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn only_commits_of_the_run_identity_since_its_start_count_as_created() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    let repo = Repository::open(&worktree).expect("linked repository");
+    let base = repo.head().expect("head").peel_to_commit().expect("base").id();
+    let start = 1_000;
+    let before = committed(&repo, base, EMAIL, start - 1);
+    let replayed = committed(&repo, before, "someone@example.com", start);
+    let written = committed(&repo, replayed, EMAIL, start);
+    let mut log = repo.reflog("HEAD").expect("reflog");
+    let who = Signature::now(AUTHOR, EMAIL).expect("signature");
+    for (oid, message) in [(before, "commit: a"), (replayed, "cherry-pick: b"), (written, "am: c")]
+    {
+        log.append(oid, &who, Some(message)).expect("entry");
+    }
+    log.write().expect("write");
+
+    let created = |sandboxed| {
+        let (base, head) = (base.to_string(), written.to_string());
+        git_engine::worktree_created_commits(&worktree, &base, &head, start, sandboxed)
+            .expect("created")
+    };
+
+    assert_eq!(created(false), [written.to_string()]);
+    assert!(created(true).is_empty());
+}

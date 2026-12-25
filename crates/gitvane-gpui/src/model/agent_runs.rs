@@ -619,9 +619,13 @@ fn short_id(run_id: AgentRunId) -> String {
 }
 
 pub fn run_title(run: &AgentRun) -> String {
-    match &run.display_name {
+    named_run_title(run.display_name.as_deref(), run.kind, run.run_id)
+}
+
+pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRunId) -> String {
+    match name {
         Some(name) => escape_control(name),
-        None => copy::agent_runs_short_title(run_kind_label(run.kind), &short_id(run.run_id)),
+        None => copy::agent_runs_short_title(run_kind_label(kind), &short_id(run_id)),
     }
 }
 

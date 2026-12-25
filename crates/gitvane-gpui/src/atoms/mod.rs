@@ -1,3 +1,4 @@
+mod agent_mark;
 mod avatar;
 mod badge;
 mod button;
@@ -37,6 +38,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
+pub use agent_mark::{RunOpen, agent_mark};
 pub use avatar::{Avatar, AvatarSource, avatar};
 pub use badge::{
     BadgeTone, ChipSize, badge, badge_scaled, chord_badges, health_dot, icon_badge, label_badge,

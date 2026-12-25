@@ -552,7 +552,7 @@ impl Target {
         let mut services = local.services.clone();
         services.remote_credentials = Some(match credentials {
             Some(source) => source,
-            None => local.default_credentials(&transport)?,
+            None => local.default_credentials(),
         });
         Ok(execute_read(
             local.scope(),
@@ -1430,7 +1430,7 @@ impl Local {
         {
             return Ok(credentials);
         }
-        self.default_credentials(operation)
+        Ok(self.default_credentials())
     }
 
     pub fn admission(&self) -> Result<Arc<RepositoryAdmission>, Failure> {
@@ -1594,7 +1594,7 @@ impl Local {
             let result = self.execute_transport(operation, credentials).await?;
             return Ok(TransportResponse { result, warning: None });
         }
-        let source = self.default_credentials(&operation)?;
+        let source = self.default_credentials();
         let result = self.execute_transport(operation, source.clone()).await;
         settle_transport_result(source, result).await
     }
@@ -1619,56 +1619,12 @@ impl Local {
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
-    fn default_credentials(
-        &self,
-        operation: &TransportOperation,
-    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
-        let helper: Arc<dyn git_engine::CredentialSource> = self.credential_source.clone();
-        let path = self
-            .path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
-        let remote = match operation {
-            TransportOperation::Fetch { request } => {
-                git_engine::configured_remote_credential_identity(
-                    path,
-                    &request.remote_name,
-                    git_engine::RemoteIntent::Fetch,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
-                )?
-            }
-            TransportOperation::TeamDocumentSync { request } => {
-                git_engine::configured_remote_credential_identity(
-                    path,
-                    &request.remote_name,
-                    git_engine::RemoteIntent::Push,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
-                )?
-            }
-            TransportOperation::UpdateSubmodule { submodule_path } => {
-                git_engine::submodule_credential_identity(path, submodule_path)?
-            }
-            TransportOperation::PushSubtree { request } => {
-                git_engine::subtree_push_credential_identity(
-                    path,
-                    &request.prefix,
-                    &request.remote_url,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
-                )?
-            }
-            _ => None,
-        };
-        let Some(remote) = remote else {
-            return Ok(helper);
-        };
-        if remote.scheme() != git_engine::RemoteScheme::Https {
-            return Ok(helper);
-        }
-        Ok(gitvane_core::stack_submission_session::linked_repository_source(
+    fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
+        gitvane_core::stack_submission_session::linked_repository_source(
             Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
             self.common_directory.clone(),
-            helper,
-        ))
+            self.credential_source.clone(),
+        )
     }
 
     async fn execute_transport(

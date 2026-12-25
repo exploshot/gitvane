@@ -8,7 +8,6 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::AtomicBool,
 };
 
 use git2::{
@@ -20,7 +19,7 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    external_filter::{Checkpoint, cancelled_by, commit_index, with_clean_filters},
+    external_filter::{Checkpoint, commit_index, with_clean_filters},
     git_environment::select_repository_location,
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
@@ -195,17 +194,7 @@ pub(crate) fn materialize_from(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    materialize_from_cancellable(repo, previous, tree, environment, &AtomicBool::new(false))
-}
-
-pub(crate) fn materialize_from_cancellable(
-    repo: &Repository,
-    previous: Option<&Tree<'_>>,
-    tree: &Tree<'_>,
-    environment: GitEnvironmentPolicy,
-    cancelled: &AtomicBool,
-) -> Result<(), Error> {
-    update_worktree(repo, previous, tree, environment, &cancelled_by(cancelled))
+    update_worktree(repo, previous, tree, environment, &|| Ok(()))
 }
 
 pub(crate) fn restoring_on_failure(

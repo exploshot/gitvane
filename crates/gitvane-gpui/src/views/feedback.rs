@@ -509,7 +509,6 @@ impl Render for FeedbackView {
                 dialog,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
             )
-            .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(&self.focus)
             .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.close(cx)))
             .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),

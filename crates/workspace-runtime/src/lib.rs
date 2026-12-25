@@ -26,6 +26,7 @@ pub mod changelog;
 pub mod ci_insights;
 pub mod code_index;
 pub mod commit_diff;
+pub mod commit_query;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod daemon_runtime;

@@ -62,7 +62,6 @@ pub fn defer_pull_request_modal(
         .child(actions);
     deferred(
         modal_frame(panel)
-            .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(focus)
             .on_escape(move |_, _, cx| on_cancel(DeferAction::Cancel, cx)),
     )

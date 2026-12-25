@@ -6,6 +6,7 @@ use gpui::{
 use crate::atoms::FocusRing;
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
+use crate::theme;
 
 pub fn backdrop() -> Div {
     div()
@@ -20,6 +21,7 @@ pub fn backdrop() -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .bg(theme::MODAL_SCRIM.rgba())
 }
 
 pub fn dismissable_overlay(

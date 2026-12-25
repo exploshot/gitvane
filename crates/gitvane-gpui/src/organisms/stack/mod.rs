@@ -160,7 +160,7 @@ pub fn stack_panel(
                 STACK_CONFIRMATION,
                 &text,
                 &ConsequenceView::none(),
-                (ButtonKind::Secondary, cancel_label),
+                (ButtonKind::Secondary, cancel_label, None),
                 true,
                 Box::new(action_click(on_action, StackAction::Confirm)),
                 Box::new(action_click(on_action, StackAction::Cancel)),

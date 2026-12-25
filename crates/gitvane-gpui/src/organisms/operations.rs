@@ -244,8 +244,9 @@ fn case_notice(file: &ConflictFile, sides_swapped: bool) -> Div {
     div()
         .debug_selector(|| CONFLICT_CASE_SELECTOR.to_owned())
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap_3()
+        .gap_x_3()
         .child(badge(label, tone))
         .child(muted_text(detail))
         .child(

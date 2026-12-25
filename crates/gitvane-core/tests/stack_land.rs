@@ -1,4 +1,8 @@
-use gitvane_core::stack_convert::stack_to_stored;
+use gitvane_core::stack_commands::{
+    NODE_BOUNDARY_CANCELLATION, STACK_SERVICES, StackExecutionScope, StackJobContext,
+    apply_stack_restack_impl, preview_stack_restack_impl,
+};
+use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
     StackLandProvider, StackLandState, confirm_stack_land_impl, confirm_with_provider,
     land_with_provider, preview_stack_land_impl, preview_with_provider, recover_stack_land_impl,
@@ -14,8 +18,8 @@ use providers::contract::time::Timestamp;
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance,
-    StackProviderBinding,
+    JobId, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackOperationState,
+    StackProvenance, StackProviderBinding,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -1157,4 +1161,172 @@ fn native_layer_leaves_its_stack_before_it_is_queued() {
     let receipt = land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     assert!(receipt.results_bottom_to_top[0].unstacked);
     assert_eq!(provider.writes(), ["unstack:11", "enqueue:11"]);
+}
+
+struct Restacked;
+
+impl StackJobContext for Restacked {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
+    let mut fixture = entry_fixture();
+    test_support::configure_identity(&fixture.repository, "fixture", "fixture@example.invalid");
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let base = [("base.txt", "base")];
+    let lower = [("base.txt", "base"), ("first.txt", "first")];
+    let upper = [("base.txt", "base"), ("first.txt", "first"), ("second.txt", "second")];
+    let repository = &fixture.repository;
+    let commit = |parent: &[git2::Oid], files: &[(&str, &str)], message: &str| {
+        commit_blob_tree(repository, None, parent, files, message, &signature)
+    };
+    let root = commit(&[], &base, "root");
+    let first = commit(&[root], &lower, "first");
+    let second = commit(&[first], &upper, "second");
+    let squashed = commit(&[root], &lower, "squashed");
+    let point = |name: &str, oid: git2::Oid| {
+        repository.reference(name, oid, true, "fixture").unwrap();
+    };
+    point("refs/heads/main", root);
+    point("refs/remotes/origin/main", root);
+    point("refs/heads/feature/first", first);
+    point("refs/heads/feature/second", second);
+    fixture.stack.nodes[0].tip_oid = first.to_string();
+    fixture.stack.nodes[0].provider_binding = Some(binding(FIRST_NUMBER, first, TRUNK));
+    fixture.stack.nodes[1].tip_oid = second.to_string();
+    fixture.stack.nodes[1].provider_binding = Some(binding(SECOND_NUMBER, second, FIRST));
+    fixture.stack.edges[0].fork_oid = root.to_string();
+    fixture.stack.edges[1].fork_oid = first.to_string();
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    provider.live_trunk_tip = root.to_string();
+    for (number, request) in provider.requests.lock().unwrap().iter_mut() {
+        request.native_stack = None;
+        if *number == FIRST_NUMBER {
+            request.target.ref_name = TRUNK.to_owned();
+        }
+        provider.queue.lock().unwrap().insert(*number, MergeQueueStanding::Absent);
+    }
+    let (store, plan) = queued_store(&fixture, &provider).await;
+    let path = fixture.directory.path().to_str().unwrap().to_owned();
+    confirm_with_provider(&path, &store, &plan, &provider).unwrap();
+
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    point("refs/heads/main", squashed);
+    point("refs/remotes/origin/main", squashed);
+    provider.live_trunk_tip = squashed.to_string();
+    provider
+        .queue
+        .lock()
+        .unwrap()
+        .insert(FIRST_NUMBER, MergeQueueStanding::Merged { commit: squashed.to_string() });
+    let receipt = recover_with_store(&path, &store, &plan, &provider).unwrap();
+    assert!(receipt.failure.unwrap().contains("gv stack restack"));
+
+    let identity = fixture.stack.repository_identity.clone();
+    let stack_id = fixture.stack.id.as_str().to_owned();
+    let load = async || {
+        let stored = store
+            .load_stack_with_import(stack_id.clone(), identity.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        stack_with_import_to_dto(stored).unwrap()
+    };
+    let merged = load().await;
+    let data_dir = tempfile::tempdir().unwrap();
+    let restack = preview_stack_restack_impl(
+        &STACK_SERVICES,
+        path.clone(),
+        merged.clone(),
+        PathBuf::from(&identity),
+        data_dir.path(),
+    )
+    .unwrap();
+    let scope = StackExecutionScope {
+        services: &STACK_SERVICES,
+        store: Arc::clone(&store),
+        canonical: PathBuf::from(&path),
+    };
+    let job = JobId { query_key: "queued-restack".to_owned(), sequence: 0 };
+    let operation = apply_stack_restack_impl(
+        scope,
+        merged,
+        restack,
+        job,
+        NODE_BOUNDARY_CANCELLATION,
+        &Restacked,
+    )
+    .unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+
+    let mut submitted = load().await;
+    assert_eq!(submitted.nodes.len(), 1);
+    assert_eq!(submitted.edges[0].parent_branch, TRUNK);
+    let moved = repository.refname_to_id("refs/heads/feature/second").unwrap();
+    assert_eq!(repository.find_commit(moved).unwrap().parent_id(0).unwrap(), squashed);
+    submitted.nodes[0].provider_binding = Some(binding(SECOND_NUMBER, moved, TRUNK));
+    store.write_stack(stack_to_stored(&submitted, TIMESTAMP, TIMESTAMP).unwrap()).await.unwrap();
+    {
+        let mut requests = provider.requests.lock().unwrap();
+        let request = requests.get_mut(&SECOND_NUMBER).unwrap();
+        request.head_oid = moved.to_string();
+        request.target.ref_name = TRUNK.to_owned();
+    }
+    let mut next = preview_with_provider(&path, &submitted, REMOTE, &provider).unwrap();
+    next.store_revision = Some(store.stack_revision(identity.clone()).await.unwrap());
+    confirm_with_provider(&path, &store, &next, &provider).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11", "enqueue:12"]);
+}
+
+#[test]
+fn amended_lower_layer_keeps_the_next_one_out_of_the_queue() {
+    let (mut fixture, _) = queued_stack();
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let root_oid = fixture.repository.refname_to_id("refs/heads/main").unwrap();
+    let amended =
+        commit_blob_tree(&fixture.repository, None, &[root_oid], &[], "amended first", &signature);
+    let squashed =
+        commit_blob_tree(&fixture.repository, None, &[root_oid], &[], "squashed", &signature);
+    fixture.repository.reference("refs/heads/feature/first", amended, true, "amend").unwrap();
+    fixture.stack.nodes[0].tip_oid = amended.to_string();
+    fixture.stack.nodes[0].provider_binding = Some(binding(FIRST_NUMBER, amended, TRUNK));
+    let mut provider = FakeProvider::new(&fixture.stack, None);
+    provider.live_trunk_tip = root_oid.to_string();
+    {
+        let third_oid = fixture.stack.nodes[2].tip_oid.clone();
+        let mut requests = provider.requests.lock().unwrap();
+        requests.insert(THIRD_NUMBER, request(THIRD_NUMBER, THIRD, &third_oid, SECOND));
+        for request in requests.values_mut() {
+            request.native_stack = None;
+        }
+        requests.get_mut(&FIRST_NUMBER).unwrap().target.ref_name = TRUNK.to_owned();
+        let mut queue = provider.queue.lock().unwrap();
+        for number in [FIRST_NUMBER, SECOND_NUMBER, THIRD_NUMBER] {
+            queue.insert(number, MergeQueueStanding::Absent);
+        }
+    }
+    let plan = preview(&fixture, &provider);
+    land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    provider.live_trunk_tip = squashed.to_string();
+    provider
+        .queue
+        .lock()
+        .unwrap()
+        .insert(FIRST_NUMBER, MergeQueueStanding::Merged { commit: squashed.to_string() });
+    let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    let expected = StackRejection::LandLayerCarriesLower {
+        stack_id: plan.stack_id.as_str().to_owned(),
+        branch_name: SECOND.to_owned(),
+        lower_branch: FIRST.to_owned(),
+    };
+    assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
+    assert_eq!(provider.writes(), ["enqueue:11"]);
 }

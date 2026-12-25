@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shared_errors::Error;
+use shared_types::provider::ProviderRequestState;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchPullRequest, StackBranchSummary,
     StackCheckoutRefresh, StackDiscoveryCandidate, StackDiscoveryRejection, StackDiscoveryState,
@@ -688,6 +689,35 @@ pub(crate) fn stacks_for_repository(
     Ok(stacks)
 }
 
+fn without_merged_layers(mut stack: Stack) -> Stack {
+    while let Some(merged) = stack
+        .nodes
+        .iter()
+        .find(|node| {
+            node.provider_binding.as_ref().is_some_and(|binding| {
+                binding.state == ProviderRequestState::Merged
+                    && binding.target_branch == stack.trunk_branch
+            }) && stack.edges.iter().any(|edge| {
+                edge.primary
+                    && edge.child_branch == node.branch_name
+                    && edge.parent_branch == stack.trunk_branch
+            })
+        })
+        .map(|node| node.branch_name.clone())
+    {
+        stack.nodes.retain(|node| node.branch_name != merged);
+        stack.edges.retain(|edge| edge.child_branch != merged);
+        for edge in stack.edges.iter_mut().filter(|edge| edge.parent_branch == merged) {
+            edge.parent_branch.clone_from(&stack.trunk_branch);
+        }
+        stack.frozen_branches.retain(|branch| *branch != merged);
+        stack
+            .native_chain_overrides
+            .retain(|chosen| chosen.fork_branch != merged && chosen.native_child_branch != merged);
+    }
+    stack
+}
+
 pub fn preview_stack_restack_impl(
     services: &StackServices,
     repo_path: String,
@@ -709,6 +739,7 @@ pub fn preview_stack_subtree_restack_impl(
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
+    let stack = without_merged_layers(stack);
     let validated = validated_stack(&target, &stack)?;
     git_engine::preview_subtree_restack(
         &target,
@@ -735,6 +766,7 @@ pub fn apply_stack_restack_impl(
         &workspace.repository_identity,
         APPLY_STACK_RESTACK_COMMAND,
     )?;
+    let stack = without_merged_layers(stack);
     let validated = validated_stack(&workspace.repo_path, &stack)?;
     let mut siblings = stacks_for_membership_check(
         services,

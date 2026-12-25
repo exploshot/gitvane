@@ -31,6 +31,8 @@ const CHECK_REPOSITORY_PATH: &str = "check_stack_land_repository_path";
 pub struct StackLandRequest {
     pub branch_name: String,
     pub binding: StackProviderBinding,
+    pub parent_branch: String,
+    pub fork_oid: String,
     pub source_repository_id: String,
     pub current_base: String,
     pub native_stack_number: Option<u64>,
@@ -361,9 +363,16 @@ pub fn preview_with_provider(
                 return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
             }
         };
+        let edge = stack
+            .edges
+            .iter()
+            .find(|edge| edge.primary && edge.child_branch == node.branch_name)
+            .ok_or_else(|| Error::Validation { reason: REQUEST_CHANGED.to_owned() })?;
         requests_bottom_to_top.push(StackLandRequest {
             branch_name: node.branch_name.clone(),
             binding: binding.clone(),
+            parent_branch: edge.parent_branch.clone(),
+            fork_oid: edge.fork_oid.clone(),
             source_repository_id: binding.remote_repository_id.clone(),
             current_base: request.target.ref_name,
             native_stack_number: request.native_stack.as_ref().map(|stack| stack.number),
@@ -551,36 +560,50 @@ fn open_request(
     Ok(request)
 }
 
-fn on_trunk(
+fn contains(
     repository: &git_engine::StackRepository,
+    tip_oid: &str,
     commit_oid: &str,
-    trunk_tip_oid: &str,
 ) -> Result<bool> {
-    Ok(repository.merge_base(commit_oid, trunk_tip_oid)?.as_deref() == Some(commit_oid))
+    Ok(repository.merge_base(commit_oid, tip_oid)?.as_deref() == Some(commit_oid))
 }
 
-fn ensure_nothing_carried(
+fn ensure_only_own_commits(
     repository: &git_engine::StackRepository,
     preview: &StackLandPreview,
     plan: &StackLandRequest,
     trunk_tip_oid: &str,
 ) -> Result<()> {
+    let refused = |lower_branch: &str| {
+        rejection(StackRejection::LandLayerCarriesLower {
+            stack_id: preview.stack_id.as_str().to_owned(),
+            branch_name: plan.branch_name.clone(),
+            lower_branch: lower_branch.to_owned(),
+        })
+    };
+    if !contains(repository, trunk_tip_oid, &plan.fork_oid)? {
+        return Err(refused(&plan.parent_branch));
+    }
+    let mut child = plan;
     for lower in preview
         .requests_bottom_to_top
         .iter()
         .take_while(|lower| lower.branch_name != plan.branch_name)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
     {
-        let shared = repository
-            .merge_base(&lower.binding.last_seen_head_oid, &plan.binding.last_seen_head_oid)?;
-        if let Some(shared) = shared
-            && !on_trunk(repository, &shared, trunk_tip_oid)?
-        {
-            return Err(rejection(StackRejection::LandLayerCarriesLower {
-                stack_id: preview.stack_id.as_str().to_owned(),
-                branch_name: plan.branch_name.clone(),
-                lower_branch: lower.branch_name.clone(),
-            }));
+        if lower.branch_name != child.parent_branch {
+            continue;
         }
+        if !contains(
+            repository,
+            &child.binding.last_seen_head_oid,
+            &lower.binding.last_seen_head_oid,
+        )? {
+            return Err(refused(&lower.branch_name));
+        }
+        child = lower;
     }
     Ok(())
 }
@@ -637,10 +660,10 @@ fn queue_step(
     let mut standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
     match request.state {
         ChangeRequestState::Merged => {
-            let landed = on_trunk(&repository, &plan.binding.last_seen_head_oid, &trunk_tip)?
+            let landed = contains(&repository, &trunk_tip, &plan.binding.last_seen_head_oid)?
                 || match standing {
                     MergeQueueStanding::Merged { commit } => {
-                        on_trunk(&repository, &commit, &trunk_tip)?
+                        contains(&repository, &trunk_tip, &commit)?
                     }
                     _ => false,
                 };
@@ -668,7 +691,7 @@ fn queue_step(
             | MergeQueueStanding::Queued { .. }
     );
     if movable {
-        ensure_nothing_carried(&repository, preview, plan, &trunk_tip)?;
+        ensure_only_own_commits(&repository, preview, plan, &trunk_tip)?;
         if request.native_stack.is_some() || request.target.ref_name != preview.trunk_branch {
             move_onto_trunk(preview, plan, provider, completed)?;
             standing = provider.queue_standing(&plan.binding, &preview.trunk_branch)?;
@@ -822,7 +845,8 @@ fn persist_landed(
                 if matches!(result.state, StackLandState::Merged | StackLandState::Closed) {
                     binding.state = store::StoredProviderRequestState::Merged;
                 }
-                if result.retargeted {
+                let merged_by_queue = preview.merge_queue && result.state == StackLandState::Merged;
+                if result.retargeted || merged_by_queue {
                     binding.target_branch = preview.trunk_branch.clone();
                 }
             }
@@ -945,6 +969,8 @@ fn same_queue_plan(preview: &StackLandPreview, current: &StackLandPreview) -> bo
         && preview.requests_bottom_to_top.iter().zip(&current.requests_bottom_to_top).all(
             |(seen, fresh)| {
                 seen.branch_name == fresh.branch_name
+                    && seen.parent_branch == fresh.parent_branch
+                    && seen.fork_oid == fresh.fork_oid
                     && seen.source_repository_id == fresh.source_repository_id
                     && same_binding_identity(&seen.binding, &fresh.binding)
                     && (fresh.current_base == seen.current_base
@@ -988,6 +1014,8 @@ fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Resul
         let parent_is_below = stack.edges.iter().any(|edge| {
             edge.primary
                 && edge.child_branch == plan.branch_name
+                && edge.parent_branch == plan.parent_branch
+                && edge.fork_oid == plan.fork_oid
                 && below.contains(edge.parent_branch.as_str())
         });
         if !parent_is_below {

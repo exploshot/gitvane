@@ -126,10 +126,29 @@ pub enum CiDialog {
     ConfirmStart(CiStartForm),
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CiFilterDraft {
+    pub branch: String,
+    pub workflow: String,
+    pub commit: String,
+    pub state: Option<CiRunState>,
+}
+
+impl CiFilterDraft {
+    pub fn filter(&self) -> CiRunFilter {
+        CiRunFilter {
+            branch: present(&self.branch),
+            workflow: present(&self.workflow),
+            commit: present(&self.commit),
+            state: self.state,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CiRunsModel {
     pub session: Option<Arc<CiSession>>,
-    pub draft: CiRunFilter,
+    pub draft: CiFilterDraft,
     pub applied: CiRunFilter,
     pub runs: Vec<CiRun>,
     pub next_page: Option<u32>,
@@ -141,8 +160,9 @@ pub struct CiRunsModel {
     generation: u64,
 }
 
-fn present(value: String) -> Option<String> {
-    (!value.is_empty()).then_some(value)
+fn present(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 impl CiRunsModel {
@@ -150,20 +170,8 @@ impl CiRunsModel {
         self.generation
     }
 
-    pub fn edit_branch(&mut self, value: String) {
-        self.draft.branch = present(value);
-    }
-
-    pub fn edit_workflow(&mut self, value: String) {
-        self.draft.workflow = present(value);
-    }
-
-    pub fn edit_commit(&mut self, value: String) {
-        self.draft.commit = present(value);
-    }
-
     pub fn apply_filter(&mut self) {
-        self.applied = self.draft.clone();
+        self.applied = self.draft.filter();
         self.restart();
     }
 

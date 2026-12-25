@@ -266,7 +266,7 @@ pub use branch_review::{
 };
 pub use change_request_links::link_references;
 pub use ci_runs::{
-    CiDialog, CiListPhase, CiRunsModel, CiSelection, CiStartForm, CiViewAction, job_scene,
+    CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm, CiViewAction, job_scene,
 };
 pub use check_log::{
     CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,

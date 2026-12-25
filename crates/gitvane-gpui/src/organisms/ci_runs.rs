@@ -50,19 +50,18 @@ pub fn ci_state_tone(state: CiRunState) -> BadgeTone {
     }
 }
 
-fn duration_text(seconds: Option<u64>) -> String {
-    seconds.map(|seconds| copy::elapsed_label(Duration::from_secs(seconds))).into_iter().collect()
+fn duration_text(seconds: Option<u64>) -> Option<String> {
+    seconds.map(|seconds| copy::elapsed_label(Duration::from_secs(seconds)))
 }
 
 fn filter_field(
     id: &'static str,
-    value: Option<&str>,
+    value: &str,
     placeholder: &'static str,
     edit: fn(String) -> CiViewAction,
     on_action: &ActionHandler<CiViewAction>,
 ) -> Div {
     let on_action = on_action.clone();
-    let text = value.into_iter().collect::<String>();
     div().w(px(theme::CI_FILTER_WIDTH_PX)).child(text_input(
         id,
         &text,
@@ -97,21 +96,21 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
             layout::wrap(layout::NORMAL)
                 .child(filter_field(
                     CI_BRANCH_ID,
-                    model.draft.branch.as_deref(),
+                    &model.draft.branch,
                     copy::CI_BRANCH_FILTER,
                     CiViewAction::EditBranch,
                     on_action,
                 ))
                 .child(filter_field(
                     CI_WORKFLOW_ID,
-                    model.draft.workflow.as_deref(),
+                    &model.draft.workflow,
                     copy::CI_WORKFLOW_FILTER,
                     CiViewAction::EditWorkflow,
                     on_action,
                 ))
                 .child(filter_field(
                     CI_COMMIT_ID,
-                    model.draft.commit.as_deref(),
+                    &model.draft.commit,
                     copy::CI_COMMIT_FILTER,
                     CiViewAction::EditCommit,
                     on_action,
@@ -148,7 +147,7 @@ fn run_row(run: &CiRun, picked: bool, on_action: &ActionHandler<CiViewAction>) -
         run.ref_name.clone(),
         Some(short_oid(&run.head_oid)),
         run.actor.clone(),
-        Some(duration_text(run.duration_seconds())),
+        duration_text(run.duration_seconds()),
     ]
     .into_iter()
     .flatten()
@@ -277,9 +276,13 @@ fn job_card(job: &CiJob, slot: usize, picked: bool, rect: crate::model::Rect, sc
     let tone = ci_state_tone(job.state);
     flow_node_card(&FlowNodeCard {
         selector: SharedString::from(format!("{CI_JOB_PREFIX}-{slot}")),
-        kind: job.stage.as_deref().map_or(copy::CI_JOB_KIND, |stage| stage),
+        kind: copy::CI_JOB_KIND,
         label: &job.name,
-        meta: duration_text(span_seconds(job.started_at, job.finished_at)),
+        meta: [job.stage.clone(), duration_text(span_seconds(job.started_at, job.finished_at))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  "),
         accent: tone.color(),
         bar: job.state.active(),
         rect,
@@ -297,7 +300,9 @@ fn job_detail(model: &CiRunsModel, job: &CiJob, on_action: &ActionHandler<CiView
         layout::row(layout::NORMAL)
             .child(badge(step.state.label(), ci_state_tone(step.state)))
             .child(div().truncate().child(step.name.clone()))
-            .child(muted_text(duration_text(span_seconds(step.started_at, step.finished_at))))
+            .children(
+                duration_text(span_seconds(step.started_at, step.finished_at)).map(muted_text),
+            )
     });
     let content = layout::column(layout::COMPACT)
         .child(
@@ -379,11 +384,10 @@ fn run_detail(
         return column.child(empty_state(copy::CI_LOADING, None, CI_EMPTY_SELECTOR));
     };
     let run = &detail.run;
-    let title = run.title.clone().into_iter().collect::<String>();
     let header = layout::wrap(layout::NORMAL)
         .child(badge(run.state.label(), ci_state_tone(run.state)))
         .child(section_title(run.name.clone()))
-        .child(muted_text(title))
+        .children(run.title.clone().map(muted_text))
         .child(muted_text(short_oid(&run.head_oid)));
     let column = column.child(header).child(run_actions(props.model, run, on_action));
     if detail.jobs.is_empty() {

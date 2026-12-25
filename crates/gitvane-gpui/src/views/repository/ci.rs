@@ -6,7 +6,7 @@ use gpui::{
     point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::ci_runs::{CiAction, CiRunFilter, CiRunState};
+use shared_types::ci_runs::{CiAction, CiRunState};
 use shared_types::provider::ProviderRepository;
 
 use super::operations::push_note;
@@ -15,8 +15,9 @@ use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
 use crate::element_ids::CI_CONFIRMATION;
 use crate::model::{
-    CheckDetail, CheckDuration, CheckLog, CiDialog, CiListPhase, CiRunsModel, CiStartForm,
-    CiViewAction, PanZoom, RepositorySubview, ReviewCheck, ReviewCheckState, UNIT_SCALE, hit_test,
+    CheckDetail, CheckDuration, CheckLog, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel,
+    CiStartForm, CiViewAction, PanZoom, RepositorySubview, ReviewCheck, ReviewCheckState,
+    UNIT_SCALE, hit_test,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CheckLogModal, CiPanel, RerunUi, ReviewAction, ReviewHandler,
@@ -101,7 +102,7 @@ impl RepositoryView {
     }
 
     pub(super) fn show_commit_ci(&mut self, oid: String, cx: &mut Context<Self>) {
-        self.ci.model.draft = CiRunFilter { commit: Some(oid), ..CiRunFilter::default() };
+        self.ci.model.draft = CiFilterDraft { commit: oid, ..CiFilterDraft::default() };
         self.ci.model.apply_filter();
         self.show_subview(RepositorySubview::Ci, cx);
     }
@@ -339,13 +340,13 @@ impl RepositoryView {
                 self.show_ci(cx);
             }
             CiViewAction::ClearFilter => {
-                self.ci.model.draft = CiRunFilter::default();
+                self.ci.model.draft = CiFilterDraft::default();
                 self.ci.model.apply_filter();
                 self.show_ci(cx);
             }
-            CiViewAction::EditBranch(value) => self.ci.model.edit_branch(value),
-            CiViewAction::EditWorkflow(value) => self.ci.model.edit_workflow(value),
-            CiViewAction::EditCommit(value) => self.ci.model.edit_commit(value),
+            CiViewAction::EditBranch(value) => self.ci.model.draft.branch = value,
+            CiViewAction::EditWorkflow(value) => self.ci.model.draft.workflow = value,
+            CiViewAction::EditCommit(value) => self.ci.model.draft.commit = value,
             CiViewAction::FilterState(state) => self.filter_ci_state(state, cx),
             CiViewAction::LoadMore => {
                 if let Some(page) = self.ci.model.next_page {
@@ -428,9 +429,10 @@ impl RepositoryView {
             | RepositoryState::Unavailable(_)
             | RepositoryState::Failed(_) => None,
         };
-        let reference = self.ci.model.applied.branch.clone().or(current);
-        let form =
-            CiStartForm { reference: reference.into_iter().collect(), ..CiStartForm::default() };
+        let mut form = CiStartForm::default();
+        if let Some(reference) = self.ci.model.applied.branch.clone().or(current) {
+            form.reference = reference;
+        }
         self.open_ci_dialog(CiDialog::Start(form));
     }
 
@@ -683,26 +685,18 @@ impl RepositoryView {
                 None
             }
             Some(CiDialog::Confirm(action)) => {
-                let title = match action {
-                    CiAction::RerunAll => copy::CI_CONFIRM_RERUN_ALL,
-                    CiAction::RerunFailed => copy::CI_CONFIRM_RERUN_FAILED,
-                    CiAction::Cancel => copy::CI_CONFIRM_CANCEL,
-                    CiAction::Start => copy::CI_CONFIRM_START,
+                let (title, label) = match action {
+                    CiAction::RerunAll => (copy::CI_CONFIRM_RERUN_ALL, copy::CI_RERUN_ALL),
+                    CiAction::RerunFailed => (copy::CI_CONFIRM_RERUN_FAILED, copy::CI_RERUN_FAILED),
+                    CiAction::Cancel => (copy::CI_CONFIRM_CANCEL, copy::CI_CANCEL_RUN),
+                    CiAction::Start => (copy::CI_CONFIRM_START, copy::CI_START),
                 };
-                let subject = self
-                    .ci
+                self.ci
                     .model
                     .selected
                     .as_ref()
                     .and_then(|selected| selected.detail.as_ref())
-                    .map(|detail| detail.run.name.clone());
-                let label = match action {
-                    CiAction::RerunAll => copy::CI_RERUN_ALL,
-                    CiAction::RerunFailed => copy::CI_RERUN_FAILED,
-                    CiAction::Cancel => copy::CI_CANCEL_RUN,
-                    CiAction::Start => copy::CI_START,
-                };
-                Some((title, subject.into_iter().collect::<String>(), label))
+                    .map(|detail| (title, detail.run.name.clone(), label))
             }
             Some(CiDialog::ConfirmStart(form)) => {
                 let workflow = form.workflow().map(|workflow| workflow.name.as_str());

@@ -491,7 +491,7 @@ pub async fn prepare(
                     claim_review(services, &subject, &day).await?
                 };
                 match claim {
-                    ReviewClaim::Claimed(review) => (subject, review),
+                    ReviewClaim::Claimed(review) => (subject, *review),
                     ReviewClaim::Unchanged => return Ok(ReviewOutcome::NotApplicable),
                     ReviewClaim::Skipped(skip) => return Ok(ReviewOutcome::Skipped(skip)),
                 }

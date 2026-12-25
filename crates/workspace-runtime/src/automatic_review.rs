@@ -97,7 +97,7 @@ pub enum ReviewStanding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewClaim {
-    Claimed(StoredAutomaticReview),
+    Claimed(Box<StoredAutomaticReview>),
     Unchanged,
     Skipped(ReviewSkip),
 }
@@ -1039,7 +1039,7 @@ pub async fn claim_with(
     };
     Ok(match review.state {
         AutomaticReviewState::Skipped(skip) => ReviewClaim::Skipped(skip),
-        _ => ReviewClaim::Claimed(review),
+        _ => ReviewClaim::Claimed(Box::new(review)),
     })
 }
 

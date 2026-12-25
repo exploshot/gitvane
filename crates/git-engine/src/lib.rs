@@ -100,6 +100,7 @@ mod repository_instance;
 mod repository_unavailable;
 mod reset;
 mod revert;
+mod review_branches;
 mod review_diff;
 mod revision;
 mod scan_checkpoint;
@@ -337,7 +338,6 @@ pub use rebase::{
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
     parse_rebase_plan, rebase_availability,
 };
-pub use ref_prefixes::review_branch_ref;
 pub use ref_write::{delete_ref, review_branches, set_ref};
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
@@ -375,6 +375,7 @@ pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
     revert_commit_consequence, revert_no_commit,
 };
+pub use review_branches::review_branch_ref;
 pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT, ReviewDiffCompatibleFile,

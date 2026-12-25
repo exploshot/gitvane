@@ -6,8 +6,8 @@ use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 use crate::{
-    branch_integration::REF_PREFIX,
-    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, review_branches_glob},
+    branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    review_branches::review_branches_glob,
 };
 
 const SET_REF: &str = "set_ref";

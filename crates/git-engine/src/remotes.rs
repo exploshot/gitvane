@@ -23,7 +23,7 @@ use crate::{
     git_environment::{config_values, optional_config, spawn_error},
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
-    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, PRIVATE_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
     remote_guard::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
@@ -32,6 +32,7 @@ use crate::{
         validated_fetch_refspec, validated_push_refspec,
     },
     repository::{git_err, open_repository},
+    review_branches::PRIVATE_REF_PREFIX,
     validation::canonical_input_path,
     watch_paths::WORKTREE_METADATA_DIRECTORY,
 };

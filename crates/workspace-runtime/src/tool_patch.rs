@@ -105,7 +105,7 @@ impl PatchText {
 
 fn header_lines(path: &str, file: &DiffFile) -> Vec<String> {
     let old = file.old_path.as_deref().filter(|_| file.status != DiffFileStatus::Added);
-    let new = Some(path).filter(|_| file.status != DiffFileStatus::Deleted);
+    let new = (file.status != DiffFileStatus::Deleted).then_some(path);
     let named = |side: &str, path: Option<&str>| match path {
         Some(path) => format!("{side}/{path}"),
         None => NO_FILE.to_owned(),

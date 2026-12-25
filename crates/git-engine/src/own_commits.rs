@@ -7,9 +7,12 @@ use shared_errors::Error;
 
 use crate::agent_snapshot::GUEST_AGENT_EMAIL;
 use crate::push_target::DEFAULT_REMOTE;
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, remote_of_review_branch, review_branches_glob};
 use crate::repository::{
     git_err, open_admitted_linked_worktree, open_repository, open_repository_from_worktree,
+};
+use crate::{
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    review_branches::{remote_of_review_branch, review_branches_glob},
 };
 
 const OPERATION: &str = "is_own_commit";

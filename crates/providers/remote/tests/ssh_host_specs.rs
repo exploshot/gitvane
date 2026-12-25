@@ -79,7 +79,7 @@ fn label(error: &SshHostSpecsError) -> &'static str {
     match error {
         SshHostSpecsError::InvalidRequest { .. } => "invalid-request",
         SshHostSpecsError::Io { .. } => "io",
-        SshHostSpecsError::HostUnreachable => "host-unreachable",
+        SshHostSpecsError::HostUnreachable { .. } => "host-unreachable",
         SshHostSpecsError::AuthenticationFailed => "authentication-failed",
         SshHostSpecsError::HostKeyUnverified => "host-key-unverified",
         SshHostSpecsError::HostTrustUnusable { .. } => "host-trust-unusable",

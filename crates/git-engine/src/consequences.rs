@@ -91,7 +91,6 @@ pub fn preview_destructive_operation(
 
 const PREVIEW: &str = "preview_destructive_operation";
 const FETCH_HEAD: &str = "FETCH_HEAD";
-const FETCH_TIME_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
 pub(crate) fn remote_rewrite(
     path: &str,
@@ -182,28 +181,25 @@ pub(crate) fn remote_rewrite(
             }
         }
     }
+    let last_fetched_unix = last_fetch_time(repo);
     Ok(RemoteRewrite {
         published_commits,
         capped,
         incomplete,
         branches,
-        last_fetched_at: last_fetch_time(repo),
+        last_fetched_unix,
         touches_default_branch: has_default_ref.then_some(touches_default_branch),
         own_branch: own_branch && has_default_ref && !touches_default_branch,
         rewritten_branch: own_name.map(str::to_owned),
     })
 }
 
-fn last_fetch_time(repo: &Repository) -> Option<String> {
+fn last_fetch_time(repo: &Repository) -> Option<i64> {
     let modified = [repo.path(), repo.commondir()]
         .into_iter()
         .filter_map(|dir| std::fs::metadata(dir.join(FETCH_HEAD)).ok()?.modified().ok())
         .max()?;
-    let seconds = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    let moment = jiff::Timestamp::from_second(i64::try_from(seconds).ok()?)
-        .ok()?
-        .to_zoned(jiff::tz::TimeZone::UTC);
-    jiff::fmt::strtime::format(FETCH_TIME_FORMAT, &moment).ok()
+    i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
 }
 
 fn git_error(error: git2::Error) -> Error {

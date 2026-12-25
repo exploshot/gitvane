@@ -2518,6 +2518,42 @@ async fn changed_worktree_identity_refuses_mcp() {
 }
 
 #[tokio::test]
+async fn waiting_for_the_user_does_not_use_up_the_time_of_a_session() {
+    let limit = Duration::from_secs(3);
+    let fixture = Fixture::new(None);
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    let spec = SessionSpec::new(
+        fixture.spec.description().clone(),
+        fence,
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        fixture.artifacts.clone(),
+        SessionCapacity::new(
+            fixture.scratch_root.clone(),
+            ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, OUTPUT_BYTES, limit)
+                .expect("limits"),
+        ),
+        REVISION,
+    )
+    .expect("spec");
+    let run_id = spec.description().run_id;
+    let (session, mut events) = MicroVmSession::start(spec, fixture.services).await.expect("start");
+    let channel = session
+        .open_host_mcp_channel(run_id, fence, agents::microvm::backend::RELAY_PORT)
+        .await
+        .expect("MCP channel");
+    let wait = channel.run_clock().wait_for_user();
+    let during = tokio::time::timeout(limit.mul_f32(1.2), events.recv()).await;
+    assert!(during.is_err(), "the wait used up the time: {during:?}");
+    drop(wait);
+    let ended = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("the limit still ends the session");
+    assert!(matches!(ended, Some(SessionEvent::Exited { .. })), "{ended:?}");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn child_exit_without_guest_report_is_lost() {
     let fixture = Fixture::new(None);
     fixture.signals.early_exit.store(true, Ordering::Release);
@@ -3264,7 +3300,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     };
     let expected = agents::microvm::task_protocol::encode_cli_request(
         &expected_command,
-        RUNTIME,
+        agents::longest_run(RUNTIME),
         agents::MAX_WORKER_OUTPUT_UPDATES,
         true,
     )

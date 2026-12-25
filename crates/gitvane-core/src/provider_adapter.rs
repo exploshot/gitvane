@@ -997,6 +997,7 @@ fn conversation_dtos(
             issue_note: false,
         };
         let mut item = comment_dto(summary, Some(thread_id), None);
+        item.last_edited_at = review.last_edited_at.map(|timestamp| timestamp.as_str().to_owned());
         item.head_oid = review.commit_oid;
         item.kind = Some(ProviderCommentKind::ReviewSummary);
         item.review_state = Some(review.verdict.into());

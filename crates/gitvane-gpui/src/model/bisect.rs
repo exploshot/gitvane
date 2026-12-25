@@ -1,7 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::commit_pull_requests::{CommitPullRequest, CommitPullRequests};
+use shared_errors::Error;
 use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
@@ -32,12 +34,29 @@ impl BisectMarkKind {
     }
 }
 
-pub type BisectMarks = HashMap<String, BisectMarkKind>;
+#[derive(Default, Clone)]
+pub struct BisectMarks {
+    possible: Arc<HashSet<String>>,
+    other: HashMap<String, BisectMarkKind>,
+}
 
-pub fn bisect_marks(state: &BisectState) -> BisectMarks {
-    let mut marks = BisectMarks::new();
+impl BisectMarks {
+    pub fn is_empty(&self) -> bool {
+        self.possible.is_empty() && self.other.is_empty()
+    }
+
+    pub fn get(&self, sha: &str) -> Option<BisectMarkKind> {
+        if let Some(kind) = self.other.get(sha) {
+            return Some(*kind);
+        }
+        self.possible.contains(sha).then_some(BisectMarkKind::Possible)
+    }
+}
+
+pub fn bisect_marks(state: &BisectState, possible: Arc<HashSet<String>>) -> BisectMarks {
+    let mut other = HashMap::new();
     for candidate in &state.candidates {
-        marks.insert(candidate.clone(), BisectMarkKind::Possible);
+        other.insert(candidate.clone(), BisectMarkKind::Possible);
     }
     for mark in &state.marks {
         let kind = match mark.verdict {
@@ -46,12 +65,97 @@ pub fn bisect_marks(state: &BisectState) -> BisectMarks {
             BisectVerdict::Skip => BisectMarkKind::Skipped,
             BisectVerdict::Next => continue,
         };
-        marks.insert(mark.commit_oid.clone(), kind);
+        other.insert(mark.commit_oid.clone(), kind);
     }
     if let Some(current) = &state.current {
-        marks.insert(current.clone(), BisectMarkKind::Current);
+        other.insert(current.clone(), BisectMarkKind::Current);
     }
-    marks
+    BisectMarks { possible, other }
+}
+
+fn possible_range_fingerprint(state: &BisectState) -> String {
+    format!(
+        "{}|{:?}|{:?}|{}|{:?}",
+        state.bad.join(","),
+        state.good,
+        state.skipped,
+        state.first_parent,
+        state.paths
+    )
+}
+
+fn possible_query(state: &BisectState) -> Option<PossibleBisectQuery> {
+    Some(PossibleBisectQuery {
+        bad: state.bad.first()?.clone(),
+        good: state.good.clone(),
+        skipped: state.skipped.clone(),
+        first_parent: state.first_parent,
+        paths: state.paths.clone()?,
+    })
+}
+
+#[derive(Default)]
+pub struct BisectPossibleRange {
+    fingerprint: Option<String>,
+    possible: Arc<HashSet<String>>,
+    loads: LoadGate,
+}
+
+impl BisectPossibleRange {
+    pub fn possible(&self) -> Arc<HashSet<String>> {
+        Arc::clone(&self.possible)
+    }
+
+    pub fn refresh(&mut self, state: Option<&BisectState>) -> Option<(u64, PossibleBisectQuery)> {
+        let testing = state.filter(|state| matches!(state.phase, BisectPhase::Testing));
+        let query = testing.and_then(possible_query);
+        let (Some(state), Some(query)) = (testing, query) else {
+            self.clear();
+            return None;
+        };
+        let fingerprint = possible_range_fingerprint(state);
+        if self.fingerprint.as_deref() == Some(fingerprint.as_str()) {
+            return None;
+        }
+        self.fingerprint = Some(fingerprint);
+        Some((self.loads.begin(), query))
+    }
+
+    fn clear(&mut self) {
+        if self.fingerprint.take().is_some() {
+            self.loads.begin();
+            self.possible = Arc::new(HashSet::new());
+        }
+    }
+
+    pub fn resolve(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<String>, Error>,
+    ) -> Option<Error> {
+        if !self.loads.admits(generation) {
+            return None;
+        }
+        match outcome {
+            Ok(commits) => {
+                self.possible = Arc::new(commits.into_iter().collect());
+                None
+            }
+            Err(error) => {
+                self.possible = Arc::new(HashSet::new());
+                Some(error)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PossibleBisectQuery {
+    pub bad: String,
+    pub good: Vec<String>,
+    pub skipped: Vec<String>,
+    pub first_parent: bool,
+    pub paths: Vec<String>,
 }
 
 pub fn primary_bisect<'a>(
@@ -338,6 +442,7 @@ pub struct BisectModel {
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,
+    pub possible_range: BisectPossibleRange,
     pub run: BisectRunModel,
 }
 

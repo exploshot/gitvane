@@ -22,6 +22,8 @@
 	<string>@REVISION@</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>@MINIMUM_SYSTEM_VERSION@</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>GitVane connects to Git servers, remote computers and your phone in your local network.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>GitVane reads Git repositories and Git configuration stored on network volumes.</string>
 	<key>NSRemovableVolumesUsageDescription</key>

@@ -39,7 +39,7 @@ pub async fn probe_host_specs(
         .await
         .map_err(|source| io("spawn_ssh_host_specs", source))?;
     let captured = capture(&mut child, config.timeout).await?;
-    if let Some(error) = failure(captured.status, &captured.stderr) {
+    if let Some(error) = failure(captured.status, &captured.stderr, request.host()) {
         return Err(error);
     }
     parse(&captured.stdout)
@@ -86,13 +86,18 @@ async fn reap(child: &mut Child, primary: Error) -> Error {
     }
 }
 
-fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
+fn failure(status: ExitStatus, stderr: &[u8], host: &str) -> Option<Error> {
     match status.code() {
         Some(0) => None,
         Some(SSH_FAILURE_EXIT) => Some(match ssh_capture::classify_session_failure(stderr) {
             SessionFailure::HostKeyUnverified => Error::HostKeyUnverified,
             SessionFailure::AuthenticationFailed => Error::AuthenticationFailed,
-            SessionFailure::HostUnreachable => Error::HostUnreachable,
+            SessionFailure::HostUnreachable => Error::HostUnreachable {
+                hint: shared_errors::local_network_hint(
+                    host,
+                    shared_errors::TransportCause::Unreachable,
+                ),
+            },
             SessionFailure::SessionFailed => {
                 Error::SessionFailed { tail: shared_errors::StderrTail::from_stderr(stderr) }
             }

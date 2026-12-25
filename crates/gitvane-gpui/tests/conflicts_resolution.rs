@@ -3,8 +3,8 @@ use std::path::Path;
 use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, conflict_pick_lines_selector,
-    operation_button_id,
+    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, conflict_hunk_line_id,
+    conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
@@ -163,16 +163,27 @@ fn mount_with_a_named_branch<'a>(
     root: &Path,
     branch: &str,
 ) -> (Entity<AppShell>, &'a mut VisualTestContext) {
+    mount_with_a_conflicting_line(cx, tokio, root, branch, "ours", "theirs")
+}
+
+fn mount_with_a_conflicting_line<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+    branch: &str,
+    ours_line: &str,
+    theirs_line: &str,
+) -> (Entity<AppShell>, &'a mut VisualTestContext) {
     let repository = repository_mount::init_repository(root);
     let write = |body: &str| {
         let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n{}", "same\n".repeat(200)))];
-        repository_mount::commit_files(&repository, &files, body);
+        repository_mount::commit_files(&repository, &files, "line");
     };
     write("base");
     git_fixture::git(&repository, &["checkout", "--quiet", "-b", branch]);
-    write("theirs");
+    write(theirs_line);
     git_fixture::git(&repository, &["checkout", "--quiet", "-"]);
-    write("ours");
+    write(ours_line);
     let merge = test_support::isolated_git_command(&repository)
         .args(["merge", branch])
         .output()
@@ -271,4 +282,38 @@ fn the_pick_lines_box_stays_inside_its_column_in_a_narrow_window() {
             section.right()
         );
     }
+}
+
+#[test]
+fn a_long_conflicting_lines_text_ends_inside_the_buttons_padding() {
+    const LONG_LINE: &str = "this-is-a-single-very-long-conflicting-line-that-does-not-fit-the-pick-lines-column-and-keeps-going-for-a-lot-longer-than-that-column-could-ever-be";
+
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, window) =
+        mount_with_a_conflicting_line(&mut cx, &tokio, root.path(), "topic", LONG_LINE, "theirs");
+
+    let section = support::bounds(window, CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
+        .expect("line picker section never rendered");
+    let button_selector = conflict_hunk_line_id(0, CONFLICT_PANE_OURS_SLUG, 0).to_string();
+    let line_button = support::bounds(window, button_selector.clone())
+        .expect("the long line button never rendered");
+    let label_selector = format!("{button_selector}-label");
+    let label =
+        support::bounds(window, label_selector).expect("the long line label never rendered");
+
+    assert!(
+        line_button.right() <= section.right(),
+        "the long line button right edge {:?} escapes its column right edge {:?}",
+        line_button.right(),
+        section.right()
+    );
+    assert!(
+        label.right() < line_button.right(),
+        "the label right edge {:?} must end before the button's own right edge {:?} \
+         to leave its padding visible",
+        label.right(),
+        line_button.right()
+    );
 }

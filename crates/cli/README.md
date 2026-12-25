@@ -39,7 +39,7 @@ directory from `xcrun --sdk macosx --show-sdk-path`. To select another installed
 `make build-cli MACOS_SDK=/absolute/path/to/MacOSX.sdk`. The SDK is uploaded to
 the configured engine; it is not downloaded from a third party. The builder uses
 Rust 1.98, cargo-zigbuild 0.23.3, Zig 0.16.0, and the CLI-only `macos-cross`
-feature for vendored OpenSSL. The deployment target is macOS 11.0.
+feature for vendored OpenSSL. The deployment target is macOS 13.0.
 
 The Darwin export checks Mach-O ARM64 format. Native smoke testing of the exported
 binary is still required to establish SDK/toolchain compatibility and runtime

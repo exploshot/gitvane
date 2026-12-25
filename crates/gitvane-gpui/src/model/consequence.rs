@@ -1,7 +1,10 @@
+use std::time::SystemTime;
+
 use gpui::SharedString;
 use shared_types::{ConsequenceBlocker, OperationConsequence};
 
 use super::rebase::short_oid;
+use super::times::{epoch_seconds, fetch_relative};
 use crate::copy;
 
 #[derive(Debug, Clone)]
@@ -94,7 +97,7 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
     consequence
         .remote_rewrite
         .as_ref()
-        .map(shared_types::RemoteRewrite::warning_text)
+        .map(|warning| warning.warning_text(current_fetch_note(warning).as_deref()))
         .into_iter()
         .filter(|line| !line.is_empty())
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
@@ -130,11 +133,33 @@ impl RemoteRewriteNote {
             }
             ConsequenceRead::Ready(consequence) => {
                 let warning = consequence.remote_rewrite.as_ref()?;
-                let full = warning.warning_text();
-                (!full.is_empty())
-                    .then(|| Self { summary: warning.summary_text().into(), full: full.into() })
+                let fetch_note = current_fetch_note(warning);
+                let full = warning.warning_text(fetch_note.as_deref());
+                (!full.is_empty()).then(|| Self {
+                    summary: amend_summary(warning, fetch_note.as_deref()).into(),
+                    full: full.into(),
+                })
             }
         }
+    }
+}
+
+fn current_fetch_note(warning: &shared_types::RemoteRewrite) -> Option<String> {
+    let now = epoch_seconds(SystemTime::now());
+    fetch_relative(warning.last_fetched_unix, now)
+}
+
+fn amend_summary(warning: &shared_types::RemoteRewrite, fetch_note: Option<&str>) -> String {
+    if warning.published_commits == 0 {
+        return warning.summary_text(fetch_note);
+    }
+    format!("{} {}", warning.summary_text(fetch_note), fetched_clause(fetch_note))
+}
+
+fn fetched_clause(fetch_note: Option<&str>) -> String {
+    match fetch_note {
+        Some(note) => copy::amend_note_fetched(note),
+        None => copy::AMEND_NOTE_FETCH_UNKNOWN.to_owned(),
     }
 }
 

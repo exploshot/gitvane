@@ -146,9 +146,19 @@ pub enum ReviewEvent {
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
-    OpenPreview { common: PathBuf, number: u64 },
-    OpenAgentRun { common: PathBuf, run: AgentRunId },
-    Submitted { target: ReviewTarget, verdict: ReviewVerdict },
+    OpenPreview {
+        common: PathBuf,
+        number: u64,
+    },
+    OpenAgentRun {
+        common: PathBuf,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+    },
+    Submitted {
+        target: ReviewTarget,
+        verdict: ReviewVerdict,
+    },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
 }
@@ -1277,6 +1287,29 @@ impl ReviewView {
                 self.write_thread(ThreadWrite::Minimize(at, classifier), cx)
             }
             ThreadIntent::SendToAgent(at) => self.bridge_comment_to_agent(at, cx),
+            ThreadIntent::OpenAgentThread(at) => match self.model.agent_bridge_fields(at) {
+                Ok((_, id, ..)) => {
+                    let destination =
+                        self.model.diff().thread_ui().agent_thread(&id).and_then(|bridge| {
+                            Some((bridge, bridge.receiving_run?, self.linked.as_ref()?))
+                        });
+                    match destination {
+                        Some((bridge, run, linked)) => cx.emit(ReviewEvent::OpenAgentRun {
+                            common: linked.common.clone(),
+                            run,
+                            thread: Some(bridge.thread_id.clone()),
+                        }),
+                        None => self.report(
+                            copy::REVIEW_RUN_OPEN_FAILED,
+                            &Error::Validation {
+                                reason: copy::REVIEW_AGENT_THREAD_UNAVAILABLE.to_owned(),
+                            },
+                            cx,
+                        ),
+                    }
+                }
+                Err(error) => self.report(copy::REVIEW_RUN_OPEN_FAILED, &error, cx),
+            },
         }
         cx.notify();
     }
@@ -1691,7 +1724,11 @@ impl ReviewView {
                 if let Some(run) = self.agent_runs.apply(intent)
                     && let Some(linked) = &self.linked
                 {
-                    cx.emit(ReviewEvent::OpenAgentRun { common: linked.common.clone(), run });
+                    cx.emit(ReviewEvent::OpenAgentRun {
+                        common: linked.common.clone(),
+                        run,
+                        thread: None,
+                    });
                 }
                 cx.notify();
             }

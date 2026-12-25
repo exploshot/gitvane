@@ -87,6 +87,7 @@ fn manifest_insight() -> DependencyInsight {
             raw: "1.0.1".to_owned(),
             span: Some(SourceSpan { byte_start: 8, byte_end: 15, line: 3, column: 9 }),
             kind: ConstraintKind::Exact,
+            section: None,
         },
         resolved: Some(ResolvedVersion {
             version: "1.0.1".to_owned(),
@@ -179,6 +180,7 @@ fn matched_insight(
             raw: version.to_owned(),
             span: None,
             kind: ConstraintKind::Exact,
+            section: None,
         },
         resolved: Some(ResolvedVersion {
             version: version.to_owned(),

@@ -718,6 +718,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
             raw: node.resolved_version.clone(),
             span: None,
             kind: ConstraintKind::Exact,
+            section: None,
         },
         resolved: None,
         resolution_state: ResolutionState::Unresolved,

@@ -2081,7 +2081,7 @@ impl DependencyInsightsModel {
 
     fn delta_index(&self, id: PackageId) -> Option<usize> {
         let result = self.inventory.result()?;
-        result.deltas.iter().position(|entry| PackageId::of(&entry.delta.identity) == id)
+        result.deltas.iter().position(|entry| PackageId::of_delta(&entry.delta) == id)
     }
 
     pub fn open_menu(&mut self, id: PackageId) {

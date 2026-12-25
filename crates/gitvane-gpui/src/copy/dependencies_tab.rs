@@ -138,6 +138,10 @@ pub fn dependency_version_span(from: Option<&str>, to: Option<&str>) -> String {
     format!("{} \u{2192} {}", side(from), side(to))
 }
 
+pub fn dependency_manifest_section(manifest: &str, section: &str) -> String {
+    format!("{manifest} · {section}")
+}
+
 pub fn dependency_delta_count(label: &str, count: usize) -> String {
     format!("{count} {label}")
 }

@@ -394,6 +394,64 @@ fn diff_compares_declared_requirements_without_a_lock_file() {
     assert_eq!(diff.changed, Vec::new());
 }
 
+type SectionChange = (Option<String>, Option<String>, Option<String>);
+
+fn section_changes(
+    base: BTreeMap<String, Vec<u8>>,
+    head: BTreeMap<String, Vec<u8>>,
+    ecosystem: Ecosystem,
+) -> shared_errors::Result<Vec<SectionChange>> {
+    let base_rows = revision::analyze(&base, &[ecosystem]).map(|(rows, _)| rows)?;
+    let head_rows = revision::analyze(&head, &[ecosystem]).map(|(rows, _)| rows)?;
+    let base_inventory = inventory(base, &[ecosystem], OID)?;
+    let head_inventory = inventory(head, &[ecosystem], OID)?;
+    let diff =
+        diff_inventories((&base_inventory, &base_rows), (&head_inventory, &head_rows), None)?;
+    Ok(diff.changed.into_iter().map(|change| (change.section, change.from, change.to)).collect())
+}
+
+fn change(section: &str, from: &str, to: &str) -> SectionChange {
+    (Some(section.to_owned()), Some(from.to_owned()), Some(to.to_owned()))
+}
+
+#[test]
+fn unlocked_cargo_sections_give_one_row_for_each_real_change() {
+    let documents = |runtime: &str, development: &str| {
+        let manifest = format!("a='{runtime}'\n[dev-dependencies]\na='{development}'");
+        let mut documents = cargo_documents(&manifest, "");
+        documents.remove("Cargo.lock");
+        documents
+    };
+    let diffed = |head| section_changes(documents("1", "1"), head, Ecosystem::CratesIo);
+    assert_eq!(
+        diffed(documents("2", "2")).expect("both"),
+        vec![change("dependencies", "1", "2"), change("dev-dependencies", "1", "2")]
+    );
+    assert_eq!(
+        diffed(documents("1", "2")).expect("one"),
+        vec![change("dev-dependencies", "1", "2")]
+    );
+}
+
+#[test]
+fn unlocked_npm_sections_give_one_row_for_each_real_change() {
+    let documents = |runtime: &str, development: &str| {
+        let manifest = format!(
+            r#"{{"dependencies":{{"a":"{runtime}"}},"devDependencies":{{"a":"{development}"}}}}"#
+        );
+        BTreeMap::from([("package.json".to_owned(), manifest.into_bytes())])
+    };
+    let diffed = |head| section_changes(documents("1.0.0", "1.0.0"), head, Ecosystem::Npm);
+    assert_eq!(
+        diffed(documents("2.0.0", "2.0.0")).expect("both"),
+        vec![change("dependencies", "1.0.0", "2.0.0"), change("devDependencies", "1.0.0", "2.0.0"),]
+    );
+    assert_eq!(
+        diffed(documents("1.0.0", "2.0.0")).expect("one"),
+        vec![change("devDependencies", "1.0.0", "2.0.0")]
+    );
+}
+
 fn npm_v1_documents(manifest: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         ("package.json".to_owned(), manifest.as_bytes().to_vec()),

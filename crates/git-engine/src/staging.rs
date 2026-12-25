@@ -17,6 +17,7 @@ use shared_errors::Error;
 use shared_types::{DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, HunkSelection};
 
 use crate::{
+    GitEnvironmentPolicy,
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
     index_add::{AddOptions, add_to_index},
@@ -25,7 +26,7 @@ use crate::{
     pathspecs::Pathspec,
     repository::{git_err, open_repository},
     reset::diff_paths,
-    validation::{validated_index_entry_path, validated_repo_path},
+    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
 const INDEX_STAGE_MASK: u16 = 0x3000;

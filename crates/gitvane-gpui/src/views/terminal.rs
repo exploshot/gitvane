@@ -1,0 +1,202 @@
+mod input;
+
+use gitvane_terminal::{FindHit, GridSize, ScrollBy, Session, TerminalLinkKind};
+use gpui::prelude::*;
+use gpui::{
+    Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFeatures,
+    Hsla, MouseButton, Pixels, Render, ScrollHandle, Size, Window, canvas, div, px, rgb,
+};
+use shared_errors::Error;
+
+use crate::atoms::{TerminalCanvasStyle, terminal_canvas};
+use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_id};
+use crate::model::{TerminalEndReason, TerminalTabId};
+use crate::theme;
+
+pub use input::TerminalPasteRequest;
+
+#[derive(Clone)]
+pub enum TerminalViewEvent {
+    Bell,
+    Ended(TerminalEndReason),
+    LinkActivated(TerminalLinkKind),
+    PasteNeedsConfirmation(TerminalPasteRequest),
+    InputRejected(Error),
+}
+
+pub struct TerminalView {
+    id: TerminalTabId,
+    session: Session,
+    snapshot: gitvane_terminal::ScreenSnapshot,
+    size: GridSize,
+    focus: FocusHandle,
+    bounds_handle: ScrollHandle,
+    composing: String,
+    selecting: bool,
+    search_hit: Option<FindHit>,
+    font_size_px: f32,
+}
+
+impl EventEmitter<TerminalViewEvent> for TerminalView {}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+fn terminal_font() -> Font {
+    Font { features: FontFeatures::disable_ligatures(), ..gpui::font(theme::MONO_FONT_FAMILY) }
+}
+
+fn measure_cell(window: &mut Window, font_size_px: f32) -> (f32, f32) {
+    let run = gpui::TextRun {
+        len: 1,
+        font: terminal_font(),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let shaped = window.text_system().shape_line("M".into(), px(font_size_px), &[run], None);
+    (f32::from(shaped.width()), font_size_px * theme::TERMINAL_LINE_HEIGHT_FACTOR)
+}
+
+impl TerminalView {
+    pub fn new(
+        id: TerminalTabId,
+        session: Session,
+        font_size_px: f32,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let watched = session.clone();
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+            loop {
+                watched.changed().await;
+                let Some(view) = this.upgrade() else { return };
+                match view.update(cx, |view, cx| view.pull_change(cx)) {
+                    Ok(true) => {}
+                    _ => return,
+                }
+            }
+        })
+        .detach();
+        Self {
+            id,
+            session,
+            snapshot: gitvane_terminal::ScreenSnapshot::default(),
+            size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
+            focus: cx.focus_handle(),
+            bounds_handle: ScrollHandle::new(),
+            composing: String::new(),
+            selecting: false,
+            search_hit: None,
+            font_size_px,
+        }
+    }
+
+    pub fn id(&self) -> TerminalTabId {
+        self.id
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn set_search_hit(&mut self, hit: Option<FindHit>, cx: &mut Context<Self>) {
+        if let Some(hit) = hit {
+            let desired_offset = (-hit.line).max(0);
+            let delta = desired_offset - self.snapshot.display_offset as i32;
+            if delta != 0 {
+                let _ = self.session.scroll(ScrollBy::Lines(delta));
+            }
+        }
+        self.search_hit = hit;
+        cx.notify();
+    }
+
+    fn pull_change(&mut self, cx: &mut Context<Self>) -> bool {
+        let change = self.session.change();
+        self.session.snapshot(&mut self.snapshot);
+        if change.bell {
+            cx.emit(TerminalViewEvent::Bell);
+        }
+        let still_running = change.ended.is_none();
+        if let Some(reason) = change.ended {
+            cx.emit(TerminalViewEvent::Ended(reason.into()));
+        }
+        cx.notify();
+        still_running
+    }
+
+    fn layout_geometry(&mut self, available: Size<Pixels>, window: &mut Window) {
+        let (cell_width, cell_height) = measure_cell(window, self.font_size_px);
+        if cell_width <= 0.0 || cell_height <= 0.0 {
+            return;
+        }
+        let columns = (f32::from(available.width) / cell_width).floor().max(1.0) as u16;
+        let rows = (f32::from(available.height) / cell_height).floor().max(1.0) as u16;
+        let size = GridSize {
+            columns,
+            rows,
+            cell_width: cell_width as u16,
+            cell_height: cell_height as u16,
+        };
+        if size == self.size {
+            return;
+        }
+        self.size = size;
+        let _ = self.session.resize(size);
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let available = self.bounds_handle.bounds().size;
+        if available.width > px(0.0) && available.height > px(0.0) {
+            self.layout_geometry(available, window);
+        }
+        let palette = theme::palette();
+        let style = TerminalCanvasStyle {
+            cell_width_px: f32::from(self.size.cell_width).max(1.0),
+            cell_height_px: f32::from(self.size.cell_height).max(1.0),
+            font_size_px: self.font_size_px,
+            font: terminal_font(),
+            background: Hsla::from(rgb(palette.diff_surface)),
+            cursor_color: Hsla::from(rgb(palette.accent)),
+            focused: self.focus.is_focused(window),
+        };
+        let snapshot = self.snapshot.clone();
+        let search_hit = self.search_hit;
+        let entity = cx.entity();
+        let selector_id = self.id;
+        div()
+            .id(terminal_surface_id(selector_id))
+            .debug_selector(move || terminal_surface_id(selector_id).to_string())
+            .track_scroll(&self.bounds_handle)
+            .size_full()
+            .overflow_hidden()
+            .key_context(TERMINAL_KEY_CONTEXT)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::handle_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_scroll_wheel(cx.listener(Self::handle_scroll_wheel))
+            .child(terminal_canvas(snapshot, palette, style, search_hit))
+            .child(input_overlay(entity))
+    }
+}
+
+fn input_overlay(entity: Entity<TerminalView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |area, (), window, cx| {
+            let focus = entity.read(cx).focus.clone();
+            window.handle_input(&focus, ElementInputHandler::new(area, entity.clone()), cx);
+        },
+    )
+    .absolute()
+    .size_full()
+}

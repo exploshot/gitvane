@@ -194,6 +194,8 @@ mod submodule_history;
 mod switch_dialog;
 mod tab_drag;
 mod tab_model;
+mod terminal_colors;
+mod terminal_tabs;
 mod text_flow;
 mod thread_anchor;
 mod thread_ui;
@@ -692,6 +694,13 @@ pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePag
 pub use switch_dialog::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
+pub use terminal_colors::{
+    TerminalPaletteColors, terminal_color_hsla, terminal_color_rgb, terminal_palette_colors,
+};
+pub use terminal_tabs::{
+    TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
+    TerminalTabStatus, TerminalTabs, send_text as terminal_send_text, terminal_line_for_row,
+};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
 pub use thread_anchor::{
     HunkLine, ThreadAnchor, ThreadSlot, anchored_lines, anchored_original, draft_lines, hunk_tail,

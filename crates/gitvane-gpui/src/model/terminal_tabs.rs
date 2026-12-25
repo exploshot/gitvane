@@ -1,0 +1,287 @@
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use gitvane_terminal::{
+    GridSize, KeyCode, KeyPress, Session, SessionChange, SessionEndReason, SpawnRequest,
+};
+use shared_errors::Error;
+
+use crate::copy;
+use crate::theme;
+
+pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
+    i32::from(row) - display_offset as i32
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TerminalTabId(u64);
+
+impl fmt::Display for TerminalTabId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEndReason {
+    Exited { code: i32 },
+    Signaled { signal: i32 },
+}
+
+impl From<SessionEndReason> for TerminalEndReason {
+    fn from(reason: SessionEndReason) -> Self {
+        match reason {
+            SessionEndReason::Exited { code } => TerminalEndReason::Exited { code },
+            SessionEndReason::Signaled { signal } => TerminalEndReason::Signaled { signal },
+        }
+    }
+}
+
+impl TerminalEndReason {
+    pub fn message(self) -> String {
+        match self {
+            TerminalEndReason::Exited { code } => copy::terminal_exited_message(code),
+            TerminalEndReason::Signaled { signal } => copy::terminal_signaled_message(signal),
+        }
+    }
+
+    pub fn closes_tab(self) -> bool {
+        matches!(self, TerminalEndReason::Exited { code: 0 })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalTabStatus {
+    Running,
+    Ended(TerminalEndReason),
+    FailedToStart(&'static str),
+}
+
+pub struct TerminalOpenRequest {
+    pub directory: PathBuf,
+    pub size: GridSize,
+    pub descriptor_limit: Option<u64>,
+    pub environment: Vec<(String, String)>,
+}
+
+fn default_tab_name(directory: &Path) -> String {
+    let candidate = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty());
+    match candidate {
+        Some(name) => name,
+        None => copy::TERMINAL_UNNAMED_TAB.to_owned(),
+    }
+}
+
+fn spawn(request: TerminalOpenRequest) -> (Option<Session>, TerminalTabStatus) {
+    let spawn_request = SpawnRequest {
+        directory: request.directory,
+        size: request.size,
+        descriptor_limit: request.descriptor_limit,
+        environment: request.environment,
+    };
+    match Session::spawn(spawn_request) {
+        Ok(session) => (Some(session), TerminalTabStatus::Running),
+        Err(error) => {
+            (None, TerminalTabStatus::FailedToStart(copy::terminal_error_message(&error)))
+        }
+    }
+}
+
+pub struct TerminalTab {
+    id: TerminalTabId,
+    directory: PathBuf,
+    custom_name: Option<String>,
+    session: Option<Session>,
+    status: TerminalTabStatus,
+}
+
+impl TerminalTab {
+    pub fn id(&self) -> TerminalTabId {
+        self.id
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn name(&self) -> String {
+        match &self.custom_name {
+            Some(name) => name.clone(),
+            None => default_tab_name(&self.directory),
+        }
+    }
+
+    pub fn status(&self) -> &TerminalTabStatus {
+        &self.status
+    }
+
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        matches!(self.status, TerminalTabStatus::Running)
+            && self.session.as_ref().is_some_and(|session| !session.is_ended())
+    }
+
+    pub fn poll(&mut self) -> Option<SessionChange> {
+        let change = self.session.as_ref()?.change();
+        if let Some(reason) = change.ended {
+            self.status = TerminalTabStatus::Ended(reason.into());
+        }
+        Some(change)
+    }
+}
+
+pub struct TerminalTabs {
+    tabs: Vec<TerminalTab>,
+    active: Option<TerminalTabId>,
+    next_id: u64,
+}
+
+impl Default for TerminalTabs {
+    fn default() -> Self {
+        Self { tabs: Vec::new(), active: None, next_id: 0 }
+    }
+}
+
+impl TerminalTabs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.tabs.len() >= theme::TERMINAL_MAX_TABS
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TerminalTab> {
+        self.tabs.iter()
+    }
+
+    pub fn active_id(&self) -> Option<TerminalTabId> {
+        self.active
+    }
+
+    pub fn active(&self) -> Option<&TerminalTab> {
+        self.active.and_then(|id| self.tab(id))
+    }
+
+    pub fn tab(&self, id: TerminalTabId) -> Option<&TerminalTab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    fn position(&self, id: TerminalTabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    pub fn poll(&mut self, id: TerminalTabId) -> Option<SessionChange> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)?.poll()
+    }
+
+    pub fn open(&mut self, request: TerminalOpenRequest) -> Option<TerminalTabId> {
+        if self.is_full() {
+            return None;
+        }
+        let directory = request.directory.clone();
+        let (session, status) = spawn(request);
+        let id = TerminalTabId(self.next_id);
+        self.next_id += 1;
+        self.tabs.push(TerminalTab { id, directory, custom_name: None, session, status });
+        self.active = Some(id);
+        Some(id)
+    }
+
+    pub fn restart(&mut self, id: TerminalTabId, request: TerminalOpenRequest) {
+        let Some(index) = self.position(id) else { return };
+        let (session, status) = spawn(request);
+        self.tabs[index].session = session;
+        self.tabs[index].status = status;
+    }
+
+    pub fn close(&mut self, id: TerminalTabId) {
+        let Some(index) = self.position(id) else { return };
+        if let Some(session) = self.tabs[index].session.take() {
+            session.close();
+        }
+        self.tabs.remove(index);
+        if self.active == Some(id) {
+            self.active = self.tabs.first().map(|tab| tab.id);
+        }
+    }
+
+    pub fn rename(&mut self, id: TerminalTabId, name: String) {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else { return };
+        tab.custom_name = if name.trim().is_empty() { None } else { Some(name) };
+    }
+
+    pub fn activate(&mut self, id: TerminalTabId) {
+        if self.position(id).is_some() {
+            self.active = Some(id);
+        }
+    }
+
+    fn step(&mut self, delta: isize) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let current = match self.active.and_then(|id| self.position(id)) {
+            Some(index) => index,
+            None => 0,
+        };
+        let length = self.tabs.len() as isize;
+        let next = (current as isize + delta).rem_euclid(length) as usize;
+        self.active = self.tabs.get(next).map(|tab| tab.id);
+    }
+
+    pub fn next(&mut self) {
+        self.step(1);
+    }
+
+    pub fn previous(&mut self) {
+        self.step(-1);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalPanelAction {
+    NewTab,
+    SelectTab(TerminalTabId),
+    CloseTab(TerminalTabId),
+    ConfirmCloseTab,
+    CancelCloseTab,
+    RestartTab(TerminalTabId),
+    BeginRename(TerminalTabId),
+    RenameEdit(String),
+    CommitRename,
+    CancelRename,
+    ToggleSearch,
+    SearchEdit(String),
+    SearchNext,
+    SearchPrevious,
+    CloseSearch,
+    ConfirmPaste,
+    CancelPaste,
+}
+
+pub fn send_text(session: &Session, text: &str) -> Result<(), Error> {
+    for character in text.chars() {
+        let key = if character == '\n' {
+            KeyPress { code: KeyCode::Enter, modifiers: Default::default() }
+        } else {
+            KeyPress { code: KeyCode::Char(character), modifiers: Default::default() }
+        };
+        session.send_key(key)?;
+    }
+    Ok(())
+}

@@ -1,0 +1,83 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs};
+use gitvane_terminal::GridSize;
+
+const POLL_BUDGET: Duration = Duration::from_secs(5);
+
+fn request() -> TerminalOpenRequest {
+    TerminalOpenRequest {
+        directory: PathBuf::from("."),
+        size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
+        descriptor_limit: None,
+        environment: Vec::new(),
+    }
+}
+
+#[test]
+fn open_close_activates_the_remaining_tab() {
+    let mut tabs = TerminalTabs::new();
+    let first = tabs.open(request()).expect("first tab opens");
+    let second = tabs.open(request()).expect("second tab opens");
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs.active_id(), Some(second));
+
+    tabs.close(second);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs.active_id(), Some(first));
+}
+
+#[test]
+fn newly_opened_tab_is_running_and_busy() {
+    let mut tabs = TerminalTabs::new();
+    let id = tabs.open(request()).expect("tab opens");
+    let tab = tabs.tab(id).expect("tab exists");
+    assert_eq!(tab.status(), &TerminalTabStatus::Running);
+    assert!(tab.is_busy());
+}
+
+#[test]
+fn rename_then_blank_restores_the_default_name() {
+    let mut tabs = TerminalTabs::new();
+    let id = tabs.open(request()).expect("tab opens");
+    let default_name = tabs.tab(id).expect("tab exists").name();
+
+    tabs.rename(id, "build".to_owned());
+    assert_eq!(tabs.tab(id).expect("tab exists").name(), "build");
+
+    tabs.rename(id, "   ".to_owned());
+    assert_eq!(tabs.tab(id).expect("tab exists").name(), default_name);
+}
+
+#[test]
+fn next_and_previous_wrap_around_two_tabs() {
+    let mut tabs = TerminalTabs::new();
+    let first = tabs.open(request()).expect("first tab opens");
+    let second = tabs.open(request()).expect("second tab opens");
+    tabs.activate(first);
+
+    tabs.previous();
+    assert_eq!(tabs.active_id(), Some(second));
+
+    tabs.next();
+    assert_eq!(tabs.active_id(), Some(first));
+}
+
+#[test]
+fn exiting_the_shell_marks_the_tab_ended() {
+    let mut tabs = TerminalTabs::new();
+    let id = tabs.open(request()).expect("tab opens");
+    let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
+    gitvane_gpui::model::terminal_send_text(&session, "exit\n").expect("exit is accepted as input");
+
+    let deadline = Instant::now() + POLL_BUDGET;
+    while Instant::now() < deadline && !session.is_ended() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(session.is_ended(), "shell did not exit within the poll budget");
+
+    tabs.poll(id);
+    assert!(matches!(tabs.tab(id).expect("tab exists").status(), TerminalTabStatus::Ended(_)));
+    assert!(!tabs.tab(id).expect("tab exists").is_busy());
+}

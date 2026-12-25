@@ -184,8 +184,8 @@ fn paint_glyph_run(
 ) {
     let RowPlace { row, palette, area, style } = place;
     let mut text = String::new();
-    let mut runs = Vec::with_capacity(run.end_column - run.start_column);
-    for cell in &cells[run.start_column..run.end_column] {
+    let mut runs = Vec::with_capacity(cells.len());
+    for cell in cells {
         let glyph = glyph_text(cell);
         runs.push(text_run(palette, cell, &style.font, glyph.len()));
         text.push_str(&glyph);
@@ -245,7 +245,7 @@ pub fn glyph_runs(cells: &[TerminalCell]) -> Vec<GlyphRun> {
 
 fn paint_row_text(cells: &[TerminalCell], place: RowPlace<'_>, window: &mut Window, cx: &mut App) {
     for run in glyph_runs(cells) {
-        paint_glyph_run(cells, run, place, window, cx);
+        paint_glyph_run(&cells[run.start_column..run.end_column], run, place, window, cx);
     }
 }
 
@@ -329,17 +329,9 @@ fn paint_composing(
         style.cell_height_px,
     );
     window.paint_quad(fill(background, style.background));
-    paint_glyph_run(
-        &cells,
-        snapshot.cursor.row,
-        start_column,
-        1.0,
-        palette,
-        area,
-        style,
-        window,
-        cx,
-    );
+    let run = GlyphRun { start_column, end_column: start_column + cells.len(), width_factor: 1.0 };
+    let place = RowPlace { row: snapshot.cursor.row, palette, area, style };
+    paint_glyph_run(&cells, run, place, window, cx);
 }
 
 fn paint_link_hover(

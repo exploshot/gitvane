@@ -96,6 +96,7 @@ fn preview_field(
     let paths = id == BISECT_PATHS_INPUT_ID;
     layout::column(layout::COMPACT).child(section_title(label)).child(
         text_input(id, value, placeholder, move |value, _, cx| handler(make(value), cx))
+            .selector(id)
             .multiline_when(paths, theme::BISECT_PATHS_HEIGHT_PX),
     )
 }

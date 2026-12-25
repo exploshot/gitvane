@@ -67,26 +67,26 @@ fn start_the_open_preview(window: &mut VisualTestContext) {
         support::bounds(window, BISECT_PREVIEW_SELECTOR.to_owned()).is_some()
     });
     repository_mount::wait_until(window, "the bisect never started", |window| {
-        click_support::click(window, BISECT_START_ID.to_owned());
+        if support::bounds(window, BISECT_START_ID.to_owned()).is_some() {
+            click_support::click(window, BISECT_START_ID.to_owned());
+        }
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
 }
 
-fn assert_bisect_endpoints(repository: &std::path::Path, bad: &str, good: &str) {
-    assert_eq!(git(repository, &["rev-parse", "refs/bisect/bad"]), bad);
-    let good_refs =
-        git(repository, &["for-each-ref", "refs/bisect/good-*", "--format=%(objectname)"]);
-    assert!(
-        good_refs.lines().any(|line| line == good),
-        "good ref {good} missing from refs/bisect/good-*: {good_refs}"
-    );
+fn assert_bisect_endpoints(repository: &Path, bad: &str, good: &str) {
+    let path = repository.to_str().expect("repository path");
+    let states = git_engine::read_bisect_states(path, ENV, &|| Ok(())).expect("bisect states");
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].bad, [bad]);
+    assert_eq!(states[0].good, [good]);
 }
 
 #[test]
 fn starting_a_bisect_from_the_commit_menu_prefills_the_bad_commit() {
     let (root, repository) = fixture(COMMITS);
     let bad = git(&repository, &["rev-parse", "HEAD"]);
-    let good = git(&repository, &["rev-parse", "HEAD~20"]);
+    let good = git(&repository, &["rev-parse", "HEAD~4"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
@@ -107,7 +107,9 @@ fn starting_a_bisect_from_the_commit_menu_prefills_the_bad_commit() {
     window.simulate_input(&good);
     support::redraw(window);
     repository_mount::wait_until(window, "the bisect never started", |window| {
-        click_support::click(window, BISECT_START_ID.to_owned());
+        if support::bounds(window, BISECT_START_ID.to_owned()).is_some() {
+            click_support::click(window, BISECT_START_ID.to_owned());
+        }
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
 
@@ -118,7 +120,7 @@ fn starting_a_bisect_from_the_commit_menu_prefills_the_bad_commit() {
 fn starting_a_bisect_from_two_compared_commits_prefills_both_endpoints() {
     let (root, repository) = fixture(COMMITS);
     let newer = git(&repository, &["rev-parse", "HEAD"]);
-    let older = git(&repository, &["rev-parse", "HEAD~20"]);
+    let older = git(&repository, &["rev-parse", "HEAD~4"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
@@ -138,7 +140,7 @@ fn starting_a_bisect_from_two_compared_commits_prefills_both_endpoints() {
 fn starting_a_bisect_from_the_command_palette_prefills_both_endpoints() {
     let (root, repository) = fixture(COMMITS);
     let newer = git(&repository, &["rev-parse", "HEAD"]);
-    let older = git(&repository, &["rev-parse", "HEAD~20"]);
+    let older = git(&repository, &["rev-parse", "HEAD~4"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());

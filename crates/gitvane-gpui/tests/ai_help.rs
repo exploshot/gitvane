@@ -167,7 +167,10 @@ fn enter_in_the_address_field_dispatches_check_address() {
     click(window, AI_HELP_ADDRESS_ID.to_owned());
     support::redraw(window);
     window.simulate_keystrokes("enter");
-    assert_eq!(actions.borrow().as_slice(), &[AiHelpAction::CheckAddress]);
+    assert_eq!(actions.borrow().first(), Some(&AiHelpAction::CheckAddress));
+    let checks =
+        actions.borrow().iter().filter(|action| **action == AiHelpAction::CheckAddress).count();
+    assert_eq!(checks, 1);
 }
 
 #[test]

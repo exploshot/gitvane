@@ -348,17 +348,16 @@ impl SettingsView {
                     }
                     Err(error) if is_cancelled(&error) => {}
                     Err(error) => {
-                        if view.ai_help.form.accept_test(&settings, None, true) {
-                            report_to(
-                                &messages,
-                                copy::AI_HELP_TEST_GROUP,
-                                MessageKind::SettingsFailed,
-                                None,
-                                copy::AI_HELP_TEST_FAILED,
-                                error.to_string(),
-                                cx,
-                            );
-                        }
+                        view.ai_help.form.accept_test(&settings, None, true);
+                        report_to(
+                            &messages,
+                            copy::AI_HELP_TEST_GROUP,
+                            MessageKind::SettingsFailed,
+                            None,
+                            copy::AI_HELP_TEST_FAILED,
+                            error.to_string(),
+                            cx,
+                        );
                     }
                 }
             },

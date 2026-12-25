@@ -1715,6 +1715,16 @@ fn guarded_overlay(
     )
 }
 
+fn confirmation_overlay(
+    panel: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    let frame = modal_frame(panel).bg(gpui::transparent_black());
+    guarded_overlay(frame, focus, cx, on_cancel_key)
+}
+
 struct ShownCompare {
     subject: String,
     workdir: Option<WorkdirCompare>,

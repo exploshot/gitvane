@@ -31,7 +31,7 @@ use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
     Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
-    LfsDownloadTarget, LineAnchor, LineToken, NoteLine, RangeGesture, RowHeights, ThreadColumn,
+    LfsDownloadTarget, LineAnchor, LineToken, RangeGesture, RowHeights, ThreadColumn,
     image_lfs_target, syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
@@ -94,7 +94,7 @@ pub struct AgentMarkers<'a> {
     pub label: Option<&'static str>,
 }
 
-pub type LineMenuAction = Rc<dyn Fn(NoteLine, Point<Pixels>, &mut App)>;
+pub type LineMenuAction = Rc<dyn Fn(usize, u32, Point<Pixels>, &mut App)>;
 
 #[derive(Clone, Copy)]
 pub struct LineNotes<'a> {
@@ -202,9 +202,14 @@ fn agent_marker(
     )
 }
 
-fn note_marker(file: usize, line: &NoteLine, on_open: &ChoiceAction<String>) -> Stateful<Div> {
+fn note_marker(
+    file: usize,
+    path: &str,
+    line: u32,
+    on_open: &ChoiceAction<String>,
+) -> Stateful<Div> {
     let on_open = Rc::clone(on_open);
-    let path = line.path.clone();
+    let path = path.to_owned();
     pressable(
         div()
             .absolute()
@@ -214,7 +219,7 @@ fn note_marker(file: usize, line: &NoteLine, on_open: &ChoiceAction<String>) -> 
             .flex()
             .items_center()
             .child(icon_sized(IconName::MessageSquare, IconSize::Chip, theme::palette().accent)),
-        diff_note_marker_id(file, line.line),
+        diff_note_marker_id(file, line),
         press(move |_, _, cx| on_open(path.clone(), cx)),
     )
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -222,25 +227,22 @@ fn note_marker(file: usize, line: &NoteLine, on_open: &ChoiceAction<String>) -> 
 }
 
 fn with_notes(row: Div, view: &DiffLineView, split_old: Option<bool>, props: &DiffViewer) -> Div {
-    let target = props.notes.filter(|_| split_old != Some(true)).and_then(|notes| {
-        let line = NoteLine {
-            path: props.model.new_path(view.file)?.to_owned(),
-            line: view.new_lineno?,
-            blob: props.model.new_blob_oid(view.file).map(str::to_owned),
-        };
-        Some((notes, line))
-    });
-    let Some((notes, line)) = target else {
+    let target = props
+        .notes
+        .filter(|_| split_old != Some(true))
+        .and_then(|notes| Some((notes, props.model.new_path(view.file)?, view.new_lineno?)));
+    let Some((notes, path, line)) = target else {
         return row;
     };
+    let file = view.file;
     let marker = notes
         .model
-        .marked(&line.path, line.line, line.blob.as_deref())
-        .then(|| note_marker(view.file, &line, notes.on_open));
+        .marked(path, line, props.model.new_blob_oid(file))
+        .then(|| note_marker(file, path, line, notes.on_open));
     let on_menu = Rc::clone(notes.on_menu);
     row.relative()
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-            on_menu(line.clone(), event.position, cx)
+            on_menu(file, line, event.position, cx)
         })
         .children(marker)
 }

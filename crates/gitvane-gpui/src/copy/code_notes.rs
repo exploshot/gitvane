@@ -1,3 +1,5 @@
+use super::diff_thread_range;
+
 pub const CODE_NOTES_TITLE: &str = "Notes";
 pub const CODE_NOTES_CLOSE: &str = "Close notes";
 pub const CODE_NOTES_ADD: &str = "Add note";
@@ -18,7 +20,9 @@ pub const CODE_NOTES_SHARED: &str =
 pub const CODE_NOTES_AUDIENCE_PENDING: &str = "Checking who will see this note";
 pub const CODE_NOTES_REMOVE_TITLE: &str = "Remove this note?";
 pub const CODE_NOTES_REMOVE_WARNING: &str = "The note cannot be brought back.";
-pub const CODE_NOTES_WHOLE_FILE: &str = "Whole file";
+pub const CODE_NOTES_DISCARD_TITLE: &str = "Discard the typed text?";
+pub const CODE_NOTES_DISCARD_WARNING: &str = "The typed text has not been saved.";
+pub const CODE_NOTES_DISCARD: &str = "Discard text";
 pub const CODE_NOTES_OLDER: &str = "Written for an older version";
 pub const CODE_NOTES_OWN: &str = "You";
 pub const CODE_NOTES_MARKER_LABEL: &str = "Show the notes on this line";
@@ -42,6 +46,6 @@ pub fn code_note_unknown_device(device: &str) -> String {
 pub fn code_note_lines(start: u32, end: u32) -> String {
     match start == end {
         true => format!("Line {start}"),
-        false => format!("Lines {start}-{end}"),
+        false => diff_thread_range(start, end),
     }
 }

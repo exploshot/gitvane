@@ -1,5 +1,4 @@
 use super::*;
-use crate::model::NoteLine;
 use crate::organisms::{ChoiceAction, LineMenuAction, LineNotes};
 use gpui_component::scroll::Scrollable;
 
@@ -246,8 +245,8 @@ impl RepositoryView {
         };
         let on_line_menu: LineMenuAction = {
             let entity = entity.clone();
-            Rc::new(move |line: NoteLine, position: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_diff_line_menu(line, position, cx))
+            Rc::new(move |file: usize, line: u32, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_diff_line_menu(file, line, position, cx))
             })
         };
         let viewer = DiffViewer {

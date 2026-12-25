@@ -98,7 +98,7 @@ pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Fa
         }
         CodeNoteCommand::Add { path, text, line, end_line, agent_run } => {
             let lines = line_range(line, end_line);
-            let draft = CodeNoteDraft { path, lines, text, agent: agent_run };
+            let draft = CodeNoteDraft { path, lines, text, agent: agent_run, checked: None };
             changed(ADD_COMMAND, ADD_COMPLETE, &notes.add(&vault, draft)?)
         }
         CodeNoteCommand::Edit { id, text } => {

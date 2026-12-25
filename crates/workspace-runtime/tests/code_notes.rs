@@ -39,6 +39,7 @@ fn draft() -> CodeNoteDraft {
         lines: line_range(Some(2), Some(3)),
         text: "first".to_owned(),
         agent: None,
+        checked: None,
     }
 }
 
@@ -99,6 +100,25 @@ fn a_second_checkout_neither_writes_nor_reads_the_notes_of_the_first() -> Result
     elsewhere(other.add(&vault, draft()));
     elsewhere(other.list(&vault, None));
     assert_eq!(store::list_team_changes(&store, &document)?, changes);
+    Ok(())
+}
+
+#[test]
+fn a_note_checked_against_another_version_of_the_file_is_refused() -> Result<()> {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let checkout = scratch.path().join("checkout");
+    committed(&checkout);
+    let path = checkout.to_str().expect("path");
+    let data = tempfile::tempdir().expect("data");
+    let store = store::open_peer_sql_store(data.path())?;
+    let vault = MemoryVault::default();
+    let notes = CodeNotes::new(&store, path);
+    let checked = notes.current_blob(FILE, None)?;
+    assert!(checked.is_some());
+    std::fs::write(checkout.join(FILE), "inserted\nchanged\n").expect("changed");
+    let refused = notes.add(&vault, CodeNoteDraft { checked, ..draft() });
+    assert!(matches!(refused, Err(Error::WorkingFileStale { .. })));
+    assert!(notes.list(&vault, None)?.notes.is_empty());
     Ok(())
 }
 

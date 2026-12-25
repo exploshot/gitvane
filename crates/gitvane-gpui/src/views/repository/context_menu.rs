@@ -580,11 +580,16 @@ impl RepositoryView {
 
     pub(super) fn open_diff_line_menu(
         &mut self,
-        line: NoteLine,
+        file: usize,
+        line: u32,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.open_context_menu(Ok(ContextTarget::DiffLine(line)), position, cx);
+        let target = self.diff.new_path(file).map(|path| {
+            let blob = self.diff.new_blob_oid(file).map(str::to_owned);
+            ContextTarget::DiffLine(NoteLine { path: path.to_owned(), line, blob })
+        });
+        self.open_context_menu(target.ok_or(copy::REFUSAL_TARGET_CHANGED), position, cx);
     }
 
     pub(super) fn open_issue_menu(

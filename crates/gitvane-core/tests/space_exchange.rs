@@ -386,6 +386,7 @@ fn add_note(profile: &Profile) {
         lines: Some((1, 1)),
         text: NOTE.to_owned(),
         agent: None,
+        checked: None,
     };
     let path = profile.path.to_str().unwrap();
     CodeNotes::new(&profile.store, path).add(profile.vault.as_ref(), draft).unwrap();

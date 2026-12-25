@@ -300,8 +300,8 @@ pub use ci_runs::{
     CiViewAction, job_scene,
 };
 pub use code_notes::{
-    CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteComposer, NoteLine, NoteTarget,
-    NotesDialog,
+    CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteComposer, NoteConfirmation, NoteLine,
+    NoteTarget, NotesDialog,
 };
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,

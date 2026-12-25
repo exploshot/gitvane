@@ -1,5 +1,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
@@ -53,12 +54,16 @@ pub struct CodeNoteOverview {
     pub shared: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CodeNoteIdentity(Arc<OnceLock<String>>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeNoteDraft {
     pub path: String,
     pub lines: Option<(u32, u32)>,
     pub text: String,
     pub agent: Option<String>,
+    pub checked: Option<String>,
 }
 
 pub fn line_range(line: Option<u32>, end_line: Option<u32>) -> Option<(u32, u32)> {
@@ -78,6 +83,15 @@ fn is_within(file: &str, path: &str) -> bool {
     file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEPARATOR))
 }
 
+pub fn shown_text(text: &str) -> String {
+    revealed(text, usize::MAX, |symbol| matches!(symbol, '\n' | '\t')).0
+}
+
+fn shown(mut held: AuthoredCodeNote) -> AuthoredCodeNote {
+    held.note.text = shown_text(&held.note.text);
+    held
+}
+
 fn normalized(text: &str) -> String {
     text.replace(CARRIAGE_LINE_END, LINE_END)
 }
@@ -89,7 +103,21 @@ impl<'a> CodeNotes<'a> {
 
     pub fn list(&self, vault: &dyn KeyVault, within: Option<&str>) -> Result<CodeNoteListing> {
         let document = self.document_name()?;
-        let visible = self.visible(&document, within)?;
+        let notes = self
+            .entries(vault, &document, within)?
+            .into_iter()
+            .map(|entry| CodeNoteEntry { held: shown(entry.held), ..entry })
+            .collect();
+        Ok(CodeNoteListing { document, trust: RetrievalTrust::Untrusted, notes })
+    }
+
+    fn entries(
+        &self,
+        vault: &dyn KeyVault,
+        document: &str,
+        within: Option<&str>,
+    ) -> Result<Vec<CodeNoteEntry>> {
+        let visible = self.visible(document, within)?;
         let known = match visible.is_empty() {
             true => HashSet::new(),
             false => self.known_devices(vault)?,
@@ -109,29 +137,50 @@ impl<'a> CodeNotes<'a> {
             }
             notes.push(CodeNoteEntry { held, older_version, unknown_device });
         }
-        Ok(CodeNoteListing { document, trust: RetrievalTrust::Untrusted, notes })
+        Ok(notes)
     }
 
-    pub fn overview(&self, vault: &dyn KeyVault) -> Result<CodeNoteOverview> {
-        let unrooted = git_engine::is_shallow_repository(self.path)?
+    pub fn overview(
+        &self,
+        vault: &dyn KeyVault,
+        identity: &CodeNoteIdentity,
+    ) -> Result<CodeNoteOverview> {
+        let unrooted = !self.has_document()?
+            || git_engine::is_shallow_repository(self.path)?
             || git_engine::resolve_head_commit(self.path)?.is_none();
         if unrooted {
             return Ok(CodeNoteOverview::default());
         }
-        let listing = self.list(vault, None)?;
-        let key = match listing.notes.is_empty() {
+        let document = match identity.0.get() {
+            Some(known) => known.clone(),
+            None => {
+                let named = self.document_name()?;
+                identity.0.get_or_init(|| named).clone()
+            }
+        };
+        let entries = self.entries(vault, &document, None)?;
+        let key = match entries.is_empty() {
             true => None,
             false => DeviceKey::load_existing(vault)?,
         };
         Ok(CodeNoteOverview {
             own_device: key.map(|key| key.device_id().to_hex()),
-            shared: self.is_shared(&listing.document)?,
-            entries: listing.notes,
+            shared: self.is_shared(&document)?,
+            entries,
         })
     }
 
-    pub fn holds(&self, file: &str, blob: &str) -> Result<bool> {
-        Ok(self.comparable_oid(file)?.is_some_and(|current| current == blob))
+    pub fn current_blob(&self, file: &str, shown: Option<&str>) -> Result<Option<String>> {
+        let current = self.comparable_oid(file)?;
+        Ok(current.filter(|current| shown.is_none_or(|shown| shown == current)))
+    }
+
+    fn has_document(&self) -> Result<bool> {
+        let repository = trust_scope_at(self.store, self.path)?;
+        let documents = store::list_team_documents_of(self.store, &repository)?;
+        Ok(documents
+            .iter()
+            .any(|name| TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::CodeNotes)))
     }
 
     fn is_shared(&self, document: &str) -> Result<bool> {
@@ -159,6 +208,9 @@ impl<'a> CodeNotes<'a> {
                 path: draft.path.clone(),
             }
         })?;
+        if draft.checked.as_ref().is_some_and(|checked| *checked != blob) {
+            return Err(Error::WorkingFileStale { path: draft.path });
+        }
         let anchor = ReviewAnchor {
             file_path: draft.path,
             side: DiffSide::New,
@@ -220,7 +272,7 @@ impl<'a> CodeNotes<'a> {
         for held in self.visible(document, Some(file))? {
             let author = DeviceId::from_hex(&held.device_id)?;
             if held.note.anchor.anchor.file_path == file && known.contains(&author) {
-                notes.push(held);
+                notes.push(shown(held));
             }
         }
         Ok(notes)
@@ -252,10 +304,6 @@ impl<'a> CodeNotes<'a> {
             !held.note.removed
                 && within.is_none_or(|path| is_within(&held.note.anchor.anchor.file_path, path))
         });
-        for held in &mut notes {
-            let kept = |symbol| matches!(symbol, '\n' | '\t');
-            held.note.text = revealed(&held.note.text, usize::MAX, kept).0;
-        }
         notes.sort_by_key(|held| {
             let anchor = &held.note.anchor.anchor;
             (anchor.file_path.clone(), anchor.line_start, held.note.created_at)

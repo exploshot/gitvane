@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div, px};
 use gpui_base::v_flex;
-use workspace_runtime::code_notes::CodeNoteEntry;
+use workspace_runtime::code_notes::{CodeNoteEntry, shown_text};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, action_press, action_press_if, button, edit_action,
@@ -12,8 +12,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CODE_NOTES_ADD_ID, CODE_NOTES_CANCEL_ID, CODE_NOTES_CLOSE_ID, CODE_NOTES_EMPTY_SELECTOR,
-    CODE_NOTES_FIELD_ID, CODE_NOTES_LIST_ID, CODE_NOTES_MODAL_SELECTOR,
+    CODE_NOTES_ADD_ID, CODE_NOTES_CANCEL_ID, CODE_NOTES_CLOSE_ID, CODE_NOTES_DISCARD_CONFIRMATION,
+    CODE_NOTES_EMPTY_SELECTOR, CODE_NOTES_FIELD_ID, CODE_NOTES_LIST_ID, CODE_NOTES_MODAL_SELECTOR,
     CODE_NOTES_REMOVE_CONFIRMATION, CODE_NOTES_SAVE_ID, code_note_card_id, code_note_edit_id,
     code_note_remove_id,
 };
@@ -24,8 +24,8 @@ use crate::model::{
 };
 use crate::molecules::{CommentCard, CommentTime, comment_card};
 use crate::organisms::{
-    ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_bar, modal_empty,
-    modal_footer, modal_shell, modal_title_bar,
+    ModalSections, ModalShell, consequence_confirmation_without_shortcut, discard_confirmation,
+    modal_bar, modal_empty, modal_footer, modal_shell, modal_title_bar,
 };
 use crate::shortcuts::{CancelDialog, ConfirmDialog, DIALOG_CONTEXT};
 use crate::theme;
@@ -38,7 +38,7 @@ pub fn code_notes_modal(
     focus: &FocusHandle,
     on_action: &CodeNotesHandler,
 ) -> AnyElement {
-    let close = Rc::clone(on_action);
+    let back = Rc::clone(on_action);
     modal_shell(
         &ModalShell {
             selector: CODE_NOTES_MODAL_SELECTOR,
@@ -61,7 +61,7 @@ pub fn code_notes_modal(
             },
             footer: footer(dialog, on_action),
         },
-        move |_: &KeyDownEvent, _, cx| close(CodeNotesAction::Close, cx),
+        move |_: &KeyDownEvent, _, cx| back(CodeNotesAction::Back, cx),
     )
 }
 
@@ -76,21 +76,32 @@ pub fn code_note_removal_panel(file: &str, on_action: &CodeNotesHandler) -> Div 
         CODE_NOTES_REMOVE_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
-        Box::new(action_click(on_action, CodeNotesAction::Remove)),
-        Box::new(action_click(on_action, CodeNotesAction::KeepNote)),
+        Box::new(action_click(on_action, CodeNotesAction::Confirm)),
+        Box::new(action_click(on_action, CodeNotesAction::Keep)),
+    )
+}
+
+pub fn code_note_discard_panel(file: &str, on_action: &CodeNotesHandler) -> Div {
+    discard_confirmation(
+        CODE_NOTES_DISCARD_CONFIRMATION,
+        copy::CODE_NOTES_DISCARD_TITLE,
+        file,
+        copy::CODE_NOTES_DISCARD_WARNING,
+        copy::CODE_NOTES_DISCARD,
+        Box::new(action_click(on_action, CodeNotesAction::Confirm)),
+        Box::new(action_click(on_action, CodeNotesAction::Keep)),
     )
 }
 
 fn toolbar(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     modal_bar()
         .child(div().flex_1().min_w_0().truncate().child(muted_text(dialog.file.clone())))
-        .children(dialog.composer.is_none().then(|| {
-            secondary_button(
-                CODE_NOTES_ADD_ID,
-                copy::CODE_NOTES_ADD,
-                action_click(on_action, CodeNotesAction::Compose),
-            )
-        }))
+        .child(button(
+            ButtonKind::Secondary,
+            CODE_NOTES_ADD_ID,
+            copy::CODE_NOTES_ADD,
+            action_press_if(dialog.composer.is_none(), on_action, CodeNotesAction::Compose),
+        ))
 }
 
 fn audience(model: &CodeNotesModel) -> &'static str {
@@ -107,8 +118,8 @@ fn compose_body(
     on_action: &CodeNotesHandler,
 ) -> Div {
     let place = match composer.target {
-        NoteTarget::New(Some(line)) => Some(copy::code_note_lines(line, line)),
-        NoteTarget::New(None) => Some(copy::CODE_NOTES_WHOLE_FILE.to_owned()),
+        NoteTarget::Line { line, .. } => Some(copy::code_note_lines(line, line)),
+        NoteTarget::File => Some(copy::WHOLE_FILE.to_owned()),
         NoteTarget::Edit(_) => None,
     };
     let submit = Rc::clone(on_action);
@@ -120,7 +131,7 @@ fn compose_body(
         .gap_2()
         .key_context(DIALOG_CONTEXT)
         .on_action(move |_: &ConfirmDialog, _, cx| submit(CodeNotesAction::Save, cx))
-        .on_action(move |_: &CancelDialog, _, cx| cancel(CodeNotesAction::Close, cx))
+        .on_action(move |_: &CancelDialog, _, cx| cancel(CodeNotesAction::Back, cx))
         .children(place.map(meta_text))
         .child(
             text_input(
@@ -131,7 +142,7 @@ fn compose_body(
             )
             .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
             .tab_navigates()
-            .readonly(composer.saving)
+            .readonly(composer.saving.is_some())
             .autofocus(true),
         )
         .child(muted_text(audience(model)))
@@ -175,7 +186,7 @@ fn note_card(
     let anchor = &note.anchor.anchor;
     let place = match (entry.older_version, anchor.line_start) {
         (true, _) => copy::CODE_NOTES_OLDER.to_owned(),
-        (false, 0) => copy::CODE_NOTES_WHOLE_FILE.to_owned(),
+        (false, 0) => copy::WHOLE_FILE.to_owned(),
         (false, start) => copy::code_note_lines(start, anchor.line_end),
     };
     let actions = model.is_own(entry).then(|| {
@@ -197,7 +208,7 @@ fn note_card(
     let body = v_flex()
         .gap_2()
         .child(meta_text(place))
-        .child(SharedString::from(note.text.clone()))
+        .child(SharedString::from(shown_text(&note.text)))
         .children(actions)
         .into_any_element();
     comment_card(CommentCard {
@@ -216,13 +227,13 @@ fn footer(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     let Some(composer) = &dialog.composer else {
         return div();
     };
-    let ready = !composer.saving && !composer.text.trim().is_empty();
+    let ready = composer.saving.is_none() && !composer.text.trim().is_empty();
     modal_footer()
         .justify_end()
         .child(secondary_button(
             CODE_NOTES_CANCEL_ID,
             copy::CANCEL,
-            action_click(on_action, CodeNotesAction::Discard),
+            action_click(on_action, CodeNotesAction::Back),
         ))
         .child(button(
             ButtonKind::Primary,

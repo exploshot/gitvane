@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
-use workspace_runtime::code_notes::{CodeNoteDraft, CodeNoteEntry, CodeNoteOverview};
+use workspace_runtime::code_notes::{
+    CodeNoteDraft, CodeNoteEntry, CodeNoteIdentity, CodeNoteOverview,
+};
 
 use crate::model::LoadGate;
 
@@ -14,35 +16,54 @@ pub struct NoteLine {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoteTarget {
-    New(Option<u32>),
+    File,
+    Line { line: u32, checked: String },
     Edit(String),
 }
 
 #[derive(Debug, Clone)]
 pub struct NoteComposer {
     pub target: NoteTarget,
+    pub original: String,
     pub text: String,
-    pub saving: bool,
+    pub saving: Option<u64>,
+}
+
+impl NoteComposer {
+    fn new(target: NoteTarget, original: String) -> Self {
+        let text = original.clone();
+        Self { target, original, text, saving: None }
+    }
+
+    fn dirty(&self) -> bool {
+        self.text.trim() != self.original.trim()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteConfirmation {
+    Remove(String),
+    Discard { close: bool },
 }
 
 #[derive(Debug, Clone)]
 pub struct NotesDialog {
     pub file: String,
     pub composer: Option<NoteComposer>,
-    pub removing: Option<String>,
+    pub confirming: Option<NoteConfirmation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeNotesAction {
     Close,
+    Back,
     Compose,
     Edit(String),
     Type(String),
-    Discard,
     Save,
     AskRemove(String),
-    KeepNote,
-    Remove,
+    Keep,
+    Confirm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +79,9 @@ pub struct CodeNotesModel {
     checkout: PathBuf,
     overview: Option<CodeNoteOverview>,
     failed: bool,
+    identity: CodeNoteIdentity,
     dialog: Option<NotesDialog>,
+    saves: u64,
 }
 
 impl CodeNotesModel {
@@ -67,6 +90,7 @@ impl CodeNotesModel {
             self.checkout = checkout.to_path_buf();
             self.overview = None;
             self.failed = false;
+            self.identity = CodeNoteIdentity::default();
             self.dialog = None;
         }
         self.gate.begin()
@@ -88,6 +112,10 @@ impl CodeNotesModel {
 
     pub fn checkout(&self) -> &Path {
         &self.checkout
+    }
+
+    pub fn identity(&self) -> CodeNoteIdentity {
+        self.identity.clone()
     }
 
     pub fn loaded(&self) -> bool {
@@ -133,20 +161,27 @@ impl CodeNotesModel {
     }
 
     pub fn open(&mut self, file: String, target: Option<NoteTarget>) {
-        let composer =
-            target.map(|target| NoteComposer { target, text: String::new(), saving: false });
-        self.dialog = Some(NotesDialog { file, composer, removing: None });
+        let composer = target.map(|target| NoteComposer::new(target, String::new()));
+        self.dialog = Some(NotesDialog { file, composer, confirming: None });
         self.failed = false;
     }
 
-    pub fn close(&mut self) {
-        self.dialog = None;
+    pub fn leave(&mut self, close: bool) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if dialog.composer.as_ref().is_some_and(NoteComposer::dirty) {
+            dialog.confirming = Some(NoteConfirmation::Discard { close });
+        } else if close || dialog.composer.is_none() {
+            self.dialog = None;
+        } else {
+            dialog.composer = None;
+        }
     }
 
     pub fn compose(&mut self) {
         if let Some(dialog) = &mut self.dialog {
-            let target = NoteTarget::New(None);
-            dialog.composer = Some(NoteComposer { target, text: String::new(), saving: false });
+            dialog.composer = Some(NoteComposer::new(NoteTarget::File, String::new()));
         }
     }
 
@@ -156,8 +191,7 @@ impl CodeNotesModel {
             Some(entry.held.note.text.clone())
         });
         if let (Some(dialog), Some(text)) = (&mut self.dialog, text) {
-            let target = NoteTarget::Edit(id);
-            dialog.composer = Some(NoteComposer { target, text, saving: false });
+            dialog.composer = Some(NoteComposer::new(NoteTarget::Edit(id), text));
         }
     }
 
@@ -167,55 +201,67 @@ impl CodeNotesModel {
         }
     }
 
-    pub fn discard(&mut self) {
-        if let Some(dialog) = &mut self.dialog {
-            dialog.composer = None;
-        }
-    }
-
-    pub fn take_change(&mut self) -> Option<CodeNoteChange> {
+    pub fn take_change(&mut self) -> Option<(u64, CodeNoteChange)> {
         let dialog = self.dialog.as_mut()?;
         let composer = dialog.composer.as_mut()?;
-        if composer.saving || composer.text.trim().is_empty() {
+        if composer.saving.is_some() || composer.text.trim().is_empty() {
             return None;
         }
-        composer.saving = true;
+        self.saves += 1;
+        composer.saving = Some(self.saves);
         let text = composer.text.clone();
-        Some(match &composer.target {
-            NoteTarget::New(line) => CodeNoteChange::Add(CodeNoteDraft {
-                path: dialog.file.clone(),
-                lines: line.map(|line| (line, line)),
-                text,
-                agent: None,
-            }),
-            NoteTarget::Edit(id) => CodeNoteChange::Edit { id: id.clone(), text },
-        })
+        let (lines, checked) = match &composer.target {
+            NoteTarget::File => (None, None),
+            NoteTarget::Line { line, checked } => (Some((*line, *line)), Some(checked.clone())),
+            NoteTarget::Edit(id) => {
+                return Some((self.saves, CodeNoteChange::Edit { id: id.clone(), text }));
+            }
+        };
+        let path = dialog.file.clone();
+        let draft = CodeNoteDraft { path, lines, text, agent: None, checked };
+        Some((self.saves, CodeNoteChange::Add(draft)))
     }
 
-    pub fn saved(&mut self, stored: bool) {
-        let Some(dialog) = &mut self.dialog else {
-            return;
-        };
-        match &mut dialog.composer {
-            Some(composer) if composer.saving && !stored => composer.saving = false,
-            Some(composer) if composer.saving => dialog.composer = None,
-            _ => {}
+    pub fn saved(&mut self, save: Option<u64>, stored: bool) -> bool {
+        if stored {
+            self.identity = CodeNoteIdentity::default();
         }
+        let Some(dialog) = &mut self.dialog else {
+            return false;
+        };
+        let answered =
+            dialog.composer.as_mut().filter(|composer| save.is_some() && composer.saving == save);
+        let Some(composer) = answered else {
+            return false;
+        };
+        if stored {
+            dialog.composer = None;
+            dialog.confirming = None;
+        } else {
+            composer.saving = None;
+        }
+        true
     }
 
     pub fn ask_remove(&mut self, id: String) {
         if let Some(dialog) = &mut self.dialog {
-            dialog.removing = Some(id);
+            dialog.confirming = Some(NoteConfirmation::Remove(id));
         }
     }
 
-    pub fn keep_note(&mut self) {
+    pub fn keep(&mut self) {
         if let Some(dialog) = &mut self.dialog {
-            dialog.removing = None;
+            dialog.confirming = None;
         }
     }
 
-    pub fn take_removal(&mut self) -> Option<CodeNoteChange> {
-        self.dialog.as_mut()?.removing.take().map(CodeNoteChange::Remove)
+    pub fn confirm(&mut self) -> Option<CodeNoteChange> {
+        let dialog = self.dialog.as_mut()?;
+        match dialog.confirming.take()? {
+            NoteConfirmation::Remove(id) => return Some(CodeNoteChange::Remove(id)),
+            NoteConfirmation::Discard { close: true } => self.dialog = None,
+            NoteConfirmation::Discard { close: false } => dialog.composer = None,
+        }
+        None
     }
 }

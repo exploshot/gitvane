@@ -1297,6 +1297,11 @@ pub const CODE_NOTES_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "code-notes-remove-cancel",
     selector: "code-notes-remove-confirmation",
 };
+pub const CODE_NOTES_DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "code-notes-discard-confirm",
+    cancel_id: "code-notes-discard-cancel",
+    selector: "code-notes-discard-confirmation",
+};
 formatted_id!(code_note_card_id(id: &str) -> SharedString, "code-note-{id}");
 formatted_id!(code_note_edit_id(id: &str) -> SharedString, "code-note-edit-{id}");
 formatted_id!(code_note_remove_id(id: &str) -> SharedString, "code-note-remove-{id}");

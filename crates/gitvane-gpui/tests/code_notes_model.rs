@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use gitvane_gpui::model::{CodeNoteChange, CodeNotesModel, NoteTarget};
+use gitvane_gpui::model::{CodeNoteChange, CodeNotesModel, NoteConfirmation, NoteTarget};
 use shared_types::{DiffSide, ReviewAnchor};
 use team_docs::{AuthoredCodeNote, CodeNote, ThreadAnchor};
 use workspace_runtime::code_notes::{CodeNoteEntry, CodeNoteOverview};
@@ -50,11 +50,19 @@ fn marks_only_the_noted_version_and_ignores_stale_answers() {
     assert!(!model.marked(FILE, 5, Some(BLOB)));
     assert!(!model.marked(FILE, 3, Some(OTHER_BLOB)));
 
-    model.open(FILE.to_owned(), Some(NoteTarget::New(Some(3))));
+    let target = NoteTarget::Line { line: 3, checked: BLOB.to_owned() };
+    model.open(FILE.to_owned(), Some(target));
     assert!(model.take_change().is_none());
     model.type_text("note".to_owned());
-    assert!(
-        matches!(model.take_change(), Some(CodeNoteChange::Add(draft)) if draft.lines == Some((3, 3)))
-    );
+    let Some((save, CodeNoteChange::Add(draft))) = model.take_change() else {
+        panic!("an added note");
+    };
+    assert_eq!((draft.lines, draft.checked.as_deref()), (Some((3, 3)), Some(BLOB)));
     assert!(model.take_change().is_none());
+    model.open(FILE.to_owned(), Some(NoteTarget::File));
+    model.type_text("other".to_owned());
+    assert!(!model.saved(Some(save), true));
+    model.leave(false);
+    let confirming = model.dialog().and_then(|dialog| dialog.confirming.clone());
+    assert_eq!(confirming, Some(NoteConfirmation::Discard { close: false }));
 }

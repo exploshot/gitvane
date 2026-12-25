@@ -341,7 +341,9 @@ mod image_compare;
 mod inline_thread;
 mod thread_comment;
 mod uasset_compare;
-pub use code_notes_modal::{CodeNotesHandler, code_note_removal_panel, code_notes_modal};
+pub use code_notes_modal::{
+    CodeNotesHandler, code_note_discard_panel, code_note_removal_panel, code_notes_modal,
+};
 pub use comment_body::{comment_body, plain_comment_body};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,

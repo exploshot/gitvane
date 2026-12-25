@@ -90,7 +90,7 @@ pub(crate) fn write_worktree_ref(
     let ref_name = name.name();
     let mut update = transaction(repo, policy, OPERATION)?;
     update.lock_ref(ref_name)?;
-    update.set_target(ref_name, oid, None, &format!("{ref_name}: updated by GitVane"))?;
+    update.set_target(ref_name, oid, None, format!("{ref_name}: updated by GitVane"))?;
     update.finish()
 }
 

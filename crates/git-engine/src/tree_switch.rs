@@ -301,10 +301,9 @@ fn collect_delta_paths(diff: &git2::Diff<'_>) -> BTreeSet<Vec<u8>> {
     paths
 }
 
-fn merge_touched_paths(
-    target: &Tree<'_>,
-    index: &Index,
-) -> Result<(BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>), Error> {
+type PathSet = BTreeSet<Vec<u8>>;
+
+fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<(PathSet, PathSet), Error> {
     let mut conflicts = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut present = BTreeSet::new();

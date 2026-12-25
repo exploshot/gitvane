@@ -981,7 +981,7 @@ impl Session<'_> {
         self.files.write("refs-to-delete", &labels)?;
         let mut update = transaction(self.repo, self.policy, OPERATION)?;
         update.lock_ref(&name)?;
-        update.set_target(&name, head(self.repo)?, None, &format!("rebase (label): {label}"))?;
+        update.set_target(&name, head(self.repo)?, None, format!("rebase (label): {label}"))?;
         update.finish()
     }
 
@@ -1264,7 +1264,7 @@ impl Session<'_> {
                 name,
                 oid,
                 Some(&signature),
-                &format!("{} (finish): {name} onto {onto}", self.action),
+                format!("{} (finish): {name} onto {onto}", self.action),
             )?;
             branch_update.finish()?;
         } else {

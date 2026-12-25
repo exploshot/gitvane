@@ -3,8 +3,9 @@ use shared_errors::Error;
 
 const OPERATION: &str = "rebase strategy option";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum WhitespaceMode {
+    #[default]
     Normal,
     IgnoreChange,
     IgnoreAll,
@@ -12,37 +13,21 @@ pub(crate) enum WhitespaceMode {
     IgnoreCrAtEol,
 }
 
-impl Default for WhitespaceMode {
-    fn default() -> Self {
-        Self::Normal
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum RenameMode {
+    #[default]
     Unspecified,
     Enabled(Option<u16>),
     Disabled,
 }
 
-impl Default for RenameMode {
-    fn default() -> Self {
-        Self::Unspecified
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum DiffAlgorithm {
     Myers,
     Minimal,
     Patience,
+    #[default]
     Histogram,
-}
-
-impl Default for DiffAlgorithm {
-    fn default() -> Self {
-        Self::Histogram
-    }
 }
 
 #[derive(Clone)]
@@ -158,7 +143,7 @@ pub(crate) fn parse_strategy_options(raw: &[u8]) -> Result<MergeOptions, Error> 
                 };
             }
             _ if token.starts_with("subtree=") => {
-                options.subtree_shift = Some(token["subtree=".len()..].as_bytes().to_vec());
+                options.subtree_shift = Some(token.as_bytes()["subtree=".len()..].to_vec());
             }
             _ => return Err(unknown(&token)),
         }

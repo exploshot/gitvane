@@ -25,6 +25,7 @@ agents = { workspace = true }
 agent-mcp = { workspace = true }
 daemon-binding = { path = "../daemon-binding" }
 workspace-runtime = { workspace = true }
+providers = { workspace = true }
 providers-remote = { path = "../providers/remote" }
 shared-types = { workspace = true }
 shared-errors = { workspace = true }
@@ -48,7 +49,6 @@ clap = { workspace = true }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }
-providers = { workspace = true }
 redb = { workspace = true }
 team-docs = { workspace = true }
 tempfile = { workspace = true }

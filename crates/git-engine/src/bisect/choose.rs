@@ -131,7 +131,7 @@ fn simplify(
             changed = true;
         } else if included.contains(parent) || {
             let parent_text = parent.to_string();
-            query.good.iter().any(|good| *good == parent_text)
+            query.good.contains(&parent_text)
         } {
             return Ok((vec![*parent], false));
         }

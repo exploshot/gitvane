@@ -3215,6 +3215,7 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "git2",
+ "glob",
  "jiff 0.2.37",
  "libc",
  "openssl",

@@ -192,35 +192,6 @@ on_error:
  * Try to open the url as a git directory. The direction doesn't
  * matter in this case because we're calculating the heads ourselves.
  */
-/* git resolves a relative remote against the worktree or bare gitdir */
-static int local_remote_path(
-	git_str *out,
-	git_repository *owner,
-	const char *url)
-{
-	git_str path = GIT_STR_INIT;
-	const char *base;
-	int error;
-
-	if ((error = git_fs_path_from_url_or_path(&path, url)) < 0)
-		goto done;
-
-	if (!owner || git_fs_path_root(path.ptr) >= 0) {
-		git_str_swap(out, &path);
-		goto done;
-	}
-
-	base = git_repository_workdir(owner);
-	if (!base)
-		base = git_repository_path(owner);
-
-	error = git_str_joinpath(out, base, path.ptr);
-
-done:
-	git_str_dispose(&path);
-	return error;
-}
-
 static int local_connect(
 	git_transport *transport,
 	const char *url,
@@ -246,7 +217,7 @@ static int local_connect(
 	t->direction = direction;
 
 	/* 'url' may be a url or path; convert to a path */
-	if ((error = local_remote_path(&buf, t->owner->repo, url)) < 0) {
+	if ((error = git_fs_path_from_url_or_path(&buf, url)) < 0) {
 		git_str_dispose(&buf);
 		return error;
 	}
@@ -415,8 +386,8 @@ static int local_push(
 	int error;
 	size_t j;
 
-	/* 'push->remote->url' may be a url or path; convert to a path */
-	if ((error = local_remote_path(&buf, push->repo, push->remote->url)) < 0) {
+	/* the connected url: resolved, and the push url when one is set */
+	if ((error = git_fs_path_from_url_or_path(&buf, t->url)) < 0) {
 		git_str_dispose(&buf);
 		return error;
 	}

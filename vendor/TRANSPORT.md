@@ -10,9 +10,11 @@ includes scheme, host and port, with no same-host exception for another port.
 
 ## Relative local remotes
 
-The local transport resolves a relative remote path against the repository that
-owns the remote: its worktree, or its git directory when bare. A detached remote
-keeps the process directory, as a clone does (NGG-3720).
+Connecting a remote resolves a relative path against the repository that owns
+it: its worktree, or its git directory when bare, before the transport is
+chosen. The stored URL stays relative in `FETCH_HEAD` and the configuration. A
+local push writes to the connected URL, so the push URL when one is set. A
+detached remote keeps the process directory, as a clone does (NGG-3720).
 
 ## UTF-8 callbacks
 

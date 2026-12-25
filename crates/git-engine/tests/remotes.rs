@@ -1241,6 +1241,10 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
         )
         .unwrap();
         assert_eq!(test_support::git(repository, &["rev-parse", TRACKING_REF]), tip);
+        assert_eq!(test_support::git(repository, &["remote", "get-url", ORIGIN]), url);
+        let fetch_head = test_support::git(repository, &["rev-parse", "--git-path", "FETCH_HEAD"]);
+        let recorded = fs::read_to_string(repository.join(fetch_head)).unwrap();
+        assert!(recorded.contains(&format!("of {url}")), "{recorded}");
     }
     test_support::git(local, &["reset", "--hard", TRACKING_REF]);
     advance_local(&fixture);

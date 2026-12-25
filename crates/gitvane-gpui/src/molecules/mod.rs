@@ -298,7 +298,7 @@ pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, title_bar_press,
-    window_controls,
+    window_controls, window_drag_exempt,
 };
 pub use window_frame::{decorations_for, requested_decorations, resize_edges, window_resize_edges};
 pub use workspace_tab::{TabRepository, WorkspaceTab, workspace_tab};

@@ -23,7 +23,7 @@ use crate::model::{ChromeAction, TabStatus};
 use crate::molecules::{
     DropdownAlign, OverflowItem, OverflowMenu, TabRepository, WindowControlHandler, WorkspaceTab,
     dropdown_host, icon_menu_row, overflow_menu, split_button, title_bar_press, window_controls,
-    workspace_tab,
+    window_drag_exempt, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme::{self, ThemeStyle};
@@ -132,10 +132,6 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             close: ChromeAction::CloseTab(index),
         })
         .collect()
-}
-
-fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
-    element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div {

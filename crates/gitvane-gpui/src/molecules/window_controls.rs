@@ -104,6 +104,10 @@ pub fn window_controls(
     })
 }
 
+pub fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 pub fn title_bar_press(event: &MouseDownEvent, window: &mut Window) {
     if event.click_count == 2 {
         perform_window_control(WindowControlAction::ToggleMaximize, window)

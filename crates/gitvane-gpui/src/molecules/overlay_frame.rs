@@ -9,6 +9,7 @@ use crate::atoms::FocusRing;
 use crate::element_ids::{KEY_ESCAPE, MODAL_TITLE_BAR_ID};
 use crate::molecules::{
     WindowControlHandler, perform_window_control, title_bar_press, window_controls,
+    window_drag_exempt,
 };
 use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
 use crate::theme;

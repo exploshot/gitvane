@@ -76,54 +76,45 @@ fn is_run_whitespace(character: char) -> bool {
     )
 }
 
-fn whitespace_run_label(character: char) -> String {
-    match character {
-        ' ' => "spaces".to_owned(),
-        '\t' => "tabs".to_owned(),
-        other => format!("U+{:04X}", u32::from(other)),
+fn whitespace_run_label(run: &str) -> String {
+    let mut characters = run.chars();
+    let first = characters.next();
+    if characters.any(|character| Some(character) != first) {
+        return "blanks".to_owned();
+    }
+    match first {
+        Some('\t') => "tabs".to_owned(),
+        Some(other) if other != ' ' => format!("U+{:04X}", u32::from(other)),
+        _ => "spaces".to_owned(),
     }
 }
 
-fn push_whitespace_run(text: &mut String, character: char, count: usize) {
-    if count == 0 {
-        return;
-    }
+fn push_whitespace_run(text: &mut String, run: &mut String) {
+    let count = run.chars().count();
     if count >= crate::limits::PASTE_PREVIEW_RUN_THRESHOLD {
-        text.push_str(&format!("[{count} {}]", whitespace_run_label(character)));
-        return;
+        text.push_str(&format!("[{count} {}]", whitespace_run_label(run)));
+    } else {
+        text.push_str(run);
     }
-    for _ in 0..count {
-        text.push(character);
-    }
+    run.clear();
 }
 
 fn render_preview_line(line: &str) -> PastePreviewLine {
     let mut text = String::with_capacity(line.len());
-    let mut run: Option<(char, usize)> = None;
+    let mut run = String::new();
     for character in line.chars() {
         if is_run_whitespace(character) {
-            run = match run {
-                Some((previous, count)) if previous == character => Some((previous, count + 1)),
-                Some((previous, count)) => {
-                    push_whitespace_run(&mut text, previous, count);
-                    Some((character, 1))
-                }
-                None => Some((character, 1)),
-            };
+            run.push(character);
             continue;
         }
-        if let Some((previous, count)) = run.take() {
-            push_whitespace_run(&mut text, previous, count);
-        }
+        push_whitespace_run(&mut text, &mut run);
         if is_direction_or_invisible(character) {
             text.push_str(&format!("U+{:04X}", u32::from(character)));
         } else {
             text.push(character);
         }
     }
-    if let Some((previous, count)) = run {
-        push_whitespace_run(&mut text, previous, count);
-    }
+    push_whitespace_run(&mut text, &mut run);
     PastePreviewLine { text }
 }
 

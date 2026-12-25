@@ -406,11 +406,14 @@ impl AppShell {
                     MessageKind::TerminalInputRejected,
                 );
                 let detail = match error.validation_reason() {
-                    Some(reason) => reason.to_owned(),
-                    None => copy::terminal_error_message(error).to_owned(),
+                    Some(reason) => Some(reason.to_owned()),
+                    None if matches!(error, Error::Terminal { .. }) => {
+                        Some(copy::terminal_error_message(error).to_owned())
+                    }
+                    None => None,
                 };
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(key, copy::TERMINAL_INPUT_REJECTED, Some(detail), cx)
+                    messages.push_keyed(key, copy::TERMINAL_INPUT_REJECTED, detail, cx)
                 });
             }
             TerminalViewEvent::PanelAction(action) => self.terminal_action(action.clone(), cx),

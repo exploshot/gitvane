@@ -4,7 +4,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
     Window, div, px, rgb,
 };
-use unicode_width::UnicodeWidthStr;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press,
@@ -325,25 +324,8 @@ fn paste_preview_columns() -> Option<usize> {
     )
 }
 
-const PASTE_TAB_DISPLAY_WIDTH: usize = 8;
-
-fn cell_width(character: char) -> usize {
-    if character == '\t' {
-        return PASTE_TAB_DISPLAY_WIDTH;
-    }
-    UnicodeWidthStr::width(character.encode_utf8(&mut [0; 4]) as &str)
-}
-
-fn wrapped_paste_line_rows(source: &str, columns: Option<usize>) -> Vec<String> {
-    wrapped_rows(source, columns, cell_width)
-}
-
-fn paste_line_rows(text: &str, columns: Option<usize>) -> usize {
-    wrapped_paste_line_rows(text, columns).len()
-}
-
 fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElement {
-    let rows = wrapped_paste_line_rows(&line.text, columns);
+    let rows = wrapped_rows(&line.text, columns);
     div()
         .flex()
         .flex_col()
@@ -351,10 +333,9 @@ fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElem
         .px(px(theme::SPACE_12_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-        .children(
-            rows.into_iter()
-                .map(|segment| div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment)),
-        )
+        .children(rows.into_iter().map(|segment| {
+            div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment.to_owned())
+        }))
         .into_any_element()
 }
 
@@ -390,7 +371,7 @@ pub fn terminal_paste_confirmation(
     let columns = paste_preview_columns();
     let heights = RowHeights::stacked(
         theme::TERMINAL_PASTE_LINE_HEIGHT_PX,
-        preview.lines.iter().map(|line| paste_line_rows(&line.text, columns)),
+        preview.lines.iter().map(|line| wrapped_rows(&line.text, columns).len()),
     );
     let window = flow_window(scroll, &heights);
     let rows: Vec<AnyElement> = window

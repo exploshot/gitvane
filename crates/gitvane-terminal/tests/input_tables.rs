@@ -257,6 +257,10 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
     let mixed = format!("{}x{}", " ".repeat(run), "\t".repeat(run));
     let mixed_preview = crate::paste::needs_confirmation(&format!("{mixed}tail\ra")).unwrap();
     assert_eq!(mixed_preview.lines[0].text, format!("[{run} spaces]x[{run} tabs]tail"));
+    let alternating = " \u{00A0}\t".repeat(run);
+    let alternating_preview =
+        crate::paste::needs_confirmation(&format!("{alternating}tail\ra")).unwrap();
+    assert_eq!(alternating_preview.lines[0].text, format!("[{} blanks]tail", run * 3));
 }
 
 #[test]

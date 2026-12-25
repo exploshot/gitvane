@@ -12,6 +12,7 @@ pub const TERMINAL_SHELL_MISSING: &str = "No usable login shell is configured fo
 pub const TERMINAL_DIRECTORY_UNAVAILABLE: &str = "This folder is no longer available";
 pub const TERMINAL_PTY_FAILED: &str = "Could not open a pseudo terminal";
 pub const TERMINAL_SPAWN_FAILED: &str = "Could not start the shell";
+pub const TERMINAL_ENDED: &str = "The shell in this tab has ended";
 pub const TERMINAL_INPUT_QUEUE_FULL: &str = "Too much typed input is still being sent";
 pub const TERMINAL_SEARCH_INVALID: &str = "That search could not be run";
 pub const TERMINAL_INVALID_GRID_SIZE: &str = "The terminal panel size is not usable";
@@ -87,7 +88,7 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::Pty { .. } => TERMINAL_PTY_FAILED,
         TerminalError::Spawn { .. } => TERMINAL_SPAWN_FAILED,
         TerminalError::InputQueueFull => TERMINAL_INPUT_QUEUE_FULL,
-        TerminalError::Ended => TERMINAL_SPAWN_FAILED,
+        TerminalError::Ended => TERMINAL_ENDED,
         TerminalError::InvalidSearch => TERMINAL_SEARCH_INVALID,
         TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
         TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,

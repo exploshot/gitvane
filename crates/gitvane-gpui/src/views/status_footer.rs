@@ -543,12 +543,12 @@ impl Render for StatusFooter {
         let open_job: JobOpener = Rc::new(move |path, cx: &mut App| {
             dashboard_entity.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
         });
+        let terminal_toggle = self.terminal_toggle_button(cx);
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {
             let panel = jobs_panel(jobs, &cancel_job, &open_job).id(JOBS_PANEL_SELECTOR);
             Self::dismissable(panel, &self.jobs_popover, |this| &mut this.jobs_popover, cx)
         });
-        let terminal_toggle = self.terminal_toggle_button(cx);
         let widgets = FooterWidgets {
             jobs: jobs_trigger(
                 jobs,

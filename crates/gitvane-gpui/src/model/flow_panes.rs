@@ -70,7 +70,8 @@ impl FlowPanes {
             | SplitSide::Diff
             | SplitSide::ReviewTree
             | SplitSide::ReviewSide
-            | SplitSide::ReviewPreview => None,
+            | SplitSide::ReviewPreview
+            | SplitSide::Terminal => None,
         }
     }
 

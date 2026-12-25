@@ -29,15 +29,12 @@ use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{
-    ActionHandler, ButtonKind, FocusRing, SearchInput, split_gutter, split_pane_handle,
-};
+use crate::atoms::{ActionHandler, ButtonKind, FocusRing, SearchInput, split_pane_handle};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
-    TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR, TERMINAL_QUIT_CONFIRMATION,
-    TERMINAL_RESIZE_HANDLE_ID,
+    TERMINAL_PANEL_SELECTOR, TERMINAL_QUIT_CONFIRMATION, TERMINAL_RESIZE_HANDLE_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -52,10 +49,10 @@ use crate::model::{
     ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft, SavedAction,
     SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
     SourceField, SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry,
-    TabKey, TabModel, TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest,
-    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, WizardStep,
-    default_clone_folder, is_browsable, local_listing_error, repository_display,
-    terminal_palette_colors, unavailable_line, unavailable_reason,
+    TabKey, TabModel, TabRect, TabStatus, TaskBase, TerminalOpenRequest, TerminalPanelAction,
+    TerminalTab, TerminalTabId, TerminalTabs, WizardStep, default_clone_folder, is_browsable,
+    local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,

@@ -1,5 +1,6 @@
 mod locked;
 mod mutation;
+mod partial;
 
 pub(crate) use mutation::pop_stash_reporting_removal;
 pub use mutation::{apply_stash, drop_stash, pop_stash, save_stash, stash_apply_would_conflict};

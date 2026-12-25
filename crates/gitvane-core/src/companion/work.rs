@@ -365,7 +365,12 @@ impl RepositoryJob {
         if message.as_ref().is_some_and(unfit) {
             return Err(rejected(CompanionRejection::MessageInvalid));
         }
-        let request = StashSaveRequest { message, include_untracked: untracked, keep_index: false };
+        let request = StashSaveRequest {
+            message,
+            include_untracked: untracked,
+            keep_index: false,
+            paths: Vec::new(),
+        };
         let operation = MutationOperation::SaveStash { request };
         self.mutate(operation, move |path| same_files(path, &seen)).await?;
         Ok(())
@@ -678,7 +683,10 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             | StashMutationRefusal::UnsavedFilesInUntrackedFolder { .. }
             | StashMutationRefusal::UntrackedFilesReplaced { .. }
             | StashMutationRefusal::UntrackedFilesAlreadyTracked { .. }
-            | StashMutationRefusal::RenamedFileChanged { .. } => Refused::StashRefused,
+            | StashMutationRefusal::RenamedFileChanged { .. }
+            | StashMutationRefusal::PathsConflicted { .. }
+            | StashMutationRefusal::PathsNotSeparable { .. }
+            | StashMutationRefusal::UntrackedNotIncluded { .. } => Refused::StashRefused,
         },
         Error::SwitchMutationRefused { reason, .. } => match reason {
             SwitchMutationRefusal::FilesInTheWay { ref ignored, .. } if !ignored.is_empty() => {

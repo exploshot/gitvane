@@ -36,7 +36,7 @@ const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
-const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
+pub(super) const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
@@ -81,6 +81,10 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
+    if !request.paths.is_empty() {
+        require_marked_files_unchanged(&repository, &index)?;
+        return super::partial::save(repo_path, &repository, request);
+    }
     with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
         require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
     })?;

@@ -201,6 +201,12 @@ impl RepositoryView {
         );
     }
 
+    fn mark_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.shown_mut().mark(index);
+        self.history_scopes.working.update(cx, |_, working| working.notify());
+        cx.notify();
+    }
+
     pub(super) fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().toggle(index) {
             self.run_mutation(plan, None, cx);
@@ -661,6 +667,7 @@ impl RepositoryView {
         let entity = cx.entity();
         let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
         let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
+        let on_mark: WorkingRowAction = Self::bind(&entity, Self::mark_working);
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -729,6 +736,7 @@ impl RepositoryView {
             &WorkingActions {
                 select: on_select,
                 toggle: on_toggle,
+                mark: on_mark,
                 collapse: on_collapse,
                 context: on_row_context,
                 hover: on_hover,

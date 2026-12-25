@@ -212,6 +212,7 @@ async fn pull_around_stash(
         message: None,
         include_untracked: changes.include_untracked,
         keep_index: false,
+        paths: Vec::new(),
     };
     let saved = target.mutate(MutationOperation::SaveStash { request: save }).await?;
     expect_mutation!(saved, SaveStash(entry), PULL_COMMAND);

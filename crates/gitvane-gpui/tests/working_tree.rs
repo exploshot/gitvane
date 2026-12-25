@@ -398,6 +398,7 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
     let target = ContextTarget::WorkingFile {
         path: "conflict.rs".to_owned(),
         group: WorkingGroup::Conflicted,
+        stash: Default::default(),
     };
     let menu = items(&target, None);
     let ignore = menu

@@ -79,7 +79,12 @@ impl Fixture {
 }
 
 fn save_request() -> StashSaveRequest {
-    StashSaveRequest { message: None, include_untracked: false, keep_index: false }
+    StashSaveRequest {
+        message: None,
+        include_untracked: false,
+        keep_index: false,
+        paths: Vec::new(),
+    }
 }
 
 #[test]
@@ -87,7 +92,12 @@ fn save_stash_with_untracked_removes_new_files() {
     let fixture = Fixture::new();
     fixture.add_untracked_file();
 
-    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let request = StashSaveRequest {
+        message: None,
+        include_untracked: true,
+        keep_index: false,
+        paths: Vec::new(),
+    };
     git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
 
     assert!(!fixture.untracked_file_exists(), "untracked file must be stashed away");
@@ -216,7 +226,12 @@ fn pop_stash_untracked_collision_reports_conflict_before_mutating() {
     let head_before = fixture.head_oid();
     fixture.add_untracked_file();
 
-    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let request = StashSaveRequest {
+        message: None,
+        include_untracked: true,
+        keep_index: false,
+        paths: Vec::new(),
+    };
     let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
 
     write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
@@ -346,7 +361,12 @@ fn mixed_stash_previews_tracked_and_untracked_trees_separately() {
     fixture.overwrite_readme(STASH_BODY);
     fixture.add_untracked_file();
     let path = fixture.path_argument();
-    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let request = StashSaveRequest {
+        message: None,
+        include_untracked: true,
+        keep_index: false,
+        paths: Vec::new(),
+    };
     let saved = git_engine::save_stash(&path, &request).unwrap();
     let listing = git_engine::list_stashes(&path).unwrap();
     assert_eq!(listing.entries.len(), 1);
@@ -608,8 +628,12 @@ fn pop_stash_keeps_the_entry_when_an_untracked_file_was_committed_since() {
         let fixture = Fixture::new();
         let file = fixture.directory.path().join(UNTRACKED_FILE);
         place(&file, "stashed");
-        let request =
-            StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+        let request = StashSaveRequest {
+            message: None,
+            include_untracked: true,
+            keep_index: false,
+            paths: Vec::new(),
+        };
         let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
         place(&file, committed);
         let mut index = fixture.repository.index().unwrap();
@@ -649,4 +673,106 @@ fn pop_stash_keeps_the_entry_when_an_untracked_file_was_committed_since() {
         let after = held(&file);
         assert_eq!(after, before);
     }
+}
+
+fn disk(fixture: &Fixture, path: &str) -> String {
+    std::fs::read_to_string(fixture.directory.path().join(path)).unwrap()
+}
+
+fn staged(fixture: &Fixture, path: &str) -> String {
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    let id = index.get_path(Path::new(path), 0).unwrap().id;
+    String::from_utf8(fixture.repository.find_blob(id).unwrap().content().to_vec()).unwrap()
+}
+
+fn saved_in(commit: &git2::Commit<'_>, repository: &Repository, path: &str) -> Option<String> {
+    let entry = commit.tree().unwrap().get_path(Path::new(path)).ok()?;
+    let blob = repository.find_blob(entry.id()).unwrap();
+    Some(String::from_utf8(blob.content().to_vec()).unwrap())
+}
+
+fn edited_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    for path in ["staged", "unstaged", "partly", "other-staged", "other-unstaged"] {
+        test_support::write_and_stage(&fixture.repository, path, "base\n");
+    }
+    commit(&fixture.repository, "files");
+    test_support::write_and_stage(&fixture.repository, "staged", "staged\n");
+    write_file(fixture.directory.path(), "unstaged", "unstaged\n");
+    test_support::write_and_stage(&fixture.repository, "partly", "index\n");
+    write_file(fixture.directory.path(), "partly", "worktree\n");
+    test_support::write_and_stage(&fixture.repository, "other-staged", "kept\n");
+    write_file(fixture.directory.path(), "other-unstaged", "kept too\n");
+    write_file(fixture.directory.path(), "new", "new\n");
+    write_file(fixture.directory.path(), "other-new", "left\n");
+    fixture
+}
+
+fn paths_request(paths: &[&str], include_untracked: bool) -> StashSaveRequest {
+    let paths = paths.iter().map(|path| (*path).to_owned()).collect();
+    StashSaveRequest { include_untracked, paths, ..save_request() }
+}
+
+#[test]
+fn saving_paths_stashes_both_sides_of_them_and_leaves_every_other_file() {
+    let fixture = edited_fixture();
+
+    let request = paths_request(&["staged", "unstaged", "partly", "new"], true);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+
+    for path in ["staged", "unstaged", "partly"] {
+        assert_eq!(disk(&fixture, path), "base\n", "{path}");
+        assert_eq!(staged(&fixture, path), "base\n", "{path}");
+    }
+    assert!(!fixture.directory.path().join("new").exists());
+    assert_eq!(staged(&fixture, "other-staged"), "kept\n");
+    assert_eq!(disk(&fixture, "other-staged"), "kept\n");
+    assert_eq!(staged(&fixture, "other-unstaged"), "base\n");
+    assert_eq!(disk(&fixture, "other-unstaged"), "kept too\n");
+    assert_eq!(disk(&fixture, "other-new"), "left\n");
+
+    let repository = &fixture.repository;
+    let stash = repository.find_commit(git2::Oid::from_str(&entry.oid).unwrap()).unwrap();
+    let index = stash.parent(1).unwrap();
+    let untracked = stash.parent(2).unwrap();
+    assert_eq!(saved_in(&index, repository, "staged").unwrap(), "staged\n");
+    assert_eq!(saved_in(&index, repository, "partly").unwrap(), "index\n");
+    assert_eq!(saved_in(&stash, repository, "partly").unwrap(), "worktree\n");
+    assert_eq!(saved_in(&stash, repository, "unstaged").unwrap(), "unstaged\n");
+    assert_eq!(saved_in(&stash, repository, "other-staged").unwrap(), "base\n");
+    assert_eq!(saved_in(&stash, repository, "other-unstaged").unwrap(), "base\n");
+    assert_eq!(saved_in(&untracked, repository, "new").unwrap(), "new\n");
+    assert_eq!(saved_in(&untracked, repository, "other-new"), None);
+}
+
+#[test]
+fn saving_paths_refuses_an_untracked_file_without_consent_and_half_a_rename() {
+    let fixture = edited_fixture();
+    let root = fixture.directory.path();
+    std::fs::rename(root.join(README_FILE), root.join("renamed")).unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    index.remove_path(Path::new(README_FILE)).unwrap();
+    index.add_path(Path::new("renamed")).unwrap();
+    index.write().unwrap();
+    let save =
+        |request: &StashSaveRequest| git_engine::save_stash(&fixture.path_argument(), request);
+
+    assert!(matches!(
+        save(&paths_request(&["new"], false)),
+        Err(Error::StashMutationRefused {
+            reason: StashMutationRefusal::UntrackedNotIncluded { .. },
+            ..
+        })
+    ));
+    assert!(matches!(
+        save(&paths_request(&["renamed"], false)),
+        Err(Error::StashMutationRefused {
+            reason: StashMutationRefusal::PathsNotSeparable { .. },
+            ..
+        })
+    ));
+    assert_eq!(disk(&fixture, "new"), "new\n");
+    assert!(git_engine::list_stashes(&fixture.path_argument()).unwrap().entries.is_empty());
 }

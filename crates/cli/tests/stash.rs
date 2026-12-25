@@ -350,3 +350,18 @@ fn stash_pop_refuses_an_unknown_index_as_a_typed_refusal() {
     assert_failure(&reply, "stash_mutation_refused", "refused");
     assert_eq!(stash_count(&fixture), 1);
 }
+
+#[test]
+fn save_with_paths_stashes_only_those_files() {
+    let fixture = configured();
+    dirty(&fixture, DIRTY_CONTENT);
+    std::fs::write(fixture.path.join(UNTRACKED_FILE), UNTRACKED_BODY).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["stash", "save", "--", TRACKED]);
+
+    assert_eq!(exit, 0);
+    assert_success(&reply, "stash.save", "saveStash");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), CLEAN_CONTENT);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED_FILE)).unwrap(), UNTRACKED_BODY);
+    assert_eq!(stash_count(&fixture), 1);
+}

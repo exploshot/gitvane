@@ -66,6 +66,8 @@ pub enum StashCommand {
         message: Option<String>,
         #[arg(help = "Include untracked files in the stash", long)]
         include_untracked: bool,
+        #[arg(help = "Stash only these files", last = true, value_parser = crate::parse_text)]
+        paths: Vec<String>,
     },
     #[command(about = APPLY_ABOUT)]
     Apply {
@@ -98,8 +100,8 @@ pub enum StashCommand {
 pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         StashCommand::List => list(target).await,
-        StashCommand::Save { message, include_untracked } => {
-            save(target, message, include_untracked).await
+        StashCommand::Save { message, include_untracked, paths } => {
+            save(target, message, include_untracked, &paths).await
         }
         StashCommand::Apply { entry } => apply(target, entry.as_deref()).await,
         StashCommand::Pop { entry } => pop(target, entry.as_deref()).await,
@@ -120,8 +122,11 @@ async fn save(
     target: &Target,
     message: Option<String>,
     include_untracked: bool,
+    paths: &[String],
 ) -> Result<Output, Failure> {
-    let request = StashSaveRequest { message, include_untracked, keep_index: false };
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let request = StashSaveRequest { message, include_untracked, keep_index: false, paths };
     let result = target.mutate(MutationOperation::SaveStash { request }).await?;
     expect_mutation!(&result, SaveStash(entry), SAVE_COMMAND);
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))

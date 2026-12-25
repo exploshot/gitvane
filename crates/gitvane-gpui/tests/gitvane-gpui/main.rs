@@ -70,6 +70,8 @@ mod discard;
 mod dropdown_keys;
 #[path = "../excalidraw.rs"]
 mod excalidraw;
+#[path = "../explain.rs"]
+mod explain;
 #[path = "../external_browser.rs"]
 mod external_browser;
 #[path = "../file_inspection.rs"]

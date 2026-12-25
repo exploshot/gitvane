@@ -960,5 +960,6 @@ define_error_codes! {
     Error::CommitSuggestion { .. } => "commit_suggestion_refused", Refused,
     Error::Explain { reason: crate::ExplainRefusal::RemoteWorkspaceUnsupported } => "explain_remote_workspace_unsupported", Refused,
     Error::Explain { reason: crate::ExplainRefusal::NothingToExplain } => "explain_nothing_to_explain", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::SelectionChanged } => "explain_selection_changed", Refused,
     Error::AiHelpModel { .. } => "ai_help_model_failed", Refused,
 }

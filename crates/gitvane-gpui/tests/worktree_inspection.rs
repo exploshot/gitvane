@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_TITLE_SELECTOR, uncommitted_row_selector,
     working_row_selector,
@@ -423,4 +424,37 @@ fn a_vanished_inspected_worktree_clears_its_file_rows() {
         fs::read_to_string(displaced.join(TRACKED_FILES[0])).expect("preserved file"),
         "one\ntwo\n"
     );
+}
+
+#[test]
+fn a_merge_that_waits_for_the_person_is_no_running_job_and_names_its_repository() {
+    let fixture = fixture();
+    git(&fixture.main, &["switch", "--quiet", "-c", "side"]);
+    fs::write(fixture.main.join("side.txt"), "side\n").expect("side file");
+    git(&fixture.main, &["add", "."]);
+    git(&fixture.main, &["commit", "--quiet", "-m", "side"]);
+    git(&fixture.main, &["switch", "--quiet", "-"]);
+    git(&fixture.main, &["merge", "--quiet", "--no-ff", "--no-commit", "side"]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    let labels = |mounted: &Mounted<'_>| {
+        mounted.jobs.read_with(&*mounted.cx, |jobs, _| {
+            (
+                jobs.current().map(|job| job.label.to_string()),
+                jobs.running().any(|job| job.label.starts_with(copy::OPERATION_MERGE)),
+            )
+        })
+    };
+    for _ in 0..POLLS {
+        mounted.redraw();
+        if labels(&mounted).0.is_some_and(|label| label.starts_with(copy::OPERATION_MERGE)) {
+            break;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    let (current, running) = labels(&mounted);
+    let current = current.expect("merge job");
+    assert!(current.starts_with(copy::OPERATION_MERGE), "{current}");
+    assert!(current.ends_with("repository"), "{current}");
+    assert!(!running, "the waiting merge spins as a running job");
 }

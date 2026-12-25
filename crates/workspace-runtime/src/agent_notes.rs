@@ -108,12 +108,12 @@ impl AgentNoteWriter<'_> {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
         let notes = CodeNotes::new(self.store, self.worktree);
+        notes.require_person_key(vault)?;
         match request {
             AgentNoteRequest::Add { path, line, end_line, text } => {
                 require_text(&text)?;
                 let lines = line_range(line, end_line);
                 self.require_lines(&path, lines)?;
-                notes.require_person_key(vault)?;
                 let _adding =
                     ADDING.lock().map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
                 if notes.count_of_agent(self.agent)? >= MAX_AGENT_RUN_NOTES {

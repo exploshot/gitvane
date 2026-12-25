@@ -227,10 +227,12 @@ fn the_stored_text_names_the_agent_for_older_builds() -> Result<()> {
 fn an_agent_does_not_create_the_device_key() -> Result<()> {
     let fixture = fixture()?;
     fixture.switch(true)?;
-    assert!(matches!(
-        fixture.write(AGENT, add("first")),
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::NoNoteAuthor })
-    ));
+    for request in [add("first"), change("unknown"), remove("unknown")] {
+        assert!(matches!(
+            fixture.write(AGENT, request),
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::NoNoteAuthor })
+        ));
+    }
     assert!(fixture.vault.read()?.is_none());
     Ok(())
 }

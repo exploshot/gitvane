@@ -1645,7 +1645,6 @@ pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
 pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";
 pub const STACK_UPDATED_SELECTOR: &str = "stack-updated";
 pub const STACK_TABLE_SELECTOR: &str = "stack-table";
-pub const STACK_TABLE_SCROLL_ID: &str = "stack-table-scroll";
 pub const STACK_INSPECTOR_SELECTOR: &str = "stack-inspector";
 pub const STACK_TIMELINE_SELECTOR: &str = "stack-timeline";
 pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";

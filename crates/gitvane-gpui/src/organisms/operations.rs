@@ -716,20 +716,29 @@ pub fn conflicts_panel(
             copy::CONFLICT_NEXT_OPEN,
             press(action_click(on_action, OperationAction::NextOpenConflict)),
         ))
-        .child(icon_button(
-            CONFLICT_UNDO_ID,
-            IconName::Undo2,
-            copy::OPS_UNDO,
-            IconButtonKind::Compact,
-            press_if(model.can_undo(), action_click(on_action, OperationAction::UndoConflict)),
-        ))
-        .child(icon_button(
-            CONFLICT_REDO_ID,
-            IconName::Redo2,
-            copy::CONFLICT_REDO,
-            IconButtonKind::Compact,
-            press_if(model.can_redo(), action_click(on_action, OperationAction::RedoConflict)),
-        ))
+        .child(
+            layout::inline(layout::COMPACT)
+                .child(icon_button(
+                    CONFLICT_UNDO_ID,
+                    IconName::Undo2,
+                    copy::OPS_UNDO,
+                    IconButtonKind::Compact,
+                    press_if(
+                        model.can_undo(),
+                        action_click(on_action, OperationAction::UndoConflict),
+                    ),
+                ))
+                .child(icon_button(
+                    CONFLICT_REDO_ID,
+                    IconName::Redo2,
+                    copy::CONFLICT_REDO,
+                    IconButtonKind::Compact,
+                    press_if(
+                        model.can_redo(),
+                        action_click(on_action, OperationAction::RedoConflict),
+                    ),
+                )),
+        )
         .child(
             layout::inline(layout::LOOSE)
                 .ml_auto()

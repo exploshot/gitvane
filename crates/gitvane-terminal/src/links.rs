@@ -51,13 +51,17 @@ impl ColumnText {
         self.byte_offsets[byte]
     }
 
-    pub(crate) fn find_substring(&self, query: &str) -> Option<(u16, u16)> {
+    pub(crate) fn find_substrings(&self, query: &str) -> Vec<(u16, u16)> {
         if query.is_empty() {
-            return None;
+            return Vec::new();
         }
         self.text
-            .find(query)
-            .map(|start| (self.column_for_byte(start), self.column_for_byte(start + query.len())))
+            .char_indices()
+            .filter(|(start, _)| self.text[*start..].starts_with(query))
+            .map(|(start, _)| {
+                (self.column_for_byte(start), self.column_for_byte(start + query.len()))
+            })
+            .collect()
     }
 }
 

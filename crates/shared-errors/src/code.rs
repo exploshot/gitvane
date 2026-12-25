@@ -931,5 +931,7 @@ define_error_codes! {
     Error::Terminal { reason: TerminalError::Spawn { .. } } => "terminal_spawn", Unavailable,
     Error::Terminal { reason: TerminalError::InputQueueFull } => "terminal_input_queue_full", Busy,
     Error::Terminal { reason: TerminalError::Ended } => "terminal_ended", Refused,
+    Error::Terminal { reason: TerminalError::InvalidGridSize } => "terminal_invalid_grid_size", InvalidInput,
+    Error::Terminal { reason: TerminalError::TextRequiresConfirmation } => "terminal_text_requires_confirmation", InvalidInput,
     Error::Terminal { reason: TerminalError::InvalidSearch } => "terminal_invalid_search", InvalidInput,
 }

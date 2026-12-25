@@ -79,7 +79,13 @@ fn main() {
     if let Err(error) = gitvane_core::feedback_log::initialize() {
         fail(STAGE_LOGGING, error);
     }
-    let descriptor_failure = raise_descriptor_limit().err();
+    let descriptor_failure = match raise_descriptor_limit() {
+        Ok(limit) => {
+            tracing::debug!(previous = ?limit.previous, "file descriptor limit prepared");
+            None
+        }
+        Err(error) => Some(error),
+    };
     let tokio_runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),

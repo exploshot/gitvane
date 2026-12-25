@@ -13,7 +13,7 @@ impl KeyModifiers {
         self == KeyModifiers::default()
     }
 
-    fn xterm_code(self) -> u8 {
+    fn modifier_parameter(self) -> u8 {
         1 + u8::from(self.shift) + 2 * u8::from(self.alt) + 4 * u8::from(self.control)
     }
 }
@@ -177,7 +177,7 @@ fn encode_cursor_sequence(letter: u8, modifiers: KeyModifiers, application: bool
     if modifiers.is_empty() {
         if application { vec![0x1B, b'O', letter] } else { vec![0x1B, b'[', letter] }
     } else {
-        format!("\x1b[1;{}{}", modifiers.xterm_code(), letter as char).into_bytes()
+        format!("\x1b[1;{}{}", modifiers.modifier_parameter(), letter as char).into_bytes()
     }
 }
 
@@ -185,7 +185,7 @@ fn encode_tilde_sequence(code: u8, modifiers: KeyModifiers) -> Vec<u8> {
     if modifiers.is_empty() {
         format!("\x1b[{code}~").into_bytes()
     } else {
-        format!("\x1b[{code};{}~", modifiers.xterm_code()).into_bytes()
+        format!("\x1b[{code};{}~", modifiers.modifier_parameter()).into_bytes()
     }
 }
 
@@ -206,7 +206,7 @@ fn encode_keypad(key: KeypadKey, modifiers: KeyModifiers, application: bool) -> 
         if modifiers.is_empty() {
             Some(vec![0x1b, b'O', letter])
         } else {
-            Some(format!("\x1bO{}{}", modifiers.xterm_code(), letter as char).into_bytes())
+            Some(format!("\x1bO{}{}", modifiers.modifier_parameter(), letter as char).into_bytes())
         }
     } else {
         let mut bytes = vec![normal];

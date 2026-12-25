@@ -10,8 +10,7 @@ const DESCRIPTOR_OWNER: &str = "RLIMIT_NOFILE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DescriptorLimitRaise {
-    pub previous: u64,
-    pub raised: u64,
+    pub previous: Option<u64>,
 }
 
 pub fn raise_descriptor_limit() -> Result<DescriptorLimitRaise, Error> {
@@ -20,13 +19,13 @@ pub fn raise_descriptor_limit() -> Result<DescriptorLimitRaise, Error> {
         limits.maximum.map_or(DESCRIPTOR_CEILING, |maximum| maximum.min(DESCRIPTOR_CEILING));
     let previous = match limits.current {
         Some(current) if current < target => current,
-        Some(current) => return Ok(DescriptorLimitRaise { previous: current, raised: current }),
-        None => return Ok(DescriptorLimitRaise { previous: target, raised: target }),
+        Some(current) => return Ok(DescriptorLimitRaise { previous: Some(current) }),
+        None => return Ok(DescriptorLimitRaise { previous: None }),
     };
     setrlimit(Resource::Nofile, Rlimit { current: Some(target), maximum: limits.maximum })
         .map_err(|_| Error::ProcessStateUnavailable {
             state: DESCRIPTOR_STATE,
             owner: DESCRIPTOR_OWNER,
         })?;
-    Ok(DescriptorLimitRaise { previous, raised: target })
+    Ok(DescriptorLimitRaise { previous: Some(previous) })
 }

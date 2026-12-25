@@ -218,6 +218,10 @@ fn paste_table_preserves_lines_and_blocks_embedded_terminators() {
         crate::paste::needs_confirmation("\u{202e}").unwrap().suspicious_code_points,
         [0x202e]
     );
+    assert_eq!(
+        crate::paste::needs_confirmation("\u{061c}").unwrap().suspicious_code_points,
+        [0x061c]
+    );
 }
 
 #[test]

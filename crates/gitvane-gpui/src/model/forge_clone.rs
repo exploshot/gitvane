@@ -79,6 +79,10 @@ impl ForgeBrowser {
         &self.accounts
     }
 
+    pub fn without_accounts(&self) -> bool {
+        self.listing == ForgeListing::Loaded && self.accounts.is_empty()
+    }
+
     pub fn account(&self) -> usize {
         self.account
     }

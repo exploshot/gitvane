@@ -490,6 +490,15 @@ fn the_account_form_is_a_dialog_that_escape_and_cancel_close(cx: &mut TestAppCon
     assert!(!shown(window_cx));
     click(window_cx, ACCOUNT_OPEN_ID.to_owned());
     assert!(shown(window_cx));
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
+    window_cx.simulate_keystrokes("tab");
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
     assert!(bounds(window_cx, ACCOUNT_SIGN_IN_SELECTOR.to_owned()).is_some());
     click(window_cx, account_tab_id(1).to_string());
     window_cx.run_until_parked();

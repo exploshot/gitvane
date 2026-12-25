@@ -126,7 +126,11 @@ impl SettingsView {
         let open = self.accounts.form.is_open()
             && self.managed_page() == Some(ManagedPage::GitAccounts)
             && !SpacesView::is_open(self.spaces.as_ref(), cx);
-        self.account_focus.follow(open, window, cx);
+        self.account_focus.follow_inside(open, window, cx);
+        let signing = open && (self.accounts.beginning || self.accounts.sign_in.is_some());
+        if std::mem::replace(&mut self.account_signing, signing) != signing && open {
+            window.focus(&self.account_focus.trap, cx);
+        }
         open.then(|| {
             let status = self.accounts.sign_in.as_ref().map(|progress| &progress.status);
             let choices = SIGN_IN_KINDS

@@ -1,18 +1,18 @@
 use crate::molecules::content_layout as layout;
-use crate::molecules::outlined_card;
+use crate::molecules::{start_button, start_row};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, Context, Div, Entity, EventEmitter, FocusHandle, ScrollHandle, Stateful,
-    Task, WeakEntity, Window, div,
+    AnyElement, AsyncApp, Context, Div, Entity, EventEmitter, FocusHandle, ScrollHandle, Task,
+    WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::remote_clone::RemoteCloneRequest;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, TooltipExt, action_click, button, icon, muted_text, press,
+    ActionHandler, ButtonKind, IconName, TooltipExt, action_click, button, muted_text, press,
     press_if, scroll_column, section_title, tab_reachable,
 };
 use crate::copy;
@@ -234,7 +234,7 @@ impl ForgeCloneView {
             ForgeAction::Toggle(index) => self.browser.toggle(index),
             ForgeAction::CloneRow(index) => self.clone_one(index, cx),
             ForgeAction::Connect => cx.emit(ForgeCloneEvent::ConnectAccount),
-            ForgeAction::StartClone if self.browser.accounts().is_empty() => {
+            ForgeAction::StartClone if self.browser.without_accounts() => {
                 cx.emit(ForgeCloneEvent::CloneByAddress)
             }
             ForgeAction::StartClone => self.step(Some(WizardStep::Choose), cx),
@@ -391,36 +391,6 @@ impl ForgeCloneView {
             move |_, _, cx| escape(ForgeAction::Close, cx),
         )
     }
-}
-
-fn start_button(
-    id: &'static str,
-    label: &'static str,
-    action: ForgeAction,
-    on_action: &ActionHandler<ForgeAction>,
-) -> Stateful<Div> {
-    let pressed = press(action_click(on_action, action));
-    tab_reachable(button(ButtonKind::Secondary, id, label, pressed))
-}
-
-fn start_row(
-    symbol: IconName,
-    title: &'static str,
-    line: &'static str,
-    action: impl IntoElement,
-) -> Div {
-    outlined_card().p_3().child(
-        layout::inline(layout::NORMAL)
-            .child(icon(symbol, theme::palette().accent))
-            .child(
-                layout::column(layout::COMPACT)
-                    .flex_1()
-                    .min_w_0()
-                    .child(title)
-                    .child(muted_text(line)),
-            )
-            .child(action),
-    )
 }
 
 impl Render for ForgeCloneView {

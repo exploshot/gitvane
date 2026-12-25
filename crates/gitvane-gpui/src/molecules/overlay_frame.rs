@@ -9,7 +9,7 @@ use crate::atoms::FocusRing;
 use crate::element_ids::{KEY_ESCAPE, MODAL_TITLE_BAR_ID};
 use crate::molecules::{
     WindowControlHandler, perform_window_control, title_bar_press, window_controls,
-    window_drag_exempt,
+    window_resize_edges,
 };
 use crate::shortcuts::{FocusNext, FocusPrev, MODAL_CONTEXT, RedoRepository, UndoRepository};
 use crate::theme;
@@ -26,7 +26,8 @@ impl RenderOnce for WindowCover {
                 .w(size.width)
                 .h(size.height)
                 .child(self.0)
-                .child(live_title_bar(window)),
+                .child(live_title_bar(window))
+                .children(window_resize_edges(window)),
         )
     }
 }
@@ -51,10 +52,7 @@ fn live_title_bar(window: &Window) -> Stateful<Div> {
             title_bar_press(event, window);
             cx.stop_propagation();
         })
-        .children(
-            window_controls(window.window_decorations(), window.is_maximized(), &on_window)
-                .map(window_drag_exempt),
-        )
+        .children(window_controls(window.window_decorations(), window.is_maximized(), &on_window))
 }
 
 pub fn window_layer(overlay: impl IntoElement, priority: usize) -> AnyElement {

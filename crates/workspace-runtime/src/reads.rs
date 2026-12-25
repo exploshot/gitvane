@@ -272,6 +272,13 @@ pub enum ReadOperation {
         request: shared_types::bisect::BisectRequest,
     },
     BisectStates {},
+    PossibleBisectCommits {
+        bad: String,
+        good: Vec<String>,
+        skipped: Vec<String>,
+        first_parent: bool,
+        paths: Vec<String>,
+    },
     Submodules {},
     SubmoduleInspection {
         submodule_path: String,
@@ -559,6 +566,7 @@ pub enum ReadResult {
     WorktreeStates(Vec<WorktreeStateRead>),
     PreviewBisect(shared_types::bisect::BisectPreview),
     BisectStates(Vec<shared_types::bisect::BisectState>),
+    PossibleBisectCommits(Vec<String>),
     Submodules(SubmoduleListing),
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
@@ -682,6 +690,7 @@ impl ReadOperation {
             Self::WorktreeStates { .. } => "get_worktree_states",
             Self::PreviewBisect { .. } => "preview_bisect",
             Self::BisectStates { .. } => "get_bisect_states",
+            Self::PossibleBisectCommits { .. } => "possible_bisect_commits",
             Self::Submodules { .. } => "list_submodules",
             Self::SubmoduleInspection { .. } => "inspect_submodule",
             Self::SubmoduleHistory { .. } => "get_submodule_history",
@@ -805,6 +814,7 @@ impl ReadOperation {
             Self::WorktreeStates { .. } => GitOperationKind::BackgroundRead,
             Self::PreviewBisect { .. } => GitOperationKind::Read,
             Self::BisectStates { .. } => GitOperationKind::BackgroundRead,
+            Self::PossibleBisectCommits { .. } => GitOperationKind::BackgroundRead,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
@@ -929,6 +939,7 @@ impl ReadResult {
         into_get_worktree_states => WorktreeStates: Vec<WorktreeStateRead>,
         into_preview_bisect => PreviewBisect: shared_types::bisect::BisectPreview,
         into_bisect_states => BisectStates: Vec<shared_types::bisect::BisectState>,
+        into_possible_bisect_commits => PossibleBisectCommits: Vec<String>,
         into_list_submodules => Submodules: SubmoduleListing,
         into_inspect_submodule => SubmoduleInspection: SubmoduleInspection,
         into_list_subtrees => Subtrees: SubtreeListing,
@@ -1077,6 +1088,7 @@ impl ReadResult {
                 | (Self::WorktreeStates(_), ReadOperation::WorktreeStates { .. })
                 | (Self::PreviewBisect(_), ReadOperation::PreviewBisect { .. })
                 | (Self::BisectStates(_), ReadOperation::BisectStates {})
+                | (Self::PossibleBisectCommits(_), ReadOperation::PossibleBisectCommits { .. })
                 | (Self::Submodules(_), ReadOperation::Submodules { .. })
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
@@ -1878,6 +1890,19 @@ fn dispatch_read(
         ReadOperation::BisectStates {} => {
             git_engine::read_bisect_states(path, environment, checkpoint)
                 .map(ReadResult::BisectStates)
+        }
+        ReadOperation::PossibleBisectCommits { bad, good, skipped, first_parent, paths } => {
+            git_engine::possible_bisect_commits(
+                path,
+                &bad,
+                &good,
+                &skipped,
+                first_parent,
+                &paths,
+                environment,
+                checkpoint,
+            )
+            .map(ReadResult::PossibleBisectCommits)
         }
         ReadOperation::Submodules {} => {
             git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)

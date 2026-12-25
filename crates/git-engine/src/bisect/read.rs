@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
@@ -12,7 +13,7 @@ use shared_types::bisect::{
 
 use crate::GitEnvironmentPolicy;
 use crate::git_environment::{capture_capped_output_cancellable, git_command};
-use crate::validation::is_canonical_oid;
+use crate::validation::{canonical_oid, is_canonical_oid};
 
 pub(super) const READ_OPERATION: &str = "read_bisect_state";
 pub(super) const BISECT_ADMIN_PREFIX: &str = "gitvane-bisect-";
@@ -30,9 +31,11 @@ const BISECT_EXPECTED_REV_FILE: &str = "BISECT_EXPECTED_REV";
 const BISECT_SMALL_FILE_MAX_BYTES: u64 = 4096;
 const BISECT_LOG_MAX_BYTES: u64 = 1024 * 1024;
 const MAX_REV_LIST_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const BISECT_OID_LINE_BYTES: usize = 65;
 const MAX_BISECT_STDERR_BYTES: usize = 64 * 1024;
 const MAX_ERROR_CHARS: usize = 4096;
 const SKIP_TERM: &str = "skip";
+const POSSIBLE_COMMIT_INVALID: &str = "a bisect range takes full commit ids only";
 const PATH_SEPARATOR_TOKEN: &str = "--";
 const SKIPPED_WALL_LINE: &str = "# only skipped commits left to test";
 
@@ -369,6 +372,7 @@ fn run_git_bisect_query(
     environment: GitEnvironmentPolicy,
     subcommand: &[&str],
     query: &BisectRangeQuery<'_>,
+    stdout_limit: usize,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<u8>, Error> {
     let mut command = git_command(repo, environment)?;
@@ -377,7 +381,7 @@ fn run_git_bisect_query(
     let output = capture_capped_output_cancellable(
         &mut command,
         READ_OPERATION,
-        Some(MAX_REV_LIST_OUTPUT_BYTES),
+        Some(stdout_limit),
         MAX_BISECT_STDERR_BYTES,
         checkpoint,
     )?;
@@ -395,9 +399,57 @@ pub(super) fn bisect_vars(
     query: &BisectRangeQuery<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<BisectVars, Error> {
-    let stdout =
-        run_git_bisect_query(repo, environment, &["rev-list", "--bisect-vars"], query, checkpoint)?;
+    let stdout = run_git_bisect_query(
+        repo,
+        environment,
+        &["rev-list", "--bisect-vars"],
+        query,
+        MAX_REV_LIST_OUTPUT_BYTES,
+        checkpoint,
+    )?;
     parse_bisect_vars(&stdout)
+}
+
+pub(super) fn possible_commits(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    query: &BisectRangeQuery<'_>,
+    skipped: &[String],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    canonical_oid(query.bad, POSSIBLE_COMMIT_INVALID)?;
+    for commit in query.good {
+        canonical_oid(commit, POSSIBLE_COMMIT_INVALID)?;
+    }
+    let max_lines = MAX_BISECT_CANDIDATES.saturating_add(skipped.len()).saturating_add(1);
+    let stdout = run_git_bisect_query(
+        repo,
+        environment,
+        &["rev-list", &format!("--max-count={max_lines}")],
+        query,
+        max_lines.saturating_mul(BISECT_OID_LINE_BYTES),
+        checkpoint,
+    )?;
+    let skip: HashSet<&str> = skipped.iter().map(String::as_str).collect();
+    let text = String::from_utf8_lossy(&stdout);
+    let mut commits = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !is_canonical_oid(line) {
+            return Err(malformed_bisect_data("rev-list output"));
+        }
+        if skip.contains(line) {
+            continue;
+        }
+        if commits.len() >= MAX_BISECT_CANDIDATES {
+            return Err(Error::Bisect { reason: BisectRejection::TooManyPossibleCommits });
+        }
+        commits.push(line.to_owned());
+    }
+    Ok(commits)
 }
 
 fn parse_bisect_number(value: &str, field: &str) -> Result<u32, Error> {

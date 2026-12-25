@@ -250,7 +250,7 @@ impl RepositoryView {
         self.warn(refusal.line(), None, cx);
     }
 
-    fn report_command_error(
+    pub(super) fn report_command_error(
         &mut self,
         summary: &'static str,
         error: &Error,

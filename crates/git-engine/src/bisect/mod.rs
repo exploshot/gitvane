@@ -15,6 +15,21 @@ use crate::worktrees::WorktreePlacement;
 pub use preview::preview_bisect;
 pub use read::read_bisect_states;
 
+pub fn possible_bisect_commits(
+    repo_path: &str,
+    bad: &str,
+    good: &[String],
+    skipped: &[String],
+    first_parent: bool,
+    paths: &[String],
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let repo = crate::repository::open_repository(repo_path)?;
+    let query = read::BisectRangeQuery { bad, good, first_parent, paths };
+    read::possible_commits(&repo, environment, &query, skipped, checkpoint)
+}
+
 const START_OPERATION: &str = "start_bisect";
 const STEP_OPERATION: &str = "step_bisect";
 const STOP_OPERATION: &str = "stop_bisect";

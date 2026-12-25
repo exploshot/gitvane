@@ -155,8 +155,8 @@ pub use agent_worktrees::{
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
 pub use bisect::{
-    BisectStopOptions, is_own_bisect_worktree_path, preview_bisect, read_bisect_states,
-    start_bisect, step_bisect, stop_bisect, validate_bisect_run_worktree,
+    BisectStopOptions, is_own_bisect_worktree_path, possible_bisect_commits, preview_bisect,
+    read_bisect_states, start_bisect, step_bisect, stop_bisect, validate_bisect_run_worktree,
 };
 pub use branch_containment::{list_branch_remote_containment, list_branches_containing};
 pub use branch_fast_forward::fast_forward_branch;

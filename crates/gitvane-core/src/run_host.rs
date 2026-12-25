@@ -467,8 +467,17 @@ impl OwnerLink {
         }
     }
 
-    async fn waiting_tool_calls(&mut self, common: &Path) -> Result<Vec<HostedToolCall>> {
-        match self.ask(common, AgentRunOperation::WaitingToolCalls).await? {
+    async fn waiting_tool_calls(
+        &mut self,
+        common: &Path,
+        companion: bool,
+    ) -> Result<Vec<HostedToolCall>> {
+        let operation = if companion {
+            AgentRunOperation::CompanionWaitingToolCalls
+        } else {
+            AgentRunOperation::WaitingToolCalls
+        };
+        match self.ask(common, operation).await? {
             Some((host, AgentRunResult::WaitingToolCalls(calls))) => Ok(calls
                 .into_iter()
                 .map(|call| HostedToolCall::elsewhere(call, Arc::clone(&host)))
@@ -520,13 +529,21 @@ impl RunOwner {
     }
 
     pub async fn waiting_tool_calls(&self) -> Result<Vec<HostedToolCall>> {
+        self.read_waiting_tool_calls(false).await
+    }
+
+    pub async fn companion_waiting_tool_calls(&self) -> Result<Vec<HostedToolCall>> {
+        self.read_waiting_tool_calls(true).await
+    }
+
+    async fn read_waiting_tool_calls(&self, companion: bool) -> Result<Vec<HostedToolCall>> {
         let mut links = tokio::time::timeout(OWNER_TURN_TIMEOUT, self.links.lock())
             .await
             .map_err(|_| Error::RemoteSessionUnavailable)?;
         let mut waiting = Vec::new();
         let mut held_back = None;
         for link in links.iter_mut() {
-            match link.waiting_tool_calls(&self.common).await {
+            match link.waiting_tool_calls(&self.common, companion).await {
                 Ok(calls) => waiting.extend(calls),
                 Err(error) => {
                     link.search_later();

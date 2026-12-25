@@ -681,7 +681,7 @@ async fn review_comment_stays_with_human_when_no_run_can_receive() {
 }
 
 #[tokio::test]
-async fn review_comment_retry_keeps_first_recipients() {
+async fn review_comment_retry_keeps_an_existing_run_or_delivers_a_saved_comment() {
     for initially_receiving in [false, true] {
         let fixture = fixture();
         fixture.service.register_gui_human().await.expect("human");
@@ -695,14 +695,21 @@ async fn review_comment_retry_keeps_first_recipients() {
             .await
             .expect("mailbox changed");
         let second = bridge(&fixture, vec![newer, original]).await;
-        assert!(second.duplicate);
+        assert_eq!(second.duplicate, initially_receiving);
         assert!(!first.duplicate);
-        assert_eq!(second.receiving_run, first.receiving_run);
+        assert_eq!(second.receiving_run, Some(if initially_receiving { original } else { newer }));
         assert_eq!(second.thread_id, first.thread_id);
         assert_eq!(fixture.connection.messages().expect("messages").len(), 1);
         let deliveries = fixture.connection.deliveries().expect("deliveries");
-        assert_eq!(deliveries.len(), if initially_receiving { 2 } else { 1 });
-        assert!(!deliveries.iter().any(|delivery| delivery.recipient_id == newer.to_hex()));
+        assert_eq!(deliveries.len(), 2);
+        assert_eq!(
+            deliveries.iter().any(|delivery| delivery.recipient_id == newer.to_hex()),
+            !initially_receiving
+        );
+        let third = bridge(&fixture, vec![newer, original]).await;
+        assert!(third.duplicate);
+        assert_eq!(third.receiving_run, second.receiving_run);
+        assert_eq!(fixture.connection.deliveries().expect("unchanged deliveries").len(), 2);
     }
 }
 
@@ -989,4 +996,86 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         receipts.iter().filter(|delivery| delivery.recipient_id == older.to_hex()).count(),
         1
     );
+}
+
+#[tokio::test]
+async fn concurrent_late_review_sends_preserve_the_message_and_human_receipt() {
+    for mode in ["accept", "hold"] {
+        let fixture = fixture();
+        let human = fixture.service.register_gui_human().await.expect("human");
+        let first = bridge(&fixture, Vec::new()).await;
+        assert!(first.receiving_run.is_none());
+        let messages = fixture.connection.messages().expect("saved messages");
+        assert_eq!(messages.len(), 1);
+        let saved = &messages[0];
+        let deliveries = fixture.connection.deliveries().expect("saved delivery");
+        assert_eq!(deliveries.len(), 1);
+        let human_id = shared_types::BusDeliveryId(deliveries[0].id.clone());
+        fixture.service.ack_gui_delivery(human_id, 0).await.expect("human receipt");
+        let before = fixture.connection.deliveries().expect("acknowledged delivery").remove(0);
+        let run = review_run(&fixture, RUN_QUEUED, Some((mode, 50)));
+        let newer = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+        let send = || {
+            fixture.service.bridge_review_comment(
+                "https://example.test/owner/repo/pull/7".to_owned(),
+                "comment-7".to_owned(),
+                "A later edited body must not replace the saved body".to_owned(),
+                Ok(vec![run, newer]),
+            )
+        };
+        let (left, right) = tokio::join!(send(), send());
+        let (left, _) = left.expect("first send");
+        let (right, _) = right.expect("second send");
+        assert_ne!(left.duplicate, right.duplicate);
+        assert_eq!(left.receiving_run, Some(run));
+        assert_eq!(right.receiving_run, Some(run));
+        assert_eq!(left.held, mode == "hold");
+        assert_eq!(right.held, mode == "hold");
+        let sent = if left.duplicate { &right } else { &left };
+        let expected = if mode == "hold" {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::Held
+        } else {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::Sent
+        };
+        assert_eq!(workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(sent), expected);
+        let messages = fixture.connection.messages().expect("one message");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].id, saved.id);
+        assert_eq!(messages[0].body, saved.body);
+        assert_eq!(messages[0].thread_id, saved.thread_id);
+        assert!(messages[0].seq > saved.seq);
+        let deliveries = fixture.connection.deliveries().expect("two deliveries");
+        assert_eq!(deliveries.len(), 2);
+        let after = deliveries.iter().find(|row| row.recipient_id == human.0).expect("human");
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.acked_at_ms, before.acked_at_ms);
+        assert_eq!(after.claim_generation, before.claim_generation);
+        assert_eq!(after.message_seq, messages[0].seq);
+        if mode == "accept" {
+            let recipient = principal(&run.to_hex());
+            let page = fixture
+                .service
+                .page(
+                    recipient.clone(),
+                    BusPageRequest { recipient, after_seq: saved.seq, limit: 50 },
+                )
+                .await
+                .expect("delivery after old cursor");
+            assert_eq!(page.rows.len(), 1);
+        }
+        let third = bridge(&fixture, vec![newer]).await;
+        assert!(third.duplicate);
+        assert_eq!(third.receiving_run, Some(run));
+        let expected = if mode == "hold" {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::AlreadyHeld
+        } else {
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::AlreadySent
+        };
+        assert_eq!(
+            workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(&third),
+            expected
+        );
+        assert_eq!(fixture.connection.deliveries().expect("no second delivery").len(), 2);
+    }
 }

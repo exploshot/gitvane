@@ -74,7 +74,7 @@ pub fn set_companion_capability(
     allowed: bool,
 ) -> Result<CompanionDevice> {
     let key = device_key(device);
-    store.durable().update(|snapshot, writes| {
+    let paired = store.durable().update(|snapshot, writes| {
         let held = snapshot
             .get(&COMPANION_DEVICES, &key)?
             .ok_or(Error::Companion { reason: CompanionRejection::NotPaired })?;
@@ -86,18 +86,22 @@ pub fn set_companion_capability(
         }
         writes.put_if(&COMPANION_DEVICES, &key, held.version, &paired)?;
         Ok(paired)
-    })
+    })?;
+    store.publish_companion_rights()?;
+    Ok(paired)
 }
 
 pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
     let key = device_key(device);
-    store.durable().update(|snapshot, writes| {
+    let removed = store.durable().update(|snapshot, writes| {
         let held = snapshot.get(&COMPANION_DEVICES, &key)?;
         if let Some(held) = &held {
             writes.delete_if(&COMPANION_DEVICES, &key, held.version)?;
         }
         Ok(held.is_some())
-    })
+    })?;
+    store.publish_companion_rights()?;
+    Ok(removed)
 }
 
 fn stages_one_file(action: &CompanionActionRecord) -> bool {

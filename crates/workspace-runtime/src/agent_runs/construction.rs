@@ -125,6 +125,7 @@ impl RunServices {
         };
         let backend = IsolationBackend::new(&store, runner, false);
         let injected_credentials = InjectedCredentials::observing(&store)?;
+        let waiting_tool_calls = WaitingToolCalls::observing(&store)?;
         Ok(Self {
             scope,
             reconciliation_repository: None,
@@ -152,7 +153,7 @@ impl RunServices {
             micro_vm_redetector: None,
             redetect_lock: Arc::new(Mutex::new(())),
             mcp_host: None,
-            waiting_tool_calls: Arc::default(),
+            waiting_tool_calls,
             injected_credentials,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),

@@ -126,6 +126,7 @@ pub enum AgentRunOperation {
         instruction: RunInstruction,
     },
     WaitingToolCalls,
+    CompanionWaitingToolCalls,
     AnswerToolCall(ToolCallAnswer),
 }
 
@@ -173,7 +174,11 @@ impl AgentRunResult {
                 | (Self::Log(_), AgentRunOperation::Log { .. })
                 | (Self::Owners(_), AgentRunOperation::Owners { .. })
                 | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
-                | (Self::WaitingToolCalls(_), AgentRunOperation::WaitingToolCalls)
+                | (
+                    Self::WaitingToolCalls(_),
+                    AgentRunOperation::WaitingToolCalls
+                        | AgentRunOperation::CompanionWaitingToolCalls
+                )
                 | (Self::ToolCallAnswered, AgentRunOperation::AnswerToolCall(_))
         )
     }
@@ -228,9 +233,11 @@ async fn granted_run(
 async fn granted_waiting_calls(
     services: &RunServices,
     admission: &RepositoryAdmission,
+    desktop: bool,
 ) -> Result<Vec<WaitingToolCall>> {
     let mut granted = Vec::new();
-    for call in services.waiting_tool_calls().list()? {
+    let calls = services.waiting_tool_calls().list_for_companion()?;
+    for call in calls {
         match services.get(call.run_id).await {
             Ok(run) if Path::new(&run.repository_id) == admission.common() => granted.push(call),
             Ok(_) => {}
@@ -238,6 +245,9 @@ async fn granted_waiting_calls(
                 tracing::warn!(code = error.code(), "a waiting tool call is not listed");
             }
         }
+    }
+    if desktop {
+        services.waiting_tool_calls().shown_on_desktop(&granted);
     }
     Ok(granted)
 }
@@ -407,11 +417,15 @@ pub async fn execute(
             Ok(AgentRunResult::Run(run))
         }
         AgentRunOperation::WaitingToolCalls => {
-            let calls = granted_waiting_calls(services, admission).await?;
+            let calls = granted_waiting_calls(services, admission, true).await?;
+            bounded_read(AgentRunResult::WaitingToolCalls(calls))
+        }
+        AgentRunOperation::CompanionWaitingToolCalls => {
+            let calls = granted_waiting_calls(services, admission, false).await?;
             bounded_read(AgentRunResult::WaitingToolCalls(calls))
         }
         AgentRunOperation::AnswerToolCall(answer) => {
-            let calls = granted_waiting_calls(services, admission).await?;
+            let calls = granted_waiting_calls(services, admission, false).await?;
             if !calls.iter().any(|call| call.call_id == answer.call_id) {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting });
             }

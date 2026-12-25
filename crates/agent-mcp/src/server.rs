@@ -48,6 +48,8 @@ pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
+const CALL_ANSWERER_UNAVAILABLE: &str =
+    "tool call denied: the phone can no longer answer and no other answerer is available";
 const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered in time. \
     Every further call of this tool in this run is denied at once.";
 const CALL_DENIED_BY_USER: &str = "tool call denied by the user. \
@@ -939,6 +941,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         raw: &[u8],
         ambiguous: bool,
     ) -> Result<CallToolResult> {
+        let _activity = self.clock.tool_call();
         let start = Instant::now();
         let sequence = self.next_sequence()?;
         let name = name.filter(|name| !ambiguous && valid_tool_name(name));
@@ -1073,13 +1076,14 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         input: &ToolCallInput,
         sequence: u64,
         request_id: &Value,
+        activity: &mut agents::RunCall,
     ) -> Result<UserDecision> {
         let tool = input.tool();
         if let Some(reason) = self.refusal(input).await {
             return Ok(UserDecision::Refused(reason));
         }
         let mut wait = self.waiting.register(&self.grant, sequence, input)?;
-        let _paused = self.clock.wait_for_user();
+        let _paused = activity.wait_for_user();
         let asking = self.asking.begin(request_id);
         loop {
             let answer = tokio::select! {
@@ -1104,6 +1108,9 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                     self.asked.lock().await.unanswered.push(tool);
                     return Ok(UserDecision::Refused(CALL_NOT_ANSWERED));
                 }
+                CallAnswer::Unavailable => {
+                    return Ok(UserDecision::Refused(CALL_ANSWERER_UNAVAILABLE));
+                }
                 CallAnswer::Pending => {}
             }
             if self.decide(tool).await? != NEEDS_USER_APPROVAL {
@@ -1120,6 +1127,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         request: CallToolRequestParams,
         request_id: &rmcp::model::RequestId,
     ) -> Result<CallToolResult> {
+        let mut activity = self.clock.tool_call();
         let start = Instant::now();
         let sequence = self.next_sequence()?;
         let name = request.name.as_ref();
@@ -1173,7 +1181,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             {
                 let asking_id = serde_json::to_value(request_id)
                     .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
-                match self.ask_user(input, sequence, &asking_id).await? {
+                match self.ask_user(input, sequence, &asking_id, &mut activity).await? {
                     UserDecision::Permitted(once, by) => {
                         permit = Some(once);
                         decision = ToolDecision::Answered { by, approved: true };

@@ -33,6 +33,16 @@ impl HostedToolCall {
     }
 }
 
+pub fn calls_waiting_here_for_companion(
+    services: &Arc<RunServices>,
+) -> Result<Vec<HostedToolCall>> {
+    let calls = services.waiting_tool_calls().list_for_companion()?;
+    Ok(calls
+        .into_iter()
+        .map(|call| HostedToolCall { call, host: ToolCallHost::Here(Arc::clone(services)) })
+        .collect())
+}
+
 pub fn calls_waiting_here(services: &Arc<RunServices>) -> Result<Vec<HostedToolCall>> {
     let calls = services.waiting_tool_calls().list()?;
     Ok(calls
@@ -42,7 +52,22 @@ pub fn calls_waiting_here(services: &Arc<RunServices>) -> Result<Vec<HostedToolC
 }
 
 pub async fn calls_waiting_elsewhere(owners: &[Arc<RunOwner>]) -> Vec<HostedToolCall> {
-    let asked = join_all(owners.iter().map(|owner| owner.waiting_tool_calls())).await;
+    read_elsewhere(owners, false).await
+}
+
+pub async fn companion_calls_waiting_elsewhere(owners: &[Arc<RunOwner>]) -> Vec<HostedToolCall> {
+    read_elsewhere(owners, true).await
+}
+
+async fn read_elsewhere(owners: &[Arc<RunOwner>], companion: bool) -> Vec<HostedToolCall> {
+    let asked = join_all(owners.iter().map(|owner| async move {
+        if companion {
+            owner.companion_waiting_tool_calls().await
+        } else {
+            owner.waiting_tool_calls().await
+        }
+    }))
+    .await;
     let mut waiting = Vec::new();
     for answered in asked {
         match answered {

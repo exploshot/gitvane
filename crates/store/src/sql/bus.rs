@@ -1665,6 +1665,14 @@ pub(crate) fn send_context(
     snapshot: &Snapshot,
     request: &StoredBusSendRequest,
 ) -> Result<StoredBusSendContext> {
+    send_context_loading(snapshot, request, false)
+}
+
+fn send_context_loading(
+    snapshot: &Snapshot,
+    request: &StoredBusSendRequest,
+    load_recipients: bool,
+) -> Result<StoredBusSendContext> {
     let StoredBusSendRequest {
         sender_id,
         thread_id,
@@ -1731,7 +1739,7 @@ pub(crate) fn send_context(
         }
         None => None,
     };
-    if existing.is_some() {
+    if existing.is_some() && !load_recipients {
         return Ok(StoredBusSendContext {
             sender_kind: sender.kind,
             sender_run_group,
@@ -1839,8 +1847,12 @@ where
         if sender.value.kind != REVIEW_THREAD_KIND || thread.value.kind != REVIEW_KIND {
             return Err(invalid_reference());
         }
-        let mut context = send_context(snapshot, request)?;
-        if context.existing.is_none() {
+        let mut context = send_context_loading(snapshot, request, true)?;
+        let existing = context.existing.clone();
+        let has_run = existing
+            .as_ref()
+            .is_some_and(|existing| existing.recipient_ids.iter().any(|id| id != human_id));
+        if !has_run {
             for run_id in run_ids {
                 for (principal, _) in run_mailbox_rows(snapshot, run_id)? {
                     let candidate = StoredBusSendRequest {
@@ -1852,7 +1864,9 @@ where
                         window_start_ms: request.window_start_ms,
                         now_ms: request.now_ms,
                     };
-                    for mut recipient in send_context(snapshot, &candidate)?.recipients {
+                    for mut recipient in
+                        send_context_loading(snapshot, &candidate, true)?.recipients
+                    {
                         recipient.granted = true;
                         context.recipients.push(recipient);
                     }
@@ -1892,7 +1906,11 @@ where
                         },
                     )?;
                 }
-                (insert_bus_outbox_in(&mut tx, send)?, recipients)
+                let outcome = match &existing {
+                    Some(existing) => extend_review_delivery(&mut tx, existing, send, human_id)?,
+                    None => insert_bus_outbox_in(&mut tx, send)?,
+                };
+                (outcome, recipients)
             }
         };
         let mut receiving_run = None;
@@ -1903,6 +1921,54 @@ where
             receiving_run = Some((principal.value.run_id.ok_or_else(invalid_reference)?, *held));
         }
         Ok((tx.finish()?, (outcome, receiving_run)))
+    })
+}
+
+fn extend_review_delivery(
+    tx: &mut Tx<'_>,
+    existing: &StoredBusExisting,
+    send: StoredBusSend,
+    human_id: &str,
+) -> Result<StoredBusSendOutcome> {
+    let recipient = send
+        .recipients
+        .iter()
+        .find(|row| row.principal_id != human_id)
+        .ok_or_else(invalid_reference)?;
+    let record = tx
+        .snapshot
+        .get(&BUS_MESSAGES, &message_key(existing.outcome.seq))?
+        .ok_or_else(invalid_reference)?;
+    stage_message_delete(&mut tx.writes, &record)?;
+    let mut message = record.value;
+    message.seq = tx.next_seq()?;
+    message.body_digest = digest(&send);
+    stage_message(&mut tx.writes, &message)?;
+    for record in message_deliveries(tx.snapshot, &message.id)? {
+        let mut delivery = record.value;
+        delivery.message_seq = message.seq;
+        tx.put_delivery(delivery)?;
+    }
+    tx.put_delivery(StoredBusDeliveryRow {
+        id: new_id()?,
+        message_id: message.id.clone(),
+        message_seq: message.seq,
+        recipient_id: recipient.principal_id.clone(),
+        state: recipient.state.clone(),
+        attempts: 0,
+        claim_generation: 0,
+        lease_owner: None,
+        lease_fence: None,
+        claimed_at_ms: None,
+        leased_until_ms: None,
+        acked_at_ms: None,
+        refusal_reason: recipient.refusal_reason.clone(),
+    })?;
+    Ok(StoredBusSendOutcome {
+        message_id: BusMessageId(message.id),
+        seq: message.seq,
+        duplicate: false,
+        refusals: existing.outcome.refusals.clone(),
     })
 }
 

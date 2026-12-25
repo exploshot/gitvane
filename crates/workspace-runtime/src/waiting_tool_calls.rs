@@ -8,7 +8,7 @@ use shared_types::agent_tooling::{
 };
 use shared_types::text_safety::sanitize;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -18,6 +18,7 @@ const MAX_WAITING_CALLS_PER_RUN: usize = 8;
 const CALL_ID_BYTES: usize = 16;
 const ARGUMENTS_FIELD: &str = "arguments";
 const LINE_BREAK: &str = "\n";
+const ANSWERER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -75,25 +76,96 @@ pub enum CallAnswer {
     Approved(ToolCallPermit, ToolCallAnswerer),
     Denied(ToolCallAnswerer),
     Unanswered,
+    Unavailable,
     Pending,
 }
 
-type UserAnswer = (Option<ToolCallPermit>, ToolCallAnswerer);
-
 struct HeldCall {
     call: WaitingToolCall,
-    reply: oneshot::Sender<UserAnswer>,
+    reply: oneshot::Sender<CallAnswer>,
+    phone_dependent: bool,
+    desktop: bool,
 }
 
 #[derive(Default)]
-pub struct WaitingToolCalls(watch::Sender<BTreeMap<String, HeldCall>>);
+struct Calls {
+    waiting: BTreeMap<String, HeldCall>,
+    phone_available: bool,
+}
+
+#[derive(Default)]
+pub struct WaitingToolCalls(watch::Sender<Calls>, Option<Weak<store::SqlStore>>);
 
 impl WaitingToolCalls {
+    pub fn observing(store: &Arc<store::SqlStore>) -> Result<Arc<Self>> {
+        let calls = Arc::new(Self(watch::Sender::default(), Some(Arc::downgrade(store))));
+        let weak_calls = Arc::downgrade(&calls);
+        let weak_store = Arc::downgrade(store);
+        store.observe_companion_rights(move || {
+            if let (Some(calls), Some(store)) = (weak_calls.upgrade(), weak_store.upgrade()) {
+                calls.refresh_phones(&store)?;
+            }
+            Ok(())
+        })?;
+        calls.refresh_phones(store)?;
+        Ok(calls)
+    }
+
+    fn refresh_phones(&self, store: &store::SqlStore) -> Result<()> {
+        let mut outcome = Ok(());
+        self.0.send_modify(|calls| {
+            let phones = store::list_companion_devices(store);
+            let phones = match phones {
+                Ok(phones) => phones,
+                Err(error) => {
+                    outcome = Err(error);
+                    return;
+                }
+            };
+            let available = phones.into_iter().any(|phone| {
+                phone
+                    .capabilities
+                    .contains(&shared_types::companion::CompanionCapability::DecideToolCalls)
+            });
+            calls.phone_available = available;
+            let mut retained = BTreeMap::new();
+            for (id, mut held) in std::mem::take(&mut calls.waiting) {
+                if available {
+                    held.phone_dependent = true;
+                }
+                if held.phone_dependent && !held.desktop && !available {
+                    let _ = held.reply.send(CallAnswer::Unavailable);
+                } else {
+                    retained.insert(id, held);
+                }
+            }
+            calls.waiting = retained;
+        });
+        outcome
+    }
+
     pub fn list(&self) -> Result<Vec<WaitingToolCall>> {
+        let calls = self.list_for_companion()?;
+        self.shown_on_desktop(&calls);
+        Ok(calls)
+    }
+
+    pub fn shown_on_desktop(&self, shown: &[WaitingToolCall]) {
+        self.0.send_modify(|calls| {
+            for held in calls.waiting.values_mut() {
+                if shown.iter().any(|call| call.call_id == held.call.call_id) {
+                    held.desktop = true;
+                }
+            }
+        });
+    }
+
+    pub fn list_for_companion(&self) -> Result<Vec<WaitingToolCall>> {
         let now = now_ms()?;
         let mut calls = self
             .0
             .borrow()
+            .waiting
             .values()
             .filter(|held| now < held.call.deadline_ms)
             .map(|held| held.call.clone())
@@ -108,6 +180,18 @@ impl WaitingToolCalls {
         sequence: u64,
         input: &ToolCallInput,
     ) -> Result<CallWait> {
+        let rights = match &self.1 {
+            Some(store) => {
+                let store =
+                    store.upgrade().ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+                let changes = store.profile_change_feed();
+                Some(PhoneRights { store, changes })
+            }
+            None => None,
+        };
+        if let Some(rights) = &rights {
+            self.refresh_phones(&rights.store)?;
+        }
         let asked_at_ms = now_ms()?;
         let wait_ms = i64::try_from(TOOL_CALL_WAIT.as_millis())
             .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
@@ -129,10 +213,15 @@ impl WaitingToolCalls {
         };
         let (reply, answer) = oneshot::channel();
         let held = self.0.send_if_modified(|calls| {
-            let of_run = calls.values().filter(|held| held.call.run_id == call.run_id).count();
+            let of_run =
+                calls.waiting.values().filter(|held| held.call.run_id == call.run_id).count();
             let free = of_run < MAX_WAITING_CALLS_PER_RUN;
             if free {
-                calls.insert(call_id.clone(), HeldCall { call, reply });
+                let phone_dependent = calls.phone_available;
+                calls.waiting.insert(
+                    call_id.clone(),
+                    HeldCall { call, reply, phone_dependent, desktop: false },
+                );
             }
             free
         });
@@ -145,6 +234,7 @@ impl WaitingToolCalls {
             answer,
             ends: Instant::now() + TOOL_CALL_WAIT,
             deadline_ms,
+            rights,
         })
     }
 
@@ -152,38 +242,69 @@ impl WaitingToolCalls {
         let now = now_ms()?;
         let mut taken = None;
         self.0.send_if_modified(|calls| {
-            let waits = calls.get(&answer.call_id).is_some_and(|held| {
+            let waits = calls.waiting.get(&answer.call_id).is_some_and(|held| {
                 held.call.argument_sha256 == answer.argument_sha256 && now < held.call.deadline_ms
             });
             if waits {
-                taken = calls.remove(&answer.call_id);
+                taken = calls.waiting.remove(&answer.call_id);
             }
             waits
         });
-        let HeldCall { call, reply } = taken.ok_or_else(not_waiting)?;
+        let HeldCall { call, reply, .. } = taken.ok_or_else(not_waiting)?;
         let permit = answer.approve.then_some(ToolCallPermit {
             run_id: call.run_id,
             fence: call.fence,
             tool: call.tool,
             argument_sha256: call.argument_sha256,
         });
-        reply.send((permit, answer.by)).map_err(|_| not_waiting())
+        let decision = match permit {
+            Some(permit) => CallAnswer::Approved(permit, answer.by),
+            None => CallAnswer::Denied(answer.by),
+        };
+        reply.send(decision).map_err(|_| not_waiting())
     }
+}
+
+struct PhoneRights {
+    store: Arc<store::SqlStore>,
+    changes: store::ProfileChangeFeed,
 }
 
 pub struct CallWait {
     calls: Arc<WaitingToolCalls>,
     call_id: String,
-    answer: oneshot::Receiver<UserAnswer>,
+    answer: oneshot::Receiver<CallAnswer>,
     ends: Instant,
     deadline_ms: i64,
+    rights: Option<PhoneRights>,
 }
 
 impl CallWait {
+    async fn receive(&mut self) -> Result<Option<CallAnswer>> {
+        loop {
+            tokio::select! {
+                answered = &mut self.answer => return Ok(answered.ok()),
+                changed = async {
+                    match &mut self.rights {
+                        Some(rights) => {
+                            rights.changes.changed_within(ANSWERER_CHECK_INTERVAL).await?;
+                            self.calls.refresh_phones(&rights.store)?;
+                            Ok(())
+                        }
+                        None => std::future::pending::<Result<()>>().await,
+                    }
+                } => changed?,
+            }
+        }
+    }
+
     pub async fn answer_within(&mut self, limit: Duration) -> Result<CallAnswer> {
+        if let Some(rights) = &self.rights {
+            self.calls.refresh_phones(&rights.store)?;
+        }
         let limit = limit.min(self.ends.saturating_duration_since(Instant::now()));
-        let answered = match tokio::time::timeout(limit, &mut self.answer).await {
-            Ok(answered) => answered.ok(),
+        let answered = match tokio::time::timeout(limit, self.receive()).await {
+            Ok(answered) => answered?,
             Err(_) if Instant::now() < self.ends && now_ms()? < self.deadline_ms => {
                 return Ok(CallAnswer::Pending);
             }
@@ -193,8 +314,7 @@ impl CallWait {
             }
         };
         Ok(match answered {
-            Some((Some(permit), by)) => CallAnswer::Approved(permit, by),
-            Some((None, by)) => CallAnswer::Denied(by),
+            Some(answer) => answer,
             None => CallAnswer::Unanswered,
         })
     }
@@ -202,6 +322,6 @@ impl CallWait {
 
 impl Drop for CallWait {
     fn drop(&mut self) {
-        self.calls.0.send_if_modified(|calls| calls.remove(&self.call_id).is_some());
+        self.calls.0.send_if_modified(|calls| calls.waiting.remove(&self.call_id).is_some());
     }
 }

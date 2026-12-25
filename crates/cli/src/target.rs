@@ -2315,6 +2315,7 @@ fn run_starts_agent(operation: &AgentRunOperation) -> bool {
         | AgentRunOperation::Session { .. }
         | AgentRunOperation::Log { .. }
         | AgentRunOperation::WaitingToolCalls
+        | AgentRunOperation::CompanionWaitingToolCalls
         | AgentRunOperation::AnswerToolCall(_)
         | AgentRunOperation::Owners { .. }
         | AgentRunOperation::OwnerField { .. }

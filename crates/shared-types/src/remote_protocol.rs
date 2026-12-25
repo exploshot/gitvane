@@ -5,7 +5,7 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 71;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 72;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_LFS_STORE_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_LFS_STORE_BASE64_BYTES: usize = MAX_LFS_STORE_OBJECT_BYTES.div_ceil(3) * 4;
@@ -166,7 +166,6 @@ pub enum RpcMethod {
     RepositoryConflictDispatch,
 }
 
-// Generic transports register launches by projection, never by output.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
     fn expected_response_bytes(&self) -> Option<usize> {

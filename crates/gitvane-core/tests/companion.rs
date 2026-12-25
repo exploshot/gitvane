@@ -572,7 +572,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
     let revoked = ask(&host, phone, act(5, answer(&call.call_id, &call.argument_sha256))).await;
     refused(revoked, CompanionRejection::NotPaired);
     let unanswered = next.answer_within(Duration::ZERO).await.unwrap();
-    assert!(matches!(unanswered, CallAnswer::Pending));
+    assert!(matches!(unanswered, CallAnswer::Unavailable));
 }
 
 #[derive(Clone, Copy)]
@@ -3371,4 +3371,134 @@ async fn a_file_history_stays_inside_the_repository_and_its_commits() {
         Ok(CompanionReply::History { history }) => assert!(history.commits.is_empty()),
         reply => panic!("no empty history: {reply:?}"),
     }
+}
+
+#[derive(Clone, Copy)]
+enum PhoneAnswerLoss {
+    Right,
+    Pairing,
+}
+
+#[tokio::test]
+async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
+    for loss in [PhoneAnswerLoss::Right, PhoneAnswerLoss::Pairing] {
+        let desktop = desktop();
+        let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+        let device = phone.to_hex();
+        allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
+            .unwrap();
+        let services = services_of(&desktop);
+        let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
+        let input: ToolCallInput = serde_json::from_value(json!({
+            "name": "commit_diff", "arguments": {"path": ONLY_SHOWN}
+        }))
+        .unwrap();
+        let waiting = services.waiting_tool_calls();
+        let mut wait = waiting.register(&grant, 1, &input).unwrap();
+        let listed = waiting.list_for_companion().unwrap();
+        assert_eq!(listed.len(), 1);
+        match loss {
+            PhoneAnswerLoss::Right => {
+                store::set_companion_capability(
+                    &desktop.store,
+                    &device,
+                    CompanionCapability::DecideToolCalls,
+                    false,
+                )
+                .unwrap();
+            }
+            PhoneAnswerLoss::Pairing => {
+                assert!(store::revoke_companion_device(&desktop.store, &device).unwrap());
+            }
+        }
+        let answer = wait.answer_within(Duration::ZERO).await.unwrap();
+        assert!(matches!(answer, CallAnswer::Unavailable));
+        assert_eq!(waiting.list_for_companion().unwrap().len(), 0);
+        let call = &listed[0];
+        let late = shared_types::agent_tooling::ToolCallAnswer {
+            call_id: call.call_id.clone(),
+            argument_sha256: call.argument_sha256.clone(),
+            approve: true,
+            by: ToolCallAnswerer::Phone,
+        };
+        assert!(waiting.answer(&late).is_err());
+    }
+}
+
+#[tokio::test]
+async fn another_phone_or_a_desktop_that_has_the_question_keeps_the_wait_answerable() {
+    for desktop_answers in [false, true] {
+        let desktop = desktop();
+        let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+        let device = phone.to_hex();
+        allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
+            .unwrap();
+        if !desktop_answers {
+            let other = DeviceId::from_bytes([2; 32]);
+            let mut paired = store::companion_device(&desktop.store, &device).unwrap().unwrap();
+            paired.id = other.to_hex();
+            paired.fingerprint = other.fingerprint();
+            store::pair_companion_device(&desktop.store, &paired).unwrap();
+        }
+        let services = services_of(&desktop);
+        let waiting = services.waiting_tool_calls();
+        let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
+        let input: ToolCallInput = serde_json::from_value(json!({
+            "name": "commit_diff", "arguments": {"path": ONLY_SHOWN}
+        }))
+        .unwrap();
+        let mut wait = waiting.register(&grant, 1, &input).unwrap();
+        let calls =
+            if desktop_answers { waiting.list() } else { waiting.list_for_companion() }.unwrap();
+        assert_eq!(calls.len(), 1);
+        revoke_companion(&desktop.store, &device).unwrap();
+        assert!(matches!(wait.answer_within(Duration::ZERO).await.unwrap(), CallAnswer::Pending));
+        let call = &calls[0];
+        let by = if desktop_answers { ToolCallAnswerer::App } else { ToolCallAnswerer::Phone };
+        waiting
+            .answer(&shared_types::agent_tooling::ToolCallAnswer {
+                call_id: call.call_id.clone(),
+                argument_sha256: call.argument_sha256.clone(),
+                approve: true,
+                by,
+            })
+            .unwrap();
+        assert!(
+            matches!(wait.answer_within(Duration::ZERO).await.unwrap(), CallAnswer::Approved(_, answerer) if answerer == by)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_phone_right_removed_through_another_store_handle_refuses_the_wait() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let device = phone.to_hex();
+    allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true).unwrap();
+    let services = services_of(&desktop);
+    let waiting = services.waiting_tool_calls();
+    let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
+    let input: ToolCallInput = serde_json::from_value(json!({
+        "name": "commit_diff", "arguments": {"path": ONLY_SHOWN}
+    }))
+    .unwrap();
+    let mut wait = waiting.register(&grant, 1, &input).unwrap();
+    assert_eq!(waiting.list_for_companion().unwrap().len(), 1);
+    let peer = store::open_peer_sql_store(desktop._directory.path()).unwrap();
+    let answer = async {
+        let answer = wait.answer_within(WATCH_ENDS_WITHIN).await.unwrap();
+        assert!(matches!(answer, CallAnswer::Unavailable));
+    };
+    let withdraw = async {
+        tokio::task::yield_now().await;
+        store::set_companion_capability(
+            &peer,
+            &device,
+            CompanionCapability::DecideToolCalls,
+            false,
+        )
+        .unwrap();
+    };
+    tokio::join!(answer, withdraw);
+    assert_eq!(waiting.list_for_companion().unwrap().len(), 0);
 }

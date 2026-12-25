@@ -574,3 +574,67 @@ fn a_found_commits_pull_request_arriving_does_not_move_the_results_close_button(
 
     assert_eq!(before, after, "the close button moved when the pull request result arrived");
 }
+
+fn possible_range_state() -> BisectState {
+    BisectState {
+        worktree_path: "/repo".to_owned(),
+        origin: BisectOrigin::Own,
+        phase: BisectPhase::Testing,
+        terms: shared_types::bisect::BisectTerms::default(),
+        current: None,
+        good: vec!["good".to_owned()],
+        bad: vec!["bad".to_owned()],
+        skipped: Vec::new(),
+        marks: Vec::new(),
+        candidates: Vec::new(),
+        more_candidates: false,
+        steps_left: None,
+        first_parent: false,
+        paths: Some(Vec::new()),
+    }
+}
+
+#[test]
+fn a_capped_possible_range_is_silent_and_not_requested_again_until_the_range_changes() {
+    use gitvane_gpui::model::BisectPossibleRange;
+    use shared_errors::{BisectRejection, Error};
+
+    let mut model = BisectPossibleRange::default();
+    let mut state = possible_range_state();
+    let (first, _) = model.refresh(Some(&state)).expect("initial request");
+    assert!(model.resolve(first, Ok(vec!["possible".to_owned()])).is_none());
+    assert_eq!(model.possible().len(), 1);
+    state.good.push("another good".to_owned());
+    let (capped, _) = model.refresh(Some(&state)).expect("changed range");
+    let error = Error::Bisect { reason: BisectRejection::TooManyPossibleCommits };
+    assert!(model.resolve(capped, Err(error)).is_none());
+    assert_eq!(model.possible().len(), 0);
+    assert!(model.refresh(Some(&state)).is_none());
+    state.good.push("next good".to_owned());
+    assert!(model.refresh(Some(&state)).is_some());
+}
+
+#[test]
+fn a_failed_possible_range_is_reported_once_and_retried_on_refresh() {
+    use gitvane_gpui::model::BisectPossibleRange;
+    use shared_errors::Error;
+
+    let mut model = BisectPossibleRange::default();
+    let state = possible_range_state();
+    let (first, _) = model.refresh(Some(&state)).expect("initial request");
+    assert!(model.resolve(first, Ok(vec!["possible".to_owned()])).is_none());
+    assert_eq!(model.possible().len(), 1);
+    let mut changed = state.clone();
+    changed.good.push("another good".to_owned());
+    let (failed, _) = model.refresh(Some(&changed)).expect("changed range");
+    let failure = || Error::Validation { reason: "unreadable repository".to_owned() };
+    assert!(matches!(model.resolve(failed, Err(failure())), Some(Error::Validation { .. })));
+    assert_eq!(model.possible().len(), 0);
+    assert!(model.resolve(failed, Err(failure())).is_none());
+    let (retry, _) = model.refresh(Some(&changed)).expect("retry on next refresh");
+    assert!(model.resolve(failed, Ok(vec!["stale".to_owned()])).is_none());
+    assert!(model.resolve(retry, Ok(vec!["retried".to_owned()])).is_none());
+    assert_eq!(model.possible().len(), 1);
+    assert!(model.possible().contains("retried"));
+    assert!(model.refresh(Some(&changed)).is_none());
+}

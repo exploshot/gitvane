@@ -199,6 +199,8 @@ thread_local! {
     static ON_STORE_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
+type CompanionRightsObserver = Box<dyn Fn() -> Result<()> + Send + Sync>;
+
 type RunStateObserver = Box<dyn Fn(AgentRunId, RunState) -> Result<()> + Send + Sync>;
 
 pub struct SqlStore {
@@ -216,6 +218,7 @@ pub struct SqlStore {
     pub(crate) profile_changes: ProfileChangeWatcher,
     multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
+    companion_rights_observers: Mutex<Vec<CompanionRightsObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
 }
 
@@ -881,6 +884,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         profile_changes,
         multiplan_changes: Arc::default(),
         run_state_observers: Mutex::new(Vec::new()),
+        companion_rights_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
         settings_migration: SettingsMigrationReport::default(),
     };
@@ -982,6 +986,25 @@ impl SqlStore {
 
     pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
         self.profile_changes.status()
+    }
+
+    pub fn observe_companion_rights(
+        &self,
+        observer: impl Fn() -> Result<()> + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.companion_rights_observers
+            .lock()
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?
+            .push(Box::new(observer));
+        Ok(())
+    }
+
+    pub(crate) fn publish_companion_rights(&self) -> Result<()> {
+        self.companion_rights_observers
+            .lock()
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?
+            .iter()
+            .try_for_each(|observer| observer())
     }
 
     pub fn observe_run_states(

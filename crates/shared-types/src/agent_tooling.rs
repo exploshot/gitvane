@@ -1,6 +1,5 @@
+use crate::AgentRunId;
 use crate::repository_configuration::{McpServerDefinition, McpServerTransport};
-use crate::{AccountId, AccountToolKind, AgentRunId};
-use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use std::io::{self, Write};
@@ -173,16 +172,6 @@ fn de_repository_identity<'de, D: Deserializer<'de>>(
         deserializer,
         |value| valid_text(value, MAX_REPOSITORY_IDENTITY_BYTES),
         "invalid repository identity",
-    )
-}
-
-fn de_model_field<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<String, D::Error> {
-    de_checked_text(
-        deserializer,
-        |value| valid_text(value, MAX_MODEL_FIELD_BYTES),
-        "invalid model field",
     )
 }
 
@@ -1366,50 +1355,6 @@ impl LimitSignal {
     }
     pub fn source(&self) -> &str {
         &self.source
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ModelProvenance {
-    run_id: AgentRunId,
-    #[serde(deserialize_with = "de_fence")]
-    fence: u64,
-    lane: ModelLane,
-    account_id: AccountId,
-    cli: AccountToolKind,
-    #[serde(deserialize_with = "de_model_field")]
-    cli_version: String,
-    #[serde(deserialize_with = "de_model_field")]
-    model_id: String,
-    #[serde(deserialize_with = "de_model_field")]
-    mcp_protocol_version: String,
-}
-
-impl ModelProvenance {
-    pub fn run_id(&self) -> AgentRunId {
-        self.run_id
-    }
-    pub fn fence(&self) -> u64 {
-        self.fence
-    }
-    pub fn lane(&self) -> ModelLane {
-        self.lane
-    }
-    pub fn account_id(&self) -> &AccountId {
-        &self.account_id
-    }
-    pub fn cli(&self) -> AccountToolKind {
-        self.cli
-    }
-    pub fn cli_version(&self) -> &str {
-        &self.cli_version
-    }
-    pub fn model_id(&self) -> &str {
-        &self.model_id
-    }
-    pub fn mcp_protocol_version(&self) -> &str {
-        &self.mcp_protocol_version
     }
 }
 

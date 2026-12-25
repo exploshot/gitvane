@@ -158,7 +158,7 @@ fn capture(
     path: &Path,
 ) -> std::result::Result<Value, Rejection> {
     let region = format!("{x:.0},{y:.0},{width:.0},{height:.0}");
-    let status = std::process::Command::new(SCREENSHOT_PROGRAM)
+    let status = shared_types::child_environment::command(SCREENSHOT_PROGRAM)
         .args(["-x", "-R", &region])
         .arg(path)
         .status()

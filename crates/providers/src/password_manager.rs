@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -160,7 +160,7 @@ impl OnePassword {
             Some(_) => (Stdio::piped(), Stdio::null()),
             None => (Stdio::null(), Stdio::piped()),
         };
-        let mut child = Command::new(&self.program)
+        let mut child = shared_types::child_environment::command(&self.program)
             .args(arguments)
             .env_clear()
             .envs(self.environment.iter().map(|(name, value)| (name, value)))

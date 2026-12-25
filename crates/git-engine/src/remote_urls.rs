@@ -148,7 +148,7 @@ fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {
 }
 
 fn git(repo_path: &str, environment: crate::GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new(GIT);
+    let mut command = shared_types::child_environment::command(GIT);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path).env(GIT_TERMINAL_PROMPT, PROMPT_DISABLED);
     for variable in REPOSITORY_ENVIRONMENT {
         command.env_remove(variable);

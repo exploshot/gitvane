@@ -935,7 +935,7 @@ fn command(
         remote.push(' ');
         remote.push_str(&quote(argument));
     }
-    let mut command = Command::new(&trust.executable);
+    let mut command = Command::from(shared_types::child_environment::command(&trust.executable));
     add_hardened_arguments(&mut command);
     command.args(HOST_KEY_REPORT_OPTIONS).arg("-E").arg(ssh_log);
     if let Some(host) = &trust.pinned_host {

@@ -135,7 +135,8 @@ impl SshTunnel {
             return Err(invalid("local_socket"));
         }
         let remote = config.remote_socket.to_str().ok_or_else(|| invalid("remote_socket"))?;
-        let mut command = Command::new(&config.ssh_binary);
+        let mut command =
+            Command::from(shared_types::child_environment::command(&config.ssh_binary));
         command.args([
             "-N",
             "-T",

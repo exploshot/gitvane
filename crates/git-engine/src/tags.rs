@@ -136,7 +136,7 @@ fn git_command(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = shared_types::child_environment::command(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     select_repository_location(&mut command, repo, environment)?;
     command.stdin(Stdio::null());

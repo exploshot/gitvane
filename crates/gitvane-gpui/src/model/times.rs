@@ -70,11 +70,6 @@ pub fn absolute_label(millis: i64) -> Option<String> {
     DateTime::<Utc>::from_timestamp_millis(millis).map(local_label)
 }
 
-pub fn clock_label(unix_seconds: i64) -> Option<String> {
-    DateTime::from_timestamp(unix_seconds, 0)
-        .map(|at| at.with_timezone(&Local).format(copy::CHECKED_FORMAT).to_string())
-}
-
 pub fn grant_time_label(unix_seconds: i64, subject: &str) -> Result<String> {
     let granted = DateTime::from_timestamp(unix_seconds, 0).ok_or_else(|| Error::Validation {
         reason: format!("{}: {subject}", copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID),

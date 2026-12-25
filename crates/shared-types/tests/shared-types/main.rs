@@ -16,6 +16,8 @@ mod agent_tooling;
 mod branch_integration_contract;
 #[path = "../branch_integration_settings.rs"]
 mod branch_integration_settings;
+#[path = "../child_environment.rs"]
+mod child_environment;
 #[path = "../code_retrieval.rs"]
 mod code_retrieval;
 #[path = "../companion.rs"]

@@ -45,19 +45,16 @@ fn abort_merge_allows_a_genuine_case_only_rename_with_ignorecase() {
     assert!(!temp.path().join("readme.md").exists());
 }
 
-// Real git (git 2.54.0) never refuses here: a case-sensitive disk writes
-// "File.txt" and "file.txt" through distinct exact-byte paths regardless of
-// core.ignorecase, so `git merge --abort` cannot lose either one. Proof:
-// /home/dev/privat/ngg-wt/logs/exp-caseonly7 (dual real conflict on
-// both names, `git merge --abort` exits 0, both files restored correctly).
-// Setting ignorecase before the fixture commits also hits an unrelated git
-// bug (`commit -a`/`add -A` silently drops the upper-case path's staged
-// change under core.ignorecase with a genuine collision, see
-// exp-caseonly..6), so ignorecase is turned on only once the fixture is
-// built, matching what main's (subprocess) abort_merge actually does. See
-// NGG-4248.
+// main's subprocess abort_merge (git merge --abort) exits 0 here on a
+// case-sensitive disk, but GitVane's own product code refuses on purpose:
+// restoring both File.txt and file.txt under core.ignorecase risks losing
+// one to the next case-insensitive lookup, and nobody has proven a disk
+// that really folds case keeps both safe. Refusing is acceptable (main,
+// 2026-12-25); the earlier round's "abort must succeed" expectation and the
+// FilesInTheWay reason it got instead were both wrong — the fix is the
+// correct reason, not a different outcome. See NGG-4248.
 #[test]
-fn abort_merge_restores_pre_existing_case_colliding_files_on_a_case_sensitive_disk() {
+fn abort_merge_refuses_pre_existing_case_colliding_files_with_the_right_reason() {
     let (temp, repo) = test_support::repository();
     let path = temp.path().to_str().unwrap();
     test_support::configure_identity(&repo, "Test Author", "author@example.test");
@@ -94,8 +91,14 @@ fn abort_merge_restores_pre_existing_case_colliding_files_on_a_case_sensitive_di
     .unwrap();
     assert!(matches!(outcome.status, git_engine::MergeStatus::Conflicted), "{outcome:?}");
 
-    git_engine::abort_merge(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
-        .expect("abort must not refuse pre-existing case-colliding files on a real disk");
-    assert_eq!(std::fs::read_to_string(temp.path().join("File.txt")).unwrap(), "A-ours\n");
-    assert_eq!(std::fs::read_to_string(temp.path().join("file.txt")).unwrap(), "B-ours\n");
+    let error = git_engine::abort_merge(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .expect_err("abort must refuse restoring pre-existing case-colliding files");
+    match error {
+        shared_errors::Error::CaseOnlyPathCollision { first, second } => {
+            let mut names = [first, second];
+            names.sort();
+            assert_eq!(names, ["File.txt".to_owned(), "file.txt".to_owned()]);
+        }
+        other => panic!("expected CaseOnlyPathCollision, got {other:?}"),
+    }
 }

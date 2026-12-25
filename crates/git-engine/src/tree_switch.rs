@@ -160,7 +160,7 @@ pub(crate) fn reset_merge(
     refuse_unstaged_edit_within(repo, &changed)?;
     let touched_set: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
     let touched: Vec<Vec<u8>> = touched_set.iter().cloned().collect();
-    refuse_case_only_collisions(repo, &target_tree, &touched)?;
+    refuse_case_only_collisions(repo, &target_tree)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     let (included, excluded) = sparse_split(&sparse, &target_tree, &touched_set, &conflicts)?;
     run_forced_checkout(repo, &target_tree, &included)?;
@@ -393,27 +393,14 @@ fn refuse_unstaged_edit_within(
     refuse_if_any(matching)
 }
 
-fn refuse_case_only_collisions(
-    repo: &Repository,
-    target: &Tree<'_>,
-    touched: &[Vec<u8>],
-) -> Result<(), Error> {
+fn refuse_case_only_collisions(repo: &Repository, target: &Tree<'_>) -> Result<(), Error> {
     if !config_flag(repo, IGNORE_CASE_KEY)? {
         return Ok(());
     }
     // A conflicted index can lose track of one of two case-colliding paths
-    // (libgit2 folds index lookups under core.ignorecase), so the touched
-    // path alone is not reliable: find its sibling in the target tree
-    // directly instead of only comparing within `touched` (NGG-4248).
-    let mut watched: BTreeSet<String> = BTreeSet::new();
-    for path in touched {
-        if target.get_path(Path::new(OsStr::from_bytes(path))).is_ok() {
-            watched.insert(String::from_utf8_lossy(path).to_lowercase());
-        }
-    }
-    if watched.is_empty() {
-        return Ok(());
-    }
+    // (libgit2 folds index lookups under core.ignorecase), so deriving the
+    // watch set from the touched paths is not reliable: scan the whole
+    // target tree directly instead (NGG-4248).
     let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut collision: Option<(Vec<u8>, Vec<u8>)> = None;
     target
@@ -424,9 +411,6 @@ fn refuse_case_only_collisions(
             let mut full = root.as_bytes().to_vec();
             full.extend_from_slice(entry.name_bytes());
             let key = String::from_utf8_lossy(&full).to_lowercase();
-            if !watched.contains(&key) {
-                return 0;
-            }
             if let Some(first) = folded.get(&key) {
                 if first.as_slice() != full.as_slice() {
                     collision = Some((first.clone(), full));

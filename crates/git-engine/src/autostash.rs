@@ -110,7 +110,9 @@ pub(crate) fn create_autostash(
     let index_commit = write_commit_object(repo, policy, &draft, None)?;
     draft.tree = worktree;
     draft.parents.push(index_commit);
-    draft.message = format!("On {branch}: {MESSAGE}\n").into_bytes();
+    // No trailing newline: matches stash/save.rs and git's own "w" commit
+    // message byte-for-byte (exp-rebasehead/autostash-msg, NGG-4248).
+    draft.message = format!("On {branch}: {MESSAGE}").into_bytes();
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
         .map_err(|error| failure(&error.to_string()))?;

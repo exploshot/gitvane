@@ -520,7 +520,7 @@ impl Session<'_> {
                 true,
             )?;
             self.rewritten(oid, new)?;
-            return self.clear_stop();
+            return self.clear_pick_stop();
         }
         let fast_forward = original.parent_count() == 1
             && original.parent_id(0).map_err(git_failure)? == current
@@ -535,7 +535,7 @@ impl Session<'_> {
             )?;
             self.detach(oid, &format!("{}: fast-forward", self.action))?;
             self.rewritten(oid, oid)?;
-            return self.clear_stop();
+            return self.clear_pick_stop();
         }
         if original.parent_count() == 0 {
             let empty = self
@@ -576,7 +576,7 @@ impl Session<'_> {
                 true,
             )?;
             self.rewritten(oid, new)?;
-            return self.clear_stop();
+            return self.clear_pick_stop();
         }
         let empty = original.parent_count() > 0
             && original.tree_id() == original.parent(0).map_err(git_failure)?.tree_id();
@@ -589,7 +589,7 @@ impl Session<'_> {
                 true,
             )?;
             self.rewritten(oid, new)?;
-            return self.clear_stop();
+            return self.clear_pick_stop();
         }
         let root = self.files.read("squash-onto")?.map(|bytes| parse_oid(&bytes)).transpose()?
             == Some(current);
@@ -621,7 +621,7 @@ impl Session<'_> {
                 true,
             )?;
             self.rewritten(oid, new)?;
-            return self.clear_stop();
+            return self.clear_pick_stop();
         }
         match result {
             StepResult::Committed(new) => self.rewritten(oid, new)?,
@@ -657,7 +657,7 @@ impl Session<'_> {
                 return Err(conflict(self.repo, oid, paths)?);
             }
         }
-        self.clear_stop()
+        self.clear_pick_stop()
     }
 
     fn prepare_stop(&self, oid: Oid) -> Result<(), Error> {
@@ -879,7 +879,10 @@ impl Session<'_> {
         )?;
         self.rewritten(current, new)?;
         self.rewritten(oid, new)?;
-        self.clear_stop()
+        // squash always leaves REBASE_HEAD set, the same as edit, because it
+        // always opens the combined message for editing; fixup never does
+        // (rebasehead-rule.txt, NGG-4248).
+        if squash { self.clear_stop() } else { self.clear_pick_stop() }
     }
 
     fn commit(
@@ -1095,7 +1098,7 @@ impl Session<'_> {
         if let Some(original) = original {
             self.rewritten(original, new)?;
         }
-        self.clear_stop()
+        self.clear_pick_stop()
     }
 
     fn update_ref(&self, name: &str) -> Result<(), Error> {
@@ -1178,6 +1181,13 @@ impl Session<'_> {
         crate::operation_state::remove_branch_state_keeping_auto_merge(self.repo, self.policy)
     }
 
+    // Drops REBASE_HEAD after a step that wrote it itself finishes clean;
+    // complete_stop/skip never call this (rebasehead-rule.txt, NGG-4248).
+    fn clear_pick_stop(&self) -> Result<(), Error> {
+        remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
+        self.clear_stop()
+    }
+
     fn finish(&self) -> Result<(), Error> {
         let new = head(self.repo)?;
         self.flush_pending(new)?;
@@ -1211,7 +1221,9 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
-        // the merge backend keeps REBASE_HEAD, only --abort clears it (NGG-4248)
+        // The apply backend drops REBASE_HEAD at finish even with nothing
+        // left to replay; the merge backend never does (rebasehead-rule.txt,
+        // NGG-4248).
         if self.files.read(APPLY_ORIGIN)?.is_some() {
             remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
         }

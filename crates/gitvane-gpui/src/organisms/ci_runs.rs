@@ -14,8 +14,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::*;
 use crate::model::{
-    CanvasBounds, CiListPhase, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState,
-    short_oid,
+    CanvasBounds, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState, short_oid,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};

@@ -15,6 +15,7 @@ mod agent_tooling_panel;
 mod agents_header;
 mod ai_help;
 mod app_update;
+mod automatic_review_settings;
 mod background_jobs;
 mod bisect;
 mod branch_review;
@@ -96,6 +97,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_notes;
 mod review_preview_dock;
 mod review_side_pane;
 mod review_submit_dialog;
@@ -140,6 +142,7 @@ pub use agent_tooling_panel::agent_tooling_panel;
 pub use agents_header::agent_mode_header;
 pub use ai_help::{AiHelpView, ai_help_consent_revoke, ai_help_section};
 pub use app_update::{UpdateAction, UpdateSettings, update_dialog, update_settings};
+pub use automatic_review_settings::automatic_review_settings_group;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use bisect::{
     BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
@@ -286,6 +289,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_notes::{ReviewNotes, review_notes_block};
 pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};

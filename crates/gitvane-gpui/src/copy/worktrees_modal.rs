@@ -47,10 +47,6 @@ pub fn worktrees_stale(count: usize) -> String {
     format!("{count} stale")
 }
 
-pub fn worktrees_filter_chip(label: &str, count: usize) -> String {
-    format!("{label} {count}")
-}
-
 pub fn worktrees_shown(shown: usize, total: usize) -> String {
     format!("Showing {shown} of {total}")
 }

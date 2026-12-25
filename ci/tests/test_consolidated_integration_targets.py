@@ -10,14 +10,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/agent-mcp': ('agent-mcp', 5),
-    'crates/git-engine': ('git-engine', 153),
-    'crates/store': ('store', 114),
+    'crates/agent-mcp': ('agent-mcp', 6),
+    'crates/git-engine': ('git-engine', 154),
+    'crates/store': ('store', 116),
     'crates/providers': ('providers', 64),
     'crates/shared-types': ('shared-types', 60),
-    'crates/workspace-runtime': ('workspace-runtime', 131),
-    'crates/cli': ('cli', 103),
-    'crates/gitvane-gpui': ('gitvane-gpui', 109),
+    'crates/workspace-runtime': ('workspace-runtime', 133),
+    'crates/cli': ('cli', 104),
+    'crates/gitvane-gpui': ('gitvane-gpui', 111),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},

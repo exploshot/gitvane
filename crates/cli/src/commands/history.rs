@@ -127,8 +127,8 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
             let result = target
                 .mutate(MutationOperation::FinalizeHistoryPurge { purge_id: purge_id.clone() })
                 .await?;
-            expect_mutation!(&result, FinalizeHistoryPurge(()), FINALIZE_COMMAND);
-            Output::new(FINALIZE_COMMAND, &result, views::history_finalized(&purge_id))
+            expect_mutation!(&result, FinalizeHistoryPurge(finalized), FINALIZE_COMMAND);
+            Output::new(FINALIZE_COMMAND, &result, views::history_finalized(&purge_id, finalized))
         }
         HistoryCommand::Purges => {
             let result = target.read(ReadOperation::HistoryPurges {}).await?;

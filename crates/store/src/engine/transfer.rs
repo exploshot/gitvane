@@ -14,13 +14,21 @@ use super::{
         sync_containing_directory,
     },
     keyspace::MAX_RECORD_BYTES,
-    registry::{AGENT_RUN_CHOICES, AGENT_RUN_FORK_CONFIRMATIONS},
+    registry::{
+        AGENT_RUN_CHOICES, AGENT_RUN_FORK_CONFIRMATIONS, AUTOMATIC_REVIEW_DEFAULTS,
+        AUTOMATIC_REVIEW_REPOSITORIES, AUTOMATIC_REVIEWS,
+    },
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
 use crate::error::{store_err, store_failure};
 
-const IMPORT_DROPPED_PREFIXES: &[&[u8]] =
-    &[AGENT_RUN_CHOICES.prefix().bytes, AGENT_RUN_FORK_CONFIRMATIONS.prefix().bytes];
+const IMPORT_DROPPED_PREFIXES: &[&[u8]] = &[
+    AGENT_RUN_CHOICES.prefix().bytes,
+    AGENT_RUN_FORK_CONFIRMATIONS.prefix().bytes,
+    AUTOMATIC_REVIEW_DEFAULTS.prefix().bytes,
+    AUTOMATIC_REVIEW_REPOSITORIES.prefix().bytes,
+    AUTOMATIC_REVIEWS.prefix().bytes,
+];
 
 fn import_drops_key(key: &[u8]) -> bool {
     IMPORT_DROPPED_PREFIXES.iter().any(|prefix| key.starts_with(prefix))

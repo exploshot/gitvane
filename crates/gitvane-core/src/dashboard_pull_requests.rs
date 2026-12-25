@@ -323,6 +323,7 @@ pub async fn load_pull_request_scan(
     for bucket in DASHBOARD_PULL_REQUEST_BUCKETS {
         let page =
             load_dashboard_bucket(environment, &PrQueryState::Open, &filter, bucket, 0).await?;
+        scan.truncated |= page.truncated;
         for status in page.accounts {
             let Some(account) = status.provider_account_id else {
                 continue;

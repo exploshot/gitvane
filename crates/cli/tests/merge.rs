@@ -53,6 +53,25 @@ fn merge_ff_only_fast_forwards_and_refuses_a_diverged_history() {
 }
 
 #[test]
+fn merge_carry_keeps_local_changes_across_the_merge() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head("refs/heads/theirs").unwrap();
+    let tip = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
+    std::fs::write(fixture.path.join("local.txt"), "local").unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["merge", "start", THEIRS, "--carry", "--include-untracked"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(tip));
+    assert_eq!(std::fs::read_to_string(fixture.path.join("local.txt")).unwrap(), "local");
+}
+
+#[test]
 fn merge_abort_never_cleans_up_recorded_branch() {
     let (fixture, _, _) = conflicting();
     let (exit, _) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);

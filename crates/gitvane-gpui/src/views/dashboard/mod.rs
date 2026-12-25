@@ -37,7 +37,7 @@ use crate::atoms::{FocusRing, SearchInput};
 use crate::copy;
 use crate::element_ids::{DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR};
 use crate::instrumentation::FirstFrameProbe;
-use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
+use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, describe, track};
 use crate::messages::{
     MessageCentre, MessageSeverity, ToastAction, deliver_from_task, toast_dropped_pin,
 };
@@ -370,6 +370,7 @@ impl DashboardView {
 
     pub fn set_open_tabs(&mut self, open: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.filter.open != open {
+            self.runtime.set_open(&open);
             self.filter.open = open;
             self.rebuild(cx);
         }
@@ -448,6 +449,7 @@ impl DashboardView {
         account: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let subject = request.destination().final_segment().to_owned();
         let started = self.runtime.start_clone(request, account);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -461,6 +463,7 @@ impl DashboardView {
                 let id = jobs.update(cx, |jobs, cx| {
                     jobs.start_cancellable(copy::JOB_CLONING, canceller, cx)
                 });
+                describe(&jobs, &messages, id, subject, cx);
                 let completion =
                     follow_clone(&jobs, &messages, id, true, async || updates.recv().await, cx)
                         .await;
@@ -488,6 +491,7 @@ impl DashboardView {
         request: RemoteCloneRequest,
         cx: &mut Context<Self>,
     ) {
+        let subject = request.destination().final_segment().to_owned();
         let starting = remote.start_clone(&endpoint, request);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -509,6 +513,7 @@ impl DashboardView {
             .update(cx, |jobs, cx| jobs.start_cancellable(copy::JOB_CLONING, canceller, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match starting.await {
             Ok(SessionClone { start, mut updates }) => {
+                describe(&jobs, &messages, id, subject, cx);
                 *started_job.borrow_mut() = Some(start.job_id.clone());
                 if cancel_early.get() {
                     report_clone_cancel(
@@ -992,9 +997,12 @@ async fn report_clone_cancel(
     messages: &Entity<MessageCentre>,
     cx: &mut AsyncApp,
 ) {
-    if let Err(error) = cancelling.await {
-        deliver_from_task(messages, copy::CLONE_CANCEL_FAILED, Some(error.to_string()), cx);
-    }
+    let refused = match cancelling.await {
+        Ok(outcome) if outcome.accepted => return,
+        Ok(_) => copy::CLONE_CANCEL_TOO_LATE.to_owned(),
+        Err(error) => error.to_string(),
+    };
+    deliver_from_task(messages, copy::CLONE_CANCEL_FAILED, Some(refused), cx);
 }
 
 async fn follow_clone(

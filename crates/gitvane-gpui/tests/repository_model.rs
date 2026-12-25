@@ -164,6 +164,17 @@ fn operation_prefers_rebase_then_cherry_pick_then_merge() {
 }
 
 #[test]
+fn the_background_job_offers_what_the_open_sequence_allows() {
+    let mut state = data();
+    state.cherry_picking = true;
+    let offered =
+        |state: &RepositoryData| state.job_actions().map(|(_, action)| action).collect::<Vec<_>>();
+    assert_eq!(offered(&state), [OperationAction::Continue, OperationAction::Abort]);
+    state.open_sequence = Some(OpenSequence::StartMissing);
+    assert_eq!(offered(&state), [OperationAction::Forget, OperationAction::Continue]);
+}
+
+#[test]
 fn unavailable_mapping_follows_the_typed_variant() {
     let cases = [
         (

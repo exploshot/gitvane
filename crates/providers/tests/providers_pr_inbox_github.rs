@@ -102,7 +102,10 @@ impl Node {
             "headRefName": "head",
             "isCrossRepository": false,
             "baseRefName": "base",
-            "author": { "__typename": "User", "login": VIEWER_LOGIN },
+            "author": {
+                "__typename": "User", "login": VIEWER_LOGIN,
+                "avatarUrl": "https://example.com/a.png",
+            },
             "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
             "additions": 0,
             "deletions": 0,

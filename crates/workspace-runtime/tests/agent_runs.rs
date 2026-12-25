@@ -20,6 +20,7 @@ use git_engine::AGENT_WORKTREE_DIRECTORY;
 use shared_errors::AgentRunError;
 use shared_errors::AgentToolingRejection;
 use shared_errors::Error;
+use shared_errors::InvalidRequestSite;
 
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::AgentRunInput;
@@ -33,10 +34,14 @@ use shared_types::agent_tooling::McpServerActivation;
 
 use shared_types::agent_tooling::ToolApproval;
 use shared_types::agent_tooling::ToolApprovalScope;
+use shared_types::automatic_review::{
+    AutomaticReviewSettings, AutomaticReviewTask, ReviewPass, ReviewSkip, ReviewTrigger,
+};
 use shared_types::flow::FlowExecutionState;
 
 use shared_types::flow::FlowPackage;
 
+use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::repository_configuration::ConfigurationScope;
 use shared_types::repository_configuration::McpDecision;
 use shared_types::repository_configuration::McpPolicy;
@@ -67,6 +72,9 @@ use workspace_runtime::agent_runs::validate_active_server_definitions;
 use workspace_runtime::agent_tooling::AgentToolingService;
 use workspace_runtime::agent_tooling::StoreToolConfiguration;
 use workspace_runtime::agent_tooling::WorkspaceToolingSource;
+use workspace_runtime::automatic_review::{
+    ReviewClaim, ReviewSubject, claim_review, reviews_started_today, set_repository_review_settings,
+};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::GitScheduler;
@@ -76,6 +84,8 @@ use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const AGENT_WORKERS: usize = 4;
+const COMMIT_ID_LENGTH: usize = 40;
+const REVIEW_DAY: &str = "2026-12-25";
 
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
@@ -424,4 +434,66 @@ async fn pr_review_and_conflict_direct_process_requests_are_refused_before_admis
         }
     }
     assert_eq!(refused, population);
+}
+
+#[tokio::test]
+async fn nobody_but_the_review_engine_can_start_an_automatic_review_run() {
+    let fixture = live_fixture().await;
+    let task = AutomaticReviewTask {
+        pass: ReviewPass::Find,
+        base_oid: "1".repeat(COMMIT_ID_LENGTH),
+        head_oid: "2".repeat(COMMIT_ID_LENGTH),
+    };
+    let mut submitted = request(&fixture.path);
+    submitted.kind = RunKind::Reviewer;
+    submitted.task_ref = task.task_ref();
+    let run_id = submitted.run_id;
+    assert!(matches!(
+        fixture.services.submit_external(submitted).await,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch }
+        })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn an_automatic_review_waits_for_the_setting_and_keeps_forks_off_this_computer() {
+    let fixture = live_fixture().await;
+    let common = fixture.scope.admit(&fixture.path).expect("admission").common().to_path_buf();
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let subject = ReviewSubject {
+        repository_path: fixture.path.clone(),
+        pull_request: ProviderPrIdentity {
+            provider_account_id: "account".to_owned(),
+            repository_remote_id: "repository".to_owned(),
+            remote_pull_request_id: "1".to_owned(),
+        },
+        number: 1,
+        title: "Change".to_owned(),
+        description: String::new(),
+        trigger: ReviewTrigger::ReviewRequested,
+        from_fork: true,
+        base_oid: "1".repeat(COMMIT_ID_LENGTH),
+        head_oid: "2".repeat(COMMIT_ID_LENGTH),
+    };
+    let claim = || claim_review(&fixture.services, &subject, REVIEW_DAY);
+    assert_eq!(claim().await.expect("off"), ReviewClaim::Unchanged);
+
+    let settings =
+        AutomaticReviewSettings { prepare_requested: true, ..AutomaticReviewSettings::off() };
+    set_repository_review_settings(&fixture.store, &common, Some(settings)).expect("settings");
+    fixture.services.confirm_fork_run(path, &subject.head_oid).expect("earlier confirmation");
+    for (choice, skip) in [
+        (shared_types::RepositoryAgentChoice::OnThisComputer, ReviewSkip::ForkNeedsIsolation),
+        (shared_types::RepositoryAgentChoice::NotAllowed, ReviewSkip::AgentsNotAllowed),
+        (shared_types::RepositoryAgentChoice::InMicroVm, ReviewSkip::NoAccount),
+    ] {
+        fixture.services.set_repository_choice(path, choice).expect("choice");
+        assert_eq!(claim().await.expect("claim"), ReviewClaim::Skipped(skip));
+    }
+    assert_eq!(reviews_started_today(&fixture.store, &common, REVIEW_DAY).expect("count"), 0);
 }

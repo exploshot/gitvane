@@ -16,7 +16,7 @@ async fn host_relay_listener_accepts_once_then_refuses_a_second_connection() {
         let mut stream = UnixStream::connect(&connector_path).expect("first connection");
         stream.write_all(b"hello\n").expect("write hello line");
     });
-    listener.accept().await.expect("listener accepts the first connection");
+    let _channel = listener.accept().await.expect("listener accepts the first connection");
     connector.join().expect("connector thread completes");
     assert!(
         UnixStream::connect(&socket_path).is_err(),

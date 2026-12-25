@@ -437,16 +437,7 @@ fn select_severity(
     current: &mut shared_types::AdvisorySeverity,
     next: shared_types::AdvisorySeverity,
 ) {
-    use shared_types::AdvisorySeverity;
-    let replace = match (&*current, &next) {
-        (AdvisorySeverity::Unavailable, AdvisorySeverity::Known { .. }) => true,
-        (
-            AdvisorySeverity::Known { scale: old_scale, vector: old_vector },
-            AdvisorySeverity::Known { scale: new_scale, vector: new_vector },
-        ) => new_scale > old_scale || (new_scale == old_scale && new_vector < old_vector),
-        _ => false,
-    };
-    if replace {
+    if shared_types::advisory_severity::outranks(&next, current) {
         *current = next;
     }
 }

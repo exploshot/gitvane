@@ -25,6 +25,7 @@ use crate::wire;
 use pull_request_inbox_page::{
     PullRequestInboxPageSearchNodes as SearchNode,
     PullRequestInboxPageSearchNodesOnPullRequest as InboxNode,
+    PullRequestInboxPageSearchNodesOnPullRequestAuthorOn as InboxAuthorKind,
     PullRequestInboxPageSearchNodesOnPullRequestRepository as InboxRepository,
     PullRequestInboxPageSearchNodesOnPullRequestReviewRequestsNodesRequestedReviewer as InboxReviewer,
 };
@@ -203,7 +204,13 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
         head_ref_name: node.head_ref_name,
         is_cross_repository: node.is_cross_repository,
         base_ref_name: node.base_ref_name,
-        author: node.author.map(|author| author.login),
+        author_is_bot: node
+            .author
+            .as_ref()
+            .is_some_and(|author| matches!(author.on, InboxAuthorKind::Bot)),
+        author: node
+            .author
+            .map(|author| Person { login: author.login, avatar_url: Some(author.avatar_url) }),
         assignees: Some(Page::new(
             node.assignees.page_info.has_next_page,
             node.assignees.nodes,

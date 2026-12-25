@@ -26,6 +26,8 @@ mod agent_tooling;
 mod app_data_run_directory;
 #[path = "../automatic_fetch.rs"]
 mod automatic_fetch;
+#[path = "../automatic_review.rs"]
+mod automatic_review;
 #[path = "../bisect_run.rs"]
 mod bisect_run;
 #[path = "../branch_hygiene.rs"]
@@ -268,6 +270,8 @@ mod team_document_replica_iroh;
 mod team_identity;
 #[path = "../team_thread_mirror.rs"]
 mod team_thread_mirror;
+#[path = "../tool_patch.rs"]
+mod tool_patch;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../waiting_tool_calls.rs"]

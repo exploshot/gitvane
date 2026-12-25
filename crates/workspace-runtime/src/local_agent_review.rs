@@ -16,7 +16,8 @@ use shared_types::local_agent_review::{
     LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    DiffFile, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid, LocalReviewAnchorOutcome,
+    DiffFile, DiffLine, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid,
+    LocalReviewAnchorOutcome,
 };
 use std::fs::File;
 use std::future::Future;
@@ -34,7 +35,7 @@ const MILLIS_PER_SECOND: i64 = 1000;
 const NO_TOKIO_RUNTIME: &str = "local agent review requires an active Tokio runtime";
 const REVIEW_CANCEL_KEY: &str = "local-agent-review";
 const REVIEW_CANCEL_REASON: &str = "cancelled by the user";
-const QUEUED_POLL: Duration = Duration::from_millis(500);
+pub(crate) const QUEUED_POLL: Duration = Duration::from_millis(500);
 const CANCEL_ATTEMPTS: usize = 3;
 const REPLACEMENT_PREFIX: &str = "\n\nSuggested replacement:\n";
 const COMMENT_ID_SUFFIX: &str = "-c";
@@ -80,7 +81,7 @@ fn stop_unconfirmed(run_id: AgentRunId) -> Error {
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() } }
 }
 
-async fn cancel_review_run(
+pub(crate) async fn cancel_review_run(
     port: &RunServices,
     run_id: AgentRunId,
     poll: Duration,
@@ -196,7 +197,7 @@ impl ReviewCancel {
     }
 }
 
-fn review_cancelled() -> Error {
+pub(crate) fn review_cancelled() -> Error {
     Error::JobCancelled {
         query_key: REVIEW_CANCEL_KEY.to_owned(),
         sequence: 0,
@@ -280,8 +281,6 @@ struct PromptDiffLine<'a> {
     content: &'a str,
 }
 
-type AnchorContent<'a> = (Option<&'a str>, Option<&'a str>, DiffLineOrigin, &'a [u8]);
-
 fn prompt_diff(files: &[DiffFile]) -> Vec<PromptDiffFile<'_>> {
     files
         .iter()
@@ -308,45 +307,26 @@ fn bounded(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
 }
 
-fn anchored(item: &UntrustedSuggestion, files: &[DiffFile]) -> bool {
-    files.iter().any(|file| {
-        !file.binary
-            && match item.side {
-                DiffSide::Old => file.old_path.as_deref() == Some(item.file_path.as_str()),
-                DiffSide::New => file.new_path.as_deref() == Some(item.file_path.as_str()),
-            }
-            && file.hunks.iter().any(|hunk| {
-                hunk.lines.iter().any(|line| match item.side {
-                    DiffSide::Old => line.old_lineno == Some(item.line),
-                    DiffSide::New => line.new_lineno == Some(item.line),
-                })
-            })
-    })
-}
-
-fn anchor_content<'a>(
-    item: &LocalAgentSuggestion,
+pub(crate) fn diff_line<'a>(
     files: &'a [DiffFile],
-) -> Option<AnchorContent<'a>> {
+    path: &str,
+    side: DiffSide,
+    number: u32,
+) -> Option<(&'a DiffFile, &'a DiffLine)> {
     files.iter().filter(|file| !file.binary).find_map(|file| {
-        let matches_path = match item.side {
-            DiffSide::Old => file.old_path.as_deref() == Some(item.file_path.as_str()),
-            DiffSide::New => file.new_path.as_deref() == Some(item.file_path.as_str()),
+        let file_path = match side {
+            DiffSide::Old => &file.old_path,
+            DiffSide::New => &file.new_path,
         };
-        if !matches_path {
+        if file_path.as_deref() != Some(path) {
             return None;
         }
         file.hunks.iter().flat_map(|hunk| &hunk.lines).find_map(|line| {
-            let matches_line = match item.side {
-                DiffSide::Old => line.old_lineno == Some(item.line),
-                DiffSide::New => line.new_lineno == Some(item.line),
+            let line_number = match side {
+                DiffSide::Old => line.old_lineno,
+                DiffSide::New => line.new_lineno,
             };
-            matches_line.then_some((
-                file.old_path.as_deref(),
-                file.new_path.as_deref(),
-                line.origin,
-                line.raw_content.as_slice(),
-            ))
+            (line_number == Some(number)).then_some((file, line))
         })
     })
 }
@@ -378,7 +358,7 @@ pub fn parse_review_output(
                 .replacement
                 .as_deref()
                 .is_some_and(|value| !bounded(value, MAX_REPLACEMENT_BYTES))
-            || !anchored(&item, files)
+            || diff_line(files, &item.file_path, item.side, item.line).is_none()
         {
             return Err(LocalAgentReviewAvailability::MalformedOutput);
         }
@@ -727,14 +707,7 @@ pub fn accept_local_agent_suggestion(
             Ok(value) => value,
             Err(reason) => return Ok(LocalAgentSuggestionOutcome::Unavailable(reason)),
         };
-    let candidate = UntrustedSuggestion {
-        file_path: suggestion.file_path.clone(),
-        side: suggestion.side,
-        line: suggestion.line,
-        body: suggestion.body.clone(),
-        replacement: suggestion.replacement.clone(),
-    };
-    if !anchored(&candidate, &files) {
+    if diff_line(&files, &suggestion.file_path, suggestion.side, suggestion.line).is_none() {
         return Ok(LocalAgentSuggestionOutcome::Unavailable(
             LocalAgentReviewAvailability::RevisionChanged,
         ));
@@ -872,8 +845,14 @@ async fn carry_pending_suggestions(
             item.id != suggestion.id && matches!(&item.state, LocalAgentSuggestionState::Pending)
         })
         .filter(|item| {
-            let previous = anchor_content(item, &previous_files);
-            previous.is_none() || previous != anchor_content(item, &files)
+            let content = |files: &[DiffFile]| {
+                diff_line(files, &item.file_path, item.side, item.line).map(|(file, line)| {
+                    let paths = (file.old_path.clone(), file.new_path.clone());
+                    (paths, line.origin, line.raw_content.clone())
+                })
+            };
+            let previous = content(&previous_files);
+            previous.is_none() || previous != content(&files)
         })
         .map(|item| item.id.clone())
         .collect();

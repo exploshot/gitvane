@@ -83,6 +83,8 @@ pub struct PullRequestDisplay {
     pub draft: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_avatar_url: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub author_is_bot: bool,
     pub head_branch: Option<String>,
     pub base_branch: Option<String>,
     pub ci_rollup: Option<String>,

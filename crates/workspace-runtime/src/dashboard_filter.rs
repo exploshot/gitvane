@@ -86,10 +86,18 @@ pub fn select_recents<'a>(
         snapshot.rows.iter().filter(|row| matches_query(row, &needle)).collect();
     matching.sort_by_key(|row| !is_current(row, filter.current.as_deref()));
     let limit = if filter.lists_every_match() { matching.len() } else { RECENT_PREVIEW_LIMIT };
-    let preview_truncated = matching.len() > limit;
     let preview_expanded =
         filter.show_all && !filter.narrows() && matching.len() > RECENT_PREVIEW_LIMIT;
-    let rows: Vec<&DashboardRow> = matching.iter().copied().take(limit).collect();
+    let open = |row: &DashboardRow| {
+        filter.open.iter().any(|tab| tab.as_path() == Path::new(row.open_target()))
+    };
+    let rows: Vec<&DashboardRow> = matching
+        .iter()
+        .enumerate()
+        .filter(|(index, row)| *index < limit || open(row))
+        .map(|(_, row)| *row)
+        .collect();
+    let preview_truncated = matching.len() > rows.len();
     let empty = empty_reason(snapshot, rows.is_empty());
     RecentSelection { total: snapshot.rows.len(), preview_truncated, preview_expanded, rows, empty }
 }

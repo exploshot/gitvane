@@ -33,6 +33,7 @@ use crate::wire;
 
 use pull_request_sync_page::{
     PullRequestSyncPageRepositoryPullRequestsNodes as SyncNode,
+    PullRequestSyncPageRepositoryPullRequestsNodesAuthorOn as SyncAuthorKind,
     PullRequestSyncPageRepositoryPullRequestsNodesReviewRequestsNodesRequestedReviewer as SyncReviewer,
 };
 
@@ -334,7 +335,8 @@ pub(crate) struct PullRequestFields {
     pub head_ref_name: String,
     pub is_cross_repository: bool,
     pub base_ref_name: String,
-    pub author: Option<String>,
+    pub author: Option<Person>,
+    pub author_is_bot: bool,
     pub assignees: Option<Page<Person>>,
     pub additions: i64,
     pub deletions: i64,
@@ -536,7 +538,13 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
         head_ref_name: node.head_ref_name,
         is_cross_repository: node.is_cross_repository,
         base_ref_name: node.base_ref_name,
-        author: node.author.map(|author| author.login),
+        author_is_bot: node
+            .author
+            .as_ref()
+            .is_some_and(|author| matches!(author.on, SyncAuthorKind::Bot)),
+        author: node
+            .author
+            .map(|author| Person { login: author.login, avatar_url: Some(author.avatar_url) }),
         assignees: Some(Page::new(
             node.assignees.page_info.has_next_page,
             node.assignees.nodes,
@@ -603,7 +611,7 @@ fn collect_reviewers(
                 if !latest_authors.insert(login.clone()) {
                     return Err(wire::rejected("latestReviews.author"));
                 }
-                (login, bounded_avatar(author.avatar_url)?)
+                (login, usable_avatar(author.avatar_url))
             }
             None => (GHOST_LOGIN.to_owned(), None),
         };
@@ -616,7 +624,7 @@ fn collect_reviewers(
         let login = wire::bounded_text(&request.login, "login")?;
         merged.insert(
             (kind, login),
-            (bounded_avatar(request.avatar_url)?, PullRequestReviewerState::Requested),
+            (usable_avatar(request.avatar_url), PullRequestReviewerState::Requested),
         );
     }
     let reviewers = merged
@@ -636,8 +644,8 @@ fn collect_reviewers(
     Ok((checked_reviewers(reviewers)?, display))
 }
 
-fn bounded_avatar(raw: Option<String>) -> Result<Option<String>> {
-    raw.map(|url| wire::bounded_text(&url, "avatarUrl")).transpose()
+fn usable_avatar(raw: Option<String>) -> Option<String> {
+    raw.as_deref().and_then(wire::usable_picture_address)
 }
 
 fn actor_display(
@@ -656,7 +664,7 @@ fn collect_assignees(page: Option<Page<Person>>) -> Result<Vec<PullRequestReview
             Ok(actor_display(
                 PullRequestReviewerDisplayKind::User,
                 wire::bounded_text(&person.login, "login")?,
-                bounded_avatar(person.avatar_url)?,
+                usable_avatar(person.avatar_url),
                 None,
             ))
         })
@@ -741,8 +749,13 @@ fn parse_record(
         .map_err(|reason| ParseFailure::Skip(SkippedPullRequest { number: known, reason }))?;
     let head_oid = wire::commit_oid(&fields.head_oid, "headRefOid")?;
     let base_oid = Some(wire::commit_oid(&fields.base_oid, "baseRefOid")?);
+    let (login, avatar_url) = match fields.author {
+        Some(author) => (Some(author.login), author.avatar_url),
+        None => (None, None),
+    };
+    let author_avatar_url = usable_avatar(avatar_url);
     let author = skippable(
-        match fields.author {
+        match login {
             Some(login) => wire::bounded_text(&login, "login"),
             None => Ok(GHOST_LOGIN.to_owned()),
         }
@@ -844,7 +857,8 @@ fn parse_record(
         updated_at,
         display: PullRequestDisplay {
             draft: Some(fields.is_draft),
-            author_avatar_url: None,
+            author_avatar_url,
+            author_is_bot: fields.author_is_bot,
             head_branch: (!fields.is_cross_repository).then_some(head_branch),
             base_branch: Some(base_branch),
             ci_rollup: ci_status,

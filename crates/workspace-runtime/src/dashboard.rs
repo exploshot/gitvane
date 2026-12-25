@@ -11,6 +11,7 @@ use shared_errors::{
     CredentialStoreUnavailableReason, Error, ErrorClass, JobCancellationCause, Result,
     is_repository_unavailable_code,
 };
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
 use shared_types::{BranchRef, RefKind, RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use tokio::sync::{Mutex, watch};
@@ -491,6 +492,10 @@ impl DashboardSnapshot {
         !self.rows.is_empty() && self.rows.iter().all(|row| matches!(row.state, RowState::Ready(_)))
     }
 
+    pub fn unrecorded(&self, path: &str) -> Option<&DashboardRow> {
+        self.row(path).filter(|row| row.entry.opened_at == UNRECORDED_OPENED_AT)
+    }
+
     pub fn checking(&self) -> bool {
         self.refreshing || self.rows.iter().any(|row| matches!(row.state, RowState::Loading { .. }))
     }
@@ -499,6 +504,25 @@ impl DashboardSnapshot {
 pub fn distinct_entries(entries: Vec<RecentRepositoryEntry>) -> Vec<RecentRepositoryEntry> {
     let mut seen = HashSet::new();
     entries.into_iter().filter(|entry| seen.insert(entry.path.clone())).collect()
+}
+
+const UNRECORDED_OPENED_AT: i64 = 0;
+
+fn with_open(
+    mut entries: Vec<RecentRepositoryEntry>,
+    open: &[String],
+) -> Vec<RecentRepositoryEntry> {
+    for path in open {
+        if !is_remote_endpoint(path) && !entries.iter().any(|entry| &entry.path == path) {
+            entries.push(RecentRepositoryEntry {
+                path: path.clone(),
+                opened_at: UNRECORDED_OPENED_AT,
+                availability: None,
+                remote: None,
+            });
+        }
+    }
+    entries
 }
 
 fn unread_state(previous: Option<RepositoryReport>) -> RowState {
@@ -671,6 +695,7 @@ struct ServiceInner {
     next_stamp: AtomicU64,
     stamps: watch::Sender<BTreeMap<String, u64>>,
     grants: watch::Sender<Option<GrantIndex>>,
+    open: watch::Sender<Vec<String>>,
 }
 
 impl ServiceInner {
@@ -725,7 +750,7 @@ impl ServiceInner {
             GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
         self.grants.send_replace(Some(grants.clone()));
         let recent = match retry_transient(retry, move || source.recent()).await {
-            Ok(entries) => distinct_entries(entries),
+            Ok(entries) => with_open(distinct_entries(entries), &self.open.borrow()),
             Err(error) => {
                 self.publish(generation, |snapshot| {
                     snapshot.recent_failure = Some((&error).into());
@@ -847,6 +872,7 @@ impl DashboardService {
                 next_stamp: AtomicU64::new(0),
                 stamps: watch::channel(BTreeMap::new()).0,
                 grants: watch::channel(None).0,
+                open: watch::channel(Vec::new()).0,
             }),
         }
     }
@@ -857,6 +883,17 @@ impl DashboardService {
 
     pub fn snapshot(&self) -> DashboardSnapshot {
         self.inner.snapshot.borrow().clone()
+    }
+
+    pub fn set_open(&self, open: Vec<String>) -> bool {
+        let stale = self.with_snapshot(|snapshot| {
+            open.iter().any(|path| !is_remote_endpoint(path) && snapshot.row(path).is_none())
+                || snapshot.rows.iter().any(|row| {
+                    row.entry.opened_at == UNRECORDED_OPENED_AT && !open.contains(&row.entry.path)
+                })
+        });
+        self.inner.open.send_replace(open);
+        stale
     }
 
     pub fn set_shown(&self, shown: bool) {

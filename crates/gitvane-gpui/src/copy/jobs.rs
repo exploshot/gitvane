@@ -21,6 +21,10 @@ pub fn more_jobs(others: usize) -> String {
     format!("+{others}")
 }
 
+pub fn job_on_subject(label: &str, subject: &str) -> String {
+    format!("{label}: {subject}")
+}
+
 pub fn percent_label(percent: u8) -> String {
     format!("{percent}%")
 }

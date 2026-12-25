@@ -123,7 +123,7 @@ use crate::staged_directory_removal::{
     remove_staged_directory_until_done, remove_staged_directory_without_checkout,
 };
 use crate::status::worktree_ignored_path_count;
-use crate::submodule_removal::submodule_history_block;
+use crate::submodule_removal::{normalized_join, submodule_history_block};
 #[cfg(unix)]
 use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
 use crate::worktrees::{

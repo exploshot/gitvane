@@ -279,20 +279,6 @@ pub(super) fn check_cleanup_worktree(
     check_submodule_work(linked, path, environment)
 }
 
-fn normalized_join(base: &Path, relative: &str) -> PathBuf {
-    let mut joined = PathBuf::new();
-    for component in base.join(relative).components() {
-        match component {
-            std::path::Component::ParentDir => {
-                joined.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => joined.push(other),
-        }
-    }
-    joined
-}
-
 fn submodule_git_dir(
     work_tree: &Path,
     original_work_tree: &Path,

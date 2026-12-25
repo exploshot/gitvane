@@ -81,7 +81,7 @@ pub(super) struct AccountsState {
     sign_in: Option<SignInProgress>,
     beginning: bool,
     removing_tracker: Option<TrackerConnection>,
-    remaining: Option<TrackerConnection>,
+    pub(super) remaining: Option<TrackerConnection>,
 }
 
 impl AccountsState {
@@ -265,7 +265,7 @@ impl SettingsView {
             AccountAction::PickScope(scope) => self.accounts.form.pick_scope(scope),
             AccountAction::Close => self.accounts.form.close(),
             AccountAction::RemoveRemaining => {
-                if let Some(tracker) = self.accounts.remaining.take() {
+                if let Some(tracker) = self.accounts.remaining.clone() {
                     self.run_managed(ManagedCommand::RemoveLeftoverCredentials(tracker), cx);
                 }
             }

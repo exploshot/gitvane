@@ -349,7 +349,7 @@ fn reporting_set_aside(
 
 type Written = HashMap<String, Vec<Oid>>;
 
-fn ignores_case(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn ignores_case(repo: &Repository) -> Result<bool, Error> {
     let failed = |error| git_err(OPERATION, error);
     match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_KEY) {
         Ok(ignores) => Ok(ignores),

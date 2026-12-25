@@ -17,6 +17,7 @@ pub const ACTION_DISCARD: &str = "Discard";
 pub const ACTION_STAGE_LINES: &str = "Stage selected lines";
 pub const ACTION_UNSTAGE_LINES: &str = "Unstage selected lines";
 pub const ACTION_DISCARD_LINES: &str = "Discard selected lines";
+pub const ACTION_CLEAR_LINES: &str = "Clear selection";
 pub const ACTION_STAGE_ALL: &str = "Stage all";
 pub const ACTION_UNSTAGE_ALL: &str = "Unstage all";
 pub const ACTION_STAGE_FILTERED: &str = "Stage filtered";

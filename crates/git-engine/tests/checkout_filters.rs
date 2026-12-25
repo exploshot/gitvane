@@ -621,6 +621,7 @@ fn saving_and_applying_a_stash_run_the_smudge_filter() {
             message: None,
             include_untracked: false,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -639,6 +640,7 @@ fn saving_and_applying_a_stash_run_the_smudge_filter() {
             message: None,
             include_untracked: false,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -724,6 +726,7 @@ fn stash_save_and_apply_keep_lfs_content_tracked_and_untracked() {
             message: None,
             include_untracked: true,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -863,6 +866,7 @@ fn a_failed_filter_while_applying_or_popping_a_stash_leaves_every_file_as_it_was
             message: None,
             include_untracked: true,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -1184,6 +1188,7 @@ fn files_saved_while_a_stash_apply_fails_are_set_aside() {
             message: None,
             include_untracked: false,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -1315,6 +1320,7 @@ fn a_failed_stash_apply_puts_a_conflicted_file_back() {
             message: None,
             include_untracked: false,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();
@@ -1349,6 +1355,7 @@ fn a_failed_stash_apply_puts_an_add_add_conflict_back() {
             message: None,
             include_untracked: false,
             keep_index: false,
+            paths: Vec::new(),
         },
     )
     .unwrap();

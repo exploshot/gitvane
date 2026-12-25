@@ -9,8 +9,7 @@ use std::time::UNIX_EPOCH;
 use git2::build::CheckoutBuilder;
 use git2::{
     CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryFlag,
-    MergeFileOptions, ObjectType, Oid, Repository, Signature, StashApplyOptions, StashFlags,
-    Status, StatusOptions,
+    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -29,16 +28,13 @@ use crate::{
     repository::{git_err, open_repository},
 };
 
-use super::locked::LockedStash;
+use super::{locked::LockedStash, staged::StagedAside};
 
 const SAVE_OPERATION: &str = "save_stash";
 const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
-const FALLBACK_STASHER_NAME: &str = "git stash";
-const FALLBACK_STASHER_EMAIL: &str = "git@stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
-const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
@@ -73,7 +69,7 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
     .union(Status::CONFLICTED);
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
-    let mut repository = open_repository(repo_path)?;
+    let repository = open_repository(repo_path)?;
     let index = repository.index().map_err(|err| git_err(SAVE_OPERATION, err))?;
     if let Some(entry) = index.iter().find(crate::commit::is_intent_to_add) {
         let path = String::from_utf8(entry.path).map_err(|error| Error::Validation {
@@ -83,17 +79,30 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
-    with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
-        require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
+    if request.paths.is_empty() {
+        refuse_whole_save_losses(&repository, &index, request.include_untracked)?;
+    } else {
+        require_marked_files_unchanged(&repository, &index)?;
+    }
+    super::save::save(repo_path, &repository, request)
+}
+
+fn refuse_whole_save_losses(
+    repository: &Repository,
+    index: &Index,
+    include_untracked: bool,
+) -> Result<(), Error> {
+    with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        require_local_changes(SAVE_OPERATION, repository, include_untracked)
     })?;
-    require_marked_files_unchanged(&repository, &index)?;
-    let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
+    require_marked_files_unchanged(repository, index)?;
+    let paths = unsaved_in_untracked_folders(repository, index, include_untracked)?;
     if !paths.is_empty() {
         let refusal = StashMutationRefusal::UnsavedFilesInUntrackedFolder { paths };
         return Err(refused(SAVE_OPERATION, refusal));
     }
-    let paths = untracked_files_replaced(&repository, &index, request.include_untracked)?;
-    let renamed = renamed_by_case(&repository, &index, &paths)?;
+    let paths = untracked_files_replaced(repository, index, include_untracked)?;
+    let renamed = renamed_by_case(repository, index, &paths)?;
     if !renamed.is_empty() {
         let refusal = StashMutationRefusal::RenamedFileChanged { paths: renamed };
         return Err(refused(SAVE_OPERATION, refusal));
@@ -102,51 +111,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
         let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths: encoded(&paths) };
         return Err(refused(SAVE_OPERATION, refusal));
     }
-    let signature = stash_signature(&repository)?;
-
-    let mut flags = StashFlags::DEFAULT;
-    if request.include_untracked {
-        flags |= StashFlags::INCLUDE_UNTRACKED;
-    }
-    if request.keep_index {
-        flags |= StashFlags::KEEP_INDEX;
-    }
-    let filters = open_repository(repo_path)?;
-    let interrupted = |error: String| Error::Git {
-        operation: SAVE_OPERATION,
-        detail: format!("{error}; changes may be in the stash list"),
-    };
-    let environment = GitEnvironmentPolicy::ScrubInherited;
-    let oid = writing_through_filters(&filters, environment, FilterUse::Stash, || {
-        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
-    })
-    .map_err(|error| interrupted(error.to_string()))?
-    .map_err(|error| interrupted(error.to_string()))?;
-    let saved = || {
-        crate::stash::list_stashes(repo_path)?
-            .entries
-            .into_iter()
-            .find(|entry| entry.oid == oid.to_string())
-            .ok_or_else(|| Error::Git {
-                operation: SAVE_OPERATION,
-                detail: SAVED_STASH_MISSING.to_owned(),
-            })
-    };
-    saved().map_err(|error| Error::Git {
-        operation: SAVE_OPERATION,
-        detail: format!("stash {oid}: {error}; changes may be in the stash list"),
-    })
-}
-
-fn stash_signature(repository: &Repository) -> Result<Signature<'static>, Error> {
-    match repository.signature() {
-        Ok(signature) => Ok(signature),
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            Signature::now(FALLBACK_STASHER_NAME, FALLBACK_STASHER_EMAIL)
-                .map_err(|error| git_err(SAVE_OPERATION, error))
-        }
-        Err(error) => Err(git_err(SAVE_OPERATION, error)),
-    }
+    Ok(())
 }
 
 fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Result<(), Error> {
@@ -414,15 +379,6 @@ pub(crate) fn pop_stash_reporting_removal(
     Ok(stash.remove())
 }
 
-fn writing_through_filters<T>(
-    filters: &Repository,
-    environment: GitEnvironmentPolicy,
-    filter_use: FilterUse,
-    write: impl FnOnce() -> Result<T, git2::Error>,
-) -> Result<Result<T, git2::Error>, Error> {
-    with_filters(filters, environment, filter_use, &|| Ok(()), || Ok(write()))
-}
-
 fn apply_without_conflict(
     operation: &'static str,
     filters: &Repository,
@@ -438,6 +394,8 @@ fn apply_without_conflict(
     }
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
+    let staged_commits = stash_index_commits(operation, filters, stash_oid)?;
+    let aside = StagedAside::begin(operation, repository, filters, staged_commits, &written)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
     let environment = GitEnvironmentPolicy::ScrubInherited;
@@ -448,7 +406,7 @@ fn apply_without_conflict(
             result = Some(repository.stash_apply(index, Some(&mut options)));
             Ok(())
         });
-        match (result, session) {
+        let finished = match (result, session) {
             (Some(Ok(())), Err(error)) => {
                 tracing::warn!(%error, "a filter failed after the stash was applied");
                 Ok(())
@@ -462,6 +420,11 @@ fn apply_without_conflict(
                 Ok(())
             }
             (None, Ok(())) => Err(Error::Git { operation, detail: APPLY_NOT_RUN.to_owned() }),
+        };
+        finished?;
+        match aside {
+            Some(aside) if applied.is_ok() => aside.merge_back(),
+            _ => Ok(()),
         }
     })?;
     match applied {
@@ -487,6 +450,20 @@ fn apply_without_conflict(
         return Err(conflict_refusal(operation, index_conflicts));
     }
     Ok(())
+}
+
+fn stash_index_commits(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<(Oid, Oid), Error> {
+    let failed = |err| git_err(operation, err);
+    let stash_oid =
+        crate::validation::parse_repository_oid(repository, stash_oid).map_err(failed)?;
+    let stash = repository.find_commit(stash_oid).map_err(failed)?;
+    let base = stash.parent_id(STASH_BASE_PARENT).map_err(failed)?;
+    let index = stash.parent_id(STASH_INDEX_PARENT).map_err(failed)?;
+    Ok((base, index))
 }
 
 fn paths_written_by_apply<'repo>(

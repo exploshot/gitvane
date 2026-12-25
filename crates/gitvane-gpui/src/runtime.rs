@@ -1,5 +1,6 @@
 mod automatic_reviews;
 mod ci_runs;
+mod code_notes;
 mod dependency_insights;
 mod issue_intake;
 mod palette_search;

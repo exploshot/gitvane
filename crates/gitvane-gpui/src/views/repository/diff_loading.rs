@@ -310,6 +310,7 @@ impl RepositoryView {
 
     fn after_diff_applied(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
         if slot == DiffSlot::History {
+            self.load_code_notes(cx);
             self.show_untracked_when_tracked_empty(cx);
             if let Some(title) = self.pending_file.take() {
                 self.scroll_to_file(&title, cx);

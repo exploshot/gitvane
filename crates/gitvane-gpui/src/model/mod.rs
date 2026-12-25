@@ -48,6 +48,7 @@ mod check_log;
 mod check_log_parse;
 mod ci_insights;
 mod ci_runs;
+mod code_notes;
 mod code_search;
 mod command_palette;
 mod comment_body;
@@ -297,6 +298,10 @@ pub use ci_insights::{
 pub use ci_runs::{
     CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm,
     CiViewAction, job_scene,
+};
+pub use code_notes::{
+    CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteComposer, NoteLine, NoteTarget,
+    NotesDialog,
 };
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,

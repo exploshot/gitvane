@@ -1284,6 +1284,23 @@ pub const DISCARDS_EMPTY_SELECTOR: &str = "discards-empty";
 pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
 pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
 pub const DISCARDS_CLOSE_ID: &str = "discards-close";
+pub const CODE_NOTES_MODAL_SELECTOR: &str = "code-notes-modal";
+pub const CODE_NOTES_EMPTY_SELECTOR: &str = "code-notes-empty";
+pub const CODE_NOTES_CLOSE_ID: &str = "code-notes-close";
+pub const CODE_NOTES_LIST_ID: &str = "code-notes-list";
+pub const CODE_NOTES_FIELD_ID: &str = "code-notes-field";
+pub const CODE_NOTES_ADD_ID: &str = "code-notes-add";
+pub const CODE_NOTES_SAVE_ID: &str = "code-notes-save";
+pub const CODE_NOTES_CANCEL_ID: &str = "code-notes-cancel";
+pub const CODE_NOTES_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "code-notes-remove-confirm",
+    cancel_id: "code-notes-remove-cancel",
+    selector: "code-notes-remove-confirmation",
+};
+formatted_id!(code_note_card_id(id: &str) -> SharedString, "code-note-{id}");
+formatted_id!(code_note_edit_id(id: &str) -> SharedString, "code-note-edit-{id}");
+formatted_id!(code_note_remove_id(id: &str) -> SharedString, "code-note-remove-{id}");
+formatted_id!(diff_note_marker_id(file: usize, line: u32) -> SharedString, "diff-note-marker-{file}-{line}");
 pub const DISCARDS_LIST_ID: &str = "discards-list";
 pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
 pub const DISCARD_ACTION_RESTORE: &str = "restore";
@@ -1501,6 +1518,8 @@ pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
 pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
 pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
 pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
+pub const CONTEXT_SLUG_ADD_NOTE: &str = "add-note";
+pub const CONTEXT_SLUG_FILE_NOTES: &str = "file-notes";
 pub const CONTEXT_SLUG_INSPECT_WORKTREE: &str = "inspect-worktree";
 pub const CONTEXT_SLUG_OPEN_WORKTREE_TAB: &str = "open-worktree-tab";
 pub const CONTEXT_SLUG_REMOVE_WORKTREE: &str = "remove-worktree";

@@ -46,6 +46,13 @@ pub struct CodeNoteEntry {
     pub unknown_device: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeNoteOverview {
+    pub entries: Vec<CodeNoteEntry>,
+    pub own_device: Option<String>,
+    pub shared: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeNoteDraft {
     pub path: String,
@@ -82,10 +89,14 @@ impl<'a> CodeNotes<'a> {
 
     pub fn list(&self, vault: &dyn KeyVault, within: Option<&str>) -> Result<CodeNoteListing> {
         let document = self.document_name()?;
-        let known = self.known_devices(vault)?;
+        let visible = self.visible(&document, within)?;
+        let known = match visible.is_empty() {
+            true => HashSet::new(),
+            false => self.known_devices(vault)?,
+        };
         let mut current: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut notes = Vec::new();
-        for mut held in self.visible(&document, within)? {
+        for mut held in visible {
             let unknown_device = !known.contains(&DeviceId::from_hex(&held.device_id)?);
             let anchor = &mut held.note.anchor.anchor;
             let present = match current.entry(anchor.file_path.clone()) {
@@ -99,6 +110,37 @@ impl<'a> CodeNotes<'a> {
             notes.push(CodeNoteEntry { held, older_version, unknown_device });
         }
         Ok(CodeNoteListing { document, trust: RetrievalTrust::Untrusted, notes })
+    }
+
+    pub fn overview(&self, vault: &dyn KeyVault) -> Result<CodeNoteOverview> {
+        let unrooted = git_engine::is_shallow_repository(self.path)?
+            || git_engine::resolve_head_commit(self.path)?.is_none();
+        if unrooted {
+            return Ok(CodeNoteOverview::default());
+        }
+        let listing = self.list(vault, None)?;
+        let key = match listing.notes.is_empty() {
+            true => None,
+            false => DeviceKey::load_existing(vault)?,
+        };
+        Ok(CodeNoteOverview {
+            own_device: key.map(|key| key.device_id().to_hex()),
+            shared: self.is_shared(&listing.document)?,
+            entries: listing.notes,
+        })
+    }
+
+    pub fn holds(&self, file: &str, blob: &str) -> Result<bool> {
+        Ok(self.comparable_oid(file)?.is_some_and(|current| current == blob))
+    }
+
+    fn is_shared(&self, document: &str) -> Result<bool> {
+        let repository = trust_scope_at(self.store, self.path)?;
+        let Some(link) = store::get_space_link(self.store, &repository)? else {
+            return Ok(false);
+        };
+        let shared = store::list_space_documents(self.store, &link.space)?;
+        Ok(shared.iter().any(|shared| shared.name == document))
     }
 
     pub fn add(&self, vault: &dyn KeyVault, draft: CodeNoteDraft) -> Result<AuthoredCodeNote> {

@@ -26,6 +26,8 @@ mod ci_runs;
 mod ci_status_icon;
 #[path = "../click_support/mod.rs"]
 mod click_support;
+#[path = "../code_notes_model.rs"]
+mod code_notes_model;
 #[path = "../command_palette.rs"]
 mod command_palette;
 #[path = "../commit_composer_layout.rs"]

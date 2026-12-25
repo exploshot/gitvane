@@ -4,17 +4,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
-    Stateful, Window, div, px, rgb,
+    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point,
+    ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide, LfsBlobStatus};
 
 use crate::atoms::{
-    AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
-    LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list,
-    flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button, jump_to_row,
-    muted_text, press, press_if, pressable, range_background, ranged, scrolled_rows,
-    secondary_button, text_input, virtual_list,
+    AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, IconSize, LineDecoration,
+    LineFlow, LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line,
+    flow_list, flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button,
+    icon_sized, jump_to_row, muted_text, press, press_if, pressable, range_background, ranged,
+    scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,14 +25,14 @@ use crate::element_ids::{
     DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
     FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
     REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
+    diff_note_marker_id, diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
-    AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
-    DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    FileState, FileStats, InspectionModel, InspectionStatus, LfsDownloadTarget, LineAnchor,
-    LineToken, RangeGesture, RowHeights, ThreadColumn, image_lfs_target, syntax_language,
-    uasset_lfs_target,
+    AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
+    DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
+    Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
+    LfsDownloadTarget, LineAnchor, LineToken, NoteLine, RangeGesture, RowHeights, ThreadColumn,
+    image_lfs_target, syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
@@ -92,6 +92,15 @@ pub struct AgentMarkers<'a> {
     pub suggestions: &'a [AgentSuggestionRow],
     pub on_open: &'a FocusAction,
     pub label: Option<&'static str>,
+}
+
+pub type LineMenuAction = Rc<dyn Fn(NoteLine, Point<Pixels>, &mut App)>;
+
+#[derive(Clone, Copy)]
+pub struct LineNotes<'a> {
+    pub model: &'a CodeNotesModel,
+    pub on_open: &'a ChoiceAction<String>,
+    pub on_menu: &'a LineMenuAction,
 }
 
 #[derive(Clone, Copy)]
@@ -155,6 +164,7 @@ pub struct DiffViewer<'a> {
     pub on_wrap: &'a FocusAction,
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
+    pub notes: Option<LineNotes<'a>>,
     pub on_thread: Option<&'a ThreadAction>,
     pub tickets: Option<TicketLinks<'a>>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
@@ -190,6 +200,49 @@ fn agent_marker(
             None => SharedString::from(suggestion.body.clone()),
         }),
     )
+}
+
+fn note_marker(file: usize, line: &NoteLine, on_open: &ChoiceAction<String>) -> Stateful<Div> {
+    let on_open = Rc::clone(on_open);
+    let path = line.path.clone();
+    pressable(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(theme::DIFF_BAR_WIDTH_PX))
+            .flex()
+            .items_center()
+            .child(icon_sized(IconName::MessageSquare, IconSize::Chip, theme::palette().accent)),
+        diff_note_marker_id(file, line.line),
+        press(move |_, _, cx| on_open(path.clone(), cx)),
+    )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .hint(copy::CODE_NOTES_MARKER_LABEL)
+}
+
+fn with_notes(row: Div, view: &DiffLineView, split_old: Option<bool>, props: &DiffViewer) -> Div {
+    let target = props.notes.filter(|_| split_old != Some(true)).and_then(|notes| {
+        let line = NoteLine {
+            path: props.model.new_path(view.file)?.to_owned(),
+            line: view.new_lineno?,
+            blob: props.model.new_blob_oid(view.file).map(str::to_owned),
+        };
+        Some((notes, line))
+    });
+    let Some((notes, line)) = target else {
+        return row;
+    };
+    let marker = notes
+        .model
+        .marked(&line.path, line.line, line.blob.as_deref())
+        .then(|| note_marker(view.file, &line, notes.on_open));
+    let on_menu = Rc::clone(notes.on_menu);
+    row.relative()
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            on_menu(line.clone(), event.position, cx)
+        })
+        .children(marker)
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -378,6 +431,7 @@ fn body_line(
     )
     .when(in_range, |row| row.bg(rgb(range_background(origin))))
     .children(agent_marker(view, split_old, props));
+    let content = with_notes(content, view, split_old, props);
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)
             .when(view.origin == DiffLineOrigin::Deletion, |row| {

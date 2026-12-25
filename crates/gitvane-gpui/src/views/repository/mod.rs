@@ -174,6 +174,7 @@ mod forward;
 mod amend_notices;
 mod bisect;
 mod code_index;
+mod code_notes;
 mod commands;
 mod commit_card;
 mod commit_suggestion;
@@ -607,6 +608,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     discards_modal: discards_modal::DiscardsModalState,
+    code_notes: code_notes::CodeNotesState,
     submodule_modal: modal_focus::ModalFocus,
     rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
@@ -903,6 +905,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             discards_modal: discards_modal::DiscardsModalState::new(cx),
+            code_notes: code_notes::CodeNotesState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
             rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
@@ -1080,6 +1083,7 @@ impl RepositoryView {
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.discards_modal_open()
+            || self.code_notes_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()

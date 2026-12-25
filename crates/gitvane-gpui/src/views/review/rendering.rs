@@ -235,6 +235,7 @@ impl Render for ReviewView {
                     on_open: &on_open_notes,
                     label: None,
                 }),
+                notes: None,
                 on_thread: Some(&on_thread),
                 review_mark: self.model.selected().map(|_| ReviewMarkControl {
                     on: self.model.selected_reviewed() == Some(true),

@@ -146,9 +146,19 @@ pub enum ReviewEvent {
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
-    OpenPreview { common: PathBuf, number: u64 },
-    OpenAgentRun { common: PathBuf, run: AgentRunId },
-    Submitted { target: ReviewTarget, verdict: ReviewVerdict },
+    OpenPreview {
+        common: PathBuf,
+        number: u64,
+    },
+    OpenAgentRun {
+        common: PathBuf,
+        run: AgentRunId,
+        thread: Option<shared_types::agent_bus::BusThreadId>,
+    },
+    Submitted {
+        target: ReviewTarget,
+        verdict: ReviewVerdict,
+    },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
 }
@@ -1277,6 +1287,21 @@ impl ReviewView {
                 self.write_thread(ThreadWrite::Minimize(at, classifier), cx)
             }
             ThreadIntent::SendToAgent(at) => self.bridge_comment_to_agent(at, cx),
+            ThreadIntent::OpenAgentThread(at) => match self.model.agent_bridge_fields(at) {
+                Ok((_, id, _)) => {
+                    if let Some(bridge) = self.model.diff().thread_ui().agent_thread(&id)
+                        && let Some(run) = bridge.receiving_run
+                        && let Some(linked) = &self.linked
+                    {
+                        cx.emit(ReviewEvent::OpenAgentRun {
+                            common: linked.common.clone(),
+                            run,
+                            thread: Some(bridge.thread_id.clone()),
+                        });
+                    }
+                }
+                Err(error) => self.report(copy::REVIEW_RUN_OPEN_FAILED, &error, cx),
+            },
         }
         cx.notify();
     }
@@ -1691,7 +1716,11 @@ impl ReviewView {
                 if let Some(run) = self.agent_runs.apply(intent)
                     && let Some(linked) = &self.linked
                 {
-                    cx.emit(ReviewEvent::OpenAgentRun { common: linked.common.clone(), run });
+                    cx.emit(ReviewEvent::OpenAgentRun {
+                        common: linked.common.clone(),
+                        run,
+                        thread: None,
+                    });
                 }
                 cx.notify();
             }

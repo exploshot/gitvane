@@ -256,13 +256,11 @@ impl AgentRunBackend {
                 return Ok(None);
             };
             let mailboxes = services.get_run_bus_mailboxes(bus.clone(), run_id).await?;
-            let principals: Vec<_> =
-                mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
             let mut conversation = Vec::new();
             let mut more_conversation = false;
             let mut before_seq = None;
             for _ in 0..=extra.conversation {
-                let page = bus.gui_run_conversation(run_id, &principals, before_seq).await?;
+                let page = bus.gui_run_conversation(run_id, before_seq).await?;
                 before_seq = page.rows.first().map(|entry| entry.message.seq);
                 conversation.splice(0..0, page.rows);
                 more_conversation = page.has_more;

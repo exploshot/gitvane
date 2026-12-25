@@ -42,6 +42,8 @@ const GENERATION_HELP: &str = "Claim generation required for acknowledgment";
 const MODE_HELP: &str = "Set the human mailbox mode";
 const REVIEW_REF_HELP: &str = "Review reference to bridge";
 const COMMENT_ID_HELP: &str = "Stable review comment identifier";
+const HEAD_HELP: &str = "Pull request head commit to find its author runs";
+const HEAD_VALUE: &str = "COMMIT";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
 const REQUEST_INVALID: &str = "bus send request is invalid";
@@ -66,6 +68,7 @@ const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
 const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
+const BRIDGE_HUMAN_ONLY: &str = "Saved in your messages; no agent can receive it";
 
 crate::value_enum! {
     pub enum BusMode => MailboxMode {
@@ -113,6 +116,8 @@ pub enum BusCommand {
     },
     #[command(about = BRIDGE_ABOUT)]
     Bridge {
+        #[arg(long, value_name = HEAD_VALUE, value_parser = crate::parse_text, help = HEAD_HELP)]
+        head: Option<String>,
         #[arg(value_parser = crate::parse_text, help = REVIEW_REF_HELP)]
         review_ref: String,
         #[arg(value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
@@ -167,7 +172,8 @@ impl BusCommand {
     pub fn requires_repository(&self) -> bool {
         matches!(
             self,
-            Self::Mailboxes { .. }
+            Self::Bridge { head: Some(_), .. }
+                | Self::Mailboxes { .. }
                 | Self::MailboxMode { .. }
                 | Self::Conversation { .. }
                 | Self::Held { .. }
@@ -191,6 +197,25 @@ pub async fn run_scoped(
     let store = Arc::new(store::open_cli_bus_sql_store(root)?);
     let service = BusService::new(store.bus()?);
     service.register_gui_human().await?;
+    if let BusCommand::Bridge { head: Some(head), review_ref, comment_id, body } = &command {
+        let found = workspace_runtime::agent_author::runs_behind_pull_request(
+            &store,
+            local.repository_path()?.to_owned(),
+            workspace_runtime::agent_author::PullRequestRef::Head(head.clone()),
+            None,
+        )
+        .await?
+        .ok_or_else(|| Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })?;
+        let bridge = service
+            .bridge_review_comment(
+                review_ref.clone(),
+                comment_id.clone(),
+                body.clone(),
+                found.runs.into_iter().map(|run| run.run_id).collect(),
+            )
+            .await?;
+        return Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge));
+    }
     let leases =
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
             .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
@@ -267,8 +292,12 @@ async fn run_with_services(
                 format!("{}\t{}\t{PENDING_STATE_LABEL}", field(&delivery_id.0), field(&human.0)),
             )
         }
-        BusCommand::Bridge { review_ref, comment_id, body } => {
-            let bridge = service.bridge_review_comment(review_ref, comment_id, body).await?;
+        BusCommand::Bridge { head, review_ref, comment_id, body } => {
+            if head.is_some() {
+                return Err(Error::RepositoryNotInSession { path: None }.into());
+            }
+            let bridge =
+                service.bridge_review_comment(review_ref, comment_id, body, Vec::new()).await?;
             Output::new(BRIDGE_COMMAND, &bridge, bridge_text(&bridge))
         }
         BusCommand::Mailboxes { run_id } => {
@@ -292,13 +321,8 @@ async fn run_with_services(
         }
         BusCommand::Conversation { run_id, before_seq } => {
             let run_id = AgentRunId::try_from(run_id)?;
-            let principals: Vec<_> = run_services(runs)?
-                .get_run_bus_mailboxes(service.clone(), run_id)
-                .await?
-                .into_iter()
-                .map(|mailbox| mailbox.principal_id)
-                .collect();
-            let page = service.gui_run_conversation(run_id, &principals, before_seq).await?;
+            run_services(runs)?.get_run_bus_mailboxes(service.clone(), run_id).await?;
+            let page = service.gui_run_conversation(run_id, before_seq).await?;
             Output::new(CONVERSATION_COMMAND, &page, conversation_text(&page))
         }
         BusCommand::Held { run_id, recipient, after_seq, limit } => {
@@ -450,10 +474,14 @@ fn receipt_text(receipt: &BusReceipt) -> String {
 }
 
 fn bridge_text(bridge: &BusReviewBridge) -> String {
-    format!(
+    let text = format!(
         "{}\t{}\t{}",
         field(&bridge.principal_id.0),
         field(&bridge.thread_id.0),
         field(&bridge.review_ref)
-    )
+    );
+    match bridge.receiving_run {
+        Some(run) => format!("{text}\trun={run}"),
+        None => format!("{text}\t{BRIDGE_HUMAN_ONLY}"),
+    }
 }

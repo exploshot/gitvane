@@ -185,6 +185,7 @@ pub struct BusSubscription {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BusReviewBridge {
+    pub receiving_run: Option<crate::AgentRunId>,
     pub principal_id: BusPrincipalId,
     pub thread_id: BusThreadId,
     pub review_ref: String,

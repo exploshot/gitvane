@@ -557,21 +557,33 @@ impl ReviewView {
             Ok(fields) => fields,
             Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
         };
-        let bridging = self.runtime.bridge_review_comment(review_ref, comment_id, body);
+        let target = self
+            .linked
+            .as_ref()
+            .zip(self.current_head())
+            .map(|(linked, head)| (linked.path.clone(), head));
+        let generation = self.model.generation();
+        let bridging =
+            self.runtime.bridge_review_comment(target, review_ref, comment_id.clone(), body);
         self.spawn_tracked(
             copy::JOB_BRIDGING_REVIEW_COMMENT,
             bridging,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(_) => view.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Info,
-                        copy::REVIEW_AGENT_BRIDGE_SENT,
-                        None,
-                        None,
-                        cx,
-                    )
-                }),
+                Ok(bridge) => {
+                    let text = if bridge.receiving_run.is_some() {
+                        copy::REVIEW_AGENT_BRIDGE_SENT
+                    } else {
+                        copy::REVIEW_AGENT_BRIDGE_SAVED
+                    };
+                    if view.model.admits(generation) {
+                        view.model.diff_mut().bridge_comment(comment_id, bridge);
+                    }
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
+                    });
+                    cx.notify();
+                }
                 Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
             },
         );

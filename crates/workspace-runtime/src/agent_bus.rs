@@ -128,6 +128,7 @@ impl BusService {
         let (principal_id, thread_id) =
             self.store.review_bridge(human.0, review_ref.clone()).await?;
         Ok(BusReviewBridge {
+            receiving_run: None,
             principal_id: BusPrincipalId(principal_id),
             thread_id: BusThreadId(thread_id),
             review_ref,
@@ -139,6 +140,7 @@ impl BusService {
         review_ref: String,
         comment_id: String,
         body: String,
+        runs: Vec<AgentRunId>,
     ) -> Result<BusReviewBridge> {
         if comment_id.is_empty()
             || comment_id.len() > BUS_MAX_IDEMPOTENCY_KEY_BYTES
@@ -146,19 +148,75 @@ impl BusService {
         {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
-        let bridge = self.review_bridge(review_ref).await?;
-        self.send(
-            bridge.principal_id.clone(),
-            SendBusMessageRequest {
-                thread_id: bridge.thread_id.clone(),
-                recipients: vec![self.gui_human()?],
-                kind: BusMessageKind::ReviewRequest,
-                body,
-                idempotency_key: comment_id,
-                parent_message_id: None,
-            },
-        )
-        .await?;
+        let mut bridge = self.review_bridge(review_ref).await?;
+        let human = self.gui_human()?;
+        let request = SendBusMessageRequest {
+            thread_id: bridge.thread_id.clone(),
+            recipients: vec![human.clone()],
+            kind: BusMessageKind::ReviewRequest,
+            body,
+            idempotency_key: comment_id,
+            parent_message_id: None,
+        };
+        validate_request(&request)?;
+        let now_ms = SystemBusClock.now_ms()?;
+        let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
+        let sender = bridge.principal_id.clone();
+        let human_id = human.0.clone();
+        let (outcome, receiving_run) = self
+            .store
+            .send_review_validated(
+                human.0.clone(),
+                StoredBusSendRequest {
+                    sender_id: sender.0.clone(),
+                    thread_id: request.thread_id.0.clone(),
+                    recipient_ids: vec![human.0.clone()],
+                    parent_id: None,
+                    idempotency_key: request.idempotency_key.clone(),
+                    window_start_ms,
+                    now_ms,
+                },
+                runs.into_iter().map(|run| run.to_hex()).collect(),
+                move |mut context| {
+                    let mut request = request.clone();
+                    if let Some(existing) = &context.existing {
+                        request.recipients =
+                            existing.recipient_ids.iter().cloned().map(BusPrincipalId).collect();
+                    } else {
+                        let mut recipient = None;
+                        for candidate in &context.recipients {
+                            if candidate.principal_id == human_id {
+                                continue;
+                            }
+                            let mode = mailbox_mode(
+                                candidate.mailbox_mode.as_deref().ok_or_else(storage_error)?,
+                            )?;
+                            let cap = candidate.pending_cap.ok_or_else(storage_error)?;
+                            if recipient.is_none()
+                                && mode != MailboxMode::Refuse
+                                && candidate.queued < cap
+                            {
+                                recipient = Some(candidate.principal_id.clone());
+                            }
+                        }
+                        request.recipients.extend(recipient.map(BusPrincipalId));
+                        context.recipients.retain(|recipient| {
+                            request.recipients.iter().any(|id| id.0 == recipient.principal_id)
+                        });
+                    }
+                    prepare_send(context, sender.clone(), request, now_ms)
+                },
+            )
+            .await?;
+        bridge.receiving_run = receiving_run.map(AgentRunId::try_from).transpose()?;
+        if !outcome.duplicate {
+            self.notify(&human.0)?;
+            if let Some(run) = bridge.receiving_run {
+                for mailbox in self.run_mailboxes(run).await? {
+                    self.notify_with_run(&mailbox.principal_id.0).await?;
+                }
+            }
+        }
         Ok(bridge)
     }
 
@@ -502,17 +560,15 @@ impl BusService {
     pub async fn gui_run_conversation(
         &self,
         run_id: AgentRunId,
-        run_principals: &[BusPrincipalId],
         before_seq: Option<i64>,
     ) -> Result<BusConversationPage> {
         let human = self.gui_human()?;
-        let senders = run_principals.iter().map(|principal| principal.0.clone()).collect();
         let rows = self
             .store
             .gui_run_conversation_page(
                 human.0.clone(),
                 steer_thread(run_id).0,
-                senders,
+                run_id.to_hex(),
                 before_seq,
                 BUS_MAX_PAGE + BUS_PAGE_PROBE,
             )

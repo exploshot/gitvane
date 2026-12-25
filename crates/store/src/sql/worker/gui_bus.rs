@@ -251,6 +251,24 @@ impl GuiBusStore {
         self.store.with_writer_state(move |_| bus::send_validated(&durable, &request, decide)).await
     }
 
+    pub async fn send_review_validated<F>(
+        &self,
+        human_id: String,
+        request: StoredBusSendRequest,
+        run_ids: Vec<String>,
+        decide: F,
+    ) -> Result<(StoredBusSendOutcome, Option<String>)>
+    where
+        F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
+    {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::send_review_validated(&durable, &human_id, &request, &run_ids, decide)
+            })
+            .await
+    }
+
     pub async fn bus_page(
         &self,
         recipient_id: String,
@@ -294,7 +312,7 @@ impl GuiBusStore {
         &self,
         human_id: String,
         thread_id: String,
-        sender_ids: Vec<String>,
+        run_id: String,
         before_seq: Option<i64>,
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
@@ -302,12 +320,7 @@ impl GuiBusStore {
         self.store
             .with_writer_state(move |_| {
                 bus::gui_run_conversation_page(
-                    &durable,
-                    &human_id,
-                    &thread_id,
-                    &sender_ids,
-                    before_seq,
-                    limit,
+                    &durable, &human_id, &thread_id, &run_id, before_seq, limit,
                 )
             })
             .await

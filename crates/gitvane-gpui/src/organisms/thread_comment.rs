@@ -266,6 +266,21 @@ impl ThreadFace<'_> {
                     ThreadIntent::Expand(at),
                 )
             }))
+            .children(
+                comment
+                    .node_id
+                    .as_ref()
+                    .and_then(|id| self.display.agent_threads.get(id))
+                    .and_then(|bridge| bridge.receiving_run)
+                    .map(|_| {
+                        self.control(
+                            index,
+                            ThreadControl::OpenAgentThread,
+                            copy::REVIEW_OPEN_AGENT_THREAD,
+                            ThreadIntent::OpenAgentThread(at),
+                        )
+                    }),
+            )
             .children(comment.can_bridge().then(|| {
                 self.icon_control(
                     index,

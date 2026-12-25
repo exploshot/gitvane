@@ -194,6 +194,22 @@ fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<S
     }
 }
 
+pub(super) async fn review_comment_runs(
+    store: &store::SqlStore,
+    repository: String,
+    head: String,
+) -> Result<Vec<shared_types::AgentRunId>> {
+    if is_remote_endpoint(&repository) {
+        return Ok(Vec::new());
+    }
+    let found = runs_behind_pull_request(store, repository, PullRequestRef::Head(head), None)
+        .await?
+        .ok_or_else(|| Error::AgentBus {
+            reason: shared_errors::AgentBusRejection::StorageUnavailable,
+        })?;
+    Ok(found.runs.into_iter().map(|run| run.run_id).collect())
+}
+
 impl RepositoryRuntime {
     pub fn pull_request_runs(
         &self,

@@ -217,3 +217,6 @@ mod worktree_inspection;
 mod worktree_overlap;
 #[path = "../written_markdown.rs"]
 mod written_markdown;
+
+#[path = "../status_bar.rs"]
+mod status_bar;

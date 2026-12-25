@@ -307,7 +307,9 @@ pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
 pub const THREAD_SEND_TO_AGENT: &str = "Add to agent messages";
 pub const JOB_BRIDGING_REVIEW_COMMENT: &str = "Adding the comment to the agent messages";
 pub const REVIEW_AGENT_BRIDGE_FAILED: &str = "Could not add the comment to the agent messages";
-pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Added the comment to the agent messages";
+pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Sent to the agent and saved in your messages";
+pub const REVIEW_AGENT_BRIDGE_SAVED: &str = "Saved in your messages; no agent can receive it";
+pub const REVIEW_OPEN_AGENT_THREAD: &str = "Open agent thread";
 
 pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
     match reaction {

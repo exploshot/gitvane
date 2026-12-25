@@ -588,8 +588,114 @@ async fn an_instruction_from_a_phone_opens_the_run_thread_and_shows_the_phone() 
         .await
         .expect("steer");
 
-    let shown = service.gui_run_conversation(run_id, &[], None).await.expect("conversation").rows;
+    let shown = service.gui_run_conversation(run_id, None).await.expect("conversation").rows;
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].message.sender, principal("phone-ab12"));
     assert_eq!(shown[0].receipts.len(), 1);
+}
+
+fn review_run(fixture: &Fixture, state: &str, mode: Option<(&str, i64)>) -> AgentRunId {
+    let run_id = AgentRunId::generate().expect("run id");
+    let id = run_id.to_hex();
+    let mut run = stored_run(&id, GROUP_ONE, state, false, None);
+    run.kind = "author".to_owned();
+    fixture.connection.put_run(&run).expect("author run");
+    fixture
+        .connection
+        .put_principal(&stored_principal(&id, AGENT_RUN_KIND, Some(&id), None, None, 0))
+        .expect("run mailbox principal");
+    if let Some((mode, pending_cap)) = mode {
+        fixture
+            .connection
+            .put_mailbox(&crate::bus_seed::StoredBusMailboxRow {
+                principal_id: id,
+                mode: mode.to_owned(),
+                pending_cap,
+                changed_at_ms: SEEDED_AT_MS,
+                revision: 0,
+            })
+            .expect("run mailbox");
+    }
+    run_id
+}
+
+async fn bridge(
+    fixture: &Fixture,
+    runs: Vec<AgentRunId>,
+) -> shared_types::agent_bus::BusReviewBridge {
+    fixture
+        .service
+        .bridge_review_comment(
+            "https://example.test/owner/repo/pull/7".to_owned(),
+            "comment-7".to_owned(),
+            "Please change this".to_owned(),
+            runs,
+        )
+        .await
+        .expect("bridge review comment")
+}
+
+#[tokio::test]
+async fn review_comment_reaches_newest_receiving_run() {
+    let fixture = fixture();
+    let human = fixture.service.register_gui_human().await.expect("human");
+    let older = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+    let newest = review_run(&fixture, RUN_QUEUED, Some(("hold", 50)));
+    let refused = review_run(&fixture, RUN_QUEUED, Some(("refuse", 50)));
+    let full = review_run(&fixture, RUN_QUEUED, Some(("accept", 0)));
+    let result = bridge(&fixture, vec![full, refused, newest, older]).await;
+    assert_eq!(result.receiving_run, Some(newest));
+    let messages = fixture.connection.messages().expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].provenance, "review_bridge");
+    let deliveries = fixture.connection.deliveries().expect("deliveries");
+    assert_eq!(deliveries.len(), 2);
+    assert!(deliveries.iter().any(|delivery| delivery.recipient_id == human.0));
+    assert!(
+        deliveries.iter().any(|delivery| {
+            delivery.recipient_id == newest.to_hex() && delivery.state == "held"
+        })
+    );
+    let conversation =
+        fixture.service.gui_run_conversation(newest, None).await.expect("run thread");
+    assert_eq!(conversation.rows.len(), 1);
+    assert_eq!(conversation.rows[0].message.thread_id, result.thread_id);
+}
+
+#[tokio::test]
+async fn review_comment_stays_with_human_when_no_run_can_receive() {
+    let fixture = fixture();
+    let human = fixture.service.register_gui_human().await.expect("human");
+    let refused = review_run(&fixture, RUN_QUEUED, Some(("refuse", 50)));
+    let absent = review_run(&fixture, RUN_QUEUED, None);
+    let terminal = review_run(&fixture, "completed", Some(("accept", 50)));
+    let full = review_run(&fixture, RUN_QUEUED, Some(("accept", 0)));
+    let result = bridge(&fixture, vec![refused, absent, terminal, full]).await;
+    assert_eq!(result.receiving_run, None);
+    let deliveries = fixture.connection.deliveries().expect("deliveries");
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].recipient_id, human.0);
+}
+
+#[tokio::test]
+async fn review_comment_retry_keeps_first_recipients() {
+    for initially_receiving in [false, true] {
+        let fixture = fixture();
+        fixture.service.register_gui_human().await.expect("human");
+        let original = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+        let first =
+            bridge(&fixture, if initially_receiving { vec![original] } else { Vec::new() }).await;
+        let newer = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+        fixture
+            .service
+            .set_run_mailbox_mode(original, principal(&original.to_hex()), MailboxMode::Refuse)
+            .await
+            .expect("mailbox changed");
+        let second = bridge(&fixture, vec![newer, original]).await;
+        assert_eq!(second, first);
+        assert_eq!(fixture.connection.messages().expect("messages").len(), 1);
+        let deliveries = fixture.connection.deliveries().expect("deliveries");
+        assert_eq!(deliveries.len(), if initially_receiving { 2 } else { 1 });
+        assert!(!deliveries.iter().any(|delivery| delivery.recipient_id == newer.to_hex()));
+    }
 }

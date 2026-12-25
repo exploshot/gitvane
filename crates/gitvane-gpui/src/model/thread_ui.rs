@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use shared_types::agent_bus::BusReviewBridge;
 use shared_types::provider::{
     ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction, ProviderReviewAction,
     ProviderThreadAnchor,
@@ -52,12 +53,14 @@ pub struct CommentPrompt {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadDisplay {
+    pub agent_threads: BTreeMap<String, BusReviewBridge>,
     pub expanded: BTreeSet<usize>,
     pub prompt: Option<CommentPrompt>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadUi {
+    agent_threads: BTreeMap<String, BusReviewBridge>,
     flipped: BTreeSet<usize>,
     expanded: BTreeSet<(usize, usize)>,
     prompt: Option<(usize, CommentPrompt)>,
@@ -146,7 +149,15 @@ impl ThreadUi {
             let (thread, comment) = comment_at(thread, prompt.comment)?;
             Some((thread, CommentPrompt { comment, ..prompt }))
         });
-        Self { flipped, expanded, prompt }
+        Self { flipped, expanded, prompt, agent_threads: self.agent_threads.clone() }
+    }
+
+    pub fn bridge_comment(&mut self, id: String, bridge: BusReviewBridge) {
+        self.agent_threads.insert(id, bridge);
+    }
+
+    pub fn agent_thread(&self, id: &str) -> Option<&BusReviewBridge> {
+        self.agent_threads.get(id)
     }
 
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {
@@ -171,6 +182,7 @@ impl ThreadUi {
 
     pub fn view(&self, thread: usize) -> ThreadDisplay {
         ThreadDisplay {
+            agent_threads: self.agent_threads.clone(),
             expanded: self
                 .expanded
                 .iter()

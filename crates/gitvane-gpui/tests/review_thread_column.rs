@@ -190,3 +190,81 @@ fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
         assert!(matches!(model.visible(jump..jump + 1), [DiffRow::File(_)]));
     }
 }
+
+struct AgentThreadHost {
+    block: ThreadBlock,
+    opened: Rc<std::cell::RefCell<Vec<gitvane_gpui::organisms::ThreadIntent>>>,
+}
+
+impl Render for AgentThreadHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let opened = self.opened.clone();
+        let action: gitvane_gpui::organisms::ThreadAction = Rc::new(move |intent, _| {
+            opened.borrow_mut().push(intent);
+        });
+        div().w_full().child(gitvane_gpui::organisms::inline_thread(
+            &self.block,
+            Some(&action),
+            None,
+        ))
+    }
+}
+
+#[gpui::test]
+fn a_sent_review_comment_opens_its_agent_thread_only_with_a_receiving_run(cx: &mut TestAppContext) {
+    use gitvane_gpui::element_ids::{ThreadControl, thread_control_id};
+    use gitvane_gpui::model::{CommentRef, ReviewThreadComment};
+    use gitvane_gpui::organisms::ThreadIntent;
+    use shared_types::agent_bus::{BusPrincipalId, BusReviewBridge, BusThreadId};
+    cx.update(gpui_component::init);
+    support::install_shortcuts(cx);
+    let mut thread = (*block(line(DiffSide::New)).thread).clone();
+    thread.comments.push(ReviewThreadComment {
+        node_id: Some("comment-7".to_owned()),
+        kind: None,
+        author: "You".into(),
+        picture: None,
+        bot: false,
+        association: None,
+        created_at: "now".into(),
+        edited: false,
+        body: "Please change this".into(),
+        segments: Vec::new(),
+        reactions: Vec::new(),
+        minimized: None,
+        permissions: None,
+        review_state: None,
+        viewer_can_dismiss: false,
+    });
+    let threads = vec![Arc::new(thread)];
+    let mut ui = ThreadUi::default();
+    let mut bridge = BusReviewBridge {
+        principal_id: BusPrincipalId("review".to_owned()),
+        thread_id: BusThreadId("review-thread".to_owned()),
+        review_ref: "review-7".to_owned(),
+        receiving_run: None,
+    };
+    ui.bridge_comment("comment-7".to_owned(), bridge.clone());
+    let mut row = block(line(DiffSide::New));
+    row.thread = threads[0].clone();
+    row.view = ui.view(0);
+    let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = opened.clone();
+    let (host, window) = cx.add_window_view(move |_, _| AgentThreadHost { block: row, opened });
+    support::redraw(window);
+    let button = thread_control_id(false, 0, 0, ThreadControl::OpenAgentThread).to_string();
+    assert!(support::bounds(window, button.clone()).is_none());
+    bridge.receiving_run = Some(shared_types::AgentRunId::generate().expect("run"));
+    ui.bridge_comment("comment-7".to_owned(), bridge);
+    ui = ui.carried_over(&threads, &threads);
+    host.update(window, |host, cx| {
+        host.block.view = ui.view(0);
+        cx.notify();
+    });
+    support::redraw(window);
+    crate::click_support::click(window, button);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![ThreadIntent::OpenAgentThread(CommentRef { thread: 0, comment: 0 })]
+    );
+}

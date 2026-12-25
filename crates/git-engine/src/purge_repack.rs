@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use git2::{ObjectType, Odb, Oid, Repository};
 use regex::bytes::Regex;
@@ -17,15 +17,21 @@ const OPERATION: &str = "purge_repack";
 const OBJECTS_DIR: &str = "objects";
 const PACK_DIR: &str = "pack";
 const MULTI_PACK_INDEX: &str = "pack/multi-pack-index";
+const MULTI_PACK_INDEX_DIR: &str = "pack/multi-pack-index.d";
+const MULTI_PACK_INDEX_SIDECAR_EXTENSIONS: [&str; 2] = ["bitmap", "rev"];
 const COMMIT_GRAPH: &str = "info/commit-graph";
 const COMMIT_GRAPH_CHAIN_DIR: &str = "info/commit-graphs";
 const SHALLOW_FILE: &str = "shallow";
 const GRAFTS_FILE: &str = "info/grafts";
 const GC_LOCK_FILE: &str = "gc.pid";
+const GC_LOCK_FILE_LOCK: &str = "gc.pid.lock";
+const GC_LOCK_STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
+const GC_LOCK_MAX_ATTEMPTS: usize = 8;
+const GC_LOCK_FIELD_SEPARATOR: char = ' ';
 const PACK_EXTENSION: &str = "pack";
 const KEEP_EXTENSION: &str = "keep";
 const PROMISOR_EXTENSION: &str = "promisor";
-const PACK_SIBLING_EXTENSIONS: [&str; 4] = ["pack", "idx", "bitmap", "rev"];
+const PACK_SIBLING_EXTENSIONS: [&str; 5] = ["pack", "idx", "bitmap", "rev", "mtimes"];
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const ORIG_HEAD_FILE: &str = "ORIG_HEAD";
 const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
@@ -60,12 +66,18 @@ const REFSTORAGE_EXTENSION: &str = "extensions.refstorage";
 const REFTABLE_VALUE: &str = "reftable";
 const EXTENSIONS_GLOB: &str = "extensions.*";
 const CHECKPOINT_STRIDE: usize = 512;
+const PACKBUILDER_AUTO_THREADS: u32 = 0;
+const REFLOGS_DIR: &str = "logs";
+const MAX_REFLOG_FILES_SCANNED: usize = 65_536;
+const MAX_REFLOG_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
 const GRAFTS_LINE_SEPARATOR: char = ' ';
 const ALTERNATES_FILE: &str = "info/alternates";
 const SPLIT_INDEX_EXTENSION_SIGNATURE: &[u8; 4] = b"link";
 const SPARSE_INDEX_CONFIG: &str = "core.sparseindex";
 const REUC_SIGNATURE: &[u8; 4] = b"REUC";
+const CACHE_TREE_SIGNATURE: &[u8; 4] = b"TREE";
+const CACHE_TREE_INVALID_COUNT: &str = "-1";
 const INDEX_SIGNATURE: &[u8; 4] = b"DIRC";
 const INDEX_HEADER_BYTES: usize = 12;
 const INDEX_FIXED_STAT_BYTES: usize = 40;
@@ -101,6 +113,17 @@ fn refused(reason: impl Into<String>) -> Error {
     Error::HistoryPurgeRefused { reason: reason.into() }
 }
 
+fn local_hostname() -> Result<String, Error> {
+    let mut buffer = vec![0_u8; 256];
+    let result =
+        unsafe { libc::gethostname(buffer.as_mut_ptr().cast::<libc::c_char>(), buffer.len()) };
+    if result != 0 {
+        return Err(refused(std::io::Error::last_os_error().to_string()));
+    }
+    let nul = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    Ok(String::from_utf8_lossy(&buffer[..nul]).into_owned())
+}
+
 struct GcLock {
     path: PathBuf,
     held: bool,
@@ -109,42 +132,82 @@ struct GcLock {
 impl GcLock {
     fn acquire(commondir: &Path) -> Result<Self, Error> {
         let path = commondir.join(GC_LOCK_FILE);
-        if Self::try_create(&path)? {
-            return Ok(Self { path, held: true });
-        }
-        if Self::stale(&path)? {
-            fs::remove_file(&path).map_err(|error| refused(error.to_string()))?;
-            if Self::try_create(&path)? {
+        let lock_path = commondir.join(GC_LOCK_FILE_LOCK);
+        for _ in 0..GC_LOCK_MAX_ATTEMPTS {
+            if Self::try_claim(&path, &lock_path)? {
                 return Ok(Self { path, held: true });
             }
+            if !Self::stale(&path)? {
+                return Err(refused(format!(
+                    "another repack or gc already holds {}",
+                    path.display()
+                )));
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(refused(error.to_string())),
+            }
         }
-        Err(refused(format!("another repack or gc already holds {}", path.display())))
+        Err(refused(format!("could not claim {} after repeated contention", path.display())))
     }
 
-    fn try_create(path: &Path) -> Result<bool, Error> {
-        match fs::OpenOptions::new().write(true).create_new(true).open(path) {
-            Ok(mut file) => {
-                use std::io::Write;
-                write!(file, "{}", std::process::id())
-                    .map_err(|error| refused(error.to_string()))?;
-                file.sync_all().map_err(|error| refused(error.to_string()))?;
+    fn try_claim(path: &Path, lock_path: &Path) -> Result<bool, Error> {
+        let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(lock_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) => return Err(refused(error.to_string())),
+        };
+        let hostname = local_hostname()?;
+        write!(file, "{}{GC_LOCK_FIELD_SEPARATOR}{hostname}", std::process::id())
+            .map_err(|error| refused(error.to_string()))?;
+        file.sync_all().map_err(|error| refused(error.to_string()))?;
+        drop(file);
+        match fs::hard_link(lock_path, path) {
+            Ok(()) => {
+                fs::remove_file(lock_path).map_err(|error| refused(error.to_string()))?;
                 Ok(true)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(refused(error.to_string())),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                fs::remove_file(lock_path).map_err(|error| refused(error.to_string()))?;
+                Ok(false)
+            }
+            Err(error) => {
+                let _ = fs::remove_file(lock_path);
+                Err(refused(error.to_string()))
+            }
         }
     }
 
     #[cfg(unix)]
     fn stale(path: &Path) -> Result<bool, Error> {
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(refused(error.to_string())),
+        };
+        let age_exceeded = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|elapsed| elapsed >= GC_LOCK_STALE_AFTER);
+        if age_exceeded {
+            return Ok(true);
+        }
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
             Err(error) => return Err(refused(error.to_string())),
         };
-        let Ok(pid) = text.trim().parse::<i32>() else {
+        let Some((pid_text, host_text)) = text.split_once(GC_LOCK_FIELD_SEPARATOR) else {
             return Ok(false);
         };
+        let Ok(pid) = pid_text.trim().parse::<i32>() else {
+            return Ok(false);
+        };
+        if host_text.trim() != local_hostname()? {
+            return Ok(false);
+        }
         let signalled = unsafe { libc::kill(pid, 0) };
         let no_such_process =
             signalled != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
@@ -202,6 +265,20 @@ fn collect_graft_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(),
 struct RepositoryMode {
     partial_clone: bool,
     reftable: bool,
+}
+
+pub(crate) fn is_partial_clone(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let mut entries =
+        config.entries(Some(EXTENSIONS_GLOB)).map_err(|error| git_err(OPERATION, error))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(OPERATION, error))?;
+        let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.eq_ignore_ascii_case(PARTIAL_CLONE_EXTENSION) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn detect_repository_mode(repo: &Repository) -> Result<RepositoryMode, Error> {
@@ -349,6 +426,17 @@ impl<'repo> Walker<'repo> {
         (self.reachable, self.commits)
     }
 
+    pub(crate) fn enqueue_best_effort(&mut self, oid: Oid) -> Result<(), Error> {
+        if self.reachable.contains(&oid) {
+            return Ok(());
+        }
+        let exists = self.repo.odb().map_err(|error| git_err(OPERATION, error))?.exists(oid);
+        if !exists {
+            return Ok(());
+        }
+        self.enqueue(oid)
+    }
+
     pub(crate) fn enqueue(&mut self, oid: Oid) -> Result<(), Error> {
         if self.reachable.contains(&oid) {
             return Ok(());
@@ -483,10 +571,7 @@ fn read_multi_oid_file(
     for line in text.lines().filter(|line| !line.is_empty()) {
         let field = if first_field_only {
             let mut parts = line.splitn(2, ['\t', ' ']);
-            match parts.next() {
-                Some(field) => field,
-                None => line,
-            }
+            parts.next().ok_or_else(|| refused(format!("unreadable {name} entry")))?
         } else {
             line
         };
@@ -673,10 +758,75 @@ fn collect_reuc_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> Result
     Ok(())
 }
 
-fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<Vec<Oid>, Error> {
+fn find_line_feed(bytes: &[u8], from: usize) -> Result<usize, Error> {
+    bytes
+        .get(from..)
+        .and_then(|slice| slice.iter().position(|&byte| byte == b'\n'))
+        .map(|position| position + from)
+        .ok_or_else(|| refused("cache-tree entry is not newline-terminated"))
+}
+
+fn read_line_terminated(bytes: &[u8], cursor: usize) -> Result<(&str, usize), Error> {
+    let newline = find_line_feed(bytes, cursor)?;
+    let text = std::str::from_utf8(&bytes[cursor..newline])
+        .map_err(|_| refused("cache-tree entry is not valid UTF-8"))?;
+    Ok((text, newline + 1))
+}
+
+fn collect_cache_tree_oids(body: &[u8], oid_len: usize, oids: &mut Vec<Oid>) -> Result<(), Error> {
+    let mut cursor = 0usize;
+    let mut pending_siblings = vec![1usize];
+    while let Some(top) = pending_siblings.last_mut() {
+        if *top == 0 {
+            pending_siblings.pop();
+            continue;
+        }
+        *top -= 1;
+        cursor = skip_nul_terminated(body, cursor)?;
+        let (line, next) = read_line_terminated(body, cursor)?;
+        let Some((count_text, subtree_text)) = line.split_once(GRAFTS_LINE_SEPARATOR) else {
+            return Err(refused("cache-tree entry is missing the subtree count"));
+        };
+        cursor = next;
+        let subtrees: usize = subtree_text.parse().map_err(|_| {
+            refused(format!("cache-tree entry has invalid subtree count {subtree_text}"))
+        })?;
+        if count_text == CACHE_TREE_INVALID_COUNT {
+            if subtrees > 0 {
+                pending_siblings.push(subtrees);
+            }
+            continue;
+        }
+        let count: i64 = count_text
+            .parse()
+            .map_err(|_| refused(format!("cache-tree entry has invalid count {count_text}")))?;
+        if count < 0 {
+            return Err(refused(format!("cache-tree entry has invalid count {count_text}")));
+        }
+        let end = cursor
+            .checked_add(oid_len)
+            .ok_or_else(|| refused("cache-tree extension size overflow"))?;
+        let raw = body.get(cursor..end).ok_or_else(|| refused("cache-tree extension truncated"))?;
+        oids.push(Oid::from_bytes(raw).map_err(|error| git_err(OPERATION, error))?);
+        cursor = end;
+        if subtrees > 0 {
+            pending_siblings.push(subtrees);
+        }
+    }
+    Ok(())
+}
+
+struct IndexRoots {
+    reuc: Vec<Oid>,
+    cache_tree: Vec<Oid>,
+}
+
+fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<IndexRoots, Error> {
     let metadata = match fs::metadata(index_path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(IndexRoots { reuc: Vec::new(), cache_tree: Vec::new() });
+        }
         Err(error) => return Err(refused(error.to_string())),
     };
     if metadata.len() > MAX_INDEX_FILE_BYTES {
@@ -694,7 +844,8 @@ fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<Vec<Oid
         cursor = skip_index_entry(&bytes, cursor, version, oid_len)?;
     }
     let checksum_len = index_checksum_len(oid_len);
-    let mut oids = Vec::new();
+    let mut reuc = Vec::new();
+    let mut cache_tree = Vec::new();
     while cursor + EXTENSION_HEADER_BYTES + checksum_len <= bytes.len() {
         let signature =
             bytes.get(cursor..cursor + 4).ok_or_else(|| refused("index file truncated"))?;
@@ -709,11 +860,14 @@ fn index_extension_roots(repo: &Repository, index_path: &Path) -> Result<Vec<Oid
             return Err(refused("split index is not supported"));
         }
         if signature == REUC_SIGNATURE {
-            collect_reuc_oids(&bytes[body_start..body_end], oid_len, &mut oids)?;
+            collect_reuc_oids(&bytes[body_start..body_end], oid_len, &mut reuc)?;
+        }
+        if signature == CACHE_TREE_SIGNATURE {
+            collect_cache_tree_oids(&bytes[body_start..body_end], oid_len, &mut cache_tree)?;
         }
         cursor = body_end;
     }
-    Ok(oids)
+    Ok(IndexRoots { reuc, cache_tree })
 }
 
 fn collect_worktree_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
@@ -758,8 +912,12 @@ fn collect_worktree_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<
             walker.enqueue(entry.id)?;
         }
         if let Some(index_path) = index.path().map(Path::to_path_buf) {
-            for oid in index_extension_roots(&worktree_repo, &index_path)? {
+            let roots = index_extension_roots(&worktree_repo, &index_path)?;
+            for oid in roots.reuc {
                 walker.enqueue(oid)?;
+            }
+            for oid in roots.cache_tree {
+                walker.enqueue_best_effort(oid)?;
             }
         }
     }
@@ -779,39 +937,6 @@ fn enqueue_replace_target(
     walker.enqueue(oid)
 }
 
-fn reflog_file_path(gitdir: &Path, name_bytes: &[u8]) -> PathBuf {
-    gitdir.join("logs").join(OsStr::from_bytes(name_bytes))
-}
-
-fn walk_reflog_bytes(
-    walker: &mut Walker<'_>,
-    repo: &Repository,
-    gitdir: &Path,
-    name_bytes: &[u8],
-) -> Result<(), Error> {
-    let path = reflog_file_path(gitdir, name_bytes);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(refused(error.to_string())),
-    };
-    for line in bytes.split(|&byte| byte == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let mut fields = line.splitn(3, |&byte| byte == b' ');
-        let (Some(old_hex), Some(new_hex)) = (fields.next(), fields.next()) else { continue };
-        for hex in [old_hex, new_hex] {
-            let Ok(text) = std::str::from_utf8(hex) else { continue };
-            let Ok(oid) = parse_repository_oid(repo, text) else { continue };
-            if !oid.is_zero() {
-                walker.enqueue(oid)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn resolved_reference_target(reference: &git2::Reference<'_>) -> Result<Option<Oid>, Error> {
     if let Some(oid) = reference.target() {
         return Ok(Some(oid));
@@ -823,12 +948,7 @@ fn resolved_reference_target(reference: &git2::Reference<'_>) -> Result<Option<O
     }
 }
 
-fn collect_ref_roots(
-    walker: &mut Walker<'_>,
-    repo: &Repository,
-    reftable: bool,
-) -> Result<(), Error> {
-    let gitdir = repo.path().to_path_buf();
+fn collect_ref_roots(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         if let Some(oid) = resolved_reference_target(&reference)? {
@@ -836,29 +956,85 @@ fn collect_ref_roots(
         }
         let name_bytes = reference.name_bytes().to_vec();
         enqueue_replace_target(walker, repo, &name_bytes)?;
-        match std::str::from_utf8(&name_bytes) {
-            Ok(name) => {
-                let reflog = match repo.reflog(name) {
-                    Ok(reflog) => Some(reflog),
-                    Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-                    Err(error) => return Err(git_err(OPERATION, error)),
-                };
-                if let Some(reflog) = reflog {
-                    for entry in reflog.iter() {
-                        for oid in [entry.id_old(), entry.id_new()] {
-                            if !oid.is_zero() {
-                                walker.enqueue(oid)?;
-                            }
-                        }
-                    }
-                }
+    }
+    Ok(())
+}
+
+fn reflog_directory_files(root: &Path, scanned: &mut usize) -> Result<Vec<PathBuf>, Error> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(refused(error.to_string())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| refused(error.to_string()))?;
+            let file_type = entry.file_type().map_err(|error| refused(error.to_string()))?;
+            let path = entry.path();
+            if file_type.is_dir() {
+                pending.push(path);
+                continue;
             }
-            Err(_) if reftable => {
-                return Err(refused(
-                    "reftable repositories with a non-UTF-8 ref name are not supported by purge",
-                ));
+            if !file_type.is_file() {
+                continue;
             }
-            Err(_) => walk_reflog_bytes(walker, repo, &gitdir, &name_bytes)?,
+            *scanned += 1;
+            if *scanned > MAX_REFLOG_FILES_SCANNED {
+                return Err(refused("too many reflog files to scan safely"));
+            }
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+fn parse_reflog_bytes(
+    walker: &mut Walker<'_>,
+    repo: &Repository,
+    bytes: &[u8],
+    source: &Path,
+) -> Result<(), Error> {
+    for line in bytes.split(|&byte| byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = line.splitn(3, |&byte| byte == b' ');
+        let old_hex = fields
+            .next()
+            .ok_or_else(|| refused(format!("unreadable reflog line in {}", source.display())))?;
+        let new_hex = fields
+            .next()
+            .ok_or_else(|| refused(format!("unreadable reflog line in {}", source.display())))?;
+        for hex in [old_hex, new_hex] {
+            let text = std::str::from_utf8(hex).map_err(|_| {
+                refused(format!("reflog entry in {} is not valid UTF-8", source.display()))
+            })?;
+            let oid = parse_repository_oid(repo, text)
+                .map_err(|_| refused(format!("unreadable reflog oid in {}", source.display())))?;
+            if !oid.is_zero() {
+                walker.enqueue(oid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_raw_reflogs(walker: &mut Walker<'_>, repo: &Repository) -> Result<(), Error> {
+    let mut scanned = 0usize;
+    for (worktree_repo, gitdir) in each_worktree_gitdir(repo)? {
+        let logs_root = gitdir.join(REFLOGS_DIR);
+        for path in reflog_directory_files(&logs_root, &mut scanned)? {
+            let metadata = fs::metadata(&path).map_err(|error| refused(error.to_string()))?;
+            if metadata.len() > MAX_REFLOG_FILE_BYTES {
+                return Err(refused(format!(
+                    "reflog {} exceeds the scan size bound",
+                    path.display()
+                )));
+            }
+            let bytes = fs::read(&path).map_err(|error| refused(error.to_string()))?;
+            parse_reflog_bytes(walker, &worktree_repo, &bytes, &path)?;
         }
     }
     Ok(())
@@ -870,11 +1046,17 @@ pub(crate) fn plan(
 ) -> Result<RepackPlan, Error> {
     let lock = GcLock::acquire(repo.commondir())?;
     let mode = detect_repository_mode(repo)?;
+    if mode.reftable {
+        return Err(refused(
+            "reftable repositories are not supported by purge: reflog-based roots cannot be read from the reftable log format",
+        ));
+    }
     let (pack_candidates, pack_snapshots) = snapshot_packs(repo)?;
     let loose_candidates = snapshot_loose(repo)?;
     let shallow = shallow_boundaries(repo)?;
     let mut walker = Walker::with_partial_clone(repo, shallow, mode.partial_clone);
-    collect_ref_roots(&mut walker, repo, mode.reftable)?;
+    collect_ref_roots(&mut walker, repo)?;
+    collect_raw_reflogs(&mut walker, repo)?;
     collect_worktree_roots(&mut walker, repo)?;
     collect_graft_roots(&mut walker, repo)?;
     walker.drain(checkpoint)?;
@@ -898,10 +1080,30 @@ pub(crate) fn plan(
     })
 }
 
-fn unchanged(path: &Path, expected_modified: SystemTime, expected_len: u64) -> bool {
-    let Ok(metadata) = fs::symlink_metadata(path) else { return false };
-    let Ok(modified) = metadata.modified() else { return false };
-    modified == expected_modified && metadata.len() == expected_len
+fn unchanged(path: &Path, expected_modified: SystemTime, expected_len: u64) -> Result<bool, Error> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    let modified = metadata.modified().map_err(|error| refused(error.to_string()))?;
+    Ok(modified == expected_modified && metadata.len() == expected_len)
+}
+
+fn remove_file_if_present(path: &Path) -> Result<(), Error> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(refused(error.to_string())),
+    }
+}
+
+fn remove_dir_if_present(path: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(refused(error.to_string())),
+    }
 }
 
 fn alternate_object_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
@@ -952,6 +1154,7 @@ fn write_pack(repo: &Repository, reachable: &[Oid]) -> Result<(), Error> {
         reachable.iter().copied().filter(|oid| is_local_object(repo, &alternates, *oid)).collect();
     if !local.is_empty() {
         let mut builder = repo.packbuilder().map_err(|error| git_err(OPERATION, error))?;
+        builder.set_threads(PACKBUILDER_AUTO_THREADS);
         for oid in &local {
             builder.insert_object(*oid, None).map_err(|error| missing_object(*oid, error))?;
         }
@@ -995,19 +1198,13 @@ fn sync_new_pack(directory: &Path, name: Option<&[u8]>) -> Result<(), Error> {
 fn remove_stale_derived_indexes(repo: &Repository) -> Result<(), Error> {
     let objects = repo.commondir().join(OBJECTS_DIR);
     for relative in [MULTI_PACK_INDEX, COMMIT_GRAPH] {
-        let path = objects.join(relative);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(refused(error.to_string())),
-        }
+        remove_file_if_present(&objects.join(relative))?;
     }
-    let chain_dir = objects.join(COMMIT_GRAPH_CHAIN_DIR);
-    match fs::remove_dir_all(&chain_dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(refused(error.to_string())),
+    for extension in MULTI_PACK_INDEX_SIDECAR_EXTENSIONS {
+        remove_file_if_present(&objects.join(format!("{MULTI_PACK_INDEX}.{extension}")))?;
     }
+    remove_dir_if_present(&objects.join(COMMIT_GRAPH_CHAIN_DIR))?;
+    remove_dir_if_present(&objects.join(MULTI_PACK_INDEX_DIR))?;
     Ok(())
 }
 
@@ -1016,17 +1213,12 @@ fn delete_old_packs(old_packs: &[PathBuf], snapshots: &[PackSnapshot]) -> Result
         let Some((_, modified, len)) = snapshots.iter().find(|(path, _, _)| path == pack) else {
             continue;
         };
-        if !unchanged(pack, *modified, *len) {
+        if !unchanged(pack, *modified, *len)? {
             continue;
         }
         let stem = pack.with_extension("");
         for extension in PACK_SIBLING_EXTENSIONS {
-            let sibling = stem.with_extension(extension);
-            match fs::remove_file(&sibling) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(refused(error.to_string())),
-            }
+            remove_file_if_present(&stem.with_extension(extension))?;
         }
     }
     Ok(())
@@ -1040,14 +1232,10 @@ fn delete_loose(
     for oid in loose {
         let Some((modified, len)) = snapshots.get(oid) else { continue };
         let path = loose_object_path(repo, *oid);
-        if !unchanged(&path, *modified, *len) {
+        if !unchanged(&path, *modified, *len)? {
             continue;
         }
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(refused(error.to_string())),
-        }
+        remove_file_if_present(&path)?;
     }
     Ok(())
 }

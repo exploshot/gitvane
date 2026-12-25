@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git_engine::{bundle_create, bundle_fetch, bundle_verify};
+use git_engine::{GitEnvironmentPolicy, bundle_create, bundle_fetch, bundle_verify};
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest};
@@ -22,6 +22,7 @@ const REFUSED_DESTINATIONS: [&str; 7] = [
 ];
 const ALLOWED_DESTINATION: &str = "refs/heads/*:refs/remotes/bundle/*";
 const PACK_MAGIC: &[u8; 4] = b"PACK";
+const ENV: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
 
 struct Pair {
     target: String,
@@ -46,7 +47,7 @@ fn pair(name: &str) -> Pair {
 fn fetch(pair: &Pair, refspec: &str) -> Result<(), Error> {
     let request =
         BundleFetchRequest { file: pair.file.clone(), refspecs: vec![refspec.to_owned()] };
-    bundle_fetch(&pair.target, &request).map(drop)
+    bundle_fetch(&pair.target, &request, ENV).map(drop)
 }
 
 fn read_bundle_header(path: &Path) -> (Vec<String>, Vec<(String, String)>) {
@@ -210,6 +211,7 @@ fn verify_refuses_a_truncated_bundle() {
     let error = bundle_fetch(
         &pair.target,
         &BundleFetchRequest { file: pair.file.clone(), refspecs: Vec::new() },
+        ENV,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
@@ -225,6 +227,7 @@ fn verify_refuses_a_bundle_with_an_overflowing_pack_object_count() {
     let error = bundle_fetch(
         &pair.target,
         &BundleFetchRequest { file: pair.file.clone(), refspecs: Vec::new() },
+        ENV,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
@@ -240,6 +243,7 @@ fn verify_refuses_a_bundle_with_a_corrupted_trailing_checksum() {
     let error = bundle_fetch(
         &pair.target,
         &BundleFetchRequest { file: pair.file.clone(), refspecs: Vec::new() },
+        ENV,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
@@ -308,7 +312,15 @@ fn create_matches_real_git_header_for_every_argument_form() {
     repo.reference("refs/remotes/origin/main", base, true, "seed").unwrap();
     repo.reference_symbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/main", true, "seed")
         .unwrap();
-    commit_staged_to(&repo, Some("refs/heads/ahead"), &[base], "ahead", &test_signature());
+    let ahead =
+        commit_staged_to(&repo, Some("refs/heads/ahead"), &[base], "ahead", &test_signature());
+    commit_staged_to(
+        &repo,
+        Some("refs/heads/merged"),
+        &[base, ahead],
+        "merge both sides",
+        &test_signature(),
+    );
 
     let cases = vec![
         ArgumentFormCase {
@@ -377,8 +389,14 @@ fn create_matches_real_git_header_for_every_argument_form() {
             all: false,
             git_args: vec!["ahead^!".to_owned()],
         },
+        ArgumentFormCase {
+            label: "caret_at_merge_parents",
+            revisions: vec!["merged^@".to_owned()],
+            all: false,
+            git_args: vec!["merged^@".to_owned()],
+        },
     ];
-    assert_eq!(cases.len(), 11, "argument-form table must cover every case under review");
+    assert_eq!(cases.len(), 12, "argument-form table must cover every case under review");
 
     for case in cases {
         let mine = mine_bundle_header(
@@ -462,4 +480,87 @@ fn verify_reads_back_an_untouched_bundle() {
     let head_lines = report.heads.iter().filter(|head| head.ref_name == "HEAD").count();
     assert_eq!(branch_heads, 1, "{:?}", report.heads);
     assert_eq!(head_lines, 1, "{:?}", report.heads);
+}
+
+#[test]
+fn fetch_refuses_a_bundle_whose_pack_is_missing_the_commits_tree() {
+    let source_path = scratch_repo_path("bundle-missing-tree-source");
+    let source = Repository::init(&source_path).unwrap();
+    write_file(&source_path, FILE, CONTENT);
+    stage_all(&source);
+    let commit = commit_all(&source, "only commit", None);
+
+    let target_path = scratch_repo_path("bundle-missing-tree-target");
+    Repository::init(&target_path).unwrap();
+
+    let mut builder = source.packbuilder().unwrap();
+    builder.insert_object(commit, None).unwrap();
+    let mut buf = git2::Buf::new();
+    builder.write_buf(&mut buf).unwrap();
+
+    let mut header = Vec::new();
+    header.extend_from_slice(b"# v2 git bundle\n");
+    header.extend_from_slice(format!("{commit} refs/heads/hostile\n").as_bytes());
+    header.push(b'\n');
+    header.extend_from_slice(&buf);
+    let bundle_path = source_path.join("hostile.bundle");
+    std::fs::write(&bundle_path, &header).unwrap();
+
+    let request = BundleFetchRequest {
+        file: bundle_path.to_str().unwrap().to_owned(),
+        refspecs: vec!["refs/heads/hostile:refs/remotes/bundle/hostile".to_owned()],
+    };
+    let error = bundle_fetch(target_path.to_str().unwrap(), &request, ENV).unwrap_err();
+    assert!(matches!(error, Error::BundleRefused { .. }), "{error}");
+
+    let target = Repository::open(&target_path).unwrap();
+    assert_eq!(
+        target.references().unwrap().count(),
+        0,
+        "no ref may move when the bundle's reachable objects are incomplete"
+    );
+}
+
+#[test]
+fn fetch_into_a_shallow_repository_succeeds() {
+    let source_path = scratch_repo_path("bundle-shallow-source");
+    let source = Repository::init(&source_path).unwrap();
+    write_file(&source_path, FILE, CONTENT);
+    stage_all(&source);
+    commit_all(&source, "first", None);
+    write_file(&source_path, FILE, "second\n");
+    stage_all(&source);
+    commit_all(&source, "second", None);
+
+    let target_path = scratch_repo_path("bundle-shallow-target");
+    std::fs::remove_dir_all(&target_path).ok();
+    run_real_git(
+        source_path.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            source_path.to_str().unwrap(),
+            target_path.to_str().unwrap(),
+        ],
+    );
+    assert!(target_path.join(".git/shallow").exists(), "the target clone must be shallow");
+
+    write_file(&source_path, FILE, "third\n");
+    stage_all(&source);
+    let third = commit_all(&source, "third", None);
+    let bundle_path = source_path.join(BUNDLE_FILE);
+    let request = BundleCreateRequest {
+        file: bundle_path.to_str().unwrap().to_owned(),
+        revisions: Vec::new(),
+        all: true,
+    };
+    bundle_create(source_path.to_str().unwrap(), &request).unwrap();
+
+    let fetch_request =
+        BundleFetchRequest { file: bundle_path.to_str().unwrap().to_owned(), refspecs: Vec::new() };
+    bundle_fetch(target_path.to_str().unwrap(), &fetch_request, ENV).unwrap();
+    let target = Repository::open(&target_path).unwrap();
+    assert!(target.find_commit(third).is_ok(), "the shallow target must gain the new commit");
 }

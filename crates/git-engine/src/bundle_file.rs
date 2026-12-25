@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use git2::{Object, ObjectFormat, Oid, Repository};
@@ -29,9 +29,80 @@ const DOUBLE_DOT: &str = "..";
 const HEADS_NAMESPACE: &str = "refs/heads/";
 const TAGS_NAMESPACE: &str = "refs/tags/";
 const REMOTES_NAMESPACE: &str = "refs/remotes/";
+const PACKBUILDER_AUTO_THREADS: u32 = 0;
 
 fn refused(file: &str, detail: impl Into<String>) -> Error {
     Error::BundleRefused { file: file.to_owned(), detail: detail.into() }
+}
+
+const MAX_HEADER_BYTES: usize = 1024 * 1024;
+const NOT_A_BUNDLE: &str = "not a git bundle";
+const SHA1_HEX_LEN: usize = 40;
+const SHA256_HEX_LEN: usize = 64;
+
+pub(crate) struct BundleHeader {
+    pub(crate) prerequisites: Vec<Oid>,
+    pub(crate) heads: Vec<(Vec<u8>, Oid)>,
+    pub(crate) sha256: bool,
+    pub(crate) pack_offset: u64,
+}
+
+fn parse_bundle_oid(hex: &str, sha256: bool, file: &str) -> Result<Oid, Error> {
+    let expected_len = if sha256 { SHA256_HEX_LEN } else { SHA1_HEX_LEN };
+    if hex.len() != expected_len || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(refused(file, format!("{hex} is not a valid object id for this bundle")));
+    }
+    let format = if sha256 { ObjectFormat::Sha256 } else { ObjectFormat::Sha1 };
+    Oid::from_str_ext(hex, format)
+        .map_err(|_| refused(file, format!("{hex} is not a valid object id")))
+}
+
+pub(crate) fn read_header(path: &Path, file: &str) -> Result<BundleHeader, Error> {
+    let mut handle = File::open(path).map_err(|error| refused(file, error.to_string()))?;
+    let mut buffer = vec![0_u8; MAX_HEADER_BYTES];
+    let read = handle.read(&mut buffer).map_err(|error| refused(file, error.to_string()))?;
+    buffer.truncate(read);
+    let sha256 = if buffer.starts_with(V3_MAGIC) {
+        true
+    } else if buffer.starts_with(V2_MAGIC) {
+        false
+    } else {
+        return Err(refused(file, NOT_A_BUNDLE));
+    };
+    let mut cursor = if sha256 { V3_MAGIC.len() } else { V2_MAGIC.len() };
+    if sha256 && buffer.get(cursor..).is_some_and(|rest| rest.starts_with(SHA256_CAPABILITY)) {
+        cursor += SHA256_CAPABILITY.len();
+    }
+    let mut prerequisites = Vec::new();
+    let mut heads = Vec::new();
+    loop {
+        let rest = buffer.get(cursor..).ok_or_else(|| refused(file, NOT_A_BUNDLE))?;
+        let newline = rest.iter().position(|&byte| byte == LINE_FEED).ok_or_else(|| {
+            refused(file, "bundle header is not newline-terminated within the scan bound")
+        })?;
+        let line = &rest[..newline];
+        cursor += newline + 1;
+        if line.is_empty() {
+            break;
+        }
+        if line[0] == PREREQUISITE_MARK {
+            let body = &line[1..];
+            let space = body.iter().position(|&byte| byte == FIELD_SPACE).unwrap_or(body.len());
+            let hex = std::str::from_utf8(&body[..space])
+                .map_err(|_| refused(file, "bundle prerequisite is not valid UTF-8"))?;
+            prerequisites.push(parse_bundle_oid(hex, sha256, file)?);
+            continue;
+        }
+        let space = line
+            .iter()
+            .position(|&byte| byte == FIELD_SPACE)
+            .ok_or_else(|| refused(file, "bundle head line is missing a name"))?;
+        let hex = std::str::from_utf8(&line[..space])
+            .map_err(|_| refused(file, "bundle head oid is not valid UTF-8"))?;
+        let oid = parse_bundle_oid(hex, sha256, file)?;
+        heads.push((line[space + 1..].to_vec(), oid));
+    }
+    Ok(BundleHeader { prerequisites, heads, sha256, pack_offset: cursor as u64 })
 }
 
 #[derive(Default)]
@@ -197,6 +268,15 @@ fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wan
         }
         for parent in commit.parent_ids() {
             wanted.exclude.push(parent);
+        }
+        return Ok(wanted);
+    }
+    if let Some(base) = argument.strip_suffix("^@") {
+        let endpoint = resolve_endpoint(repo, base, file)?;
+        let commit =
+            repo.find_commit(endpoint.commit).map_err(|error| git_err(OPERATION, error))?;
+        for parent in commit.parent_ids() {
+            wanted.include.push(parent);
         }
         return Ok(wanted);
     }
@@ -366,12 +446,64 @@ fn write_pack(
     file: &str,
 ) -> Result<(), Error> {
     let mut builder = repo.packbuilder().map_err(|error| git_err(OPERATION, error))?;
+    builder.set_threads(PACKBUILDER_AUTO_THREADS);
     for oid in objects {
         builder.insert_object(*oid, None).map_err(|error| git_err(OPERATION, error))?;
     }
-    let mut buffer = git2::Buf::new();
-    builder.write_buf(&mut buffer).map_err(|error| git_err(OPERATION, error))?;
-    destination.write_all(&buffer).map_err(|error| refused(file, error.to_string()))
+    let mut write_error: Option<Error> = None;
+    let streamed = builder.foreach(|chunk| match destination.write_all(chunk) {
+        Ok(()) => true,
+        Err(error) => {
+            write_error = Some(refused(file, error.to_string()));
+            false
+        }
+    });
+    if let Some(error) = write_error {
+        return Err(error);
+    }
+    streamed.map_err(|error| git_err(OPERATION, error))
+}
+
+const INDEXER_MODE: u32 = 0o644;
+const INDEXER_READ_CHUNK: usize = 65_536;
+
+pub(crate) fn index_pack(
+    repo: &Repository,
+    path: &Path,
+    pack_offset: u64,
+    destination_dir: &Path,
+    file: &str,
+) -> Result<(), Error> {
+    use std::io::{Seek, SeekFrom};
+    let mut handle = File::open(path).map_err(|error| refused(file, error.to_string()))?;
+    handle.seek(SeekFrom::Start(pack_offset)).map_err(|error| refused(file, error.to_string()))?;
+    std::fs::create_dir_all(destination_dir).map_err(|error| refused(file, error.to_string()))?;
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let format = repo.object_format();
+    let mut indexer =
+        git2::Indexer::new_ext(Some(&odb), destination_dir, INDEXER_MODE, true, format)
+            .map_err(|error| refused(file, error.to_string()))?;
+    let mut buffer = [0_u8; INDEXER_READ_CHUNK];
+    loop {
+        let read = handle.read(&mut buffer).map_err(|error| refused(file, error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        indexer.write(&buffer[..read]).map_err(|error| refused(file, error.to_string()))?;
+    }
+    let name = indexer.commit().map_err(|error| refused(file, error.to_string()))?;
+    sync_new_pack_files(destination_dir, &name, file)
+}
+
+fn sync_new_pack_files(directory: &Path, name: &str, file: &str) -> Result<(), Error> {
+    for extension in ["pack", "idx"] {
+        let path = directory.join(format!("pack-{name}.{extension}"));
+        let handle = File::open(&path).map_err(|error| refused(file, error.to_string()))?;
+        handle.sync_all().map_err(|error| refused(file, error.to_string()))?;
+    }
+    let directory_handle =
+        File::open(directory).map_err(|error| refused(file, error.to_string()))?;
+    directory_handle.sync_all().map_err(|error| refused(file, error.to_string()))
 }
 
 pub(crate) fn create(
@@ -397,9 +529,20 @@ pub(crate) fn create(
     }
     let heads = ref_lines(&wanted.named, &pack_objects, file)?;
     let prerequisites = prerequisite_lines(repo, &pack_commits, &excluded_objects)?;
-    let mut destination_file =
-        File::create(destination).map_err(|error| refused(file, error.to_string()))?;
-    write_header(&mut destination_file, repo, &prerequisites, &heads, file)?;
-    write_pack(&mut destination_file, repo, &pack_objects, file)?;
-    destination_file.sync_all().map_err(|error| refused(file, error.to_string()))
+    let mut write_error: Option<Error> = None;
+    let outcome = crate::atomic_write::publish_streamed(destination, true, |destination_file| {
+        if let Err(error) = write_header(destination_file, repo, &prerequisites, &heads, file) {
+            write_error = Some(error);
+            return Err(std::io::Error::other("bundle header write failed"));
+        }
+        if let Err(error) = write_pack(destination_file, repo, &pack_objects, file) {
+            write_error = Some(error);
+            return Err(std::io::Error::other("bundle pack write failed"));
+        }
+        Ok(())
+    });
+    if let Some(error) = write_error {
+        return Err(error);
+    }
+    outcome.map_err(|error| refused(file, error.to_string()))
 }

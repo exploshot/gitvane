@@ -448,6 +448,8 @@ pub fn finalize_history_purge(
         clear_reflog(&repo, name)?;
     }
     clear_reflog(&repo, HEAD)?;
+    let main_checkout = open_repository_directory(repo.commondir(), OPERATION)?;
+    clear_reflog(&main_checkout, HEAD)?;
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
@@ -458,6 +460,7 @@ pub fn finalize_history_purge(
     }
     let repack_plan = purge_repack::plan(&repo, &|| Ok(()))?;
     purge_repack::execute(&repo, repack_plan)?;
+    ensure_purged_blobs_are_gone(&repo, &purged_blobs)?;
     remove_manifest(&repo, id)?;
     fs::remove_file(marker).map_err(|error| refused(error.to_string()))?;
     Ok(())
@@ -860,6 +863,28 @@ fn clear_reflog(repo: &Repository, name: &str) -> Result<(), Error> {
         reflog.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(())
+}
+
+fn ensure_purged_blobs_are_gone(
+    repo: &Repository,
+    purged_blobs: &HashSet<Oid>,
+) -> Result<(), Error> {
+    if purged_blobs.is_empty() {
+        return Ok(());
+    }
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    odb.refresh().map_err(|error| git_err(OPERATION, error))?;
+    let mut remaining: Vec<Oid> =
+        purged_blobs.iter().copied().filter(|oid| odb.exists(*oid)).collect();
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    remaining.sort_by_key(ToString::to_string);
+    Err(refused(format!(
+        "{} purged object(s) are still retrievable after finalize, starting with {}",
+        remaining.len(),
+        remaining[0]
+    )))
 }
 
 fn remove_rewritten_stash_entry(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Error> {

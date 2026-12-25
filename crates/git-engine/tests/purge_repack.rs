@@ -41,6 +41,11 @@ fn object_exists(path: &std::path::Path, oid: &str) -> bool {
     test_support::git_command(path).args(["cat-file", "-e", oid]).output().unwrap().status.success()
 }
 
+fn local_hostname() -> String {
+    let output = std::process::Command::new("hostname").output().unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
 #[test]
 fn fsck_is_clean_after_a_finalized_purge() {
     let directory = tempfile::tempdir().unwrap();
@@ -166,11 +171,96 @@ fn a_killed_process_leaves_a_stale_gc_lock_that_purge_recovers() {
     let dead_pid = child.id();
     child.kill().unwrap();
     child.wait().unwrap();
-    fs::write(path.join(".git/gc.pid"), dead_pid.to_string()).unwrap();
+    fs::write(path.join(".git/gc.pid"), format!("{dead_pid} {}", local_hostname())).unwrap();
     run_purge_and_finalize(path);
     let output =
         test_support::git_command(path).args(["fsck", "--full", "--no-dangling"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_live_process_gc_lock_in_gits_own_format_refuses_purge() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    add_scratch_commit(path);
+    fs::write(path.join(".git/gc.pid"), format!("{} {}", std::process::id(), local_hostname()))
+        .unwrap();
+    let report = purge_history(path, &scrub_request(), ENV).unwrap();
+    let error = finalize_history_purge(path, &report.purge_id, ENV).unwrap_err();
+    assert!(matches!(error, Error::HistoryPurgeRefused { .. }), "{error}");
+}
+
+#[test]
+fn a_stale_gc_lock_older_than_twelve_hours_is_recovered_even_with_a_live_pid() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    add_scratch_commit(path);
+    let lock_path = path.join(".git/gc.pid");
+    fs::write(&lock_path, format!("{} {}", std::process::id(), local_hostname())).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(13 * 60 * 60);
+    let epoch = old.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let touch = std::process::Command::new("touch")
+        .args(["-d", &format!("@{epoch}"), lock_path.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(touch.success());
+    run_purge_and_finalize(path);
+    let output =
+        test_support::git_command(path).args(["fsck", "--full", "--no-dangling"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn detached_commit_in_the_main_checkouts_head_reflog_survives_purge_from_a_linked_worktree() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    fs::write(path.join("readme"), b"base").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "base"]);
+    let default_branch = git(path, &["symbolic-ref", "--short", "HEAD"]);
+    git(path, &["checkout", "-q", "--detach"]);
+    fs::write(path.join("readme"), b"detached").unwrap();
+    git(path, &["commit", "-qam", "detached work"]);
+    let detached = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "-q", &default_branch]);
+    let worktree_path = path.join("linked");
+    git(path, &["worktree", "add", "-q", worktree_path.to_str().unwrap(), "-b", "linked-branch"]);
+    add_scratch_commit(&worktree_path);
+    run_purge_and_finalize(&worktree_path);
+    assert!(
+        object_exists(path, &detached),
+        "the main checkout's HEAD reflog must still protect the detached commit"
+    );
+}
+
+#[test]
+fn a_cache_tree_entry_with_no_ref_protects_its_tree_through_finalize() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo(path);
+    fs::write(path.join("readme"), b"base").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "base"]);
+    add_scratch_commit(path);
+    fs::write(path.join("unreferenced.txt"), b"never committed").unwrap();
+    git(path, &["add", "unreferenced.txt"]);
+    let orphan_tree = git(path, &["write-tree"]);
+    assert!(
+        test_support::git_command(path)
+            .args(["cat-file", "-e", &format!("{orphan_tree}^{{tree}}")])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    run_purge_and_finalize(path);
+    assert!(
+        object_exists(path, &orphan_tree),
+        "the index's cache-tree entry must survive the purge"
+    );
 }
 
 #[test]

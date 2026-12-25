@@ -67,6 +67,44 @@ pub(crate) fn publish_if_matches(path: &Path, bytes: &[u8], expected: &[u8]) -> 
     publish_inner_with_prefix(path, bytes, false, Some(expected), None, None)
 }
 
+pub(crate) fn publish_streamed(
+    path: &Path,
+    create_new: bool,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
+    check_destination_is_safe(path, create_new)?;
+    let mut temporary = tempfile::Builder::new().tempfile_in(parent)?;
+    write(temporary.as_file_mut())?;
+    sync_file(temporary.as_file())?;
+    check_destination_is_safe(path, create_new)?;
+    if create_new {
+        temporary.persist_noclobber(path).map_err(|error| error.error)?;
+    } else {
+        temporary.persist(path).map_err(|error| error.error)?;
+    }
+    #[cfg(unix)]
+    sync_file(&fs::File::open(parent)?)?;
+    Ok(())
+}
+
+fn check_destination_is_safe(path: &Path, create_new: bool) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(io::Error::other(UnsafeDestination::Symlink))
+        }
+        Ok(_) if create_new => {
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"))
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            Err(io::Error::other(UnsafeDestination::NotRegularFile))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 fn publish_inner_with_prefix(
     path: &Path,
     bytes: &[u8],

@@ -45,7 +45,7 @@ fn file(path: usize, blob_oid: usize, oid: usize, reason: usize) -> LeftLfsFile 
 async fn a_list_from_a_host_is_bounded_in_every_text_and_in_total() {
     let longest = file(LONGEST_TEXT, 64, 64, LONGEST_TEXT);
     let host = EndlessHost::naming(vec![longest.clone()]);
-    assert_eq!(left_files_of(&host, false).await.unwrap(), [longest.clone()]);
+    assert_eq!(left_files_of(&host, false).await.unwrap(), std::slice::from_ref(&longest));
 
     let refused = [
         vec![file(LONGEST_TEXT + 1, 40, 64, 1)],

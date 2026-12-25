@@ -969,6 +969,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn close(&mut self) {
+        self.cancel_view_naming();
         self.gate.begin();
         self.loading = false;
     }

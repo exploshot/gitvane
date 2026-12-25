@@ -1581,10 +1581,7 @@ impl PullRequestPanel {
 
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let saved_open = self.saved.naming().is_some()
-            || self.saved.editor().is_some()
-            || self.saved.confirming().is_some();
-        self.saved_dialog.follow_inside(saved_open, window, cx);
+        self.saved_dialog.follow_inside(self.saved.dialog_open(), window, cx);
         let pr_search = search_state(
             &mut self.search,
             copy::REPO_PR_SEARCH_PLACEHOLDER,
@@ -1738,9 +1735,7 @@ impl Render for PullRequestPanel {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    if this.saved.naming().is_some()
-                        || this.saved.editor().is_some()
-                        || this.saved.confirming().is_some()
+                    if this.saved.dialog_open()
                         || this
                             .preview_host
                             .as_ref()
@@ -1765,9 +1760,7 @@ impl Render for PullRequestPanel {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.saved.naming().is_some()
-                    || this.saved.editor().is_some()
-                    || this.saved.confirming().is_some()
+                if this.saved.dialog_open()
                     || this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open())
                 {
                     this.list_keys.reset();

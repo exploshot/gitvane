@@ -962,8 +962,13 @@ impl SavedPullRequests {
         self.naming.as_deref()
     }
 
+    pub fn dialog_open(&self) -> bool {
+        self.naming.is_some() || self.editor.is_some() || self.confirming.is_some()
+    }
+
     pub fn begin_naming(&mut self) {
         self.editor = None;
+        self.confirming = None;
         self.naming = Some(String::new());
         self.focus.set(Some(SavedField::FilterName));
     }
@@ -987,6 +992,8 @@ impl SavedPullRequests {
     }
 
     pub fn ask_delete(&mut self, kind: SavedKind, id: String) {
+        self.editor = None;
+        self.naming = None;
         self.confirming = Some((kind, id));
     }
 
@@ -1007,6 +1014,7 @@ impl SavedPullRequests {
             .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
         self.editor = Some(ViewEditor::seeded(sort_order, seed)?);
         self.naming = None;
+        self.confirming = None;
         self.focus.set(Some(SavedField::ViewName));
         Ok(())
     }

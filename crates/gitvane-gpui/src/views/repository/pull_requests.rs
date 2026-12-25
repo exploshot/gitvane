@@ -236,6 +236,7 @@ impl RepositoryView {
             return;
         }
         self.resolve_picture_origin(cx);
+        self.repository_pull_requests.cancel_view_naming();
         self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);

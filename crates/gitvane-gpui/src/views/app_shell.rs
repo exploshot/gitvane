@@ -29,7 +29,9 @@ use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{ActionHandler, FocusRing, SearchInput, split_gutter, split_pane_handle};
+use crate::atoms::{
+    ActionHandler, ButtonKind, FocusRing, SearchInput, split_gutter, split_pane_handle,
+};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
@@ -43,17 +45,17 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
-    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
-    PaletteStep, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
-    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination,
-    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect,
-    TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab,
-    TerminalTabId, TerminalTabStatus, TerminalTabs, WizardStep, default_clone_folder, is_browsable,
-    local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
-    unavailable_reason,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, ConsequenceView,
+    FirstRun, HostLookupReports, LocalPullRequestGroup, ManagedPage, ManagementConfirmation,
+    MergeShortcutKind, PaletteAction, PaletteStep, RemoteHealth, RemoteHealthBoard, RemoteStep,
+    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
+    ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft, SavedAction,
+    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
+    SourceField, SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry,
+    TabKey, TabModel, TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, WizardStep,
+    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    terminal_palette_colors, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -61,9 +63,9 @@ use crate::molecules::{
 };
 use crate::organisms::{
     ModalSections, ModalShell, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
-    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, discard_confirmation,
-    icon_rail, modal_shell, repository_recovery, shortcuts_modal, source_dialog, tab_strip,
-    terminal_close_tab_confirmation, terminal_end_message, terminal_paste_confirmation,
+    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
+    labelled_confirmation, modal_shell, repository_recovery, shortcuts_modal, source_dialog,
+    tab_strip, terminal_busy_confirmation, terminal_end_message, terminal_paste_confirmation,
     terminal_search_bar, terminal_tab_bar,
 };
 use crate::picker::{directory_options, picked_paths};
@@ -272,6 +274,7 @@ pub struct AppShell {
     return_to_clone: bool,
     sessions_error_reported: bool,
     feedback: Entity<FeedbackView>,
+    pending_feedback_capture_arm: bool,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
     focus_source: bool,
@@ -376,6 +379,7 @@ impl AppShell {
             return_to_clone: false,
             sessions_error_reported: false,
             feedback,
+            pending_feedback_capture_arm: false,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
             focus_source: false,
@@ -814,7 +818,11 @@ impl AppShell {
             self.apply_footer_settings(&settings, cx);
         }
         cx.observe(&self.feedback, |this, feedback, cx| {
-            this.set_terminal_redacted(feedback.read(cx).is_open(), cx);
+            let open = feedback.read(cx).is_open();
+            this.set_terminal_redacted(open, cx);
+            if open && feedback.update(cx, |feedback, _| feedback.take_capture_wanted()) {
+                this.pending_feedback_capture_arm = true;
+            }
         })
         .detach();
         self

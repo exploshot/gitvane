@@ -54,6 +54,7 @@ pub struct FeedbackView {
     focus: FocusHandle,
     focus_pending: bool,
     capture_pending: bool,
+    capture_wanted: bool,
     focus_ring: FocusRing,
     log_scroll: ScrollHandle,
     messages: Entity<MessageCentre>,
@@ -75,6 +76,7 @@ impl FeedbackView {
             focus: cx.focus_handle(),
             focus_pending: false,
             capture_pending: false,
+            capture_wanted: false,
             focus_ring: FocusRing::default(),
             log_scroll: ScrollHandle::new(),
             messages,
@@ -176,11 +178,23 @@ impl FeedbackView {
             !self.open && self.form.pending() == FeedbackPending::Idle && !self.form.has_view();
         self.open = true;
         self.focus_pending = true;
-        self.capture_pending = capture;
+        self.capture_pending = false;
+        self.capture_wanted = capture;
         if !capture && self.form.kinds().is_empty() {
             self.load_kinds(cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn take_capture_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.capture_wanted)
+    }
+
+    pub(crate) fn arm_capture(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.capture_pending = true;
+            cx.notify();
+        }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -189,6 +203,7 @@ impl FeedbackView {
         }
         self.open = false;
         self.capture_pending = false;
+        self.capture_wanted = false;
         self.form.remove_view();
         cx.notify();
     }

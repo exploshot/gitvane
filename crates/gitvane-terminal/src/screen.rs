@@ -21,12 +21,23 @@ pub enum FindDirection {
     Backward,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct FindHit {
     pub line: i32,
     pub start_column: u16,
     pub end_column: u16,
+    pub(crate) generation: u64,
 }
+
+impl PartialEq for FindHit {
+    fn eq(&self, other: &Self) -> bool {
+        self.line == other.line
+            && self.start_column == other.start_column
+            && self.end_column == other.end_column
+    }
+}
+
+impl Eq for FindHit {}
 
 #[derive(Default)]
 struct NeverPendingTimeout;
@@ -167,6 +178,8 @@ pub(crate) struct Screen {
     sync_active: bool,
     grid_size: GridSize,
     palette: TerminalPalette,
+    scroll_generation: u64,
+    last_history_size: usize,
 }
 
 impl Screen {
@@ -195,7 +208,21 @@ impl Screen {
             sync_active: false,
             grid_size,
             palette: TerminalPalette::default(),
+            scroll_generation: 0,
+            last_history_size: 0,
         }
+    }
+
+    fn track_scroll(&mut self) {
+        let history_size = self.term.grid().history_size();
+        if history_size > self.last_history_size {
+            self.scroll_generation += (history_size - self.last_history_size) as u64;
+        }
+        self.last_history_size = history_size;
+    }
+
+    pub(crate) fn scroll_generation(&self) -> u64 {
+        self.scroll_generation
     }
 
     pub(crate) fn set_palette(&mut self, palette: TerminalPalette) {
@@ -209,6 +236,7 @@ impl Screen {
     pub(crate) fn advance_bytes(&mut self, bytes: &[u8]) {
         self.processor.advance(&mut self.term, bytes);
         self.drain_events();
+        self.track_scroll();
     }
 
     pub(crate) fn advance_mark(&mut self, mark: char) {
@@ -236,6 +264,7 @@ impl Screen {
         let encoded = mark.encode_utf8(&mut buffer);
         self.processor.advance(&mut self.term, encoded.as_bytes());
         self.drain_events();
+        self.track_scroll();
     }
 
     pub(crate) fn begin_sync(&mut self) {
@@ -322,6 +351,7 @@ impl Screen {
             screen_lines: usize::from(grid_size.rows),
         };
         self.term.resize(dimensions);
+        self.last_history_size = self.term.grid().history_size();
     }
 
     pub(crate) fn select(&mut self, change: SelectionChange) {
@@ -383,10 +413,16 @@ impl Screen {
 
     pub(crate) fn find_in_line(&self, query: &str, line: i32) -> Vec<FindHit> {
         let chars = self.row_chars(line);
+        let generation = self.scroll_generation;
         ColumnText::build(&chars)
             .find_substrings(query)
             .into_iter()
-            .map(|(start_column, end_column)| FindHit { line, start_column, end_column })
+            .map(|(start_column, end_column)| FindHit {
+                line,
+                start_column,
+                end_column,
+                generation,
+            })
             .collect()
     }
 

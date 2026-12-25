@@ -62,12 +62,23 @@ fn environment_shell() -> Option<PathBuf> {
     is_usable_executable(&path).then_some(path)
 }
 
+fn resolved_shell(executable: PathBuf) -> Result<ResolvedShell, Error> {
+    let base_name =
+        executable.file_name().and_then(|name| name.to_str()).ok_or_else(shell_missing)?.to_owned();
+    Ok(ResolvedShell { executable, arg0: format!("{ARG0_PREFIX}{base_name}") })
+}
+
 pub(crate) fn resolve_login_shell() -> Result<ResolvedShell, Error> {
     let executable = account_shell()
         .filter(|path| is_usable_executable(path))
         .or_else(environment_shell)
         .ok_or_else(shell_missing)?;
-    let base_name =
-        executable.file_name().and_then(|name| name.to_str()).ok_or_else(shell_missing)?.to_owned();
-    Ok(ResolvedShell { executable, arg0: format!("{ARG0_PREFIX}{base_name}") })
+    resolved_shell(executable)
+}
+
+pub(crate) fn resolve_explicit_shell(path: &Path) -> Result<ResolvedShell, Error> {
+    if !is_usable_executable(path) {
+        return Err(shell_missing());
+    }
+    resolved_shell(path.to_owned())
 }

@@ -16,7 +16,7 @@ pub use keys::{
     KeyCode, KeyModifiers, KeyOutcome, KeyPress, KeypadKey, MouseButton, MouseEventKind,
     MouseReport, ScrollBy, SelectionChange, SelectionKind,
 };
-pub use limits::MAX_TABS;
+pub use limits::{MAX_COLUMNS, MAX_ROWS, MAX_TABS, MIN_COLUMNS, MIN_ROWS};
 pub use links::{TerminalLink, TerminalLinkKind};
 pub use paste::PastePreview;
 pub use screen::{FindDirection, FindHit, PaletteColor, TerminalPalette};

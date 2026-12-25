@@ -14,6 +14,8 @@ pub const TERMINAL_PTY_FAILED: &str = "Could not open a pseudo terminal";
 pub const TERMINAL_SPAWN_FAILED: &str = "Could not start the shell";
 pub const TERMINAL_INPUT_QUEUE_FULL: &str = "Too much typed input is still being sent";
 pub const TERMINAL_SEARCH_INVALID: &str = "That search could not be run";
+pub const TERMINAL_INVALID_GRID_SIZE: &str = "The terminal panel size is not usable";
+pub const TERMINAL_TEXT_REQUIRES_CONFIRMATION: &str = "That paste needs confirmation first";
 
 pub fn terminal_exited_message(code: i32) -> String {
     format!("Ended with code {code}")
@@ -42,6 +44,10 @@ pub fn terminal_paste_detail(line_count: usize) -> String {
 pub fn terminal_paste_suspicious_detail(code_points: &[u32]) -> String {
     let listed: Vec<String> = code_points.iter().map(|point| format!("U+{point:04X}")).collect();
     format!("Hidden characters: {}", listed.join(", "))
+}
+
+pub fn terminal_paste_more_lines(count: usize) -> String {
+    format!("and {} more", plural(count, "line", "lines"))
 }
 
 pub const TERMINAL_SEARCH_PLACEHOLDER: &str = "Find in terminal";
@@ -81,5 +87,7 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::InputQueueFull => TERMINAL_INPUT_QUEUE_FULL,
         TerminalError::Ended => TERMINAL_SPAWN_FAILED,
         TerminalError::InvalidSearch => TERMINAL_SEARCH_INVALID,
+        TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
+        TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,
     }
 }

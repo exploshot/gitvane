@@ -19,6 +19,7 @@ fn probe_request() -> TerminalOpenRequest {
         size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
         descriptor_limit: None,
         environment: Vec::new(),
+        shell: Some(PathBuf::from("/bin/sh")),
     }
 }
 

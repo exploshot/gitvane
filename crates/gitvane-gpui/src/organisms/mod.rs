@@ -315,7 +315,7 @@ pub use submodule_modal::{SubmoduleModal, SubmoduleModalHandler, submodule_modal
 pub use switch_dialog::{SwitchDialogHandler, switch_dialog};
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};
 pub use terminal_panel::{
-    terminal_close_tab_confirmation, terminal_end_message, terminal_paste_confirmation,
+    terminal_busy_confirmation, terminal_end_message, terminal_paste_confirmation,
     terminal_search_bar, terminal_tab_bar,
 };
 pub use working_tree::{

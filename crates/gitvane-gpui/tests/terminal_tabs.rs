@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs};
-use gitvane_terminal::GridSize;
+use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
 
 const POLL_BUDGET: Duration = Duration::from_secs(5);
 
@@ -12,7 +12,15 @@ fn request() -> TerminalOpenRequest {
         size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
         descriptor_limit: None,
         environment: Vec::new(),
+        shell: Some(PathBuf::from("/bin/sh")),
     }
+}
+
+fn send_line(session: &Session, text: &str) {
+    gitvane_gpui::model::terminal_send_text(session, text).expect("text is accepted as input");
+    session
+        .send_key(KeyPress { code: KeyCode::Enter, modifiers: KeyModifiers::default() })
+        .expect("enter is accepted as input");
 }
 
 #[test]
@@ -69,7 +77,7 @@ fn exiting_the_shell_marks_the_tab_ended() {
     let mut tabs = TerminalTabs::new();
     let id = tabs.open(request()).expect("tab opens");
     let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
-    gitvane_gpui::model::terminal_send_text(&session, "exit\n").expect("exit is accepted as input");
+    send_line(&session, "exit");
 
     let deadline = Instant::now() + POLL_BUDGET;
     while Instant::now() < deadline && !session.is_ended() {
@@ -87,8 +95,7 @@ fn a_running_foreground_program_makes_the_tab_busy() {
     let mut tabs = TerminalTabs::new();
     let id = tabs.open(request()).expect("tab opens");
     let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
-    gitvane_gpui::model::terminal_send_text(&session, "sleep 2\n")
-        .expect("sleep is accepted as input");
+    send_line(&session, "sleep 2");
 
     let deadline = Instant::now() + POLL_BUDGET;
     while Instant::now() < deadline && !tabs.tab(id).expect("tab exists").is_busy() {

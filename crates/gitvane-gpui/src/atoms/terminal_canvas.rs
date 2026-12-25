@@ -191,7 +191,11 @@ fn paint_glyph_run(
     );
     let origin =
         cell_bounds(area, start_column, row, style.cell_width_px, style.cell_height_px).origin;
-    let _ = shaped.paint(origin, px(style.cell_height_px), TextAlign::Left, None, window, cx);
+    if let Err(error) =
+        shaped.paint(origin, px(style.cell_height_px), TextAlign::Left, None, window, cx)
+    {
+        tracing::warn!(%error, "terminal glyph run failed to paint");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

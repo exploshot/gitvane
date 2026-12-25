@@ -64,6 +64,7 @@ pub struct TerminalOpenRequest {
     pub size: GridSize,
     pub descriptor_limit: Option<u64>,
     pub environment: Vec<(OsString, OsString)>,
+    pub shell: Option<PathBuf>,
 }
 
 fn default_tab_name(directory: &Path) -> String {
@@ -83,6 +84,7 @@ fn spawn(request: TerminalOpenRequest) -> (Option<Session>, TerminalTabStatus) {
         size: request.size,
         descriptor_limit: request.descriptor_limit,
         environment: request.environment,
+        shell: request.shell,
     };
     match Session::spawn(spawn_request) {
         Ok(session) => (Some(session), TerminalTabStatus::Running),
@@ -128,6 +130,10 @@ impl TerminalTab {
         self.session
             .as_ref()
             .is_some_and(|session| matches!(session.running_program(), Ok(Some(_))))
+    }
+
+    pub fn running_program_name(&self) -> Option<String> {
+        self.session.as_ref().and_then(|session| session.running_program().ok().flatten())
     }
 
     pub fn poll(&mut self) -> Option<SessionChange> {

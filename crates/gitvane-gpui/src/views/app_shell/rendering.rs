@@ -4,6 +4,12 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
         self.observe_window(window, cx);
+        if std::mem::take(&mut self.pending_feedback_capture_arm) {
+            let feedback = self.feedback.clone();
+            window.on_next_frame(move |_, cx| {
+                feedback.update(cx, |feedback, cx| feedback.arm_capture(cx));
+            });
+        }
         window.set_rem_size(px(palette.rem_size_px));
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
@@ -458,7 +464,7 @@ impl Render for AppShell {
                             .child(content),
                     ),
             )
-            .children(self.terminal_panel(cx))
+            .children(self.terminal_panel(window, cx))
             .child(
                 div()
                     .absolute()

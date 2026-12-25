@@ -21,9 +21,7 @@ use crate::model::{
     ConsequenceView, ManagementConfirmation, TerminalPanelAction, TerminalTab, TerminalTabId,
     TerminalTabStatus, TerminalTabs,
 };
-use crate::organisms::{
-    ModalSections, ModalShell, discard_confirmation, labelled_confirmation, modal_bar, modal_shell,
-};
+use crate::organisms::{ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell};
 use crate::theme;
 
 fn tab_label(tab: &TerminalTab, bell: bool) -> impl IntoElement {
@@ -243,11 +241,28 @@ pub fn terminal_end_message(
     )
 }
 
-pub fn terminal_close_tab_confirmation(
-    tab_name: &str,
+pub fn terminal_busy_confirmation(
+    title: &'static str,
+    confirm_label: &'static str,
+    subject: &str,
+    programs: &[String],
     focus: &FocusHandle,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> AnyElement {
+    let text = ManagementConfirmation {
+        title,
+        warning: copy::TERMINAL_CLOSE_TAB_WARNING,
+        confirm: confirm_label,
+        subject: subject.to_owned(),
+    };
+    let consequence = ConsequenceView {
+        lines: programs.iter().cloned().map(SharedString::from).collect(),
+        blockers: Vec::new(),
+        confirmable: true,
+        prefer_revert: false,
+        rewrites_published: false,
+        reserves_space: true,
+    };
     modal_shell(
         &ModalShell {
             selector: TERMINAL_CLOSE_TAB_CONFIRMATION.selector,
@@ -258,12 +273,12 @@ pub fn terminal_close_tab_confirmation(
         ModalSections {
             header: div(),
             toolbar: div(),
-            body: discard_confirmation(
+            body: labelled_confirmation(
                 TERMINAL_CLOSE_TAB_CONFIRMATION,
-                copy::TERMINAL_CLOSE_TAB,
-                tab_name,
-                copy::TERMINAL_CLOSE_TAB_WARNING,
-                copy::TERMINAL_CLOSE_TAB_CONFIRM,
+                &text,
+                &consequence,
+                (ButtonKind::Primary, copy::CANCEL, None),
+                true,
                 Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
                 Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
             ),
@@ -280,6 +295,10 @@ pub fn terminal_close_tab_confirmation(
 
 fn paste_preview_lines(preview: &PastePreview) -> Vec<SharedString> {
     let mut lines = vec![SharedString::from(copy::terminal_paste_detail(preview.line_count))];
+    lines.extend(preview.preview_text.split('\n').map(SharedString::from));
+    if preview.truncated_lines > 0 {
+        lines.push(SharedString::from(copy::terminal_paste_more_lines(preview.truncated_lines)));
+    }
     if !preview.suspicious_code_points.is_empty() {
         lines.push(SharedString::from(copy::TERMINAL_PASTE_SUSPICIOUS_WARNING));
         lines.push(SharedString::from(copy::terminal_paste_suspicious_detail(

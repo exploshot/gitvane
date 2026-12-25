@@ -51,20 +51,48 @@ pub(crate) fn encode_paste(sanitized: &str, bracketed_paste_mode: bool) -> Vec<u
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PastePreview {
     pub line_count: usize,
+    pub preview_text: String,
+    pub truncated_lines: usize,
     pub suspicious_code_points: Vec<u32>,
 }
 
+fn render_preview_line(line: &str) -> String {
+    line.chars()
+        .map(|character| {
+            if is_direction_or_invisible(character) {
+                format!("U+{:04X}", character as u32)
+            } else {
+                character.to_string()
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn needs_confirmation(sanitized: &str) -> Option<PastePreview> {
-    let line_count = sanitized.matches('\r').count() + usize::from(!sanitized.is_empty());
-    let suspicious_code_points: Vec<u32> = sanitized
-        .chars()
-        .filter(|character| is_direction_or_invisible(*character))
-        .map(|character| character as u32)
-        .collect();
     let has_line_break = sanitized.contains('\r');
-    if has_line_break || !suspicious_code_points.is_empty() {
-        Some(PastePreview { line_count, suspicious_code_points })
-    } else {
-        None
+    let mut suspicious_code_points: Vec<u32> = Vec::new();
+    let mut has_suspicious = false;
+    for character in sanitized.chars() {
+        if is_direction_or_invisible(character) {
+            has_suspicious = true;
+            let code = character as u32;
+            if suspicious_code_points.len() < crate::limits::MAX_PASTE_SUSPICIOUS_CODE_POINTS
+                && !suspicious_code_points.contains(&code)
+            {
+                suspicious_code_points.push(code);
+            }
+        }
     }
+    if !has_line_break && !has_suspicious {
+        return None;
+    }
+    let line_count = sanitized.matches('\r').count() + usize::from(!sanitized.is_empty());
+    let shown_lines: Vec<String> = sanitized
+        .split('\r')
+        .take(crate::limits::MAX_PASTE_PREVIEW_LINES)
+        .map(render_preview_line)
+        .collect();
+    let truncated_lines = line_count.saturating_sub(shown_lines.len());
+    let preview_text = shown_lines.join("\n");
+    Some(PastePreview { line_count, preview_text, truncated_lines, suspicious_code_points })
 }

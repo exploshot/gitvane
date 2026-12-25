@@ -1,5 +1,16 @@
 use super::*;
 
+pub(super) enum TerminalBusyAction {
+    CloseTab(TerminalTabId),
+    CloseRepositoryTabs(PathBuf),
+    RestartTab(TerminalTabId),
+}
+
+pub(super) struct TerminalBusyPrompt {
+    action: TerminalBusyAction,
+    programs: Vec<String>,
+}
+
 pub(super) struct TerminalPanelState {
     tabs: TerminalTabs,
     views: HashMap<TerminalTabId, Entity<TerminalView>>,
@@ -10,11 +21,12 @@ pub(super) struct TerminalPanelState {
     search_open: bool,
     search_query: String,
     bell: Vec<TerminalTabId>,
-    pending_close: Option<TerminalTabId>,
+    busy_prompt: Option<TerminalBusyPrompt>,
     pending_paste: Option<(TerminalTabId, TerminalPasteRequest)>,
     quit_confirm: bool,
     descriptor_limit: Option<u64>,
     modal_focus: FocusHandle,
+    redacted: bool,
 }
 
 impl TerminalPanelState {
@@ -29,11 +41,12 @@ impl TerminalPanelState {
             search_open: false,
             search_query: String::new(),
             bell: Vec::new(),
-            pending_close: None,
+            busy_prompt: None,
             pending_paste: None,
             quit_confirm: false,
             descriptor_limit: None,
             modal_focus: cx.focus_handle(),
+            redacted: false,
         }
     }
 }
@@ -128,7 +141,8 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.set_terminal_summary(summary, cx));
     }
 
-    pub(super) fn set_terminal_redacted(&self, redacted: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_terminal_redacted(&mut self, redacted: bool, cx: &mut Context<Self>) {
+        self.terminal.redacted = redacted;
         for view in self.terminal.views.values() {
             view.update(cx, |view, cx| view.set_redacted(redacted, cx));
         }
@@ -214,6 +228,7 @@ impl AppShell {
             },
             descriptor_limit: self.terminal.descriptor_limit,
             environment: std::env::vars_os().collect(),
+            shell: None,
         };
         let Some(id) = self.terminal.tabs.open(request) else {
             return;
@@ -242,20 +257,62 @@ impl AppShell {
         self.terminal.tabs.close(id);
         self.terminal.views.remove(&id);
         self.terminal.bell.retain(|bell_id| *bell_id != id);
+        self.forget_pending_dialogs_for(id);
         if self.terminal.tabs.is_empty() {
             self.terminal.open = false;
         }
         cx.notify();
     }
 
-    pub(super) fn close_terminal_tabs_for_repository(&mut self, path: &Path) {
-        let closing: Vec<TerminalTabId> = self
-            .terminal
+    fn repository_terminal_tab_ids(&self, path: &Path) -> Vec<TerminalTabId> {
+        self.terminal
             .tabs
             .iter()
-            .filter(|tab| tab.directory().starts_with(path))
+            .filter(|tab| tab.directory() == path)
             .map(TerminalTab::id)
-            .collect();
+            .collect()
+    }
+
+    fn running_programs(&self, ids: &[TerminalTabId]) -> Vec<String> {
+        ids.iter()
+            .filter_map(|id| self.terminal.tabs.tab(*id))
+            .filter_map(TerminalTab::running_program_name)
+            .collect()
+    }
+
+    fn request_busy_confirmation(
+        &mut self,
+        action: TerminalBusyAction,
+        ids: &[TerminalTabId],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let programs = self.running_programs(ids);
+        if programs.is_empty() {
+            return false;
+        }
+        self.terminal.busy_prompt = Some(TerminalBusyPrompt { action, programs });
+        cx.notify();
+        true
+    }
+
+    pub(super) fn repository_terminal_tabs_busy_or_confirm(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ids = self.repository_terminal_tab_ids(path);
+        if ids.is_empty() {
+            return false;
+        }
+        self.request_busy_confirmation(
+            TerminalBusyAction::CloseRepositoryTabs(path.to_path_buf()),
+            &ids,
+            cx,
+        )
+    }
+
+    pub(super) fn close_terminal_tabs_for_repository(&mut self, path: &Path) {
+        let closing = self.repository_terminal_tab_ids(path);
         for id in closing {
             self.terminal.tabs.close(id);
             self.terminal.views.remove(&id);
@@ -280,7 +337,7 @@ impl AppShell {
                 cx.notify();
             }
             TerminalViewEvent::Ended(reason) => {
-                let _ = self.terminal.tabs.poll(id);
+                self.terminal.tabs.poll(id);
                 if reason.closes_tab() {
                     self.close_terminal_tab(id, cx);
                 } else {
@@ -295,6 +352,7 @@ impl AppShell {
             TerminalViewEvent::InputRejected(error) => {
                 self.report(copy::TERMINAL_INPUT_REJECTED, error.clone(), cx);
             }
+            TerminalViewEvent::PanelAction(action) => self.terminal_action(action.clone(), cx),
         }
     }
 
@@ -329,20 +387,21 @@ impl AppShell {
                 self.terminal.bell.retain(|bell_id| *bell_id != id);
             }
             TerminalPanelAction::CloseTab(id) => {
-                let busy = self.terminal.tabs.tab(id).is_some_and(TerminalTab::is_busy);
-                if busy {
-                    self.terminal.pending_close = Some(id);
-                } else {
+                if !self.request_busy_confirmation(TerminalBusyAction::CloseTab(id), &[id], cx) {
                     self.close_terminal_tab(id, cx);
                 }
             }
             TerminalPanelAction::ConfirmCloseTab => {
-                if let Some(id) = self.terminal.pending_close.take() {
-                    self.close_terminal_tab(id, cx);
+                if let Some(prompt) = self.terminal.busy_prompt.take() {
+                    self.execute_busy_action(prompt.action, cx);
                 }
             }
-            TerminalPanelAction::CancelCloseTab => self.terminal.pending_close = None,
-            TerminalPanelAction::RestartTab(id) => self.restart_terminal_tab(id, cx),
+            TerminalPanelAction::CancelCloseTab => self.terminal.busy_prompt = None,
+            TerminalPanelAction::RestartTab(id) => {
+                if !self.request_busy_confirmation(TerminalBusyAction::RestartTab(id), &[id], cx) {
+                    self.restart_terminal_tab(id, cx);
+                }
+            }
             TerminalPanelAction::BeginRename(id) => {
                 let name = match self.terminal.tabs.tab(id) {
                     Some(tab) => tab.name(),
@@ -406,10 +465,43 @@ impl AppShell {
             },
             descriptor_limit: self.terminal.descriptor_limit,
             environment: std::env::vars_os().collect(),
+            shell: None,
         };
         self.terminal.tabs.restart(id, request);
         self.terminal.views.remove(&id);
+        self.forget_pending_dialogs_for(id);
         self.create_terminal_view(id, cx);
+    }
+
+    fn execute_busy_action(&mut self, action: TerminalBusyAction, cx: &mut Context<Self>) {
+        match action {
+            TerminalBusyAction::CloseTab(id) => self.close_terminal_tab(id, cx),
+            TerminalBusyAction::CloseRepositoryTabs(path) => {
+                self.close_terminal_tabs_for_repository(&path);
+                if let Some(index) = self.tabs.index_of_path(&path) {
+                    self.close_tab_confirmed(index, cx);
+                }
+            }
+            TerminalBusyAction::RestartTab(id) => self.restart_terminal_tab(id, cx),
+        }
+    }
+
+    fn forget_pending_dialogs_for(&mut self, id: TerminalTabId) {
+        let stale = match self.terminal.busy_prompt.as_ref().map(|prompt| &prompt.action) {
+            Some(TerminalBusyAction::CloseTab(target) | TerminalBusyAction::RestartTab(target)) => {
+                *target == id
+            }
+            Some(TerminalBusyAction::CloseRepositoryTabs(path)) => {
+                self.terminal.tabs.tab(id).is_some_and(|tab| tab.directory() == path)
+            }
+            None => false,
+        };
+        if stale {
+            self.terminal.busy_prompt = None;
+        }
+        if self.terminal.pending_paste.as_ref().is_some_and(|(paste_id, _)| *paste_id == id) {
+            self.terminal.pending_paste = None;
+        }
     }
 
     fn clear_active_terminal_search(&self, cx: &mut Context<Self>) {
@@ -477,9 +569,31 @@ impl AppShell {
         Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.terminal_action(action, cx)))
     }
 
-    pub(super) fn terminal_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.terminal.open {
+    fn terminal_panel_height(&self, window: &Window) -> f32 {
+        let stage_max =
+            f32::from(window.viewport_size().height) * theme::TERMINAL_PANEL_MAX_STAGE_FRACTION;
+        self.terminal.height.min(stage_max)
+    }
+
+    pub(super) fn terminal_panel(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.terminal.open || self.navigation.page() != ShellPage::Workspace {
             return None;
+        }
+        let height = self.terminal_panel_height(window);
+        if self.terminal.redacted {
+            return Some(
+                div()
+                    .debug_selector(|| TERMINAL_PANEL_SELECTOR.to_owned())
+                    .flex_none()
+                    .w_full()
+                    .h(px(height))
+                    .bg(rgb(theme::palette().panel_background))
+                    .into_any_element(),
+            );
         }
         let on_action = self.terminal_action_handler(cx);
         let active_view =
@@ -497,9 +611,32 @@ impl AppShell {
             Some(view) => view.into_any_element(),
             None => div().size_full().into_any_element(),
         };
-        let close_confirmation = self.terminal.pending_close.and_then(|id| {
-            let name = self.terminal.tabs.tab(id)?.name();
-            Some(terminal_close_tab_confirmation(&name, &self.terminal.modal_focus, &on_action))
+        let close_confirmation = self.terminal.busy_prompt.as_ref().map(|prompt| {
+            let (title, confirm_label) = match &prompt.action {
+                TerminalBusyAction::RestartTab(_) => {
+                    (copy::TERMINAL_RESTART, copy::TERMINAL_RESTART)
+                }
+                TerminalBusyAction::CloseTab(_) | TerminalBusyAction::CloseRepositoryTabs(_) => {
+                    (copy::TERMINAL_CLOSE_TAB, copy::TERMINAL_CLOSE_TAB_CONFIRM)
+                }
+            };
+            let subject = match &prompt.action {
+                TerminalBusyAction::CloseTab(id) | TerminalBusyAction::RestartTab(id) => {
+                    self.terminal.tabs.tab(*id).map(TerminalTab::name).unwrap_or_default()
+                }
+                TerminalBusyAction::CloseRepositoryTabs(path) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string()),
+            };
+            terminal_busy_confirmation(
+                title,
+                confirm_label,
+                &subject,
+                &prompt.programs,
+                &self.terminal.modal_focus,
+                &on_action,
+            )
         });
         let paste_confirmation = self.terminal.pending_paste.as_ref().map(|(_, request)| {
             terminal_paste_confirmation(&request.preview, &self.terminal.modal_focus, &on_action)
@@ -511,7 +648,7 @@ impl AppShell {
                 .flex_col()
                 .flex_none()
                 .w_full()
-                .h(px(self.terminal.height))
+                .h(px(height))
                 .bg(rgb(theme::palette().panel_background))
                 .child(self.terminal_split_handle(cx))
                 .child(terminal_tab_bar(
@@ -530,6 +667,10 @@ impl AppShell {
         )
     }
 
+    fn all_running_programs(&self) -> Vec<String> {
+        self.terminal.tabs.iter().filter_map(TerminalTab::running_program_name).collect()
+    }
+
     pub(super) fn terminal_quit_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.terminal.quit_confirm {
             return None;
@@ -537,12 +678,26 @@ impl AppShell {
         let confirm_shell = cx.entity();
         let cancel_shell = cx.entity();
         let escape_shell = cx.entity();
-        let body = discard_confirmation(
+        let text = ManagementConfirmation {
+            title: copy::TERMINAL_QUIT_TITLE,
+            warning: copy::TERMINAL_QUIT_WARNING,
+            confirm: copy::TERMINAL_QUIT_CONFIRM,
+            subject: String::new(),
+        };
+        let consequence = ConsequenceView {
+            lines: self.all_running_programs().into_iter().map(SharedString::from).collect(),
+            blockers: Vec::new(),
+            confirmable: true,
+            prefer_revert: false,
+            rewrites_published: false,
+            reserves_space: true,
+        };
+        let body = labelled_confirmation(
             TERMINAL_QUIT_CONFIRMATION,
-            copy::TERMINAL_QUIT_TITLE,
-            "",
-            copy::TERMINAL_QUIT_WARNING,
-            copy::TERMINAL_QUIT_CONFIRM,
+            &text,
+            &consequence,
+            (ButtonKind::Primary, copy::CANCEL, None),
+            true,
             Box::new(move |_: &ClickEvent, window, cx| {
                 confirm_shell.update(cx, |shell, cx| shell.confirm_terminal_quit(window, cx))
             }),

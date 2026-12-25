@@ -49,6 +49,7 @@ pub struct SpawnRequest {
     pub size: GridSize,
     pub descriptor_limit: Option<u64>,
     pub environment: Vec<(OsString, OsString)>,
+    pub shell: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for SpawnRequest {
@@ -59,6 +60,7 @@ impl std::fmt::Debug for SpawnRequest {
             .field("size", &self.size)
             .field("descriptor_limit", &self.descriptor_limit)
             .field("environment_count", &self.environment.len())
+            .field("shell", &self.shell)
             .finish()
     }
 }
@@ -397,7 +399,11 @@ pub struct Session {
 
 impl Session {
     pub fn spawn(request: SpawnRequest) -> Result<Self, Error> {
-        Self::spawn_resolved(request, shell::resolve_login_shell()?)
+        let resolved = match &request.shell {
+            Some(path) => shell::resolve_explicit_shell(path)?,
+            None => shell::resolve_login_shell()?,
+        };
+        Self::spawn_resolved(request, resolved)
     }
 
     fn spawn_resolved(
@@ -619,25 +625,29 @@ impl Session {
         if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_CHARS {
             return Err(Error::Terminal { reason: TerminalError::InvalidSearch });
         }
-        let (top, bottom) = {
+        let (top, bottom, start_generation) = {
             let screen = self.shared.screen.lock();
-            (screen.topmost_line(), screen.bottommost_line())
+            (screen.topmost_line(), screen.bottommost_line(), screen.scroll_generation())
         };
         let lines: Vec<i32> = match direction {
             FindDirection::Forward => (top..=bottom).collect(),
             FindDirection::Backward => (top..=bottom).rev().collect(),
         };
-        let start = from.map(|hit| (hit.line, hit.start_column));
+        let start = from.map(|hit| {
+            let shift = start_generation.saturating_sub(hit.generation) as i32;
+            (hit.line - shift, hit.start_column)
+        });
         for wrapped in [false, true] {
             if wrapped && from.is_none() {
                 break;
             }
             for batch in lines.chunks(SEARCH_BATCH_LINES) {
                 let screen = self.shared.screen.lock();
+                let drift = screen.scroll_generation().saturating_sub(start_generation) as i32;
                 for &line in batch {
-                    let hits = screen.find_in_line(query, line);
+                    let hits = screen.find_in_line(query, line - drift);
                     let mut hits = hits.into_iter().filter(|hit| {
-                        let point = (hit.line, hit.start_column);
+                        let point = (hit.line + drift, hit.start_column);
                         match (start, direction, wrapped) {
                             (None, _, _) => true,
                             (Some(start), FindDirection::Forward, false) => point > start,

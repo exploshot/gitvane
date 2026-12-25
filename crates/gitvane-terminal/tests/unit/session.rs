@@ -32,6 +32,7 @@ mod lifecycle {
                 ("PS1".into(), std::ffi::OsString::new()),
                 ("PS2".into(), std::ffi::OsString::new()),
             ],
+            shell: None,
         }
     }
 
@@ -539,11 +540,8 @@ mod lifecycle {
     #[test]
     fn search_continues_wraps_and_finishes_while_output_arrives() {
         let fixture = Fixture::new();
-        super::feed(
-            &fixture.session.shared,
-            &b"history\r\n".repeat(crate::limits::SCROLLBACK_LINES),
-        );
-        super::feed(&fixture.session.shared, b"\x1b[1;1Hneedle4378 needle4378");
+        super::feed(&fixture.session.shared, b"history\r\n".repeat(64).as_slice());
+        super::feed(&fixture.session.shared, b"\x1b[1;1Hneedle4378 needle4378\r\n");
         let shared = Arc::clone(&fixture.session.shared);
         let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = Arc::clone(&writes);
@@ -551,8 +549,11 @@ mod lifecycle {
         let finished = Completion(Arc::clone(&stop));
         let worker = std::thread::spawn(move || {
             let began = Instant::now();
-            while !stop.load(Ordering::Acquire) && began.elapsed() < DEADLINE {
-                super::feed(&shared, b"\x1b[24;1Hongoing");
+            while !stop.load(Ordering::Acquire)
+                && began.elapsed() < DEADLINE
+                && count.load(Ordering::Acquire) < crate::limits::SCROLLBACK_LINES / 4
+            {
+                super::feed(&shared, b"ongoing\r\n");
                 count.fetch_add(1, Ordering::Release);
                 std::thread::yield_now();
             }
@@ -712,6 +713,7 @@ mod crash_checks {
                     ("HOME".into(), directory.join("no-home").to_str().unwrap().into()),
                     ("PS1".into(), std::ffi::OsString::new()),
                 ],
+                shell: None,
             },
             crate::shell::ResolvedShell { executable: "/bin/sh".into(), arg0: "sh".into() },
         )

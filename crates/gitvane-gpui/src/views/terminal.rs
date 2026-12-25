@@ -1,16 +1,20 @@
 mod input;
 
-use gitvane_terminal::{FindHit, GridSize, ScrollBy, Session, TerminalLinkKind};
+use gitvane_terminal::{
+    FindHit, GridSize, MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_ROWS, ScrollBy, Session,
+    TerminalLinkKind,
+};
 use gpui::prelude::*;
 use gpui::{
     Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFeatures,
-    Hsla, MouseButton, Pixels, Render, ScrollHandle, Size, Window, canvas, div, px, rgb,
+    Hsla, MouseButton, Pixels, Render, Role, ScrollHandle, Size, Window, canvas, div, px, rgb,
 };
 use shared_errors::Error;
 
 use crate::atoms::{TerminalCanvasStyle, terminal_canvas};
+use crate::copy;
 use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_id};
-use crate::model::{TerminalEndReason, TerminalTabId};
+use crate::model::{TerminalEndReason, TerminalPanelAction, TerminalTabId};
 use crate::theme;
 
 pub use input::TerminalPasteRequest;
@@ -22,6 +26,7 @@ pub enum TerminalViewEvent {
     LinkActivated(TerminalLinkKind),
     PasteNeedsConfirmation(TerminalPasteRequest),
     InputRejected(Error),
+    PanelAction(TerminalPanelAction),
 }
 
 pub struct TerminalView {
@@ -115,8 +120,10 @@ impl TerminalView {
         if let Some(hit) = hit {
             let desired_offset = (-hit.line).max(0);
             let delta = desired_offset - self.snapshot.display_offset as i32;
-            if delta != 0 {
-                let _ = self.session.scroll(ScrollBy::Lines(delta));
+            if delta != 0
+                && let Err(error) = self.session.scroll(ScrollBy::Lines(delta))
+            {
+                cx.emit(TerminalViewEvent::InputRejected(error));
             }
         }
         self.search_hit = hit;
@@ -153,13 +160,20 @@ impl TerminalView {
         still_running
     }
 
-    fn layout_geometry(&mut self, available: Size<Pixels>, window: &mut Window) {
+    fn layout_geometry(
+        &mut self,
+        available: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (cell_width, cell_height) = measure_cell(window, self.font_size_px);
         if cell_width <= 0.0 || cell_height <= 0.0 {
             return;
         }
-        let columns = (f32::from(available.width) / cell_width).floor().max(1.0) as u16;
-        let rows = (f32::from(available.height) / cell_height).floor().max(1.0) as u16;
+        let columns = ((f32::from(available.width) / cell_width).floor() as u16)
+            .clamp(MIN_COLUMNS, MAX_COLUMNS);
+        let rows =
+            ((f32::from(available.height) / cell_height).floor() as u16).clamp(MIN_ROWS, MAX_ROWS);
         let size = GridSize {
             columns,
             rows,
@@ -170,7 +184,9 @@ impl TerminalView {
             return;
         }
         self.size = size;
-        let _ = self.session.resize(size);
+        if let Err(error) = self.session.resize(size) {
+            cx.emit(TerminalViewEvent::InputRejected(error));
+        }
     }
 }
 
@@ -178,7 +194,7 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let available = self.bounds_handle.bounds().size;
         if available.width > px(0.0) && available.height > px(0.0) {
-            self.layout_geometry(available, window);
+            self.layout_geometry(available, window, cx);
         }
         let palette = theme::palette();
         let style = TerminalCanvasStyle {
@@ -198,6 +214,8 @@ impl Render for TerminalView {
         div()
             .id(terminal_surface_id(selector_id))
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
+            .role(Role::Terminal)
+            .aria_label(copy::TERMINAL_UNNAMED_TAB)
             .track_scroll(&self.bounds_handle)
             .size_full()
             .overflow_hidden()

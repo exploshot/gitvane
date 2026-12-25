@@ -30,6 +30,16 @@ impl AppShell {
         if self.keeps_conflict_choices(index, cx) {
             return;
         }
+        if let Some(path) =
+            self.tabs.get(index).and_then(OpenRepository::path).map(Path::to_path_buf)
+            && self.repository_terminal_tabs_busy_or_confirm(&path, cx)
+        {
+            return;
+        }
+        self.close_tab_confirmed(index, cx);
+    }
+
+    pub(super) fn close_tab_confirmed(&mut self, index: usize, cx: &mut Context<Self>) {
         self.retire_tab_messages(index, cx);
         let Some(closed) = self.tabs.close(index) else {
             return;

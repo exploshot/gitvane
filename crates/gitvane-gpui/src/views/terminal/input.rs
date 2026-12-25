@@ -5,14 +5,14 @@ use gitvane_terminal::{
     MouseReport, PastePreview, ScrollBy, SelectionChange, SelectionKind,
 };
 use gpui::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, KeyDownEvent, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    UTF16Selection, Window,
+    Bounds, ClipboardItem, Context, EntityInputHandler, KeyDownEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, UTF16Selection, Window,
 };
 
 use super::{TerminalView, TerminalViewEvent};
 use crate::atoms::cell_bounds;
-use crate::model::{terminal_line_for_row, terminal_send_text};
+use crate::model::{TerminalPanelAction, terminal_line_for_row, terminal_send_text};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalPasteRequest {
@@ -62,6 +62,46 @@ fn primary_modifier_held(modifiers: &Modifiers) -> bool {
     if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
 }
 
+fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
+    if cfg!(target_os = "macos") {
+        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "c"
+    } else {
+        keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "c"
+    }
+}
+
+fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
+    if cfg!(target_os = "macos") {
+        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "v"
+    } else {
+        keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "v"
+    }
+}
+
+fn is_new_tab_shortcut(keystroke: &Keystroke) -> bool {
+    if cfg!(target_os = "macos") {
+        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "t"
+    } else {
+        keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "t"
+    }
+}
+
+fn is_close_tab_shortcut(keystroke: &Keystroke) -> bool {
+    if cfg!(target_os = "macos") {
+        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "w"
+    } else {
+        keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "w"
+    }
+}
+
+fn is_search_shortcut(keystroke: &Keystroke) -> bool {
+    if cfg!(target_os = "macos") {
+        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "f"
+    } else {
+        keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "f"
+    }
+}
+
 impl TerminalView {
     fn cell_width_px(&self) -> f32 {
         f32::from(self.size.cell_width).max(1.0)
@@ -108,6 +148,18 @@ impl TerminalView {
         }
     }
 
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.session().selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.request_paste(text, cx);
+        }
+    }
+
     pub(super) fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -115,6 +167,31 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let keystroke = &event.keystroke;
+        if is_copy_shortcut(keystroke) {
+            self.copy_selection(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if is_paste_shortcut(keystroke) {
+            self.paste_from_clipboard(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if is_new_tab_shortcut(keystroke) {
+            cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::NewTab));
+            cx.stop_propagation();
+            return;
+        }
+        if is_close_tab_shortcut(keystroke) {
+            cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::CloseTab(self.id)));
+            cx.stop_propagation();
+            return;
+        }
+        if is_search_shortcut(keystroke) {
+            cx.emit(TerminalViewEvent::PanelAction(TerminalPanelAction::ToggleSearch));
+            cx.stop_propagation();
+            return;
+        }
         let modifiers = modifiers_of(keystroke.modifiers);
         if let Some(code) = named_key_code(&keystroke.key) {
             self.send(KeyPress { code, modifiers }, cx);
@@ -129,6 +206,17 @@ impl TerminalView {
             return;
         }
         if keystroke.modifiers.alt {
+            if cfg!(target_os = "macos")
+                && let Some(character) = keystroke.key_char.as_deref().and_then(single_char)
+            {
+                let sent_modifiers = KeyModifiers { alt: false, ..modifiers };
+                self.send(
+                    KeyPress { code: KeyCode::Char(character), modifiers: sent_modifiers },
+                    cx,
+                );
+                cx.stop_propagation();
+                return;
+            }
             let typed = match keystroke.key_char.as_deref() {
                 Some(text) => text,
                 None => keystroke.key.as_str(),
@@ -153,7 +241,9 @@ impl TerminalView {
         if lines == 0.0 {
             return;
         }
-        let _ = self.session().scroll(ScrollBy::Lines(-(lines.round() as i32)));
+        if let Err(error) = self.session().scroll(ScrollBy::Lines(-(lines.round() as i32))) {
+            cx.emit(TerminalViewEvent::InputRejected(error));
+        }
         cx.notify();
     }
 
@@ -183,7 +273,9 @@ impl TerminalView {
                 row,
                 modifiers: modifiers_of(event.modifiers),
             };
-            let _ = self.session().send_mouse(report);
+            if let Err(error) = self.session().send_mouse(report) {
+                cx.emit(TerminalViewEvent::InputRejected(error));
+            }
             return;
         }
         let kind = match event.click_count {
@@ -192,7 +284,11 @@ impl TerminalView {
             _ => SelectionKind::Line,
         };
         let line = self.line_for(row);
-        let _ = self.session().select(SelectionChange::Start { kind, column, row: line });
+        if let Err(error) =
+            self.session().select(SelectionChange::Start { kind, column, row: line })
+        {
+            cx.emit(TerminalViewEvent::InputRejected(error));
+        }
         self.selecting = true;
         cx.notify();
     }
@@ -209,7 +305,9 @@ impl TerminalView {
         let bounds = self.bounds_handle.bounds();
         let (column, row) = self.cell_at(event.position, bounds);
         let line = self.line_for(row);
-        let _ = self.session().select(SelectionChange::Extend { column, row: line });
+        if let Err(error) = self.session().select(SelectionChange::Extend { column, row: line }) {
+            cx.emit(TerminalViewEvent::InputRejected(error));
+        }
         cx.notify();
     }
 

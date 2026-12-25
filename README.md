@@ -20,7 +20,7 @@ GitVane is pre-release (version `0.1.0`). Test builds are for trying the app, no
 
 ## Install
 
-Packages are published on the [releases page](https://github.com/exploshot/gitvane/releases) once a release exists. Until then, build them from source (see [`docs/install-testers.md`](docs/install-testers.md)).
+Packages are on the [releases page](https://github.com/exploshot/gitvane/releases). To build them from source, see [`docs/install-testers.md`](docs/install-testers.md).
 
 Every package comes with a `SHA256SUMS` file. Check the download before you open it, in the folder where you saved it:
 
@@ -61,14 +61,14 @@ The first build takes a long time and a lot of disk space.
 
 ### Updates
 
-GitVane does not check for updates by itself. Install a new package over the old one. Test versions may ask for keychain access again after an update.
+A release build asks GitHub once a day whether a newer version exists and shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer, and you can switch it off in the settings. GitVane never installs anything by itself: install the new package over the old one. Test versions may ask for keychain access again after an update.
 
 ## Privacy
 
 - GitVane sends no telemetry, usage data or crash reports. It has no analytics code.
 - Repositories, caches and settings stay on your computer.
 - Provider tokens are stored in the keychain of your operating system.
-- GitVane contacts only the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), the model account you connect for agents, and, if you use a shared space, its relay. Advisory lookups for dependencies go online only when you set them to online.
+- GitVane contacts only the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), the model account you connect for agents, github.com for the daily version check, and, if you use a shared space, its relay. Advisory lookups for dependencies go online only when you set them to online.
 - Feedback is sent only when you send it, to our help desk. You choose the fields and attachments. Logs are redacted and previewed before they leave your computer.
 
 ## Shared spaces (optional)

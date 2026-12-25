@@ -17,6 +17,7 @@ pub(crate) trait ReadQuery: GraphQLQuery {}
 impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for RepositoryIssues {}
 impl ReadQuery for PullRequestMergeOptions {}
+impl ReadQuery for PullRequestQueueStanding {}
 impl ReadQuery for RepositoryCollaborators {}
 impl ReadQuery for RepositoryAssignableUsers {}
 impl ReadQuery for RepositoryViewerPermission {}

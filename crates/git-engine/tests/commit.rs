@@ -187,6 +187,7 @@ fn first_commit_on_unborn_head_has_no_parent() {
     let fixture = BareRemoteFixture::new("commit-unborn");
     let repo = Repository::init(fixture.root().join("unborn")).unwrap();
     repo.set_head(MAIN_REF).unwrap();
+    test_support::configure_identity(&repo, AUTHOR, EMAIL);
     assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);
     test_support::write_and_stage(&repo, TRACKED_FILE, LOCAL_CONTENT);
     let tree = repo.index().unwrap().write_tree().unwrap();
@@ -272,14 +273,23 @@ fn unresolved_conflict_refuses_commit_and_amend_even_without_merge_state() {
 }
 
 #[test]
-fn rebase_state_refuses_commit_and_amend() {
+fn committing_during_rebase_keeps_its_state() {
     let fixture = BareRemoteFixture::new("commit-rebase-state");
     let repo = &fixture.local;
+    test_support::configure_identity(repo, AUTHOR, EMAIL);
     test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
-    std::fs::create_dir(repo.path().join("rebase-merge")).unwrap();
+    let directory = repo.path().join("rebase-merge");
+    std::fs::create_dir(&directory).unwrap();
+    let todo = directory.join("git-rebase-todo");
+    std::fs::write(&todo, "break\n").unwrap();
+    let before = repo.head().unwrap().target().unwrap();
+    let created =
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_ne!(before.to_string(), created.commit_oid);
     assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
-    assert_refused(repo, false, &request());
-    assert_refused(repo, true, &request());
+    assert_eq!(std::fs::read(&todo).unwrap(), b"break\n");
+    amend_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_eq!(std::fs::read(&todo).unwrap(), b"break\n");
 }
 
 #[test]

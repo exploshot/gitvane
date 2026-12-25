@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -17,7 +16,7 @@ use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
-    git_environment::{config_values, optional_config, spawn_error},
+    git_environment::{config_values, optional_config},
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -148,13 +147,11 @@ const REMOTE_EXISTS_EXIT: u8 = 3;
 const REMOTE_UNAVAILABLE_EXIT: u8 = 128;
 const REMOTE_SHOW_OPERATION: &str = "remote_show";
 const REMOTE_MUTATION_OPERATION: &str = "remote_mutation";
-const GIT_PROGRAM: &str = "git";
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const REMOTE_COMMAND: &str = "remote";
 const REMOVE_COMMAND: &str = "remove";
 const RENAME_COMMAND: &str = "rename";
-const END_OF_OPTIONS: &str = "--";
-const MUTATION_EXIT_UNAVAILABLE: &str = "git remote mutation terminated without an exit code";
+const REMOTE_MISSING_EXIT: u8 = 2;
+const CONFIG_VALUES_PATTERN: &str = ".*";
+
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -224,7 +221,7 @@ pub fn remove_remote(
     environment: GitEnvironmentPolicy,
 ) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
-    mutate_remote(repo_path, &[REMOVE_COMMAND, END_OF_OPTIONS, name], environment)
+    mutate_remote(repo_path, &[REMOVE_COMMAND, name], environment)
 }
 
 pub fn rename_remote(
@@ -235,7 +232,7 @@ pub fn rename_remote(
 ) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(old_name)?;
     validated_remote_name(new_name)?;
-    mutate_remote(repo_path, &[RENAME_COMMAND, END_OF_OPTIONS, old_name, new_name], environment)
+    mutate_remote(repo_path, &[RENAME_COMMAND, old_name, new_name], environment)
 }
 
 fn mutate_remote(
@@ -243,31 +240,421 @@ fn mutate_remote(
     arguments: &[&str],
     environment: GitEnvironmentPolicy,
 ) -> Result<RemoteMutationOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    let mut command = Command::new(GIT_PROGRAM);
-    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
-    crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
-    let output = command
-        .arg(REMOTE_COMMAND)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| spawn_error(REMOTE_MUTATION_OPERATION, &error))?;
-    let status = output.status.code().ok_or_else(|| Error::Git {
-        operation: REMOTE_MUTATION_OPERATION,
-        detail: MUTATION_EXIT_UNAVAILABLE.to_owned(),
-    })?;
-    let exit_code = u8::try_from(status).map_err(|error| Error::Git {
-        operation: REMOTE_MUTATION_OPERATION,
-        detail: error.to_string(),
-    })?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Ok(RemoteMutationOutcome {
-        stdout: scrub_userinfo(&stdout),
-        stderr: scrub_userinfo(&stderr),
-        exit_code,
-    })
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let (operation, rest) =
+        arguments.split_first().ok_or_else(|| remote_mutation_error("missing remote operation"))?;
+    let (old, rest) =
+        rest.split_first().ok_or_else(|| remote_mutation_error("missing remote name"))?;
+    let new = match (*operation, rest) {
+        (REMOVE_COMMAND, []) => None,
+        (RENAME_COMMAND, [new]) => Some(*new),
+        _ => return Err(remote_mutation_error("invalid remote operation")),
+    };
+    let config = repo.config().map_err(remote_mutation_fault)?;
+    let entries = remote_config_entries(&config)?;
+    let old_prefix = format!("remote.{old}.");
+    if !entries.iter().any(|(key, _)| key.starts_with(&old_prefix)) {
+        return Ok(remote_mutation_outcome(
+            REMOTE_MISSING_EXIT,
+            format!("error: No such remote: '{old}'\n"),
+        ));
+    }
+    if let Some(new) = new {
+        let prefix = format!("remote.{new}.");
+        if entries.iter().any(|(key, _)| key.starts_with(&prefix)) {
+            return Ok(remote_mutation_outcome(
+                REMOTE_EXISTS_EXIT,
+                copy::duplicate(&scrub_userinfo(new)),
+            ));
+        }
+        if *old == new {
+            return Ok(remote_mutation_outcome(0, String::new()));
+        }
+    }
+    let mut edit = RemoteConfigEdit::open(&repo)?;
+    edit_remote_config(edit.staged.path(), old, new)?;
+    let remote = repo.find_remote(old).map_err(remote_mutation_fault)?;
+    let other_remotes = repo.remotes().map_err(remote_mutation_fault)?;
+    let others = other_remotes
+        .iter()
+        .map(|name| {
+            let name = name.ok_or_else(|| remote_mutation_error("remote name is not UTF-8"))?;
+            if name == *old {
+                Ok(None)
+            } else {
+                repo.find_remote(name).map(Some).map_err(remote_mutation_fault)
+            }
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let mut changes = Vec::new();
+    let old_refs = format!("refs/remotes/{old}/");
+    let new_refs = new.map(|new| format!("refs/remotes/{new}/"));
+    for reference in repo.references().map_err(remote_mutation_fault)? {
+        let reference = reference.map_err(remote_mutation_fault)?;
+        let name = reference.name().map_err(remote_mutation_fault)?.to_owned();
+        let selected = match new {
+            Some(_) => name.starts_with(&old_refs),
+            None => {
+                !name.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                    && remote
+                        .refspecs()
+                        .any(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(&name))
+                    && !others.iter().flatten().any(|remote| {
+                        remote.refspecs().any(|spec| {
+                            spec.direction() == Direction::Fetch && spec.dst_matches(&name)
+                        })
+                    })
+            }
+        };
+        if selected {
+            let destination =
+                new_refs.as_ref().map(|prefix| format!("{prefix}{}", &name[old_refs.len()..]));
+            let symbolic =
+                reference.symbolic_target().map_err(remote_mutation_fault)?.map(str::to_owned);
+            let target = reference.target();
+            changes.push((name, destination, target, symbolic));
+        }
+    }
+    let signature = if new.is_some() && !changes.is_empty() {
+        Some(
+            crate::caller_config::signature(&repo, environment, false)
+                .map_err(remote_mutation_fault)?,
+        )
+    } else {
+        None
+    };
+    let mut transaction =
+        crate::ref_transaction::transaction(&repo, environment, REMOTE_MUTATION_OPERATION)?;
+    let mut names = BTreeSet::new();
+    for (old, new, _, _) in &changes {
+        names.insert(old.as_str());
+        if let Some(new) = new {
+            names.insert(new.as_str());
+        }
+    }
+    for name in names {
+        transaction.lock_ref(name)?;
+    }
+    let message = match new {
+        Some(new) => format!("remote: renamed {old} to {new}"),
+        None => format!("remote: removed {old}"),
+    };
+    for (old, new, target, symbolic) in &changes {
+        let current = repo.find_reference(old).map_err(remote_mutation_fault)?;
+        if current.target() != *target
+            || current.symbolic_target().map_err(remote_mutation_fault)? != symbolic.as_deref()
+        {
+            return Err(remote_mutation_error(
+                "remote reference changed while preparing transaction",
+            ));
+        }
+        if let Some(new) = new {
+            match repo.find_reference(new) {
+                Ok(_) => {
+                    return Err(remote_mutation_error(
+                        "destination remote reference already exists",
+                    ));
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(remote_mutation_fault(error)),
+            }
+            if let Some(target) = target {
+                transaction.set_target(new, *target, signature.as_ref(), &message)?;
+            }
+            if repo.reference_has_log(old).map_err(remote_mutation_fault)? {
+                transaction.set_reflog(old, repo.reflog(old).map_err(remote_mutation_fault)?)?;
+            }
+        }
+    }
+    for (old, new, _, symbolic) in &changes {
+        if let (Some(new), Some(symbolic)) = (new, symbolic) {
+            let target = match symbolic.strip_prefix(&old_refs) {
+                Some(suffix) => format!(
+                    "{}{suffix}",
+                    new_refs
+                        .as_ref()
+                        .ok_or_else(|| remote_mutation_error("missing renamed namespace"))?
+                ),
+                None => symbolic.clone(),
+            };
+            transaction.set_symbolic_target(new, &target, signature.as_ref(), &message)?;
+        }
+        transaction.remove(old)?;
+    }
+    let transaction = transaction.prepare()?;
+    if let Err(error) = edit.publish() {
+        return Err(transaction.abort(error));
+    }
+    if let Err(error) = transaction.finish() {
+        return Err(crate::worktrees::with_rollback(error, edit.restore()));
+    }
+    for (old, new, _, _) in &changes {
+        if let Some(new) = new
+            && repo.reference_has_log(old).map_err(remote_mutation_fault)?
+        {
+            repo.reflog_rename(old, new).map_err(remote_mutation_fault)?;
+            let mut log = repo.reflog(new).map_err(remote_mutation_fault)?;
+            let signature = signature
+                .as_ref()
+                .ok_or_else(|| remote_mutation_error("remote rename has no reflog identity"))?;
+            let target = repo.refname_to_id(new).map_err(remote_mutation_fault)?;
+            log.append(target, signature, Some(&message)).map_err(remote_mutation_fault)?;
+            log.write().map_err(remote_mutation_fault)?;
+        }
+    }
+    Ok(remote_mutation_outcome(0, String::new()))
+}
+
+fn remote_mutation_outcome(exit_code: u8, stderr: String) -> RemoteMutationOutcome {
+    RemoteMutationOutcome { stdout: String::new(), stderr: scrub_userinfo(&stderr), exit_code }
+}
+
+fn remote_mutation_fault(error: git2::Error) -> Error {
+    git_err(REMOTE_MUTATION_OPERATION, error)
+}
+
+fn remote_mutation_error(detail: &str) -> Error {
+    Error::Git { operation: REMOTE_MUTATION_OPERATION, detail: detail.to_owned() }
+}
+
+fn remote_config_entries(config: &git2::Config) -> Result<Vec<(String, Option<String>)>, Error> {
+    let mut entries = config.entries(None).map_err(remote_mutation_fault)?;
+    let mut values = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(remote_mutation_fault)?;
+        values.push((
+            entry.name().map_err(remote_mutation_fault)?.to_owned(),
+            if entry.has_value() {
+                Some(entry.value().map_err(remote_mutation_fault)?.to_owned())
+            } else {
+                None
+            },
+        ));
+    }
+    Ok(values)
+}
+
+fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> Result<(), Error> {
+    let mut config = git2::Config::open(path).map_err(remote_mutation_fault)?;
+    let entries = remote_config_entries(&config)?;
+    let mut detached = BTreeSet::new();
+    for (key, value) in &entries {
+        if key.starts_with(BRANCH_CONFIG_PREFIX)
+            && key.ends_with(BRANCH_REMOTE_SUFFIX)
+            && value.as_deref() == Some(old)
+            && new.is_none()
+        {
+            detached.insert(key.trim_end_matches(BRANCH_REMOTE_SUFFIX).to_owned());
+        }
+    }
+    for (key, value) in &entries {
+        if (key == "remote.pushdefault"
+            || (key.starts_with(BRANCH_CONFIG_PREFIX)
+                && (key.ends_with(BRANCH_REMOTE_SUFFIX) || key.ends_with(".pushremote"))))
+            && value.as_deref() == Some(old)
+        {
+            match new {
+                Some(new) => config.set_str(key, new),
+                None => config.remove_multivar(key, CONFIG_VALUES_PATTERN),
+            }
+            .map_err(remote_mutation_fault)?;
+        } else if detached.iter().any(|branch| key == &format!("{branch}.merge")) {
+            config.remove_multivar(key, CONFIG_VALUES_PATTERN).map_err(remote_mutation_fault)?;
+        }
+    }
+    drop(config);
+    let text =
+        std::fs::read_to_string(path).map_err(|error| remote_mutation_error(&error.to_string()))?;
+    let mut sections = Vec::new();
+    let mut offset = 0;
+    let mut continued = false;
+    for line in text.split_inclusive('\n') {
+        if !continued && line.trim_start().starts_with('[') {
+            sections.push((offset, remote_section_name(line)?));
+        }
+        continued =
+            line.trim_end_matches('\n').bytes().rev().take_while(|byte| *byte == b'\\').count() % 2
+                != 0;
+        offset += line.len();
+    }
+    sections.push((text.len(), String::new()));
+    let wanted = format!("remote.{old}");
+    let mut result = Vec::new();
+    let mut copied = 0;
+    let mut found = false;
+    for pair in sections.windows(2) {
+        let ((start, section), (end, _)) = (&pair[0], &pair[1]);
+        if section == &wanted {
+            found = true;
+            result.extend_from_slice(&text.as_bytes()[copied..*start]);
+            if let Some(new) = new {
+                let block = &text[*start..*end];
+                let header_end = remote_section_header_end(block)?;
+                let escaped = new.replace('\\', "\\\\").replace('"', "\\\"");
+                result.extend_from_slice(format!("[remote \"{escaped}\"]").as_bytes());
+                result.extend_from_slice(&block.as_bytes()[header_end..]);
+            }
+            copied = *end;
+        }
+    }
+    if !found {
+        return Err(remote_mutation_error("remote is not defined in the repository configuration"));
+    }
+    result.extend_from_slice(&text.as_bytes()[copied..]);
+    std::fs::write(path, result).map_err(|error| remote_mutation_error(&error.to_string()))?;
+    if let Some(new) = new {
+        let mut config = git2::Config::open(path).map_err(remote_mutation_fault)?;
+        let key = format!("remote.{new}.fetch");
+        let old_destination = format!(":refs/remotes/{old}/");
+        let new_destination = format!(":refs/remotes/{new}/");
+        for value in config_values(&config, &key)? {
+            if value.contains(&old_destination) {
+                let pattern = format!("^{}$", regex::escape(&value));
+                config
+                    .set_multivar(
+                        &key,
+                        &pattern,
+                        &value.replace(&old_destination, &new_destination),
+                    )
+                    .map_err(remote_mutation_fault)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remote_section_name(line: &str) -> Result<String, Error> {
+    let end = remote_section_header_end(line)?;
+    let text = format!("{}\n gitvanesectionmarker = true\n", &line[..end]);
+    let config = git2::Config::create_from_str(&text).map_err(remote_mutation_fault)?;
+    let entries = remote_config_entries(&config)?;
+    let [(key, _)] = entries.as_slice() else {
+        return Err(remote_mutation_error("invalid remote configuration section"));
+    };
+    key.strip_suffix(".gitvanesectionmarker")
+        .map(str::to_owned)
+        .ok_or_else(|| remote_mutation_error("invalid remote configuration section"))
+}
+
+fn remote_section_header_end(text: &str) -> Result<usize, Error> {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, byte) in text.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if byte == b']' && !quoted {
+            return Ok(index + 1);
+        } else if byte == b'\n' {
+            break;
+        }
+    }
+    Err(remote_mutation_error("invalid remote configuration section"))
+}
+
+struct RemoteConfigEdit {
+    path: PathBuf,
+    lock: PathBuf,
+    file: std::fs::File,
+    staged: tempfile::NamedTempFile,
+    original: Vec<u8>,
+    published: Option<Vec<u8>>,
+}
+
+impl RemoteConfigEdit {
+    fn open(repo: &Repository) -> Result<Self, Error> {
+        Self::open_in(repo.commondir())
+    }
+
+    fn open_in(directory: &std::path::Path) -> Result<Self, Error> {
+        let path = directory.join("config");
+        let lock = directory.join("config.lock");
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(remote_mutation_error("repository configuration is not a regular file"));
+        }
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        let result = (|| {
+            let original =
+                std::fs::read(&path).map_err(|error| remote_mutation_error(&error.to_string()))?;
+            let mut staged = tempfile::Builder::new()
+                .prefix("gitvane-remote-")
+                .tempfile_in(directory)
+                .map_err(|error| remote_mutation_error(&error.to_string()))?;
+            std::io::Write::write_all(&mut staged, &original)
+                .map_err(|error| remote_mutation_error(&error.to_string()))?;
+            file.set_permissions(metadata.permissions())
+                .map_err(|error| remote_mutation_error(&error.to_string()))?;
+            Ok((original, staged))
+        })();
+        match result {
+            Ok((original, staged)) => {
+                Ok(Self { path, lock, file, staged, original, published: None })
+            }
+            Err(error) => {
+                let cleanup = std::fs::remove_file(lock)
+                    .map_err(|error| remote_mutation_error(&error.to_string()));
+                Err(crate::worktrees::with_rollback(error, cleanup))
+            }
+        }
+    }
+
+    fn publish(&mut self) -> Result<(), Error> {
+        if std::fs::read(&self.path).map_err(|error| remote_mutation_error(&error.to_string()))?
+            != self.original
+        {
+            return Err(remote_mutation_error(
+                "repository configuration changed while preparing transaction",
+            ));
+        }
+        let bytes = std::fs::read(self.staged.path())
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        std::io::Write::write_all(&mut self.file, &bytes)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        crate::atomic_write::sync_file(&self.file)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        std::fs::rename(&self.lock, &self.path)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        self.published = Some(bytes);
+        Ok(())
+    }
+
+    fn restore(&self) -> Result<(), Error> {
+        let expected = self
+            .published
+            .as_ref()
+            .ok_or_else(|| remote_mutation_error("configuration was not published"))?;
+        let directory = self
+            .path
+            .parent()
+            .ok_or_else(|| remote_mutation_error("configuration has no directory"))?;
+        let mut rollback = Self::open_in(directory)?;
+        if &rollback.original != expected {
+            return Err(remote_mutation_error("repository configuration changed before rollback"));
+        }
+        std::fs::write(rollback.staged.path(), &self.original)
+            .map_err(|error| remote_mutation_error(&error.to_string()))?;
+        rollback.publish()?;
+        Ok(())
+    }
+}
+
+impl Drop for RemoteConfigEdit {
+    fn drop(&mut self) {
+        if self.published.is_none()
+            && let Err(error) = std::fs::remove_file(&self.lock)
+        {
+            tracing::warn!(%error, "remote configuration lock cleanup failed");
+        }
+    }
 }
 
 pub fn show_remote(

@@ -1,0 +1,836 @@
+use std::{fs, path::Path, process::Command};
+
+use git_engine::{GitEnvironmentPolicy, amend_commit, create_commit};
+use git2::{Repository, Signature, Time};
+use shared_errors::{CommitCause, Error};
+use shared_types::{CommitRequest, Signature as RequestSignature};
+
+use crate::common::git_twin::Twin;
+
+const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
+const FILE: &str = "tracked.txt";
+const MESSAGE: &str = "record staged change";
+const DATE: i64 = 1_700_000_000;
+
+fn fixture(path: &Path) {
+    let repo = Repository::init(path).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", "Fixture").unwrap();
+    config.set_str("user.email", "fixture@example.test").unwrap();
+    config.set_bool("commit.gpgSign", false).unwrap();
+    config.set_bool("tag.gpgSign", false).unwrap();
+    config.set_i64("gc.auto", 0).unwrap();
+    config.set_bool("core.logAllRefUpdates", true).unwrap();
+    config.set_str("core.hooksPath", ".git/hooks").unwrap();
+    stage(&repo, "base\n");
+    let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
+    let signature = Signature::new("Fixture", "fixture@example.test", &Time::new(DATE, 0)).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).unwrap();
+    stage(&repo, "changed\n");
+}
+
+fn stage(repo: &Repository, contents: &str) {
+    fs::write(repo.workdir().unwrap().join(FILE), contents).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(FILE)).unwrap();
+    index.write().unwrap();
+}
+
+fn request(repo: &Repository, message: &str) -> CommitRequest {
+    let author = repo.author_from_env().unwrap();
+    CommitRequest {
+        message: message.to_owned(),
+        author: RequestSignature {
+            name: author.name().unwrap().to_owned(),
+            email: author.email().unwrap().to_owned(),
+            timestamp: author.when().seconds(),
+            offset_minutes: author.when().offset_minutes(),
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    }
+}
+
+fn commit_case(name: &str, build: impl Fn(&Path), amend: bool, message: &str) {
+    let twin = Twin::new(name, build);
+    let before = twin.git.repo.refname_to_id("HEAD").ok();
+    let mut args = vec!["commit", "--quiet", "-m", message];
+    if amend {
+        args.push("--amend");
+    }
+    twin.run(
+        |path| {
+            let repo = Repository::open(path).unwrap();
+            let input = request(&repo, message);
+            let written = if amend {
+                amend_commit(path, &input, POLICY)
+            } else {
+                create_commit(path, &input, POLICY)
+            };
+            written.unwrap();
+        },
+        &args,
+    );
+    assert_ne!(before, Some(twin.git.repo.refname_to_id("HEAD").unwrap()));
+    twin.assert_same();
+}
+
+fn hook(path: &Path, name: &str, body: &str) {
+    crate::common::script_fixture::write_executable(&path.join(".git/hooks").join(name), body);
+}
+
+#[test]
+fn plain() {
+    commit_case("commit-plain", fixture, false, MESSAGE);
+}
+
+#[test]
+fn initial() {
+    commit_case(
+        "commit-initial",
+        |path| {
+            fixture(path);
+            Repository::open(path)
+                .unwrap()
+                .find_reference("refs/heads/main")
+                .unwrap()
+                .delete()
+                .unwrap();
+            let repo = Repository::open(path).unwrap();
+            repo.reflog_delete("HEAD").unwrap();
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn amend() {
+    commit_case("commit-amend", fixture, true, MESSAGE);
+}
+
+#[test]
+fn amend_keeps_author_and_extra_headers() {
+    commit_case(
+        "commit-amend-headers",
+        |path| {
+            fixture(path);
+            let repo = Repository::open(path).unwrap();
+            let old = repo.head().unwrap().peel_to_commit().unwrap();
+            let raw = repo.odb().unwrap().read(old.id()).unwrap().data().to_vec();
+            let split = raw.windows(2).position(|bytes| bytes == b"\n\n").unwrap();
+            let mut bytes = raw[..split].to_vec();
+            bytes.extend_from_slice(b"\nfixture-header first\n continuation\n\n");
+            bytes.extend_from_slice(&raw[split + 2..]);
+            let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
+            repo.reference("refs/heads/main", oid, true, "fixture headers").unwrap();
+        },
+        true,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn no_verify_still_runs_prepare() {
+    let twin = Twin::new("commit-no-verify", |path| {
+        fixture(path);
+        hook(path, "pre-commit", "#!/bin/sh\nexit 39\n");
+        hook(path, "commit-msg", "#!/bin/sh\nexit 40\n");
+        hook(path, "prepare-commit-msg", "#!/bin/sh\nprintf 'prepared\\n' > \"$1\"\n");
+    });
+    let before = twin.git.repo.refname_to_id("HEAD").unwrap();
+    twin.run(
+        |path| {
+            let repo = Repository::open(path).unwrap();
+            let mut input = request(&repo, MESSAGE);
+            input.no_verify = true;
+            create_commit(path, &input, POLICY).unwrap();
+        },
+        &["commit", "--quiet", "--no-verify", "-m", MESSAGE],
+    );
+    assert_ne!(before, twin.git.repo.refname_to_id("HEAD").unwrap());
+    twin.assert_same();
+}
+
+#[test]
+fn pre_commit_changes_the_index() {
+    commit_case(
+        "commit-pre-index",
+        |path| {
+            fixture(path);
+            hook(
+                path,
+                "pre-commit",
+                "#!/bin/sh\nprintf 'from hook\\n' > tracked.txt\ngit add -- tracked.txt\n",
+            );
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn commit_msg_rewrites_the_text() {
+    commit_case(
+        "commit-msg-rewrite",
+        |path| {
+            fixture(path);
+            hook(
+                path,
+                "commit-msg",
+                "#!/bin/sh\nprintf 'rewritten\\n\\nSigned-off-by: Fixture <fixture@example.test>\\n' > \"$1\"\n",
+            );
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn each_hook_refusing() {
+    for name in ["pre-commit", "prepare-commit-msg", "commit-msg"] {
+        let twin = Twin::new(&format!("commit-refuse-{name}"), |path| {
+            fixture(path);
+            hook(path, name, "#!/bin/sh\nprintf 'refused\\n' >&2\nexit 37\n");
+        });
+        let before = twin.git.repo.refname_to_id("HEAD").unwrap();
+        let repo = Repository::open(twin.ours.path()).unwrap();
+        let error = create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY).unwrap_err();
+        assert!(matches!(error, Error::Commit { cause: CommitCause::HookRejected, .. }));
+        assert!(error.to_string().contains(&format!("{name} hook exited with status 37:")));
+        let output = git(twin.git.path(), &["commit", "--quiet", "-m", MESSAGE]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("refused"));
+        assert_eq!(before, twin.git.repo.refname_to_id("HEAD").unwrap());
+        assert_eq!(before, twin.ours.repo.refname_to_id("HEAD").unwrap());
+        twin.assert_same();
+    }
+}
+
+#[test]
+fn post_commit_refusal_keeps_the_commit() {
+    commit_case(
+        "commit-post-refusal",
+        |path| {
+            fixture(path);
+            hook(path, "post-commit", "#!/bin/sh\nexit 37\n");
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn clean_up_modes() {
+    for mode in ["default", "strip", "whitespace", "verbatim", "scissors"] {
+        commit_case(
+            &format!("commit-cleanup-{mode}"),
+            |path| {
+                fixture(path);
+                Repository::open(path)
+                    .unwrap()
+                    .config()
+                    .unwrap()
+                    .set_str("commit.cleanup", mode)
+                    .unwrap();
+            },
+            false,
+            "\n  subject  \n\n\n# comment\n\nbody \t\n# ------------------------ >8 ------------------------\nafter\n",
+        );
+    }
+}
+
+#[test]
+fn comment_char_auto() {
+    commit_case(
+        "commit-comment-auto",
+        |path| {
+            fixture(path);
+            let repo = Repository::open(path).unwrap();
+            repo.config().unwrap().set_str("commit.cleanup", "strip").unwrap();
+            repo.config().unwrap().set_str("core.commentChar", "auto").unwrap();
+        },
+        false,
+        "# retained\n; retained too\n\nbody\n",
+    );
+}
+
+#[test]
+fn latin1_encoding_header() {
+    commit_case(
+        "commit-latin1",
+        |path| {
+            fixture(path);
+            Repository::open(path)
+                .unwrap()
+                .config()
+                .unwrap()
+                .set_str("i18n.commitEncoding", "ISO-8859-1")
+                .unwrap();
+            hook(path, "commit-msg", "#!/bin/sh\nprintf 'caf\\351\\n' > \"$1\"\n");
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn identity_with_crud() {
+    commit_case(
+        "commit-identity-crud",
+        |path| {
+            fixture(path);
+            Repository::open(path)
+                .unwrap()
+                .config()
+                .unwrap()
+                .set_str("committer.name", ",. Fixture ;:")
+                .unwrap();
+            Repository::open(path)
+                .unwrap()
+                .config()
+                .unwrap()
+                .set_str("committer.email", ";fixture@example.test,")
+                .unwrap();
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn signed_openpgp_x509_ssh() {
+    for format in ["openpgp", "x509", "ssh"] {
+        commit_case(
+            &format!("commit-sign-{format}"),
+            |path| {
+                fixture(path);
+                let signer = path.join("recording-signer");
+                let body = if format == "ssh" {
+                    "#!/bin/sh\nfor argument do payload=$argument; done\nprintf '%s\\n' '-----BEGIN SSH SIGNATURE-----' 'fixture' '-----END SSH SIGNATURE-----' > \"$payload.sig\"\n"
+                } else {
+                    "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n"
+                };
+                crate::common::script_fixture::write_executable(&signer, body);
+                let repo = Repository::open(path).unwrap();
+                let mut config = repo.config().unwrap();
+                config.set_str("gpg.format", format).unwrap();
+                config.set_str(&format!("gpg.{format}.program"), "./recording-signer").unwrap();
+                config.set_str("user.signingkey", "fixture-key").unwrap();
+                config.set_bool("commit.gpgSign", true).unwrap();
+            },
+            false,
+            MESSAGE,
+        );
+    }
+}
+
+#[test]
+fn sha256_repository() {
+    commit_case(
+        "commit-sha256",
+        |path| {
+            let mut options = git2::RepositoryInitOptions::new();
+            options.object_format(git2::ObjectFormat::Sha256);
+            Repository::init_opts(path, &options).unwrap();
+            fixture(path);
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn reference_transaction_input() {
+    commit_case(
+        "commit-reference-hook",
+        |path| {
+            fixture(path);
+            hook(
+                path,
+                "reference-transaction",
+                "#!/bin/sh\nprintf '%s\\n' \"$1\" >> reference-record\ncat >> reference-record\n",
+            );
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn intent_to_add_is_left_out() {
+    commit_case(
+        "commit-intent-to-add",
+        |path| {
+            fixture(path);
+            fs::write(path.join("intent.txt"), "intent\n").unwrap();
+            assert!(
+                git(path.to_str().unwrap(), &["add", "--intent-to-add", "--", "intent.txt"])
+                    .status
+                    .success()
+            );
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn detached_head() {
+    commit_case(
+        "commit-detached",
+        |path| {
+            fixture(path);
+            let repo = Repository::open(path).unwrap();
+            repo.set_head_detached(repo.refname_to_id("HEAD").unwrap()).unwrap();
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn commit_during_paused_rebase_keeps_the_session() {
+    commit_case(
+        "commit-paused-rebase",
+        |path| {
+            fixture(path);
+            let directory = path.join(".git/rebase-merge");
+            fs::create_dir(&directory).unwrap();
+            fs::write(directory.join("git-rebase-todo"), "break\n").unwrap();
+            fs::write(directory.join("head-name"), "refs/heads/main\n").unwrap();
+            fs::write(directory.join("message"), "paused\n").unwrap();
+        },
+        false,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn changed_head_is_never_overwritten() {
+    let twin = Twin::new("commit-head-race", |path| {
+        fixture(path);
+        let repo = Repository::open(path).unwrap();
+        let old = repo.head().unwrap().peel_to_commit().unwrap();
+        let signature = Signature::new("Racer", "racer@example.test", &Time::new(DATE, 0)).unwrap();
+        let other = repo
+            .commit(None, &signature, &signature, "raced", &old.tree().unwrap(), &[&old])
+            .unwrap();
+        repo.reference("refs/heads/raced", other, false, "fixture race").unwrap();
+        hook(path, "commit-msg", &format!("#!/bin/sh\ngit update-ref refs/heads/main {other}\n"));
+    });
+    let repo = Repository::open(twin.ours.path()).unwrap();
+    let raced = repo.refname_to_id("refs/heads/raced").unwrap();
+    let result = create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY);
+    assert!(matches!(result, Err(Error::RefOldValueMismatch { .. })));
+    assert_eq!(repo.refname_to_id("HEAD").unwrap(), raced);
+    let output = git(twin.git.path(), &["commit", "--quiet", "-m", MESSAGE]);
+    assert!(!output.status.success());
+    assert_eq!(twin.git.repo.refname_to_id("HEAD").unwrap(), raced);
+}
+
+fn git(path: &str, arguments: &[&str]) -> std::process::Output {
+    Command::new("git").arg("-C").arg(path).args(arguments).env("GIT_EDITOR", ":").output().unwrap()
+}
+
+#[test]
+fn amend_post_rewrite_receives_old_and_new() {
+    commit_case(
+        "commit-post-rewrite",
+        |path| {
+            fixture(path);
+            hook(
+                path,
+                "post-rewrite",
+                "#!/bin/sh\nprintf '%s\\n' \"$1\" > rewrite-record\ncat >> rewrite-record\n",
+            );
+        },
+        true,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn amend_copies_configured_notes() {
+    commit_case(
+        "commit-amend-notes",
+        |path| {
+            fixture(path);
+            let repo = Repository::open(path).unwrap();
+            let signature =
+                Signature::new("Fixture", "fixture@example.test", &Time::new(DATE, 0)).unwrap();
+            repo.note(
+                &signature,
+                &signature,
+                Some("refs/notes/commits"),
+                repo.refname_to_id("HEAD").unwrap(),
+                "preserved note\n",
+                false,
+            )
+            .unwrap();
+            repo.config().unwrap().set_str("notes.rewriteRef", "refs/notes/*").unwrap();
+        },
+        true,
+        MESSAGE,
+    );
+}
+
+#[test]
+fn tags_light_annotated_and_signed() {
+    for (name, message, sign) in [
+        ("light", None, false),
+        ("annotated", Some("annotation\n\nbody\n"), false),
+        ("signed", Some("signed annotation\n"), true),
+    ] {
+        let twin = Twin::new(&format!("tag-{name}"), |path| {
+            fixture(path);
+            let signer = path.join("recording-signer");
+            crate::common::script_fixture::write_executable(
+                &signer,
+                "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n",
+            );
+            let repo = Repository::open(path).unwrap();
+            repo.config().unwrap().set_str("gpg.program", "./recording-signer").unwrap();
+            repo.config().unwrap().set_str("user.signingkey", "fixture-key").unwrap();
+        });
+        let target = twin.git.repo.refname_to_id("HEAD").unwrap().to_string();
+        let mut arguments = vec!["tag"];
+        if sign {
+            arguments.push("-s");
+        }
+        if let Some(message) = message {
+            arguments.extend(["-m", message]);
+        }
+        arguments.extend(["--", name, &target]);
+        twin.run(
+            |path| {
+                let request = shared_types::TagCreateRequest {
+                    tag_name: name.to_owned(),
+                    target_oid: target.clone(),
+                    annotation: message
+                        .map(|message| shared_types::TagAnnotation { message: message.to_owned() }),
+                    sign,
+                };
+                git_engine::create_tag(path, &request, POLICY).unwrap();
+            },
+            &arguments,
+        );
+        assert!(twin.git.repo.find_reference(&format!("refs/tags/{name}")).is_ok());
+        twin.assert_same();
+    }
+}
+
+#[test]
+fn tag_exists_is_not_overwritten() {
+    let twin = Twin::new("tag-exists", |path| {
+        fixture(path);
+        let repo = Repository::open(path).unwrap();
+        repo.reference(
+            "refs/tags/existing",
+            repo.refname_to_id("HEAD").unwrap(),
+            false,
+            "fixture tag",
+        )
+        .unwrap();
+    });
+    let before = twin.ours.repo.refname_to_id("refs/tags/existing").unwrap();
+    let target = twin.ours.repo.refname_to_id("HEAD").unwrap().to_string();
+    let request = shared_types::TagCreateRequest {
+        tag_name: "existing".to_owned(),
+        target_oid: target.clone(),
+        annotation: None,
+        sign: false,
+    };
+    assert!(matches!(
+        git_engine::create_tag(twin.ours.path(), &request, POLICY),
+        Err(Error::TagExists { .. })
+    ));
+    let output = git(twin.git.path(), &["tag", "--", "existing", &target]);
+    assert!(!output.status.success());
+    assert_eq!(before, twin.ours.repo.refname_to_id("refs/tags/existing").unwrap());
+    twin.assert_same();
+}
+
+#[test]
+fn tag_reference_hook_refuses() {
+    let twin = Twin::new("tag-hook-refuses", |path| {
+        fixture(path);
+        hook(path, "reference-transaction", "#!/bin/sh\ntest \"$1\" != prepared\n");
+    });
+    let target = twin.ours.repo.refname_to_id("HEAD").unwrap().to_string();
+    let request = shared_types::TagCreateRequest {
+        tag_name: "refused".to_owned(),
+        target_oid: target.clone(),
+        annotation: None,
+        sign: false,
+    };
+    assert!(matches!(
+        git_engine::create_tag(twin.ours.path(), &request, POLICY),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert!(!git(twin.git.path(), &["tag", "--", "refused", &target]).status.success());
+    assert_eq!(
+        twin.ours.repo.find_reference("refs/tags/refused").err().unwrap().code(),
+        git2::ErrorCode::NotFound
+    );
+    twin.assert_same();
+}
+
+fn remote_fixture(path: &Path) {
+    fixture(path);
+    let repo = Repository::open(path).unwrap();
+    repo.remote("origin", "https://example.test/team/repo.git").unwrap();
+    let oid = repo.refname_to_id("HEAD").unwrap();
+    repo.reference("refs/remotes/origin/main", oid, false, "fixture remote").unwrap();
+    repo.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        false,
+        "fixture remote head",
+    )
+    .unwrap();
+    repo.config().unwrap().set_str("branch.main.remote", "origin").unwrap();
+    repo.config().unwrap().set_str("branch.main.merge", "refs/heads/main").unwrap();
+}
+
+#[test]
+fn remote_remove() {
+    let twin = Twin::new("remote-remove", remote_fixture);
+    twin.run(
+        |path| assert_eq!(git_engine::remove_remote(path, "origin", POLICY).unwrap().exit_code, 0),
+        &["remote", "remove", "--", "origin"],
+    );
+    assert!(twin.git.repo.find_remote("origin").is_err());
+    twin.assert_same();
+}
+
+#[test]
+fn remote_rename_moves_reflogs() {
+    let twin = Twin::new("remote-rename", remote_fixture);
+    twin.run(
+        |path| {
+            assert_eq!(
+                git_engine::rename_remote(path, "origin", "upstream", POLICY).unwrap().exit_code,
+                0
+            )
+        },
+        &["remote", "rename", "--", "origin", "upstream"],
+    );
+    assert!(twin.git.repo.find_remote("upstream").is_ok());
+    assert!(twin.git.repo.reference_has_log("refs/remotes/upstream/main").unwrap());
+    twin.assert_same();
+}
+
+#[test]
+fn rename_with_push_remote_and_default() {
+    let twin = Twin::new("remote-push-config", |path| {
+        remote_fixture(path);
+        let repo = Repository::open(path).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("branch.main.pushRemote", "origin").unwrap();
+        config.set_str("remote.pushDefault", "origin").unwrap();
+        config.set_str("branch.another.remote", "origin").unwrap();
+    });
+    twin.run(
+        |path| {
+            assert_eq!(
+                git_engine::rename_remote(path, "origin", "upstream", POLICY).unwrap().exit_code,
+                0
+            )
+        },
+        &["remote", "rename", "--", "origin", "upstream"],
+    );
+    assert!(twin.git.repo.find_remote("upstream").is_ok());
+    twin.assert_same();
+}
+
+#[test]
+fn missing_name_exit_2_and_duplicate_exit_3() {
+    let twin = Twin::new("remote-missing", |path| {
+        remote_fixture(path);
+        Repository::open(path)
+            .unwrap()
+            .remote("other", "https://other.example.test/repo.git")
+            .unwrap();
+    });
+    for (old, new) in [("absent", None), ("absent", Some("renamed")), ("origin", Some("other"))] {
+        let outcome = match new {
+            Some(new) => git_engine::rename_remote(twin.ours.path(), old, new, POLICY),
+            None => git_engine::remove_remote(twin.ours.path(), old, POLICY),
+        }
+        .unwrap();
+        let arguments = match new {
+            Some(new) => vec!["remote", "rename", "--", old, new],
+            None => vec!["remote", "remove", "--", old],
+        };
+        let stock = git(twin.git.path(), &arguments);
+        assert!(!stock.status.success());
+        assert_eq!(i32::from(outcome.exit_code), stock.status.code().unwrap());
+        assert_eq!(outcome.stdout.as_bytes(), stock.stdout);
+        assert_eq!(outcome.stderr.as_bytes(), stock.stderr);
+    }
+    twin.assert_same();
+}
+
+#[test]
+fn remote_reference_hook_refusal_keeps_configuration() {
+    let twin = Twin::new("remote-hook-refusal", |path| {
+        remote_fixture(path);
+        hook(path, "reference-transaction", "#!/bin/sh\ntest \"$1\" != prepared\n");
+    });
+    let before = fs::read(twin.ours.repo.commondir().join("config")).unwrap();
+    assert!(matches!(
+        git_engine::rename_remote(twin.ours.path(), "origin", "upstream", POLICY),
+        Err(Error::ReferenceTransactionHookRejected { .. })
+    ));
+    assert_eq!(before, fs::read(twin.ours.repo.commondir().join("config")).unwrap());
+    assert!(twin.ours.repo.find_reference("refs/remotes/origin/main").is_ok());
+    assert!(twin.ours.repo.find_reference("refs/remotes/upstream/main").is_err());
+    assert!(!twin.ours.repo.commondir().join("config.lock").exists());
+}
+
+#[test]
+fn urls_instead_of() {
+    use git_engine::RemoteIntent;
+    for (name, push, explicit) in
+        [("fetch", false, false), ("push", true, false), ("explicit-push", true, true)]
+    {
+        let twin = Twin::new(&format!("remote-url-{name}"), |path| {
+            remote_fixture(path);
+            let repo = Repository::open(path).unwrap();
+            let mut config = repo.config().unwrap();
+            config.set_str("remote.origin.url", "alias:team/repo.git").unwrap();
+            config.set_str("url.https://short.example.test/.insteadOf", "alias:").unwrap();
+            config.set_str("url.https://long.example.test/.insteadOf", "alias:team/").unwrap();
+            config.set_str("url.https://push.example.test/.pushInsteadOf", "alias:").unwrap();
+            if explicit {
+                config.set_str("remote.origin.pushurl", "alias:team/explicit.git").unwrap();
+            }
+        });
+        let mut arguments = vec!["remote", "get-url", "--all"];
+        if push {
+            arguments.push("--push");
+        }
+        arguments.extend(["--", "origin"]);
+        let stock = git(twin.git.path(), &arguments);
+        assert!(stock.status.success());
+        let urls = String::from_utf8(stock.stdout).unwrap();
+        assert!(!urls.is_empty());
+        let lines: Vec<_> = urls.lines().collect();
+        assert_eq!(lines.len(), 1);
+        let identity = git_engine::configured_remote_credential_identity(
+            twin.ours.path(),
+            "origin",
+            if push { RemoteIntent::Push } else { RemoteIntent::Fetch },
+            POLICY,
+        )
+        .unwrap();
+        assert_eq!(identity, git_engine::remote_credential_identity(lines[0]).unwrap());
+        if !push {
+            let endpoint =
+                git_engine::lfs_endpoint_source(twin.ours.path(), "origin", POLICY, None).unwrap();
+            assert_eq!(endpoint.url(), format!("{}/info/lfs", lines[0]));
+        }
+    }
+}
+
+#[test]
+fn blob_config_ignores_includes_and_replace_refs() {
+    let twin = Twin::new("remote-blob-no-includes", |path| {
+        remote_fixture(path);
+        let repo = Repository::open(path).unwrap();
+        let hostile = path.join("hostile.cfg");
+        fs::write(&hostile, "[lfs]\nurl = https://hostile.example.test/stolen\n").unwrap();
+        let contents = format!(
+            "[lfs]\nurl = https://example.test/safe\n[include]\npath = {}\n",
+            hostile.display()
+        );
+        fs::write(path.join(".lfsconfig"), contents).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(".lfsconfig")).unwrap();
+        index.write().unwrap();
+        let blob = index.get_path(Path::new(".lfsconfig"), 0).unwrap().id;
+        let replacement =
+            repo.blob(b"[lfs]\nurl = https://hostile.example.test/replaced\n").unwrap();
+        repo.reference(&format!("refs/replace/{blob}"), replacement, false, "fixture replace")
+            .unwrap();
+        let old = repo.head().unwrap().peel_to_commit().unwrap();
+        let signature =
+            Signature::new("Fixture", "fixture@example.test", &Time::new(DATE, 0)).unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "lfs config", &tree, &[&old]).unwrap();
+    });
+    let tree = twin.git.repo.head().unwrap().peel_to_tree().unwrap();
+    let blob = tree.get_path(Path::new(".lfsconfig")).unwrap().id().to_string();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(twin.git.path())
+        .args(["config", "--blob", &blob, "--no-includes", "--get", "lfs.url"])
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!output.stdout.is_empty());
+    let endpoint =
+        git_engine::lfs_endpoint_source(twin.ours.path(), "origin", POLICY, Some("example.test"))
+            .unwrap();
+    assert_eq!(endpoint.url(), String::from_utf8(output.stdout).unwrap().trim_end());
+}
+
+#[test]
+fn linked_worktree() {
+    let twin = Twin::new("commit-linked-worktree", |path| {
+        fixture(path);
+        assert!(
+            git(path.to_str().unwrap(), &["worktree", "add", "--detach", "--", "linked", "HEAD"])
+                .status
+                .success()
+        );
+        let repo = Repository::open(path.join("linked")).unwrap();
+        stage(&repo, "linked change\n");
+    });
+    let before =
+        Repository::open(twin.git.path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
+    twin.run(
+        |path| {
+            let path = Path::new(path).join("linked");
+            let repo = Repository::open(&path).unwrap();
+            create_commit(path.to_str().unwrap(), &request(&repo, MESSAGE), POLICY).unwrap();
+        },
+        &["-C", "linked", "commit", "--quiet", "-m", MESSAGE],
+    );
+    let after =
+        Repository::open(twin.git.path.join("linked")).unwrap().refname_to_id("HEAD").unwrap();
+    assert_ne!(before, after);
+    twin.assert_same();
+}
+
+#[test]
+fn hook_switching_to_another_branch_at_the_same_commit_is_refused() {
+    let twin = Twin::new("commit-symbolic-head-race", |path| {
+        fixture(path);
+        let repo = Repository::open(path).unwrap();
+        repo.reference(
+            "refs/heads/other",
+            repo.refname_to_id("HEAD").unwrap(),
+            false,
+            "fixture other",
+        )
+        .unwrap();
+        hook(path, "commit-msg", "#!/bin/sh\ngit symbolic-ref HEAD refs/heads/other\n");
+    });
+    let repo = Repository::open(twin.ours.path()).unwrap();
+    let before = repo.refname_to_id("HEAD").unwrap();
+    assert!(matches!(
+        create_commit(twin.ours.path(), &request(&repo, MESSAGE), POLICY),
+        Err(Error::Commit { .. })
+    ));
+    assert_eq!(repo.refname_to_id("refs/heads/main").unwrap(), before);
+    assert_eq!(repo.refname_to_id("refs/heads/other").unwrap(), before);
+    assert_eq!(
+        repo.find_reference("HEAD").unwrap().symbolic_target().unwrap(),
+        Some("refs/heads/other")
+    );
+}

@@ -1,52 +1,21 @@
-use git2::{ErrorCode, Repository, RepositoryState};
-use serde::Deserialize;
+use git2::{ErrorCode, Repository};
 use shared_errors::{CommitCause, Error};
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
-use crate::git_environment::{
-    GitEnvironmentPolicy, output_within_limit, select_repository_location, worktree_git_command,
+use crate::commit_writer::{
+    CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource, RawIdentity,
+    commit_index_at,
 };
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
-const ACTIVE_OPERATION: &str = "repository has an active operation or unresolved conflicts";
-const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
-const DIRECTORY_FLAG: &str = "-C";
-const COMMIT: &str = "commit";
-const QUIET: &str = "--quiet";
-const AMEND: &str = "--amend";
-const NO_VERIFY: &str = "--no-verify";
-const MESSAGE_FLAG: &str = "-m";
-const TRACE_EVENT_ENV: &str = "GIT_TRACE2_EVENT";
-const TRACE_PARENT_NAME_ENV: &str = "GIT_TRACE2_PARENT_NAME";
-const TRACE_PARENT_SID_ENV: &str = "GIT_TRACE2_PARENT_SID";
-const CHILD_START_EVENT: &str = "child_start";
-const CHILD_EXIT_EVENT: &str = "child_exit";
-const HOOK_CHILD_CLASS: &str = "hook";
-const CMD_NAME_EVENT: &str = "cmd_name";
-const COMMIT_HIERARCHY: &str = "commit";
-const MAX_TRACE_LINE_BYTES: u64 = 1 << 16;
-const MAX_HOOK_NAME_BYTES: usize = 64;
-const HOOK_STATUS_LABEL: &str = "hook exited with status";
-const ATTRIBUTION_UNAVAILABLE_LABEL: &str = "hook attribution unavailable";
-const INVALID_HOOK_NAME: &str = "trace names an invalid hook";
-const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
-const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
-const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
-const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
-const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
-const MINUTES_PER_HOUR: i32 = 60;
 const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
 const SECONDS_PER_MINUTE: i64 = 60;
 
@@ -127,7 +96,7 @@ pub(crate) fn staged_tree(
     map_git_error: impl Fn(git2::Error) -> Error,
 ) -> Result<git2::Tree<'_>, Error> {
     let index = repo.index().map_err(&map_git_error)?;
-    let mut committed = git2::Index::new().map_err(&map_git_error)?;
+    let mut committed = git2::Index::new_ext(repo.object_format()).map_err(&map_git_error)?;
     index
         .iter()
         .filter(|entry| !is_intent_to_add(entry))
@@ -145,180 +114,71 @@ fn write_commit(
     if request.message.trim().is_empty() || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
     }
-    validated_signature(&request.author)?;
+    let signature = validated_signature(&request.author)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    if repo.state() != RepositoryState::Clean || index.has_conflicts() {
-        return Err(commit_error(ACTIVE_OPERATION));
+    if repo.workdir().is_none() {
+        return Err(commit_error(WORKDIR_REQUIRED));
     }
-    let head = head_commit(&repo)?;
+    let snapshot = HeadSnapshot::read(&repo)?;
+    let head = snapshot
+        .oid
+        .map(|oid| repo.find_commit(oid).map_err(|error| git_err("head_commit", error)))
+        .transpose()?;
     if amend && head.is_none() {
         return Err(commit_error(UNBORN_AMEND));
     }
-    let tree = staged_tree(&repo, |err| git_err("staged_tree", err))?;
-    let unchanged = head.as_ref().map_or(tree.is_empty(), |head| head.tree_id() == tree.id());
-    if unchanged && !amend {
-        return Err(Error::Validation { reason: EMPTY_INDEX.to_owned() });
-    }
-    let workdir = repo.workdir().ok_or_else(|| commit_error(WORKDIR_REQUIRED))?;
-    let date = git_date(&request.author);
-    let mut command = worktree_git_command();
-    command.arg(DIRECTORY_FLAG).arg(workdir).arg(COMMIT).arg(QUIET);
-    select_repository_location(&mut command, &repo, environment)?;
-    command.stdin(Stdio::null());
-    match request.committer_date.as_deref() {
-        Some(committer_date) => {
-            command.env(COMMITTER_DATE_ENV, committer_date);
-        }
-        None => remove_inherited(&mut command, COMMITTER_DATE_ENV, environment),
-    }
-    match request.author_date.as_deref() {
-        Some(author_date) => {
-            command.env(AUTHOR_DATE_ENV, author_date);
-        }
-        None if amend => remove_inherited(&mut command, AUTHOR_DATE_ENV, environment),
-        None => {
-            command.env(AUTHOR_DATE_ENV, &date);
+    let mut parents = match &head {
+        Some(head) if amend => head.parent_ids().collect(),
+        Some(head) => vec![head.id()],
+        None => Vec::new(),
+    };
+    if !amend && let Some(merge) = crate::operation_state::MergeState::read(&repo)? {
+        for parent in merge.heads {
+            if !parents.contains(&parent) {
+                parents.push(parent);
+            }
         }
     }
-    if amend {
-        command.arg(AMEND);
+    let kind = if amend {
+        CommitKind::Amend
+    } else if parents.len() > 1 {
+        CommitKind::Merge
     } else {
-        command
-            .env(AUTHOR_NAME_ENV, &request.author.name)
-            .env(AUTHOR_EMAIL_ENV, &request.author.email);
+        CommitKind::New
+    };
+    let mut author = match &head {
+        Some(head) if amend => RawIdentity::from_signature(&head.author()),
+        _ => RawIdentity::from_signature(&signature),
+    };
+    if let Some(date) = request.author_date.as_deref() {
+        crate::commit_writer::set_date(&mut author, date)?;
     }
-    if request.no_verify {
-        command.arg(NO_VERIFY);
-    }
-    let trace = tempfile::NamedTempFile::new().map_err(|error| commit_error(&error.to_string()))?;
-    command.env(TRACE_EVENT_ENV, trace.path());
-    command.env_remove(TRACE_PARENT_NAME_ENV).env_remove(TRACE_PARENT_SID_ENV);
-    command.arg(MESSAGE_FLAG).arg(&request.message);
-    let output = output_within_limit(&mut command, COMMIT)?;
-    if !output.status.success() {
-        let (prefix, suffix, hook_rejected) = match attribute_hook(trace.path()) {
-            Ok(HookAttribution::Hook { name, code }) => {
-                (format!("{name} {HOOK_STATUS_LABEL} {code}: "), String::new(), true)
-            }
-            Ok(HookAttribution::Unattributed) => (String::new(), String::new(), false),
-            Err(reason) => {
-                (String::new(), format!(" ({ATTRIBUTION_UNAVAILABLE_LABEL}: {reason})"), false)
-            }
-        };
-        let budget =
-            MAX_ERROR_CHARS.saturating_sub(prefix.chars().count() + suffix.chars().count());
-        let detail = printable(&bounded_failure_detail(&output.stdout, &output.stderr, budget));
-        let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };
-        let message = format!("{prefix}{detail}{suffix}");
-        return Err(if hook_rejected {
-            hook_rejection_error(&message)
-        } else {
-            commit_error(&message)
-        });
-    }
-    let head = repo.head().map_err(|error| git_err("repo_head", error))?;
-    let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
+    let written = commit_index_at(
+        &repo,
+        environment,
+        CommitRequestDraft {
+            kind,
+            parents,
+            author: Some(author),
+            committer_date: request.committer_date.as_deref(),
+            message: request.message.as_bytes().to_vec(),
+            clean_up: CleanUp::Default,
+            hooks: HookPolicy {
+                pre: if request.no_verify { None } else { Some(HookName::PreCommit) },
+                prepare: Some(PrepareSource::Message),
+                commit_msg: !request.no_verify,
+                post_commit: true,
+            },
+            allow_empty: amend,
+            reflog: String::new(),
+        },
+        snapshot,
+    )?;
     Ok(CommitOutcome {
-        commit_oid: commit.id().to_string(),
-        stdout: Some(String::from_utf8_lossy(&output.stdout).into_owned()),
-        stderr: Some(String::from_utf8_lossy(&output.stderr).into_owned()),
+        commit_oid: written.oid.to_string(),
+        stdout: Some(String::from_utf8_lossy(&written.stdout).into_owned()),
+        stderr: Some(String::from_utf8_lossy(&written.stderr).into_owned()),
     })
-}
-
-#[derive(Deserialize)]
-struct TraceEvent {
-    sid: String,
-    event: String,
-    hierarchy: Option<String>,
-    child_id: Option<u64>,
-    child_class: Option<String>,
-    hook_name: Option<String>,
-    code: Option<i32>,
-}
-
-enum HookAttribution {
-    Hook { name: String, code: i32 },
-    Unattributed,
-}
-
-fn valid_hook_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_HOOK_NAME_BYTES
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-}
-
-fn attribute_hook(trace: &Path) -> Result<HookAttribution, Error> {
-    let mut reader =
-        BufReader::new(File::open(trace).map_err(|error| commit_error(&error.to_string()))?);
-    let mut line = Vec::new();
-    let mut top_sid = None;
-    let mut hooks = HashMap::new();
-    let mut last_failure = HookAttribution::Unattributed;
-    loop {
-        line.clear();
-        let read = (&mut reader)
-            .take(MAX_TRACE_LINE_BYTES)
-            .read_until(b'\n', &mut line)
-            .map_err(|error| commit_error(&error.to_string()))?;
-        if read == 0 {
-            return Ok(last_failure);
-        }
-        let event: TraceEvent =
-            serde_json::from_slice(&line).map_err(|error| commit_error(&error.to_string()))?;
-        if event.event == CMD_NAME_EVENT && event.hierarchy.as_deref() == Some(COMMIT_HIERARCHY) {
-            top_sid = Some(event.sid);
-            continue;
-        }
-        if top_sid.as_deref() != Some(event.sid.as_str()) {
-            continue;
-        }
-        match (event.event.as_str(), event.child_id, event.code) {
-            (CHILD_START_EVENT, Some(id), _)
-                if event.child_class.as_deref() == Some(HOOK_CHILD_CLASS) =>
-            {
-                let name = event.hook_name.filter(|name| valid_hook_name(name));
-                hooks.insert(id, name.ok_or_else(|| commit_error(INVALID_HOOK_NAME))?);
-            }
-            (CHILD_EXIT_EVENT, Some(id), Some(code)) if code != 0 => {
-                last_failure = match hooks.get(&id) {
-                    Some(name) => HookAttribution::Hook { name: name.clone(), code },
-                    None => HookAttribution::Unattributed,
-                };
-            }
-            _ => {}
-        }
-    }
-}
-
-fn remove_inherited(command: &mut Command, name: &str, environment: GitEnvironmentPolicy) {
-    match environment {
-        GitEnvironmentPolicy::ScrubInherited => {
-            command.env_remove(name);
-        }
-        GitEnvironmentPolicy::HonourCaller => {}
-    }
-}
-
-fn git_date(signature: &Signature) -> String {
-    let offset = signature.offset_minutes.abs();
-    let sign = if signature.offset_minutes < 0 { '-' } else { '+' };
-    format!(
-        "@{} {sign}{:02}{:02}",
-        signature.timestamp,
-        offset / MINUTES_PER_HOUR,
-        offset % MINUTES_PER_HOUR
-    )
-}
-
-fn head_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
-    match repo.head() {
-        Ok(head) => head.peel_to_commit().map(Some).map_err(|err| git_err("head_commit", err)),
-        Err(err) if err.code() == ErrorCode::UnbornBranch => Ok(None),
-        Err(err) => Err(git_err("repo_head", err)),
-    }
 }
 
 pub(crate) fn signature_fields_are_valid(signature: &Signature) -> bool {
@@ -353,10 +213,6 @@ fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>
 
 fn commit_error(detail: &str) -> Error {
     Error::Commit { detail: detail.to_string(), cause: CommitCause::Other }
-}
-
-fn hook_rejection_error(detail: &str) -> Error {
-    Error::Commit { detail: detail.to_string(), cause: CommitCause::HookRejected }
 }
 
 pub fn staged_fingerprint(repo_path: &str) -> Result<String, Error> {

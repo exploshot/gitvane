@@ -98,7 +98,10 @@ pub struct CheckoutBuilder<'cb> {
 ///
 /// The first argument is the path for the notification, the next is the number
 /// of completed steps so far, and the final is the total number of steps.
-pub type Progress<'a> = dyn FnMut(Option<&Path>, usize, usize) + 'a;
+///
+/// The callback must return a bool specifying whether the checkout should
+/// continue.
+pub type Progress<'a> = dyn FnMut(Option<&Path>, usize, usize) -> bool + 'a;
 
 /// Checkout notifications callback.
 ///
@@ -535,9 +538,20 @@ impl<'cb> CheckoutBuilder<'cb> {
     }
 
     /// Set a callback to receive notifications of checkout progress.
-    pub fn progress<F>(&mut self, cb: F) -> &mut CheckoutBuilder<'cb>
+    pub fn progress<F>(&mut self, mut cb: F) -> &mut CheckoutBuilder<'cb>
     where
         F: FnMut(Option<&Path>, usize, usize) + 'cb,
+    {
+        self.cancellable_progress(move |path, completed, total| {
+            cb(path, completed, total);
+            true
+        })
+    }
+
+    /// Set a progress callback that cancels the checkout by returning `false`.
+    pub fn cancellable_progress<F>(&mut self, cb: F) -> &mut CheckoutBuilder<'cb>
+    where
+        F: FnMut(Option<&Path>, usize, usize) -> bool + 'cb,
     {
         self.progress = Some(Box::new(cb) as Box<Progress<'cb>>);
         self
@@ -659,8 +673,11 @@ extern "C" fn progress_cb(
         } else {
             Some(util::bytes2path(unsafe { CStr::from_ptr(path) }.to_bytes()))
         };
-        callback(path, completed as usize, total as usize);
-        0
+        if callback(path, completed as usize, total as usize) {
+            0
+        } else {
+            raw::GIT_EUSER
+        }
     })
     .unwrap_or(-1)
 }

@@ -268,10 +268,10 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
-local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes; build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md; per-operation ssh exec options and monitor; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits; CheckoutBuilder::checkout_probe copies the options as a dry run; caller config overlay: parse and expand config from memory, identity config; remote handshake cancellation shared by fetch, push and remote show; scoped external clean filter with working-tree-encoding for workdir comparisons and Time::parse_seconds"
+local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes; build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md; per-operation ssh exec options and monitor; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits; CheckoutBuilder::checkout_probe copies the options as a dry run; cancellable_progress stops a checkout between files; caller config overlay: parse and expand config from memory, identity config; remote handshake cancellation shared by fetch, push and remote show; scoped external clean filter with working-tree-encoding for workdir comparisons and Time::parse_seconds"
 
 [crate.patched_files]
-"src/build.rs" = "14b3f5be53133870fdfeac166e6276e4b5834212e2f53bba8551b11cc4174368"
+"src/build.rs" = "7d110a301bd780d8fcce3654b14ad14d8919a0829dc3df3eade76e624d87f56f"
 "src/config.rs" = "6d5bdd9f120830ed42e1a5113574a4be59d6c6c25cb97bb53557624c11713ae5"
 "src/filter.rs" = "e045d30cc474f5f28381625ff8d39df9562a9bebed1db57c4813def79072d6cf"
 "src/lib.rs" = "7ed765fbfc8eb9ee187dcbf92dd63be510099c86f84aaeaccecdab52214c10b9"

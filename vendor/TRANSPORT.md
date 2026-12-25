@@ -150,8 +150,8 @@ script still allows the explicit `LIBGIT2_NO_VENDOR` override; leave it unset to
 retain the patches.
 
 The Rust bindings also expose checkout baseline and dry run, a checkout probe
-that copies the options as a dry run, repository-aware config files and
-in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
+that copies the options as a dry run, a progress callback that can stop a
+checkout between files, repository-aware config files and in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
 and date parsing. Repository config context supports `onbranch` on macOS.
 Loose per-worktree references are deleted in the worktree Git directory;
 shallow roots are read from the common directory. Working-tree `.gitignore`

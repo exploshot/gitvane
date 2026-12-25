@@ -10,9 +10,9 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
+const GIT_PROGRAM: &str = "git";
 const MAX_LIMITED_OUTPUT_BYTES: usize = 1024 * 1024;
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const OUTPUT_READS_PER_POLL: usize = 128;

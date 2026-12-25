@@ -1,20 +1,22 @@
 #![cfg(unix)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use git_engine::{CloneProcess, CredentialSource, MissingCredentialSource, RepositoryCredentials};
+use git_engine::{
+    CloneProcess, CredentialRequest, CredentialSource, GitCredential, RepositoryCredentials,
+    SshTransport,
+};
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
     CloneProgressUpdate, CloneStage, CloneTransport, CloneUrl,
 };
 
-const CLONE_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clone-shim.sh");
-const MANIFEST_ENV: &str = "CARGO_MANIFEST_DIR";
 const DESTINATION_NAME: &str = "dest";
 const STAGING_PREFIX: &str = ".gitvane-clone-";
 const SYMLINK_NAME: &str = "outside-link";
@@ -27,25 +29,25 @@ const SHALLOW_SOURCE_COMMITS: u32 = 3;
 const ORIGIN_REMOTE: &str = "origin";
 const SECRET: &str = "s3cr3ttoken";
 const REDACTED_AUTHORITY: &str = "***@example.test";
-const UNSET_MARKER: &str = "<unset>";
-const CLONE_SUBCOMMAND: &str = "clone";
-const NO_CHECKOUT_FLAG: &str = "--no-checkout";
-const PROGRESS_FLAG: &str = "--progress";
-const ARGUMENT_TERMINATOR: &str = "--";
+const SSH_URL: &str = "ssh://git@example.test/repository.git";
+const REFUSING_SSH: &str = "#!/bin/sh\nprintf \"fatal: unable to access 'https://fixture:s3cr3ttoken@example.test/repo.git/'\\n\" >&2\nexit 128\n";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
-const STDERR_DRAIN_HANG_GUARD: Duration = Duration::from_secs(15);
-const CHILD_EXITED_MARKER: &str = "child-exited";
-const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
-const EXPECTED_STAGE_COUNT: usize = 6;
-const EXPECTED_UPDATE_COUNT: usize = 9;
-const EXPECTED_ARGUMENT_COUNT: usize = 6;
-const EXPECTED_ENVIRONMENT_LINES: usize = 8;
 
 struct NoStoredCredentials;
 
 impl RepositoryCredentials for NoStoredCredentials {
     fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
-        Arc::new(MissingCredentialSource)
+        Arc::new(Self)
+    }
+}
+
+impl CredentialSource for NoStoredCredentials {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential, Error> {
+        Err(Error::MissingCredential { host: request.remote().host().to_owned(), username: None })
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
     }
 }
 
@@ -56,25 +58,17 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(mode: &str) -> Self {
+    fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let bin = root.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::os::unix::fs::symlink(CLONE_SHIM, bin.join("git")).unwrap();
-        let mut paths = vec![bin];
-        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
-        std::fs::write(root.path().join("mode"), mode).unwrap();
+        let programs = root.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        unsafe { std::env::set_var("PATH", &programs) };
         let (source, head) = local_source(root.path(), "");
         Self { root, source, head }
     }
 
     fn destination_path(&self) -> PathBuf {
         self.root.path().join(DESTINATION_NAME)
-    }
-
-    fn root_path(&self) -> PathBuf {
-        self.root.path().to_path_buf()
     }
 
     fn staging_directories(&self) -> Vec<PathBuf> {
@@ -87,30 +81,6 @@ impl Fixture {
 
     fn process(&self) -> CloneProcess {
         clone_process(self.source.to_str().unwrap(), &self.destination_path(), CloneDepthMode::Full)
-    }
-
-    fn arguments(&self) -> Vec<String> {
-        let bytes = std::fs::read(self.root.path().join("argv")).unwrap();
-        bytes
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-            .map(|part| String::from_utf8(part.to_vec()).unwrap())
-            .collect()
-    }
-
-    fn environment(&self) -> BTreeMap<String, String> {
-        let text = std::fs::read_to_string(self.root.path().join("environment")).unwrap();
-        text.lines()
-            .filter_map(|line| line.split_once('='))
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect()
-    }
-}
-
-fn wait_for_marker(path: &std::path::Path, deadline: Instant) {
-    while !path.exists() {
-        assert!(Instant::now() < deadline, "child-exit marker never appeared: {path:?}");
-        std::thread::sleep(MARKER_POLL_INTERVAL);
     }
 }
 
@@ -157,83 +127,36 @@ fn assert_cloned(completion: CloneCompletion, destination: &Path, head: git2::Oi
 }
 
 #[test]
-fn clone_process_emits_every_stage_and_reports_success() {
-    if !isolated_case("clone_process_emits_every_stage_and_reports_success") {
+fn a_clone_needs_no_git_program_and_reports_every_stage() {
+    if !isolated_case("a_clone_needs_no_git_program_and_reports_every_stage") {
         return;
     }
-    let fixture = Fixture::new("success");
+    let fixture = Fixture::new();
+    assert!(std::process::Command::new("git").arg("version").output().is_err());
     let destination = fixture.destination_path();
     let mut updates: Vec<CloneProgressUpdate> = Vec::new();
     let completion = fixture.process().run(|update| updates.push(update)).unwrap();
 
     completion.validate().unwrap();
     assert_cloned(completion, &destination, fixture.head);
+    let cloned = git2::Repository::open(&destination).unwrap();
+    assert!(cloned.statuses(None).unwrap().is_empty());
+    assert!(!cloned.is_shallow());
 
     for update in &updates {
         update.validate().unwrap();
     }
-    assert_eq!(updates.len(), EXPECTED_UPDATE_COUNT);
     let observed: BTreeSet<CloneStage> = updates.iter().map(|update| update.stage).collect();
-    assert_eq!(observed.len(), EXPECTED_STAGE_COUNT);
     assert_eq!(
         observed,
         BTreeSet::from([
             CloneStage::Starting,
-            CloneStage::Counting,
-            CloneStage::Compressing,
             CloneStage::Receiving,
             CloneStage::Resolving,
             CloneStage::CheckingOut,
         ])
     );
-    let ranks: Vec<u8> = updates.iter().map(|update| update.stage.rank()).collect();
-    let mut ascending = ranks.clone();
-    ascending.sort_unstable();
-    assert_eq!(ranks, ascending);
-}
-
-#[test]
-fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
-    if !isolated_case("clone_process_spawns_an_argument_vector_with_a_scrubbed_environment") {
-        return;
-    }
-    let inherited_manifest = std::env::var(MANIFEST_ENV).unwrap();
-    assert!(!inherited_manifest.is_empty());
-
-    let fixture = Fixture::new("success");
-    let path = std::env::var("PATH").unwrap();
-    let home = std::env::var("HOME").unwrap();
-    fixture.process().run(|_update| {}).unwrap();
-
-    let arguments = fixture.arguments();
-    assert_eq!(arguments.len(), EXPECTED_ARGUMENT_COUNT);
-    assert_eq!(
-        &arguments[..EXPECTED_ARGUMENT_COUNT - 1],
-        vec![
-            CLONE_SUBCOMMAND.to_owned(),
-            NO_CHECKOUT_FLAG.to_owned(),
-            PROGRESS_FLAG.to_owned(),
-            ARGUMENT_TERMINATOR.to_owned(),
-            fixture.source.to_str().unwrap().to_owned(),
-        ]
-    );
-    assert!(arguments.last().unwrap().starts_with(STAGING_PREFIX));
-    assert!(fixture.staging_directories().is_empty());
-
-    let environment = fixture.environment();
-    assert_eq!(environment.len(), EXPECTED_ENVIRONMENT_LINES);
-    assert_eq!(environment.get("PATH"), Some(&path));
-    assert_eq!(environment.get("HOME"), Some(&home));
-    assert_eq!(environment.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"));
-    assert_eq!(environment.get("GIT_ASKPASS").map(String::as_str), Some(""));
-    assert_eq!(environment.get("SSH_ASKPASS").map(String::as_str), Some(""));
-    assert_eq!(environment.get("LC_ALL").map(String::as_str), Some("C"));
-    assert_eq!(environment.get(MANIFEST_ENV).map(String::as_str), Some(UNSET_MARKER));
-    let forwarded = environment.get("SSH_AUTH_SOCK").map(String::as_str);
-    match std::env::var("SSH_AUTH_SOCK") {
-        Ok(socket) => assert_eq!(forwarded, Some(socket.as_str())),
-        Err(_) => assert_eq!(forwarded, Some(UNSET_MARKER)),
-    }
+    assert!(updates.is_sorted_by_key(|update| update.stage.rank()));
 }
 
 #[test]
@@ -241,17 +164,22 @@ fn clone_process_redacts_credentials_from_the_failure_detail() {
     if !isolated_case("clone_process_redacts_credentials_from_the_failure_detail") {
         return;
     }
-    let fixture = Fixture::new("refused");
-    let completion = fixture.process().run(|_update| {}).unwrap();
-    match completion {
-        CloneCompletion::Failed { failure, detail } => {
-            assert_eq!(failure, CloneFailure::GitFailed);
-            let text = detail.unwrap();
-            assert!(!text.as_str().contains(SECRET), "{}", text.as_str());
-            assert!(text.as_str().contains(REDACTED_AUTHORITY), "{}", text.as_str());
-        }
-        other => panic!("unexpected completion {other:?}"),
-    }
+    let fixture = Fixture::new();
+    let program = fixture.root.path().join("refusing-ssh");
+    std::fs::write(&program, REFUSING_SSH).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &program) };
+    let completion = clone_process(SSH_URL, &fixture.destination_path(), CloneDepthMode::Full)
+        .run(|_update| {})
+        .unwrap();
+    let CloneCompletion::Failed { failure, detail } = completion else {
+        panic!("unexpected completion {completion:?}");
+    };
+    assert_eq!(failure, CloneFailure::GitFailed);
+    let text = detail.unwrap();
+    assert!(!text.as_str().contains(SECRET), "{}", text.as_str());
+    assert!(text.as_str().contains(REDACTED_AUTHORITY), "{}", text.as_str());
+    assert!(fixture.staging_directories().is_empty());
 }
 
 #[test]
@@ -261,10 +189,8 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
     ) {
         return;
     }
-    for (mode, stage) in
-        [("stall", CloneStage::Counting), ("stall-checkout", CloneStage::CheckingOut)]
-    {
-        let fixture = Fixture::new(mode);
+    for stage in [CloneStage::Receiving, CloneStage::CheckingOut] {
+        let fixture = Fixture::new();
         let process = fixture.process();
         let cancel = process.cancel_handle();
         let mut stages: Vec<CloneStage> = Vec::new();
@@ -278,58 +204,12 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
             })
             .unwrap();
 
-        assert_eq!(completion, CloneCompletion::Cancelled, "{mode}");
-        assert!(started.elapsed() < CANCEL_DEADLINE, "{mode}");
-        assert!(stages.contains(&stage), "{mode}");
-        assert!(fixture.destination_path().symlink_metadata().is_err(), "{mode}");
-        assert!(fixture.staging_directories().is_empty(), "{mode}");
+        assert_eq!(completion, CloneCompletion::Cancelled, "{stage:?}");
+        assert!(started.elapsed() < CANCEL_DEADLINE, "{stage:?}");
+        assert!(stages.contains(&stage), "{stage:?}");
+        assert!(fixture.destination_path().symlink_metadata().is_err(), "{stage:?}");
+        assert!(fixture.staging_directories().is_empty(), "{stage:?}");
     }
-}
-
-#[test]
-fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
-    if !isolated_case("clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone") {
-        return;
-    }
-    let fixture = Fixture::new("linger");
-    let destination = fixture.destination_path();
-    let marker = fixture.root_path().join(CHILD_EXITED_MARKER);
-    let process = fixture.process();
-    let cancel = process.cancel_handle();
-    let started = Instant::now();
-    let deadline = started + CANCEL_DEADLINE;
-    // The shim writes the marker only after its own pid
-    // is reaped, so it appears strictly after drive() records a success;
-    // a watcher thread cancels so on_progress never blocks that reap.
-    let watcher = std::thread::spawn(move || {
-        wait_for_marker(&marker, deadline);
-        cancel.cancel();
-    });
-    let mut stages: Vec<CloneStage> = Vec::new();
-    let completion = process.run(|update| stages.push(update.stage)).unwrap();
-    watcher.join().unwrap();
-
-    assert_cloned(completion, &destination, fixture.head);
-    assert!(started.elapsed() < CANCEL_DEADLINE);
-    assert!(stages.contains(&CloneStage::Counting));
-}
-
-#[test]
-fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open() {
-    if !isolated_case(
-        "clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open",
-    ) {
-        return;
-    }
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        let fixture = Fixture::new("orphaned");
-        let completion = fixture.process().run(|_update| {}).unwrap();
-        assert_cloned(completion, &fixture.destination_path(), fixture.head);
-        sender.send(()).unwrap();
-    });
-    receiver.recv_timeout(STDERR_DRAIN_HANG_GUARD).unwrap();
-    worker.join().unwrap();
 }
 
 #[test]
@@ -337,7 +217,7 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
     if !isolated_case("clone_process_refuses_an_existing_destination_before_staging") {
         return;
     }
-    let fixture = Fixture::new("success");
+    let fixture = Fixture::new();
     let destination = fixture.destination_path();
     std::fs::create_dir(&destination).unwrap();
     let foreign = destination.join("foreign.txt");
@@ -350,7 +230,6 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
     ));
     assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
     assert!(updates.is_empty());
-    assert!(!fixture.root_path().join("argv").exists());
     assert!(fixture.staging_directories().is_empty());
 }
 
@@ -359,13 +238,13 @@ fn clone_process_cancel_preserves_a_foreign_destination() {
     if !isolated_case("clone_process_cancel_preserves_a_foreign_destination") {
         return;
     }
-    let fixture = Fixture::new("stall");
+    let fixture = Fixture::new();
     let destination = fixture.destination_path();
     let foreign = destination.join("foreign.txt");
     let process = fixture.process();
     let cancel = process.cancel_handle();
     let result = process.run(|update| {
-        if update.stage == CloneStage::Counting && !cancel.is_cancelled() {
+        if update.stage == CloneStage::Receiving && !cancel.is_cancelled() {
             std::fs::create_dir(&destination).unwrap();
             std::fs::write(&foreign, b"keep").unwrap();
             cancel.cancel();
@@ -381,7 +260,7 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
     if !isolated_case("clone_process_cleanup_does_not_follow_a_staging_symlink") {
         return;
     }
-    let fixture = Fixture::new("stall");
+    let fixture = Fixture::new();
     let outside = tempfile::tempdir().unwrap();
     let marker = outside.path().join(OUTSIDE_MARKER);
     std::fs::write(&marker, b"keep").unwrap();
@@ -389,7 +268,7 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
     let cancel = process.cancel_handle();
     let completion = process
         .run(|update| {
-            if update.stage == CloneStage::Counting && !cancel.is_cancelled() {
+            if update.stage == CloneStage::Receiving && !cancel.is_cancelled() {
                 let staging = fixture.staging_directories();
                 assert_eq!(staging.len(), 1);
                 std::os::unix::fs::symlink(outside.path(), staging[0].join(SYMLINK_NAME)).unwrap();
@@ -456,7 +335,7 @@ fn clone_process_keeps_the_repository_when_a_required_filter_fails_the_checkout(
 }
 
 #[test]
-fn clone_process_clones_an_absolute_local_path_source_with_real_git() {
+fn clone_process_clones_an_absolute_local_path_source() {
     let root = tempfile::tempdir().unwrap();
     let (source, head) = local_source(root.path(), "");
     let source_text = source.to_str().unwrap();
@@ -475,7 +354,7 @@ fn clone_process_clones_an_absolute_local_path_source_with_real_git() {
 }
 
 #[test]
-fn clone_process_shallow_depth_fetches_one_commit_from_a_file_url_with_real_git() {
+fn clone_process_shallow_depth_keeps_one_commit_from_a_file_url() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join(LOCAL_SOURCE_NAME);
     let repository = git2::Repository::init(&source).unwrap();

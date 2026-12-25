@@ -1,20 +1,17 @@
-use std::ffi::{CStr, CString, OsString};
-use std::io::Read;
+use std::collections::BTreeSet;
+use std::ffi::{CStr, CString};
 use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::GitEnvironmentPolicy;
+use crate::checkout_filters::{materialize_from, require_unfiltered_checkout};
 use crate::credentials::{RemoteIntent, RepositoryCredentials};
-use crate::git_environment::spawn_error;
-use crate::remotes::{RemoteSession, SshContext, fetch_url, is_filesystem_url};
+use crate::remotes::{RemoteSession, SshContext, fetch_url, filesystem_remote_path};
 use crate::repository::git_err;
-use git2::build::{CheckoutBuilder, RepoBuilder};
+use git2::build::{CheckoutBuilder, CloneLocal, RepoBuilder};
 use git2::{ErrorCode, FetchOptions, Remote, RemoteRedirect, Repository};
 use rustix::fs::{
     AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
@@ -22,8 +19,8 @@ use rustix::fs::{
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, geteuid, kill_process};
-use shared_errors::{Error, RemoteCloneRefusal, Result, TransportCause};
+use rustix::process::geteuid;
+use shared_errors::{CheckoutFilterRefusal, Error, RemoteCloneRefusal, Result, TransportCause};
 use shared_types::remote_clone::{
     CloneCheckoutFailure, CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination,
     CloneFailure, CloneProgressUpdate, CloneStage, CloneUrl,
@@ -31,72 +28,20 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText};
 use shared_types::text_safety::is_bidi_control;
 
-pub const GIT_PROGRAM: &str = "git";
-
-const STAGE_LABELS: [(&str, CloneStage); 8] = [
-    ("enumerating objects", CloneStage::Counting),
-    ("counting objects", CloneStage::Counting),
-    ("compressing objects", CloneStage::Compressing),
-    ("receiving objects", CloneStage::Receiving),
-    ("resolving deltas", CloneStage::Resolving),
-    ("updating files", CloneStage::CheckingOut),
-    ("checking out files", CloneStage::CheckingOut),
-    ("filtering content", CloneStage::CheckingOut),
-];
-
-const PROGRESS_FLAG: &str = "--progress";
-const LOCAL_TRANSFER_ARGUMENTS: [&str; 3] = ["clone", "--no-checkout", PROGRESS_FLAG];
-const SHALLOW_TRANSFER_ARGUMENTS: [&str; 2] = ["--depth", "1"];
-const CHECKOUT_ARGUMENTS: [&str; 6] =
-    ["--git-dir=.git", "--work-tree=.", "checkout", "--force", PROGRESS_FLAG, "HEAD"];
 const SHALLOW_TRANSFER_DEPTH: i32 = 1;
-const ARGUMENT_TERMINATOR: &str = "--";
-
-const PATH_VARIABLE: &str = "PATH";
-const HOME_VARIABLE: &str = "HOME";
-const SSH_AUTH_SOCK_VARIABLE: &str = "SSH_AUTH_SOCK";
-const GIT_TERMINAL_PROMPT_VARIABLE: &str = "GIT_TERMINAL_PROMPT";
-const GIT_TERMINAL_PROMPT_VALUE: &str = "0";
-const GIT_ASKPASS_VARIABLE: &str = "GIT_ASKPASS";
-const SSH_ASKPASS_VARIABLE: &str = "SSH_ASKPASS";
-const ASKPASS_DISABLED: &str = "";
-const LOCALE_VARIABLE: &str = "LC_ALL";
-const LOCALE_VALUE: &str = "C";
-
+const SHALLOW_FILE: &str = "shallow";
+const NO_COMMIT: [ErrorCode; 3] =
+    [ErrorCode::Peel, ErrorCode::InvalidSpec, ErrorCode::NotFound];
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
-const READER_POLL_INTERVAL: Duration = Duration::from_millis(20);
-const CANCEL_GRACE: Duration = Duration::from_millis(2000);
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
-// A grandchild (e.g. an ssh ControlMaster) can inherit and hold the piped
-// stderr fd past the child's own exit.
-const STDERR_DRAIN_GRACE: Duration = Duration::from_millis(2000);
-
-const MAX_RECORD_BYTES: usize = 4096;
-const STDERR_EXCERPT_BYTES: usize = 8192;
-const READ_CHUNK_BYTES: usize = 4096;
 const MAX_REMOVAL_DEPTH: usize = 64;
 const STARTING_UNITS: u32 = 0;
 const STAGING_RANDOM_BYTES: usize = 16;
 const STAGING_CREATE_ATTEMPTS: usize = 16;
 const STAGING_PREFIX: &str = ".gitvane-clone-";
 
-const READER_THREAD_NAME: &str = "gitvane-clone-progress";
 const CLONE_OPERATION: &str = "remote_clone";
 const CLEANUP_OPERATION: &str = "remote_clone_cleanup";
-const MISSING_ENVIRONMENT_DETAIL: &str =
-    "the daemon environment provides neither PATH nor HOME for host credentials";
-const CANCELLED_DETAIL: &str = "the clone was cancelled";
-const MISSING_PIPE_DETAIL: &str = "the clone child exposed no stderr pipe";
 const REMOVAL_DEPTH_DETAIL: &str = "the partial clone destination is nested beyond the sweep limit";
-
-const REMOTE_PREFIX: &str = "remote: ";
-const LABEL_SEPARATOR: char = ':';
-const GROUP_OPEN: char = '(';
-const GROUP_CLOSE: char = ')';
-const UNIT_SEPARATOR: char = '/';
-const STAGE_DONE_MARKER: &str = ", done";
-const CARRIAGE_RETURN: char = '\r';
-const LINE_FEED: char = '\n';
 
 const CURRENT_DIRECTORY: &[u8] = b".";
 const PARENT_DIRECTORY: &[u8] = b"..";
@@ -200,7 +145,6 @@ impl CloneProcess {
             Ok(_) => return Err(invalid_destination()),
             Err(error) => return Err(spawn_refusal(error.to_string())),
         }
-        let environment = scrubbed_environment()?;
         let (staging_name, staging) = create_staging_directory(&parent)?;
         drop(parent_guard);
         on_progress(CloneProgressUpdate {
@@ -208,10 +152,9 @@ impl CloneProcess {
             completed_units: STARTING_UNITS,
             total_units: None,
         });
-        let transferred =
-            self.transfer(&parent, &staging_name, &staging, &environment, on_progress);
-        let head_oid = match transferred {
-            Ok(head_oid) => head_oid,
+        let transferred = self.transfer(&parent, &staging_name, &staging, on_progress);
+        let (repository, head_oid) = match transferred {
+            Ok(transferred) => transferred,
             Err(error) => {
                 let removed = remove_staging_directory(&parent, &staging_name, &staging);
                 if self.cancel.is_cancelled() {
@@ -226,11 +169,10 @@ impl CloneProcess {
             }
         };
         let checked_out = match &head_oid {
-            Some(_) => {
-                run_git(&CHECKOUT_ARGUMENTS, &staging, &environment, &self.cancel, on_progress)
-            }
+            Some(_) => self.check_out(&repository, on_progress),
             None => Ok(()),
         };
+        drop(repository);
         let checkout_failure = match checked_out {
             Ok(()) => None,
             Err(_) if self.cancel.is_cancelled() => {
@@ -256,38 +198,38 @@ impl CloneProcess {
         parent: &OwnedFd,
         staging_name: &CStr,
         staging: &OwnedFd,
-        environment: &[(&'static str, OsString)],
         on_progress: &mut impl FnMut(CloneProgressUpdate),
-    ) -> Result<Option<String>> {
+    ) -> Result<(Repository, Option<String>)> {
         let failed = |error| git_err(CLONE_OPERATION, error);
         let name = staging_name.to_string_lossy();
         let path = Path::new(self.destination.parent()).join(&*name);
         let remote = Remote::create_detached(self.url.as_str()).map_err(failed)?;
-        let repository = if is_filesystem_url(fetch_url(&remote)?) {
-            let mut arguments = LOCAL_TRANSFER_ARGUMENTS.to_vec();
-            if self.depth_mode == CloneDepthMode::Shallow {
-                arguments.extend(SHALLOW_TRANSFER_ARGUMENTS);
+        let local = filesystem_remote_path(fetch_url(&remote)?)?;
+        let shallow = self.depth_mode == CloneDepthMode::Shallow;
+        let repository = self.download(&remote, &path, shallow && local.is_none(), on_progress)?;
+        if let Some(source) = local {
+            if shallow {
+                cut_history(&repository)?;
+            } else {
+                keep_history_boundary(&source, &repository)?;
             }
-            arguments.extend([ARGUMENT_TERMINATOR, self.url.as_str(), &*name]);
-            run_git(&arguments, parent, environment, &self.cancel, on_progress)?;
-            Repository::open(&path).map_err(failed)?
-        } else {
-            self.transfer_over_network(&remote, &path, on_progress)?
-        };
+        }
         let named =
             openat(parent, staging_name, DIRECTORY_FLAGS, Mode::empty()).map_err(cleanup_errno)?;
         ensure_same_directory(&named, staging)?;
-        match repository.head() {
-            Ok(head) => Ok(Some(head.peel_to_commit().map_err(failed)?.id().to_string())),
-            Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(None),
-            Err(error) => Err(failed(error)),
-        }
+        let head_oid = match repository.head() {
+            Ok(head) => Some(head.peel_to_commit().map_err(failed)?.id().to_string()),
+            Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+            Err(error) => return Err(failed(error)),
+        };
+        Ok((repository, head_oid))
     }
 
-    fn transfer_over_network(
+    fn download(
         &self,
         remote: &Remote<'_>,
         path: &Path,
+        shallow: bool,
         on_progress: &mut impl FnMut(CloneProgressUpdate),
     ) -> Result<Repository> {
         let source = self.credentials.for_repository(path, Arc::clone(&self.cancel.0));
@@ -299,14 +241,10 @@ impl CloneProcess {
         let session =
             RemoteSession::open(fetch_url(remote)?, source.as_ref(), RemoteIntent::Fetch, context)?;
         let (mut callbacks, proxy) = session.connection_options(remote, RemoteIntent::Fetch)?;
-        let mut last_stage = None;
-        let mut last_emitted = Instant::now();
+        let mut gate = ProgressGate::default();
         callbacks.transfer_progress(move |progress| {
             let update = transfer_update(&progress);
-            let now = Instant::now();
-            if should_emit(&update, false, last_stage, last_emitted, now) {
-                last_stage = Some(update.stage);
-                last_emitted = now;
+            if gate.admits(&update) {
                 on_progress(update);
             }
             !self.cancel.is_cancelled()
@@ -315,63 +253,89 @@ impl CloneProcess {
         let mut options = FetchOptions::new();
         options.remote_callbacks(callbacks).proxy_options(proxy);
         options.follow_redirects(RemoteRedirect::None);
-        if self.depth_mode == CloneDepthMode::Shallow {
+        if shallow {
             options.depth(SHALLOW_TRANSFER_DEPTH);
         }
         let mut checkout = CheckoutBuilder::new();
         checkout.dry_run();
         let repository = RepoBuilder::new()
             .fetch_options(options)
+            .clone_local(CloneLocal::None)
             .with_checkout(checkout)
             .clone(self.url.as_str(), path)
             .map_err(|error| session.error(CLONE_OPERATION, error))?;
         session.authenticated()?;
         Ok(repository)
     }
+
+    fn check_out(
+        &self,
+        repository: &Repository,
+        on_progress: &mut impl FnMut(CloneProgressUpdate),
+    ) -> Result<()> {
+        let failed = |error| git_err(CLONE_OPERATION, error);
+        let mut gate = ProgressGate::default();
+        let mut checkout = CheckoutBuilder::new();
+        checkout.force().cancellable_progress(|_, completed, total| {
+            if total > 0 {
+                let update = progress_update(CloneStage::CheckingOut, completed, total);
+                if gate.admits(&update) {
+                    on_progress(update);
+                }
+            }
+            !self.cancel.is_cancelled()
+        });
+        match require_unfiltered_checkout(repository, None, None, &checkout) {
+            Err(Error::CheckoutFilterUnavailable {
+                reason: CheckoutFilterRefusal::Libgit2Checkout,
+                ..
+            }) => {
+                let head = repository.head().map_err(failed)?;
+                let tree = head.peel_to_tree().map_err(failed)?;
+                return materialize_from(
+                    repository,
+                    None,
+                    &tree,
+                    GitEnvironmentPolicy::ScrubInherited,
+                );
+            }
+            admitted => admitted?,
+        }
+        .checkout_head(Some(&mut checkout))
+        .map_err(failed)
+    }
 }
 
-fn run_git(
-    arguments: &[&str],
-    directory: &OwnedFd,
-    environment: &[(&'static str, OsString)],
-    cancel: &CloneCancelHandle,
-    on_progress: &mut impl FnMut(CloneProgressUpdate),
-) -> Result<()> {
-    let working_directory =
-        directory.try_clone().map_err(|error| spawn_refusal(error.to_string()))?;
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args(arguments).env_clear().envs(environment.iter().cloned());
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    unsafe {
-        command.pre_exec(move || {
-            rustix::process::fchdir(&working_directory).map_err(std::io::Error::from)
-        });
-    }
-    let mut child = command.spawn().map_err(|error| spawn_error(CLONE_OPERATION, &error))?;
-    let mut excerpt = String::new();
-    let driven = match start_reader(&mut child) {
-        Ok(receiver) => drive(&mut child, &receiver, cancel, on_progress, &mut excerpt),
-        Err(error) => Err(error),
-    };
-    match driven {
-        Ok(Driven::Exited(status)) if status.success() => Ok(()),
-        Ok(Driven::Exited(_)) => Err(spawn_refusal(excerpt)),
-        Ok(Driven::Cancelled) => Err(spawn_refusal(CANCELLED_DETAIL)),
-        Err(error) => {
-            let outcome = terminate(&mut child)
-                .map_err(|fault| spawn_refusal(format!("{error} ({fault})")))?;
-            Err(spawn_refusal(format!("{error} ({outcome})")))
+fn cut_history(repository: &Repository) -> Result<()> {
+    let failed = |error| git_err(CLONE_OPERATION, error);
+    let mut tips = BTreeSet::new();
+    for reference in repository.references().map_err(failed)? {
+        match reference.map_err(failed)?.peel_to_commit() {
+            Ok(commit) if commit.parent_count() > 0 => {
+                tips.insert(format!("{}\n", commit.id()));
+            }
+            Ok(_) => {}
+            Err(error) if NO_COMMIT.contains(&error.code()) => {}
+            Err(error) => return Err(failed(error)),
         }
     }
+    if tips.is_empty() {
+        return Ok(());
+    }
+    std::fs::write(repository.commondir().join(SHALLOW_FILE), tips.into_iter().collect::<String>())
+        .map_err(|error| spawn_refusal(error.to_string()))
 }
 
-fn start_reader(child: &mut Child) -> std::io::Result<Receiver<ReaderEvent>> {
-    let stderr = child.stderr.take().ok_or_else(|| std::io::Error::other(MISSING_PIPE_DETAIL))?;
-    let (sender, receiver) = channel();
-    std::thread::Builder::new()
-        .name(READER_THREAD_NAME.to_owned())
-        .spawn(move || read_progress(stderr, &sender))?;
-    Ok(receiver)
+fn keep_history_boundary(source: &Path, repository: &Repository) -> Result<()> {
+    let source = Repository::open(source).map_err(|error| git_err(CLONE_OPERATION, error))?;
+    if source.is_shallow() {
+        std::fs::copy(
+            source.commondir().join(SHALLOW_FILE),
+            repository.commondir().join(SHALLOW_FILE),
+        )
+        .map_err(|error| spawn_refusal(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn transfer_update(progress: &git2::Progress<'_>) -> CloneProgressUpdate {
@@ -381,10 +345,31 @@ fn transfer_update(progress: &git2::Progress<'_>) -> CloneProgressUpdate {
     } else {
         (CloneStage::Resolving, progress.indexed_deltas(), progress.total_deltas())
     };
+    progress_update(stage, completed, total)
+}
+
+fn progress_update(stage: CloneStage, completed: usize, total: usize) -> CloneProgressUpdate {
     CloneProgressUpdate {
         stage,
         completed_units: completed.min(u32::MAX as usize) as u32,
         total_units: u32::try_from(total).ok(),
+    }
+}
+
+#[derive(Default)]
+struct ProgressGate(Option<(CloneStage, Instant)>);
+
+impl ProgressGate {
+    fn admits(&mut self, update: &CloneProgressUpdate) -> bool {
+        let admitted = self.0.is_none_or(|(stage, emitted)| {
+            stage != update.stage
+                || update.total_units == Some(update.completed_units)
+                || emitted.elapsed() >= PROGRESS_EMIT_INTERVAL
+        });
+        if admitted {
+            self.0 = Some((update.stage, Instant::now()));
+        }
+        admitted
     }
 }
 
@@ -412,64 +397,10 @@ fn failure_reason(error: Error) -> String {
     }
 }
 
-fn parse_clone_progress_record(record: &str) -> Option<CloneProgressUpdate> {
-    let trimmed = record.trim();
-    let body = match trimmed.strip_prefix(REMOTE_PREFIX) {
-        Some(rest) => rest.trim_start(),
-        None => trimmed,
-    };
-    let (label, tail) = body.split_once(LABEL_SEPARATOR)?;
-    let lowered = label.trim().to_ascii_lowercase();
-    let stage = STAGE_LABELS.iter().find(|(name, _)| *name == lowered).map(|(_, stage)| *stage)?;
-    let (completed_units, total_units) = parse_units(tail)?;
-    Some(CloneProgressUpdate { stage, completed_units, total_units })
-}
-
-fn parse_units(tail: &str) -> Option<(u32, Option<u32>)> {
-    match tail.find(GROUP_OPEN) {
-        Some(start) => {
-            let end = start + tail[start..].find(GROUP_CLOSE)?;
-            let (completed, total) =
-                tail[start + GROUP_OPEN.len_utf8()..end].split_once(UNIT_SEPARATOR)?;
-            let completed = completed.trim().parse::<u32>().ok()?;
-            let total = total.trim().parse::<u32>().ok()?;
-            if completed > total {
-                return None;
-            }
-            Some((completed, Some(total)))
-        }
-        None => {
-            let digits: String =
-                tail.trim_start().chars().take_while(char::is_ascii_digit).collect();
-            let completed = digits.parse::<u32>().ok()?;
-            Some((completed, None))
-        }
-    }
-}
-
 fn supported_credential_mode(mode: CloneCredentialMode) -> Result<()> {
     match mode {
         CloneCredentialMode::HostCredentials => Ok(()),
     }
-}
-
-fn scrubbed_environment() -> Result<Vec<(&'static str, OsString)>> {
-    let path =
-        std::env::var_os(PATH_VARIABLE).ok_or_else(|| spawn_refusal(MISSING_ENVIRONMENT_DETAIL))?;
-    let home =
-        std::env::var_os(HOME_VARIABLE).ok_or_else(|| spawn_refusal(MISSING_ENVIRONMENT_DETAIL))?;
-    let mut variables = vec![
-        (PATH_VARIABLE, path),
-        (HOME_VARIABLE, home),
-        (GIT_TERMINAL_PROMPT_VARIABLE, OsString::from(GIT_TERMINAL_PROMPT_VALUE)),
-        (GIT_ASKPASS_VARIABLE, OsString::from(ASKPASS_DISABLED)),
-        (SSH_ASKPASS_VARIABLE, OsString::from(ASKPASS_DISABLED)),
-        (LOCALE_VARIABLE, OsString::from(LOCALE_VALUE)),
-    ];
-    if let Some(socket) = std::env::var_os(SSH_AUTH_SOCK_VARIABLE) {
-        variables.push((SSH_AUTH_SOCK_VARIABLE, socket));
-    }
-    Ok(variables)
 }
 
 fn open_destination_parent(destination: &CloneDestination) -> Result<OwnedFd> {
@@ -591,188 +522,6 @@ fn directory_children(directory: &OwnedFd) -> Result<Vec<CString>> {
         children.push(name.to_owned());
     }
     Ok(children)
-}
-
-enum ReaderEvent {
-    Progress(CloneProgressUpdate),
-    Excerpt(String),
-}
-
-enum Driven {
-    Exited(ExitStatus),
-    Cancelled,
-}
-
-#[derive(Debug)]
-enum Termination {
-    AlreadyExited(ExitStatus),
-    Killed(ExitStatus),
-}
-
-impl std::fmt::Display for Termination {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::AlreadyExited(status) => write!(formatter, "child already exited: {status}"),
-            Self::Killed(status) => write!(formatter, "child killed: {status}"),
-        }
-    }
-}
-
-fn drive<F: FnMut(CloneProgressUpdate)>(
-    child: &mut Child,
-    receiver: &Receiver<ReaderEvent>,
-    cancel: &CloneCancelHandle,
-    on_progress: &mut F,
-    excerpt: &mut String,
-) -> std::io::Result<Driven> {
-    let mut status: Option<ExitStatus> = None;
-    let mut cancelled = false;
-    let mut drained = false;
-    let mut connected = true;
-    let mut exited_at: Option<Instant> = None;
-    loop {
-        if status.is_none() && cancel.is_cancelled() {
-            match terminate(child)? {
-                Termination::AlreadyExited(exit) => status = Some(exit),
-                Termination::Killed(exit) => {
-                    cancelled = true;
-                    status = Some(exit);
-                }
-            }
-        }
-        if connected {
-            match receiver.recv_timeout(READER_POLL_INTERVAL) {
-                Ok(ReaderEvent::Progress(update)) => on_progress(update),
-                Ok(ReaderEvent::Excerpt(text)) => {
-                    *excerpt = text;
-                    drained = true;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    connected = false;
-                    drained = true;
-                }
-            }
-        } else {
-            std::thread::sleep(READER_POLL_INTERVAL);
-        }
-        if status.is_none() {
-            status = child.try_wait()?;
-        }
-        if status.is_some() {
-            let exited_at = exited_at.get_or_insert_with(Instant::now);
-            if !drained && exited_at.elapsed() >= STDERR_DRAIN_GRACE {
-                drained = true;
-            }
-        }
-        match (status, drained) {
-            (Some(_), true) if cancelled => return Ok(Driven::Cancelled),
-            (Some(exit), true) => return Ok(Driven::Exited(exit)),
-            _ => {}
-        }
-    }
-}
-
-fn terminate(child: &mut Child) -> std::io::Result<Termination> {
-    if let Some(status) = child.try_wait()? {
-        return Ok(Termination::AlreadyExited(status));
-    }
-    if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
-        match kill_process(pid, Signal::TERM) {
-            Ok(()) | Err(Errno::SRCH) => {}
-            Err(error) => return Err(std::io::Error::from(error)),
-        }
-    }
-    let started = Instant::now();
-    while started.elapsed() < CANCEL_GRACE {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Termination::Killed(status));
-        }
-        std::thread::sleep(CANCEL_POLL_INTERVAL);
-    }
-    child.kill()?;
-    Ok(Termination::Killed(child.wait()?))
-}
-
-fn read_progress(mut stderr: ChildStderr, events: &Sender<ReaderEvent>) {
-    let mut chunk = [0_u8; READ_CHUNK_BYTES];
-    let mut record = String::new();
-    let mut excerpt = String::new();
-    let mut overflowed = false;
-    let mut last_stage: Option<CloneStage> = None;
-    let mut last_emitted = Instant::now();
-    loop {
-        let read = match stderr.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => count,
-            Err(error) => {
-                append_excerpt(&mut excerpt, &error.to_string());
-                break;
-            }
-        };
-        let text = String::from_utf8_lossy(&chunk[..read]);
-        for character in text.chars() {
-            if character != CARRIAGE_RETURN && character != LINE_FEED {
-                if record.len() + character.len_utf8() > MAX_RECORD_BYTES {
-                    append_excerpt(&mut excerpt, &record);
-                    overflowed = true;
-                    record.clear();
-                }
-                record.push(character);
-                continue;
-            }
-            let finished = record.contains(STAGE_DONE_MARKER);
-            let parsed = if overflowed { None } else { parse_clone_progress_record(&record) };
-            if parsed.is_none() {
-                record.push(character);
-                append_excerpt(&mut excerpt, &record);
-            }
-            record.clear();
-            overflowed = false;
-            let Some(update) = parsed else {
-                continue;
-            };
-            let now = Instant::now();
-            if !should_emit(&update, finished, last_stage, last_emitted, now) {
-                continue;
-            }
-            last_stage = Some(update.stage);
-            last_emitted = now;
-            if events.send(ReaderEvent::Progress(update)).is_err() {
-                return;
-            }
-        }
-    }
-    append_excerpt(&mut excerpt, &record);
-    let _undelivered = events.send(ReaderEvent::Excerpt(excerpt));
-}
-
-fn should_emit(
-    update: &CloneProgressUpdate,
-    finished: bool,
-    last_stage: Option<CloneStage>,
-    last_emitted: Instant,
-    now: Instant,
-) -> bool {
-    last_stage != Some(update.stage)
-        || finished
-        || update.total_units == Some(update.completed_units)
-        || now.duration_since(last_emitted) >= PROGRESS_EMIT_INTERVAL
-}
-
-fn append_excerpt(excerpt: &mut String, chunk: &str) {
-    excerpt.push_str(chunk);
-    if excerpt.len() <= STDERR_EXCERPT_BYTES {
-        return;
-    }
-    let overflow = excerpt.len() - STDERR_EXCERPT_BYTES;
-    let word_end =
-        |(index, character): &(usize, char)| *index >= overflow && character.is_whitespace();
-    let boundary = match excerpt.char_indices().find(word_end) {
-        Some((index, _)) => index,
-        None => excerpt.len(),
-    };
-    excerpt.drain(..boundary);
 }
 
 fn push_detail(detail: &mut String, addition: &str) {

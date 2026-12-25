@@ -318,7 +318,7 @@ fn clone_process_keeps_the_repository_when_a_required_filter_fails_the_checkout(
     assert_eq!(head_oid, Some(head.to_string()));
     assert_eq!(reported.as_str(), destination.to_str().unwrap());
     let detail = failure.detail.unwrap();
-    assert!(detail.as_str().contains("smudge filter broken failed"), "{}", detail.as_str());
+    assert!(detail.as_str().contains("smudge filter 'broken' failed"), "{}", detail.as_str());
     assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
     let kept = git2::Repository::open(&destination).unwrap();
     assert_eq!(kept.head().unwrap().target(), Some(head));

@@ -329,24 +329,29 @@ impl CloneProcess {
             !self.cancel.is_cancelled()
         });
         let environment = GitEnvironmentPolicy::ScrubInherited;
-        let admitted = match require_unfiltered_checkout(repository, None, None, &checkout) {
-            Err(Error::CheckoutFilterUnavailable {
-                reason: CheckoutFilterRefusal::Libgit2Checkout,
-                ..
-            }) => {
-                let head = repository.head().map_err(failed)?;
-                let tree = head.peel_to_tree().map_err(failed)?;
-                return with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
-                    materialize_from(repository, None, &tree, environment)
-                });
-            }
-            admitted => admitted?,
-        };
         let checkpoint = || {
             if self.cancel.is_cancelled() { Err(spawn_refusal(CLONE_CANCELLED)) } else { Ok(()) }
         };
-        with_filters(repository, environment, FilterUse::Checkout, &checkpoint, || {
-            admitted.checkout_head(Some(&mut checkout)).map_err(failed)
+        let is_written =
+            with_filters(repository, environment, FilterUse::Checkout, &checkpoint, || {
+                match require_unfiltered_checkout(repository, None, None, &checkout) {
+                    Err(Error::CheckoutFilterUnavailable {
+                        reason: CheckoutFilterRefusal::Libgit2Checkout,
+                        ..
+                    }) => return Ok(false),
+                    admitted => admitted?,
+                }
+                .checkout_head(Some(&mut checkout))
+                .map_err(failed)?;
+                Ok(true)
+            })?;
+        if is_written {
+            return Ok(());
+        }
+        let head = repository.head().map_err(failed)?;
+        let tree = head.peel_to_tree().map_err(failed)?;
+        with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
+            materialize_from(repository, None, &tree, environment)
         })
     }
 

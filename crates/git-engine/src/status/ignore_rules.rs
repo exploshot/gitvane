@@ -4,7 +4,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git2::{Index, IndexEntryExtendedFlag, Repository};
+use git2::{Index, IndexEntry, IndexEntryExtendedFlag, Repository};
 use shared_errors::Error;
 
 use super::{IGNORE_CASE_KEY, SPARSE_CHECKOUT_KEY, STATUS_CONFIG_OPERATION, file_error};
@@ -123,6 +123,11 @@ impl SparsePatterns {
 
     pub(crate) fn is_configured(&self) -> bool {
         self.patterns.is_some()
+    }
+
+    pub(crate) fn hides(&self, entry: &IndexEntry, present: bool) -> bool {
+        let is_skipped = entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0;
+        (is_skipped && !(present && self.is_configured())) || !self.contains(&entry.path)
     }
 
     pub(crate) fn contains(&self, path: &[u8]) -> bool {

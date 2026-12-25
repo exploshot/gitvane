@@ -930,6 +930,14 @@ impl RepositoryView {
         .detach();
     }
 
+    pub(super) fn pull_request_naming_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        crate::organisms::repository_pull_request_naming(
+            &self.repository_pull_requests,
+            &self.pull_request_naming.trap,
+            &self.pull_requests_handler(cx),
+        )
+    }
+
     pub(super) fn local_pull_request_form_modal(
         &self,
         cx: &mut Context<Self>,

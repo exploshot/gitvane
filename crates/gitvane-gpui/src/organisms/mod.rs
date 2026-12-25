@@ -68,6 +68,7 @@ mod model_provider_form;
 mod multiplan;
 mod multiplan_edit;
 mod multiplan_panel;
+mod name_prompt;
 mod node_canvas;
 mod operations;
 mod presence_overlay;
@@ -209,6 +210,7 @@ pub use modal_overlay::{
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
+pub use name_prompt::{NamePromptIds, name_prompt};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
@@ -252,7 +254,9 @@ pub use repository_commands::{
     CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,
     ToolbarState, repository_toolbar_actions,
 };
-pub use repository_pull_request_header::{RepositoryHeaderInputs, repository_pull_request_header};
+pub use repository_pull_request_header::{
+    RepositoryHeaderInputs, repository_pull_request_header, repository_pull_request_naming,
+};
 pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, local_pull_request_modal,
     repository_pull_requests_panel,

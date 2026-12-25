@@ -152,6 +152,7 @@ pub struct PullRequestPanel {
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
+    saved_dialog: crate::molecules::DialogFocus,
     saved_menu: ContextHost,
     saved_menu_items: Vec<(ContextItem, Option<SharedString>)>,
     header_menu: Option<PrFacet>,
@@ -246,6 +247,7 @@ impl PullRequestPanel {
             jobs: cx.new(|_| BackgroundJobs::new()),
             inbox_filter: dashboard_default_filter(),
             saved: SavedPullRequests::default(),
+            saved_dialog: crate::molecules::DialogFocus::new(cx),
             saved_menu: ContextHost::new(cx.focus_handle()),
             saved_menu_items: Vec::new(),
             header_menu: None,
@@ -1579,6 +1581,10 @@ impl PullRequestPanel {
 
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let saved_open = self.saved.naming().is_some()
+            || self.saved.editor().is_some()
+            || self.saved.confirming().is_some();
+        self.saved_dialog.follow_inside(saved_open, window, cx);
         let pr_search = search_state(
             &mut self.search,
             copy::REPO_PR_SEARCH_PLACEHOLDER,
@@ -1665,7 +1671,6 @@ impl Render for PullRequestPanel {
             programme_scroll: &self.programme_scroll,
             multiplan_body: multiplan.or(local_body),
         };
-        let loading = matches!(self.state, PullRequestCardState::Loading);
         let hidden = matches!(self.state, PullRequestCardState::Hidden);
         let centre = match &self.state {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
@@ -1676,9 +1681,7 @@ impl Render for PullRequestPanel {
             }
             _ => pull_request_centre(&self.state, self.syncing, handlers),
         };
-        let forms = (centre.is_some() && !loading && !hidden)
-            .then(|| saved_forms(&self.saved, &on_action))
-            .flatten();
+        let forms = saved_forms(&self.saved, &self.saved_dialog.trap, &on_action);
         let nav = centre.is_some().then(|| {
             let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
@@ -1726,7 +1729,7 @@ impl Render for PullRequestPanel {
         let handle = split_handle(PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest);
         let nav_handle = split_handle(PR_NAV_SPLIT_HANDLE_ID, SplitSide::Sidebar);
         let nav_gutter = nav.is_some().then(|| split_gutter(Some(nav_handle)));
-        let list = v_flex().flex_1().min_w_0().min_h_0().gap_3().children(centre).children(forms);
+        let list = v_flex().flex_1().min_w_0().min_h_0().gap_3().children(centre);
         div()
             .flex()
             .size_full()
@@ -1735,7 +1738,13 @@ impl Render for PullRequestPanel {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    if this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open())
+                    if this.saved.naming().is_some()
+                        || this.saved.editor().is_some()
+                        || this.saved.confirming().is_some()
+                        || this
+                            .preview_host
+                            .as_ref()
+                            .is_some_and(|host| host.read(cx).is_modal_open())
                     {
                         return;
                     }
@@ -1756,7 +1765,11 @@ impl Render for PullRequestPanel {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open()) {
+                if this.saved.naming().is_some()
+                    || this.saved.editor().is_some()
+                    || this.saved.confirming().is_some()
+                    || this.preview_host.as_ref().is_some_and(|host| host.read(cx).is_modal_open())
+                {
                     this.list_keys.reset();
                     return;
                 }
@@ -1781,6 +1794,7 @@ impl Render for PullRequestPanel {
             .child(self.detail_scope.clone().cached(RepositoryView::pane_style(
                 self.shown_width(SplitSide::PullRequest, window),
             )))
+            .children(forms)
             .children(saved_menu)
             .children(defer_modal)
             .children(preview_modal)

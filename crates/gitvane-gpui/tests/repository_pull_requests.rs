@@ -119,39 +119,120 @@ fn load_more_rejects_a_page_that_is_not_the_next_one() {
 
 struct ListHost {
     scroll: ScrollHandle,
+    saved: SavedPullRequests,
+    dialog: gitvane_gpui::molecules::DialogFocus,
+    focus: gpui::FocusHandle,
+}
+
+impl ListHost {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            scroll: ScrollHandle::new(),
+            saved: SavedPullRequests::default(),
+            dialog: gitvane_gpui::molecules::DialogFocus::new(cx),
+            focus,
+        }
+    }
 }
 
 impl Render for ListHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.dialog.follow_inside(
+            self.saved.editor().is_some() || self.saved.naming().is_some(),
+            window,
+            cx,
+        );
         let on_row = |_: &PullRequestRowView| -> ClickHandler {
             Box::new(|_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {})
         };
-        let on_action: SavedHandler = Rc::new(|_, _: &mut App| {});
-        div().size_full().flex().flex_col().child(pull_request_browser(
-            &[],
-            &PullRequestRows {
-                loading: false,
-                offline: &RepositoryOfflineMarks::default(),
-                now_seconds: NOW,
-                query: "",
-                collapsed_stacks: &HashSet::new(),
-                selected: None,
-                scroll: &self.scroll,
-            },
-            &on_action,
-            &on_row,
-        ))
+        let entity = cx.entity();
+        let on_action: SavedHandler = Rc::new(move |action, cx| {
+            entity.update(cx, |host, cx| {
+                use gitvane_gpui::model::SavedAction;
+                match action {
+                    SavedAction::CancelEditor => host.saved.close_editor(),
+                    SavedAction::CancelNaming => host.saved.cancel_naming(),
+                    _ => panic!("unexpected action"),
+                }
+                cx.notify();
+            })
+        });
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .child(pull_request_browser(
+                &[],
+                &PullRequestRows {
+                    loading: false,
+                    offline: &RepositoryOfflineMarks::default(),
+                    now_seconds: NOW,
+                    query: "",
+                    collapsed_stacks: &HashSet::new(),
+                    selected: None,
+                    scroll: &self.scroll,
+                },
+                &on_action,
+                &on_row,
+            ))
+            .children(gitvane_gpui::organisms::saved_forms(
+                &self.saved,
+                &self.dialog.trap,
+                &on_action,
+            ))
     }
 }
 
 #[test]
 fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
     let mut cx = TestAppContext::single();
-    let (_host, window) = cx.add_window_view(|_, _| ListHost { scroll: ScrollHandle::new() });
+    let (_host, window) = cx.add_window_view(ListHost::new);
     support::redraw(window);
     let overlay = support::bounds(window, SCROLLBAR_OVERLAY_SELECTOR.to_owned());
     let overlay = overlay.expect("the list should carry a scrollbar overlay");
     assert!(overlay.size.height > gpui::px(0.0));
+}
+
+#[test]
+fn the_saved_view_editor_preserves_list_bounds_and_escape_closes_it() {
+    use gitvane_gpui::element_ids::{KEY_ESCAPE, SAVED_EDITOR_SELECTOR};
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    support::install_shortcuts(&mut cx);
+    let (host, window) = cx.add_window_view(ListHost::new);
+    support::redraw(window);
+    let before = window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR).expect("list viewport");
+    assert!(before.size.height > gpui::px(0.0));
+    host.update(window, |host, cx| {
+        host.saved
+            .begin_view(&gitvane_core::dashboard_pull_requests::dashboard_default_filter())
+            .expect("new view");
+        host.saved
+            .set_text(SavedField::ClauseValue(0), VIEW_AUTHOR.to_owned())
+            .expect("author clause");
+        cx.notify();
+    });
+    support::redraw(window);
+    window.update(|window, cx| assert!(host.read(cx).dialog.trap.contains_focused(window, cx)));
+    let editor = window.debug_bounds(SAVED_EDITOR_SELECTOR).expect("editor modal");
+    assert_eq!(editor.size.width, gpui::px(gitvane_gpui::theme::SAVED_EDITOR_WIDTH_PX));
+    assert_eq!(editor.size.height, gpui::px(gitvane_gpui::theme::SAVED_EDITOR_HEIGHT_PX));
+    assert_eq!(window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR), Some(before));
+    host.update(window, |host, cx| {
+        host.saved.editor_required().expect("editor").set_raw(true).expect("raw mode");
+        cx.notify();
+    });
+    support::redraw(window);
+    assert_eq!(window.debug_bounds(SAVED_EDITOR_SELECTOR), Some(editor));
+    assert_eq!(window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR), Some(before));
+    window.simulate_keystrokes(KEY_ESCAPE);
+    support::redraw(window);
+    assert!(window.debug_bounds(SAVED_EDITOR_SELECTOR).is_none());
+    assert_eq!(window.debug_bounds(SCROLLBAR_OVERLAY_SELECTOR), Some(before));
+    window.update(|window, cx| assert!(host.read(cx).focus.is_focused(window)));
 }
 
 struct QueryHost {

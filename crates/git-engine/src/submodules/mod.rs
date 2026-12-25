@@ -59,6 +59,7 @@ const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
+const RELATIVE_URL_PREFIXES: [&str; 2] = ["./", "../"];
 const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
 const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
 const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
@@ -388,11 +389,7 @@ where
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     require_owned_child_gitdir(&repository, &workdir, &exact)?;
-    let url = submodule
-        .url()
-        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
-        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?
-        .to_string();
+    let url = resolved_submodule_url(&repository, &submodule)?;
     let endpoint = classify_remote_url(&url, Some(remote_base(&repository)))?;
     match bound_source {
         Some(source) => {
@@ -517,11 +514,22 @@ pub fn submodule_credential_identity(
     let submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    crate::remote_credential_identity(&resolved_submodule_url(&repository, &submodule)?)
+}
+
+fn resolved_submodule_url(
+    repository: &Repository,
+    submodule: &Submodule<'_>,
+) -> Result<String, Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     let url = submodule
         .url()
-        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .map_err(failed)?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?;
-    crate::remote_credential_identity(url)
+    if !RELATIVE_URL_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
+        return Ok(url.to_owned());
+    }
+    repository.submodule_resolve_url(url).map_err(failed)
 }
 
 fn require_owned_child_gitdir(

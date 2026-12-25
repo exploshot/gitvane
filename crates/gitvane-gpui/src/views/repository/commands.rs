@@ -14,12 +14,13 @@ use super::operations::push_note;
 use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, discard, is_endpoint_unsupported, is_superseded,
-    settle, track,
+    BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
+    is_superseded, settle, track,
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
+    repository_name,
 };
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
@@ -540,6 +541,9 @@ impl TransportStep<'_> {
             Some(job) => job,
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
+        if let Some(name) = repository_name(self.path) {
+            describe(jobs, messages, started, name.to_owned(), cx);
+        }
         let scheduler_job = match self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull) {
             Some(job) => Ok(job.clone()),
             None => {

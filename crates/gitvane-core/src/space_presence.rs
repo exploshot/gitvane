@@ -14,6 +14,7 @@ use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceMember, PresenceState, programme_document,
 };
 use workspace_runtime::space_presence::SpacePresence;
+use workspace_runtime::space_programmes::is_shared_programme;
 use workspace_runtime::team_document_sync::peer_routes;
 
 const PRESENCE_NAME_HEX_CHARS: usize = 8;
@@ -202,6 +203,9 @@ pub async fn exchange_programme_presence(
     store: &SqlStore,
     programme: String,
 ) -> Result<ProgrammeExchange> {
+    if is_shared_programme(&programme) {
+        return Ok(ProgrammeExchange { members: Vec::new(), unreached: Vec::new() });
+    }
     let document = programme_document(&programme);
     let hub = host.hub();
     let own = hub.own();

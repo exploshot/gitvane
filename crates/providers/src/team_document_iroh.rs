@@ -115,6 +115,7 @@ pub struct TeamDocumentEndpoint {
     failed: Mutex<mpsc::Receiver<Error>>,
     links: Arc<PresenceLinks>,
     companion: Arc<OnceLock<CompanionGate>>,
+    _claim: Option<std::fs::File>,
 }
 
 impl TeamDocumentEndpoint {
@@ -178,7 +179,12 @@ impl TeamDocumentEndpoint {
             failed: Mutex::new(failed),
             links: Arc::new(PresenceLinks::new(key.device_id())),
             companion: Arc::default(),
+            _claim: None,
         })
+    }
+
+    pub fn holding(self, claim: std::fs::File) -> Self {
+        Self { _claim: Some(claim), ..self }
     }
 
     pub fn accept_companions(&self, service: Arc<dyn CompanionService>) {

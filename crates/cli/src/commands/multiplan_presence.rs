@@ -3,10 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::space_presence::{drive_presence, exchange_programme_presence};
-use gitvane_core::team_document_endpoint::{bind_team_endpoint, local_key_vault};
+use gitvane_core::team_document_endpoint::{
+    bind_team_endpoint, local_key_vault, require_free_identity,
+};
 use serde::Serialize;
+use shared_types::PointerSharing;
 use store::SqlStore;
 use workspace_runtime::multiplan_imports::current_analysis;
+use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::space_presence::{Followed, SpacePresence};
 use workspace_runtime::space_programmes::find_shared_programme;
 use workspace_runtime::team_identity::local_device;
@@ -22,6 +26,7 @@ const SPACE_UNANSWERED: &str = "members of your spaces are not listed: answer wh
      your presence (setting presence.showPointer)";
 const SPACE_OFF: &str = "members of your spaces are not listed: presence sharing is off \
      (setting presence.showPointer)";
+const RELAY_ONLY: &str = "members of your spaces reachable only through the relay are not listed";
 const UNREACHED_PREFIX: &str = "not reached: ";
 const UNKNOWN_PEER: &str = "a peer";
 
@@ -44,6 +49,7 @@ pub async fn run(store: Arc<SqlStore>, programme: String) -> Result<Output, Fail
     if shared.is_none() {
         current_analysis(&store, &programme, None).await?;
     }
+    require_free_identity(&store)?;
     let room = Arc::new(SpacePresence::new(Arc::clone(&store), vault));
     let key = local_device(&local_key_vault())?;
     let trusted = Arc::clone(&store);
@@ -72,14 +78,15 @@ pub async fn run(store: Arc<SqlStore>, programme: String) -> Result<Output, Fail
             tokio::time::sleep(LISTEN),
         );
         let present = room.present();
+        let in_spaces = room.devices();
         if let Some(driver) = driver {
             driver.abort();
         }
-        Ok::<_, Failure>((followed, exchanged?, present?, room.failure()?))
+        Ok::<_, Failure>((followed, exchanged?, present?, in_spaces?, room.failure()?))
     }
     .await;
     endpoint.close().await;
-    let (followed, exchanged, present, room_failure) = listened?;
+    let (followed, exchanged, present, in_spaces, room_failure) = listened?;
     let mut members: BTreeMap<String, Member> = exchanged
         .members
         .into_iter()
@@ -121,9 +128,14 @@ pub async fn run(store: Arc<SqlStore>, programme: String) -> Result<Output, Fail
         })
         .collect();
     match followed {
+        Followed::Joined if !in_spaces.is_empty() => notes.push(RELAY_ONLY.to_owned()),
         Followed::Joined => {}
         Followed::Unanswered => notes.push(SPACE_UNANSWERED.to_owned()),
-        Followed::Apart => notes.push(SPACE_OFF.to_owned()),
+        Followed::Apart => {
+            if app_settings(&store)?.presence.show_pointer == PointerSharing::Off {
+                notes.push(SPACE_OFF.to_owned());
+            }
+        }
     }
     notes.extend(room_failure.map(|error| error.to_string()));
     let warning = (!notes.is_empty()).then(|| notes.join("\n"));

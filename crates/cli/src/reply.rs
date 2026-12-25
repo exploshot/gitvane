@@ -88,6 +88,17 @@ fn with_next_steps(code: &str, message: String) -> String {
     }
 }
 
+pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
+    match failure {
+        Failure::Remote { code, class, message } => Failure::Remote {
+            code,
+            class,
+            message: format!("{message}{FILES_IN_THE_WAY_NEXT_STEPS}"),
+        },
+        other => other,
+    }
+}
+
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {

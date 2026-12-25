@@ -35,7 +35,7 @@ const KNOWN_HELPER_DIRECTORIES: [&str; 11] = [
 ];
 const MAX_TERMINAL_LINE_BYTES: usize = 4096;
 const TERMINAL_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const LINE_ENDINGS: [u8; 2] = [b'\r', b'\n'];
+const LINE_ENDINGS: [u8; 2] = *b"\r\n";
 
 pub(crate) fn helper_name(helper: &str) -> String {
     match helper.split_whitespace().next() {

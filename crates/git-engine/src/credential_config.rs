@@ -21,6 +21,11 @@ const PATH_SEPARATOR: char = '/';
 const LABEL_SEPARATOR: char = '.';
 const ANY_LABEL: &str = "*";
 const INVALID_REMOTE_URL: &str = "the credential request address is invalid";
+const BUNDLED_CONFIGS: [&str; 3] = [
+    "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
+    "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig",
+    "/opt/homebrew/etc/gitconfig",
+];
 const REPOSITORY_LEVELS: [ConfigLevel; 2] = [ConfigLevel::Local, ConfigLevel::Worktree];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,10 +55,22 @@ pub fn credential_config(
         ask_program: optional_config(config.get_string(ASK_PROGRAM), OPERATION)?,
         ..CredentialConfig::default()
     };
-    for config in [&caller_config::bundled_defaults()?, &config] {
+    for config in [&bundled_defaults()?, &config] {
         add_entries(&mut selected, config, &remote, repository_helpers)?;
     }
     Ok(selected)
+}
+
+fn bundled_defaults() -> Result<Config, Error> {
+    let failed = |error| git_err(OPERATION, error);
+    let mut config = Config::new().map_err(failed)?;
+    if std::env::var_os(caller_config::SYSTEM).is_none()
+        && !caller_config::system_disabled()?
+        && let Some(path) = BUNDLED_CONFIGS.into_iter().map(Path::new).find(|path| path.is_file())
+    {
+        config.add_file(path, ConfigLevel::System, false).map_err(failed)?;
+    }
+    Ok(config)
 }
 
 fn add_entries(

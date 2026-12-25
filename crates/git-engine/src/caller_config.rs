@@ -9,16 +9,11 @@ const OPERATION: &str = "caller_config";
 const INVALID_ENVIRONMENT: &str = "invalid Git caller configuration environment";
 const COUNT: &str = "GIT_CONFIG_COUNT";
 const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
-const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
+pub(crate) const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
 const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
 const HOME: &str = "HOME";
 const GLOBAL_FILE: &str = ".gitconfig";
-const BUNDLED_CONFIGS: [&str; 3] = [
-    "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
-    "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig",
-    "/opt/homebrew/etc/gitconfig",
-];
 const WORKTREE: &str = "extensions.worktreeConfig";
 
 fn failure(error: git2::Error) -> Error {
@@ -142,21 +137,9 @@ pub(crate) fn load_with(
     Ok(config)
 }
 
-fn system_disabled() -> Result<bool, Error> {
+pub(crate) fn system_disabled() -> Result<bool, Error> {
     let disabled = variable(NOSYSTEM)?.map(Config::parse_bool).transpose().map_err(failure)?;
     Ok(disabled == Some(true))
-}
-
-pub(crate) fn bundled_defaults() -> Result<Config, Error> {
-    let mut config = Config::new().map_err(failure)?;
-    if env::var_os(SYSTEM).is_none()
-        && !system_disabled()?
-        && let Some(path) =
-            BUNDLED_CONFIGS.into_iter().map(PathBuf::from).find(|path| path.is_file())
-    {
-        add_file(&mut config, None, Ok(path), ConfigLevel::System)?;
-    }
-    Ok(config)
 }
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {

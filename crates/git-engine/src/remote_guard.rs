@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
-use shared_errors::{AccessRefusal, Error, PushRejection, TransportCause};
+use shared_errors::{Error, PushRejection, TransportCause};
 
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
@@ -152,16 +152,6 @@ pub fn allowed_credential_kinds(allowed: CredentialType) -> AllowedCredentialKin
         username: allowed.is_username(),
         ssh_agent: allowed.is_ssh_key(),
         user_pass_plaintext: allowed.is_user_pass_plaintext(),
-    }
-}
-
-pub fn access_refusal(allowed: CredentialType) -> Option<AccessRefusal> {
-    if allowed.contains(CredentialType::ACCESS_DENIED) {
-        Some(AccessRefusal::Denied)
-    } else if allowed.contains(CredentialType::ACCESS_NOT_FOUND) {
-        Some(AccessRefusal::NotFound)
-    } else {
-        None
     }
 }
 

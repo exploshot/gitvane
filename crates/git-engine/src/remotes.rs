@@ -11,7 +11,9 @@ use git2::{
     ProxyOptions, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect,
     RemoteUpdateFlags, Repository,
 };
-use shared_errors::{AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection};
+use shared_errors::{
+    AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
+};
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::{
@@ -23,7 +25,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
     remote_guard::{
-        CredentialAttempts, FirstSeen, access_refusal, bounded_push_rejections, certificate_pin,
+        CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
         sanitized_rejected_ref_name, scrub_userinfo, scrubbed_detail, url_without_userinfo,
         validated_fetch_refspec, validated_push_refspec,
@@ -611,6 +613,16 @@ pub(crate) struct RemoteSession<'a> {
     observed_username: FirstSeen<String>,
     attempts: CredentialAttempts,
     ssh: Option<SshSession<'a>>,
+}
+
+fn access_refusal(allowed: git2::CredentialType) -> Option<AccessRefusal> {
+    if allowed.contains(git2::CredentialType::ACCESS_DENIED) {
+        Some(AccessRefusal::Denied)
+    } else if allowed.contains(git2::CredentialType::ACCESS_NOT_FOUND) {
+        Some(AccessRefusal::NotFound)
+    } else {
+        None
+    }
 }
 
 impl<'a> RemoteSession<'a> {

@@ -20,7 +20,9 @@ use workspace_runtime::preview_routes::PreviewFileRoutes;
 use super::RepositoryView;
 use super::external_browser::open_external;
 use super::repository::operations::{push_failure, push_note};
+use crate::atoms::action_click;
 use crate::copy;
+use crate::element_ids::REVIEW_PREVIEW_INSTALL_CONFIRMATION;
 use crate::jobs::{
     JobCanceller, JobOutcome, JobTracking, is_cancelled, settle, spawn_tracked_with, track,
 };
@@ -28,9 +30,13 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
     PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewViewport,
-    preview_export_result, preview_pair_refusal, preview_rejection_line,
+    RepositoryPullRequestsAction, preview_export_result, preview_pair_refusal,
+    preview_rejection_line,
 };
-use crate::organisms::{PreviewDock, RepositoryPullRequestsHandler, preview_configuration_dialog};
+use crate::organisms::{
+    PreviewDock, RepositoryPullRequestsHandler, discard_confirmation, preview_configuration_dialog,
+    scrim_modal,
+};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
@@ -288,6 +294,9 @@ impl PullRequestPreviewHost {
         let run = PreviewRun { side, stopping: action == PreviewAction::Stop };
         let model = self.preview_side_mut(side);
         match action {
+            PreviewAction::AskInstallRuntime => self.install_confirm = !self.installing,
+            PreviewAction::CancelInstallRuntime => self.install_confirm = false,
+            PreviewAction::InstallRuntime => self.install_runtime(cx),
             PreviewAction::Inspect => {
                 self.preview_modal_open = true;
                 self.modal.open();
@@ -448,8 +457,33 @@ impl PullRequestPreviewHost {
         cx.notify();
     }
 
+    fn install_runtime(&mut self, cx: &mut Context<Self>) {
+        self.install_confirm = false;
+        self.installing = true;
+        let installing = self.runtime.preview_guest_install();
+        self.spawn_tracked(
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
+            installing,
+            cx,
+            |view, outcome, cx| {
+                view.installing = false;
+                match outcome {
+                    Ok(()) => {
+                        for side in PREVIEW_SIDES {
+                            view.preview_action(side, PreviewAction::Refresh, cx);
+                        }
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx)
+                    }
+                }
+            },
+        );
+    }
+
     pub fn preview_modal(&self, on_action: &RepositoryPullRequestsHandler) -> Option<AnyElement> {
         if !self.preview_modal_open
+            || self.install_confirm
             || PREVIEW_SIDES.into_iter().any(|side| self.preview_side(side).form().is_some())
         {
             return None;
@@ -466,6 +500,21 @@ impl PullRequestPreviewHost {
     }
 
     pub fn preview_form(&self, on_action: &RepositoryPullRequestsHandler) -> Option<AnyElement> {
+        if self.install_confirm {
+            let answer = |action| {
+                let action = RepositoryPullRequestsAction::Preview(PreviewSide::Head, action);
+                Box::new(action_click(on_action, action))
+            };
+            return Some(scrim_modal(discard_confirmation(
+                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+                copy::REVIEW_PREVIEW_INSTALL,
+                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
+                copy::REVIEW_PREVIEW_INSTALL_WARNING,
+                copy::REVIEW_PREVIEW_INSTALL,
+                answer(PreviewAction::InstallRuntime),
+                answer(PreviewAction::CancelInstallRuntime),
+            )));
+        }
         PREVIEW_SIDES.into_iter().find_map(|side| {
             let form = self.preview_side(side).form()?;
             Some(preview_configuration_dialog(form, side, &self.modal.focus, on_action))
@@ -1008,6 +1057,8 @@ pub(crate) struct PullRequestPreviewHost {
     preview_pages: PreviewPages,
     modal: super::repository::modal_focus::ModalFocus,
     preview_modal_open: bool,
+    install_confirm: bool,
+    installing: bool,
 }
 
 crate::jobs::tracked_view!(PullRequestPreviewHost);
@@ -1040,6 +1091,7 @@ impl PullRequestPreviewHost {
 
     pub(crate) fn is_modal_open(&self) -> bool {
         self.preview_modal_open
+            || self.install_confirm
             || PREVIEW_SIDES.into_iter().any(|side| self.preview_side(side).form().is_some())
     }
 
@@ -1080,6 +1132,8 @@ impl PullRequestPreviewHost {
             preview_pages: PreviewPages::default(),
             modal: super::repository::modal_focus::ModalFocus::new(cx),
             preview_modal_open: false,
+            install_confirm: false,
+            installing: false,
         }
     }
 

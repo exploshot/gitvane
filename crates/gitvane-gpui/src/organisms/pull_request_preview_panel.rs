@@ -11,8 +11,8 @@ use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
     PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_CLOSE_ID, PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID,
-    PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID,
-    PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID,
+    PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
@@ -84,6 +84,14 @@ pub(super) fn preview_controls(
                         .map(|(_, id, label, action)| control(id, label, action)),
                 ),
         )
+        .children(view.blocked.iter().copied().map(muted_text))
+        .children(view.can_install.then(|| {
+            layout::inline(layout::NORMAL).child(control(
+                PR_PREVIEW_INSTALL_ID,
+                copy::REVIEW_PREVIEW_INSTALL,
+                PreviewAction::AskInstallRuntime,
+            ))
+        }))
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))
 }

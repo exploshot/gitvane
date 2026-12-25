@@ -57,8 +57,6 @@ pub const PREVIEW_UNAVAILABLE_GUEST_RUNTIME: &str =
     "The preview guest is unavailable; stop the preview and start it again.";
 pub const PREVIEW_UNAVAILABLE_GUEST_COMMAND: &str =
     "The preview command is unsupported; choose a command supported by the guest.";
-pub const PREVIEW_CANNOT_START_HERE: &str =
-    "The preview cannot start on this computer. The message centre names the reason.";
 pub const PREVIEW_PREFLIGHT_FAILED: &str =
     "The preview check failed; close the preview and open it again.";
 pub const PREVIEW_PREFLIGHT_KVM: &str =

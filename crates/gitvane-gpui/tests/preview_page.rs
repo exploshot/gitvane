@@ -46,6 +46,10 @@ fn running() -> PreviewSessionOutcome {
 }
 
 fn opened(session: PreviewSessionOutcome) -> PreviewModel {
+    checked(session, Vec::new())
+}
+
+fn checked(session: PreviewSessionOutcome, preconditions: Vec<PreviewUnavailable>) -> PreviewModel {
     let mut model = PreviewModel::default();
     let target = PreviewTarget {
         pull_request_id: "pull-request".to_owned(),
@@ -57,11 +61,22 @@ fn opened(session: PreviewSessionOutcome) -> PreviewModel {
         identity: identity(),
         settings: None,
         session,
-        preconditions: Vec::new(),
+        preconditions,
         preflight_error: None,
     };
     model.apply_open(model.sequence(), PreviewReview::Opened(Box::new(state)));
     model
+}
+
+#[test]
+fn the_panel_names_why_the_preview_cannot_start_and_offers_the_image() {
+    let missing = vec![PreviewUnavailable::Kvm, PreviewUnavailable::GuestImage];
+    let panel = checked(PreviewSessionOutcome::Absent, missing).panel(None).expect("panel");
+    assert_eq!(panel.blocked, [copy::PREVIEW_PREFLIGHT_KVM, copy::PREVIEW_PREFLIGHT_IMAGE]);
+    assert!(panel.can_install);
+    let ready = checked(running(), vec![PreviewUnavailable::GuestImage]);
+    let panel = ready.panel(None).expect("panel");
+    assert!(panel.blocked.is_empty() && !panel.can_install);
 }
 
 #[test]

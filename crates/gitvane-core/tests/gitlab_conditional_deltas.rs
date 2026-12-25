@@ -198,6 +198,7 @@ async fn an_older_gitlab_pipeline_of_the_same_head_is_superseded() {
         created_at: at.clone(),
         updated_at: at,
         native_stack: None,
+        display: Default::default(),
     };
 
     let page = adapter.checks(&repository, &request, PageCursor::First, false).await.unwrap();

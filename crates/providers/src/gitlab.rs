@@ -43,6 +43,7 @@ use crate::transport::{
 };
 use crate::wire;
 
+use crate::gitlab_sync::parse_people;
 pub use crate::gitlab_sync::{
     GitlabCachedChangeSize, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
     MAX_GITLAB_DIFF_READINESS_RETRIES,
@@ -2137,6 +2138,7 @@ pub fn parse_change_request(
         _ => return Err(wire::rejected("state")),
     };
     Ok(ChangeRequest {
+        display: parse_people(value, "author", "reviewers", "username")?,
         id: wire::count(value, "id")?.to_string(),
         number,
         title: wire::text(value, "title")?,

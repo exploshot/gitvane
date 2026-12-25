@@ -41,6 +41,7 @@ fn check_page() -> ProviderCheckPage {
 pub(super) fn files_stage() -> ProviderReviewDetail {
     ProviderReviewDetail {
         request: ProviderChangeRequest {
+            display: Default::default(),
             id: "id".to_owned(),
             number: NUMBER,
             title: "Feature".to_owned(),

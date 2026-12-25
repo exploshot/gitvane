@@ -26,8 +26,8 @@ use shared_types::provider::{
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
-    TrackerIssuePreview, WorkspaceReview,
+    DiffFile, DiffFileStatus, DiffLine, DiffSide, NormalizedPullRequest, ReviewAnalysisScope,
+    SuggestionApplyRequest, TrackerIssuePreview, WorkspaceReview,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use workspace_runtime::file_hotspots::FileHotspot;
@@ -44,7 +44,9 @@ use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::{CiCounts, RowCi, checks_ci, row_ci, unsuccessful_checks};
+use crate::model::pull_requests::{
+    CiCounts, RowCi, author_picture, checks_ci, row_ci, row_detail, unsuccessful_checks,
+};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -1869,6 +1871,23 @@ impl ProviderReviewModel {
     fn unlisted_row(&self, request: &ProviderChangeRequest) -> PullRequestRowView {
         let target = &self.target;
         let summary = target.summary.as_deref();
+        let loaded = NormalizedPullRequest {
+            id: request.id.clone(),
+            provider_repository_id: target.remote_id.clone(),
+            remote_pull_request_id: request.id.clone(),
+            number: i32::default(),
+            title: request.title.clone(),
+            state: query_state(request.state),
+            head_oid: request.head_oid.clone(),
+            fetched_at: i64::default(),
+            base_oid: request.base_oid.clone(),
+            author: Some(request.author.clone()),
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            display: request.display.clone(),
+        };
+        let shown = row_detail(&loaded, &target.avatar_origin, i64::default());
         PullRequestRowView {
             provider_kind: target.provider_kind,
             key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
@@ -1880,7 +1899,7 @@ impl ProviderReviewModel {
             reference: format!("{} #{}", target.full_path, request.number),
             pills: Vec::new(),
             author: Some(request.author.clone()),
-            author_picture: None,
+            author_picture: author_picture(&loaded, &target.avatar_origin),
             avatar_origin: target.avatar_origin.clone(),
             account: None,
             account_unavailable: false,
@@ -1897,8 +1916,10 @@ impl ProviderReviewModel {
                 created: summary.and_then(|summary| summary.created.clone()),
                 created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
                 conflicts: summary.and_then(|summary| summary.conflicts),
-                labels: summary.and_then(|summary| summary.labels.clone()),
-                reviewers: summary.and_then(|summary| summary.reviewers.clone()),
+                labels: summary.and_then(|summary| summary.labels.clone()).or(shown.labels),
+                reviewers: summary
+                    .and_then(|summary| summary.reviewers.clone())
+                    .or(shown.reviewers),
                 change: summary.and_then(|summary| summary.change),
                 stack_designation: target.stack_designation.clone(),
                 summary: target.summary.clone(),

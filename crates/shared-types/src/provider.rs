@@ -413,6 +413,8 @@ pub struct ProviderChangeRequest {
     pub from_fork: bool,
     pub web_url: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub display: crate::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

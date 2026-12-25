@@ -886,6 +886,28 @@ pub(crate) fn parse_labels(
     }
 }
 
+pub(crate) fn parse_people(
+    value: &Value,
+    author: &str,
+    reviewers: &str,
+    login_field: &str,
+) -> Result<PullRequestDisplay> {
+    Ok(PullRequestDisplay {
+        author_avatar_url: wire::optional_object(value, author)?
+            .map(usable_picture)
+            .transpose()?
+            .flatten(),
+        labels: parse_labels(value)?.1,
+        reviewers: parse_actor_display(
+            value,
+            reviewers,
+            login_field,
+            Some(PullRequestReviewerState::Requested),
+        )?,
+        ..PullRequestDisplay::default()
+    })
+}
+
 fn usable_picture(person: &Value) -> Result<Option<String>> {
     let address = wire::optional_raw(person, "avatar_url")?.map(Url::parse);
     Ok(match address {

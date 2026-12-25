@@ -369,6 +369,7 @@ impl FakeConnection {
             created_at: timestamp.clone(),
             updated_at: timestamp,
             native_stack: None,
+            display: Default::default(),
         }
     }
 }

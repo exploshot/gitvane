@@ -409,6 +409,7 @@ pub fn provider_issue_page(page: Page<ProviderIssue>) -> ProviderIssuePage {
 
 fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
     ProviderChangeRequest {
+        display: value.display,
         id: value.id,
         number: value.number,
         title: value.title,

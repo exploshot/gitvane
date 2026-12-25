@@ -177,6 +177,28 @@ fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
 }
 
 #[test]
+fn a_review_opened_from_a_link_shows_the_loaded_people() {
+    let listed = listed_row();
+    let target = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
+    let mut detail = review_detail(&listed);
+    detail.request.display = serde_json::from_value(serde_json::json!({
+        "authorAvatarUrl": "https://avatars.example.test/octo",
+        "labels": [{ "name": "bug", "color": null }],
+        "reviewers": [{ "kind": "user", "login": "reviewer", "avatarUrl": null, "state": null }]
+    }))
+    .expect("display");
+    let mut review = ProviderReviewModel::new(target);
+    let generation = review.begin();
+    review.apply(generation, detail).expect("review applies");
+
+    let row = review.pull_request_row().expect("sidebar row");
+
+    assert!(row.author_picture.is_some());
+    assert_eq!(row.detail.labels.as_deref().map(<[_]>::len), Some(1));
+    assert_eq!(row.detail.reviewers.as_deref().map(<[_]>::len), Some(1));
+}
+
+#[test]
 fn a_superseded_failure_is_not_counted() {
     let listed = listed_row();
     let older = ProviderCheck { superseded: true, ..failed_check(0) };

@@ -254,10 +254,7 @@ impl<'a> SshSession<'a> {
     }
 
     fn remote_command(&self, url: &str, remote_command: &str) -> Result<Command, Error> {
-        let destination = destination(url);
-        if destination.starts_with(OPTION_PREFIX) {
-            return Err(transport_failed());
-        }
+        let destination = checked_destination(url)?;
         let line = OsStr::from_bytes(self.command.as_bytes());
         let mut command = if self.command_is_shell {
             let mut script = line.to_os_string();
@@ -425,14 +422,12 @@ pub(crate) fn run_over_ssh(
     }
 }
 
-fn destination(url: &str) -> String {
-    match ssh_login_host(url) {
-        (Some(user), host) => format!("{user}{USERINFO_SEPARATOR}{host}"),
-        (None, host) => host.to_owned(),
-    }
+pub(super) fn checked_destination(url: &str) -> Result<String, Error> {
+    let destination = destination(url);
+    if destination.starts_with(OPTION_PREFIX) { Err(transport_failed()) } else { Ok(destination) }
 }
 
-pub(super) fn ssh_login_host(url: &str) -> (Option<&str>, &str) {
+fn destination(url: &str) -> String {
     let (login, is_address) = match url.split_once(SCHEME_SEPARATOR) {
         Some((_, remainder)) => (up_to(remainder, PATH_SEPARATOR), true),
         None => (url, false),
@@ -446,7 +441,10 @@ pub(super) fn ssh_login_host(url: &str) -> (Option<&str>, &str) {
     } else {
         up_to(host, PORT_SEPARATOR)
     };
-    (user, host)
+    match user {
+        Some(user) => format!("{user}{USERINFO_SEPARATOR}{host}"),
+        None => host.to_owned(),
+    }
 }
 
 fn authorize(

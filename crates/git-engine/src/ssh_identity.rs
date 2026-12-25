@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::Error;
 
-use super::ssh_session::{classify_failure, ssh_login_host, transport_failed};
+use super::ssh_session::{checked_destination, classify_failure, transport_failed};
 use crate::capped_output::read_capped_output;
 use crate::credentials::{
     CredentialRequest, IPV6_LITERAL_CLOSE, IPV6_LITERAL_OPEN, PORT_SEPARATOR, RemoteIdentity,
@@ -255,7 +255,7 @@ pub(super) fn ssh_config(command: &mut Command, url: &str) -> Result<SshConfig, 
     if let Some(port) = port {
         command.arg(SSH_CONFIG_PORT_FLAG).arg(port);
     }
-    command.arg(SSH_CONFIG_QUERY).arg(ssh_login_host(url).1);
+    command.arg(SSH_CONFIG_QUERY).arg(checked_destination(url)?);
     let stdout = query(command)?;
     let config = SshConfig(String::from_utf8(stdout).map_err(|_| config_unavailable())?);
     for key in [SSH_HOSTNAME_KEY, SSH_USER_KEY, SSH_PORT_KEY] {

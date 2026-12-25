@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, FocusHandle, Styled, Window};
+use gpui::{AnyElement, App, Context, FocusHandle, Window};
 
 use super::confirmation_overlay;
 use super::modal_focus::ModalFocus;

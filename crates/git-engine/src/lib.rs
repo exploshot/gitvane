@@ -73,7 +73,7 @@ mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
 mod open_change;
-pub use open_change::{finish_open_changes, is_ending};
+pub use open_change::{completed_while_ending, finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
 mod patch;

@@ -30,10 +30,19 @@ impl Signals {
         git_engine::finish_open_changes();
         std::process::exit(status)
     }
+
+    pub async fn exit_unless_completed(mut self) {
+        let mut status = self.received().await;
+        git_engine::finish_open_changes();
+        if git_engine::completed_while_ending() {
+            status = self.received().await;
+        }
+        std::process::exit(status)
+    }
 }
 
 pub async fn wait_if_ending() {
-    if git_engine::is_ending() {
+    if git_engine::is_ending() && !git_engine::completed_while_ending() {
         std::future::pending::<()>().await;
     }
 }

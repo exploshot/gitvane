@@ -1,9 +1,10 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -231,6 +232,7 @@ pub(crate) fn write_filtered<'a>(
 enum Before {
     Absent,
     Directory,
+    OtherName,
     Saved(PathBuf),
 }
 
@@ -245,6 +247,7 @@ pub(crate) fn restoring_on_failure(
     let _change = OpenChange::begin(OPERATION)?;
     let directory = tempfile::tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = Backup::new();
+    let mut files = HashMap::new();
     for delta in diff.deltas() {
         cancellation()?;
         for file in [delta.old_file(), delta.new_file()] {
@@ -260,6 +263,18 @@ pub(crate) fn restoring_on_failure(
                 let saved = directory.path().join(backup.len().to_string());
                 match fs::symlink_metadata(&path) {
                     Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
+                        let known = files.entry((metadata.dev(), metadata.ino()));
+                        if let Entry::Occupied(known) = &known {
+                            let known: &String = known.get();
+                            if !is_name_on_disk(repo, &relative)? {
+                                backup.insert(relative, Before::OtherName);
+                                continue;
+                            }
+                            if !is_name_on_disk(repo, known)? {
+                                backup.insert(known.clone(), Before::OtherName);
+                            }
+                        }
+                        known.insert_entry(relative.clone());
                         copy_entry(&path, &saved).map_err(io_error)?;
                         backup.insert(relative, Before::Saved(saved));
                     }
@@ -311,14 +326,19 @@ fn put_back(repo: &Repository, backup: &Backup) -> Vec<String> {
     };
     for (relative, before) in backup.iter().rev() {
         if !matches!(before, Before::Saved(_)) {
-            let removed = recovery_path(repo, relative)
-                .and_then(|path| remove_written(&path).map_err(io_error));
+            let removed = recovery_path(repo, relative).and_then(|path| {
+                remove_written(&path).map_err(io_error)?;
+                if matches!(before, Before::OtherName) {
+                    remove_empty_parents(&path).map_err(io_error)?;
+                }
+                Ok(())
+            });
             note(relative, removed);
         }
     }
     for (relative, before) in backup {
         let restored = match before {
-            Before::Absent => continue,
+            Before::Absent | Before::OtherName => continue,
             Before::Directory => recovery_path(repo, relative)
                 .and_then(|path| fs::create_dir_all(path).map_err(io_error)),
             Before::Saved(saved) => recovery_path(repo, relative)
@@ -327,6 +347,35 @@ fn put_back(repo: &Repository, backup: &Backup) -> Vec<String> {
         note(relative, restored);
     }
     failures
+}
+
+fn is_name_on_disk(repo: &Repository, relative: &str) -> Result<bool, Error> {
+    let path = recovery_path(repo, relative)?;
+    let depth = Path::new(OsStr::from_bytes(&decode(relative)?)).components().count();
+    for entry in path.ancestors().take(depth) {
+        let (Some(parent), Some(name)) = (entry.parent(), entry.file_name()) else {
+            return Ok(false);
+        };
+        let mut is_listed = false;
+        for listed in fs::read_dir(parent).map_err(io_error)? {
+            is_listed |= listed.map_err(io_error)?.file_name() == name;
+        }
+        if !is_listed {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn remove_empty_parents(path: &Path) -> std::io::Result<()> {
+    for parent in path.ancestors().skip(1) {
+        match fs::remove_dir(parent) {
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => break,
+            Err(error) if !ABSENT_PATH_KINDS.contains(&error.kind()) => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn remove_written(path: &Path) -> std::io::Result<()> {

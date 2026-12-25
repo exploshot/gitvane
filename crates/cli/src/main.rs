@@ -238,7 +238,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
         };
     }
     if !commands::handles_signals(&cli.command) {
-        tokio::spawn(Signals::listen()?.exit_when_received());
+        tokio::spawn(Signals::listen()?.exit_unless_completed());
     }
     let outcome = commands::run(cli.command, &cli.global).await;
     wait_if_ending().await;

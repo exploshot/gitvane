@@ -76,7 +76,7 @@ pub fn checkout_commit(
     let change = OpenChange::begin(CHECKOUT)?;
     safe_checkout(&repo, commit.as_object(), commit_oid, environment)?;
     repo.set_head_detached(oid).map_err(|err| git_err(CHECKOUT, err))?;
-    drop(change);
+    change.complete();
     run_post_checkout_hook(&repo, old_oid, oid, environment)?;
     Ok(CheckoutOutcome { head_oid: Some(oid.to_string()), branch_name: None, refusal_reason: None })
 }
@@ -108,7 +108,7 @@ pub fn checkout_branch(
         let change = OpenChange::begin(CHECKOUT)?;
         safe_checkout(&repo, commit.as_object(), &request.target, environment)?;
         repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
-        drop(change);
+        change.complete();
         run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
         return Ok(CheckoutOutcome {
             head_oid: Some(oid),
@@ -156,7 +156,7 @@ pub fn checkout_branch(
         ));
     }
     drop(reservation_lock);
-    drop(change);
+    change.complete();
     run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
     Ok(CheckoutOutcome {
         head_oid: Some(commit.id().to_string()),

@@ -229,8 +229,9 @@ fn main() {
                     tracing::warn!(%error, "running changes did not finish before the quit");
                 }
             }
+            quit::exit_if_still_running_after(quit::LAST_RESORT_EXIT_BUDGET);
             git_engine::finish_open_changes();
-            std::thread::spawn(quit::exit_if_still_running);
+            quit::exit_if_still_running_after(quit::EXIT_BUDGET);
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {
                 (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().seal()))

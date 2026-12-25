@@ -15,6 +15,7 @@ const STOPPING: &str = "GitVane is about to end";
 
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 static ENDING: AtomicBool = AtomicBool::new(false);
+static COMPLETED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
@@ -32,6 +33,12 @@ impl OpenChange {
             return Err(Error::Git { operation, detail: STOPPING.to_owned() });
         }
         Ok(change)
+    }
+
+    pub(crate) fn complete(self) {
+        if is_ending() {
+            COMPLETED.store(true, Ordering::SeqCst);
+        }
     }
 }
 
@@ -77,6 +84,10 @@ impl IndexLock {
 
 pub fn is_ending() -> bool {
     ENDING.load(Ordering::SeqCst)
+}
+
+pub fn completed_while_ending() -> bool {
+    COMPLETED.load(Ordering::SeqCst)
 }
 
 pub fn finish_open_changes() {

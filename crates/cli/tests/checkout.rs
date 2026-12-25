@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -223,4 +224,38 @@ fn a_terminated_checkout_puts_every_file_back_before_the_process_ends() {
         assert_eq!(read(&path), INITIAL_CONTENT.as_bytes(), "{path}");
     }
     assert_eq!(read(SLOW_FILE), INITIAL_CONTENT.as_bytes());
+}
+
+#[test]
+fn a_checkout_that_finishes_after_the_signal_reports_success() {
+    let fixture = common::repository();
+    let topic = create_topic_branch(&fixture);
+    fixture.repo.remote("origin", "https://example.test/repository.git").unwrap();
+    fixture.repo.reference("refs/remotes/origin/later", topic, false, "fixture").unwrap();
+    let git_directory = fixture.path.join(".git");
+    let started_marker = git_directory.join("hook-started");
+    let hook = git_directory.join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let marker = started_marker.display();
+    let script = format!("#!/bin/sh\n[ -e '{marker}' ] && exit 0\ntouch '{marker}'\nsleep 2\n");
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut child = common::gv_command(&fixture.path, ["checkout", "origin/later"])
+        .env(common::GITVANE_DATA_DIR, common::isolated_data_dir(&fixture.path))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while !started_marker.exists() {
+        assert!(child.try_wait().unwrap().is_none(), "the checkout ended before its hook ran");
+        assert!(started.elapsed() < FILTER_START_LIMIT, "the hook did not start");
+        std::thread::sleep(FILTER_POLL);
+    }
+    assert!(Command::new("kill").arg(child.id().to_string()).status().unwrap().success());
+
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert_eq!(fixture.repo.head().unwrap().name().unwrap(), "refs/heads/later");
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), TOPIC_CONTENT.as_bytes());
 }

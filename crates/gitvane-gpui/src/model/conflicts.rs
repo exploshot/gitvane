@@ -63,6 +63,13 @@ pub struct PaneLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct HunkPanes {
+    ancestor: PaneText,
+    ours: PaneText,
+    theirs: PaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictFile {
     pub path: String,
     pub ancestor: PaneText,
@@ -75,6 +82,7 @@ pub struct ConflictFile {
     workdir_oid: Option<String>,
     titles: [String; 2],
     hunk: usize,
+    hunk_panes: Vec<HunkPanes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,6 +497,18 @@ impl ConflictFile {
         self.hunk
     }
 
+    pub fn shown_ancestor(&self) -> &PaneText {
+        self.hunk_panes.get(self.hunk).map_or(&self.ancestor, |panes| &panes.ancestor)
+    }
+
+    pub fn shown(&self, side: ConflictSide) -> &PaneText {
+        let panes = self.hunk_panes.get(self.hunk);
+        match side {
+            ConflictSide::Ours => panes.map_or(&self.ours, |panes| &panes.ours),
+            ConflictSide::Theirs => panes.map_or(&self.theirs, |panes| &panes.theirs),
+        }
+    }
+
     pub fn hunk_position(&self) -> Option<(usize, usize)> {
         let total = self.editor.as_ref()?.hunks();
         (total > 0).then_some((self.hunk + 1, total))
@@ -565,14 +585,14 @@ pub struct ConflictsModel {
 
 fn pane(
     language: Option<SyntaxLanguage>,
-    blob: Option<&ConflictBlob>,
+    content: Option<&[u8]>,
     ranges: &[(usize, usize)],
     marked: DiffLineOrigin,
 ) -> PaneText {
-    let Some(blob) = blob else {
+    let Some(content) = content else {
         return PaneText::Absent;
     };
-    let Ok(text) = std::str::from_utf8(&blob.content) else {
+    let Ok(text) = std::str::from_utf8(content) else {
         return PaneText::Binary;
     };
     let lines = text
@@ -593,17 +613,54 @@ fn pane(
     PaneText::Lines(lines)
 }
 
+fn span(text: &PaneText, start: usize, end: usize) -> PaneText {
+    match text {
+        PaneText::Lines(lines) => {
+            PaneText::Lines(lines.iter().take(end).skip(start).cloned().collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn hunk_ancestor(language: Option<SyntaxLanguage>, content: &[u8]) -> PaneText {
+    let mut text = pane(language, Some(content), &[], DiffLineOrigin::Context);
+    if let PaneText::Lines(lines) = &mut text {
+        lines.iter_mut().for_each(|line| line.number = None);
+    }
+    text
+}
+
+fn content(blob: &Option<ConflictBlob>) -> Option<&[u8]> {
+    blob.as_ref().map(|blob| blob.content.as_slice())
+}
+
 fn file(conflict: &MergeConflict) -> ConflictFile {
     let language = syntax_language(&conflict.path);
     let ours: Vec<(usize, usize)> =
         conflict.hunks.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
         conflict.hunks.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
+    let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
+    let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
+    let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let hunk_panes = conflict
+        .hunks
+        .iter()
+        .map(|hunk| HunkPanes {
+            ancestor: match &hunk.ancestor {
+                Some(content) => hunk_ancestor(language, content),
+                None => ancestor.clone(),
+            },
+            ours: span(&ours, hunk.ours_start, hunk.ours_end),
+            theirs: span(&theirs, hunk.theirs_start, hunk.theirs_end),
+        })
+        .collect();
     ConflictFile {
         path: conflict.path.clone(),
-        ancestor: pane(language, conflict.ancestor.as_ref(), &[], DiffLineOrigin::Context),
-        ours: pane(language, conflict.ours.as_ref(), &ours, DiffLineOrigin::Deletion),
-        theirs: pane(language, conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
+        ancestor,
+        ours,
+        theirs,
+        hunk_panes,
         choice: None,
         editor: ResultEditor::new(conflict),
         case: ConflictCase::of(conflict),

@@ -439,7 +439,10 @@ impl RepositoryView {
             .map(ConflictFile::hunk_cursor);
         if let Some(cursor) = cursor {
             self.conflict_scrolls.hunks.scroll_to_item(cursor);
-            self.conflict_scrolls.lines.set_offset(Point::default());
+            let scrolls = &self.conflict_scrolls;
+            for pane in [&scrolls.lines, &scrolls.ancestor, &scrolls.ours, &scrolls.theirs] {
+                pane.set_offset(Point::default());
+            }
         }
     }
 

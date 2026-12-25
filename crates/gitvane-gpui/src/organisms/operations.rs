@@ -653,7 +653,7 @@ pub fn conflicts_panel(
         conflict_pane(
             conflict_pane_id(CONFLICT_PANE_ANCESTOR_SLUG),
             copy::CONFLICT_ANCESTOR,
-            Some(&selected.ancestor),
+            Some(selected.shown_ancestor()),
             &scrolls.ancestor,
         )
     });
@@ -672,14 +672,14 @@ pub fn conflicts_panel(
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
             selected.title(ConflictSide::Ours),
-            Some(&selected.ours),
+            Some(selected.shown(ConflictSide::Ours)),
             &scrolls.ours,
         ))
         .child(result_pane)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
             selected.title(ConflictSide::Theirs),
-            Some(&selected.theirs),
+            Some(selected.shown(ConflictSide::Theirs)),
             &scrolls.theirs,
         ));
     let toolbar = layout::wrap(layout::LOOSE)

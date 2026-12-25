@@ -771,6 +771,17 @@ struct RepositorySelection {
 
 static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 
+pub(crate) fn index_path(repo: &Repository) -> PathBuf {
+    let selected = REPOSITORY_SELECTION
+        .get()
+        .filter(|selection| repo.workdir() == Some(selection.root.as_path()))
+        .and_then(|selection| selection.index_file.clone());
+    match selected {
+        Some(selected) => selected,
+        None => repo.path().join(INDEX_FILE_NAME),
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RepositoryBinding {
     workdir: PathBuf,
@@ -1511,6 +1522,22 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     let result = open_repository_at_inner(path);
     READ_OPEN_TIME.with(|time| time.set(time.get() + started.elapsed()));
     result
+}
+
+pub(crate) fn open_for_configuration(path: &Path) -> Result<Option<Repository>, Error> {
+    let selected = REPOSITORY_SELECTION
+        .get()
+        .filter(|selection| selection.root.as_path() == path)
+        .and_then(|selection| selection.git_dir.as_deref());
+    let git_directory = match selected {
+        Some(git_directory) => git_directory,
+        None => path,
+    };
+    match Repository::open(git_directory) {
+        Ok(repository) => Ok(Some(repository)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPEN_OPERATION, error)),
+    }
 }
 
 pub(crate) fn capture_repository_binding() -> Option<RepositoryBinding> {

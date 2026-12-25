@@ -18,6 +18,13 @@ pub struct Index {
     raw: *mut raw::git_index,
 }
 
+/// The lock on an index file, held from the read to the write.
+///
+/// Dropping it without a commit leaves the index file as it was.
+pub struct IndexTransaction {
+    raw: *mut raw::git_index_transaction,
+}
+
 /// An iterator over the entries in an index
 pub struct IndexEntries<'index> {
     range: Range<usize>,
@@ -173,6 +180,23 @@ impl Index {
     /// given 'source_entry', it will be replaced. Otherwise, the 'source_entry'
     /// will be added.
     pub fn add(&mut self, entry: &IndexEntry) -> Result<(), Error> {
+        self.with_raw_entry(entry, |index, raw| unsafe { raw::git_index_add(index, raw) })
+    }
+
+    /// Record what the file of an entry looks like now, for a file whose
+    /// content was compared. An entry with another id or another mode is left
+    /// as it is.
+    pub fn refresh_stat(&mut self, entry: &IndexEntry) -> Result<(), Error> {
+        self.with_raw_entry(entry, |index, raw| unsafe {
+            raw::git_index_refresh_stat(index, raw)
+        })
+    }
+
+    fn with_raw_entry(
+        &mut self,
+        entry: &IndexEntry,
+        call: impl FnOnce(*mut raw::git_index, *const raw::git_index_entry) -> c_int,
+    ) -> Result<(), Error> {
         let path = CString::new(&entry.path[..])?;
 
         // libgit2 encodes the length of the path in the lower bits of the
@@ -206,10 +230,7 @@ impl Index {
                 nanoseconds: entry.ctime.nanoseconds(),
             },
         };
-        unsafe {
-            try_call!(raw::git_index_add(self.raw, &raw));
-        }
-        Ok(())
+        crate::call::c_try(call(self.raw, &raw)).map(|_| ())
     }
 
     /// Add or update an index entry from a buffer in memory
@@ -633,6 +654,16 @@ impl Index {
         Ok(())
     }
 
+    /// Lock the file of this index. Read the index after this call: what was
+    /// read before may be out of date.
+    pub fn transaction(&self) -> Result<IndexTransaction, Error> {
+        let mut raw = ptr::null_mut();
+        unsafe {
+            try_call!(raw::git_index_transaction_new(&mut raw, self.raw));
+        }
+        Ok(IndexTransaction { raw })
+    }
+
     /// Write an existing index object from memory back to disk using an atomic
     /// file lock.
     pub fn write(&mut self) -> Result<(), Error> {
@@ -731,6 +762,22 @@ impl IndexEntry {
         };
 
         Ok((raw, path))
+    }
+}
+
+impl IndexTransaction {
+    /// Write the index that this lock was taken for and release the lock.
+    pub fn commit(self) -> Result<(), Error> {
+        unsafe {
+            try_call!(raw::git_index_transaction_commit(self.raw));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for IndexTransaction {
+    fn drop(&mut self) {
+        unsafe { raw::git_index_transaction_free(self.raw) }
     }
 }
 

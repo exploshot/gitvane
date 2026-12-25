@@ -157,6 +157,7 @@ pub mod history_reorder;
 pub mod history_reveal;
 pub mod history_size;
 pub mod hunk_id;
+pub mod interrupt;
 pub mod isolation_backend;
 pub mod issue_previews;
 pub mod random_hex;

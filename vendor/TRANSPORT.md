@@ -135,6 +135,18 @@ retry `EINTR` without resetting the remaining timeout counter. Checkpointed
 fetches skip the second nonblocking setup; other fetches close the socket and
 free resolved addresses if that setup fails.
 
+## Refused access
+
+When the first request of a connection answers 403 or 404 to a credential, the
+credentials callback is asked once more for each such answer, with bit 30 (403)
+or bit 29 (404) added to the allowed types. git2 names them
+`CredentialType::ACCESS_DENIED` and `ACCESS_NOT_FOUND`. When the callback
+declines, the error stays the HTTP status. The host, port and redirect rules of
+the connection do not change.
+
+`RepoBuilder::repository_create` sets `git_clone_options.repository_cb`, so that a
+clone can start from a repository that already holds objects.
+
 ## apply.c
 
 Removal patches apply their hunks too, and fail if any file contents remain.
@@ -150,8 +162,8 @@ script still allows the explicit `LIBGIT2_NO_VENDOR` override; leave it unset to
 retain the patches.
 
 The Rust bindings also expose checkout baseline and dry run, a checkout probe
-that copies the options as a dry run, repository-aware config files and
-in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
+that copies the options as a dry run, a progress callback that can stop a
+checkout between files, repository-aware config files and in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
 and date parsing. Repository config context supports `onbranch` on macOS.
 Loose per-worktree references are deleted in the worktree Git directory;
 shallow roots are read from the common directory. Working-tree `.gitignore`

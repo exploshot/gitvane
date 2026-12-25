@@ -177,6 +177,31 @@ impl LfsObject {
     }
 }
 
+pub(crate) fn pointer_of(repo: &Repository, content: &[u8], store: bool) -> Result<Vec<u8>, Error> {
+    if content.is_empty() || parse_lfs_pointer(content).is_some() {
+        return Ok(content.to_vec());
+    }
+    let object = LfsObject {
+        oid: LfsOid(format!("{:x}", Sha256::digest(content))),
+        size: content.len() as u64,
+    };
+    if store {
+        store_object(repo, &object, content)?;
+    }
+    let pointer = format!("oid {LFS_OID_PREFIX}{}\nsize {}\n", object.oid(), object.size());
+    Ok([LFS_POINTER_PREFIX, pointer.as_bytes()].concat())
+}
+
+pub(crate) fn stored_content(repo: &Repository, blob: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    Ok(match resolve_pointer_content(repo, blob, usize::MAX)? {
+        PointerContent::Found { bytes } => Some(bytes),
+        PointerContent::NotAPointer => Some(blob.to_vec()),
+        PointerContent::NotOnComputer { .. }
+        | PointerContent::Damaged { .. }
+        | PointerContent::TooLarge { .. } => None,
+    })
+}
+
 fn preview_use_limit(preview: LfsPreviewUse) -> u64 {
     match preview {
         LfsPreviewUse::Image | LfsPreviewUse::Text => {
@@ -258,9 +283,12 @@ fn object_matches(path: &Path, object: &LfsObject) -> Result<bool, Error> {
 
 pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {
     object.verify(bytes)?;
-    let repo = open_repository(repo_path)?;
-    let storage_root = lfs_storage_root(&repo)?;
-    let path = lfs_object_path(&repo, object.oid.as_str())?;
+    store_object(&open_repository(repo_path)?, object, bytes)
+}
+
+fn store_object(repo: &Repository, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {
+    let storage_root = lfs_storage_root(repo)?;
+    let path = lfs_object_path(repo, object.oid.as_str())?;
     if object_matches(&path, object)? {
         return Ok(());
     }

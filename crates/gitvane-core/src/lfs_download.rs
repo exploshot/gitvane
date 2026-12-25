@@ -198,7 +198,7 @@ fn prepare_download(
             | GitCredential::Username { .. }
             | GitCredential::SshAgent { .. },
         ) => None,
-        Err(Error::MissingCredential { .. }) => None,
+        Err(Error::MissingCredential { .. } | Error::CredentialHelper { .. }) => None,
         Err(error) => return Err(error),
     };
     if source.needs_account() && credential.is_none() {

@@ -408,6 +408,9 @@ impl AppShell {
                 }
             }
             DashboardEvent::OpenClone => this.open_source_dialog(SourceKind::Clone, cx),
+            DashboardEvent::ConnectAccount => {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            }
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
             DashboardEvent::ShowProgramme(id) => {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))

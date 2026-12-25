@@ -97,6 +97,13 @@ static const http_service receive_pack_service = {
 #define SERVER_TYPE_REMOTE "remote"
 #define SERVER_TYPE_PROXY  "proxy"
 
+/*
+ * Added to the allowed credential types when the server refused access to a
+ * credential it was given; the callback may offer another one.
+ */
+#define CREDENTIAL_ACCESS_DENIED    (1u << 30)
+#define CREDENTIAL_ACCESS_NOT_FOUND (1u << 29)
+
 #define OWNING_SUBTRANSPORT(s) ((http_subtransport *)(s)->parent.subtransport)
 
 static int apply_url_credentials(
@@ -196,6 +203,41 @@ GIT_INLINE(int) handle_remote_auth(
 		connect_opts->callbacks.payload);
 }
 
+static int handle_refused_access(
+	http_stream *stream,
+	git_http_response *response)
+{
+	http_subtransport *transport = OWNING_SUBTRANSPORT(stream);
+	git_remote_connect_options *connect_opts = &transport->owner->connect_opts;
+	git_str server_url = GIT_STR_INIT;
+	git_credential *cred = NULL;
+	unsigned int allowed_types = GIT_CREDENTIAL_USERPASS_PLAINTEXT;
+	int error = -1;
+
+	allowed_types |= response->status == GIT_HTTP_STATUS_FORBIDDEN ?
+		CREDENTIAL_ACCESS_DENIED : CREDENTIAL_ACCESS_NOT_FOUND;
+
+	if (connect_opts->callbacks.credentials &&
+	    (error = git_net_url_fmt(&server_url, &transport->server.url)) == 0)
+		error = connect_opts->callbacks.credentials(
+			&cred,
+			server_url.ptr,
+			transport->server.url.username,
+			allowed_types,
+			connect_opts->callbacks.payload);
+
+	git_str_dispose(&server_url);
+
+	if (error || !cred) {
+		git_error_set(GIT_ERROR_HTTP, "unexpected http status code: %d", response->status);
+		return -1;
+	}
+
+	free_cred(&transport->server.cred);
+	transport->server.cred = cred;
+	return 0;
+}
+
 GIT_INLINE(int) handle_proxy_auth(
 	http_stream *stream,
 	git_http_response *response)
@@ -280,6 +322,15 @@ static int handle_response(
 	           response->status == GIT_HTTP_STATUS_PROXY_AUTHENTICATION_REQUIRED) {
 		git_error_set(GIT_ERROR_HTTP, "unexpected authentication failure");
 		return GIT_EAUTH;
+	}
+
+	if (allow_replay && stream->service->initial && transport->server.cred &&
+	    (response->status == GIT_HTTP_STATUS_FORBIDDEN ||
+	     response->status == GIT_HTTP_STATUS_NOT_FOUND)) {
+		if ((error = handle_refused_access(stream, response)) < 0)
+			return error;
+
+		return git_http_client_skip_body(transport->http_client);
 	}
 
 	if (response->status != GIT_HTTP_STATUS_OK) {

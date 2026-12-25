@@ -604,6 +604,13 @@ impl HeadlessConnection {
         Ok(Self { adapter: restored.adapter, session: restored.session, can_review })
     }
 
+    pub async fn oauth_token(&self) -> Result<ApiToken> {
+        match &self.session {
+            Some(session) => session.access_token().await,
+            None => Err(Error::ProviderAccountNotConnected),
+        }
+    }
+
     pub async fn refresh_sign_in(&self) -> Result<()> {
         if let Some(session) = &self.session {
             session.access_token().await?;

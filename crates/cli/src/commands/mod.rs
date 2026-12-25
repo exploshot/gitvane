@@ -852,6 +852,18 @@ pub async fn stream_log_json(
     Failure::settle(result, closed)
 }
 
+pub fn handles_signals(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Bisect { command: bisect::BisectCommand::Run { .. } }
+            | Command::Account { .. }
+            | Command::Companion { .. }
+            | Command::Layer { .. }
+            | Command::Preview { .. }
+            | Command::TeamDocument { .. }
+    )
+}
+
 pub fn run(
     command: Command,
     global: &GlobalArgs,

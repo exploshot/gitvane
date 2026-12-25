@@ -687,6 +687,7 @@ fn apply(
     entry.message.changed_at_ms = super::next_timestamp(&repo)?;
     let oid = revision(&repo, &entry)?;
     transaction.set_target(&name, oid, Some(&signature), reflog)?;
+    let _change = crate::open_change::OpenChange::begin(OPERATION)?;
     let transaction = transaction.prepare()?;
     if let Some(stash) = &stash
         && let Err(error) = stash.require_current(&repo)

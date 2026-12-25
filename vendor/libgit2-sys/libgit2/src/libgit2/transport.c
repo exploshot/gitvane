@@ -133,8 +133,7 @@ static int transport_find_fn(
 #endif
 
 	/* see NGG-4409 */
-	if (!definition && strrchr(url, ':') && git_fs_path_root(url) < 0 &&
-	    !git_net_str_is_url(url)) {
+	if (!definition && git_fs_path_is_scp(url) && !git_net_str_is_url(url)) {
 		/* re-search transports again with ssh:// as url
 		 * so that we can find a third party ssh transport */
 		definition = transport_find_by_url("ssh://");

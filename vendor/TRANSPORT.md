@@ -14,8 +14,12 @@ Connecting a remote resolves a relative path against the repository that owns
 it: its worktree, or its git directory when bare, before the transport is
 chosen. The stored URL stays relative in `FETCH_HEAD` and the configuration. A
 local push writes to the connected URL, so the push URL when one is set. A
-detached remote keeps the process directory, as a clone does (NGG-3720). An
-absolute path with a colon is local, never ssh syntax (NGG-4409).
+detached remote keeps the process directory, as a clone does (NGG-3720).
+
+An address without `://` is ssh only when its first colon comes before its first
+slash, as in git. `git_fs_path_is_scp` decides it for the relative path rule and
+for the transport. One character with a colon is a drive on Windows alone, so
+`1:/srv/repo.git` is ssh on macOS and Linux (NGG-4409).
 
 ## UTF-8 callbacks
 

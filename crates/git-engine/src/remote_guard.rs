@@ -434,7 +434,8 @@ fn fetch_destination_error(refspec: &str) -> Error {
 }
 
 fn is_windows_drive_authority(authority: &str) -> bool {
-    authority.len() == WINDOWS_DRIVE_AUTHORITY_LENGTH
+    cfg!(windows)
+        && authority.len() == WINDOWS_DRIVE_AUTHORITY_LENGTH
         && authority.chars().all(|value| value.is_ascii_alphabetic())
 }
 

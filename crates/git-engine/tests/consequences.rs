@@ -24,6 +24,8 @@ const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 const FIRST_MAINLINE_INDEX: u32 = 1;
+const FILES_OVER_THE_LIMIT: usize = 11;
+const LARGE_FILE_BYTES: u64 = 49 * 1024 * 1024;
 
 struct Fixture {
     path: PathBuf,
@@ -329,4 +331,39 @@ fn the_short_note_names_the_consequence_before_the_shortened_branches() {
         "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
          this. 1 commit is already on origin/main and 2 more."
     );
+}
+
+#[test]
+fn a_discard_too_large_to_save_is_announced_for_every_path() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let fixture = Fixture::new("consequences-size-limit");
+    let names: Vec<String> =
+        (0..FILES_OVER_THE_LIMIT).map(|index| format!("big-{index}.bin")).collect();
+    for name in &names {
+        write_file(&fixture.path, name, INITIAL_CONTENT);
+        stage(&fixture.repo, name);
+    }
+    for (name, marker) in names.iter().zip(0_u8..) {
+        let mut file =
+            std::fs::OpenOptions::new().write(true).open(fixture.path.join(name)).unwrap();
+        file.seek(SeekFrom::Start(LARGE_FILE_BYTES - 1)).unwrap();
+        file.write_all(&[marker]).unwrap();
+    }
+
+    let preview = preview_destructive_operation(
+        fixture.repo_path(),
+        &DestructiveOperation::DiscardFiles { paths: names },
+        &|| Ok(()),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        preview.loss,
+        Some(DeletionLoss::Files {
+            files: FILES_OVER_THE_LIMIT,
+            unsaved: FILES_OVER_THE_LIMIT,
+            ..
+        })
+    ));
 }

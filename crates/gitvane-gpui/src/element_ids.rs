@@ -2221,6 +2221,7 @@ pub const RELEASE_SLUG_TO: &str = "to";
 const RELEASE_PICK_PREFIX: &str = "release-pick-";
 formatted_id!(release_pick_id(end_slug: &str, index: usize) -> SharedString, "{RELEASE_PICK_PREFIX}{end_slug}-{index}");
 pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
+pub const PURGE_PANEL_SCROLL_ID: &str = "history-purge-scroll";
 pub const PURGE_CLOSE_ID: &str = "history-purge-close";
 pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";
 pub const PURGE_BACK_ID: &str = "history-purge-back";

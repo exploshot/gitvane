@@ -681,6 +681,25 @@ fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
     assert!(copy::history_purge_paths(&report).is_none());
 }
 
+const PURGE_SIZE_SAMPLE_BYTES: u64 = 41_943_040;
+
+#[test]
+fn history_purge_size_text_excludes_head_and_uses_a_scaled_unit() {
+    let estimate = copy::history_purge_size_estimate(PURGE_SIZE_SAMPLE_BYTES);
+    assert!(!estimate.contains("41943040 bytes"), "{estimate}");
+    assert!(estimate.contains("40.0 MiB"), "{estimate}");
+    assert!(estimate.to_lowercase().contains("head"), "{estimate}");
+
+    let row = copy::history_purge_size_row(
+        PURGE_SIZE_SAMPLE_BYTES,
+        copy::HISTORY_PURGE_HISTORY_ONLY,
+        "a5c4f6c",
+        "0a05298",
+    );
+    assert!(!row.contains("41943040 bytes"), "{row}");
+    assert!(row.contains("40.0 MiB"), "{row}");
+}
+
 #[test]
 fn a_pending_removal_keeps_its_subject_when_the_list_is_reloaded() {
     let named = |index: usize, oid: &str| StashEntry { oid: oid.to_owned(), ..stash(index) };

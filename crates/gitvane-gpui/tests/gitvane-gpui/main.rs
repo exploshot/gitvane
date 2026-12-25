@@ -84,6 +84,10 @@ mod forge_listing;
 mod git_fixture;
 #[path = "../graph_seed_filter.rs"]
 mod graph_seed_filter;
+#[path = "../history_purge_runtime.rs"]
+mod history_purge_runtime;
+#[path = "../history_purge_scroll.rs"]
+mod history_purge_scroll;
 #[path = "../history_scroll_scope.rs"]
 mod history_scroll_scope;
 #[path = "../idle_support/mod.rs"]

@@ -1,20 +1,21 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
-    section_title, text_action, text_input, toggle,
+    scrollbar_frame, section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     PURGE_ALL_REFS_ID, PURGE_APPLY_ID, PURGE_AUDIT_ID, PURGE_BACK_ID, PURGE_CLOSE_ID,
     PURGE_FINALIZE_CONFIRM_ID, PURGE_GITIGNORE_ID, PURGE_KEEP_EMPTY_ID, PURGE_LOAD_PREVIOUS_ID,
-    PURGE_PANEL_SELECTOR, PURGE_PREVIEW_ID, PURGE_RUN_ID, PURGE_SLUG_CONFIRM, PURGE_SLUG_PATHS,
-    PURGE_SLUG_REFS, PURGE_SLUG_RESULT, PURGE_SLUG_SECRETS, purge_blob_id, purge_field_id,
-    purge_finalize_id, purge_previous_slug, purge_undo_id,
+    PURGE_PANEL_SCROLL_ID, PURGE_PANEL_SELECTOR, PURGE_PREVIEW_ID, PURGE_RUN_ID,
+    PURGE_SLUG_CONFIRM, PURGE_SLUG_PATHS, PURGE_SLUG_REFS, PURGE_SLUG_RESULT, PURGE_SLUG_SECRETS,
+    SCROLL_FRAME_SUFFIX, purge_blob_id, purge_field_id, purge_finalize_id, purge_previous_slug,
+    purge_undo_id,
 };
 use crate::model::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeStep, PurgeTarget, SizeAudit, short_oid,
@@ -365,6 +366,7 @@ pub fn history_purge_panel(
     model: &HistoryPurgeModel,
     name: &str,
     can_run: bool,
+    scroll: &ScrollHandle,
     on_action: &PurgeHandler,
 ) -> Stateful<Div> {
     let body = match (model.step(), model.preview(), model.result()) {
@@ -374,7 +376,7 @@ pub fn history_purge_panel(
         (PurgeStep::Result, _, Some(report)) => result_step(model, report, on_action),
         _ => select_step(model, on_action),
     };
-    panel_frame(PURGE_PANEL_SELECTOR)
+    let content = panel_frame(PURGE_PANEL_SELECTOR)
         .id(PURGE_PANEL_SELECTOR)
         .child(
             gpui_base::h_flex()
@@ -387,5 +389,6 @@ pub fn history_purge_panel(
                 )),
         )
         .child(body)
-        .child(previous_section(model, on_action))
+        .child(previous_section(model, on_action));
+    scrollbar_frame((PURGE_PANEL_SCROLL_ID, SCROLL_FRAME_SUFFIX), scroll, content)
 }

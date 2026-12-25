@@ -95,15 +95,16 @@ pub fn history_purge_confirm_hint(name: &str) -> String {
 
 pub fn history_purge_size_estimate(bytes: u64) -> String {
     format!(
-        "Listed unique blobs could recover up to {} before compression and retained references.",
-        super::plural(bytes, "byte", "bytes")
+        "Blobs still in history but not in the current commit could recover up to {} before \
+         compression and retained references. Blobs still at HEAD are not counted.",
+        super::managed::scaled_bytes(u128::from(bytes))
     )
 }
 
 pub fn history_purge_size_row(bytes: u64, location: &str, first: &str, last: &str) -> String {
     format!(
         "{} \u{b7} {location} \u{b7} {HISTORY_PURGE_SIZE_FIRST} {first} \u{b7} {HISTORY_PURGE_SIZE_LAST} {last}",
-        super::plural(bytes, "byte", "bytes")
+        super::managed::scaled_bytes(u128::from(bytes))
     )
 }
 

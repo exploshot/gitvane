@@ -130,6 +130,47 @@ fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
     assert!(bottom <= WINDOW_HEIGHT_PX, "commit button bottom {bottom} exceeds the window");
 }
 
+const SCROLLBAR_EDGE_MARGIN_PX: f32 = 3.0;
+
+#[test]
+fn wheeling_over_the_overlay_scrollbar_track_scrolls_the_list_to_its_last_file() {
+    let (root, repository) = fixture();
+    for index in 0..UNTRACKED_ONLY_FILES {
+        std::fs::write(repository.join(format!("thumb{index}.txt")), "new\n").expect("new file");
+    }
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    window.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+    repository_mount::wait_until(window, "the untracked files", |window| {
+        support::bounds(window, working_row_selector(0)).is_some()
+    });
+
+    let last = UNTRACKED_ONLY_FILES - 1;
+    let mut reached_last = false;
+    for _ in 0..WHEEL_STEPS {
+        support::redraw(window);
+        let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
+        if support::bounds(window, working_row_selector(last))
+            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
+        {
+            reached_last = true;
+            break;
+        }
+        let thumb = point(list.right() - px(SCROLLBAR_EDGE_MARGIN_PX), list.center().y);
+        window.simulate_event(ScrollEvent {
+            position: thumb,
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            ..Default::default()
+        });
+    }
+    assert!(
+        reached_last,
+        "file{last}.txt never scrolled into the list's visible bounds while wheeling over \
+         the overlay scrollbar's track"
+    );
+}
+
 #[test]
 fn a_long_list_stays_inside_the_panel_and_draws_only_its_window() {
     let (root, repository) = fixture();

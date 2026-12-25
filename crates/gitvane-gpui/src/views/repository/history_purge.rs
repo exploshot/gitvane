@@ -281,6 +281,12 @@ impl RepositoryView {
         let name = repository_name(&self.path)?;
         let handler: PurgeHandler = Self::bind(&cx.entity(), Self::purge_action);
         let can_run = self.history_purge.can_run(&self.path);
-        Some(history_purge_panel(&self.history_purge, name, can_run, &handler))
+        Some(history_purge_panel(
+            &self.history_purge,
+            name,
+            can_run,
+            &self.history_purge_scroll,
+            &handler,
+        ))
     }
 }

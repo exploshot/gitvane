@@ -10,7 +10,7 @@ use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeReport};
 use crate::copy;
 
 const JOB_QUERY_PREFIX: &str = "history-purge:";
-const JOB_SEQUENCE: u32 = 0;
+const JOB_SEQUENCE: u32 = 1;
 const LINE_BREAK: char = '\n';
 const GLOB_CHARACTERS: [char; 3] = ['*', '?', '['];
 const DIRECTORY_SUFFIX: char = '/';

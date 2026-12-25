@@ -419,7 +419,7 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
     .into_any_element()
 }
 
-fn thread_toolbar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
+fn thread_toolbar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
     let chips = ThreadFilter::ORDERED.iter().enumerate().map(|(position, filter)| {
         let count =
             props.threads.iter().filter(|thread| props.thread_ui.matches(*filter, thread)).count();

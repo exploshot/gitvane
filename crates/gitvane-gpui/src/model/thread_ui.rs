@@ -45,6 +45,10 @@ impl ThreadFilter {
     pub const ORDERED: [Self; 5] =
         [Self::Open, Self::Outdated, Self::Resolved, Self::Mine, Self::Bots];
 
+    fn reads_state(self) -> bool {
+        matches!(self, Self::Open | Self::Outdated | Self::Resolved)
+    }
+
     fn keeps(self, thread: &ReviewThread, viewer: Option<&str>) -> bool {
         match self {
             Self::Open => thread.state == ReviewThreadState::Unresolved,
@@ -230,7 +234,10 @@ impl ThreadUi {
     }
 
     pub fn shows(&self, thread: &ReviewThread) -> bool {
-        self.filters.iter().all(|filter| self.matches(*filter, thread))
+        self.filters.iter().all(|filter| {
+            self.matches(*filter, thread)
+                || (filter.reads_state() && thread.state == ReviewThreadState::Conversation)
+        })
     }
 
     pub fn apply(&mut self, intent: ThreadListIntent, threads: &[Arc<ReviewThread>]) {

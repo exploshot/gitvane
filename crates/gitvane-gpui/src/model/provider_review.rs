@@ -1017,9 +1017,14 @@ impl ProviderReviewModel {
     }
 
     pub fn adjacent_unresolved(&self, forward: bool) -> Option<usize> {
-        let (unresolved, _) = self
+        let ui = self.diff.thread_ui();
+        let unresolved: Vec<(usize, &Arc<ReviewThread>)> = self
             .threads
-            .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
+            .iter()
+            .enumerate()
+            .take_while(|(_, thread)| thread.state == ReviewThreadState::Unresolved)
+            .filter(|(_, thread)| ui.shows(thread))
+            .collect();
         let order = |thread: &Arc<ReviewThread>| {
             self.thread_cursor.as_ref().map(|(path, line, id)| {
                 compare_paths(thread.path.as_deref(), Some(path))
@@ -1028,11 +1033,12 @@ impl ProviderReviewModel {
             })
         };
         let current = if forward {
-            unresolved.iter().rposition(|thread| order(thread).is_some_and(Ordering::is_le))
+            unresolved.iter().rposition(|(_, thread)| order(thread).is_some_and(Ordering::is_le))
         } else {
-            unresolved.iter().position(|thread| order(thread).is_some_and(Ordering::is_ge))
+            unresolved.iter().position(|(_, thread)| order(thread).is_some_and(Ordering::is_ge))
         };
-        wrapping_step(current, unresolved.len(), forward)
+        let step = wrapping_step(current, unresolved.len(), forward)?;
+        unresolved.get(step).map(|(index, _)| *index)
     }
 
     pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {

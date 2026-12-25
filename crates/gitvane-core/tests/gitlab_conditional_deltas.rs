@@ -66,8 +66,18 @@ impl HttpTransport for GitlabTransport {
                     "id": 3, "updated_at": self.newest_note_at, "created_at": self.newest_note_at}])
             } else if path == PIPELINES_PATH {
                 json!([
-                    {"id": 11, "iid": 2, "project_id": 42, "sha": HEAD, "status": "success"},
-                    {"id": 10, "iid": 1, "project_id": 42, "sha": HEAD, "status": "failed"}
+                    {"id": 15, "iid": 15, "project_id": 42, "sha": HEAD, "status": "success",
+                        "source": "merge_request_event", "ref": "refs/merge-requests/7/head"},
+                    {"id": 14, "iid": 14, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "push", "ref": "feature"},
+                    {"id": 13, "iid": 13, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "merge_request_event", "ref": "refs/merge-requests/7/head"},
+                    {"id": 12, "iid": 12, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "ref": "feature"},
+                    {"id": 11, "iid": 11, "project_id": 42, "sha": HEAD, "status": "failed",
+                        "source": "parent_pipeline", "ref": "feature"},
+                    {"id": 10, "iid": 10, "project_id": 42, "sha": HEAD, "status": "success",
+                        "source": "parent_pipeline", "ref": "feature"}
                 ])
             } else if path == DISCUSSIONS_PATH {
                 json!([{"id": "d1", "notes": [{
@@ -170,7 +180,7 @@ async fn a_gitlab_note_in_the_same_second_as_the_probe_date_is_listed_on_the_nex
 }
 
 #[tokio::test]
-async fn an_older_gitlab_pipeline_of_the_same_head_is_superseded() {
+async fn only_an_older_gitlab_pipeline_of_the_same_source_and_ref_is_superseded() {
     let (adapter, repository) = adapter(GitlabTransport::new());
     let anchor = |ref_name: &str| BranchAnchor {
         repository_id: None,
@@ -203,7 +213,8 @@ async fn an_older_gitlab_pipeline_of_the_same_head_is_superseded() {
 
     let page = adapter.checks(&repository, &request, PageCursor::First, false).await.unwrap();
 
-    let superseded: Vec<(&str, bool)> =
-        page.items.iter().map(|check| (check.id.as_str(), check.superseded)).collect();
-    assert_eq!(superseded, [("11", false), ("10", true)]);
+    assert_eq!(page.items.len(), 6);
+    let superseded: Vec<&str> =
+        page.items.iter().filter(|check| check.superseded).map(|check| check.id.as_str()).collect();
+    assert_eq!(superseded, ["13"]);
 }

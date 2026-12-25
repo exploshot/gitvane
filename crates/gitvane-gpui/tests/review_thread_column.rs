@@ -128,6 +128,21 @@ fn mine_compares_the_author_with_the_account_when_the_host_sends_no_authorship()
     assert!(!ui.matches(ThreadFilter::Mine, &thread));
 }
 
+#[test]
+fn state_filters_keep_a_conversation_comment_listed() {
+    let threads = [
+        listed_thread(ReviewThreadState::Unresolved, false),
+        listed_thread(ReviewThreadState::Conversation, false),
+    ];
+    for filter in [ThreadFilter::Open, ThreadFilter::Outdated, ThreadFilter::Resolved] {
+        let mut ui = ThreadUi::default();
+
+        ui.apply(ThreadListIntent::Filter(filter), &threads);
+
+        assert!(ui.shows(&threads[1]), "{filter:?}");
+    }
+}
+
 struct ThreadsHost {
     threads: Vec<Arc<ReviewThread>>,
     thread_ui: ThreadUi,

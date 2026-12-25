@@ -340,6 +340,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::Discards(_)
             | ReadResult::PreviewBisect(_)
             | ReadResult::BisectStates(_)
+            | ReadResult::PossibleBisectCommits(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);

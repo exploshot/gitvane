@@ -553,25 +553,44 @@ impl ReviewView {
     }
 
     pub(super) fn bridge_comment_to_agent(&mut self, at: CommentRef, cx: &mut Context<Self>) {
-        let (review_ref, comment_id, body) = match self.model.agent_bridge_fields(at) {
+        let comment = match self.model.agent_bridge_fields(at) {
             Ok(fields) => fields,
             Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
         };
-        let bridging = self.runtime.bridge_review_comment(review_ref, comment_id, body);
+        let target = self.linked.as_ref().map(|linked| linked.path.clone());
+        let comment_id = comment.1.clone();
+        let review = self.model.target().clone();
+        let key = review.key();
+        let bridging = self.runtime.bridge_review_comment(
+            target,
+            workspace_runtime::agent_bus::ReviewedPullRequest {
+                connection_id: review.connection_id,
+                repository_remote_id: review.remote_id,
+                provider_kind: review.provider_kind,
+                number: review.number,
+            },
+            comment,
+        );
         self.spawn_tracked(
             copy::JOB_BRIDGING_REVIEW_COMMENT,
             bridging,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(_) => view.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Info,
-                        copy::REVIEW_AGENT_BRIDGE_SENT,
-                        None,
-                        None,
-                        cx,
-                    )
-                }),
+                Ok((bridge, reason)) => {
+                    use workspace_runtime::agent_bus::ReviewBridgeOutcome;
+                    let status = ReviewBridgeOutcome::from_bridge(&bridge);
+                    let text = match (status, reason) {
+                        (ReviewBridgeOutcome::SavedOnly, Some(reason)) => reason,
+                        (status, _) => status.text().to_owned(),
+                    };
+                    if view.model.target().key() == key {
+                        view.model.diff_mut().bridge_comment(comment_id, bridge);
+                    }
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
+                    });
+                    cx.notify();
+                }
                 Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
             },
         );

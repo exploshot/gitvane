@@ -2,7 +2,7 @@ use git2::{Oid, Repository};
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
 use std::path::Path;
-use test_support::{commit_blob_tree, commit_child_tree, init_repo, test_signature};
+use test_support::{commit_blob_tree, commit_child_tree, git, init_repo, test_signature};
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
 const TRACKED_FILE: &str = "tracked.txt";
@@ -508,4 +508,233 @@ fn preview_and_start_agree_from_a_linked_worktree_in_a_different_parent() {
 
     stop_with_backup(&side_path, &state.worktree_path);
     std::fs::remove_dir_all(&other_parent).unwrap();
+}
+
+fn bisect_vars_oracle(path: &Path, bad: Oid, good: Oid) -> (String, u32, u32) {
+    let text =
+        git(path, &["rev-list", "--bisect-vars", &bad.to_string(), "--not", &good.to_string()]);
+    let mut next_commit = None;
+    let mut remaining = None;
+    let mut steps = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("bisect_rev=") {
+            next_commit = Some(value.trim_matches('\'').to_owned());
+        } else if let Some(value) = line.strip_prefix("bisect_all=") {
+            remaining = Some(value.trim_matches('\'').parse::<u32>().unwrap());
+        } else if let Some(value) = line.strip_prefix("bisect_steps=") {
+            steps = Some(value.trim_matches('\'').parse::<u32>().unwrap());
+        }
+    }
+    (next_commit.unwrap(), remaining.unwrap(), steps.unwrap())
+}
+
+#[test]
+fn a_full_bisect_run_over_ten_thousand_commits_finds_the_predetermined_bug() {
+    const TOTAL: usize = 10_000;
+    const FIRST_BAD_INDEX: usize = 6_000;
+    let scratch = init_repo("bisect-scale");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "c0", &sig);
+    let mut tip = good;
+    let mut commits = vec![good];
+    for index in 1..TOTAL {
+        tip = commit_child_tree(
+            repo,
+            None,
+            tip,
+            &[(TRACKED_FILE, &index.to_string())],
+            &format!("c{index}"),
+            &sig,
+        );
+        commits.push(tip);
+    }
+    let bug = commits[FIRST_BAD_INDEX];
+    let bad = tip;
+    let repo_path = scratch.path();
+
+    let (oracle_commit, oracle_remaining, oracle_steps) =
+        bisect_vars_oracle(&scratch.path, bad, good);
+
+    let preview = git_engine::preview_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(preview.first_commit, oracle_commit);
+    assert_eq!(preview.commits, oracle_remaining);
+    assert_eq!(preview.steps, Some(oracle_steps));
+
+    let mut state = git_engine::start_bisect(repo_path, &request(good, bad), ENV).unwrap();
+    assert_eq!(state.current.as_deref(), Some(oracle_commit.as_str()));
+    assert!(matches!(state.phase, BisectPhase::Testing));
+
+    let most_steps = TOTAL.ilog2() + 1;
+    assert!((most_steps - 2..=most_steps).contains(&oracle_steps));
+    let mut steps_taken = 0;
+    for _ in 0..most_steps {
+        if matches!(state.phase, BisectPhase::Found { .. }) {
+            break;
+        }
+        let current = Oid::from_str(state.current.as_deref().unwrap()).unwrap();
+        let verdict = if is_descendant_or_equal(repo, current, bug) {
+            BisectVerdict::Bad
+        } else {
+            BisectVerdict::Good
+        };
+        state = step(repo_path, &state, verdict);
+        steps_taken += 1;
+    }
+    match &state.phase {
+        BisectPhase::Found { commit } => assert_eq!(commit, &bug.to_string()),
+        other => {
+            panic!("expected Found within {most_steps} steps, got {other:?} after {steps_taken}")
+        }
+    }
+    stop_with_backup(repo_path, &state.worktree_path);
+}
+
+#[test]
+fn possible_bisect_commits_excludes_skipped_and_respects_paths() {
+    let scratch = init_repo("bisect-possible-paths");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mut tip = good;
+    let mut commits = Vec::new();
+    for index in 1..=6 {
+        let content = index.to_string();
+        let name = if index % 2 == 0 { TRACKED_FILE } else { "other.txt" };
+        let files = [(name, content.as_str())];
+        tip = commit_child_tree(repo, None, tip, &files, &format!("c{index}"), &sig);
+        commits.push(tip);
+    }
+    let bad = tip;
+    let repo_path = scratch.path();
+    let good_text = vec![good.to_string()];
+
+    let all = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(all.len(), 6);
+
+    let skipped = vec![commits[2].to_string()];
+    let minus_skipped = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
+        &skipped,
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(minus_skipped.len(), 5);
+    assert!(!minus_skipped.contains(&commits[2].to_string()));
+
+    let paths = vec![TRACKED_FILE.to_owned()];
+    let path_limited = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &paths,
+        },
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(path_limited.len(), 3);
+}
+
+#[test]
+fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
+    let scratch = init_repo("bisect-possible-first-parent");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mainline = commit_child_tree(repo, None, good, &[(TRACKED_FILE, "1")], "mainline", &sig);
+    let side = commit_child_tree(repo, None, good, &[("side.txt", "1")], "side", &sig);
+    let mainline_commit = repo.find_commit(mainline).unwrap();
+    let side_commit = repo.find_commit(side).unwrap();
+    let merge_tree = {
+        let mut builder = repo.treebuilder(Some(&mainline_commit.tree().unwrap())).unwrap();
+        let blob = repo.blob(b"merged").unwrap();
+        builder.insert("merged.txt", blob, 0o100644).unwrap();
+        repo.find_tree(builder.write().unwrap()).unwrap()
+    };
+    let bad = repo
+        .commit(None, &sig, &sig, "merge", &merge_tree, &[&mainline_commit, &side_commit])
+        .unwrap();
+    let repo_path = scratch.path();
+    let good_text = vec![good.to_string()];
+
+    let first_parent_only = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: true,
+            paths: &[],
+        },
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(first_parent_only.contains(&mainline.to_string()));
+    assert!(first_parent_only.contains(&bad.to_string()));
+    assert!(!first_parent_only.contains(&side.to_string()));
+
+    let full = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &bad.to_string(),
+            good: &good_text,
+            first_parent: false,
+            paths: &[],
+        },
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(full.contains(&side.to_string()));
+}
+
+#[test]
+fn possible_bisect_commits_refuses_anything_but_full_commit_ids() {
+    let scratch = init_repo("bisect-possible-arguments");
+    let sig = test_signature();
+    let tip = commit_blob_tree(&scratch.repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig)
+        .to_string();
+    let output = scratch.path.join("written.txt");
+    let injected = format!("--output={}", output.display());
+    for (bad, good) in [(injected.as_str(), tip.as_str()), (tip.as_str(), injected.as_str())] {
+        let refused = git_engine::possible_bisect_commits(
+            scratch.path(),
+            &git_engine::BisectRangeQuery {
+                bad,
+                good: &[good.to_owned()],
+                first_parent: false,
+                paths: &[],
+            },
+            &[],
+            ENV,
+            &|| Ok(()),
+        );
+        assert!(matches!(refused, Err(Error::Validation { .. })));
+    }
+    assert!(!output.exists());
 }

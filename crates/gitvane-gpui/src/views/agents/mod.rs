@@ -821,9 +821,7 @@ impl AgentsView {
                 }
             }
             AgentRunAction::Select(run_id) => {
-                self.runs.select(run_id);
-                self.load_detail(run_id, true, cx);
-                self.channel_tab_opened(cx);
+                self.select_run_with_thread(run_id, None, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
             AgentRunAction::ToggleOwnership => {

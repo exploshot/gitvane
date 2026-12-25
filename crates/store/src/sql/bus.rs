@@ -1441,7 +1441,7 @@ pub(crate) fn gui_run_conversation_page(
     durable: &DurableEngine,
     human_id: &str,
     thread_id: &str,
-    sender_ids: &[String],
+    run_id: &str,
     before_seq: Option<i64>,
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
@@ -1449,8 +1449,14 @@ pub(crate) fn gui_run_conversation_page(
     require_human(&snapshot, human_id)?;
     let mut seqs: BTreeSet<i64> =
         prefix_seqs(&snapshot, &BUS_MESSAGES_BY_THREAD, thread_id)?.collect();
-    for sender_id in sender_ids {
-        seqs.extend(prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, sender_id)?);
+    for principal in run_principals(&snapshot, run_id)? {
+        let id = &principal.value.id;
+        seqs.extend(prefix_seqs(&snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, id)?);
+        seqs.extend(
+            recipient_deliveries(&snapshot, id)?
+                .into_iter()
+                .map(|delivery| delivery.value.message_seq),
+        );
     }
     let older = seqs.into_iter().rev().filter(|seq| before_seq.is_none_or(|before| *seq < before));
     conversation_page(&snapshot, human_id, older, limit, HiddenRow::Skip)
@@ -1811,6 +1817,92 @@ where
                 Ok((tx.finish()?, outcome))
             }
         }
+    })
+}
+
+pub(crate) fn send_review_validated<F>(
+    durable: &DurableEngine,
+    human_id: &str,
+    request: &StoredBusSendRequest,
+    run_ids: &[String],
+    mut decide: F,
+) -> Result<(StoredBusSendOutcome, Option<(String, bool)>)>
+where
+    F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision>,
+{
+    durable.commit_optimistic(|snapshot| {
+        require_human(snapshot, human_id)?;
+        let sender = live_principal(snapshot, &request.sender_id)?.ok_or_else(invalid_reference)?;
+        let thread = snapshot
+            .get(&BUS_THREADS, &principal_key(&request.thread_id))?
+            .ok_or_else(invalid_reference)?;
+        if sender.value.kind != REVIEW_THREAD_KIND || thread.value.kind != REVIEW_KIND {
+            return Err(invalid_reference());
+        }
+        let mut context = send_context(snapshot, request)?;
+        if context.existing.is_none() {
+            for run_id in run_ids {
+                for (principal, _) in run_mailbox_rows(snapshot, run_id)? {
+                    let candidate = StoredBusSendRequest {
+                        sender_id: request.sender_id.clone(),
+                        thread_id: request.thread_id.clone(),
+                        recipient_ids: vec![principal.id],
+                        parent_id: request.parent_id.clone(),
+                        idempotency_key: request.idempotency_key.clone(),
+                        window_start_ms: request.window_start_ms,
+                        now_ms: request.now_ms,
+                    };
+                    for mut recipient in send_context(snapshot, &candidate)?.recipients {
+                        recipient.granted = true;
+                        context.recipients.push(recipient);
+                    }
+                }
+            }
+        }
+        let mut tx = Tx::new(snapshot);
+        let (outcome, recipients) = match decide(context)? {
+            StoredBusSendDecision::Existing(outcome) => {
+                let recipients = message_deliveries(snapshot, &outcome.message_id.0)?
+                    .into_iter()
+                    .map(|record| (record.value.recipient_id, record.value.state == STATE_HELD))
+                    .collect::<Vec<_>>();
+                (outcome, recipients)
+            }
+            StoredBusSendDecision::Send(send) => {
+                let recipients = send
+                    .recipients
+                    .iter()
+                    .map(|recipient| {
+                        (recipient.principal_id.clone(), recipient.state == STATE_HELD)
+                    })
+                    .collect::<Vec<_>>();
+                for (recipient, _) in &recipients {
+                    if recipient == human_id {
+                        continue;
+                    }
+                    tx.writes.put(
+                        &BUS_GRANTS,
+                        &grant_key(&request.sender_id, recipient, THREAD_SCOPE, &request.thread_id),
+                        &StoredBusGrant {
+                            sender_id: request.sender_id.clone(),
+                            recipient_id: recipient.clone(),
+                            scope_kind: THREAD_SCOPE.to_owned(),
+                            scope_id: request.thread_id.clone(),
+                            expires_at_ms: None,
+                        },
+                    )?;
+                }
+                (insert_bus_outbox_in(&mut tx, send)?, recipients)
+            }
+        };
+        let mut receiving_run = None;
+        for (recipient, held) in
+            recipients.iter().filter(|(recipient, _)| recipient.as_str() != human_id)
+        {
+            let principal = get_principal(snapshot, recipient)?.ok_or_else(invalid_reference)?;
+            receiving_run = Some((principal.value.run_id.ok_or_else(invalid_reference)?, *held));
+        }
+        Ok((tx.finish()?, (outcome, receiving_run)))
     })
 }
 

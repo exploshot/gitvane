@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'crates/shared-types': ('shared-types', 60),
     'crates/workspace-runtime': ('workspace-runtime', 128),
     'crates/cli': ('cli', 103),
-    'crates/gitvane-gpui': ('gitvane-gpui', 100),
+    'crates/gitvane-gpui': ('gitvane-gpui', 104),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},
@@ -27,7 +27,7 @@ MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 18
 AGENTS_INTEGRATION_MODULE_FILES = 19
-EXPECTED_AGENT_ROOT_FILES = 16
+EXPECTED_AGENT_ROOT_FILES = 17
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

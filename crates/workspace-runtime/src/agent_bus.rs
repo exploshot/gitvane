@@ -44,6 +44,129 @@ const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 const BUS_PAGE_PROBE: u32 = 1;
 
+const REVIEW_PULL_REQUEST_UNAVAILABLE: &str = "The provider pull request is not cached";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewBridgeOutcome {
+    Sent,
+    Held,
+    AlreadySent,
+    AlreadyHeld,
+    AlreadySaved,
+    SavedOnly,
+}
+
+const REVIEW_BRIDGE_SENT: &str = "Sent to the agent and saved in your messages";
+const REVIEW_BRIDGE_SAVED: &str = "Saved in your messages; no agent can receive it";
+const REVIEW_BRIDGE_HELD: &str =
+    "Saved in your messages; the agent message waits until you release it";
+const REVIEW_BRIDGE_ALREADY_HELD: &str =
+    "Already saved; the agent message waits until you release it";
+const REVIEW_BRIDGE_ALREADY_SENT: &str = "Already sent to the agent and saved in your messages";
+const REVIEW_BRIDGE_ALREADY_SAVED: &str =
+    "Previously saved in your messages only; no new message was sent";
+
+impl ReviewBridgeOutcome {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Sent => REVIEW_BRIDGE_SENT,
+            Self::Held => REVIEW_BRIDGE_HELD,
+            Self::AlreadySent => REVIEW_BRIDGE_ALREADY_SENT,
+            Self::AlreadyHeld => REVIEW_BRIDGE_ALREADY_HELD,
+            Self::AlreadySaved => REVIEW_BRIDGE_ALREADY_SAVED,
+            Self::SavedOnly => REVIEW_BRIDGE_SAVED,
+        }
+    }
+
+    pub fn from_bridge(bridge: &BusReviewBridge) -> Self {
+        match (bridge.duplicate, bridge.receiving_run, bridge.held) {
+            (true, Some(_), true) => Self::AlreadyHeld,
+            (true, Some(_), false) => Self::AlreadySent,
+            (true, None, _) => Self::AlreadySaved,
+            (false, Some(_), true) => Self::Held,
+            (false, Some(_), false) => Self::Sent,
+            (false, None, _) => Self::SavedOnly,
+        }
+    }
+}
+
+pub struct ReviewedPullRequest {
+    pub connection_id: String,
+    pub repository_remote_id: String,
+    pub provider_kind: Option<shared_types::provider::ProviderKind>,
+    pub number: u64,
+}
+
+pub async fn lookup_review_comment_runs(
+    store: &store::SqlStore,
+    repository: String,
+    accounts: &[shared_types::provider::ProviderAccountView],
+    review: ReviewedPullRequest,
+    author: Option<(&str, bool)>,
+) -> Result<Option<Vec<AgentRunId>>> {
+    let Some(account) = accounts.iter().find(|account| {
+        account.connection_id == review.connection_id && Some(account.kind) == review.provider_kind
+    }) else {
+        return Ok(None);
+    };
+    if author.is_some_and(|(author, edited)| {
+        edited || account.login.is_empty() || account.login != author
+    }) {
+        return Ok(None);
+    }
+    let selection = crate::pull_request_offline::OfflineSelection {
+        provider_account_id: account.provider_account_id.clone(),
+        repository_remote_id: review.repository_remote_id,
+        pull_request: crate::pull_request_offline::OfflinePullRequestRef::Number(review.number),
+    };
+    review_comment_runs(store, repository, selection).await.map(Some)
+}
+
+pub async fn review_comment_runs(
+    store: &store::SqlStore,
+    repository: String,
+    selection: crate::pull_request_offline::OfflineSelection,
+) -> Result<Vec<AgentRunId>> {
+    let common = git_engine::repository_identity(&repository)?;
+    if crate::agent_runs::show_repository_choice(store, &common)?
+        == Some(shared_types::RepositoryAgentChoice::NotAllowed)
+    {
+        return Err(Error::AgentRun {
+            reason: shared_errors::AgentRunError::RunsNotAllowed { repository_id: repository },
+        });
+    }
+    let key = crate::pull_request_offline::resolve_offline_key(store, &selection).await?;
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(
+            store::RecordId::parse(&key.provider_repository_id)?,
+            i32::try_from(key.number).map_err(|_| Error::Validation {
+                reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned(),
+            })?,
+        )
+        .await?
+        .ok_or_else(|| Error::Validation { reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned() })?;
+    let repository_id = common
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: common.clone() })?
+        .to_owned();
+    let mut runs = Vec::new();
+    for delivery in store.list_agent_run_deliveries(repository_id.clone()).await? {
+        if delivery.pull_request.as_ref().is_some_and(|published| {
+            published.provider_repository_id == key.provider_repository_id
+                && published.remote_id == pull_request.remote_pull_request_id
+                && published.number == pull_request.number
+        }) {
+            let run = store.get_agent_run(AgentRunId::try_from(delivery.run_id)?).await?.run;
+            if run.repository_id != repository_id {
+                return Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable });
+            }
+            runs.push(run);
+        }
+    }
+    runs.sort_by_key(|run| (std::cmp::Reverse(run.created_at_ms), run.run_id.to_hex()));
+    Ok(runs.into_iter().map(|run| run.run_id).collect())
+}
+
 struct BusSignals {
     next_subscription_id: u64,
     recipients: HashMap<String, RecipientSignal>,
@@ -123,43 +246,107 @@ impl BusService {
         self.gui_human.lock().map_err(|_| storage_error())?.clone().ok_or_else(storage_error)
     }
 
-    pub async fn review_bridge(&self, review_ref: String) -> Result<BusReviewBridge> {
-        let human = self.gui_human()?;
-        let (principal_id, thread_id) =
-            self.store.review_bridge(human.0, review_ref.clone()).await?;
-        Ok(BusReviewBridge {
-            principal_id: BusPrincipalId(principal_id),
-            thread_id: BusThreadId(thread_id),
-            review_ref,
-        })
-    }
-
     pub async fn bridge_review_comment(
         &self,
         review_ref: String,
         comment_id: String,
         body: String,
-    ) -> Result<BusReviewBridge> {
+        lookup: Result<Vec<AgentRunId>>,
+    ) -> Result<(BusReviewBridge, Option<Error>)> {
+        let (runs, failure) = match lookup {
+            Ok(runs) => (runs, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         if comment_id.is_empty()
             || comment_id.len() > BUS_MAX_IDEMPOTENCY_KEY_BYTES
             || comment_id.chars().any(char::is_control)
         {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
-        let bridge = self.review_bridge(review_ref).await?;
-        self.send(
-            bridge.principal_id.clone(),
-            SendBusMessageRequest {
-                thread_id: bridge.thread_id.clone(),
-                recipients: vec![self.gui_human()?],
-                kind: BusMessageKind::ReviewRequest,
-                body,
-                idempotency_key: comment_id,
-                parent_message_id: None,
+        let human = self.gui_human()?;
+        let (principal_id, thread_id) =
+            self.store.review_bridge(human.0.clone(), review_ref.clone()).await?;
+        let request = SendBusMessageRequest {
+            thread_id: BusThreadId(thread_id.clone()),
+            recipients: vec![human.clone()],
+            kind: BusMessageKind::ReviewRequest,
+            body,
+            idempotency_key: comment_id,
+            parent_message_id: None,
+        };
+        validate_request(&request)?;
+        let now_ms = SystemBusClock.now_ms()?;
+        let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
+        let sender = BusPrincipalId(principal_id.clone());
+        let human_id = human.0.clone();
+        let (outcome, receiving_run) = self
+            .store
+            .send_review_validated(
+                human.0.clone(),
+                StoredBusSendRequest {
+                    sender_id: sender.0.clone(),
+                    thread_id: request.thread_id.0.clone(),
+                    recipient_ids: vec![human.0.clone()],
+                    parent_id: None,
+                    idempotency_key: request.idempotency_key.clone(),
+                    window_start_ms,
+                    now_ms,
+                },
+                runs.into_iter().map(|run| run.to_hex()).collect(),
+                move |mut context| {
+                    let mut request = request.clone();
+                    if let Some(existing) = &context.existing {
+                        request.recipients =
+                            existing.recipient_ids.iter().cloned().map(BusPrincipalId).collect();
+                    } else {
+                        let mut recipient = None;
+                        for candidate in &context.recipients {
+                            if candidate.principal_id == human_id {
+                                continue;
+                            }
+                            let mode = mailbox_mode(
+                                candidate.mailbox_mode.as_deref().ok_or_else(storage_error)?,
+                            )?;
+                            let cap = candidate.pending_cap.ok_or_else(storage_error)?;
+                            if recipient.is_none()
+                                && mode != MailboxMode::Refuse
+                                && candidate.queued < cap
+                            {
+                                recipient = Some(candidate.principal_id.clone());
+                            }
+                        }
+                        request.recipients.extend(recipient.map(BusPrincipalId));
+                        context.recipients.retain(|recipient| {
+                            request.recipients.iter().any(|id| id.0 == recipient.principal_id)
+                        });
+                    }
+                    prepare_send(context, sender.clone(), request, now_ms)
+                },
+            )
+            .await?;
+        let (receiving_run, held) = match receiving_run {
+            Some((run, held)) => (Some(AgentRunId::try_from(run)?), held),
+            None => (None, false),
+        };
+        if !outcome.duplicate {
+            self.notify(&human.0)?;
+            if let Some(run) = receiving_run {
+                for mailbox in self.run_mailboxes(run).await? {
+                    self.notify_with_run(&mailbox.principal_id.0).await?;
+                }
+            }
+        }
+        Ok((
+            BusReviewBridge {
+                duplicate: outcome.duplicate,
+                held,
+                receiving_run,
+                principal_id: BusPrincipalId(principal_id),
+                thread_id: BusThreadId(thread_id),
+                review_ref,
             },
-        )
-        .await?;
-        Ok(bridge)
+            failure,
+        ))
     }
 
     pub async fn gui_mailbox_mode(&self) -> Result<MailboxMode> {
@@ -502,17 +689,15 @@ impl BusService {
     pub async fn gui_run_conversation(
         &self,
         run_id: AgentRunId,
-        run_principals: &[BusPrincipalId],
         before_seq: Option<i64>,
     ) -> Result<BusConversationPage> {
         let human = self.gui_human()?;
-        let senders = run_principals.iter().map(|principal| principal.0.clone()).collect();
         let rows = self
             .store
             .gui_run_conversation_page(
                 human.0.clone(),
                 steer_thread(run_id).0,
-                senders,
+                run_id.to_hex(),
                 before_seq,
                 BUS_MAX_PAGE + BUS_PAGE_PROBE,
             )

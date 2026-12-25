@@ -40,7 +40,7 @@ const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
-const MACOS_DEPLOYMENT_TARGET = '11.0'
+const MACOS_DEPLOYMENT_TARGET = '13.0'
 const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
@@ -1651,7 +1651,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
       .withEnvVariable('SDKROOT', '/opt/macos-sdk')
-      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', '11.0')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)

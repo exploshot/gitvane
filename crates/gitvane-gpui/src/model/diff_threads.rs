@@ -88,7 +88,7 @@ fn block(
     ui: &ThreadUi,
 ) -> Arc<ThreadBlock> {
     let open = ui.is_open(thread, id);
-    let view = ui.view(id);
+    let view = ui.view(id, thread);
     let estimated = estimated_rows(thread, grouped, open, wrap_chars, &view);
     Arc::new(ThreadBlock {
         id,

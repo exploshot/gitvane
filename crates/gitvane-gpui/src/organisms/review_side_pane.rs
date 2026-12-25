@@ -203,7 +203,7 @@ fn thread_card(
         let handler = on_action.clone();
         Rc::new(move |intent, cx| handler(ReviewAction::Thread(intent), cx))
     };
-    let display = ui.view(index);
+    let display = ui.view(index, thread);
     let face = ThreadFace {
         side_pane: true,
         id: index,

@@ -97,3 +97,16 @@ fn kebab_case(variant: impl std::fmt::Debug) -> String {
     }
     out
 }
+
+pub fn bridge(bridge: &shared_types::agent_bus::BusReviewBridge) -> String {
+    let mut fields = [&bridge.principal_id.0, &bridge.thread_id.0, &bridge.review_ref]
+        .map(|field| crate::commands::agent_bus::field(field))
+        .to_vec();
+    if let Some(run) = bridge.receiving_run {
+        fields.push(format!("run={run}"));
+    }
+    fields.push(
+        workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(bridge).text().to_owned(),
+    );
+    fields.join(FIELD_SEPARATOR)
+}

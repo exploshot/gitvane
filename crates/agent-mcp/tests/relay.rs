@@ -2,7 +2,7 @@ use agent_mcp::relay::{
     RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader,
 };
 use agent_mcp::server::{GitVaneToolServer, ToolAudit, ToolAuthority, ToolExecutor};
-use agents::RepositoryLeaseFence;
+use agents::{RepositoryLeaseFence, RunClock};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
@@ -41,6 +41,7 @@ struct FakeChannel {
     reads: Arc<Mutex<VecDeque<Vec<u8>>>>,
     writes: Arc<Mutex<Vec<Vec<u8>>>>,
     shutdowns: Arc<AtomicUsize>,
+    clock: Arc<RunClock>,
 }
 
 impl FakeChannel {
@@ -54,6 +55,7 @@ impl FakeChannel {
             )),
             writes: Arc::new(Mutex::new(Vec::new())),
             shutdowns: Arc::new(AtomicUsize::new(0)),
+            clock: Arc::default(),
         }
     }
 
@@ -73,6 +75,10 @@ impl RelayChannel for FakeChannel {
 
     fn peer_nonce(&self) -> [u8; 32] {
         self.nonce
+    }
+
+    fn run_clock(&self) -> &Arc<RunClock> {
+        &self.clock
     }
 
     async fn read(&self, _max_bytes: usize) -> Result<Vec<u8>> {
@@ -440,6 +446,34 @@ async fn an_allowed_call_runs_while_another_waits_and_a_cancelled_call_cannot_be
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_time_two_calls_wait_side_by_side_is_added_to_the_run_once() {
+    let (limit, waited) = (Duration::from_secs(100), Duration::from_secs(60));
+    let run = AskingRun::start().await;
+    let clock = Arc::clone(&run.channel.clock);
+    let started = tokio::time::Instant::now();
+    let ended = tokio::spawn(async move {
+        clock.expired(started, limit).await;
+        started.elapsed()
+    });
+    run.request(2, "commit_diff", json!({"path": "first.txt"})).await;
+    run.request(3, "commit_diff", json!({"path": "second.txt"})).await;
+    for _ in 0..CHECKS {
+        if run.waiting.list().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(CHECK_INTERVAL).await;
+    }
+    tokio::time::sleep(waited).await;
+    let calls = run.waiting.list().unwrap();
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        run.waiting.answer(&approval(call)).unwrap();
+    }
+    let ended = ended.await.unwrap();
+    assert!(ended >= limit + waited && ended < limit + 2 * waited, "{ended:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_resumed_run_keeps_its_once_approved_retrieval_apart_from_document_edges() {
     let first = AskingRun::start().await;
     first.request(2, "code_tree", json!({})).await;
@@ -543,6 +577,10 @@ impl RelayChannel for WaitingChannel {
 
     fn peer_nonce(&self) -> [u8; 32] {
         self.base.peer_nonce()
+    }
+
+    fn run_clock(&self) -> &Arc<RunClock> {
+        self.base.run_clock()
     }
 
     async fn read(&self, _max_bytes: usize) -> Result<Vec<u8>> {

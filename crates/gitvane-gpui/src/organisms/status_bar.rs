@@ -49,11 +49,13 @@ fn branch_location(branch: &FooterBranch) -> Div {
     };
     layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()
+        .truncate()
         .child(head)
         .child(ahead_behind(branch))
         .children(branch.diverged().then(|| {
             div()
                 .debug_selector(|| FOOTER_CHANGES_SELECTOR.to_owned())
+                .truncate()
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_color(rgb(theme::palette().warning))
                 .child(copy::change_count(branch.changes))

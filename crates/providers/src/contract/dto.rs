@@ -208,6 +208,7 @@ impl From<ReviewVerdict> for shared_types::provider::ProviderReviewState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSummary {
+    pub last_edited_at: Option<Timestamp>,
     pub id: String,
     pub node_id: Option<String>,
     pub author: String,

@@ -2184,7 +2184,7 @@ pub struct RemoteRewrite {
     pub incomplete: bool,
     pub branches: std::collections::BTreeMap<String, usize>,
     #[serde(default)]
-    pub last_fetched_at: Option<String>,
+    pub last_fetched_unix: Option<i64>,
     #[serde(default)]
     pub touches_default_branch: Option<bool>,
     pub own_branch: bool,
@@ -2252,7 +2252,7 @@ impl RemoteRewrite {
         }
     }
 
-    pub fn warning_text(&self) -> String {
+    pub fn warning_text(&self, fetch_note: Option<&str>) -> String {
         if self.published_commits == 0 {
             return match (self.capped, self.incomplete) {
                 (true, _) => format!(
@@ -2267,15 +2267,15 @@ impl RemoteRewrite {
             "{published}. {} Rewriting needs a remote overwrite.",
             self.consequence_sentence()
         );
-        match self.last_fetched_at.as_deref() {
-            Some(at) => format!("{warning} Last fetch: {at}."),
+        match fetch_note {
+            Some(note) => format!("{warning} Last fetch: {note}."),
             None => format!("{warning} The time of the last fetch is not known."),
         }
     }
 
-    pub fn summary_text(&self) -> String {
+    pub fn summary_text(&self, fetch_note: Option<&str>) -> String {
         if self.published_commits == 0 {
-            return self.warning_text();
+            return self.warning_text(fetch_note);
         }
         let published = self.published_sentence(self.places_text_short());
         format!("Rewriting needs a remote overwrite. {} {published}.", self.consequence_sentence())

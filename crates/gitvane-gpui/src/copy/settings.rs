@@ -164,7 +164,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::MicrovmScratchRoot => setting("Scratch root", "Directory on an external disk for micro VM scratch space.", "Isolation", "disk path folder directory external"),
         SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
         SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
-        SettingId::RuntimeSeconds => setting("Runtime limit", "Wall-clock limit per agent run.", "Resource limits", ""),
+        SettingId::RuntimeSeconds => setting("Runtime limit", "Working time per agent run. Up to 30 minutes of waiting for your approval do not count.", "Resource limits", ""),
         SettingId::OutputBytes => setting("Output limit", "Output kept per agent run.", "Resource limits", ""),
         SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created.", "Creation", "folder path directory"),
         SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),

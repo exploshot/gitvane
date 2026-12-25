@@ -149,6 +149,7 @@ pub const BISECT_STOP_FAILED: &str = "Could not stop the bisect";
 pub const BISECT_PREVIEW_FAILED: &str = "Could not check the commit range";
 
 pub const BISECT_MARK_POSSIBLE: &str = "Still to test";
+pub const BISECT_POSSIBLE_FAILED: &str = "The commits still to test could not be marked.";
 pub const BISECT_MARK_CURRENT: &str = "Currently being tested";
 pub const BISECT_MARK_GOOD: &str = "Marked good";
 pub const BISECT_MARK_BAD: &str = "Marked bad";

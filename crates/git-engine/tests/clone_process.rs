@@ -28,7 +28,7 @@ const ATTRIBUTES_FILE: &str = ".gitattributes";
 const SHALLOW_SOURCE_COMMITS: u32 = 3;
 const ORIGIN_REMOTE: &str = "origin";
 const SECRET: &str = "s3cr3ttoken";
-const REDACTED_AUTHORITY: &str = "***@example.test";
+const REDACTED: &str = "<redacted>";
 const SSH_URL: &str = "ssh://git@example.test/repository.git";
 const REFUSING_SSH: &str = "#!/bin/sh\nprintf \"fatal: unable to access 'https://fixture:s3cr3ttoken@example.test/repo.git/'\\n\" >&2\nexit 128\n";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
@@ -178,7 +178,8 @@ fn clone_process_redacts_credentials_from_the_failure_detail() {
     assert_eq!(failure, CloneFailure::GitFailed);
     let text = detail.unwrap();
     assert!(!text.as_str().contains(SECRET), "{}", text.as_str());
-    assert!(text.as_str().contains(REDACTED_AUTHORITY), "{}", text.as_str());
+    assert!(!text.as_str().contains("fixture:"), "{}", text.as_str());
+    assert!(text.as_str().contains(REDACTED), "{}", text.as_str());
     assert!(fixture.staging_directories().is_empty());
 }
 

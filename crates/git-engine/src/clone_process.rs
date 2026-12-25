@@ -225,24 +225,27 @@ impl CloneProcess {
         let path = Path::new(self.destination.parent()).join(&*name);
         let reporter =
             RefCell::new(Reporter { gate: ProgressGate::default(), on_progress, clone: self });
+        let typed = self.url.as_str();
+        let named = Remote::create_detached(typed).map_err(failed)?;
+        let address = fetch_url(&named)?;
         let source = CloneSource::resolve(
-            self.url.as_str(),
+            address,
             Path::new(self.destination.parent()),
             &mut |completed, total| reporter.borrow_mut().receiving(completed, total),
         )?;
         let url = match &source {
             Some(source) => source.fetch_url(),
-            None => self.url.as_str().to_owned(),
+            None => typed.to_owned(),
         };
         let remote = Remote::create_detached(url.as_str()).map_err(failed)?;
-        let repository = self.download(&remote, &path, source.as_ref(), &reporter)?;
+        let repository = self.download(&remote, &url, &path, source.as_ref(), &reporter)?;
         if let Some(source) = &source {
             if self.depth_mode == CloneDepthMode::Shallow {
                 cut_history(&repository)?;
             } else {
                 keep_history_boundary(source.repository(), &repository)?;
             }
-            source.name_remote(&repository)?;
+            source.name_remote(&repository, (address != typed).then_some(typed))?;
         }
         let named =
             openat(parent, staging_name, DIRECTORY_FLAGS, Mode::empty()).map_err(cleanup_errno)?;
@@ -258,6 +261,7 @@ impl CloneProcess {
     fn download<F: FnMut(CloneProgressUpdate)>(
         &self,
         remote: &Remote<'_>,
+        url: &str,
         path: &Path,
         local: Option<&CloneSource>,
         reporter: &RefCell<Reporter<'_, F>>,
@@ -298,7 +302,7 @@ impl CloneProcess {
                 }
                 Ok(clone)
             })
-            .clone(fetch_url(remote)?, path)
+            .clone(url, path)
             .map_err(|error| match copy_failure.take() {
                 Some(failure) => failure,
                 None => session.error(CLONE_OPERATION, error),
@@ -350,7 +354,7 @@ impl CloneProcess {
         let failed = |error| git_err(CLONE_OPERATION, error);
         let path = Path::new(self.destination.as_str());
         let git_directory = path.join(GIT_DIRECTORY);
-        let repository = Repository::open(&git_directory).map_err(failed)?;
+        let repository = open_local_repository(&git_directory)?;
         let none = crate::validation::repository_zero_oid(&repository).map_err(failed)?;
         if !hook_is_outside_the_clone(&repository, path)? {
             return Ok(());
@@ -461,8 +465,12 @@ fn cut_history(repository: &Repository) -> Result<()> {
         .map_err(|error| spawn_refusal(error.to_string()))
 }
 
+pub(crate) fn open_local_repository(path: &Path) -> Result<Repository> {
+    Repository::open(path).map_err(|error| git_err(CLONE_OPERATION, error))
+}
+
 fn keep_history_boundary(source: &Path, repository: &Repository) -> Result<()> {
-    let source = Repository::open(source).map_err(|error| git_err(CLONE_OPERATION, error))?;
+    let source = open_local_repository(source)?;
     if source.is_shallow() {
         std::fs::copy(
             source.commondir().join(SHALLOW_FILE),

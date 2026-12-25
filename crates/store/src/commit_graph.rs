@@ -1,4 +1,3 @@
-use bincode::Options;
 use redb::ReadableDatabase;
 use redb::TableHandle;
 use shared_errors::Error;
@@ -8,7 +7,7 @@ use crate::StoreHandle;
 use crate::error::store_err;
 use crate::schema::COMMIT_GRAPH_CACHE_TABLE;
 
-const CACHE_VALUE_ENCODING_VERSION: u8 = 1;
+const CACHE_VALUE_ENCODING_VERSION: u8 = 2;
 pub const REPOSITORY_CACHE_BUDGET_BYTES: usize = 8 * 1024 * 1024;
 pub const GLOBAL_CACHE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 pub fn put_commit_graph(
@@ -48,7 +47,7 @@ pub fn get_commit_graph(
 }
 
 fn encode_commit_graph(nodes: &[CommitNode]) -> Result<Vec<u8>, Error> {
-    let body = bincode::serialize(nodes).map_err(|err| Error::Store {
+    let body = postcard::to_allocvec(nodes).map_err(|err| Error::Store {
         operation: "encode",
         table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
         detail: err.to_string(),
@@ -77,14 +76,11 @@ fn decode_commit_graph(bytes: &[u8]) -> Result<Vec<CommitNode>, Error> {
         });
     }
 
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(REPOSITORY_CACHE_BUDGET_BYTES as u64)
-        .reject_trailing_bytes()
-        .deserialize(body)
-        .map_err(|err| Error::Store {
-            operation: "decode",
-            table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
-            detail: err.to_string(),
-        })
+    crate::bounded_record_codec::decode(
+        body,
+        REPOSITORY_CACHE_BUDGET_BYTES as u64,
+        "decode",
+        COMMIT_GRAPH_CACHE_TABLE.name(),
+        "commit graph cache value exceeds its byte limit",
+    )
 }

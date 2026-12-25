@@ -274,17 +274,15 @@ where
         theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.clone() },
     };
     let mut merged = merge_trees(&repository, environment, &merge_request, &no_checkpoint)?;
-    if merged.conflicts.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
+    let mut index = index_from_tree_merge(&repository, &merged)?;
+    if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));
     }
     if !merged.conflicts.is_empty() && policy.is_enabled() {
-        let mut index = index_from_tree_merge(&repository, &merged)?;
-        structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
-        if !index.has_conflicts() {
-            let new_tree = index
-                .write_tree_to(&repository)
-                .map_err(|error| git_err("write_local_merge_tree", error))?;
-            merged = TreeMerge { tree: new_tree, conflicts: Vec::new(), messages: merged.messages };
+        let resolved =
+            structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
+        if !resolved.is_empty() {
+            merged = crate::merge::tree_merge_from_index(&repository, &index, merged.messages)?;
         }
     }
     if !merged.conflicts.is_empty() {

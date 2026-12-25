@@ -80,8 +80,16 @@ pub fn continue_cherry_pick(
         reflog: REFLOG_TAG.to_owned(),
     };
     let remaining = pending_remaining(&repo)?;
-    commit_index(&repo, environment, draft)?;
-    run_sequence(&repo, environment, remaining.clone(), !remaining.is_empty())
+    let written = commit_index(&repo, environment, draft)?;
+    let outcome = run_sequence(&repo, environment, remaining.clone(), !remaining.is_empty())?;
+    Ok(with_hook_output(outcome, written.stderr))
+}
+
+fn with_hook_output(mut outcome: CherryPickOutcome, stderr: Vec<u8>) -> CherryPickOutcome {
+    if !stderr.is_empty() {
+        outcome.commit.stderr = Some(String::from_utf8_lossy(&stderr).into_owned());
+    }
+    outcome
 }
 
 pub fn abort_cherry_pick(

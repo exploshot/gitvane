@@ -196,8 +196,12 @@ pub fn continue_revert(
         allow_empty: false,
         reflog: REFLOG_TAG.to_owned(),
     };
-    commit_index(&repo, environment, draft)?;
-    head_outcome(&repo)
+    let written = commit_index(&repo, environment, draft)?;
+    let mut outcome = head_outcome(&repo)?;
+    if !written.stderr.is_empty() {
+        outcome.stderr = Some(String::from_utf8_lossy(&written.stderr).into_owned());
+    }
+    Ok(outcome)
 }
 
 pub fn abort_revert(

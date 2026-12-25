@@ -586,7 +586,7 @@ impl BisectRunModel {
 
     pub fn timeout_secs(&self) -> Option<u64> {
         let seconds = self.timeout_secs_text.trim().parse::<u64>().ok()?;
-        (seconds >= 1 && seconds <= shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS).then_some(seconds)
+        (1..=shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS).contains(&seconds).then_some(seconds)
     }
 
     pub fn command(&self) -> Option<&str> {

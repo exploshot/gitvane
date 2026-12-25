@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
+use git_engine::OpenSequence;
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
@@ -786,7 +787,7 @@ pub struct OperationsModel {
     pub confirming_abort: bool,
     pub build_epoch: u32,
     conflicts_epoch: u64,
-    pub job: Option<(u64, OperationKind)>,
+    pub job: Option<(u64, OperationKind, Option<OpenSequence>)>,
 }
 
 impl OperationsModel {

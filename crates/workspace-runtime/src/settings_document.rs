@@ -23,6 +23,8 @@ const POINTER_SEPARATOR: &str = "/";
 const DERIVATION_ARROW: &str = "=>";
 const DERIVATIONS_POINTER: &str = "/global/derivations";
 const AGENTS_POINTER: &str = "/agents";
+const APPEARANCE_POINTER: &str = "/appearance";
+const MARK_AGENT_COMMITS_FIELD: &str = "markAgentCommits";
 const ANTIGRAVITY_MODEL_FIELD: &str = "antigravityModel";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +187,13 @@ fn app_json(settings: &AppSettings) -> Result<Value> {
         .ok_or_else(|| refusal(model, SettingsEditRejection::MissingSlot))?
         .entry(ANTIGRAVITY_MODEL_FIELD)
         .or_insert(Value::Null);
+    let mark = SettingId::MarkAgentCommits.key();
+    document
+        .pointer_mut(APPEARANCE_POINTER)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| refusal(mark, SettingsEditRejection::MissingSlot))?
+        .entry(MARK_AGENT_COMMITS_FIELD)
+        .or_insert(Value::Bool(false));
     Ok(document)
 }
 

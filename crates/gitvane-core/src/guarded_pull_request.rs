@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,9 +17,9 @@ use crate::cli_provider::{
     CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
 };
 use crate::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery, provider_origin_port,
-    remote_matches_repository, repository_link_discovery, require_remote_url_linked,
-    snapshot_remote_branch_review_at, start_refused,
+    ORIGIN_REMOTE_NAME, RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery,
+    provider_origin_port, remote_matches_repository, repository_link_discovery,
+    require_remote_url_linked, snapshot_remote_branch_review_at, start_refused,
 };
 use crate::stack_journal::block_on;
 
@@ -53,26 +54,29 @@ pub async fn discover_remotes(
     .await
 }
 
-fn linked_remote_name(
+pub fn linked_remote_name(
     discovery: &RepositoryLinkDiscovery,
-    linked: &LinkedAccount,
+    (host, port, full_path): (&str, u16, &str),
     requested: Option<String>,
 ) -> Result<String> {
-    let port = provider_origin_port(&linked.account.origin)?;
-    discovery
+    let names: BTreeSet<&str> = discovery
         .identities
         .iter()
-        .find(|identity| match &requested {
+        .filter(|identity| match &requested {
             Some(name) => identity.remote_name == *name,
-            None => remote_matches_repository(
-                identity,
-                linked.account.host.as_str(),
-                port,
-                &linked.full_path,
-            ),
+            None => remote_matches_repository(identity, host, port, full_path),
         })
-        .map(|identity| identity.remote_name.clone())
-        .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteNotLinked))
+        .map(|identity| identity.remote_name.as_str())
+        .collect();
+    let chosen = match names.iter().collect::<Vec<_>>()[..] {
+        [] => return Err(start_refused(PullRequestStartRejection::RemoteNotLinked)),
+        [only] => *only,
+        _ => names
+            .get(ORIGIN_REMOTE_NAME)
+            .copied()
+            .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteAmbiguous))?,
+    };
+    Ok(chosen.to_owned())
 }
 
 pub struct PreparedPullRequest {
@@ -169,7 +173,12 @@ impl PreparedPullRequest {
                 .await?
             }
         };
-        let remote_name = linked_remote_name(&discovery, &linked, proposal.remote_name)?;
+        let repository = (
+            linked.account.host.as_str(),
+            provider_origin_port(&linked.account.origin)?,
+            linked.full_path.as_str(),
+        );
+        let remote_name = linked_remote_name(&discovery, repository, proposal.remote_name)?;
         let remote_ref = format!("{REMOTE_REF_PREFIX}/{remote_name}/{}", proposal.head_branch);
         let git_dir = canonical_git_dir.clone();
         let snapshot = run_blocking(SNAPSHOT_OPERATION, move || {

@@ -83,6 +83,7 @@ pub struct ConflictFile {
     titles: [String; 2],
     hunk: usize,
     hunk_panes: Vec<HunkPanes>,
+    pub unverified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -643,9 +644,11 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
     let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
     let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
     let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let editor = ResultEditor::new(conflict);
     let hunk_panes = conflict
         .hunks
         .iter()
+        .filter(|_| editor.is_some())
         .map(|hunk| HunkPanes {
             ancestor: match &hunk.ancestor {
                 Some(content) => hunk_ancestor(language, content),
@@ -662,7 +665,8 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         theirs,
         hunk_panes,
         choice: None,
-        editor: ResultEditor::new(conflict),
+        unverified: editor.is_none() && !conflict.hunks.is_empty(),
+        editor,
         case: ConflictCase::of(conflict),
         ancestor_present: conflict.ancestor.is_some(),
         workdir_oid: conflict.workdir_oid.clone(),

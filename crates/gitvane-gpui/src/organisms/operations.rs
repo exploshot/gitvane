@@ -24,16 +24,17 @@ use crate::element_ids::{
     CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_BOTH_OURS_SLUG, CONFLICT_PANE_BOTH_THEIRS_SLUG,
     CONFLICT_PANE_NEITHER_SLUG, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_REDO_ID, CONFLICT_THEIRS_ID,
-    CONFLICT_UNDO_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR,
-    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_BODY_ID, INTEGRATION_CANCEL_ID,
-    INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR,
-    INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG,
-    OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION,
-    REBASE_APPLY_ID, REBASE_BUILD_ID, REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID,
-    REBASE_NEXT_ID, REBASE_PANEL_SELECTOR, REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID,
-    REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR, REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR,
-    SCROLL_FRAME_SUFFIX, SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
+    CONFLICT_UNDO_ID, CONFLICT_WHOLE_OURS_ID, CONFLICT_WHOLE_THEIRS_ID, CONFLICTS_CLOSE_ID,
+    CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, INTEGRATION_BODY_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID,
+    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
+    OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
+    REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
+    REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
+    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
+    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id,
+    conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
     conflict_pick_lines_selector, integration_choice_id, operation_button_id, recovery_abort_id,
     recovery_close_id, recovery_continue_id, session_resume_id,
 };
@@ -254,6 +255,7 @@ fn case_notice(file: &ConflictFile, sides_swapped: bool) -> Div {
                 .when(!file.ancestor_present, |note| note.invisible()),
         )
         .children(sides_swapped.then(|| muted_text(copy::CONFLICT_REBASE_SIDES_SWAPPED)))
+        .children(file.unverified.then(|| muted_text(copy::CONFLICT_SIDES_UNVERIFIED)))
 }
 
 fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationAction>) -> Div {
@@ -281,18 +283,36 @@ fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationActio
     )
 }
 
-fn take_side_button(
+fn take_button(
     id: &'static str,
-    side: ConflictSide,
+    label: fn(&str) -> String,
     branch_name: &str,
+    action: OperationAction,
     on_action: &ActionHandler<OperationAction>,
 ) -> Stateful<Div> {
-    let label = copy::conflict_take_side(&middle_ellipsis(
-        branch_name,
-        theme::CONFLICT_TAKE_LABEL_MAX_CHARS,
-    ));
-    secondary_button(id, label, action_click(on_action, OperationAction::ChooseSide(side)))
-        .hint(copy::conflict_take_side(branch_name))
+    let short = label(&middle_ellipsis(branch_name, theme::CONFLICT_TAKE_LABEL_MAX_CHARS));
+    secondary_button(id, short, action_click(on_action, action)).hint(label(branch_name))
+}
+
+fn take_buttons<'a>(
+    file: &'a ConflictFile,
+    on_action: &'a ActionHandler<OperationAction>,
+) -> impl Iterator<Item = Stateful<Div>> + 'a {
+    let sides = [
+        (ConflictSide::Ours, HunkPick::Ours, CONFLICT_OURS_ID, CONFLICT_WHOLE_OURS_ID),
+        (ConflictSide::Theirs, HunkPick::Theirs, CONFLICT_THEIRS_ID, CONFLICT_WHOLE_THEIRS_ID),
+    ];
+    let current = file.hunk_position().map(|_| file.hunk_cursor());
+    let of_hunk = current.into_iter().flat_map(move |hunk| {
+        sides.map(|(side, pick, id, _)| {
+            let action = OperationAction::ChooseHunk(hunk, pick);
+            take_button(id, copy::conflict_take_side, file.title(side), action, on_action)
+        })
+    });
+    of_hunk.chain(sides.into_iter().map(move |(side, _, _, id)| {
+        let action = OperationAction::ChooseSide(side);
+        take_button(id, copy::conflict_take_whole, file.title(side), action, on_action)
+    }))
 }
 
 fn hunk_state_label<'a>(state: HunkState, ours: &'a str, theirs: &'a str) -> &'a str {
@@ -685,18 +705,7 @@ pub fn conflicts_panel(
     let toolbar = layout::wrap(layout::LOOSE)
         .items_center()
         .child(hunk_navigation(selected, on_action))
-        .child(take_side_button(
-            CONFLICT_OURS_ID,
-            ConflictSide::Ours,
-            selected.title(ConflictSide::Ours),
-            on_action,
-        ))
-        .child(take_side_button(
-            CONFLICT_THEIRS_ID,
-            ConflictSide::Theirs,
-            selected.title(ConflictSide::Theirs),
-            on_action,
-        ))
+        .children(take_buttons(selected, on_action))
         .child(text_action(
             CONFLICT_ANCESTOR_TOGGLE_ID,
             ancestor_label,

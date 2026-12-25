@@ -637,12 +637,27 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
         model.confirmation(&[]).map(|text| text.title),
         Some(copy::CHECKOUT_SUBMODULE_TITLE)
     );
+    let listing = |entry: SubmoduleEntry| {
+        let other = SubmoduleEntry { path: "newer".to_owned(), ..entry.clone() };
+        Listing::Listed(SubmoduleListing {
+            entries: vec![other, entry],
+            truncation: None,
+            issues: Vec::new(),
+        })
+    };
+    model.set_submodules(listing(submodule_entry(SubmodulePresence::Present)));
     match model.confirm(&[]).map(|plan| plan.operation) {
-        Some(MutationOperation::CheckoutSubmoduleCommit { commit_oid, .. }) => {
+        Some(MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid }) => {
+            assert_eq!(submodule_path, SUBMODULE_PATH);
             assert_eq!(commit_oid, OTHER_OID)
         }
         other => panic!("unexpected plan {other:?}"),
     }
+
+    model.request_submodule_checkout(1);
+    assert!(model.has_pending());
+    model.set_submodules(listing(submodule_entry(SubmodulePresence::Missing)));
+    assert!(!model.has_pending(), "a changed entry drops its pending checkout");
 }
 
 #[test]

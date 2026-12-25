@@ -649,6 +649,9 @@ impl ManagementModel {
         if *current == inspected.entry {
             return None;
         }
+        if self.pending == Some(Pending::CheckoutSubmoduleCommit) {
+            self.cancel();
+        }
         self.inspection = None;
         Some(index)
     }
@@ -679,11 +682,15 @@ impl ManagementModel {
     }
 
     pub fn close_inspection(&mut self) {
-        self.inspection = None;
+        let inspected = self.inspection.take().map(|inspection| inspection.entry.path);
         self.history = SubmoduleHistory::default();
-        if matches!(self.pending, Some(Pending::CheckoutSubmoduleCommit | Pending::RemoveSubmodule))
-        {
-            self.pending = None;
+        let orphaned = match self.pending {
+            Some(Pending::CheckoutSubmoduleCommit) => true,
+            Some(Pending::RemoveSubmodule) => self.pending_subject == inspected,
+            _ => false,
+        };
+        if orphaned {
+            self.cancel();
         }
     }
 

@@ -1129,7 +1129,7 @@ impl RepositoryView {
 
     fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {
         let file = self.operations.conflicts.as_ref()?.selected()?;
-        let text = file.editor.as_ref()?.text();
+        let text = file.editor.as_ref().filter(|_| file.choice.is_none())?.text();
         let language = syntax_language(&file.path);
         let entity = cx.entity();
         Some(

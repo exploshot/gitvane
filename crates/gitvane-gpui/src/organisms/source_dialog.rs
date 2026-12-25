@@ -41,6 +41,10 @@ fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> D
     field_row(source_field_id(field.slug()), field.label(), input)
 }
 
+pub fn clone_folder_note(creates: bool) -> Div {
+    meta_text(copy::CLONE_FOLDER_WILL_BE_CREATED).when(!creates, |note| note.invisible())
+}
+
 fn list_row(
     id: SharedString,
     label: impl Into<SharedString>,
@@ -219,7 +223,7 @@ fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handl
             action_click(on_action, SourceDialogAction::BrowseForge),
         )
     });
-    layout::row(layout::NORMAL)
+    layout::wrap(layout::NORMAL)
         .child(secondary_button(
             SOURCE_SUBMIT_ID,
             kind.submit_label(),
@@ -326,8 +330,16 @@ fn fields_body(
         .chain(form.fields().iter().flat_map(|field| match field {
             SourceField::Path if browsing => path_browser(form, on_action),
             SourceField::Url => vec![
-                source_field(form, *field, on_action).into_any_element(),
-                meta_text(form.url_hint()).into_any_element(),
+                layout::column(layout::COMPACT)
+                    .child(source_field(form, *field, on_action))
+                    .child(meta_text(form.url_hint()))
+                    .into_any_element(),
+            ],
+            SourceField::Destination => vec![
+                layout::column(layout::COMPACT)
+                    .child(source_field(form, *field, on_action))
+                    .child(clone_folder_note(form.creates_folder()))
+                    .into_any_element(),
             ],
             SourceField::Name => vec![
                 source_field(form, *field, on_action).into_any_element(),

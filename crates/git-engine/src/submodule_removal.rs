@@ -291,7 +291,7 @@ fn hide_remote_commits(
             continue;
         }
         let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{name}/*");
-        let path = match filesystem_remote_path(url) {
+        let path = match filesystem_remote_path(url, None) {
             Ok(Some(path)) => path,
             Ok(None) => {
                 walk.hide_glob(&tracking).map_err(remote_error)?;

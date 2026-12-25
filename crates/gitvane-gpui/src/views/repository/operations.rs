@@ -1078,9 +1078,8 @@ impl RepositoryView {
         .map(|(label, action)| {
             self.job_action(label, cx, move |view, cx| view.operation_action(action, cx))
         });
-        let id = self
-            .jobs
-            .update(cx, |jobs, cx| jobs.start_with_actions(kind.job_label(), actions.to_vec(), cx));
+        let label = copy::operation_job_label(kind.job_label(), &self.repository_label);
+        let id = self.jobs.update(cx, |jobs, cx| jobs.start_waiting(label, actions.to_vec(), cx));
         self.operations.job = Some((id, kind));
     }
 

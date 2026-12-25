@@ -3,14 +3,14 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, TooltipExt, button,
-    chevron_action, muted_text, press, press_if, surface, text_action, toggle,
+    ButtonKind, ClickHandler, IconName, IconSize, ScrollRegion, SurfaceVariant, TextInput,
+    TooltipExt, button, chevron_action, muted_text, press, press_if, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID,
-    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SELECTOR,
-    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
+    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID,
+    COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
 use crate::model::{AmendState, RemoteRewriteNote};
 use crate::molecules::option_row;
@@ -237,6 +237,8 @@ pub fn commit_composer(
     };
     surface(SurfaceVariant::Standard)
         .debug_selector(|| COMPOSER_SELECTOR.to_owned())
-        .flex_none()
-        .child(v_flex().min_w_0().px_3().pb_3().child(body))
+        .min_h_0()
+        .child(
+            v_flex().min_w_0().px_3().pb_3().child(body).min_h_0().scroll_y_fit(COMPOSER_SCROLL_ID),
+        )
 }

@@ -8,6 +8,7 @@
 #include "remote.h"
 
 #include "buf.h"
+#include "fs_path.h"
 #include "branch.h"
 #include "config.h"
 #include "repository.h"
@@ -929,6 +930,28 @@ int git_remote_connect_options_normalize(
 	return 0;
 }
 
+/* git resolves a relative path against the worktree or bare gitdir */
+static int resolve_relative_path(git_str *url, git_repository *repo)
+{
+	git_str path = GIT_STR_INIT;
+	const char *base;
+	int error;
+
+	if (!repo || !url->size || strchr(url->ptr, ':') ||
+	    git_fs_path_root(url->ptr) >= 0)
+		return 0;
+
+	base = git_repository_workdir(repo);
+	if (!base)
+		base = git_repository_path(repo);
+
+	if ((error = git_str_joinpath(&path, base, url->ptr)) == 0)
+		git_str_swap(url, &path);
+
+	git_str_dispose(&path);
+	return error;
+}
+
 int git_remote_connect_ext(
 	git_remote *remote,
 	git_direction direction,
@@ -949,7 +972,8 @@ int git_remote_connect_ext(
 
 	t = remote->transport;
 
-	if ((error = git_remote__urlfordirection(&url, remote, direction, &opts.callbacks)) < 0)
+	if ((error = git_remote__urlfordirection(&url, remote, direction, &opts.callbacks)) < 0 ||
+	    (error = resolve_relative_path(&url, remote->repo)) < 0)
 		goto on_error;
 
 	/* If we don't have a transport object yet, and the caller specified a

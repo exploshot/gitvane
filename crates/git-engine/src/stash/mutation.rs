@@ -1,15 +1,15 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, IndexEntryFlag, ObjectType, Repository,
-    StashApplyOptions, StashFlags, Status, StatusOptions,
+    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntryFlag, MergeFileOptions,
+    ObjectType, Oid, Repository, StashApplyOptions, StashFlags, Status, StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -18,8 +18,11 @@ use shared_types::{
 };
 
 use crate::{
+    GitEnvironmentPolicy,
+    checkout_filters::restoring_on_failure,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    external_filter::{FilterUse, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
@@ -38,14 +41,23 @@ const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the 
 const GITLINK_MODE: u32 = 0o160000;
 const LINK_MODE: u32 = 0o120000;
 const INDEX_MODE_MASK: u32 = 0o170000;
+const REGULAR_FILE_MODE: u32 = 0o100000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
+const ANCESTOR_LABEL: &str = "ancestor";
+const OUR_LABEL: &str = "Updated upstream";
+const THEIR_LABEL: &str = "Stashed changes";
+const CONFLICT_STYLE_KEY: &str = "merge.conflictstyle";
+const DIFF3_STYLE: &str = "diff3";
+const ZDIFF3_STYLE: &str = "zdiff3";
+const APPLY_NOT_RUN: &str = "the stash apply did not run";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const FOLDER_END: &[u8] = b"/";
 const UNTRACKED: Status = Status::WT_NEW.union(Status::IGNORED);
 const DELETED: Status = Status::INDEX_DELETED.union(Status::WT_DELETED);
 const STASH_BASE_PARENT: usize = 0;
 const STASH_INDEX_PARENT: usize = 1;
+const STASH_UNTRACKED_PARENT: usize = 2;
 const MERGED_INDEX_STAGE: i32 = 0;
 const REINSTATE_CONFLICT_PATHS_EMPTY: &str =
     "reinstate-index conflict reported but no differing stash path was found";
@@ -68,7 +80,9 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     let _change = OpenChange::begin(SAVE_OPERATION)?;
     mark_same_second_index_entries_for_content_check(&repository)?;
-    require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    with_clean_filters(&repository, GitEnvironmentPolicy::ScrubInherited, || {
+        require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)
+    })?;
     require_marked_files_unchanged(&repository, &index)?;
     let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
     if !paths.is_empty() {
@@ -96,12 +110,17 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    let oid = repository.stash_save2(&signature, request.message.as_deref(), Some(flags)).map_err(
-        |error| Error::Git {
-            operation: SAVE_OPERATION,
-            detail: format!("{error}; changes may be in the stash list"),
-        },
-    )?;
+    let filters = open_repository(repo_path)?;
+    let interrupted = |error: String| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: format!("{error}; changes may be in the stash list"),
+    };
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let oid = writing_through_filters(&filters, environment, FilterUse::Stash, || {
+        repository.stash_save2(&signature, request.message.as_deref(), Some(flags))
+    })
+    .map_err(|error| interrupted(error.to_string()))?
+    .map_err(|error| interrupted(error.to_string()))?;
     let saved = || {
         crate::stash::list_stashes(repo_path)?
             .entries
@@ -336,6 +355,7 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
     let _change = OpenChange::begin(APPLY_OPERATION)?;
     apply_without_conflict(
         APPLY_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -373,6 +393,7 @@ pub(crate) fn pop_stash_reporting_removal(
     let _change = OpenChange::begin(POP_OPERATION)?;
     apply_without_conflict(
         POP_OPERATION,
+        &lock_repository,
         &mut repository,
         request.index,
         &request.oid,
@@ -381,17 +402,52 @@ pub(crate) fn pop_stash_reporting_removal(
     Ok(stash.remove())
 }
 
+fn writing_through_filters<T>(
+    filters: &Repository,
+    environment: GitEnvironmentPolicy,
+    filter_use: FilterUse,
+    write: impl FnOnce() -> Result<T, git2::Error>,
+) -> Result<Result<T, git2::Error>, Error> {
+    with_filters(filters, environment, filter_use, &|| Ok(()), || Ok(write()))
+}
+
 fn apply_without_conflict(
     operation: &'static str,
+    filters: &Repository,
     repository: &mut Repository,
     index: usize,
     stash_oid: &str,
     reinstate_index: bool,
 ) -> Result<(), Error> {
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
+    let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
-    match repository.stash_apply(index, Some(&mut options)) {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let mut applied = Ok(());
+    restoring_on_failure(filters, &written, environment, &marked, || {
+        let mut result = None;
+        let session = with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || {
+            result = Some(repository.stash_apply(index, Some(&mut options)));
+            Ok(())
+        });
+        match (result, session) {
+            (Some(Ok(())), Err(error)) => {
+                tracing::warn!(%error, "a filter failed after the stash was applied");
+                Ok(())
+            }
+            (_, Err(error)) => Err(error),
+            (Some(Err(err)), Ok(())) if err.code() != ErrorCode::Conflict => {
+                Err(git_err(operation, err))
+            }
+            (Some(result), Ok(())) => {
+                applied = result;
+                Ok(())
+            }
+            (None, Ok(())) => Err(Error::Git { operation, detail: APPLY_NOT_RUN.to_owned() }),
+        }
+    })?;
+    match applied {
         Ok(()) => {}
         Err(err) if err.code() == ErrorCode::Conflict => {
             let checkout_conflicts = conflicts.borrow().clone();
@@ -416,6 +472,89 @@ fn apply_without_conflict(
     Ok(())
 }
 
+fn paths_written_by_apply<'repo>(
+    operation: &'static str,
+    repository: &'repo Repository,
+    stash_oid: &str,
+) -> Result<(Diff<'repo>, Vec<(PathBuf, Oid)>), Error> {
+    let failed = |err| git_err(operation, err);
+    let stash_oid =
+        crate::validation::parse_repository_oid(repository, stash_oid).map_err(failed)?;
+    let stash = repository.find_commit(stash_oid).map_err(failed)?;
+    let stashed = stash.tree().map_err(failed)?;
+    let base = stash.parent(STASH_BASE_PARENT).and_then(|base| base.tree()).map_err(failed)?;
+    let head = repository.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    let merged = repository.merge_trees(&base, &head, &stashed, None).map_err(failed)?;
+    let mut written =
+        repository.diff_tree_to_tree(Some(&base), Some(&stashed), None).map_err(failed)?;
+    let onto_head =
+        repository.diff_tree_to_index(Some(&head), Some(&merged), None).map_err(failed)?;
+    written.merge(&onto_head).map_err(failed)?;
+    if stash.parent_count() > STASH_UNTRACKED_PARENT {
+        let untracked = stash
+            .parent(STASH_UNTRACKED_PARENT)
+            .and_then(|commit| commit.tree())
+            .map_err(failed)?;
+        let added = repository.diff_tree_to_tree(None, Some(&untracked), None).map_err(failed)?;
+        written.merge(&added).map_err(failed)?;
+    }
+    Ok((written, conflict_marker_blobs(operation, repository, &merged)?))
+}
+
+fn conflict_marker_blobs(
+    operation: &'static str,
+    repository: &Repository,
+    merged: &Index,
+) -> Result<Vec<(PathBuf, Oid)>, Error> {
+    let failed = |err| git_err(operation, err);
+    let config = repository.config().map_err(failed)?;
+    let mut options = MergeFileOptions::new();
+    options.ancestor_label(ANCESTOR_LABEL).map_err(failed)?;
+    options.our_label(OUR_LABEL).map_err(failed)?;
+    options.their_label(THEIR_LABEL).map_err(failed)?;
+    match config.get_string(CONFLICT_STYLE_KEY) {
+        Ok(style) => {
+            options.style_diff3(style == DIFF3_STYLE).style_zdiff3(style == ZDIFF3_STYLE);
+        }
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => return Err(failed(err)),
+    }
+    let mut marked = Vec::new();
+    with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        for conflict in merged.conflicts().map_err(failed)? {
+            let conflict = conflict.map_err(failed)?;
+            let (Some(ancestor), Some(our), Some(their)) =
+                (conflict.ancestor, conflict.our, conflict.their)
+            else {
+                continue;
+            };
+            let sides = [&ancestor, &our, &their];
+            if sides.iter().any(|side| side.mode & INDEX_MODE_MASK != REGULAR_FILE_MODE) {
+                continue;
+            }
+            let result = repository
+                .merge_file_from_index(&ancestor, &our, &their, Some(&mut options))
+                .map_err(failed)?;
+            let path = PathBuf::from(OsString::from_vec(our.path));
+            let cleaned = match repository.filter_to_odb(&path, result.content()) {
+                Ok(cleaned) => Some(cleaned),
+                Err(error) => {
+                    tracing::warn!(%error, "conflict markers could not be cleaned");
+                    None
+                }
+            };
+            for content in [Some(result.content()), cleaned.as_deref()].into_iter().flatten() {
+                let id =
+                    Oid::hash_object_ext(ObjectType::Blob, content, repository.object_format())
+                        .map_err(failed)?;
+                marked.push((path.clone(), id));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(marked)
+}
+
 // Stock git refuses before mutating when the merge would
 // rewrite a path whose worktree differs from the index.
 fn refuse_overwritten_local_changes(
@@ -438,8 +577,9 @@ fn refuse_overwritten_local_changes(
     for path in &rewritten {
         status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
-    let statuses =
-        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    let statuses = with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))
+    })?;
     let mut overwritten = Vec::new();
     for entry in statuses.iter() {
         if entry.status().intersects(OVERWRITTEN_LOCAL_CHANGES) {

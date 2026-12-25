@@ -52,6 +52,8 @@ const PROVIDER_REMOTE_CASES: [(&str, &str, &str); 4] = [
     (SCP_REMOTE, "git@gitlab.com:exploshot/gitvane.git", "gitlab.com:exploshot/gitvane.git"),
 ];
 const FETCH_FIXTURE: &str = "remotes-fetch";
+const RELATIVE_FIXTURE: &str = "remotes-relative";
+const RELATIVE_BARE_CLONE: &str = "relative-bare.git";
 const PUSH_FIXTURE: &str = "remotes-push";
 const REFUSAL_FIXTURE: &str = "remotes-refusal";
 const FORCE_FIXTURE: &str = "remotes-force";
@@ -485,6 +487,88 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
     }
     assert_eq!(fixture.remote.refname_to_id(TAG_REF).unwrap(), remote);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
+    const SIGNED_MESSAGE: &str =
+        "release\n-----BEGIN PGP SIGNATURE-----\n\niQ==\n-----END PGP SIGNATURE-----\n";
+    const RECORD: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\n";
+    let fixture = BareRemoteFixture::new(ANNOTATED_TAG_FIXTURE);
+    let local = &fixture.local;
+    install_pre_push_hook(local, RECORD);
+    let commit = local.find_object(advance_local(&fixture), None).unwrap();
+    let annotate = |name: &str, target: &git2::Object<'_>, message: &str| {
+        local.tag(name, target, &test_signature(), message, false).unwrap()
+    };
+    let annotated = annotate("annotated", &commit, ANNOTATED_TAG_MESSAGE);
+    let signed = annotate("signed", &commit, SIGNED_MESSAGE);
+    let inner = local.find_object(annotated, None).unwrap();
+    let nested = annotate("nested", &inner, ANNOTATED_TAG_MESSAGE);
+    let light = local.tag_lightweight("light", &commit, false).unwrap();
+    let push = |source: String, destination: String, expected: Option<Oid>| {
+        let request = PushRefspecRequest {
+            source_branch: source,
+            destination_branch: destination,
+            expected_remote_oid: expected.map(|oid| oid.to_string()),
+            ..tag_push_refspec(ANNOTATED_TAG_NAME)
+        };
+        push_refspec_with_checkpoint(
+            repo_path(&fixture),
+            &request,
+            &CountingCredentialSource::default(),
+            &|_| Ok(()),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+    let zero = Oid::ZERO_SHA1.to_string();
+
+    for (name, object) in
+        [("annotated", annotated), ("signed", signed), ("nested", nested), ("light", light)]
+    {
+        let reference = format!("refs/tags/{name}");
+        let outcome = push(reference.clone(), reference.clone(), None).unwrap();
+        assert_eq!(outcome.local_oid, object.to_string(), "{name}");
+        assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), object, "{name}");
+        assert_eq!(
+            fs::read_to_string(local.workdir().unwrap().join("hook-input")).unwrap(),
+            format!("{reference} {object} {reference} {zero}\n")
+        );
+    }
+
+    push(annotated.to_string(), "refs/tags/by-id".to_owned(), None).unwrap();
+    assert_eq!(fixture.remote.refname_to_id("refs/tags/by-id").unwrap(), annotated);
+
+    let reference = "refs/tags/bare".to_owned();
+    local.reference(&reference, annotated, false, FIXTURE_REFLOG).unwrap();
+    push(commit.id().to_string(), reference.clone(), None).unwrap();
+    let error = push(reference.clone(), reference.clone(), None).unwrap_err();
+    assert!(error.to_string().contains("without the tag"), "{error}");
+    assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), commit.id());
+    let error = push(reference.clone(), reference.clone(), Some(annotated));
+    assert!(matches!(error, Err(Error::PushOverwriteRefused { .. })), "{error:?}");
+    push(reference.clone(), reference.clone(), Some(commit.id())).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(&reference).unwrap(), annotated);
+
+    let other = "refs/tags/signed".to_owned();
+    let error = push("refs/tags/annotated".to_owned(), other.clone(), Some(signed));
+    assert!(matches!(error, Err(Error::PushRejected { .. })), "{error:?}");
+    assert_eq!(fixture.remote.refname_to_id(&other).unwrap(), signed);
+
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    for held in [base, signed] {
+        fixture.remote.reference(STUDIO_TRACKING_REF, held, true, FIXTURE_REFLOG).unwrap();
+        let error = push("refs/tags/annotated".to_owned(), STUDIO_TRACKING_REF.to_owned(), None);
+        assert!(matches!(error, Err(Error::PushNonFastForward { .. })), "{error:?}");
+        assert_eq!(fixture.remote.refname_to_id(STUDIO_TRACKING_REF).unwrap(), held);
+    }
+    push("refs/tags/annotated".to_owned(), STUDIO_TRACKING_REF.to_owned(), Some(signed)).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(STUDIO_TRACKING_REF).unwrap(), annotated);
+
+    push("refs/tags/annotated".to_owned(), MAIN_BRANCH.to_owned(), None).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), commit.id());
+    assert!(fixture.remote.find_reference(&format!("refs/tags/{MAIN_BRANCH}")).is_err());
 }
 
 #[test]
@@ -1212,4 +1296,43 @@ fn overwrite_refuses_a_local_tip_moved_after_the_comparison() {
     let outcome = overwrite(&fixture, &request).unwrap();
     assert_eq!(outcome.local_oid, report.local_oid);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), pinned);
+}
+
+#[test]
+fn a_relative_remote_resolves_against_the_repository_like_git() {
+    let fixture = BareRemoteFixture::new(RELATIVE_FIXTURE);
+    let name = fixture.remote.path().file_name().unwrap().to_str().unwrap();
+    let url = format!("../{name}");
+    let local = fixture.local.workdir().unwrap();
+    test_support::git(local, &["remote", "set-url", ORIGIN, &url]);
+    let linked = fixture.root().join(LINKED_REMOTE_WORKTREE);
+    test_support::git(local, &["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let bare = fixture.root().join(RELATIVE_BARE_CLONE);
+    test_support::git(fixture.root(), &["clone", "--bare", name, RELATIVE_BARE_CLONE]);
+    test_support::git(&bare, &["remote", "set-url", ORIGIN, &url]);
+    let tip = fixture.advance_remote().to_string();
+    let source = CountingCredentialSource::default();
+
+    for repository in [bare.as_path(), local, linked.as_path()] {
+        test_support::git(local, &["update-ref", TRACKING_REF, MAIN_REF]);
+        fetch_remote(
+            repository.to_str().unwrap(),
+            &fetch_request(),
+            &source,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        assert_eq!(test_support::git(repository, &["rev-parse", TRACKING_REF]), tip);
+        assert_eq!(test_support::git(repository, &["remote", "get-url", ORIGIN]), url);
+        let fetch_head = test_support::git(repository, &["rev-parse", "--git-path", "FETCH_HEAD"]);
+        let recorded = fs::read_to_string(repository.join(fetch_head)).unwrap();
+        assert!(recorded.contains(&format!("of {url}")), "{recorded}");
+    }
+    test_support::git(local, &["reset", "--hard", TRACKING_REF]);
+    assert_eq!(test_support::git(local, &["rev-parse", "HEAD"]), tip);
+    advance_local(&fixture);
+    let pushed = source.push(&fixture).unwrap();
+    assert_eq!(test_support::git(local, &["ls-remote", ORIGIN, MAIN_REF]), {
+        format!("{}\t{MAIN_REF}", pushed.local_oid)
+    });
 }

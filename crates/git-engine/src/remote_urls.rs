@@ -1,8 +1,12 @@
 use git2::{Config, ErrorCode, ObjectType};
 use shared_errors::Error;
 
-use super::{RemoteEndpoint, classify_remote_url};
-use crate::{GitEnvironmentPolicy, credentials::RemoteScheme, repository::git_err};
+use super::is_filesystem_url;
+use crate::{
+    GitEnvironmentPolicy,
+    credentials::{RemoteIdentity, RemoteScheme},
+    repository::git_err,
+};
 
 const REMOTE: &str = "remote";
 const CONFIG: &str = "config";
@@ -30,9 +34,7 @@ const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured p
 const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
 
 pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
-    Ok(
-        matches!(classify_remote_url(url)?, RemoteEndpoint::Network(identity) if identity.scheme() == RemoteScheme::Ssh),
-    )
+    Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)
 }
 
 pub(super) fn effective_fetch_url(

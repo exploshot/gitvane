@@ -293,9 +293,8 @@ fn new_clone_process(
 
 fn clone_start_failure(error: &Error) -> CloneFailure {
     match error {
-        Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => {
-            CloneFailure::DestinationRefused
-        }
+        Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }
+        | Error::CloneFolderMissing { .. } => CloneFailure::DestinationRefused,
         _ => CloneFailure::DaemonRefused,
     }
 }

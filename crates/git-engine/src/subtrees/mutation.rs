@@ -884,7 +884,7 @@ fn validated_remote_url(
                 return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
             }
             if !matches!(url.scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)
-                && classify_remote_url(&url.display).is_err()
+                && classify_remote_url(&url.display, None).is_err()
             {
                 return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
             }

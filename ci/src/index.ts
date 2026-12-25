@@ -108,6 +108,12 @@ const CARGO_NET_OFFLINE_VALUE = 'true'
 const CARGO_NET_ONLINE_VALUE = 'false'
 const CARGO_DENY_HOME_PATH = '/opt/cargo-deny'
 const CARGO_DENY_HOME_VOLUME = 'ngg-cargo-deny-home'
+const CARGO_DENY_BINARY = `${CARGO_DENY_HOME_PATH}/bin/cargo-deny`
+const ADVISORY_DATABASES = '/tmp/advisory-dbs'
+const ADVISORY_FETCH_STAMP = 'NGG_ADVISORY_FETCHED_AT'
+const ADVISORY_FETCH_ATTEMPTS = 4
+const ADVISORY_FETCH_BACKOFF_SECONDS = 10
+const ADVISORY_FETCH = `attempt=1; until ${CARGO_DENY_BINARY} --all-features fetch db; do if [ "$attempt" -ge ${ADVISORY_FETCH_ATTEMPTS} ]; then echo 'advisory database fetch failed ${ADVISORY_FETCH_ATTEMPTS} times: no advisory verdict, run the lane again when github.com is reachable' >&2; exit 1; fi; sleep $((attempt * ${ADVISORY_FETCH_BACKOFF_SECONDS})); attempt=$((attempt + 1)); done`
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
 const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
@@ -1629,7 +1635,25 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async licenseAuditBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
-    return (await this.licenseNoticesContainer(source, runId, cargoJobs, [])).stdout()
+    const licenses = await (await this.licenseNoticesContainer(source, runId, cargoJobs, [])).stdout()
+    return `${licenses}${await this.advisoryAudit(source, runId, cargoJobs)}`
+  }
+
+  private async advisoryAudit(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+    const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+      .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
+      .withEnvVariable(ADVISORY_FETCH_STAMP, new Date().toISOString())
+      .withExec(['sh', '-ec', ADVISORY_FETCH])
+      .withExec([CARGO_DENY_BINARY, '--locked', '--all-features', 'check', '--disable-fetch', 'advisories'])
+      .withExec(['sh', '-ec', `cp -a "$CARGO_HOME/advisory-dbs" ${ADVISORY_DATABASES}`])
+    return this.withLaneRunId(dag.container().from(PYTHON_IMAGE), runId)
+      .withWorkdir('/src')
+      .withFile('/src/deny.toml', source.file('deny.toml'))
+      .withFile('/src/vendor/PINS.toml', source.file('vendor/PINS.toml'))
+      .withFile('/src/tools/ci/advisories.py', source.file('tools/ci/advisories.py'))
+      .withDirectory(ADVISORY_DATABASES, rust.directory(ADVISORY_DATABASES))
+      .withExec(['python3', 'tools/ci/advisories.py', 'deny.toml', 'vendor/PINS.toml', ADVISORY_DATABASES])
+      .stdout()
   }
 
   private async licenseNoticesContainer(source: Directory, runId: string, cargoJobs: number, inventoryFlags: string[]): Promise<Container> {
@@ -1640,7 +1664,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .sync()
     const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
-      .withExec([`${CARGO_DENY_HOME_PATH}/bin/cargo-deny`, '--locked', '--all-features', 'check', 'licenses', 'bans'])
+      .withExec([CARGO_DENY_BINARY, '--locked', '--all-features', 'check', 'licenses', 'bans'])
       .withExec(['sh', '-ec', `if ${CARGO_DENY_HOME_PATH}/bin/cargo-deny --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check --config /src/deny.toml licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log || { cat /tmp/gpl3-deny.log >&2; exit 1; }`])
       .withExec(['sh', '-ec', 'cargo metadata --locked --format-version=1 --all-features > /tmp/cargo-license-metadata.json'])
     return this.withLaneRunId(dag.container().from(PYTHON_IMAGE), runId)

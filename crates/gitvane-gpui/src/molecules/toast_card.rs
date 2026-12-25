@@ -45,12 +45,13 @@ fn technical_details(
 ) -> AnyElement {
     let color = theme::palette().text_secondary;
     let id = props.id;
+    let chevron = if props.details_open { IconName::ChevronDown } else { IconName::ChevronRight };
     v_flex()
         .text_color(rgb(color))
         .child(
             pressable(
                 layout::inline(px(theme::SPACE_4_PX))
-                    .child(icon_sized(IconName::ChevronRight, IconSize::Tiny, color))
+                    .child(icon_sized(chevron, IconSize::Tiny, color))
                     .child(copy::TOAST_DETAILS),
                 toast_details_id(props.id),
                 press(on_toggle),

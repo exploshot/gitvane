@@ -11,6 +11,7 @@ use shared_types::{
 };
 
 use crate::discard::replaced_by_decomposed_name;
+use crate::external_filter::with_clean_filters;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 
@@ -109,7 +110,9 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
             }
         }
     }
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))?;
+    let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
+    })?;
     let mut blockers = Blockers::default();
     let mut mergeable = true;
     for entry in statuses.iter() {
@@ -502,7 +505,10 @@ fn integration_blockers(
     let mut found = blockers(repo, from, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
-    for entry in repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))?.iter() {
+    let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
+    })?;
+    for entry in statuses.iter() {
         let staged = Status::INDEX_NEW
             | Status::INDEX_MODIFIED
             | Status::INDEX_DELETED

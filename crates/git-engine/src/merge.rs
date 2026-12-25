@@ -150,10 +150,7 @@ fn run_merge(
     Ok(outcome)
 }
 
-fn commit_tree_for_checkout(
-    repo: &Repository,
-    oid: Oid,
-) -> Result<git2::Tree<'_>, Error> {
+fn commit_tree_for_checkout(repo: &Repository, oid: Oid) -> Result<git2::Tree<'_>, Error> {
     match repo.find_commit(oid).and_then(|commit| commit.tree()) {
         Ok(tree) => Ok(tree),
         Err(error) => Err(crate::promisor::object_lookup_error(repo, oid, MERGE, error)?),

@@ -95,7 +95,7 @@ pub use model_lanes::{
     ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneProvenance,
     ModelLaneAdapter, SubscriptionLane, injected_subscription_launch,
 };
-pub use run_clock::{MAX_RUN_USER_WAIT, RunClock, UserWait, longest_run};
+pub use run_clock::{CallUserWait, MAX_RUN_USER_WAIT, RunCall, RunClock, UserWait, longest_run};
 pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, GuestLaunchProfile,
     GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, PreparedEnvironmentKey,

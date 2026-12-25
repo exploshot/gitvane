@@ -270,6 +270,8 @@ mod team_identity;
 mod team_thread_mirror;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../waiting_tool_calls.rs"]
+mod waiting_tool_calls;
 #[path = "../worker_control.rs"]
 mod worker_control;
 #[path = "../worktree_registry.rs"]

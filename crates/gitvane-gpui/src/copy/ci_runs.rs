@@ -1,6 +1,7 @@
+use shared_types::ci_runs::CiRunState;
+
 pub const VIEW_CI: &str = "CI";
 pub const CI_COMMIT_MENU_ACTION: &str = "Show CI runs";
-pub const CI_RUNS_REFRESH: &str = "Refresh";
 pub const CI_APPLY: &str = "Apply";
 pub const CI_CLEAR: &str = "Clear";
 pub const CI_START: &str = "Start run";
@@ -9,6 +10,20 @@ pub const CI_BRANCH_FILTER: &str = "Branch or tag";
 pub const CI_WORKFLOW_FILTER: &str = "Workflow";
 pub const CI_COMMIT_FILTER: &str = "Full commit id";
 pub const CI_ANY_STATE: &str = "Any state";
+
+pub fn ci_state_label(state: CiRunState) -> &'static str {
+    match state {
+        CiRunState::Queued => "Queued",
+        CiRunState::Running => "Running",
+        CiRunState::Success => "Success",
+        CiRunState::Failure => "Failure",
+        CiRunState::Cancelled => "Cancelled",
+        CiRunState::Skipped => "Skipped",
+        CiRunState::Waiting => "Waiting",
+        CiRunState::Unknown => "Unknown",
+    }
+}
+
 pub const CI_UNLINKED: &str = "No CI runs to show";
 pub const CI_UNLINKED_DETAIL: &str = "Link this repository to a provider account, then refresh.";
 pub const CI_LOADING: &str = "Loading CI runs";
@@ -41,6 +56,7 @@ pub const CI_JOB_LOADING_RUN: &str = "Loading a CI run";
 pub const CI_JOB_LOADING_WORKFLOWS: &str = "Reading CI workflows";
 pub const CI_JOB_SENDING: &str = "Sending a CI request";
 pub const CI_LOAD_FAILED: &str = "Could not load CI runs";
+pub const CI_LOAD_FAILED_DETAIL: &str = "The reason is in Messages. Refresh to try again.";
 pub const CI_RUN_FAILED: &str = "Could not load the CI run";
 pub const CI_GRAPH_FAILED: &str = "Could not read how the jobs depend on each other";
 pub const CI_WORKFLOWS_FAILED: &str = "Could not read the CI workflows";
@@ -55,3 +71,7 @@ pub const CI_REASON_NOTHING_FAILED: &str = "No job of this run failed";
 pub const CI_REASON_SENDING: &str = "A request is being sent";
 pub const CI_REASON_NO_LOG: &str = "A trigger job has no log";
 pub const CI_JOBS: &str = "Jobs";
+
+pub fn ci_action_blocked(action: &str, reason: &str) -> String {
+    format!("{action}: {reason}")
+}

@@ -4,9 +4,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconName, ScrollRegion, TextInput, diff_line, flow_rows, flow_window, flow_window_after,
-    hover_wash, icon, muted_text, press, pressable, scrollbar_frame, section_title, selected_wash,
-    status_code,
+    IconName, ScrollRegion, TextInput, TooltipExt, diff_line, flow_rows, flow_window,
+    flow_window_after, hover_wash, icon, muted_text, press, pressable, scrollbar_frame,
+    section_title, selected_wash, status_code,
 };
 use crate::copy;
 use crate::element_ids::SCROLL_FRAME_SUFFIX;
@@ -105,12 +105,20 @@ fn scrolling(id: SharedString, body: impl IntoElement) -> impl IntoElement {
 }
 
 fn pane_frame(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+    let title: SharedString = title.into();
     v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .border_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().px_2().py_1().child(section_title(title.into()).truncate()))
+        .child(
+            div()
+                .id(title.clone())
+                .px_2()
+                .py_1()
+                .hint(title.clone())
+                .child(section_title(title).truncate()),
+        )
         .child(v_flex().flex_1().min_h_0().child(body))
 }

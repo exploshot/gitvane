@@ -80,14 +80,14 @@ use crate::messages::{
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
-    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
-    CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
-    CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
-    ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter, ContextAction,
-    ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
-    DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
-    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
+    CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
+    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles,
+    CompareForm, ComposerField, ComposerModel, ComposerRefusal, ConflictsModel, ContainsFilter,
+    ContextAction, ContextIntent, ContextLoad, DependencyConfigDialog, DependencyInsightsModel,
+    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus,
+    DiscardTarget, DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn,
+    GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
     HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
     IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
     LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
@@ -97,11 +97,11 @@ use crate::model::{
     RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
-    RunDraft, SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState,
-    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
+    StashCommand, StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu,
+    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
@@ -493,7 +493,7 @@ pub struct RepositoryView {
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     noticed: NoticedComposer,
     commit_prefix: Option<String>,
-    working_scrolls: [ScrollHandle; SECTION_COUNT],
+    working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
@@ -780,7 +780,7 @@ impl RepositoryView {
             ownership_subscription: None,
             noticed: NoticedComposer::QUIET,
             commit_prefix: None,
-            working_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
+            working_scroll: ScrollHandle::new(),
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
@@ -1273,6 +1273,9 @@ impl RepositoryView {
                 self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
                 self.resolve_picture_origin(cx);
+                if self.subview == RepositorySubview::Ci {
+                    self.ci_action(CiViewAction::Reload, cx);
+                }
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),

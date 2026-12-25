@@ -72,7 +72,7 @@ pub const STORAGE_REFRESH_DETAIL: &str = "Row counts are a snapshot";
 pub const STORAGE_REFRESH: &str = "Refresh";
 pub const STORAGE_UNAVAILABLE: &str = "The cache database is not open";
 pub const JOB_REFRESHING_STORAGE: &str = "Reading storage identity";
-pub const TOKEN_PERSONAL: &str = "personal access token";
+pub const TOKEN_PERSONAL: &str = "Personal access token";
 pub const TOKEN_OAUTH: &str = "OAuth";
 pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
 
@@ -139,6 +139,7 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GitAccounts => "Accounts & trackers",
         ManagedPage::TeamSpace => "Team space",
         ManagedPage::ModelProviders => "Model providers",
+        ManagedPage::AiHelp => "AI help",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",

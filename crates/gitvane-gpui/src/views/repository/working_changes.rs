@@ -123,9 +123,9 @@ impl RepositoryView {
         if let Some(index) = self.shown().move_target(movement) {
             self.select_working(index, cx);
             if self.shown().is_selected(index)
-                && let Some((slot, position)) = self.shown().section_position(index)
+                && let Some(position) = self.shown().list_position(index)
             {
-                reveal_row(&self.working_scrolls[slot], position, theme::COMMIT_ROW_HEIGHT_PX);
+                reveal_row(&self.working_scroll, position, theme::COMMIT_ROW_HEIGHT_PX);
             }
             cx.stop_propagation();
         }
@@ -707,7 +707,7 @@ impl RepositoryView {
             &WorkingTree {
                 model: self.shown(),
                 ownership: self.inspected.is_none().then_some(&self.ownership),
-                scrolls: &self.working_scrolls,
+                scroll: &self.working_scroll,
                 title: self.working_title(),
                 path: self.working_path_line(),
             },

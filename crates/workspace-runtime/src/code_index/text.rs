@@ -90,7 +90,7 @@ pub(super) fn terms_of(text: &str) -> Vec<String> {
     terms
 }
 
-fn word_parts(word: &str) -> Vec<&str> {
+pub(super) fn word_parts(word: &str) -> Vec<&str> {
     let characters: Vec<(usize, char)> = word.char_indices().collect();
     let mut parts = Vec::new();
     let mut start = 0;

@@ -13,6 +13,8 @@ mod agent_run_choice_migration;
 mod agent_run_process_identity;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
+#[path = "../ai_help_settings.rs"]
+mod ai_help_settings;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
 #[path = "../support/bus_seed.rs"]
@@ -73,6 +75,8 @@ mod jira_progress_window_migration;
 mod jira_triage;
 #[path = "../job_sequence_ledger.rs"]
 mod job_sequence_ledger;
+#[path = "../late_review_delivery_migration.rs"]
+mod late_review_delivery_migration;
 #[path = "../lease_ledger.rs"]
 mod lease_ledger;
 #[path = "../support/legacy_records.rs"]

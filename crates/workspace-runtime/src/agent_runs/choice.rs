@@ -2,6 +2,9 @@ use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
+use crate::tool_permissions::{
+    ToolGroup, ToolPermissions, set_tool_permission, show_tool_permissions,
+};
 
 use super::*;
 
@@ -86,6 +89,21 @@ impl RunServices {
             self.scope.admit(Path::new(path))?.common(),
             choice,
         )
+    }
+
+    pub async fn tool_permissions(&self, path: &str) -> Result<ToolPermissions> {
+        let admission = self.scope.admit(Path::new(path))?;
+        show_tool_permissions(self.store.as_ref(), admission.common()).await
+    }
+
+    pub fn set_tool_permission(
+        &self,
+        path: &str,
+        group: ToolGroup,
+        permission: ToolPermission,
+    ) -> Result<()> {
+        let admission = self.scope.admit(Path::new(path))?;
+        set_tool_permission(self.store.as_ref(), admission.common(), group, permission)
     }
 
     pub fn confirm_fork_run(&self, path: &str, head_commit: &str) -> Result<()> {

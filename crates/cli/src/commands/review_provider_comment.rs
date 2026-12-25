@@ -56,6 +56,8 @@ const ACTION_COMMENT: &str = "comment";
 const ACTION_APPROVE: &str = "approve";
 const ACTION_REQUEST_CHANGES: &str = "request-changes";
 const DEFAULT_KIND: &str = "review-thread-comment";
+const PENDING_REVIEW_DELETE_WARNING: &str =
+    "warning\ton GitHub this deletes the whole pending review and its drafted comments\n";
 const KIND_REVIEW_SUMMARY: &str = "review-summary";
 const KIND_ISSUE_COMMENT: &str = "issue-comment";
 
@@ -419,6 +421,9 @@ fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
         }
         ProviderCommentWrite::Delete(request) => {
             text.push_str(&format!("kind\t{}\n", comment_kind_label(request.kind)));
+            if request.kind == ProviderCommentKind::ReviewSummary {
+                text.push_str(PENDING_REVIEW_DELETE_WARNING);
+            }
         }
         _ => {}
     }

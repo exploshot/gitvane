@@ -483,7 +483,7 @@ fn reverting_a_renamed_file_restores_the_old_path_and_names_the_backup() {
 }
 
 #[test]
-fn reverting_a_file_with_an_unsupported_filter_driver_is_refused() {
+fn reverting_a_filtered_file_in_an_agent_worktree_is_refused() {
     let scratch = scratch(
         "revert-foreign-filter",
         &[(ALPHA, "old\0binary"), (".gitattributes", "*.txt filter=madeup\n")],
@@ -492,6 +492,7 @@ fn reverting_a_file_with_an_unsupported_filter_driver_is_refused() {
     let new = commit_step(&scratch, None, Some((ALPHA, "new\0binary")));
     let mut config = Repository::open(&scratch.path).unwrap().config().unwrap();
     config.set_str("filter.madeup.smudge", "cat").unwrap();
+    std::fs::write(scratch.path.join(".git/gitvane-agent-run"), "").unwrap();
 
     let outcome = git_engine::revert_file(repo_argument(&scratch), Some(&old), &new, ALPHA, ALPHA);
 
@@ -518,4 +519,38 @@ fn reverting_a_file_below_a_submodule_is_refused() {
 
     assert_revert_refused(outcome, shared_errors::RevertFileRefusal::InsideRepository);
     assert!(!module.exists());
+}
+
+#[test]
+fn a_failing_required_filter_leaves_every_file_of_a_patch_as_it_was() {
+    let scratch = scratch(
+        "patch-failing-filter",
+        &[(ALPHA, "one\ntwo\n"), (BETA, "one\ntwo\n"), (".gitattributes", "*.txt filter=half\n")],
+    );
+    write_file(&scratch.path, ALPHA, "ONE\ntwo\n");
+    write_file(&scratch.path, BETA, "ONE\ntwo\n");
+    let patch = patch_from_workdir(&scratch);
+    write_file(&scratch.path, ALPHA, "one\ntwo\n");
+    write_file(&scratch.path, BETA, "one\ntwo\n");
+    let mut config = Repository::open(&scratch.path).unwrap().config().unwrap();
+    config.set_str("filter.half.clean", "cat").unwrap();
+    config.set_str("filter.half.smudge", "test %f != beta.txt && cat").unwrap();
+    config.set_bool("filter.half.required", true).unwrap();
+
+    apply_patch(repo_argument(&scratch), request(&patch)).expect_err("the smudge filter fails");
+
+    assert_eq!(read_file(&scratch, ALPHA), "one\ntwo\n");
+    assert_eq!(read_file(&scratch, BETA), "one\ntwo\n");
+}
+
+#[test]
+fn a_patch_without_a_mode_takes_the_mode_of_the_file_on_disk() {
+    let scratch = scratch("patch-without-mode", &[(ALPHA, ALPHA_BASE)]);
+    let patch = format!(
+        "diff --git a/{ALPHA} b/{ALPHA}\n--- a/{ALPHA}\n+++ b/{ALPHA}\n@@ -1,3 +1,3 @@\n alpha one\n-alpha two\n+alpha patched\n alpha three\n"
+    );
+
+    apply_patch(repo_argument(&scratch), request(&patch)).expect("the patch applies");
+
+    assert_eq!(read_file(&scratch, ALPHA), ALPHA_PATCHED);
 }

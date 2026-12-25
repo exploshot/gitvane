@@ -127,21 +127,6 @@ pub(crate) fn list(
         .collect()
 }
 
-pub(crate) fn list_plain(
-    snapshot: &Snapshot,
-    keyspace: &BlobKeyspace,
-    prefix: &RecordKey,
-) -> Result<Vec<DurableBlob>> {
-    list(
-        snapshot,
-        keyspace,
-        prefix,
-        DURABLE_RECORD_LIST_LIMIT,
-        DURABLE_RECORD_BUDGET_BYTES,
-        DURABLE_RECORD_BUDGET_BYTES,
-    )
-}
-
 pub(crate) fn count(
     snapshot: &Snapshot,
     keyspace: &BlobKeyspace,

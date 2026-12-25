@@ -17,6 +17,7 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::tool_permissions::{ToolPermission, effective_configuration, host_grant};
 use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
@@ -71,9 +72,7 @@ use shared_types::agent_tooling::{
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
-use shared_types::repository_configuration::{
-    EffectiveConfiguration, ResolutionContext, resolve_configuration,
-};
+use shared_types::repository_configuration::{EffectiveConfiguration, ResolutionContext};
 use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::fs::File;
 use std::future::Future;

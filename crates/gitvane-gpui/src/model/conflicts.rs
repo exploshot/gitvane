@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use shared_types::{
-    BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictResolution,
-    ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
+    BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictHunk,
+    ConflictResolution, ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
 };
 
 use super::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, text_emphases};
@@ -63,6 +63,13 @@ pub struct PaneLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct HunkPanes {
+    ancestor: PaneText,
+    ours: PaneText,
+    theirs: PaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictFile {
     pub path: String,
     pub ancestor: PaneText,
@@ -75,6 +82,8 @@ pub struct ConflictFile {
     workdir_oid: Option<String>,
     titles: [String; 2],
     hunk: usize,
+    hunk_panes: Vec<HunkPanes>,
+    pub unverified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +144,7 @@ pub struct ResultEditor {
     base: Vec<String>,
     ranges: Vec<Range<usize>>,
     theirs: Vec<Vec<String>>,
+    unterminated: [bool; 2],
     picks: Vec<Option<HunkChoice>>,
     edited: Option<HandEdit>,
 }
@@ -250,6 +260,31 @@ fn chosen_text(ours: &[String], theirs: &[String], pick: Option<&HunkChoice>) ->
     }
 }
 
+fn last_taken(
+    theirs: &[String],
+    ours: &[String],
+    pick: Option<&HunkChoice>,
+) -> Option<ConflictSide> {
+    match pick? {
+        HunkChoice::Side(side) => Some(*side),
+        HunkChoice::Both(ConflictSide::Ours) if theirs.is_empty() => Some(ConflictSide::Ours),
+        HunkChoice::Both(ConflictSide::Ours) => Some(ConflictSide::Theirs),
+        HunkChoice::Both(ConflictSide::Theirs) if ours.is_empty() => Some(ConflictSide::Theirs),
+        HunkChoice::Both(ConflictSide::Theirs) => Some(ConflictSide::Ours),
+        HunkChoice::Neither => None,
+        HunkChoice::Lines(selection) if selection.theirs.contains(&true) => {
+            Some(ConflictSide::Theirs)
+        }
+        HunkChoice::Lines(selection) => {
+            selection.ours.contains(&true).then_some(ConflictSide::Ours)
+        }
+    }
+}
+
+fn lacks_final_newline(blob: &Option<ConflictBlob>) -> bool {
+    content(blob).and_then(<[u8]>::last).is_some_and(|byte| *byte != b'\n')
+}
+
 fn lines_of(bytes: &[u8]) -> Option<Vec<String>> {
     let text = std::str::from_utf8(bytes).ok()?;
     Some(text.split_inclusive(LINE_BREAK).map(str::to_owned).collect())
@@ -271,7 +306,30 @@ impl ResultEditor {
         }
         let theirs =
             conflict.hunks.iter().map(|hunk| lines_of(&hunk.theirs)).collect::<Option<Vec<_>>>()?;
-        Some(Self { picks: vec![None; ranges.len()], base, ranges, theirs, edited: None })
+        let unterminated =
+            [lacks_final_newline(&conflict.ours), lacks_final_newline(&conflict.theirs)];
+        let picks = vec![None; ranges.len()];
+        Some(Self { picks, base, ranges, theirs, unterminated, edited: None })
+    }
+
+    fn taken_text(
+        &self,
+        range: &Range<usize>,
+        theirs: &[String],
+        pick: Option<&HunkChoice>,
+    ) -> String {
+        let ours = &self.base[range.clone()];
+        let mut text = chosen_text(ours, theirs, pick);
+        let ends_the_file = range.end == self.base.len();
+        let open_end =
+            last_taken(theirs, ours, pick).is_some_and(|side| self.unterminated[side_index(side)]);
+        if ends_the_file && open_end && text.ends_with(LINE_BREAK) {
+            text.pop();
+            if text.ends_with('\r') {
+                text.pop();
+            }
+        }
+        text
     }
 
     pub fn lines(&self, hunk: usize) -> Option<(&[String], &[String])> {
@@ -293,7 +351,7 @@ impl ResultEditor {
         for ((range, theirs), pick) in self.ranges.iter().zip(&self.theirs).zip(&self.picks) {
             text.extend(self.base[next..range.start].iter().map(String::as_str));
             let start = text.len();
-            text.push_str(&chosen_text(&self.base[range.clone()], theirs, pick.as_ref()));
+            text.push_str(&self.taken_text(range, theirs, pick.as_ref()));
             places.push(Some(start..text.len()));
             next = range.end;
         }
@@ -318,12 +376,14 @@ impl ResultEditor {
     }
 
     fn is_edited(&self, index: usize) -> bool {
-        let (Some(edit), Some((ours, theirs))) = (&self.edited, self.lines(index)) else {
+        let (Some(edit), Some((_, theirs)), Some(hunk)) =
+            (&self.edited, self.lines(index), self.ranges.get(index))
+        else {
             return false;
         };
         match (edit.places.get(index), self.picks.get(index)) {
             (Some(Some(range)), Some(pick)) => {
-                edit.text[range.clone()] != chosen_text(ours, theirs, pick.as_ref())
+                edit.text[range.clone()] != self.taken_text(hunk, theirs, pick.as_ref())
             }
             (place, _) => place.is_some(),
         }
@@ -489,6 +549,18 @@ impl ConflictFile {
         self.hunk
     }
 
+    pub fn shown_ancestor(&self) -> &PaneText {
+        self.hunk_panes.get(self.hunk).map_or(&self.ancestor, |panes| &panes.ancestor)
+    }
+
+    pub fn shown(&self, side: ConflictSide) -> &PaneText {
+        let panes = self.hunk_panes.get(self.hunk);
+        match side {
+            ConflictSide::Ours => panes.map_or(&self.ours, |panes| &panes.ours),
+            ConflictSide::Theirs => panes.map_or(&self.theirs, |panes| &panes.theirs),
+        }
+    }
+
     pub fn hunk_position(&self) -> Option<(usize, usize)> {
         let total = self.editor.as_ref()?.hunks();
         (total > 0).then_some((self.hunk + 1, total))
@@ -565,14 +637,14 @@ pub struct ConflictsModel {
 
 fn pane(
     language: Option<SyntaxLanguage>,
-    blob: Option<&ConflictBlob>,
+    content: Option<&[u8]>,
     ranges: &[(usize, usize)],
     marked: DiffLineOrigin,
 ) -> PaneText {
-    let Some(blob) = blob else {
+    let Some(content) = content else {
         return PaneText::Absent;
     };
-    let Ok(text) = std::str::from_utf8(&blob.content) else {
+    let Ok(text) = std::str::from_utf8(content) else {
         return PaneText::Binary;
     };
     let lines = text
@@ -593,19 +665,61 @@ fn pane(
     PaneText::Lines(lines)
 }
 
+fn span(text: &PaneText, start: usize, end: usize) -> PaneText {
+    match text {
+        PaneText::Lines(lines) => {
+            PaneText::Lines(lines.iter().take(end).skip(start).cloned().collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn hunk_ancestor(language: Option<SyntaxLanguage>, content: &[u8]) -> PaneText {
+    let mut text = pane(language, Some(content), &[], DiffLineOrigin::Context);
+    if let PaneText::Lines(lines) = &mut text {
+        lines.iter_mut().for_each(|line| line.number = None);
+    }
+    text
+}
+
+fn content(blob: &Option<ConflictBlob>) -> Option<&[u8]> {
+    blob.as_ref().map(|blob| blob.content.as_slice())
+}
+
 fn file(conflict: &MergeConflict) -> ConflictFile {
     let language = syntax_language(&conflict.path);
+    let editor = ResultEditor::new(conflict);
+    let verified: &[ConflictHunk] = match &editor {
+        Some(_) => &conflict.hunks,
+        None => &[],
+    };
     let ours: Vec<(usize, usize)> =
-        conflict.hunks.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
+        verified.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
-        conflict.hunks.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
+        verified.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
+    let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
+    let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
+    let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let hunk_panes = verified
+        .iter()
+        .map(|hunk| HunkPanes {
+            ancestor: match &hunk.ancestor {
+                Some(content) => hunk_ancestor(language, content),
+                None => ancestor.clone(),
+            },
+            ours: span(&ours, hunk.ours_start, hunk.ours_end),
+            theirs: span(&theirs, hunk.theirs_start, hunk.theirs_end),
+        })
+        .collect();
     ConflictFile {
         path: conflict.path.clone(),
-        ancestor: pane(language, conflict.ancestor.as_ref(), &[], DiffLineOrigin::Context),
-        ours: pane(language, conflict.ours.as_ref(), &ours, DiffLineOrigin::Deletion),
-        theirs: pane(language, conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
+        ancestor,
+        ours,
+        theirs,
+        hunk_panes,
         choice: None,
-        editor: ResultEditor::new(conflict),
+        unverified: editor.is_none() && !conflict.hunks.is_empty(),
+        editor,
         case: ConflictCase::of(conflict),
         ancestor_present: conflict.ancestor.is_some(),
         workdir_oid: conflict.workdir_oid.clone(),

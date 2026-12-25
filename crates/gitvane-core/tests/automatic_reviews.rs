@@ -50,7 +50,7 @@ async fn fixture(enabled: bool) -> Fixture {
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
             host: ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com".to_owned(),
+            origin: "https://github.com:443".to_owned(),
             remote_account_id: "1001".to_owned(),
             credential_reference: CredentialReference::parse(CREDENTIAL).unwrap(),
             login: None,

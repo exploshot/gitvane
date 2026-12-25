@@ -446,12 +446,12 @@ enum Pending {
     RemoveWorktreeWithBranch(usize),
     Prune,
     BreakLease(usize),
-    DropStash(usize),
-    RemoveBranch(usize),
+    DropStash,
+    RemoveBranch,
     RemoveSelectedBranches,
-    RemoveSubmodule(usize),
-    CheckoutSubmoduleCommit(usize),
-    RemoveRemote(usize),
+    RemoveSubmodule,
+    CheckoutSubmoduleCommit,
+    RemoveRemote,
     RebindTeamDocuments,
 }
 
@@ -476,7 +476,7 @@ pub struct ManagementModel {
     health: HealthControls,
     remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
-    pending_path: Option<String>,
+    pending_subject: Option<String>,
     consequence: Option<TrackedConsequence>,
     consequence_generation: u64,
 }
@@ -634,17 +634,23 @@ impl ManagementModel {
 
     pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) -> Option<usize> {
         self.submodules = Some(listing);
+        if self.pending == Some(Pending::RemoveSubmodule) && self.pending_submodule().is_none() {
+            self.cancel();
+        }
         let inspected = self.inspection.as_ref()?;
         let live = self.submodules.as_ref().and_then(Listing::listed).and_then(|listing| {
             listing.entries.iter().position(|entry| entry.path == inspected.entry.path)
         });
         let Some(index) = live else {
-            self.inspection = None;
+            self.close_inspection();
             return None;
         };
         let current = self.submodule_entry(index)?;
         if *current == inspected.entry {
             return None;
+        }
+        if self.pending == Some(Pending::CheckoutSubmoduleCommit) {
+            self.cancel();
         }
         self.inspection = None;
         Some(index)
@@ -676,13 +682,15 @@ impl ManagementModel {
     }
 
     pub fn close_inspection(&mut self) {
-        self.inspection = None;
+        let inspected = self.inspection.take().map(|inspection| inspection.entry.path);
         self.history = SubmoduleHistory::default();
-        if matches!(
-            self.pending,
-            Some(Pending::CheckoutSubmoduleCommit(_) | Pending::RemoveSubmodule(_))
-        ) {
-            self.pending = None;
+        let orphaned = match self.pending {
+            Some(Pending::CheckoutSubmoduleCommit) => true,
+            Some(Pending::RemoveSubmodule) => self.pending_subject == inspected,
+            _ => false,
+        };
+        if orphaned {
+            self.cancel();
         }
     }
 
@@ -747,6 +755,9 @@ impl ManagementModel {
     pub fn set_hygiene(&mut self, report: BranchHygieneReport) {
         self.health.selected.clear();
         self.hygiene = Some(report);
+        if self.pending == Some(Pending::RemoveBranch) && self.pending_branch().is_none() {
+            self.cancel();
+        }
     }
 
     pub fn health_base(&self) -> Option<&str> {
@@ -875,13 +886,13 @@ impl ManagementModel {
     }
 
     fn request_worktree(&mut self, pending: Pending, index: usize) {
-        self.pending_path = self.worktree_path(index).map(str::to_owned);
+        self.pending_subject = self.worktree_path(index).map(str::to_owned);
         self.pending = Some(pending);
     }
 
     fn pending_worktree(&self, index: usize) -> Option<&Worktree> {
         let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
-        (self.pending_path.as_deref() == Some(worktree.path.as_str())).then_some(worktree)
+        (self.pending_subject.as_deref() == Some(worktree.path.as_str())).then_some(worktree)
     }
 
     pub fn request_removal(&mut self, index: usize) {
@@ -986,12 +997,12 @@ impl ManagementModel {
             }
             Pending::Prune => !self.leases_confirmed(),
             Pending::BreakLease(index) => self.pending_worktree(index).is_none(),
-            Pending::DropStash(_)
-            | Pending::RemoveBranch(_)
+            Pending::DropStash
+            | Pending::RemoveBranch
             | Pending::RemoveSelectedBranches
-            | Pending::RemoveSubmodule(_)
-            | Pending::CheckoutSubmoduleCommit(_)
-            | Pending::RemoveRemote(_)
+            | Pending::RemoveSubmodule
+            | Pending::CheckoutSubmoduleCommit
+            | Pending::RemoveRemote
             | Pending::RebindTeamDocuments => false,
         }
     }
@@ -1025,26 +1036,62 @@ impl ManagementModel {
             .collect()
     }
 
-    pub fn request_drop(&mut self, index: usize) {
-        self.pending = Some(Pending::DropStash(index));
+    pub fn request_drop(&mut self, index: usize, stashes: &[StashEntry]) {
+        self.pending_subject = stashes.get(index).map(|stash| stash.oid.clone());
+        self.pending = Some(Pending::DropStash);
     }
 
     pub fn request_submodule_removal(&mut self, index: usize) {
-        self.pending = Some(Pending::RemoveSubmodule(index));
+        self.pending_subject = self.submodule_path(index);
+        self.pending = Some(Pending::RemoveSubmodule);
     }
 
     pub fn request_submodule_checkout(&mut self, index: usize) {
         if self.checkout_target(index).is_some() {
-            self.pending = Some(Pending::CheckoutSubmoduleCommit(index));
+            self.pending_subject = self.submodule_path(index);
+            self.pending = Some(Pending::CheckoutSubmoduleCommit);
         }
     }
 
     pub fn request_branch_removal(&mut self, index: usize) {
-        self.pending = Some(Pending::RemoveBranch(index));
+        self.pending_subject = self.health_row_at(index).map(|row| row.branch_name.clone());
+        self.pending = Some(Pending::RemoveBranch);
     }
 
     pub fn request_remote_removal(&mut self, index: usize) {
-        self.pending = Some(Pending::RemoveRemote(index));
+        self.pending_subject = self.remotes.get(index).map(|remote| remote.name.clone());
+        self.pending = Some(Pending::RemoveRemote);
+    }
+
+    fn pending_stash<'a>(&self, stashes: &'a [StashEntry]) -> Option<&'a StashEntry> {
+        stashes.iter().find(|stash| self.pending_subject.as_ref() == Some(&stash.oid))
+    }
+
+    fn pending_remote(&self) -> Option<&RemoteEntry> {
+        self.remotes.iter().find(|remote| self.pending_subject.as_ref() == Some(&remote.name))
+    }
+
+    fn pending_branch(&self) -> Option<(usize, &BranchHealthRow)> {
+        let rows = &self.hygiene.as_ref()?.health.as_ref()?.rows;
+        rows.iter()
+            .enumerate()
+            .find(|(_, row)| self.pending_subject.as_ref() == Some(&row.branch_name))
+    }
+
+    fn pending_submodule(&self) -> Option<usize> {
+        let entries = &self.submodules.as_ref()?.listed()?.entries;
+        entries.iter().position(|entry| self.pending_subject.as_ref() == Some(&entry.path))
+    }
+
+    pub fn retire_pending(&mut self, stashes: &[StashEntry]) {
+        let gone = match self.pending {
+            Some(Pending::DropStash) => self.pending_stash(stashes).is_none(),
+            Some(Pending::RemoveRemote) => self.pending_remote().is_none(),
+            _ => false,
+        };
+        if gone {
+            self.cancel();
+        }
     }
 
     pub fn pending_refusal(&self) -> &'static str {
@@ -1066,7 +1113,7 @@ impl ManagementModel {
 
     pub fn cancel(&mut self) {
         self.pending = None;
-        self.pending_path = None;
+        self.pending_subject = None;
         self.consequence = None;
     }
 
@@ -1116,8 +1163,8 @@ impl ManagementModel {
                     copy::lease_detail(&lease.owner, &lease.task_id),
                 )
             }
-            Pending::DropStash(index) => {
-                let stash = stashes.get(index)?;
+            Pending::DropStash => {
+                let stash = self.pending_stash(stashes)?;
                 (
                     copy::DROP_STASH_TITLE,
                     copy::DROP_STASH_WARNING,
@@ -1125,23 +1172,26 @@ impl ManagementModel {
                     copy::drop_subject(&stash_label(stash)),
                 )
             }
-            Pending::RemoveSubmodule(index) => (
+            Pending::RemoveSubmodule => (
                 copy::REMOVE_SUBMODULE_TITLE,
                 copy::REMOVE_SUBMODULE_WARNING,
                 copy::ACTION_REMOVE,
-                copy::remove_submodule_subject(&self.submodule_path(index)?),
+                copy::remove_submodule_subject(&self.submodule_path(self.pending_submodule()?)?),
             ),
-            Pending::CheckoutSubmoduleCommit(index) => (
-                copy::CHECKOUT_SUBMODULE_TITLE,
-                copy::CHECKOUT_SUBMODULE_WARNING,
-                copy::SUBMODULE_CHECKOUT_COMMIT,
-                copy::checkout_submodule_subject(
-                    &self.submodule_path(index)?,
-                    &short_oid(&self.checkout_target(index)?),
-                ),
-            ),
-            Pending::RemoveRemote(index) => {
-                let remote = self.remotes.get(index)?;
+            Pending::CheckoutSubmoduleCommit => {
+                let index = self.pending_submodule()?;
+                (
+                    copy::CHECKOUT_SUBMODULE_TITLE,
+                    copy::CHECKOUT_SUBMODULE_WARNING,
+                    copy::SUBMODULE_CHECKOUT_COMMIT,
+                    copy::checkout_submodule_subject(
+                        &self.submodule_path(index)?,
+                        &short_oid(&self.checkout_target(index)?),
+                    ),
+                )
+            }
+            Pending::RemoveRemote => {
+                let remote = self.pending_remote()?;
                 (
                     copy::REMOVE_REMOTE_TITLE,
                     copy::REMOVE_REMOTE_WARNING,
@@ -1163,8 +1213,8 @@ impl ManagementModel {
                     ),
                 )
             }
-            Pending::RemoveBranch(index) => {
-                let row = self.health_row_at(index)?;
+            Pending::RemoveBranch => {
+                let (_, row) = self.pending_branch()?;
                 (
                     copy::REMOVE_BRANCH_TITLE,
                     copy::REMOVE_BRANCH_WARNING,
@@ -1220,16 +1270,18 @@ impl ManagementModel {
                 failure: copy::WORKTREES_PRUNE_FAILED,
             }),
             Pending::BreakLease(_) | Pending::RebindTeamDocuments => None,
-            Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
-            Pending::RemoveBranch(index) => self.branch_removal_plan(index),
+            Pending::DropStash => self.pending_stash(stashes).map(drop_stash_plan),
+            Pending::RemoveBranch => {
+                self.pending_branch().and_then(|(index, _)| self.branch_removal_plan(index))
+            }
             Pending::RemoveSelectedBranches => None,
-            Pending::RemoveRemote(index) => self.remotes.get(index).map(remove_remote_plan),
-            Pending::RemoveSubmodule(index) => {
-                self.submodule_plan(ManagementAction::RemoveSubmodule(index))
-            }
-            Pending::CheckoutSubmoduleCommit(index) => {
+            Pending::RemoveRemote => self.pending_remote().map(remove_remote_plan),
+            Pending::RemoveSubmodule => self
+                .pending_submodule()
+                .and_then(|index| self.submodule_plan(ManagementAction::RemoveSubmodule(index))),
+            Pending::CheckoutSubmoduleCommit => self.pending_submodule().and_then(|index| {
                 self.submodule_plan(ManagementAction::CheckoutSubmoduleCommit(index))
-            }
+            }),
         }
     }
 

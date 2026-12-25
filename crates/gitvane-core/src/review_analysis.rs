@@ -476,7 +476,11 @@ async fn ensure_review_pull_request(
         },
         is_stacked: request.native_stack.as_ref().map(|_| true),
         changes_count,
-        head_ref_name: request.source.branch_name().map(str::to_owned),
+        head_ref_name: request
+            .source
+            .branch_name()
+            .filter(|_| !request.from_fork)
+            .map(str::to_owned),
         base_ref_name: Some(request.target.ref_name),
         ..Default::default()
     };

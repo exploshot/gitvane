@@ -7,7 +7,7 @@ use gitvane_gpui::element_ids::{
     conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
+    ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
 };
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
@@ -15,7 +15,7 @@ use gitvane_gpui::views::AppShell;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
-    MergeConflict,
+    ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
 };
 use tokio::runtime::Runtime;
 
@@ -202,6 +202,124 @@ fn mount_with_a_conflicting_line<'a>(
     click_support::click(window, CONFLICT_OURS_ID.to_owned());
     support::redraw(window);
     (shell, window)
+}
+
+const MERGED_VIEW: &[u8] = b"a\nours\nfrom-theirs\n";
+
+fn one_sided_merge() -> MergeConflict {
+    let mut only = hunk(b"ours\n", b"theirs\n");
+    only.ancestor = Some(b"base\n".to_vec());
+    (only.ours_start, only.ours_end) = (1, 2);
+    (only.theirs_start, only.theirs_end) = (1, 2);
+    let mut conflict = fixture_conflict(vec![only], MERGED_VIEW, vec![(1, 2)]);
+    conflict.ancestor = Some(blob(b"a\nbase\nold\n"));
+    conflict.ours = Some(blob(b"a\nours\nold\n"));
+    conflict.theirs = Some(blob(b"a\ntheirs\nfrom-theirs\n"));
+    conflict
+}
+
+fn texts(pane: &PaneText) -> Vec<&str> {
+    match pane {
+        PaneText::Lines(lines) => lines.iter().map(|line| line.text.as_str()).collect(),
+        PaneText::Binary | PaneText::Absent => Vec::new(),
+    }
+}
+
+fn written(model: &ConflictsModel) -> ConflictResolutionChoice {
+    let mut resolutions = model.resolutions().expect("resolved");
+    assert_eq!(resolutions.len(), 1);
+    resolutions.remove(0).choice
+}
+
+#[test]
+fn verified_hunks_show_and_take_one_hunk_and_keep_the_merged_lines() {
+    let mut model = model_of(one_sided_merge());
+    let file = model.selected().expect("file");
+    assert!(!file.unverified);
+    assert_eq!(texts(file.shown(ConflictSide::Ours)), ["ours"]);
+    assert_eq!(texts(file.shown(ConflictSide::Theirs)), ["theirs"]);
+    assert_eq!(texts(file.shown_ancestor()), ["base"]);
+
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
+    assert!(matches!(
+        written(&model),
+        ConflictResolutionChoice::Merged { content } if content == b"a\ntheirs\nfrom-theirs\n"
+    ));
+
+    assert!(model.choose(ConflictSide::Theirs));
+    assert!(matches!(written(&model), ConflictResolutionChoice::Theirs));
+    let whole = model.selected().and_then(|file| file.result()).expect("whole side");
+    assert_eq!(texts(whole), ["a", "theirs", "from-theirs"]);
+}
+
+#[test]
+fn unverified_hunks_show_the_whole_side_files() {
+    let mut conflict = one_sided_merge();
+    conflict.editor = None;
+    let mut second = conflict.hunks[0].clone();
+    (second.ours_start, second.ours_end) = (7, 9);
+    conflict.hunks.push(second);
+    let model = model_of(conflict);
+    let file = model.selected().expect("file");
+    assert!(file.unverified);
+    assert_eq!(file.hunk_position(), None);
+    assert_eq!(texts(file.shown(ConflictSide::Ours)), ["a", "ours", "old"]);
+    assert_eq!(texts(file.shown(ConflictSide::Theirs)), ["a", "theirs", "from-theirs"]);
+    assert_eq!(texts(file.shown_ancestor()), ["a", "base", "old"]);
+    for side in [ConflictSide::Ours, ConflictSide::Theirs] {
+        assert!(matches!(
+            file.shown(side),
+            PaneText::Lines(lines)
+                if lines.iter().all(|line| line.origin == DiffLineOrigin::Context)
+        ));
+    }
+}
+
+fn last_hunk_merge(line_end: &str, ours_end: &str, theirs_end: &str) -> MergeConflict {
+    let merged = format!("a{line_end}ours{line_end}");
+    let ours = format!("ours{line_end}");
+    let theirs = format!("theirs{line_end}");
+    let mut conflict = fixture_conflict(
+        vec![hunk(ours.as_bytes(), theirs.as_bytes())],
+        merged.as_bytes(),
+        vec![(1, 2)],
+    );
+    conflict.ours = Some(blob(format!("a\nours{ours_end}").as_bytes()));
+    conflict.theirs = Some(blob(format!("a\ntheirs{theirs_end}").as_bytes()));
+    conflict
+}
+
+#[test]
+fn a_hunk_take_at_the_file_end_writes_the_final_newline_of_the_side_written_last() {
+    for line_end in ["\n", "\r\n"] {
+        for (ours_end, theirs_end) in [("\n", "\n"), ("\n", ""), ("", "\n"), ("", "")] {
+            let last = |end: &str| if end.is_empty() { "" } else { line_end };
+            let (ours_last, theirs_last) = (last(ours_end), last(theirs_end));
+            for (choice, expected) in [
+                (HunkChoice::Side(ConflictSide::Ours), format!("ours{ours_last}")),
+                (HunkChoice::Side(ConflictSide::Theirs), format!("theirs{theirs_last}")),
+                (
+                    HunkChoice::Both(ConflictSide::Ours),
+                    format!("ours{line_end}theirs{theirs_last}"),
+                ),
+                (
+                    HunkChoice::Both(ConflictSide::Theirs),
+                    format!("theirs{line_end}ours{ours_last}"),
+                ),
+            ] {
+                let mut model = model_of(last_hunk_merge(line_end, ours_end, theirs_end));
+                assert!(model.choose_hunk(0, choice.clone()));
+                let expected = format!("a{line_end}{expected}").into_bytes();
+                assert!(
+                    matches!(
+                        written(&model),
+                        ConflictResolutionChoice::Merged { content } if content == expected
+                    ),
+                    "{choice:?} {line_end:?} ours {ours_end:?} theirs {theirs_end:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

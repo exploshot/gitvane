@@ -543,6 +543,7 @@ pub use node_canvas::{
 };
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
+pub use gitvane_core::stack_plan::PlanSeed;
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,

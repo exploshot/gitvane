@@ -55,6 +55,11 @@ fn overflow_groups(
     .into_iter()
     .flatten()
     .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
+    let stack = (view.local_repository_open && row.is_open()).then_some((
+        copy::PR_START_STACK,
+        PullRequestBarAction::StartStack,
+        None,
+    ));
     let panel_only = [
         (copy::OFFLINE_TAKE_ACTION, PullRequestBarAction::TakeOffline, None),
         (copy::PR_DEFER_ACTION, PullRequestBarAction::Defer, None),
@@ -71,6 +76,7 @@ fn overflow_groups(
         ]
         .into_iter()
         .filter_map(listed)
+        .chain(stack)
         .collect(),
         copies
             .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])

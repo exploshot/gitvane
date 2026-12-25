@@ -63,10 +63,10 @@ pub struct ReviewObservers {
     pub pages: Option<ReviewPageSink>,
 }
 
-struct AnalysisTarget {
-    account: store::ProviderAccountRecord,
-    repository: store::ProviderRepositoryRecord,
-    pull_request: store::PullRequestRecord,
+pub(crate) struct AnalysisTarget {
+    pub(crate) account: store::ProviderAccountRecord,
+    pub(crate) repository: store::ProviderRepositoryRecord,
+    pub(crate) pull_request: store::PullRequestRecord,
 }
 
 enum PreparedRepository {
@@ -119,7 +119,7 @@ fn selector(target: &AnalysisTarget) -> store::ReviewPublicationSelector {
     }
 }
 
-async fn resolve_target(
+pub(crate) async fn resolve_target(
     review: &WorkspaceReview,
     store: &store::SqlStore,
     provider: &ProviderService,
@@ -816,13 +816,13 @@ async fn revalidate_link(
     Ok(())
 }
 
-enum LinkedCommitsProbe {
+pub(crate) enum LinkedCommitsProbe {
     Present,
     Missing,
     Unavailable(Error),
 }
 
-async fn probe_linked_commits(
+pub(crate) async fn probe_linked_commits(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
     commit_oids: Vec<String>,
@@ -849,7 +849,7 @@ async fn probe_linked_commits(
 
 // Fetch over the repo's own remote (ssh/https/scp), never the
 // HTTPS-only managed review clone remote, which an ssh origin always fails.
-async fn fetch_linked_commits(
+pub(crate) async fn fetch_linked_commits(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
     connection: &Connection,

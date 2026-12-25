@@ -542,14 +542,23 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.model.generation();
-        let loading = self.runtime.review_files(path, base, head);
+        let review = self.model.target().workspace_review();
+        let preparing = self.runtime.review_comparison(review, base, head.clone());
+        let runtime = self.runtime.clone();
+        let loading = async move {
+            let base = preparing.await?;
+            let files = runtime.review_files(path, base.clone(), head).await?;
+            Ok((base, files))
+        };
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_FILES,
             loading,
             cx,
             move |view, outcome, cx| {
                 let from = view.model.file_count();
-                match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
+                match outcome.and_then(|(base, files)| {
+                    view.model.append_local_files(generation, base, files)
+                }) {
                     Ok(true) => view.absorb_files(from, cx),
                     Ok(false) => {}
                     Err(error)

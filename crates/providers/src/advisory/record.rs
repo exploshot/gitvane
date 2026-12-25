@@ -443,7 +443,7 @@ fn select_severity(
         (
             AdvisorySeverity::Known { scale: old_scale, vector: old_vector },
             AdvisorySeverity::Known { scale: new_scale, vector: new_vector },
-        ) => new_scale > old_scale || (new_scale == old_scale && new_vector < old_vector),
+        ) => new_scale < old_scale || (new_scale == old_scale && new_vector < old_vector),
         _ => false,
     };
     if replace {

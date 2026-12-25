@@ -9,8 +9,8 @@ use shared_types::provider::ProviderJobLog;
 use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
-    CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, ReviewCheck, RowHeights, TextFlow,
-    char_count, group_thousands, next_hit,
+    CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, ReviewCheck, ReviewCheckState,
+    RowHeights, TextFlow, char_count, group_thousands, next_hit,
 };
 use crate::theme;
 
@@ -58,10 +58,45 @@ pub struct CheckLog {
     fetched: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Default)]
-pub struct CheckDetail(pub Option<(ReviewCheck, Option<CheckLog>)>);
+#[derive(Debug)]
+pub struct CheckDetail<S = ReviewCheck>(pub Option<(S, Option<CheckLog>)>);
 
-impl CheckDetail {
+impl<S> Default for CheckDetail<S> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSubject {
+    pub job_id: Option<String>,
+    pub name: SharedString,
+    pub state: ReviewCheckState,
+    pub workflow: Option<SharedString>,
+    pub url: Option<String>,
+    pub attempt: Option<u32>,
+    pub duration: Option<SharedString>,
+    pub excerpt: Option<SharedString>,
+    pub rerunnable: bool,
+}
+
+impl From<&ReviewCheck> for LogSubject {
+    fn from(check: &ReviewCheck) -> Self {
+        Self {
+            job_id: check.job_id.clone(),
+            name: check.name.clone(),
+            state: check.state,
+            workflow: check.workflow.clone(),
+            url: check.url.clone(),
+            attempt: check.attempt,
+            duration: check.duration.label(),
+            excerpt: check.failure_excerpt.clone(),
+            rerunnable: !check.outdated,
+        }
+    }
+}
+
+impl<S> CheckDetail<S> {
     pub fn log(&self) -> Option<&CheckLog> {
         self.0.as_ref()?.1.as_ref()
     }

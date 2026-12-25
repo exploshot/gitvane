@@ -919,14 +919,17 @@ fn list_runs(
     AgentRunPage::new(page.rows.into_iter().map(|record| record.run).collect(), page.next_cursor)
 }
 
-fn list_reconcile(
+fn list_open(
     snapshot: &Snapshot,
+    ended_since_ms: Option<i64>,
     cursor: Option<&str>,
     limit: u32,
 ) -> Result<AgentRunRecordPage> {
     let mut runs = Vec::new();
     for run in all_runs(snapshot)? {
-        if !is_terminal_state(run_state_of(&run)?) {
+        let ended_lately =
+            ended_since_ms.is_some_and(|since| run.ended_at_ms.is_some_and(|ended| ended >= since));
+        if ended_lately || !is_terminal_state(run_state_of(&run)?) {
             runs.push(run);
         }
     }
@@ -1299,7 +1302,19 @@ impl SqlStore {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunRecordPage> {
-        self.read_runs(move |snapshot| list_reconcile(snapshot, cursor.as_deref(), limit)).await
+        self.list_agent_runs_open_or_ended_since(None, cursor, limit).await
+    }
+
+    pub async fn list_agent_runs_open_or_ended_since(
+        &self,
+        ended_since_ms: Option<i64>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunRecordPage> {
+        self.read_runs(move |snapshot| {
+            list_open(snapshot, ended_since_ms, cursor.as_deref(), limit)
+        })
+        .await
     }
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {

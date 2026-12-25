@@ -1,23 +1,25 @@
 use crate::molecules::content_layout as layout;
+use crate::molecules::{start_button, start_row};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, Task,
+    AnyElement, AsyncApp, Context, Div, Entity, EventEmitter, FocusHandle, ScrollHandle, Task,
     WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::remote_clone::RemoteCloneRequest;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, muted_text, press, press_if,
-    scroll_column, section_title, tab_reachable,
+    ActionHandler, ButtonKind, IconName, TooltipExt, action_click, button, muted_text, press,
+    press_if, scroll_column, section_title, tab_reachable,
 };
 use crate::copy;
 use crate::element_ids::{
     FORGE_BACK_ID, FORGE_BODY_ID, FORGE_BROWSE_ID, FORGE_CLONE_SELECTED_ID, FORGE_CLOSE_ID,
-    FORGE_DIALOG_SELECTOR, FORGE_NEXT_ID, FORGE_SKIP_ID,
+    FORGE_DIALOG_SELECTOR, FORGE_NEXT_ID, FORGE_SKIP_ID, WELCOME_CLONE_ID, WELCOME_CONNECT_ID,
+    WELCOME_OPEN_ID,
 };
 use crate::jobs::{BackgroundJobs, tracked_view};
 use crate::messages::{MessageCentre, MessageSeverity};
@@ -33,6 +35,8 @@ use crate::theme;
 pub enum ForgeCloneEvent {
     Close,
     ConnectAccount,
+    CloneByAddress,
+    OpenFolder,
     Clone { requests: Vec<RemoteCloneRequest>, folder: String },
 }
 
@@ -230,6 +234,11 @@ impl ForgeCloneView {
             ForgeAction::Toggle(index) => self.browser.toggle(index),
             ForgeAction::CloneRow(index) => self.clone_one(index, cx),
             ForgeAction::Connect => cx.emit(ForgeCloneEvent::ConnectAccount),
+            ForgeAction::StartClone if self.browser.without_accounts() => {
+                cx.emit(ForgeCloneEvent::CloneByAddress)
+            }
+            ForgeAction::StartClone => self.step(Some(WizardStep::Choose), cx),
+            ForgeAction::OpenFolder => cx.emit(ForgeCloneEvent::OpenFolder),
             ForgeAction::Browse => self.browse(cx),
             ForgeAction::Next => self.step(self.wizard.and_then(WizardStep::next), cx),
             ForgeAction::Back => self.step(self.wizard.and_then(WizardStep::previous), cx),
@@ -239,20 +248,45 @@ impl ForgeCloneView {
         cx.notify();
     }
 
-    fn browser_body(&self, on_action: &ActionHandler<ForgeAction>) -> gpui::Div {
+    fn browser_body(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
         forge_repositories(&self.browser, ForgeRowMode::CloneEach, &self.scroll, on_action)
     }
 
-    fn wizard_body(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> gpui::Div {
+    fn wizard_body(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {
         match step {
-            WizardStep::Welcome => div().child(muted_text(copy::WIZARD_WELCOME_BODY)),
-            WizardStep::Connect => layout::column(layout::NORMAL)
-                .child(muted_text(copy::WIZARD_CONNECT_BODY))
-                .child(forge_repositories(
-                    &self.browser,
-                    ForgeRowMode::Connected,
-                    &self.scroll,
-                    on_action,
+            WizardStep::Welcome => layout::column(layout::NORMAL)
+                .child(start_row(
+                    IconName::KeyRound,
+                    copy::WELCOME_CONNECT_TITLE,
+                    copy::WELCOME_CONNECT_LINE,
+                    start_button(
+                        WELCOME_CONNECT_ID,
+                        copy::FORGE_CONNECT,
+                        ForgeAction::Connect,
+                        on_action,
+                    ),
+                ))
+                .child(start_row(
+                    IconName::Download,
+                    copy::WELCOME_CLONE_TITLE,
+                    copy::WELCOME_CLONE_LINE,
+                    start_button(
+                        WELCOME_CLONE_ID,
+                        copy::FORGE_CLONE,
+                        ForgeAction::StartClone,
+                        on_action,
+                    ),
+                ))
+                .child(start_row(
+                    IconName::Folder,
+                    copy::WELCOME_OPEN_TITLE,
+                    copy::WELCOME_OPEN_LINE,
+                    start_button(
+                        WELCOME_OPEN_ID,
+                        copy::WELCOME_OPEN,
+                        ForgeAction::OpenFolder,
+                        on_action,
+                    ),
                 )),
             WizardStep::Choose => {
                 forge_repositories(&self.browser, ForgeRowMode::SelectMany, &self.scroll, on_action)
@@ -272,7 +306,7 @@ impl ForgeCloneView {
         }
     }
 
-    fn browser_footer(&self, on_action: &ActionHandler<ForgeAction>) -> gpui::Div {
+    fn browser_footer(&self, on_action: &ActionHandler<ForgeAction>) -> Div {
         modal_footer().justify_end().child(tab_reachable(button(
             ButtonKind::Secondary,
             FORGE_CLOSE_ID,
@@ -281,23 +315,25 @@ impl ForgeCloneView {
         )))
     }
 
-    fn wizard_footer(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> gpui::Div {
+    fn wizard_footer(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> Div {
         let selected = self.browser.selected_count();
-        let forward = if step.next().is_none() {
-            button(
-                ButtonKind::Primary,
-                FORGE_CLONE_SELECTED_ID,
-                copy::wizard_clone_selected(selected),
-                press_if(selected > 0, action_click(on_action, ForgeAction::CloneSelected)),
-            )
-            .when(selected == 0, |forward| forward.hint(copy::WIZARD_NOTHING_SELECTED))
-        } else {
-            button(
+        let forward = match step {
+            WizardStep::Welcome => None,
+            WizardStep::Choose => Some(button(
                 ButtonKind::Primary,
                 FORGE_NEXT_ID,
                 copy::FORGE_NEXT,
                 press(action_click(on_action, ForgeAction::Next)),
-            )
+            )),
+            WizardStep::Destination => Some(
+                button(
+                    ButtonKind::Primary,
+                    FORGE_CLONE_SELECTED_ID,
+                    copy::wizard_clone_selected(selected),
+                    press_if(selected > 0, action_click(on_action, ForgeAction::CloneSelected)),
+                )
+                .when(selected == 0, |forward| forward.hint(copy::WIZARD_NOTHING_SELECTED)),
+            ),
         };
         modal_footer()
             .justify_between()
@@ -317,7 +353,7 @@ impl ForgeCloneView {
                             press(action_click(on_action, ForgeAction::Back)),
                         ))
                     }))
-                    .child(tab_reachable(forward)),
+                    .children(forward.map(tab_reachable)),
             )
     }
 
@@ -337,7 +373,10 @@ impl ForgeCloneView {
             &ModalShell {
                 selector: FORGE_DIALOG_SELECTOR,
                 width_px: theme::FORGE_DIALOG_WIDTH_PX,
-                height_px: theme::FORGE_DIALOG_HEIGHT_PX,
+                height_px: match self.wizard {
+                    Some(WizardStep::Welcome) => theme::WELCOME_DIALOG_HEIGHT_PX,
+                    _ => theme::FORGE_DIALOG_HEIGHT_PX,
+                },
                 focus: &self.focus,
             },
             ModalSections {

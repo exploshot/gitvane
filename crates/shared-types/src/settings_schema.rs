@@ -27,6 +27,7 @@ pub enum SettingCategory {
     Agents,
     Sandboxing,
     Worktrees,
+    Notifications,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +47,9 @@ impl SettingGroup {
 impl SettingCategory {
     pub const fn group(self) -> SettingGroup {
         match self {
-            Self::General | Self::Appearance | Self::Keyboard => SettingGroup::Application,
+            Self::General | Self::Appearance | Self::Keyboard | Self::Notifications => {
+                SettingGroup::Application
+            }
             Self::Git
             | Self::PullRequests
             | Self::Review
@@ -301,6 +304,18 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::TeamRelay, General, choice(&[Account, Own, Off])),
     SettingDescriptor::global(SettingId::TeamRelayUrl, General, Text),
     SettingDescriptor::global(SettingId::ShareWeeklyTotals, General, Toggle),
+    SettingDescriptor::global(SettingId::NotifyChecks, Notifications, choice(&[Off, FailedChecks, EveryCheck])),
+    SettingDescriptor::global(SettingId::NotifyAgentWaiting, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyAgentFinished, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyAgentFailed, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyNightBuild, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyReviewRequested, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyReviewReceived, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyTitles, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyQuietHours, Notifications, Toggle),
+    SettingDescriptor::global(SettingId::NotifyQuietFrom, Notifications, Text),
+    SettingDescriptor::global(SettingId::NotifyQuietUntil, Notifications, Text),
+    SettingDescriptor::global(SettingId::NotifyNightSummaryAt, Notifications, Text),
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),

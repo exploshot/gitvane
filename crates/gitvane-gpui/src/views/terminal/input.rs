@@ -219,7 +219,7 @@ impl TerminalView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let bounds = self.bounds_handle.bounds();
+        let bounds = self.surface_bounds.get();
         let (column, row) = self.cell_at(position, bounds);
         let report = MouseReport { kind, button, column, row, modifiers: modifiers_of(modifiers) };
         if let Err(error) = self.session().send_mouse(report)
@@ -276,7 +276,7 @@ impl TerminalView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let bounds = self.bounds_handle.bounds();
+        let bounds = self.surface_bounds.get();
         let hovered = primary_modifier_held(&modifiers).then(|| self.link_at(position, bounds));
         let hovered = hovered.flatten();
         if hovered != self.hovered_link {
@@ -420,7 +420,7 @@ impl TerminalView {
         if event.button != MouseButton::Left {
             return;
         }
-        let bounds = self.bounds_handle.bounds();
+        let bounds = self.surface_bounds.get();
         if primary_modifier_held(&event.modifiers) {
             self.armed_link = self.link_at(event.position, bounds);
             return;
@@ -460,7 +460,7 @@ impl TerminalView {
     ) {
         if self.selecting {
             if event.dragging() {
-                let bounds = self.bounds_handle.bounds();
+                let bounds = self.surface_bounds.get();
                 let (column, row) = self.cell_at(event.position, bounds);
                 let line = self.line_for(row);
                 if let Err(error) =
@@ -502,7 +502,7 @@ impl TerminalView {
     ) {
         if let Some(armed) = self.armed_link.take() {
             if event.button == MouseButton::Left && primary_modifier_held(&event.modifiers) {
-                let bounds = self.bounds_handle.bounds();
+                let bounds = self.surface_bounds.get();
                 if self.link_at(event.position, bounds).as_ref() == Some(&armed)
                     && let Some(directory) = self.shell_directory(cx)
                 {

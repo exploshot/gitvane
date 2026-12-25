@@ -859,6 +859,12 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     assert!(repository.repo.refname_to_id("refs/stash").is_err(), "{reply}");
 
     let reply = call(&fixture, false, &pull).await;
+    assert_eq!(reply["code"], "switch_mutation_refused", "{reply}");
+    assert_eq!(repository.repo.head().unwrap().target(), Some(first), "{reply}");
+    assert!(repository.repo.refname_to_id("refs/stash").is_err(), "{reply}");
+
+    let stashing = ["pull", "--policy", "fast-forward-only", "--stash", "--include-untracked"];
+    let reply = call(&fixture, false, &stashing).await;
     let stash = repository.repo.refname_to_id("refs/stash");
     let stash = stash.unwrap_or_else(|error| panic!("{error}: {reply}")).to_string();
     assert!(reply.to_string().contains(&stash), "{reply}");

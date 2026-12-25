@@ -22,9 +22,7 @@ pub fn modal_frame(content: Div) -> Div {
 }
 
 pub fn scrim_modal(content: Div) -> AnyElement {
-    deferred(modal_frame(content).bg(theme::MODAL_SCRIM.rgba()))
-        .with_priority(theme::MODAL_SHELL_PRIORITY)
-        .into_any_element()
+    deferred(modal_frame(content)).with_priority(theme::MODAL_SHELL_PRIORITY).into_any_element()
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
@@ -65,14 +63,9 @@ pub fn modal_shell(
         .child(sections.toolbar)
         .child(sections.body)
         .child(sections.footer);
-    deferred(
-        modal_frame_sized(panel, shell.width_px)
-            .bg(theme::MODAL_SCRIM.rgba())
-            .trap_focus(shell.focus)
-            .on_escape(on_escape),
-    )
-    .with_priority(theme::MODAL_SHELL_PRIORITY)
-    .into_any_element()
+    deferred(modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape))
+        .with_priority(theme::MODAL_SHELL_PRIORITY)
+        .into_any_element()
 }
 
 pub struct FormDialog {
@@ -109,7 +102,6 @@ pub fn form_dialog<A: Clone + 'static>(
     let escape = Rc::clone(on_action);
     deferred(
         dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
-            .bg(theme::MODAL_SCRIM.rgba())
             .trap_focus(focus)
             .on_escape(move |_, _, cx| escape(close.clone(), cx)),
     )

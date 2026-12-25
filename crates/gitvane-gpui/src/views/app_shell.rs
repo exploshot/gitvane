@@ -46,8 +46,8 @@ use crate::model::{
     palette_entries, repository_display, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
-    FocusTrap, IssueClick, WindowControlHandler, dismissable_overlay, perform_window_control,
-    window_resize_edges,
+    FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
+    perform_window_control, window_resize_edges,
 };
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
@@ -98,7 +98,9 @@ use shared_types::{
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use tokio::sync::broadcast;
-use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::operational_settings::{
+    InterfaceZoom, app_settings, update_app_settings, zoom_interface,
+};
 use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 

@@ -1,22 +1,29 @@
 use crate::ref_transaction::transaction;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
 
-use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOptions};
+use git2::{ErrorCode, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::{
-    GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+use crate::commit_writer::{
+    CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
+use crate::git_environment::GitEnvironmentPolicy;
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
     local_pull_request_for_merge, prepare_local_pull_request_merge,
 };
+use crate::merge::index_from_tree_merge;
+use crate::operation_state::MergeState;
+use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
+use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
 use crate::validation::{canonical_oid, local_branch_name_is_valid};
+use crate::worktree_update::IgnoredFiles;
+use crate::worktrees::WorktreePlacement;
+use crate::worktrees::creation::add_detached_worktree;
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
@@ -41,6 +48,14 @@ const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
 const TARGET_SYNTAX: &str = "branch name does not satisfy Git branch name syntax";
 const TARGET_MISSING: &str = "local branch reference does not exist";
 const TARGET_SYMBOLIC: &str = "local branch reference must be direct, not symbolic";
+const UNRELATED_HISTORIES: &str = "refusing to merge unrelated histories";
+const COMMENT_CHAR: &str = "#";
+const SQUASH_MSG_FILE: &str = "SQUASH_MSG";
+const FORCE_OVERRIDE_DIRTY_WORKTREE: u8 = 1;
+
+fn no_checkpoint() -> Result<(), Error> {
+    Ok(())
+}
 
 enum RefTransactionOutcome {
     Updated,
@@ -62,13 +77,6 @@ struct MergeCommit<'a> {
     target_worktree: Option<&'a Path>,
 }
 
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const GIT_EDITOR: &str = "GIT_EDITOR";
-const NONINTERACTIVE_EDITOR: &str = ":";
-const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
-const LOCAL_MERGE_WORKTREE_REFLOG_ACTION: &str = "gitvane-local-merge-worktree";
-const MAX_GIT_ERROR_CHARS: usize = 4096;
-const TEMPORARY_WORKTREE: &str = "checkout";
 const USER_NAME_CONFIG: &str = "user.name";
 const USER_EMAIL_CONFIG: &str = "user.email";
 const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
@@ -255,35 +263,45 @@ where
     let head = repository
         .find_commit(expected_head)
         .map_err(|error| git_err("find_local_merge_head", error))?;
-    let options = MergeOptions::new();
-    let mut index = repository
-        .merge_commits(&base, &head, Some(&options))
-        .map_err(|error| git_err("merge_local_pull_request_commits", error))?;
-    if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
+    let bases = repository
+        .merge_bases(expected_target, expected_head)
+        .map_err(|error| git_err("find_local_merge_merge_base", error))?;
+    if bases.is_empty() {
+        return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
+    }
+    let merge_request = MergeRequest {
+        base: MergeBase::Commits(bases.iter().collect()),
+        ours: MergeSide { tree: base.tree_id(), label: target_branch.clone() },
+        theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.clone() },
+    };
+    let mut merged = merge_trees(&repository, environment, &merge_request, &no_checkpoint)?;
+    if merged.conflicts.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));
     }
-    if index.has_conflicts() && policy.is_enabled() {
+    if !merged.conflicts.is_empty() && policy.is_enabled() {
+        let mut index = index_from_tree_merge(&repository, &merged)?;
         structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
+        if !index.has_conflicts() {
+            let new_tree = index
+                .write_tree_to(&repository)
+                .map_err(|error| git_err("write_local_merge_tree", error))?;
+            merged = TreeMerge { tree: new_tree, conflicts: Vec::new(), messages: merged.messages };
+        }
     }
-    if index.has_conflicts() {
-        let (paths, truncated) = conflict_paths(&index)?;
+    if !merged.conflicts.is_empty() {
+        let (paths, truncated) = conflict_paths_from_tree_merge(&merged);
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Conflicts {
             paths,
             truncated,
         }));
     }
-    let tree_oid = index
-        .write_tree_to(&repository)
-        .map_err(|error| git_err("write_local_merge_tree", error))?;
-    let tree =
-        repository.find_tree(tree_oid).map_err(|error| git_err("find_local_merge_tree", error))?;
     let message = merge_message(request, &pull_request.title)?;
     let merge_oid = commit_local_merge(
         &repository,
         MergeCommit {
             base_oid: expected_target,
             head_oid: expected_head,
-            tree_oid: tree.id(),
+            tree_oid: merged.tree,
             strategy: request.strategy,
             message: &message,
             target_worktree: target_worktree.as_deref(),
@@ -341,6 +359,19 @@ where
     Ok(MergeLocalPullRequestOutcome::Merged { merge_oid: merge_oid.to_string(), target_branch })
 }
 
+fn conflict_paths_from_tree_merge(merged: &TreeMerge) -> (Vec<String>, bool) {
+    let truncated = merged.conflicts.len() > MAX_LOCAL_MERGE_CONFLICT_PATHS;
+    let mut paths: Vec<String> = merged
+        .conflicts
+        .iter()
+        .take(MAX_LOCAL_MERGE_CONFLICT_PATHS)
+        .map(|conflict| String::from_utf8_lossy(&conflict.path).into_owned())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    (paths, truncated)
+}
+
 fn update_merge_refs(
     repository: &Repository,
     target: RefUpdate<'_>,
@@ -376,29 +407,36 @@ fn update_merge_refs(
 }
 
 fn commit_local_merge(
-    repository: &git2::Repository,
+    repository: &Repository,
     merge: MergeCommit<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
     let MergeCommit { base_oid, head_oid, tree_oid, strategy, message, target_worktree } = merge;
-    let config = match target_worktree {
+    let overrides = match target_worktree {
         Some(path) => target_worktree_commit_config(path, environment)?,
         None => Vec::new(),
     };
     let directory = tempfile::tempdir().map_err(|error| git_process_error(error.to_string()))?;
-    let worktree_path = directory.path().join(TEMPORARY_WORKTREE);
-    git_success(
-        repository,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "--",
-            worktree_path
-                .to_str()
-                .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
-            &base_oid.to_string(),
-        ],
+    let name = directory
+        .path()
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| validation("temporary merge worktree name is not UTF-8"))?
+        .to_owned();
+    let worktree_path = directory.path().join("checkout");
+    let worktree_path_text = worktree_path
+        .to_str()
+        .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?;
+    let repo_path = repository
+        .workdir()
+        .and_then(Path::to_str)
+        .ok_or_else(|| validation("local merge requires a worktree"))?;
+    add_detached_worktree(
+        repo_path,
+        &name,
+        worktree_path_text,
+        &base_oid.to_string(),
+        WorktreePlacement::OutsideRepository,
         environment,
     )?;
     let result = commit_in_worktree(
@@ -407,25 +445,18 @@ fn commit_local_merge(
         tree_oid,
         strategy,
         message,
-        &config,
+        &overrides,
         environment,
     );
-    let cleanup = git_success(
-        repository,
-        &[
-            "worktree",
-            "remove",
-            "--force",
-            "--",
-            worktree_path
-                .to_str()
-                .ok_or_else(|| validation("temporary merge worktree path is not UTF-8"))?,
-        ],
-        environment,
+    let cleanup = crate::worktrees::removal::remove_worktree(
+        repo_path,
+        worktree_path_text,
+        FORCE_OVERRIDE_DIRTY_WORKTREE,
     );
     match (result, cleanup) {
-        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        (Ok(oid), Ok(())) => Ok(oid),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(oid), Ok(_)) => Ok(oid),
     }
 }
 
@@ -435,91 +466,113 @@ fn commit_in_worktree(
     tree_oid: Oid,
     strategy: LocalMergeStrategy,
     message: &str,
-    config: &[(&'static str, String)],
+    overrides: &[(&'static str, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
-    let worktree = git2::Repository::open(path)
-        .map_err(|error| git_err("open_local_merge_worktree", error))?;
-    let head = head_oid.to_string();
-    let initial = match strategy {
-        LocalMergeStrategy::Merge => git_output(
-            &worktree,
-            &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head],
-            config,
-            environment,
-        )?,
-        LocalMergeStrategy::Squash => git_output(
-            &worktree,
-            &["merge", "--squash", "--no-commit", "--", &head],
-            config,
-            environment,
-        )?,
-    };
-    if !initial.status.success()
-        && !worktree.index().map_err(|error| git_err("local_merge_index", error))?.has_conflicts()
-    {
-        return Err(git_output_error(&initial));
-    }
-    git_success(&worktree, &["read-tree", "--reset", "-u", &tree_oid.to_string()], environment)?;
+    let worktree =
+        Repository::open(path).map_err(|error| git_err("open_local_merge_worktree", error))?;
+    apply_overrides(&worktree, overrides)?;
+    crate::worktree_update::reset_index_to(&worktree, environment, tree_oid)?;
     match strategy {
         LocalMergeStrategy::Merge => {
-            git_success_with_config(&worktree, &["merge", "--continue"], config, environment)?
+            MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }
+                .write(&worktree)?;
+            run_post_merge_hook(&worktree, environment, false)?;
+            let draft = CommitRequestDraft {
+                kind: CommitKind::Merge,
+                parents: vec![
+                    worktree
+                        .head()
+                        .and_then(|head| head.peel_to_commit())
+                        .map(|commit| commit.id())
+                        .map_err(|error| git_err(COMMIT_LOCAL_MERGE_OPERATION, error))?,
+                    head_oid,
+                ],
+                author: None,
+                committer_date: None,
+                message: message.as_bytes().to_vec(),
+                clean_up: CleanUp::Whitespace,
+                hooks: HookPolicy {
+                    pre: Some(HookName::PreMergeCommit),
+                    prepare: Some(PrepareSource::Merge),
+                    commit_msg: true,
+                    post_commit: false,
+                },
+                allow_empty: true,
+                reflog: "merge".to_owned(),
+            };
+            let written = commit_index(&worktree, environment, draft)?;
+            Ok(written.oid)
         }
-        LocalMergeStrategy::Squash => git_success_with_config(
-            &worktree,
-            &["commit", "--allow-empty", "-m", message],
-            config,
-            environment,
-        )?,
+        LocalMergeStrategy::Squash => {
+            write_squash_msg(&worktree, message.as_bytes())?;
+            run_post_merge_hook(&worktree, environment, true)?;
+            let draft = CommitRequestDraft {
+                kind: CommitKind::New,
+                parents: vec![
+                    worktree
+                        .head()
+                        .and_then(|head| head.peel_to_commit())
+                        .map(|commit| commit.id())
+                        .map_err(|error| git_err(COMMIT_LOCAL_MERGE_OPERATION, error))?,
+                ],
+                author: None,
+                committer_date: None,
+                message: message.as_bytes().to_vec(),
+                clean_up: CleanUp::Whitespace,
+                hooks: HookPolicy {
+                    pre: Some(HookName::PreCommit),
+                    prepare: Some(PrepareSource::Message),
+                    commit_msg: true,
+                    post_commit: true,
+                },
+                allow_empty: true,
+                reflog: "commit".to_owned(),
+            };
+            let written = commit_index(&worktree, environment, draft)?;
+            Ok(written.oid)
+        }
     }
-    let reference = worktree.head().map_err(|error| git_err("local_merge_worktree_head", error))?;
-    let commit = reference
-        .peel_to_commit()
-        .map_err(|error| git_err("local_merge_worktree_commit", error))?;
-    Ok(commit.id())
 }
 
-fn git_output(
-    repository: &git2::Repository,
-    args: &[&str],
-    config: &[(&'static str, String)],
+fn run_post_merge_hook(
+    repo: &Repository,
     environment: GitEnvironmentPolicy,
-) -> Result<Output, Error> {
-    let workdir =
-        repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
-    let mut command = worktree_git_command();
-    command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
-    for (key, value) in config {
-        command.arg("-c").arg(format!("{key}={value}"));
+    squash: bool,
+) -> Result<(), Error> {
+    let call = HookCall {
+        name: HookName::PostMerge,
+        arguments: vec![std::ffi::OsString::from(if squash { "1" } else { "0" })],
+        input: None,
+        environment: Vec::new(),
+    };
+    match run_hook(repo, environment, call, None)? {
+        HookOutcome::Absent | HookOutcome::Ignored(_) | HookOutcome::Passed(_) => Ok(()),
+        HookOutcome::Refused(_) => Ok(()),
     }
-    command.args(args).stdin(Stdio::null());
-    select_repository_location(&mut command, repository, environment)?;
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    command.env(GIT_REFLOG_ACTION, LOCAL_MERGE_WORKTREE_REFLOG_ACTION);
-    command.output().map_err(|error| spawn_error(COMMIT_LOCAL_MERGE_OPERATION, &error))
 }
 
-fn git_success(
-    repository: &git2::Repository,
-    args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    git_success_with_config(repository, args, &[], environment)
+fn write_squash_msg(repo: &Repository, message: &[u8]) -> Result<(), Error> {
+    let path = repo.path().join(SQUASH_MSG_FILE);
+    crate::atomic_write::publish(&path, message, false).map_err(|error| Error::Repo {
+        operation: COMMIT_LOCAL_MERGE_OPERATION,
+        path: Some(path),
+        detail: error.to_string(),
+    })
 }
 
-fn git_success_with_config(
-    repository: &git2::Repository,
-    args: &[&str],
-    config: &[(&'static str, String)],
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let output = git_output(repository, args, config, environment)?;
-    if output.status.success() { Ok(()) } else { Err(git_output_error(&output)) }
-}
-
-fn git_output_error(output: &Output) -> Error {
-    let detail = String::from_utf8_lossy(&output.stderr);
-    git_process_error(detail.chars().take(MAX_GIT_ERROR_CHARS).collect())
+fn apply_overrides(repo: &Repository, overrides: &[(&'static str, String)]) -> Result<(), Error> {
+    if overrides.is_empty() {
+        return Ok(());
+    }
+    let mut config =
+        repo.config().map_err(|error| git_err("open_local_merge_worktree_config", error))?;
+    for (key, value) in overrides {
+        config
+            .set_str(key, value)
+            .map_err(|error| git_err("set_local_merge_worktree_config", error))?;
+    }
+    Ok(())
 }
 
 fn git_process_error(detail: String) -> Error {
@@ -636,7 +689,7 @@ fn target_worktree_commit_config(
     path: &Path,
     environment: GitEnvironmentPolicy,
 ) -> Result<Vec<(&'static str, String)>, Error> {
-    let repository = git2::Repository::open(path)
+    let repository = Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
     let overlay = crate::caller_config::load(Some(&repository), environment)?;
     let mut config = Vec::new();
@@ -651,7 +704,7 @@ fn target_worktree_commit_config(
             overlay.get_string(key)
         } {
             Ok(value) => value,
-            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) if error.code() == ErrorCode::NotFound => continue,
             Err(error) => return Err(git_err("read_local_merge_target_config", error)),
         };
         let value = if key == HOOKS_PATH_CONFIG && !value.is_empty() {
@@ -668,44 +721,6 @@ fn target_worktree_commit_config(
         config.push((key, value));
     }
     Ok(config)
-}
-
-fn conflict_paths(index: &git2::Index) -> Result<(Vec<String>, bool), Error> {
-    let conflicts =
-        index.conflicts().map_err(|error| git_err("read_local_merge_conflicts", error))?;
-    let mut paths = Vec::new();
-    let mut truncated = false;
-    let mut scanned = 0usize;
-    for conflict in conflicts {
-        scanned = scanned.saturating_add(1);
-        if scanned > MAX_LOCAL_MERGE_CONFLICT_PATHS {
-            truncated = true;
-            break;
-        }
-        let conflict = conflict.map_err(|error| git_err("read_local_merge_conflict", error))?;
-        let path = conflict_path(&conflict)?;
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    paths.sort();
-    Ok((paths, truncated))
-}
-
-fn conflict_path(conflict: &IndexConflict) -> Result<String, Error> {
-    let raw = conflict
-        .our
-        .as_ref()
-        .or(conflict.their.as_ref())
-        .or(conflict.ancestor.as_ref())
-        .ok_or_else(|| validation("merge conflict has no path-bearing entry"))?
-        .path
-        .as_slice();
-    if raw.is_empty() || raw.len() > MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES {
-        return Err(validation("merge conflict path is invalid"));
-    }
-    String::from_utf8(raw.to_vec())
-        .map_err(|_| validation("merge conflict path is not valid UTF-8"))
 }
 
 fn validation(reason: &'static str) -> Error {

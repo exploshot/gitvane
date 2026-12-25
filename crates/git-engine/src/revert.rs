@@ -1,24 +1,22 @@
-use std::process::{Command, Output, Stdio};
-
-use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Commit, Oid, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
 };
 
-use crate::{
-    conflicts::conflict_paths,
-    diff::tree_diff,
-    git_environment::{
-        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
-    },
-    rebase::MERGE_PARENT_THRESHOLD,
-    repository::{git_err, open_repository},
-    reset::{bounded_diff_paths, resolve_commit},
-    sequence_state::{
-        PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
-    },
+use crate::commit_writer::{
+    CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
+use crate::diff::tree_diff;
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::operation_state::WorktreeRef;
+use crate::repository::{git_err, open_repository};
+use crate::reset::{bounded_diff_paths, resolve_commit};
+use crate::sequence_state::{
+    PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
+};
+use crate::sequencer::{StepAction, StepOptions, StepResult, run_step};
+use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees};
 
 const REVERT: &str = "revert_commit";
 const REVERT_CONSEQUENCE: &str = "revert_commit_consequence";
@@ -26,28 +24,61 @@ const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "revert requires a committed HEAD";
 const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const GIT_REVERT: &str = "revert";
-const GIT_NO_EDIT: &str = "--no-edit";
-const GIT_NO_COMMIT: &str = "--no-commit";
-const GIT_MAINLINE: &str = "--mainline";
-const GIT_CONTINUE: &str = "--continue";
-const GIT_ABORT: &str = "--abort";
 const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
 const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
-const GIT_FAILURE: &str = "git revert failed without diagnostic output";
-const MAX_ERROR_CHARS: usize = 4096;
-const GIT_EDITOR: &str = "GIT_EDITOR";
-const NONINTERACTIVE_EDITOR: &str = "true";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
+const REFLOG_TAG: &str = "revert";
+const COMMENT_CHAR: &str = "#";
+const MERGE_MSG_FILE: &str = "MERGE_MSG";
+const HEAD_RESTORED_NOTE: &str = "HEAD was restored to its state before the revert";
+
+fn no_checkpoint() -> Result<(), Error> {
+    Ok(())
+}
 
 pub fn revert_commit(
     repo_path: &str,
     request: &RevertRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    run_revert(repo_path, request, false, environment)
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    require_clean_operation(&repo, &request.commit_oid)?;
+    let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
+    if request.mainline_parent_index.is_none()
+        && target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD
+    {
+        return Err(Error::RevertMainlineRequired { commit_oid: target.id().to_string() });
+    }
+    let requested_mainline = match request.mainline_parent_index {
+        Some(value) => value,
+        None => FIRST_MAINLINE_INDEX,
+    };
+    let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
+    head_commit(&repo, &request.commit_oid)?;
+    require_clean_worktree(&repo, &request.commit_oid)?;
+    require_identity(&repo, &request.commit_oid, environment)?;
+    let options = StepOptions {
+        action: StepAction::Revert { mainline },
+        commit: true,
+        drop_empty: false,
+        allow_fast_forward: false,
+        reflog: REFLOG_TAG,
+    };
+    match run_step(&repo, environment, target.id(), options, &no_checkpoint)? {
+        StepResult::Committed(_) | StepResult::Skipped => head_outcome(&repo),
+        StepResult::Conflict { paths, .. } => Err(Error::RevertConflict {
+            commit_oid: request.commit_oid.clone(),
+            paths: paths
+                .into_iter()
+                .map(|path| String::from_utf8_lossy(&path).into_owned())
+                .collect(),
+        }),
+        StepResult::Empty { .. } => Err(Error::RevertRefused {
+            commit_oid: request.commit_oid.clone(),
+            detail: "the previous revert is now empty".to_owned(),
+        }),
+    }
 }
 
 pub fn revert_no_commit(
@@ -55,56 +86,64 @@ pub fn revert_no_commit(
     request: &RevertRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    run_revert(repo_path, request, true, environment)
-}
-
-fn run_revert(
-    repo_path: &str,
-    request: &RevertRequest,
-    no_commit: bool,
-    environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
-    if request.mainline_parent_index.is_none() && target.parent_count() > MERGE_PARENT_THRESHOLD {
+    if request.mainline_parent_index.is_none()
+        && target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD
+    {
         return Err(Error::RevertMainlineRequired { commit_oid: target.id().to_string() });
     }
     let requested_mainline = match request.mainline_parent_index {
-        Some(index) => index,
+        Some(value) => value,
         None => FIRST_MAINLINE_INDEX,
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     head_commit(&repo, &request.commit_oid)?;
-    if !no_commit {
-        require_clean_worktree(&repo, &request.commit_oid)?;
-        require_identity(&repo, &request.commit_oid, environment)?;
-    }
-    let mut command = git_command(&repo, environment)?;
-    command.arg(GIT_REVERT).arg(GIT_NO_EDIT);
-    if no_commit {
-        command.arg(GIT_NO_COMMIT);
-    }
-    if mainline != NON_MERGE_MAINLINE {
-        command.arg(GIT_MAINLINE).arg(mainline.to_string());
-    }
-    let output =
-        command.arg(target.id().to_string()).output().map_err(|err| spawn_error(REVERT, &err))?;
-    if !output.status.success() {
-        let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
-        index.read(true).map_err(|err| git_err(REVERT, err))?;
-        if index.has_conflicts() {
-            return Err(Error::RevertConflict {
-                commit_oid: request.commit_oid.clone(),
-                paths: conflict_paths(REVERT, &index)?,
-            });
-        }
-        let detail = bounded_stderr(&output);
-        return Err(Error::RevertRefused {
+    let index = repo.index().map_err(|error| git_err(REVERT, error))?;
+    let ours_tree_oid = index.write_tree_to(&repo).map_err(|error| git_err(REVERT, error))?;
+    let parent = mainline_parent(&target, mainline)?;
+    let request_tree = MergeRequest {
+        base: MergeBase::Tree {
+            tree: target.tree_id(),
+            label: crate::sequencer::short_oid(target.id()),
+        },
+        ours: MergeSide { tree: ours_tree_oid, label: "HEAD".to_owned() },
+        theirs: MergeSide {
+            tree: parent.tree_id(),
+            label: crate::sequencer::short_oid(parent.id()),
+        },
+    };
+    let merged = merge_trees(&repo, environment, &request_tree, &no_checkpoint)?;
+    let head = head_commit(&repo, &request.commit_oid)?.id();
+    apply_merge(
+        &repo,
+        environment,
+        head,
+        &merged,
+        crate::worktree_update::IgnoredFiles::Overwrite,
+    )?;
+    crate::operation_state::write_worktree_ref(
+        &repo,
+        environment,
+        WorktreeRef::RevertHead,
+        target.id(),
+    )?;
+    let mut message = revert_message_bytes(&target, mainline)?;
+    if !merged.conflicts.is_empty() {
+        let paths: Vec<Vec<u8>> =
+            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+        message.extend(crate::commit_message::conflict_comment(&paths, COMMENT_CHAR));
+        write_state_file(&repo, MERGE_MSG_FILE, &message)?;
+        return Err(Error::RevertConflict {
             commit_oid: request.commit_oid.clone(),
-            detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
+            paths: paths
+                .into_iter()
+                .map(|path| String::from_utf8_lossy(&path).into_owned())
+                .collect(),
         });
     }
+    write_state_file(&repo, MERGE_MSG_FILE, &message)?;
     head_outcome(&repo)
 }
 
@@ -134,7 +173,30 @@ pub fn continue_revert(
 ) -> Result<CommitOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
-    run_revert_control(&repo, GIT_CONTINUE, environment)?;
+    require_no_conflicts(&repo)?;
+    let message = read_merge_message(&repo)?;
+    let head = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map(|commit| commit.id())
+        .map_err(|error| git_err(REVERT, error))?;
+    let draft = CommitRequestDraft {
+        kind: CommitKind::Revert,
+        parents: vec![head],
+        author: None,
+        committer_date: None,
+        message,
+        clean_up: CleanUp::Strip,
+        hooks: HookPolicy {
+            pre: None,
+            prepare: Some(PrepareSource::Message),
+            commit_msg: false,
+            post_commit: true,
+        },
+        allow_empty: false,
+        reflog: REFLOG_TAG.to_owned(),
+    };
+    commit_index(&repo, environment, draft)?;
     head_outcome(&repo)
 }
 
@@ -145,8 +207,24 @@ pub fn abort_revert(
     let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
     let moved = sequence_head_moved(&repo)?;
-    let detail = run_revert_control(&repo, GIT_ABORT, environment)?;
-    Ok(CommitOutcome { stderr: moved.then_some(detail), ..head_outcome(&repo)? })
+    let head = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map(|commit| commit.id())
+        .map_err(|error| git_err(REVERT, error))?;
+    crate::worktree_update::reset_to(
+        &repo,
+        environment,
+        crate::worktree_update::ResetKind::Hard,
+        head,
+        &head.to_string(),
+        Some(head),
+    )?;
+    crate::operation_state::remove_branch_state(&repo, environment)?;
+    Ok(CommitOutcome {
+        stderr: moved.then_some(HEAD_RESTORED_NOTE.to_owned()),
+        ..head_outcome(&repo)?
+    })
 }
 
 fn require_identity(
@@ -173,41 +251,46 @@ fn require_revert(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_revert_control(
-    repo: &Repository,
-    action: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<String, Error> {
-    let output = git_command(repo, environment)?
-        .arg(GIT_REVERT)
-        .arg(action)
-        .output()
-        .map_err(|err| spawn_error(REVERT, &err))?;
-    let detail = bounded_stderr(&output);
-    if output.status.success() {
-        return Ok(detail);
+fn require_no_conflicts(repo: &Repository) -> Result<(), Error> {
+    let mut index = repo.index().map_err(|error| git_err(REVERT, error))?;
+    index.read(true).map_err(|error| git_err(REVERT, error))?;
+    if index.has_conflicts() {
+        let paths = crate::sequence_state::recovery_conflict_paths(REVERT, &index)?;
+        return Err(Error::Git {
+            operation: REVERT,
+            detail: crate::sequence_state::recovery_paths_detail(
+                "unresolved conflicts remain".to_owned(),
+                &paths,
+            ),
+        });
     }
-    let detail = if detail.is_empty() { GIT_FAILURE.to_string() } else { detail };
-    Err(Error::Git {
+    Ok(())
+}
+
+fn read_merge_message(repo: &Repository) -> Result<Vec<u8>, Error> {
+    std::fs::read(repo.path().join(MERGE_MSG_FILE)).map_err(|error| Error::Repo {
         operation: REVERT,
-        detail: crate::sequence_state::recovery_failure_detail(repo, REVERT, detail)?,
+        path: None,
+        detail: error.to_string(),
     })
 }
 
-fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = worktree_git_command();
-    let workdir = repo
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: "revert requires a worktree".to_owned() })?;
-    command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
-    select_repository_location(&mut command, repo, environment)?;
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    command.stdin(Stdio::null());
-    Ok(command)
+fn write_state_file(repo: &Repository, file: &str, bytes: &[u8]) -> Result<(), Error> {
+    let path = repo.path().join(file);
+    crate::atomic_write::publish(&path, bytes, false).map_err(|error| Error::Repo {
+        operation: REVERT,
+        path: Some(path),
+        detail: error.to_string(),
+    })
 }
 
-fn bounded_stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect()
+fn revert_message_bytes(target: &Commit<'_>, mainline: u32) -> Result<Vec<u8>, Error> {
+    let parent = if target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD {
+        Some(mainline_parent(target, mainline)?)
+    } else {
+        None
+    };
+    Ok(crate::sequencer::revert_message(target, parent.as_ref()))
 }
 
 pub fn revert_commit_consequence(
@@ -257,7 +340,7 @@ fn validated_mainline(
             parent_count,
         });
     }
-    if target.parent_count() > MERGE_PARENT_THRESHOLD {
+    if target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD {
         return Ok(mainline_parent_index);
     }
     Ok(NON_MERGE_MAINLINE)
@@ -267,7 +350,12 @@ fn mainline_parent<'repo>(
     target: &Commit<'repo>,
     mainline_parent_index: u32,
 ) -> Result<Commit<'repo>, Error> {
-    let position = usize::try_from(mainline_parent_index - FIRST_MAINLINE_INDEX)
+    let index = if mainline_parent_index == NON_MERGE_MAINLINE {
+        0
+    } else {
+        mainline_parent_index - FIRST_MAINLINE_INDEX
+    };
+    let position = usize::try_from(index)
         .map_err(|_| refused(&target.id().to_string(), PARENT_COUNT_OVERFLOW))?;
     target.parent(position).map_err(|err| git_err(REVERT_CONSEQUENCE, err))
 }

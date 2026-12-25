@@ -1,14 +1,17 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
-use gpui::{AsyncApp, Context, Entity, Task, WeakEntity};
-use shared_errors::Result;
+use gpui::{
+    App, AsyncApp, ClipboardItem, Context, Entity, ScrollHandle, Task, WeakEntity, Window, px,
+};
+use shared_errors::{Error, Result};
 use shared_types::CiInsights;
 
+use crate::atoms::{flow_width_px, jump_to_row, keep_top};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track_classified};
-use crate::messages::{MessageCentre, deliver_from_task};
-use crate::model::{CiInsightsBody, ci_job_outcome};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::model::{CheckLog, CiInsightsBody, ci_job_outcome};
 use crate::theme;
 
 pub fn spawn_ci_insights<V: 'static>(
@@ -79,4 +82,44 @@ pub fn load_when_settled<V: 'static>(
         }
     });
     *slot(view) = Some(settling);
+}
+
+pub fn copy_log_to_clipboard(
+    log: Option<&CheckLog>,
+    messages: &Entity<MessageCentre>,
+    cx: &mut App,
+) -> Result<()> {
+    let log = log.ok_or_else(|| Error::Validation {
+        reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
+    })?;
+    let text = log.copyable_text()?;
+    let announcement = if log.truncated() {
+        copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
+    } else {
+        copy::REVIEW_CHECK_LOG_COPIED
+    };
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    messages.update(cx, |messages, cx| {
+        messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
+    });
+    Ok(())
+}
+
+pub fn toggle_log_wrap(log: &mut CheckLog, scroll: &ScrollHandle) {
+    let width = flow_width_px(scroll);
+    let before = log.row_heights(width);
+    log.toggle_wrap();
+    let after = log.row_heights(width);
+    keep_top(scroll, &before, &after);
+}
+
+pub fn apply_log_reveal(log: &mut CheckLog, scroll: &ScrollHandle, window: &mut Window) {
+    let Some(position) = log.take_reveal() else {
+        return;
+    };
+    let heights = log.row_heights(flow_width_px(scroll));
+    if scroll.bounds().size.height <= px(0.0) {
+        window.request_animation_frame();
+    }
+    jump_to_row(scroll, &heights, position);
 }

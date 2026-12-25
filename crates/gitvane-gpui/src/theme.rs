@@ -1511,3 +1511,15 @@ pub const PR_PREVIEW_MODAL_HEIGHT_PX: f32 = 640.0;
 
 pub const LFS_CONSENT_WIDTH_PX: f32 = 600.0;
 pub const LFS_CONSENT_HEIGHT_PX: f32 = 320.0;
+
+pub const CI_ROW_HEIGHT_PX: f32 = 44.0;
+pub const CI_LIST_WIDTH_PX: f32 = 420.0;
+pub const CI_FILTER_WIDTH_PX: f32 = 180.0;
+pub const CI_JOB_WIDTH_PX: f32 = 220.0;
+pub const CI_JOB_HEIGHT_PX: f32 = 96.0;
+pub const CI_JOB_GAP_X_PX: f32 = 72.0;
+pub const CI_JOB_GAP_Y_PX: f32 = 16.0;
+pub const CI_JOB_DETAIL_HEIGHT_PX: f32 = 180.0;
+pub const CI_DIALOG_WIDTH_PX: f32 = 560.0;
+pub const CI_DIALOG_HEIGHT_PX: f32 = 520.0;
+pub const CI_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);

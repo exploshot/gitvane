@@ -44,6 +44,7 @@ mod change_request_links;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
+mod ci_runs;
 mod code_search;
 mod command_palette;
 mod comment_body;
@@ -264,6 +265,9 @@ pub use branch_review::{
     BranchReviewWrite,
 };
 pub use change_request_links::link_references;
+pub use ci_runs::{
+    CiDialog, CiListPhase, CiRunsModel, CiSelection, CiStartForm, CiViewAction, job_scene,
+};
 pub use check_log::{
     CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,
 };

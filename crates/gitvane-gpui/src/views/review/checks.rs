@@ -1,29 +1,12 @@
 use super::*;
+use crate::views::{apply_log_reveal, copy_log_to_clipboard, toggle_log_wrap};
 
 impl ReviewView {
     pub(super) fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        let copied = self.check_detail.log().map_or_else(
-            || {
-                Err(Error::Validation {
-                    reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
-                })
-            },
-            |log| log.copyable_text().map(|text| (text, log.truncated())),
-        );
-        match copied {
-            Ok((text, truncated)) => {
-                let announcement = if truncated {
-                    copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
-                } else {
-                    copy::REVIEW_CHECK_LOG_COPIED
-                }
-                .to_owned();
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
-                });
-            }
-            Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
+        if let Err(error) =
+            copy_log_to_clipboard(self.check_detail.log(), &self.messages.clone(), cx)
+        {
+            self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
         }
     }
 
@@ -366,27 +349,15 @@ impl ReviewView {
     }
 
     pub(super) fn toggle_check_log_wrap(&mut self) {
-        let width = flow_width_px(&self.check_log_scroll);
         if let Some(log) = self.check_detail.log_mut() {
-            let before = log.row_heights(width);
-            log.toggle_wrap();
-            let after = log.row_heights(width);
-            keep_top(&self.check_log_scroll, &before, &after);
+            toggle_log_wrap(log, &self.check_log_scroll);
         }
     }
 
     pub(super) fn apply_check_log_reveal(&mut self, window: &mut Window) {
-        let Some(log) = self.check_detail.log_mut() else {
-            return;
-        };
-        let Some(position) = log.take_reveal() else {
-            return;
-        };
-        let heights = log.row_heights(flow_width_px(&self.check_log_scroll));
-        if self.check_log_scroll.bounds().size.height <= px(0.0) {
-            window.request_animation_frame();
+        if let Some(log) = self.check_detail.log_mut() {
+            apply_log_reveal(log, &self.check_log_scroll, window);
         }
-        jump_to_row(&self.check_log_scroll, &heights, position);
     }
 
     pub(super) fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {

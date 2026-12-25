@@ -403,7 +403,9 @@ impl RepositoryView {
             RepositorySubview::Insights => {
                 self.insights.open();
                 self.load_insights(cx);
+                self.load_branch_ci(cx);
             }
+            RepositorySubview::Ci => self.show_ci(cx),
             RepositorySubview::Dependencies => self.load_dependency_inventory(cx),
         }
         cx.notify();
@@ -465,6 +467,7 @@ impl RepositoryView {
                 RepositorySubview::Stacks,
                 cx,
             ),
+            self.subview_segment(CI_OPEN_ID, copy::VIEW_CI, RepositorySubview::Ci, cx),
             self.subview_segment(
                 ISSUES_BUTTON_ID,
                 copy::ISSUES_TITLE,
@@ -1112,6 +1115,9 @@ impl RepositoryView {
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()
+                }
+                RepositorySubview::Ci => {
+                    Self::fixed_subview_body(self.subview, self.ci_panel(cx)).into_any_element()
                 }
                 RepositorySubview::Dependencies => {
                     self.history_scopes.dependencies.clone().cached(fill_style()).into_any_element()

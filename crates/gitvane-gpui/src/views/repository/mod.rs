@@ -189,6 +189,7 @@ mod working_changes;
 mod worktree_status;
 use context_menu::ContextReturn;
 mod branch_review;
+mod ci;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -542,6 +543,7 @@ pub struct RepositoryView {
     local_pull_request_modal: modal_focus::ModalFocus,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
+    ci: ci::CiView,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     dependencies: [Revised<DependencyInsightsModel>; 2],
@@ -818,6 +820,7 @@ impl RepositoryView {
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
+            ci: ci::CiView::new(cx),
             insights: InsightsModel::default(),
             insights_subscription: None,
             dependencies: Default::default(),
@@ -894,6 +897,7 @@ impl RepositoryView {
         self.triage.close();
         self.stack.close();
         self.close_local_review();
+        self.ci.leave();
         self.insights.close();
         self.insights_subscription = None;
     }

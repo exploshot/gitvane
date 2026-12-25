@@ -1,3 +1,4 @@
+mod ci_runs;
 mod dependency_insights;
 mod issue_intake;
 mod previews;

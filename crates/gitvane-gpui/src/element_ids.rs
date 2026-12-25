@@ -1411,6 +1411,7 @@ pub const CONTEXT_SLUG_OPEN_ISSUE: &str = "open-issue";
 pub const CONTEXT_SLUG_START_WORK: &str = "start-work";
 pub const CONTEXT_SLUG_COPY_KEY: &str = "copy-key";
 pub const CONTEXT_SLUG_SELECT_COMMIT: &str = "select-commit";
+pub const CONTEXT_SLUG_CI_RUNS: &str = "ci-runs";
 pub const CONTEXT_SLUG_BISECT: &str = "bisect";
 pub const CONTEXT_SLUG_CHERRY_PICK: &str = "cherry-pick";
 pub const CONTEXT_SLUG_REBASE_FROM_HERE: &str = "rebase-from-here";
@@ -2639,3 +2640,42 @@ pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
 pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
 pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
 pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";
+
+pub const CI_OPEN_ID: &str = "ci-open";
+pub const CI_PANEL_SELECTOR: &str = "ci-panel";
+pub const CI_LIST_ID: &str = "ci-run-list";
+pub const CI_RUN_PREFIX: &str = "ci-run";
+pub const CI_REFRESH_ID: &str = "ci-refresh";
+pub const CI_APPLY_ID: &str = "ci-apply";
+pub const CI_CLEAR_ID: &str = "ci-clear";
+pub const CI_START_ID: &str = "ci-start";
+pub const CI_MORE_ID: &str = "ci-more";
+pub const CI_BRANCH_ID: &str = "ci-filter-branch";
+pub const CI_WORKFLOW_ID: &str = "ci-filter-workflow";
+pub const CI_COMMIT_ID: &str = "ci-filter-commit";
+pub const CI_STATE_PREFIX: &str = "ci-filter-state";
+pub const CI_RERUN_ALL_ID: &str = "ci-rerun-all";
+pub const CI_RERUN_FAILED_ID: &str = "ci-rerun-failed";
+pub const CI_CANCEL_RUN_ID: &str = "ci-cancel-run";
+pub const CI_SHOW_COMMIT_ID: &str = "ci-show-commit";
+pub const CI_OPEN_RUN_ID: &str = "ci-open-run";
+pub const CI_CLOSE_RUN_ID: &str = "ci-close-run";
+pub const CI_OPEN_LOG_ID: &str = "ci-open-log";
+pub const CI_GRAPH_SELECTOR: &str = "ci-job-graph";
+pub const CI_JOB_PREFIX: &str = "ci-job";
+pub const CI_JOB_DETAIL_ID: &str = "ci-job-detail";
+pub const CI_EMPTY_SELECTOR: &str = "ci-empty";
+pub const CI_DIALOG_SELECTOR: &str = "ci-start-dialog";
+pub const CI_DIALOG_BODY_ID: &str = "ci-start-dialog-body";
+pub const CI_REFERENCE_ID: &str = "ci-start-reference";
+pub const CI_LOAD_WORKFLOWS_ID: &str = "ci-start-load";
+pub const CI_WORKFLOW_PREFIX: &str = "ci-start-workflow";
+pub const CI_INPUT_PREFIX: &str = "ci-start-input";
+pub const CI_CHOICE_PREFIX: &str = "ci-start-choice";
+pub const CI_SUBMIT_ID: &str = "ci-start-submit";
+pub const CI_DIALOG_CLOSE_ID: &str = "ci-start-close";
+pub const CI_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "ci-confirm",
+    cancel_id: "ci-confirm-cancel",
+    selector: "ci-confirmation",
+};

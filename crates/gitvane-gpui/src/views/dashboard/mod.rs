@@ -370,6 +370,7 @@ impl DashboardView {
 
     pub fn set_open_tabs(&mut self, open: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.filter.open != open {
+            self.runtime.set_open(&open);
             self.filter.open = open;
             self.rebuild(cx);
         }

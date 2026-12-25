@@ -224,6 +224,7 @@ impl RepositoryView {
                 self.searches
                     .insert(spec.id, SearchInput::new(placeholder, window, cx, spec.write));
             }
+            self.follow_query_caret(cx);
             cx.defer_in(window, |this, _, cx| this.push_history_sidebar(cx));
         }
         for spec in &SEARCHES {
@@ -254,6 +255,20 @@ impl RepositoryView {
             && !self.pull_request_search_focused(window, cx)
         {
             self.repository_pull_requests.close_suggestions();
+        }
+    }
+
+    fn follow_query_caret(&self, cx: &mut Context<Self>) {
+        if let Some(search) = self.searches.get(REPO_PR_SEARCH_ID) {
+            cx.observe(search.state(), |this, state, cx| {
+                let state = state.read(cx);
+                let (query, cursor) = (state.text().to_string(), state.selected_range().end);
+                if this.repository_pull_requests.move_caret(&query, cursor) {
+                    this.pr_suggestions_scroll.scroll_to_item(0);
+                    cx.notify();
+                }
+            })
+            .detach();
         }
     }
 

@@ -183,3 +183,36 @@ async fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_e
     replace_teams(&store, &scope(), &[]).await;
     assert!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_saved_team_view_follows_the_teams_of_the_signed_in_account() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    store.upsert_provider_account(provider_account()).await.expect("account written");
+    store.seed_provider_repository(provider_repository()).await.expect("repository written");
+    let head = seeded_oid(HEAD_SEED);
+    let requested = PullRequestReviewerState::Requested;
+    ingest(
+        &store,
+        &scope(),
+        vec![
+            team_request(MEMBER_REQUESTED, &head, MEMBER_TEAM, requested),
+            team_request(NON_MEMBER_REQUESTED, &head, NON_MEMBER_TEAM, requested),
+        ],
+    )
+    .await;
+    for (team, expected) in
+        [(MEMBER_TEAM, MEMBER_REQUESTED), (NON_MEMBER_TEAM, NON_MEMBER_REQUESTED)]
+    {
+        replace_teams(&store, &scope(), &[(REPOSITORY_ORGANIZATION, team)]).await;
+        let numbers: Vec<i32> = store
+            .list_pull_requests_matching_filter(PrQuery::TeamReviewRequested("@me".to_owned()))
+            .await
+            .expect("team review filter")
+            .pull_requests
+            .into_iter()
+            .map(|record| record.number)
+            .collect();
+        assert_eq!(numbers, vec![expected]);
+    }
+}

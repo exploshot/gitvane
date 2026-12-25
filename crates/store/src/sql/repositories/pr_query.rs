@@ -165,6 +165,13 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::ReviewRequested(login) => {
                 self.review_requested(repository, pull_request, login)
             }
+            PrQuery::TeamReviewRequested(team) if team == CURRENT_ACCOUNT_IDENTITY => {
+                self.viewer_team_requested(repository, pull_request)
+            }
+            PrQuery::TeamReviewRequested(team) => Ok(self
+                .requested_teams(pull_request)?
+                .iter()
+                .any(|held| fold_login(held) == fold_login(team))),
             PrQuery::ReviewedBy(login) => {
                 self.reviewer_in(repository, pull_request, login, &SUBMITTED_REVIEW_STATES)
             }
@@ -343,21 +350,33 @@ impl<'a> QueryEvaluator<'a> {
         if !current && self.account_login(repository)? != target {
             return Ok(false);
         }
+        self.viewer_team_requested(repository, pull_request)
+    }
+
+    fn requested_teams(&self, pull_request: &PullRequestFilterView) -> Result<Vec<String>> {
+        Ok(pull_request_reviewer::recorded_for_pull_request(self.snapshot, &pull_request.id)?
+            .into_iter()
+            .filter(|reviewer| {
+                reviewer.kind == PullRequestReviewerKind::Team
+                    && OUTSTANDING_REVIEW_STATES.contains(&reviewer.state)
+            })
+            .map(|reviewer| reviewer.login)
+            .collect())
+    }
+
+    fn viewer_team_requested(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+    ) -> Result<bool> {
         let organizations = provider_account_teams::team_organizations(&repository.full_path);
-        for reviewer in
-            pull_request_reviewer::recorded_for_pull_request(self.snapshot, &pull_request.id)?
-        {
-            if reviewer.kind != PullRequestReviewerKind::Team
-                || !OUTSTANDING_REVIEW_STATES.contains(&reviewer.state)
-            {
-                continue;
-            }
+        for team in self.requested_teams(pull_request)? {
             for organization in &organizations {
                 if provider_account_teams::has_team(
                     self.snapshot,
                     &repository.provider_account_id,
                     organization,
-                    &reviewer.login,
+                    &team,
                 )? {
                     return Ok(true);
                 }

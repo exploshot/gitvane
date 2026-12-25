@@ -19,7 +19,7 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String,
         headRefName
         isCrossRepository
         baseRefName
-        author { __typename login }
+        author { __typename login avatarUrl }
         assignees(first: $reviewerSize) {
           nodes { login avatarUrl }
           pageInfo { hasNextPage }

@@ -197,6 +197,10 @@ pub fn pull_request_browser(
                             stack: StackDisclosure::of(row, stacks, |key| {
                                 Rc::new(action_click(on_action, SavedAction::ToggleStack(key)))
                             }),
+                            on_checks: Some(Rc::new(action_click(
+                                on_action,
+                                SavedAction::OpenChecks(row.key.clone()),
+                            ))),
                             ..PullRequestRowOptions::dashboard(density)
                         },
                         selected == Some(row.key.as_str()),

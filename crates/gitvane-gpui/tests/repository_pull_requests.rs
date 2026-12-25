@@ -772,7 +772,8 @@ fn every_qualifier_saves_renders_and_parses_back_to_the_same_query() {
         ("author:octocat", text(PrQuery::Author, "octocat"), true),
         ("assignee:octocat", text(PrQuery::Assignee, "octocat"), true),
         ("review-requested:octocat", text(PrQuery::ReviewRequested, "octocat"), true),
-        ("team-review-requested:core", None, false),
+        ("team-review-requested:core", text(PrQuery::TeamReviewRequested, "core"), true),
+        ("team-review-requested:@me", text(PrQuery::TeamReviewRequested, "@me"), true),
         ("reviewed-by:octocat", text(PrQuery::ReviewedBy, "octocat"), true),
         ("approved-by:octocat", text(PrQuery::ApprovedBy, "octocat"), true),
         ("involves:octocat", text(PrQuery::Involves, "octocat"), true),
@@ -1155,6 +1156,7 @@ struct LinkedLocalHost {
     modal_focus: gpui::FocusHandle,
     modal_scroll: ScrollHandle,
     height: f32,
+    actions: Rc<std::cell::RefCell<Vec<gitvane_gpui::model::RepositoryPullRequestsAction>>>,
 }
 
 impl Render for LinkedLocalHost {
@@ -1163,7 +1165,9 @@ impl Render for LinkedLocalHost {
             RepositoryPullRequestsHandler, RepositoryPullRequestsView, local_pull_request_modal,
             repository_pull_requests_panel,
         };
-        let handler: RepositoryPullRequestsHandler = std::rc::Rc::new(|_, _| {});
+        let actions = Rc::clone(&self.actions);
+        let handler: RepositoryPullRequestsHandler =
+            std::rc::Rc::new(move |action, _| actions.borrow_mut().push(action));
         div()
             .flex()
             .flex_col()
@@ -1227,6 +1231,7 @@ fn linked_repository_keeps_local_pull_requests() {
         modal_focus: cx.focus_handle(),
         modal_scroll: ScrollHandle::new(),
         height: 1600.0,
+        actions: Rc::default(),
     });
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_some());
@@ -1357,4 +1362,62 @@ fn only_one_saved_dialog_is_open_and_the_name_prompt_closes_with_its_repository(
     assert_eq!(model.view_naming(), Some("drafts"));
     model.close();
     assert_eq!(model.view_naming(), None);
+}
+
+#[test]
+fn a_caret_move_lists_the_suggestions_of_the_token_it_lands_in() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let query = "is:open sort:";
+    model.edit_query(query.to_owned(), Some(query.len()));
+    let at_end: Vec<String> = model.suggestions().iter().map(|item| item.label.clone()).collect();
+    assert!(!at_end.is_empty());
+
+    assert!(model.move_caret(query, "is:".len()));
+
+    let moved: Vec<String> = model.suggestions().iter().map(|item| item.label.clone()).collect();
+    assert!(!moved.is_empty());
+    assert_ne!(moved, at_end);
+}
+
+#[test]
+fn an_opening_quote_alone_filters_nothing() {
+    use gitvane_gpui::model::PrListQuery;
+
+    assert!(PrListQuery::parse("label:bug").narrows_beyond_state());
+    assert!(!PrListQuery::parse("label:\"").narrows_beyond_state());
+}
+
+#[test]
+fn a_click_on_the_check_mark_asks_for_the_checks_and_nothing_else() {
+    use gitvane_gpui::element_ids::pull_request_ci_id;
+    use gitvane_gpui::model::{PullRequestBarAction, RepositoryPullRequestsAction};
+    let mut model = RepositoryPullRequestsModel::default();
+    let listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
+    load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
+    let row = model.shown_rows().first().map(|row| (row.key.clone(), row.number));
+    let (key, number) = row.expect("a listed row");
+    let actions: Rc<std::cell::RefCell<Vec<RepositoryPullRequestsAction>>> = Rc::default();
+    let recorded = Rc::clone(&actions);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (_host, window) = cx.add_window_view(move |_, cx| LinkedLocalHost {
+        model,
+        scroll: ScrollHandle::new(),
+        modal_focus: cx.focus_handle(),
+        modal_scroll: ScrollHandle::new(),
+        height: 1600.0,
+        actions: recorded,
+    });
+    support::redraw(window);
+    let mark = support::bounds(window, pull_request_ci_id(&key).to_string()).expect("check mark");
+
+    window.simulate_click(mark.center(), gpui::Modifiers::default());
+
+    assert_eq!(
+        *actions.borrow(),
+        vec![
+            RepositoryPullRequestsAction::Select(number),
+            RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenChecks),
+        ]
+    );
 }

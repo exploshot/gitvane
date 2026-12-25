@@ -1,5 +1,6 @@
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::MAX_AVATAR_URL_BYTES;
 use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
 
 use shared_types::text_safety::is_bidi_control;
@@ -138,6 +139,13 @@ pub fn optional_raw<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>
         Some(Value::String(raw)) => Ok(Some(raw)),
         Some(_) => Err(rejected(field)),
     }
+}
+
+pub(crate) fn usable_picture_address(raw: &str) -> Option<String> {
+    reqwest::Url::parse(raw)
+        .ok()
+        .filter(|url| url.scheme() == "https" && url.as_str().len() <= MAX_AVATAR_URL_BYTES)
+        .map(String::from)
 }
 
 pub fn prose(value: &Value, field: &str) -> Result<String> {

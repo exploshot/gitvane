@@ -95,6 +95,7 @@ async fn provider_display_survives_cache_reopen() {
     record.display = PullRequestDisplay {
         draft: Some(false),
         author_avatar_url: Some("https://example.com/author.png".to_owned()),
+        author_is_bot: true,
         head_branch: Some("feature/cache".to_owned()),
         base_branch: Some("main".to_owned()),
         ci_rollup: Some("success".to_owned()),

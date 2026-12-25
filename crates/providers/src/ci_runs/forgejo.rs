@@ -202,11 +202,18 @@ impl ForgejoAdapter {
             None => None,
         };
         path.push("jobs".into());
+        let mut problem = None;
         let validator = known.and_then(|known| known.jobs_validator.as_deref());
         let jobs = match changed(self.client(), &path, &[], validator).await {
             Ok(Some((value, validator))) => {
                 let listed = wire::root_list(&value, "jobs")?;
-                let times = self.task_times(repository, listed).await?;
+                let (times, validator) = match self.task_times(repository, listed).await {
+                    Ok(times) => (times, validator),
+                    Err(error) => {
+                        problem = Some(error.to_string());
+                        (TaskTimes::new(), None)
+                    }
+                };
                 let jobs =
                     listed.iter().map(|job| parse_job(job, &times)).collect::<Result<Vec<_>>>()?;
                 Some((jobs, validator))
@@ -224,7 +231,9 @@ impl ForgejoAdapter {
             return Ok(None);
         }
         let run = kept(run, known_run(known))?;
-        Ok(Some(snapshot(run, kept(jobs, known_jobs(known, true))?)))
+        let mut snapshot = snapshot(run, kept(jobs, known_jobs(known, true))?);
+        snapshot.detail.problem = problem;
+        Ok(Some(snapshot))
     }
 
     async fn task_times(
@@ -250,7 +259,13 @@ impl ForgejoAdapter {
         let job_id = wire::positive_number_field(job_id, JOB_ID_FIELD)?;
         let mut path = self.rest().repository_path(repository).await?;
         path.extend(["actions".into(), "jobs".into(), job_id]);
-        parse_steps(&self.client().get_with_query(&borrow_path(&path), &[]).await?)
+        match self.client().get_with_query(&borrow_path(&path), &[]).await {
+            Ok(job) => parse_steps(&job),
+            Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn ci_workflow_source(

@@ -1,10 +1,12 @@
 use std::process::{Command, Output, Stdio};
 
+use git2::ErrorCode;
 use shared_errors::Error;
 
 use super::is_filesystem_url;
 use super::ssh_session::{classify_failure, transport_failed};
 use crate::credentials::{RemoteIdentity, RemoteScheme};
+use crate::git_environment::config_values;
 
 const GIT: &str = "git";
 const LS_REMOTE: &str = "ls-remote";
@@ -105,11 +107,41 @@ pub(super) fn effective_push_url(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let urls = configured_urls(repo_path, remote_name, true, environment)?;
+    let urls = match configured_urls(repo_path, remote_name, true, environment) {
+        Ok(urls) => urls,
+        Err(Error::Git { operation: REMOTE, detail })
+            if environment == crate::GitEnvironmentPolicy::HonourCaller
+                && detail == NO_SUCH_REMOTE =>
+        {
+            caller_push_urls(repo_path, remote_name, environment)?
+        }
+        Err(error) => return Err(error),
+    };
     if urls.len() != 1 {
         return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
     }
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED })
+}
+
+fn caller_push_urls(
+    repo_path: &str,
+    remote_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Vec<String>, Error> {
+    let repository = crate::caller_config::open(repo_path, environment)?;
+    let remote = repository.find_remote(remote_name).map_err(|error| match error.code() {
+        ErrorCode::NotFound => Error::Git { operation: REMOTE, detail: NO_SUCH_REMOTE.to_owned() },
+        _ => crate::repository::git_err(REMOTE, error),
+    })?;
+    let config = repository.config().map_err(|error| crate::repository::git_err(CONFIG, error))?;
+    let mut configured = config_values(&config, &format!("remote.{remote_name}.pushurl"))?;
+    if configured.is_empty() {
+        configured = config_values(&config, &format!("remote.{remote_name}.url"))?;
+    }
+    if configured.len() > 1 {
+        return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
+    }
+    Ok(vec![super::push_url(&remote)?.to_owned()])
 }
 
 fn configured_urls(
@@ -148,7 +180,7 @@ fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {
 }
 
 fn git(repo_path: &str, environment: crate::GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new(GIT);
+    let mut command = shared_types::child_environment::command(GIT);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path).env(GIT_TERMINAL_PROMPT, PROMPT_DISABLED);
     for variable in REPOSITORY_ENVIRONMENT {
         command.env_remove(variable);

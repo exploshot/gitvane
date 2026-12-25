@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 mod centre;
 mod common;
+mod land;
 mod plan;
 mod rail;
 mod sections;
@@ -13,6 +14,7 @@ use gpui::{AnyElement, Deferred, Div, FocusHandle, SharedString, Stateful, div, 
 
 use self::centre::centre_column;
 use self::common::loading_body;
+use self::land::LandDialogHost;
 pub use self::plan::PlanHandler;
 use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
@@ -154,6 +156,13 @@ pub fn stack_panel(
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
+        .child(LandDialogHost {
+            dialog: match body {
+                StackBody::Sections(sections) => sections.land_dialog.clone(),
+                StackBody::Idle | StackBody::Unavailable(_) => None,
+            },
+            on_action: std::rc::Rc::clone(on_action),
+        })
         .children(form.map(|view| stack_form(view, on_action)))
         .children(confirmation.map(|(text, cancel_label)| {
             labelled_confirmation(

@@ -27,8 +27,14 @@ pub fn hunk_actions(
     primary_label: &'static str,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     discard: Option<(ElementId, &'static str, ClickHandler)>,
+    clear: Option<(ElementId, &'static str, ClickHandler)>,
 ) -> Div {
     layout::inline(layout::NORMAL)
+        .children(clear.map(|(id, label, on_clear)| {
+            hunk_button(ButtonKind::Ghost, id, label, move |event, window, cx| {
+                on_clear(event, window, cx)
+            })
+        }))
         .child(hunk_button(ButtonKind::Ghost, primary_id.into(), primary_label, on_primary))
         .children(discard.map(|(id, label, on_discard)| {
             hunk_button(ButtonKind::Danger, id, label, move |event, window, cx| {

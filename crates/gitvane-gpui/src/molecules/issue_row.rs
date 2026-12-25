@@ -17,7 +17,7 @@ use crate::element_ids::{
 use crate::model::times::{absolute_label, relative_short};
 use crate::model::triage::{field, story_points};
 use crate::model::{IssueOrigin, IssuesAction, assignee_label, initials, source_name};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme::{self, ThemeStyle};
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -117,6 +117,8 @@ fn status_dropdown(
             toggle(IssuesAction::OpenStatusMenu(index), cx);
         }),
     );
+    let opener = action_click(on_action, IssuesAction::OpenStatusMenu(index));
+    let trigger = open_on_arrows(trigger, options.is_some(), opener);
     let current_state = issue.state.as_ref().map(|state| state.name.as_str());
     let panel = options.map(|options| match options {
         StatusOptions::Loading => status_note(copy::ISSUE_STATUS_LOADING),

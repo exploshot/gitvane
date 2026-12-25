@@ -47,7 +47,7 @@ pub(crate) fn helper_name(helper: &str) -> String {
 }
 
 pub(crate) fn helper_command(helper: &str, action: &str) -> Option<Command> {
-    let mut command = Command::new(SHELL);
+    let mut command = shared_types::child_environment::command(SHELL);
     command.arg(SHELL_COMMAND_FLAG);
     if let Some(line) = helper.strip_prefix(SHELL_HELPER_PREFIX) {
         command.arg(format!("{line} {action}"));

@@ -547,7 +547,8 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     fs::write(root.join("shim-home"), home.to_str().unwrap()).unwrap();
     fs::write(root.join("shim-executable"), std::env::current_exe().unwrap().to_str().unwrap())
         .unwrap();
-    fs::write(root.join("shim-forward-helper"), FORWARD_HELPER).unwrap();
+    fs::write(root.join("shim-forward-helper"), test_support::sibling_test(FORWARD_HELPER))
+        .unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
             "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,

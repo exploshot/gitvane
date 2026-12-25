@@ -1,4 +1,3 @@
-use bincode::Options;
 use redb::ReadableDatabase;
 use redb::{ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
@@ -9,7 +8,7 @@ use crate::REPOSITORY_CACHE_BUDGET_BYTES;
 use crate::StoreHandle;
 use crate::schema::COMMIT_NODE_CACHE_TABLE;
 
-const NODE_ENCODING_VERSION: u8 = 1;
+const NODE_ENCODING_VERSION: u8 = 2;
 const NODE_KEY_VERSION: u8 = 1;
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
@@ -55,7 +54,7 @@ pub fn put_cached_commit_nodes(
     for node in nodes {
         let key = node_key(repository_id, &node.sha)?;
         let mut encoded = vec![NODE_ENCODING_VERSION];
-        encoded.extend(bincode::serialize(node).map_err(node_error("encode"))?);
+        encoded.extend(postcard::to_allocvec(node).map_err(node_error("encode"))?);
         let identical = {
             let table = transaction
                 .open_table(COMMIT_NODE_CACHE_TABLE)
@@ -116,12 +115,13 @@ fn decode(bytes: &[u8]) -> Result<CommitNode, Error> {
             "unsupported immutable commit encoding version {version}"
         )));
     }
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(REPOSITORY_CACHE_BUDGET_BYTES as u64)
-        .reject_trailing_bytes()
-        .deserialize(body)
-        .map_err(node_error("decode"))
+    crate::bounded_record_codec::decode(
+        body,
+        REPOSITORY_CACHE_BUDGET_BYTES as u64,
+        "decode",
+        COMMIT_NODE_CACHE_TABLE.name(),
+        "immutable commit cache value exceeds its byte limit",
+    )
 }
 
 fn node_error<E: std::fmt::Display>(operation: &'static str) -> impl FnOnce(E) -> Error + use<E> {

@@ -46,8 +46,8 @@ use crate::review_checkout::{
     DraftSubmission, ensure_pull_request_head, submit_review_draft_for_checkout,
 };
 use crate::review_drafts::{
-    DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED, change_review_draft_impl,
-    load_review_draft_impl, remove_review_draft_comment_impl,
+    AnchorBase, DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED,
+    change_review_draft_impl, load_review_draft_impl, remove_review_draft_comment_impl,
 };
 
 struct Decision {
@@ -578,6 +578,7 @@ impl CompanionHost {
                 .base_oid
                 .or_else(|| record.base_oid.map(|oid| oid.as_str().to_owned())),
             head_oid: held.head,
+            anchor_base: AnchorBase::Draft,
         };
         let session = Arc::clone(&self.session);
         let number = held.number;

@@ -129,6 +129,7 @@ impl DashboardView {
         surface(SurfaceVariant::Standard)
             .debug_selector(|| REPOSITORIES_PANEL_SELECTOR.to_owned())
             .flex_1()
+            .flex_grow(theme::DASHBOARD_RECENTS_GROW)
             .min_h_0()
             .child(
                 panel_header(copy::REPOSITORIES_TITLE)

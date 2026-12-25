@@ -24,6 +24,7 @@ use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_pull_request_lookup::resolve_provider_pull_request;
+use gitvane_core::provider_restore::ProviderRestoreOutcome;
 use gitvane_core::pull_request_deferrals::{
     PullRequestDeferral, defer_pull_request, last_defer_minutes, list_deferrals,
     undefer_pull_request,
@@ -41,7 +42,7 @@ use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::avatar::AvatarOrigin;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::{SpendCaller, run_background_pass};
-use shared_errors::{Error, Result};
+use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
     Multiplan, MultiplanAgentQuestionsRequest, MultiplanAnalysis, MultiplanApprovalReceipt,
@@ -50,7 +51,7 @@ use shared_types::multiplan::{
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderAccountListing, ProviderRepository};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
@@ -351,11 +352,14 @@ impl PullRequestRuntime {
         Arc::clone(&self.refreshes)
     }
 
-    pub fn restore(&self) -> RuntimeFuture<()> {
+    pub fn restore(&self) -> RuntimeFuture<Option<CredentialStoreUnavailableReason>> {
         let environment = Arc::clone(&self.environment);
         let emitter = Arc::clone(&self.emitter);
         run_on(&self.handle, async move {
-            restore_dashboard_accounts(&environment, emitter).await.map(|_| ())
+            Ok(match restore_dashboard_accounts(&environment, emitter).await? {
+                ProviderRestoreOutcome::Restored(listing) => blocked_credential(&listing),
+                ProviderRestoreOutcome::AlreadyClaimed => None,
+            })
         })
     }
 
@@ -1014,6 +1018,12 @@ pub async fn resolve_outbox_operation(
 fn pull_request_number(number: i32) -> Result<u64> {
     u64::try_from(number)
         .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })
+}
+
+pub fn blocked_credential(
+    listing: &ProviderAccountListing,
+) -> Option<CredentialStoreUnavailableReason> {
+    listing.unavailable.iter().find_map(|account| account.credential_store_reason)
 }
 
 pub(crate) async fn connected_account(

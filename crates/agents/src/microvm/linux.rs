@@ -213,7 +213,8 @@ impl LinuxSidecars {
             return Err(sidecar_digest_mismatch());
         }
         let descriptor = current.as_raw_fd();
-        let mut command = Command::new(format!("{PROC_FD_PATH_PREFIX}{descriptor}"));
+        let mut command =
+            shared_types::child_environment::command(format!("{PROC_FD_PATH_PREFIX}{descriptor}"));
         unsafe {
             command.pre_exec(move || {
                 let mut actual: libc::stat = std::mem::zeroed();

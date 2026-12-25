@@ -1,4 +1,4 @@
-use std::{cell::Cell, fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{cell::Cell, fs, os::unix::fs::symlink, path::Path};
 
 use git2::ObjectType;
 
@@ -61,18 +61,14 @@ fn purge_refuses_a_ref_moved_at_publication_after_the_confirmed_preview() {
 
 #[test]
 fn deep_linear_history_rewrites_without_recursive_parent_calls() {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "history_purge::deep_linear_history_worker", "--nocapture"])
-        .env("GV_DEEP_PURGE_WORKER", "1")
-        .env("RUST_MIN_STACK", DEEP_PURGE_STACK_BYTES)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        test_support::test_process(&test_support::sibling_test("deep_linear_history_worker"))
+            .arg("--nocapture")
+            .env("GV_DEEP_PURGE_WORKER", "1")
+            .env("RUST_MIN_STACK", DEEP_PURGE_STACK_BYTES)
+            .output()
+            .unwrap();
+    test_support::assert_one_test_ran(&output);
 }
 
 #[test]

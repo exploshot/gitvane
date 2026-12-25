@@ -5,7 +5,7 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,7 +21,6 @@ const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_
 const OVERSIZED_EXPORT_FORMAT: u32 = 99;
 const RECORD_COUNT: u64 = 3;
 const CRASH_CHILD_PATH: &str = "GITVANE_TEST_ENGINE_CRASH_CHILD_PATH";
-const CRASH_TEST: &str = "engine_safety::an_acknowledged_write_survives_a_killed_writer";
 const CRASH_ACKNOWLEDGED: &str = "engine-crash-child-acknowledged";
 const CRASH_VALUE: &str = "acknowledged";
 
@@ -340,8 +339,8 @@ fn an_acknowledged_write_survives_a_killed_writer() {
     }
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
-    let mut child = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", CRASH_TEST, "--nocapture"])
+    let mut child = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env(CRASH_CHILD_PATH, &path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

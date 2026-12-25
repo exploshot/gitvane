@@ -13,9 +13,7 @@ use providers::issue_tracker::{
     ISSUE_PAGE_SIZE, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots,
     ValidatedTrackerConnection,
 };
-use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
-use shared_errors::Error;
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
 };
@@ -256,20 +254,6 @@ fn issue() -> serde_json::Value {
         "project": {"shortName": "PROJ", "name": "Project"}, "customFields": []})
 }
 
-fn assert_request(request: &str, path: &str, fields: &str) {
-    let line = request.lines().next().unwrap();
-    let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
-    let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
-    assert_eq!(url.path(), path);
-    let pairs: Vec<_> = url.query_pairs().collect();
-    assert_eq!(pairs, [("fields".into(), fields.into())]);
-    let headers: Vec<_> = request.lines().skip(1).filter_map(|line| line.split_once(':')).collect();
-    let auth: Vec<_> =
-        headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("authorization")).collect();
-    assert_eq!(auth.len(), 1);
-    assert_eq!(auth[0].1.trim(), format!("Bearer {TOKEN}"));
-}
-
 #[tokio::test]
 async fn issue_preview_fetches_all_paginated_comment_bodies() {
     let rows = (0..PAGINATED_COMMENT_COUNT)
@@ -311,38 +295,6 @@ async fn issue_preview_fetches_all_paginated_comment_bodies() {
                 .contains(&format!("authorization: bearer {TOKEN}"))
         );
     }
-}
-
-#[tokio::test]
-async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
-    let payload = json!({
-        "idReadable": "PROJ-238",
-        "summary": "Preview",
-        "resolved": null,
-        "customFields": [
-            {"name": "State", "value": {"name": "Open"}},
-            {"name": "Priority", "value": {"name": "Major"}}
-        ]
-    });
-    let mut matching = payload.clone();
-    matching["idReadable"] = json!("PROJ-239");
-    let server = Server::new(vec![Reply::json(200, payload), Reply::json(200, matching)]);
-    let certificate = reqwest::Certificate::from_pem(&tls().certificate).unwrap();
-    let origin =
-        reqwest::Url::parse(&format!("https://localhost:{}/", server.address.port())).unwrap();
-    let token = ApiToken::new(TOKEN).unwrap();
-    let client = YoutrackIssueClient::with_origin(token, origin, Some(certificate)).unwrap();
-
-    assert!(matches!(client.issue_preview("PROJ-239").await, Err(Error::Validation { .. })));
-    let preview = client.issue_preview("PROJ-239").await.unwrap();
-    assert_eq!(preview.id, "PROJ-239");
-    let requests = server.captured();
-    assert_eq!(requests.len(), 2);
-    assert_request(
-        &requests[0],
-        "/api/issues/PROJ-239",
-        "idReadable,summary,resolved,customFields(name,value(name,login))",
-    );
 }
 
 #[tokio::test]

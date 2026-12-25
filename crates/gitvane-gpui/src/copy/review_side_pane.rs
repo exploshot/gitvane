@@ -125,6 +125,8 @@ pub fn review_list_position(position: usize, total: usize) -> String {
 pub fn review_stack_link(position: usize, total: usize) -> String {
     format!("Part of a stack \u{b7} {position} of {total}")
 }
+pub const REVIEW_STACK_OTHER_BRANCHES: &str = "Other branches";
+pub const REVIEW_STACK_LOWER_SETTLED: &str = "Lower layers are already merged or closed";
 pub fn review_stack_designation(designation: &str) -> String {
     format!("Part of stack {designation}")
 }
@@ -132,7 +134,7 @@ pub const REVIEW_STACK_NAVIGATION_FAILED: &str = "Could not open the neighbourin
 pub const REVIEW_STACK_NO_NEIGHBOUR: &str = "No further layer of this stack has a pull request";
 pub const REVIEW_STACK_ABSENT: &str = "This pull request is not part of a stack";
 pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack and owners";
-pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
+pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stack of this pull request";
 pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
 pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";

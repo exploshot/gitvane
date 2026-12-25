@@ -228,7 +228,11 @@ fn a_listed_failure_gives_way_to_the_loaded_checks() {
 #[test]
 fn adding_a_label_runs_set_labels_with_the_full_set() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead {
+        branch: Some("feature".to_owned()),
+        oid: HEAD.to_owned(),
+        from_fork: false,
+    });
     row.detail.labels = Some(vec![LabelView { name: "bug".to_owned(), color: None }]);
     let mut bar = PullRequestBarState::default();
     bar.apply(PullRequestBarAction::EditLabelDraft(" ui ".to_owned()), &row, true);
@@ -245,7 +249,11 @@ fn adding_a_label_runs_set_labels_with_the_full_set() {
 #[test]
 fn removing_a_reviewer_runs_the_remove_reviewers_action() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead {
+        branch: Some("feature".to_owned()),
+        oid: HEAD.to_owned(),
+        from_fork: false,
+    });
     let mut bar = PullRequestBarState::default();
     let effect = bar.apply(PullRequestBarAction::RemoveReviewer(ASSIGNEE.to_owned()), &row, true);
     let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {

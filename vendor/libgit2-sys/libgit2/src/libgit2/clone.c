@@ -342,8 +342,8 @@ static int create_and_configure_origin(
 		options->payload;
 
 	/* If the path is local and exists it should be the absolute path. */
-	if (!git_net_str_is_url(url) && git_fs_path_root(url) < 0 &&
-	    git_fs_path_exists(url)) {
+	if (!git_net_str_is_url(url) && !git_fs_path_is_scp(url) &&
+	    git_fs_path_root(url) < 0 && git_fs_path_exists(url)) {
 		if (p_realpath(url, buf) == NULL)
 			return -1;
 

@@ -127,6 +127,7 @@ pub struct CiRunDetail {
     pub run: CiRun,
     pub jobs: Vec<CiJob>,
     pub jobs_offered: bool,
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

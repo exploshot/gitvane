@@ -174,6 +174,7 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
     mounted.wait_for(CONTEXT_MENU_SELECTOR);
     mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
+    mounted.jobs_idle();
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.jobs_idle();
     assert_eq!(fs::read_to_string(fixture.repository.join(TRACKED_FILE)).expect("file"), BASELINE);
@@ -214,6 +215,7 @@ fn a_file_too_large_to_back_up_asks_before_discarding_without_one() {
     mounted.wait_for(CONTEXT_MENU_SELECTOR);
     mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
+    mounted.jobs_idle();
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.wait_for(DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR);
     assert_eq!(

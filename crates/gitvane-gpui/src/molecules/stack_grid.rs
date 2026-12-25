@@ -43,7 +43,7 @@ pub fn stack_layer_row(
     let title = layout::flexible()
         .truncate()
         .when(layer.is_current(), |title| title.font_weight(FontWeight::SEMIBOLD))
-        .child(layer.branch.clone());
+        .child(layer.name().to_owned());
     let branch = layer.branch.clone();
     let row = layout::inline(layout::NORMAL)
         .child(title)

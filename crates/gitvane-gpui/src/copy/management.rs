@@ -480,6 +480,13 @@ pub fn consequence_commit(oid: &str, summary: &str) -> String {
     format!("{oid} {summary}")
 }
 
+pub const LOSS_CHECK_PENDING: &str = "Checking what would be lost…";
+pub const LOSS_CHECK_UNKNOWN: &str = "What would be lost could not be checked.";
+
+pub fn blocker_merge_unknown(branch_name: &str) -> String {
+    format!("Branch {branch_name} is not known to be merged")
+}
+
 pub fn blocker_checked_out_elsewhere(worktree_path: &str) -> String {
     format!("The branch is checked out in another worktree at {worktree_path}.")
 }

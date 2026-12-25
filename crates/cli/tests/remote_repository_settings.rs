@@ -24,7 +24,7 @@ const PRIVATE_MODE: u32 = 0o700;
 const MIN_REPOSITORY_KEYS: usize = 4;
 
 pub(crate) struct Fixture {
-    repository: common::Fixture,
+    pub(crate) repository: common::Fixture,
     runtime: tempfile::TempDir,
     _host_data: tempfile::TempDir,
     host_store: Arc<store::SqlStore>,

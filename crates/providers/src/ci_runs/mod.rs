@@ -21,6 +21,7 @@ const MAX_JOB_PAGES: usize = 5;
 const JOB_PAGE_SIZE: u64 = 100;
 const PAGE_PARAMETER: &str = "page";
 const PER_PAGE_PARAMETER: &str = "per_page";
+const UNSET_TIME_DATE: &str = "1969-12-31T";
 const WORKFLOW_SUFFIXES: [&str; 2] = [".yml", ".yaml"];
 const FILE_FIELD: &str = "workflow file";
 const RUN_ID_FIELD: &str = "run_id";
@@ -103,7 +104,7 @@ fn known_jobs(
 
 fn snapshot(run: Validated<CiRun>, jobs: Validated<Vec<CiJob>>) -> CiRunSnapshot {
     CiRunSnapshot {
-        detail: CiRunDetail { run: run.0, jobs: jobs.0, jobs_offered: true },
+        detail: CiRunDetail { run: run.0, jobs: jobs.0, jobs_offered: true, problem: None },
         run_validator: run.1,
         jobs_validator: jobs.1,
         bridges_validator: None,
@@ -175,6 +176,10 @@ fn counted_next(total: u64, page: u32) -> Option<u32> {
 }
 
 fn seconds(value: &Value, field: &str) -> Result<Option<i64>> {
+    let raw = value.get(field).and_then(Value::as_str);
+    if raw.is_some_and(|raw| raw.starts_with(UNSET_TIME_DATE)) {
+        return Ok(None);
+    }
     Ok(Timestamp::optional_from_field(value, field)?
         .map(|at| at.epoch_seconds())
         .filter(|at| *at > 0))

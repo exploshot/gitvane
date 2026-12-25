@@ -1,8 +1,10 @@
+use std::path::{Path, PathBuf};
+
 use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
     CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
     HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest,
-    StashEntry, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
+    StashEntry, StashSaveRequest, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -17,7 +19,7 @@ use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
-use super::working_tree::WorkingGroup;
+use super::working_tree::{StashSelection, WorkingGroup};
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
     RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
@@ -242,6 +244,8 @@ pub enum ContextTarget {
     WorkingFile {
         path: String,
         group: WorkingGroup,
+        stash: StashSelection,
+        checkout: PathBuf,
     },
     File {
         index: usize,
@@ -363,6 +367,11 @@ super::enum_metadata! {
         StageFile => (copy::MENU_STAGE_FILE, ids::CONTEXT_SLUG_STAGE_FILE),
         UnstageFile => (copy::MENU_UNSTAGE_FILE, ids::CONTEXT_SLUG_UNSTAGE_FILE),
         RestoreFile => (copy::MENU_RESTORE_FILE, ids::CONTEXT_SLUG_RESTORE_FILE),
+        StashFiles => (copy::MENU_STASH_FILES, ids::CONTEXT_SLUG_STASH_FILES),
+        StashUntrackedFiles => (
+            copy::MENU_STASH_UNTRACKED_FILES,
+            ids::CONTEXT_SLUG_STASH_UNTRACKED_FILES,
+        ),
         IgnoreFile => (copy::MENU_IGNORE_FILE, ids::CONTEXT_SLUG_IGNORE_FILE),
         OpenSettings => (copy::REPOSITORY_SETTINGS, ids::CONTEXT_SLUG_OPEN_SETTINGS),
         OpenRelease => (copy::PALETTE_ACTION_RELEASE, ids::CONTEXT_SLUG_OPEN_RELEASE),
@@ -502,6 +511,9 @@ impl ContextCommand {
                 Some((copy::JOB_MERGING, copy::MERGE_FAILED))
             }
             Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
+            Self::StashFiles | Self::StashUntrackedFiles => {
+                Some((copy::JOB_SAVING_STASH, copy::STASH_SAVE_FAILED))
+            }
             Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
             Self::UnlockWorktree => {
                 Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
@@ -560,6 +572,7 @@ pub enum ContextEffect {
     SelectWorkingFile { path: String, group: WorkingGroup },
     OpenWorkingFile(String),
     RevealWorkingFile(String),
+    WorkingPlan { checkout: PathBuf, plan: OperationPlan },
     PurgeFromHistory(String),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
@@ -707,6 +720,7 @@ const COMMIT_GROUPS: &[Group] = &[
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
     &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile, C::RestoreFile],
+    &[C::StashFiles, C::StashUntrackedFiles],
     &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
     &[C::PurgeHistory],
 ];
@@ -779,6 +793,12 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
             *group != WorkingGroup::Unstaged
         }
         (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.can_ignore(),
+        (ContextTarget::WorkingFile { group, stash, .. }, C::StashFiles) => {
+            *group == WorkingGroup::Conflicted || stash.untracked
+        }
+        (ContextTarget::WorkingFile { group, stash, .. }, C::StashUntrackedFiles) => {
+            *group == WorkingGroup::Conflicted || !stash.untracked
+        }
         (_, C::PinToLeft) => viewed(target, |view| view.pinned),
         (_, C::UnpinFromLeft) => !viewed(target, |view| view.pinned),
         (_, C::HideRef) => viewed(target, |view| view.hidden),
@@ -995,6 +1015,15 @@ fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
     }
 }
 
+impl ContextEffect {
+    fn in_worktree(self, checkout: &Path) -> Self {
+        match self {
+            Self::Plan(plan) => Self::WorkingPlan { checkout: checkout.to_path_buf(), plan },
+            other => other,
+        }
+    }
+}
+
 fn plan(
     command: ContextCommand,
     operation: MutationOperation,
@@ -1128,21 +1157,37 @@ fn effect_on_mainline(
         (ContextTarget::Stash(entry), C::ApplyStash) => stash_effect(apply_stash_plan(entry)),
         (ContextTarget::Stash(entry), C::PopStash) => stash_effect(pop_stash_plan(entry)),
         (ContextTarget::Stash(entry), C::DropStash) => stash_effect(drop_stash_plan(entry)),
-        (ContextTarget::WorkingFile { path, group }, C::OpenDiff) => {
+        (ContextTarget::WorkingFile { path, group, .. }, C::OpenDiff) => {
             ContextEffect::SelectWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
+        (ContextTarget::WorkingFile { path, group, .. }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => plan(
+        (ContextTarget::WorkingFile { path, checkout, .. }, C::RestoreFile) => plan(
             command,
             MutationOperation::RestorePaths {
                 paths: vec![path.clone()],
                 confirm_without_backup: false,
                 confirmed_unsaved_paths: Vec::new(),
             },
-        )?,
-        (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
+        )?
+        .in_worktree(checkout),
+        (
+            ContextTarget::WorkingFile { stash, checkout, .. },
+            C::StashFiles | C::StashUntrackedFiles,
+        ) => plan(
+            command,
+            MutationOperation::SaveStash {
+                request: StashSaveRequest {
+                    message: None,
+                    include_untracked: stash.untracked,
+                    keep_index: false,
+                    paths: stash.paths.clone(),
+                },
+            },
+        )?
+        .in_worktree(checkout),
+        (ContextTarget::WorkingFile { path, group, .. }, C::IgnoreFile) => {
             ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group }
         }
         (ContextTarget::Worktree { path, .. }, C::InspectWorktree) => {
@@ -1655,13 +1700,49 @@ impl ContextMenu {
                 commit_oid: tip(&open.target)?.sha.to_owned(),
                 mainline_parent_index: open.confirm?.mainline,
             },
+            C::Delete => DestructiveOperation::DeleteBranches {
+                remote: None,
+                branch_names: match &open.target {
+                    ContextTarget::Branch(branch, _) => vec![branch.name.clone()],
+                    _ => return None,
+                },
+            },
+            C::DeleteFolderBranches => DestructiveOperation::DeleteBranches {
+                remote: None,
+                branch_names: match &open.target {
+                    ContextTarget::Folder { deletion: Some(deletion), .. } => {
+                        deletion.branches.iter().map(|branch| branch.name.clone()).collect()
+                    }
+                    _ => return None,
+                },
+            },
+            C::DeleteTag => match &open.target {
+                ContextTarget::Tag(name) => DestructiveOperation::DeleteTag { name: name.clone() },
+                _ => return None,
+            },
+            C::DropStash => match &open.target {
+                ContextTarget::Stash(entry) => {
+                    DestructiveOperation::DropStash { oid: entry.oid.clone() }
+                }
+                _ => return None,
+            },
+            C::RestoreFile => match &open.target {
+                ContextTarget::WorkingFile { path, .. } => {
+                    DestructiveOperation::DiscardFiles { paths: vec![path.clone()] }
+                }
+                _ => return None,
+            },
             _ => return None,
         };
         let checks_remote = matches!(command, C::EditMessage | C::DropCommit);
-        open.preview = Some(Preview {
-            head: head_tip(head),
-            read: ConsequenceRead::Pending { checks_remote },
-        });
+        let read = match operation {
+            DestructiveOperation::DeleteBranches { .. }
+            | DestructiveOperation::DeleteTag { .. }
+            | DestructiveOperation::DropStash { .. }
+            | DestructiveOperation::DiscardFiles { .. } => ConsequenceRead::Checking,
+            _ => ConsequenceRead::Pending { checks_remote },
+        };
+        open.preview = Some(Preview { head: head_tip(head), read });
         Some((self.generation, operation, checks_remote))
     }
 
@@ -1669,7 +1750,10 @@ impl ContextMenu {
         let current = self.generation;
         let open = self.open.as_mut().filter(|_| generation == current);
         if let Some(preview) = open.and_then(|open| open.preview.as_mut()) {
-            preview.read = read;
+            preview.read = match preview.read {
+                ConsequenceRead::Checking => read.or_unchecked(),
+                _ => read,
+            };
         }
     }
 

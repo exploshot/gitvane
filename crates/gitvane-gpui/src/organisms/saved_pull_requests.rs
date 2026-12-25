@@ -24,7 +24,7 @@ use crate::model::{
     ViewEditor,
 };
 use crate::molecules::{
-    DropdownAlign, FocusTrap, dropdown_host, labeled_input, menu_row, mode_pill,
+    DropdownAlign, FocusTrap, dropdown_host, labeled_input, menu_row, mode_pill, open_on_arrows,
 };
 use crate::organisms::{
     ModalSections, ModalShell, NamePromptIds, discard_confirmation, modal_bar, modal_footer,
@@ -129,6 +129,8 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
         clause.field.label(),
         action_click(on_action, SavedAction::OpenMenu(index)),
     );
+    let opener = action_click(on_action, SavedAction::OpenMenu(index));
+    let trigger = open_on_arrows(trigger, menu.is_some(), opener);
     layout::inline(layout::NORMAL)
         .child(dropdown_host(
             saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),

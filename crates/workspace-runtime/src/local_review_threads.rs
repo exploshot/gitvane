@@ -1,10 +1,9 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{
-    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalPullRequestProjection,
-    LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewComment, LocalReviewThread,
-    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest,
+    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalPullRequestRevisionOid,
+    LocalReviewAnchorOutcome, LocalReviewComment, LocalReviewThread, LocalReviewThreadListOutcome,
+    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
 };
 use store::SqlStore;
 use team_docs::{
@@ -250,7 +249,6 @@ impl<'a> ReviewThreads<'a> {
             result: Box::new(LocalReviewThreadMutation {
                 revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
                 thread: shared_thread(thread, &self.record.head_oid)?,
-                projection: LocalPullRequestProjection::Current,
                 projection_failure,
             }),
         })

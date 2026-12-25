@@ -5,26 +5,26 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, ScrollRegion, TooltipExt, action_click,
-    badge, button, edit_action, press, press_if, secondary_button, section_title, skeleton_block,
-    text_action, text_input, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
+    edit_action, press, press_if, secondary_button, section_title, skeleton_block, text_action,
+    text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
-    MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID,
-    MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
-    management_action_id, management_field_id, management_health_base_item_id,
-    management_notice_selector, management_row_id, management_tab_id,
+    MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
+    management_field_id, management_health_base_item_id, management_notice_selector,
+    management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
     ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab,
 };
 use crate::molecules::{
-    DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
-    option_row, panel_frame,
+    PickerRow, action_cells, action_row, empty_state, field_row, option_row, panel_frame,
+    picker_dropdown,
 };
 use crate::organisms::labelled_confirmation;
 use crate::theme::{self, ThemeStyle};
@@ -235,40 +235,23 @@ pub fn health_base_picker(
     choices: Option<&[(String, String)]>,
     on_action: &ManagementHandler,
 ) -> Div {
-    let open = choices.is_some();
-    let trigger = secondary_button(
-        MANAGEMENT_HEALTH_BASE_ID,
-        label,
-        action_click(on_action, ManagementAction::SetHealthBaseMenu(!open)),
-    )
-    .truncate();
-    let panel = choices.map(|choices| {
-        gpui_base::v_flex()
-            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-            .scroll_y_fit(MANAGEMENT_HEALTH_BASE_ROWS_ID)
-            .children(choices.iter().enumerate().map(|(index, (name, _))| {
-                menu_row(
-                    management_health_base_item_id(index),
-                    SharedString::from(name.clone()),
-                    false,
-                    press(action_click(on_action, ManagementAction::PickHealthBase(index))),
-                )
-            }))
-            .into_any_element()
+    let handler = Rc::clone(on_action);
+    let on_open: ActionHandler<bool> =
+        Rc::new(move |open, cx| handler(ManagementAction::SetHealthBaseMenu(open), cx));
+    let handler = Rc::clone(on_action);
+    let on_pick: ActionHandler<usize> =
+        Rc::new(move |index, cx| handler(ManagementAction::PickHealthBase(index), cx));
+    let rows = choices.map(|choices| {
+        choices
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| PickerRow {
+                id: management_health_base_item_id(index),
+                label: SharedString::from(name.clone()),
+            })
+            .collect()
     });
-    let dismiss = Rc::clone(on_action);
-    div().flex().min_w_0().child(
-        dropdown_host(
-            MANAGEMENT_HEALTH_BASE_ID,
-            trigger,
-            panel,
-            theme::MENU_WIDTH_PX,
-            DropdownAlign::Start,
-            move |_, _, cx| dismiss(ManagementAction::SetHealthBaseMenu(false), cx),
-        )
-        .flex_shrink_1()
-        .min_w_0(),
-    )
+    picker_dropdown(MANAGEMENT_HEALTH_BASE_ID.into(), label.into(), rows, &on_open, &on_pick)
 }
 
 pub fn management_form(

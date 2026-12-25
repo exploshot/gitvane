@@ -150,7 +150,6 @@ fn session_failure_classification_rejects_embedded_remote_text() {
 #[test]
 fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
     use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
-    use shared_types::remote_connect::{RemoteConnectFailure, RemoteConnectFailureCode as Code};
     let stderr = b"@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nPermission denied";
     let error = Error::CleanupFailed {
         primary: Box::new(Error::Exited {
@@ -160,13 +159,12 @@ fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
         cleanup: Box::new(Error::Timeout { phase: Phase::Shutdown, budget: TIMEOUT_BUDGET }),
     };
     let classified = ssh_capture::classify_connect_error(error, stderr);
-    let failure = RemoteConnectFailure::from_error(&classified);
-    assert_eq!(failure.code(), Code::HostKeyChanged);
-    assert_eq!(failure.cleanup_code(), Some(Code::TimedOut));
-    assert_eq!(
-        failure.phase(),
-        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Upload)
-    );
+    assert!(matches!(
+        &classified,
+        Error::CleanupFailed { primary, cleanup }
+            if matches!(**primary, Error::HostKeyChanged { phase: Phase::Upload })
+                && matches!(**cleanup, Error::Timeout { .. })
+    ));
     assert!(!format!("{classified:?}").contains("Permission denied"));
     let interrupted_upload = Error::Io {
         phase: Phase::Upload,
@@ -174,14 +172,14 @@ fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
         source: std::io::ErrorKind::BrokenPipe.into(),
     };
     let classified = ssh_capture::classify_connect_error(interrupted_upload, stderr);
-    assert_eq!(RemoteConnectFailure::from_error(&classified).code(), Code::HostKeyChanged);
+    assert!(matches!(classified, Error::HostKeyChanged { .. }));
     let interrupted_upload = Error::Io {
         phase: Phase::Upload,
         operation: ssh_capture::SSH_STDIN_OPERATION,
         source: std::io::ErrorKind::BrokenPipe.into(),
     };
     let classified = ssh_capture::classify_connect_error(interrupted_upload, b"Permission denied");
-    assert_eq!(RemoteConnectFailure::from_error(&classified).code(), Code::AuthenticationRefused);
+    assert!(matches!(classified, Error::AuthenticationRefused { .. }));
     let interrupted_upload = Error::Io {
         phase: Phase::Upload,
         operation: ssh_capture::SSH_STDIN_OPERATION,
@@ -191,7 +189,7 @@ fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
         interrupted_upload,
         b"Connection closed by 49.12.32.17 port 22",
     );
-    assert_eq!(RemoteConnectFailure::from_error(&classified).code(), Code::HostUnreachable);
+    assert!(matches!(classified, Error::HostUnreachable { .. }));
 }
 
 #[tokio::test]

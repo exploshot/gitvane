@@ -4,19 +4,22 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::runtime::keychain_still_waiting;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_errors::{AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite};
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press_if, text_action};
 use crate::copy;
-use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
+use crate::element_ids::{
+    TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector,
+};
 use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
@@ -24,6 +27,7 @@ use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
+pub const KEYCHAIN_GROUP: &str = "keychain";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 
@@ -73,7 +77,9 @@ pub fn failure_detail(error: &Error) -> String {
     ) {
         return detail;
     }
-    if is_endpoint_unsupported(error) {
+    if let Error::CredentialStoreUnavailable { reason } = error {
+        copy::credential_note(*reason).to_owned()
+    } else if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
     } else if matches!(
         error,
@@ -162,6 +168,7 @@ pub enum MessageKind {
     RemoteWorkerAcknowledgeFailed,
     RemoteWorkerBundleFailed,
     RemoteWatchStopped,
+    RemoteConnectionLost,
     CouplingWarning,
     MessageInsightsNotice,
     AmendNotice,
@@ -191,6 +198,7 @@ pub enum MessageKind {
     OwnershipUnavailable,
     StackRemoteNotice,
     LfsDownloadFailed,
+    KeychainUnavailable,
 }
 
 impl MessageKind {
@@ -328,11 +336,20 @@ pub struct ToastAction {
     handler: ToastHandler,
     dismissed: Option<DismissHandler>,
     job: Option<(Entity<BackgroundJobs>, &'static str)>,
+    beside: Option<Box<ToastAction>>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler), dismissed: None, job: None }
+        Self { label, handler: Rc::new(handler), dismissed: None, job: None, beside: None }
+    }
+
+    pub fn beside(self, other: Self) -> Self {
+        Self { beside: Some(Box::new(other)), ..self }
+    }
+
+    pub fn each(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |action| action.beside.as_deref())
     }
 
     pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
@@ -437,6 +454,8 @@ pub struct MessageCentre {
     next_id: u64,
     open_requested: bool,
     acknowledged: Vec<MessageKey>,
+    ask_again: Option<ToastAction>,
+    set_aside: Option<ToastAction>,
 }
 
 impl MessageCentre {
@@ -446,6 +465,8 @@ impl MessageCentre {
             toasts: Vec::new(),
             next_id: 0,
             open_requested: false,
+            ask_again: None,
+            set_aside: None,
             acknowledged: Vec::new(),
         }
     }
@@ -585,7 +606,11 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if !is_superseded(error) {
+        if let Error::CredentialStoreUnavailable { reason } = error
+            && reason.is_unanswered()
+        {
+            self.push_keychain(*reason, cx);
+        } else if !is_superseded(error) {
             self.push_severity(
                 MessageSeverity::Error,
                 summary,
@@ -594,6 +619,40 @@ impl MessageCentre {
                 cx,
             );
         }
+    }
+
+    pub fn offer_keychain_actions(&mut self, ask_again: ToastAction, set_aside: ToastAction) {
+        self.set_aside = Some(set_aside.beside(ask_again.clone()));
+        self.ask_again = Some(ask_again);
+    }
+
+    pub fn push_keychain(
+        &mut self,
+        reason: CredentialStoreUnavailableReason,
+        cx: &mut Context<Self>,
+    ) {
+        if reason == CredentialStoreUnavailableReason::Slow
+            && matches!(keychain_still_waiting(), Ok(false))
+        {
+            return;
+        }
+        let note = copy::credential_note(reason);
+        self.dismiss_group_except(KEYCHAIN_GROUP, &[note], cx);
+        let key = MessageKey {
+            group: KEYCHAIN_GROUP.to_owned(),
+            kind: MessageKind::KeychainUnavailable,
+            code: Some(note.to_owned()),
+        };
+        let (severity, action) = if reason.is_waiting() {
+            (MessageSeverity::Warning, None)
+        } else if reason == CredentialStoreUnavailableReason::Unopenable {
+            (MessageSeverity::Error, self.set_aside.clone())
+        } else {
+            (MessageSeverity::Error, self.ask_again.clone())
+        };
+        let origin = MessageOrigin::keyed(key, None);
+        let detail = Some(note.to_owned());
+        self.publish(origin, severity, copy::KEYCHAIN_SUMMARY.into(), detail, action, cx);
     }
 
     pub fn push_batch_errors(
@@ -1151,20 +1210,29 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = toast.id;
-        let action = toast.action.map(|action| {
-            let (label, busy) = (action.shown_label(cx), action.busy(cx));
-            text_action(
-                (TOAST_ACTION_ID, id as usize),
-                label,
-                press_if(
-                    !busy,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.run_toast_action(id, &action, window, cx);
-                    }),
-                ),
-            )
-            .debug_selector(move || toast_action_selector(id))
-        });
+        let actions = toast
+            .action
+            .iter()
+            .flat_map(ToastAction::each)
+            .cloned()
+            .zip([TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID])
+            .map(|(action, element)| {
+                let (label, busy) = (action.shown_label(cx), action.busy(cx));
+                text_action(
+                    (element, id as usize),
+                    label,
+                    press_if(
+                        !busy,
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.run_toast_action(id, &action, window, cx);
+                        }),
+                    ),
+                )
+                .when(element == TOAST_ACTION_ID, |button| {
+                    button.debug_selector(move || toast_action_selector(id))
+                })
+            })
+            .collect();
         let props = ToastCardProps {
             id,
             kind: toast.kind,
@@ -1173,7 +1241,7 @@ impl MessageCentre {
             details_open: toast.details_open,
             details_max_height_px,
             count: toast.entries.len(),
-            action,
+            actions,
         };
         toast_card(
             props,

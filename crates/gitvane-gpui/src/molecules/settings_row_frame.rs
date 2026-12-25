@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, ScrollHandle, SharedString, Window, div, px, rgb,
+    AnyElement, App, Div, ElementId, Hsla, Keystroke, ScrollHandle, SharedString, Window, div, px,
+    rgb,
 };
 
 use super::menu_row::{menu_highlight, menu_row};
@@ -144,6 +145,8 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
         let highlighted = index.filter(|_| list.is_focused(window));
         let actions: Vec<A> = self.choices.iter().map(|(_, action)| action.clone()).collect();
         let on_key = Rc::clone(&self.on_action);
+        let labels: Vec<SharedString> =
+            self.choices.iter().map(|(label, _)| label.clone()).collect();
         let (scroll, focused) = (handle.clone(), list.clone());
         let rows = self
             .choices
@@ -176,9 +179,14 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             .track_focus(&list)
             .on_key_down(move |event, window, cx| {
                 let pressed = event.keystroke.key.as_str();
-                if let Some(step) = HighlightStep::from_key(pressed) {
+                let step = HighlightStep::from_key(pressed);
+                let typed = typed_letter(&event.keystroke);
+                if step.is_some() || typed.is_some() {
                     let landed = cursor.update(cx, |cursor, cx| {
-                        cursor.step(step, &enabled);
+                        step.iter().for_each(|step| cursor.step(*step, &enabled));
+                        typed.iter().for_each(|typed| {
+                            cursor.jump(*typed, &labels);
+                        });
                         cx.notify();
                         cursor.index()
                     });
@@ -195,6 +203,14 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             })
             .child(list_view)
     }
+}
+
+fn typed_letter(keystroke: &Keystroke) -> Option<char> {
+    let held = keystroke.modifiers;
+    if held.control || held.platform || held.alt {
+        return None;
+    }
+    keystroke.key_char.as_ref()?.chars().next().filter(|typed| typed.is_alphanumeric())
 }
 
 pub fn choice_list<A: Clone + 'static>(
@@ -244,13 +260,8 @@ pub fn select_control<A: Clone + 'static>(
         press_if(enabled, action_click(on_action, set_open(!open))),
     )
     .debug_selector(move || trigger_selector);
-    let trigger = if enabled {
-        let opener = Rc::clone(on_action);
-        let opened = set_open(true);
-        open_on_arrows(trigger, open, move |cx| opener(opened.clone(), cx))
-    } else {
-        trigger
-    };
+    let opener = action_click(on_action, set_open(true));
+    let trigger = trigger.when(enabled, |trigger| open_on_arrows(trigger, open, opener));
     dropdown_host(
         selector,
         trigger,

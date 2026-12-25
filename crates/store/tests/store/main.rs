@@ -131,6 +131,8 @@ mod record_seed;
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
+#[path = "../removed_family_rows.rs"]
+mod removed_family_rows;
 #[path = "../repository_settings_migration.rs"]
 mod repository_settings_migration;
 #[path = "../review_marks.rs"]
@@ -165,8 +167,6 @@ mod sql_invariants;
 mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]
 mod sql_local_checks;
-#[path = "../sql_local_pull_request_projection.rs"]
-mod sql_local_pull_request_projection;
 #[path = "../sql_microvm.rs"]
 mod sql_microvm;
 #[path = "../sql_model_account_registry.rs"]

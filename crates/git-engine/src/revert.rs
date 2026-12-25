@@ -240,6 +240,7 @@ pub fn revert_commit_consequence(
         removed_worktree_paths: Vec::new(),
         truncated,
         blockers,
+        loss: None,
     })
 }
 

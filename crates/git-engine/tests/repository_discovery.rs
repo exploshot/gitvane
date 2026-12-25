@@ -49,25 +49,15 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     if std::env::var_os(ISOLATED).is_none() {
         let before_git_dir = std::env::var_os("GIT_DIR");
         let before_work_tree = std::env::var_os("GIT_WORK_TREE");
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "repository_discovery::git_dir_without_work_tree_discovers_the_invocation_directory",
-                "--nocapture",
-            ])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(ISOLATED, "1")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM")
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+        test_support::assert_one_test_ran(&output);
         assert_eq!(std::env::var_os("GIT_DIR"), before_git_dir);
         assert_eq!(std::env::var_os("GIT_WORK_TREE"), before_work_tree);
         return;
@@ -97,15 +87,6 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
                 if reason == "GIT_DISCOVERY_ACROSS_FILESYSTEM must contain UTF-8"
         ));
     }
-}
-
-#[test]
-fn git_dir_discovery_does_not_pollute_the_shared_test_process() {
-    let before_git_dir = std::env::var_os("GIT_DIR");
-    let before_work_tree = std::env::var_os("GIT_WORK_TREE");
-    git_dir_without_work_tree_discovers_the_invocation_directory();
-    assert_eq!(std::env::var_os("GIT_DIR"), before_git_dir);
-    assert_eq!(std::env::var_os("GIT_WORK_TREE"), before_work_tree);
 }
 
 #[cfg(unix)]

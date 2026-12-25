@@ -280,17 +280,12 @@ fn advertisement(oid: git2::Oid) -> Reply {
 #[test]
 fn trusted_tls_transport_regressions() {
     if std::env::var_os(CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "transport_tls::trusted_tls_transport_regressions", "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(CHILD, "1")
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "TLS child failed:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        test_support::assert_one_test_ran(&output);
         return;
     }
     let (cert, key) = identity();
@@ -486,22 +481,16 @@ fn ca_fetch_reply(oid: git2::Oid) -> Reply {
     ))
 }
 
-fn ca_case_is_child(name: &str) -> bool {
+fn ca_case_is_child() -> bool {
     if std::env::var_os(CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("transport_tls::{name}"), "--nocapture"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--nocapture")
             .env(CHILD, "1")
             .env_remove("GIT_SSL_CAINFO")
             .env_remove("GIT_SSL_CAPATH")
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"));
+        test_support::assert_one_test_ran(&output);
         return false;
     }
     true
@@ -509,7 +498,7 @@ fn ca_case_is_child(name: &str) -> bool {
 
 #[test]
 fn per_remote_ca_locations_preserve_verification() {
-    if !ca_case_is_child("per_remote_ca_locations_preserve_verification") {
+    if !ca_case_is_child() {
         return;
     }
     let trust = tempfile::tempdir().unwrap();
@@ -598,7 +587,7 @@ fn per_remote_ca_locations_preserve_verification() {
 
 #[test]
 fn invalid_ca_locations_are_explicit_errors() {
-    if !ca_case_is_child("invalid_ca_locations_are_explicit_errors") {
+    if !ca_case_is_child() {
         return;
     }
     let trust = tempfile::tempdir().unwrap();
@@ -727,7 +716,7 @@ fn authenticated_upload_pack(repository: &Path) -> Reply {
 
 #[test]
 fn an_https_clone_authenticates_and_keeps_the_credential_off_disk() {
-    if !ca_case_is_child("an_https_clone_authenticates_and_keeps_the_credential_off_disk") {
+    if !ca_case_is_child() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -757,7 +746,7 @@ fn an_https_clone_authenticates_and_keeps_the_credential_off_disk() {
 
 #[test]
 fn an_https_clone_refuses_a_redirect_and_leaves_nothing_behind() {
-    if !ca_case_is_child("an_https_clone_refuses_a_redirect_and_leaves_nothing_behind") {
+    if !ca_case_is_child() {
         return;
     }
     let trust = tempfile::tempdir().unwrap();

@@ -85,6 +85,7 @@ pub fn preview_drop_commit(
         removed_worktree_paths: Vec::new(),
         truncated,
         blockers,
+        loss: None,
     })
 }
 

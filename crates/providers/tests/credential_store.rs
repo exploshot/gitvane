@@ -1,4 +1,4 @@
-use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, Keychain, read_fresh_with};
+use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, Keychain, answers, read_fresh_with};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -160,4 +160,23 @@ fn keyring_call_slower_than_the_deadline_is_slow_not_a_prompt() {
     assert_eq!(reason, CredentialStoreUnavailableReason::Slow);
     assert_ne!(reason, CredentialStoreUnavailableReason::PromptPending);
     assert!(started.elapsed() < SLOW_READ_LATENCY);
+}
+
+#[test]
+fn an_answer_after_the_deadline_is_announced() {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let announced = answers();
+    let result = read_timed("answered-late", move || {
+        held.recv().expect("release");
+        Ok(Some(Vec::new()))
+    });
+    assert_eq!(reason_of(result), CredentialStoreUnavailableReason::Slow);
+
+    release.send(()).expect("answer the keychain");
+
+    let give_up = Instant::now() + CREDENTIAL_STORE_DEADLINE;
+    while !announced.has_changed().expect("announcer") {
+        assert!(Instant::now() < give_up, "the late answer was not announced");
+        std::thread::sleep(WAIT_MARGIN / 10);
+    }
 }

@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use crate::support;
 use gitvane_gpui::atoms::{ActionHandler, press, pressable};
+use gitvane_gpui::model::MenuHighlight;
 use gitvane_gpui::molecules::{
-    DropdownAlign, choice_list, dropdown_host, menu_row, open_on_arrows,
+    DropdownAlign, PickerRow, choice_list, dropdown_host, menu_row, open_on_arrows, picker_dropdown,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -50,7 +51,8 @@ impl Render for KeysHost {
             TRIGGER,
             press(move |_, _, cx| open(Action::Open(true), cx)),
         );
-        let trigger = open_on_arrows(trigger, self.open, move |cx| opened(Action::Open(true), cx));
+        let trigger =
+            open_on_arrows(trigger, self.open, move |_, _, cx| opened(Action::Open(true), cx));
         let panel = self.open.then(|| {
             if self.long {
                 let choices = (0..LONG_LIST)
@@ -161,4 +163,66 @@ fn keys_the_panel_handles_do_not_reach_the_list_behind(cx: &mut TestAppContext) 
         assert_eq!(picked(&host, window).len(), 2);
         assert_eq!(host.read_with(window, |host, _| host.leaked.borrow().clone()), [""; 0]);
     }
+}
+
+struct PickerHost {
+    open: bool,
+    picked: Vec<usize>,
+}
+
+impl Render for PickerHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let opener = entity.clone();
+        let on_open: ActionHandler<bool> = Rc::new(move |open, cx| {
+            opener.update(cx, |host, cx| {
+                host.open = open;
+                cx.notify();
+            })
+        });
+        let on_pick: ActionHandler<usize> = Rc::new(move |index, cx| {
+            entity.update(cx, |host, cx| {
+                host.picked.push(index);
+                host.open = false;
+                cx.notify();
+            })
+        });
+        let rows: Option<Vec<PickerRow>> = self.open.then(|| {
+            ["picker-main", "picker-topic"]
+                .map(|name| PickerRow { id: name.into(), label: name.into() })
+                .into()
+        });
+        div().size_full().child(picker_dropdown(
+            "picker".into(),
+            "Base".into(),
+            rows,
+            &on_open,
+            &on_pick,
+        ))
+    }
+}
+
+#[gpui::test]
+fn the_picker_opens_on_its_button_and_reports_the_row_picked(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, window) = cx.add_window_view(|_, _| PickerHost { open: false, picked: Vec::new() });
+    for target in ["picker", "picker-topic"] {
+        support::redraw(window);
+        let bounds = support::bounds(window, target.to_owned()).expect(target);
+        window.simulate_click(bounds.center(), Modifiers::default());
+    }
+    support::redraw(window);
+    assert_eq!(host.read_with(window, |host, _| host.picked.clone()), [1]);
+    assert!(support::bounds(window, "picker-main".to_owned()).is_none());
+}
+
+#[test]
+fn a_typed_letter_jumps_to_the_next_row_starting_with_it() {
+    let labels = ["main", "feature", "maintenance"];
+    let mut cursor = MenuHighlight::default();
+    cursor.seed(&[true; 3]);
+    assert_eq!(cursor.jump('M', &labels), Some(2));
+    assert_eq!(cursor.jump('m', &labels), Some(0));
+    assert_eq!(cursor.jump('z', &labels), None);
+    assert_eq!(cursor.index(), Some(0));
 }

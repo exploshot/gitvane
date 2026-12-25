@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::agent_run_setup::ResolvedResourceDirectory;
 use providers_remote::{
@@ -22,7 +22,7 @@ use shared_errors::{
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
-    SshConfigHosts, duration_ms,
+    RemoteLossCause, RemoteLossLimit, SshConfigHosts, duration_ms,
 };
 use shared_types::remote_consent::{
     RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
@@ -38,8 +38,11 @@ use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::remote_consent::DeploymentConsentService;
+use crate::remote_loss::{ProcessEvidence, RemoteLossEvidence, classify_loss};
 use crate::remote_workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
 
+const EXIT_SETTLE: Duration = Duration::from_millis(250);
+const EXIT_POLL: Duration = Duration::from_millis(20);
 const RESOLVE_KNOWN_HOSTS: &str = "resolve_known_hosts";
 const REMOTE_CLONE_RESULT_MISMATCH: &str = "remote clone result mismatch";
 const SSH_BINARY_NAME: &str = "ssh";
@@ -262,6 +265,35 @@ impl HeadlessRemoteConnection {
 
     pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
         self.owned.connected_destination()
+    }
+
+    pub async fn loss_cause(&self) -> Result<RemoteLossCause, RemoteConnectError> {
+        let parts = self.owned.parts()?;
+        let transport_judged = matches!(
+            parts.client.loss_limit(),
+            Some(limit) if limit != RemoteLossLimit::PeerClosed
+        );
+        if !transport_judged {
+            let _settled_or_elapsed = tokio::time::timeout(EXIT_SETTLE, async {
+                while parts.tunnel.is_running() && parts.daemon.is_running() {
+                    tokio::time::sleep(EXIT_POLL).await;
+                }
+            })
+            .await;
+        }
+        Ok(classify_loss(&RemoteLossEvidence {
+            tunnel: ProcessEvidence {
+                exited: !parts.tunnel.is_running(),
+                exit_code: parts.tunnel.exit_code(),
+                stderr: parts.tunnel.stderr_tail(),
+            },
+            launcher: ProcessEvidence {
+                exited: !parts.daemon.is_running(),
+                exit_code: parts.daemon.exit_code(),
+                stderr: parts.daemon.stderr_tail(),
+            },
+            client_limit: parts.client.loss_limit(),
+        }))
     }
 
     pub fn consent_request(&self) -> &RemoteDeploymentConsentRequest {

@@ -34,7 +34,7 @@ fn run_opener(command: &mut Command) -> std::io::Result<()> {
 pub fn open_in_system(path: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(path))
+        run_opener(shared_types::child_environment::command(SYSTEM_OPEN_COMMAND).arg(path))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -46,12 +46,16 @@ pub fn open_in_system(path: &Path) -> std::io::Result<()> {
 pub fn reveal_in_system(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(SYSTEM_REVEAL_FLAG).arg(path))
+        run_opener(
+            shared_types::child_environment::command(SYSTEM_OPEN_COMMAND)
+                .arg(SYSTEM_REVEAL_FLAG)
+                .arg(path),
+        )
     }
     #[cfg(target_os = "linux")]
     {
         let parent = path.parent().ok_or_else(|| std::io::Error::other(REVEAL_PARENT_MISSING))?;
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(parent))
+        run_opener(shared_types::child_environment::command(SYSTEM_OPEN_COMMAND).arg(parent))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {

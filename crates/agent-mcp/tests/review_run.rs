@@ -1,7 +1,9 @@
 use agent_mcp::WorkspaceToolReadSource;
 use agent_mcp::broker::{MAX_TOOL_DEADLINE, ToolBroker, dispatch_tool_call};
 use agents::guest_mcp::effective_configuration_digest;
-use agents::{LeaseService, RunTransition, SystemLeaseClock, apply_run_transition};
+use agents::{
+    LeaseService, RepositoryLeasePermit, RunTransition, SystemLeaseClock, apply_run_transition,
+};
 use git2::{Oid, Repository, Signature};
 use serde_json::json;
 use shared_errors::Result;

@@ -65,10 +65,6 @@ pub fn save_review_settings(
 }
 
 impl RepositoryRuntime {
-    fn common_directory(&self, path: &Path) -> Result<PathBuf> {
-        Ok(self.session.repository_scope().admit(path)?.common().to_path_buf())
-    }
-
     fn on_repository<T: Send + 'static>(
         &self,
         path: PathBuf,

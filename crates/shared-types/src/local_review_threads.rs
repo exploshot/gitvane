@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    DiffSide, LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
-    ReviewAnchor,
-};
+use crate::{DiffSide, LocalPullRequestId, LocalPullRequestRevisionOid, ReviewAnchor};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -91,7 +88,6 @@ pub struct ListLocalReviewThreadsRequest {
 pub struct LocalReviewThreadMutation {
     pub revision_oid: LocalPullRequestRevisionOid,
     pub thread: LocalReviewThread,
-    pub projection: LocalPullRequestProjection,
     pub projection_failure: Option<LocalReviewProjectionFailure>,
 }
 

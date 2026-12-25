@@ -11,7 +11,6 @@ use crate::sql::types::{
     StoredProviderKind, WorktreePresence,
 };
 
-use shared_types::LocalPullRequestRecord;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{MAX_AVATAR_URL_BYTES, PullRequestDisplay};
 
@@ -185,13 +184,6 @@ pub struct RepositoryRecord {
     pub display_name: String,
     pub last_opened_at: i64,
     pub pinned_rank: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalPullRequestProjectionRecord {
-    pub record: LocalPullRequestRecord,
-    pub projected_at: i64,
-    pub generation: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

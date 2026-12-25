@@ -76,24 +76,15 @@ pub struct ReadLocalPullRequestDiffRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
-pub enum LocalPullRequestProjection {
-    Current,
-    RebuildPending {
-        #[serde(rename = "authoritativeRevisionOid")]
-        authoritative_revision_oid: LocalPullRequestRevisionOid,
-    },
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestCreateOutcome {
-    Created { record: LocalPullRequestRecord, projection: LocalPullRequestProjection },
+    Created { record: LocalPullRequestRecord },
     Refused { reason: LocalPullRequestCreateRefusal },
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestAdvanceOutcome {
-    Advanced { record: LocalPullRequestRecord, projection: LocalPullRequestProjection },
+    Advanced { record: LocalPullRequestRecord },
     Refused { reason: LocalPullRequestAdvanceRefusal },
 }
 

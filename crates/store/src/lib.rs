@@ -88,7 +88,6 @@ pub mod jira_triage;
 mod job_sequence_ledger;
 pub mod lease_ledger;
 mod legacy_state_notice;
-mod local_pull_request_projection;
 mod local_task_launch_profile;
 mod mcp_approvals;
 mod outbox;
@@ -133,12 +132,6 @@ pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
     legacy_state_present, take_legacy_state_notice,
-};
-pub use local_pull_request_projection::{
-    StoredLocalPullRequestProjection, StoredLocalPullRequestState,
-    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
-    get_local_pull_request_projection, list_local_pull_request_projections,
-    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
 };
 pub use pr_inbox_filters::{
     SavedPrInboxFilterLoad, SavedPrInboxFilterRecord, StoredPrInboxLastUsedFilter,
@@ -363,11 +356,10 @@ pub use sql::{
     CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT,
     DefaultPresetSeed, DiffSide, DraftCommentRecord, FIRST_INBOX_SWEEP_GENERATION,
     FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LONG_OID_LENGTH, LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
-    MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
-    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
-    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
-    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    LONG_OID_LENGTH, LocalDirectoryPath, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
+    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
+    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER, OutboxConflictReason,
     OutboxState, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,

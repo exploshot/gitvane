@@ -273,11 +273,17 @@ impl RepositoryView {
         picked.is_some()
     }
 
-    pub(super) fn step_list(&mut self, step: HighlightStep, cx: &mut Context<Self>) {
+    pub(super) fn step_list(
+        &mut self,
+        step: HighlightStep,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(menu) = self.switcher_menu {
             let count = self.switcher_entries(menu).len();
             self.switcher_search.step(step, count);
-        } else if !(self.history_deps_mut().step_ref(step)
+        } else if !(self.ref_focus.contains_focused(window, cx)
+            && self.history_deps_mut().step_ref(step)
             || matches!(step, HighlightStep::Next | HighlightStep::Previous)
                 && self.step_worktree(step, cx))
         {

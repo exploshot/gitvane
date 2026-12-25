@@ -105,21 +105,21 @@ fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
     (root, Runtime::new().expect("tokio runtime"))
 }
 
-struct Mounted<'a> {
+pub(crate) struct Mounted<'a> {
     dashboard: Entity<DashboardView>,
     shell: Entity<AppShell>,
     messages: Entity<MessageCentre>,
-    cx: &'a mut VisualTestContext,
+    pub(crate) cx: &'a mut VisualTestContext,
     head: String,
     oldest: String,
 }
 
 impl Mounted<'_> {
-    fn redraw(&mut self) {
+    pub(crate) fn redraw(&mut self) {
         support::redraw(self.cx);
     }
 
-    fn repository(&mut self) -> Entity<RepositoryView> {
+    pub(crate) fn repository(&mut self) -> Entity<RepositoryView> {
         self.shell
             .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
             .expect("repository view")
@@ -129,7 +129,7 @@ impl Mounted<'_> {
         self.repository().read_with(&*self.cx, |view, _| read(view))
     }
 
-    fn present(&mut self, selector: String) -> bool {
+    pub(crate) fn present(&mut self, selector: String) -> bool {
         support::bounds(self.cx, selector).is_some()
     }
 
@@ -152,7 +152,7 @@ impl Mounted<'_> {
         self.observe(|view| view.palette_refs().iter().any(|row| row.label == label))
     }
 
-    fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
+    pub(crate) fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
         for _ in 0..POLLS {
             self.redraw();
             if ready(self) {
@@ -290,7 +290,7 @@ impl Mounted<'_> {
     }
 }
 
-fn mount<'a>(
+pub(crate) fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     data: &Path,

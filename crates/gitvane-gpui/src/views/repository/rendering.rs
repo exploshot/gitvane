@@ -111,6 +111,12 @@ impl Render for RepositoryView {
                 }
             }
         }
+        self.ref_blur.get_or_insert_with(|| {
+            cx.on_focus_out(&self.ref_focus, window, |this, _, _, cx| {
+                this.history_deps_mut().set_ref_menu(None);
+                cx.notify();
+            })
+        });
         let entity = cx.entity();
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
@@ -140,24 +146,24 @@ impl Render for RepositoryView {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(HighlightStep::Previous, cx);
+                    this.step_list(HighlightStep::Previous, window, cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(HighlightStep::Next, cx);
+                    this.step_list(HighlightStep::Next, window, cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveHome, _, cx| {
+            .capture_action(cx.listener(|this, _: &MoveHome, window, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(HighlightStep::First, cx);
+                    this.step_list(HighlightStep::First, window, cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveEnd, _, cx| {
+            .capture_action(cx.listener(|this, _: &MoveEnd, window, cx| {
                 if !this.preview_host.read(cx).is_modal_open() {
-                    this.step_list(HighlightStep::Last, cx);
+                    this.step_list(HighlightStep::Last, window, cx);
                 }
             }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {

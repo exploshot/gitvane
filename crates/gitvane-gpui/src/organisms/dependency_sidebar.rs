@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, SharedString, div, px};
+use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, div, px};
 use gpui_component::input::InputState;
 use gpui_component::scroll::Scrollable;
 
@@ -39,6 +39,7 @@ pub struct DependencySidebar<'a> {
     pub refs: Option<DependencyRefsView>,
     pub ref_filter: Option<Entity<InputState>>,
     pub config_refusal: Option<&'static str>,
+    pub ref_focus: &'a FocusHandle,
 }
 
 fn section<E: IntoElement>(
@@ -416,12 +417,9 @@ pub fn dependency_sidebar(
         .pr(gpui_base::Scrollbar::width() + px(theme::SPACE_12_PX))
         .scroll_y(DEPENDENCIES_SIDEBAR_SELECTOR)
         .child(view_section(&props, on_action))
-        .children(
-            props
-                .refs
-                .as_ref()
-                .map(|refs| refs_section(refs, props.ref_filter.as_ref(), on_action)),
-        )
+        .children(props.refs.as_ref().map(|refs| {
+            refs_section(refs, props.ref_filter.as_ref(), on_action).track_focus(props.ref_focus)
+        }))
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(cooldown_section(props.view, props.config_refusal, on_action))

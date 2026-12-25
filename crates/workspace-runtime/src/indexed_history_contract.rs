@@ -289,6 +289,9 @@ impl ReadOperation {
             Self::IsAncestor { ancestor_sha, descendant_sha } => {
                 sha(ancestor_sha) && sha(descendant_sha)
             }
+            Self::PossibleBisectCommits { bad, good, skipped, .. } => {
+                sha(bad) && good.iter().chain(skipped).all(|value| sha(value))
+            }
             Self::BranchHygiene { stale_after_days, .. }
             | Self::PrepareBranchCleanup { stale_after_days, .. } => {
                 (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
@@ -932,6 +935,7 @@ impl ReadResult {
                 | Self::WorktreeState(_)
                 | Self::WorktreeStates(_)
                 | Self::PreviewBisect(_)
+                | Self::PossibleBisectCommits(_)
                 | Self::BisectStates(_)
                 | Self::Submodules(_)
                 | Self::SubmoduleInspection(_)

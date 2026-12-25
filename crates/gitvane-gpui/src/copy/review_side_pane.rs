@@ -401,7 +401,7 @@ pub const REVIEW_AGENT_THREAD_UNAVAILABLE: &str =
     "The agent thread requires a receiving run and a linked repository";
 
 pub const REVIEW_AGENT_BRIDGE_OTHER: &str =
-    "Saved in your messages only; agents get only your own comments that were not edited";
+    "Saved in your messages only; agents get only comments of a connected account, not edited";
 
 pub const REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP: &str =
     "Saved in your messages only; no linked repository to look up an agent";

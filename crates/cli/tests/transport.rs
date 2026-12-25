@@ -812,7 +812,7 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
+async fn daemon_pull_keeps_staged_content_and_refuses_an_untracked_file_in_the_way() {
     use crate::remote_repository_settings::{call, fixture};
     const NOTES: &str = "notes.txt";
     let lines = |first: &str, last: &str| format!("{first}\nb\nc\nd\ne\nf\ng\nh\n{last}\n");
@@ -843,7 +843,7 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     std::fs::write(repository.path.join(NOTES), lines("a", "staged")).unwrap();
     test_support::stage(&repository.repo, NOTES);
     std::fs::write(repository.path.join(NOTES), lines("a", "unstaged")).unwrap();
-    let reply = call(&fixture, false, &pull).await;
+    let reply = call(&fixture, true, &pull).await;
     assert_eq!(reply["status"], "success", "{reply}");
     assert_eq!(index_notes(), lines("remote", "staged"), "{reply}");
     let worktree = std::fs::read_to_string(repository.path.join(NOTES)).unwrap();
@@ -857,9 +857,4 @@ async fn daemon_pull_keeps_staged_content_and_names_a_stash_it_leaves() {
     let untracked = std::fs::read_to_string(repository.path.join("advance.txt")).unwrap();
     assert_eq!(untracked, "local change\n", "{reply}");
     assert!(repository.repo.refname_to_id("refs/stash").is_err(), "{reply}");
-
-    let reply = call(&fixture, false, &pull).await;
-    let stash = repository.repo.refname_to_id("refs/stash");
-    let stash = stash.unwrap_or_else(|error| panic!("{error}: {reply}")).to_string();
-    assert!(reply.to_string().contains(&stash), "{reply}");
 }

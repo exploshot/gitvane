@@ -1,12 +1,17 @@
 use crate::support::branch;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
-    ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef, RefView,
-    RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
+    BranchContext, BranchWorktree, CommandKind, ContextAction, ContextCommand, ContextEffect,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef,
+    RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
 };
+use gitvane_gpui::organisms::{ContextHandler, ContextHost, context_menu};
 use gitvane_gpui::runtime::RepositoryRuntime;
+use gpui::prelude::*;
+use gpui::{Context, KeyUpEvent, Keystroke, TestAppContext, Window, div, point, px};
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_types::{
     BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry, Worktree,
@@ -454,4 +459,47 @@ fn deletable_branches_exclude_head_and_worktree_checkouts_and_are_never_empty_he
         data.deletable_branches().into_iter().map(|found| found.name.as_str()).collect();
     assert!(!names.is_empty());
     assert_eq!(names, vec!["feature", "topic"]);
+}
+
+struct MenuHarness {
+    host: ContextHost,
+    chosen: Rc<RefCell<Vec<ContextAction>>>,
+}
+
+impl Render for MenuHarness {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let chosen = Rc::clone(&self.chosen);
+        let on_action: ContextHandler = Rc::new(move |action, _| chosen.borrow_mut().push(action));
+        let entries: Vec<_> =
+            items(&feature(), None).into_iter().map(|item| (item, None)).collect();
+        div().size_full().child(context_menu(&self.host, &entries, window, None, &on_action))
+    }
+}
+
+#[gpui::test]
+fn enter_runs_the_highlighted_row_after_tab(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (harness, window) = cx.add_window_view(|_, cx| {
+        let mut host = ContextHost::new(cx.focus_handle());
+        host.show(feature(), point(px(0.), px(0.)));
+        let enabled: Vec<bool> = items(&feature(), None).iter().map(|item| item.enabled).collect();
+        host.seed_highlight(&enabled);
+        MenuHarness { host, chosen: Rc::default() }
+    });
+    crate::support::redraw(window);
+    let menu = harness.read_with(window, |harness, _| harness.host.focus.clone());
+    window.update(|window, cx| window.focus(&menu, cx));
+    crate::support::redraw(window);
+    for _ in 0..2 {
+        window.update(|window, cx| window.focus_next(cx));
+        crate::support::redraw(window);
+    }
+    assert!(window.update(|window, _| menu.is_focused(window)), "a row is not a Tab stop");
+    window.simulate_keystrokes("enter");
+    window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").expect("enter") });
+    let first = items(&feature(), None).into_iter().find(|item| item.enabled).expect("enabled row");
+    assert_eq!(
+        harness.read_with(window, |harness, _| harness.chosen.borrow().clone()),
+        [ContextAction::Activate(first.command)]
+    );
 }

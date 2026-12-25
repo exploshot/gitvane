@@ -25,6 +25,7 @@ struct KeysHost {
     open: bool,
     long: bool,
     picked: Rc<RefCell<Vec<usize>>>,
+    leaked: Rc<RefCell<Vec<String>>>,
 }
 
 impl Render for KeysHost {
@@ -68,7 +69,11 @@ impl Render for KeysHost {
             });
             div().children(rows).into_any_element()
         });
-        div().size_full().child(dropdown_host(
+        let leaked = Rc::clone(&self.leaked);
+        let behind = div()
+            .size_full()
+            .on_key_down(move |event, _, _| leaked.borrow_mut().push(event.keystroke.key.clone()));
+        behind.child(dropdown_host(
             "keys-host",
             trigger,
             panel,
@@ -81,8 +86,12 @@ impl Render for KeysHost {
 
 fn mount(cx: &mut TestAppContext, long: bool) -> (gpui::Entity<KeysHost>, &mut VisualTestContext) {
     cx.update(gpui_component::init);
-    let (host, window) =
-        cx.add_window_view(|_, _| KeysHost { open: false, long, picked: Rc::default() });
+    let (host, window) = cx.add_window_view(|_, _| KeysHost {
+        open: false,
+        long,
+        picked: Rc::default(),
+        leaked: Rc::default(),
+    });
     support::redraw(window);
     let trigger = support::bounds(window, TRIGGER.to_owned()).expect("trigger");
     window.simulate_click(trigger.center(), Modifiers::default());
@@ -136,4 +145,20 @@ fn a_long_list_scrolls_to_the_row_the_keys_reach(cx: &mut TestAppContext) {
     key(window, "end");
     key(window, "enter");
     assert_eq!(picked(&host, window), vec![LONG_LIST - 1]);
+}
+
+#[gpui::test]
+fn keys_the_panel_handles_do_not_reach_the_list_behind(cx: &mut TestAppContext) {
+    for long in [false, true] {
+        let (host, window) = mount(cx, long);
+        for pick in ["enter", "space"] {
+            key(window, "down");
+            key(window, pick);
+            assert!(!host.read_with(window, |host, _| host.open), "{pick} picks");
+            key(window, "down");
+            assert!(host.read_with(window, |host, _| host.open), "{pick} returns the focus");
+        }
+        assert_eq!(picked(&host, window).len(), 2);
+        assert_eq!(host.read_with(window, |host, _| host.leaked.borrow().clone()), [""; 0]);
+    }
 }

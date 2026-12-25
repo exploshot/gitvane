@@ -12,7 +12,7 @@ use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
     muted_text, press, press_if, reveal_row, scrolled_rows, section_title, virtual_list,
 };
-use crate::element_ids::{KEY_ENTER, choice_id, select_trigger_selector};
+use crate::element_ids::{KEY_ENTER, KEY_SPACE, choice_id, select_trigger_selector};
 use crate::model::{HighlightStep, MenuHighlight};
 use crate::theme;
 use gpui_base::v_flex;
@@ -158,7 +158,7 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
                     false,
                     press(action_click(&self.on_action, action)),
                 );
-                menu_highlight(row.tab_stop(false), highlighted == Some(index)).into_any_element()
+                menu_highlight(row, highlighted == Some(index)).into_any_element()
             })
             .collect();
         let list_view = virtual_list(
@@ -186,7 +186,7 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
                         reveal_row(&scroll, *index, theme::GRAPH_MENU_ROW_HEIGHT_PX)
                     });
                     cx.stop_propagation();
-                } else if pressed == KEY_ENTER && focused.is_focused(window) {
+                } else if matches!(pressed, KEY_ENTER | KEY_SPACE) && focused.is_focused(window) {
                     let index = cursor.read(cx).index();
                     if let Some(action) = index.and_then(|index| actions.get(index)) {
                         on_key(action.clone(), cx);

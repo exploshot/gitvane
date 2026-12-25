@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
-use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
+use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP};
 use crate::model::HighlightStep;
 use crate::molecules::IssueHover;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
@@ -159,14 +159,17 @@ pub fn dropdown_host(
                     dismiss_on_escape(&MouseDownEvent::default(), window, cx);
                     focus.borrow().iter().for_each(|state| return_focus(state, window, cx));
                     cx.stop_propagation();
-                } else if pressed == KEY_ENTER && context_is_active(window, PANEL_KEY_CONTEXT) {
+                } else if !typing(window)
+                    && matches!(pressed, KEY_ENTER | KEY_SPACE)
+                    && context_is_active(window, PANEL_KEY_CONTEXT)
+                {
                     let picking = window.focused(cx);
                     focus.borrow().iter().for_each(|state| {
                         state.update(cx, |state, _| state.picking = picking.clone())
                     });
-                } else if let Some(step) = HighlightStep::from_key(pressed)
-                    && !context_is_active(window, INPUT_KEY_CONTEXT)
-                    && !context_is_active(window, TEXT_FIELD_CONTEXT)
+                    cx.stop_propagation();
+                } else if !typing(window)
+                    && let Some(step) = HighlightStep::from_key(pressed)
                 {
                     let stops = panel_stops(&stops_key, window, cx);
                     focus
@@ -247,6 +250,10 @@ impl RenderOnce for PanelStops {
 
 fn context_is_active(window: &Window, name: &str) -> bool {
     window.context_stack().iter().any(|context| context.contains(name))
+}
+
+fn typing(window: &Window) -> bool {
+    context_is_active(window, INPUT_KEY_CONTEXT) || context_is_active(window, TEXT_FIELD_CONTEXT)
 }
 
 fn move_in_panel(

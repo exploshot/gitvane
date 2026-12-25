@@ -111,6 +111,8 @@ mod local_clone;
 mod local_review_quality;
 #[path = "../local_review_workflows.rs"]
 mod local_review_workflows;
+#[path = "../review_auto.rs"]
+mod review_auto;
 #[path = "../log.rs"]
 mod log;
 #[path = "../ls_tree.rs"]

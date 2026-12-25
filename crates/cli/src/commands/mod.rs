@@ -61,6 +61,7 @@ pub mod repo;
 pub mod reset;
 pub mod review;
 pub mod review_analysis;
+pub mod review_auto;
 pub mod review_lifecycle;
 pub mod review_local;
 pub mod review_mark;

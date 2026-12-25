@@ -3310,6 +3310,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff 0.2.37",
  "keyring",
  "libc",
  "loro",

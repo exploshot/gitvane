@@ -1,0 +1,151 @@
+use std::sync::Arc;
+
+use gitvane_core::automatic_reviews::AutomaticReviews;
+use gitvane_core::notifications::{PullRequestFact, PullRequestScan};
+use gitvane_core::provider_environment::ProviderEnvironment;
+use providers::transport::SpendCaller;
+use shared_types::automatic_review::AutomaticReviewSettings;
+use shared_types::multiplan::ProviderPrIdentity;
+use shared_types::provider::ProviderKind;
+use store::{
+    CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
+    open_app_sql_store,
+};
+use tempfile::TempDir;
+use workspace_runtime::automatic_review::set_default_review_settings;
+
+const CREDENTIAL: &str =
+    "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REMOTE_REPOSITORY: &str = "42";
+const PULL_REQUEST: &str = "7001";
+const FIRST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SECOND_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+struct Fixture {
+    directory: TempDir,
+    environment: ProviderEnvironment,
+    account: String,
+}
+
+async fn fixture(enabled: bool) -> Fixture {
+    let directory = TempDir::new().unwrap();
+    let store = Arc::new(open_app_sql_store(&directory.path().join("state")).unwrap());
+    let checkout = directory.path().join("clone");
+    git2::Repository::init(&checkout).unwrap();
+    let git_dir = git_engine::repository_identity(checkout.to_str().unwrap()).unwrap();
+    let account_id = RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com".to_owned(),
+            remote_account_id: "1001".to_owned(),
+            credential_reference: CredentialReference::parse(CREDENTIAL).unwrap(),
+            login: None,
+        })
+        .await
+        .unwrap();
+    store
+        .persist_repository_provider_link(
+            RepositoryRecord {
+                id: RecordId::generate().unwrap(),
+                canonical_git_dir: LocalDirectoryPath::parse(git_dir.to_str().unwrap()).unwrap(),
+                display_name: "clone".to_owned(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            },
+            ProviderRepositoryRecord {
+                id: RecordId::generate().unwrap(),
+                provider_account_id: account_id.clone(),
+                remote_repository_id: REMOTE_REPOSITORY.to_owned(),
+                display_name: "clone".to_owned(),
+                full_path: "owner/clone".to_owned(),
+            },
+            1,
+        )
+        .await
+        .unwrap();
+    let settings = AutomaticReviewSettings {
+        prepare_requested: enabled,
+        check_own: enabled,
+        ..AutomaticReviewSettings::off()
+    };
+    set_default_review_settings(&store, &settings).unwrap();
+    let environment = ProviderEnvironment::from_store(store, SpendCaller::Cli).unwrap();
+    Fixture { directory, environment, account: account_id.as_str().to_owned() }
+}
+
+fn fact(account: &str, head: &str, requested: bool) -> PullRequestFact {
+    PullRequestFact {
+        identity: ProviderPrIdentity {
+            provider_account_id: account.to_owned(),
+            repository_remote_id: REMOTE_REPOSITORY.to_owned(),
+            remote_pull_request_id: PULL_REQUEST.to_owned(),
+        },
+        provider_kind: ProviderKind::GitHub,
+        repository: "owner/clone".to_owned(),
+        number: 12,
+        title: "Change".to_owned(),
+        authored: !requested,
+        review_requested: requested,
+        checks: None,
+        head_oid: head.to_owned(),
+        head_branch: None,
+        review: None,
+    }
+}
+
+fn scan(facts: Vec<PullRequestFact>) -> PullRequestScan {
+    PullRequestScan { facts, ..PullRequestScan::default() }
+}
+
+#[tokio::test]
+async fn two_heads_within_a_minute_give_one_due_review_for_the_second() {
+    let fixture = fixture(true).await;
+    let mut reviews = AutomaticReviews::new(fixture.directory.path());
+    let first = scan(vec![fact(&fixture.account, FIRST_HEAD, true)]);
+    let second = scan(vec![fact(&fixture.account, SECOND_HEAD, true)]);
+    let environment = &fixture.environment;
+    assert!(reviews.due(environment, &first, 0).await.unwrap().is_empty());
+    assert!(reviews.due(environment, &second, 30_000).await.unwrap().is_empty());
+    assert!(reviews.due(environment, &second, 70_000).await.unwrap().is_empty());
+    let due = reviews.due(environment, &second, 90_000).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].head_oid, SECOND_HEAD);
+    assert!(reviews.due(environment, &second, 100_000).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_pull_request_in_both_buckets_is_due_once_as_a_requested_review() {
+    let fixture = fixture(true).await;
+    let mut reviews = AutomaticReviews::new(fixture.directory.path());
+    let both = scan(vec![
+        fact(&fixture.account, FIRST_HEAD, false),
+        fact(&fixture.account, FIRST_HEAD, true),
+    ]);
+    assert!(reviews.due(&fixture.environment, &both, 0).await.unwrap().is_empty());
+    let due = reviews.due(&fixture.environment, &both, 60_000).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert!(due[0].review_requested);
+}
+
+#[tokio::test]
+async fn only_the_lock_holder_with_the_review_switched_on_gets_work() {
+    let on = fixture(true).await;
+    let listed = scan(vec![fact(&on.account, FIRST_HEAD, true)]);
+    let mut holder = AutomaticReviews::new(on.directory.path());
+    let mut other = AutomaticReviews::new(on.directory.path());
+    holder.due(&on.environment, &listed, 0).await.unwrap();
+    other.due(&on.environment, &listed, 0).await.unwrap();
+    assert!(other.due(&on.environment, &listed, 60_000).await.unwrap().is_empty());
+    assert_eq!(holder.due(&on.environment, &listed, 60_000).await.unwrap().len(), 1);
+
+    let off = fixture(false).await;
+    let listed = scan(vec![fact(&off.account, FIRST_HEAD, true)]);
+    let mut reviews = AutomaticReviews::new(off.directory.path());
+    reviews.due(&off.environment, &listed, 0).await.unwrap();
+    assert!(reviews.due(&off.environment, &listed, 60_000).await.unwrap().is_empty());
+}

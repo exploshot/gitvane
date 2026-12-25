@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -43,6 +43,7 @@ use crate::transport::{
 };
 use crate::wire;
 
+use crate::gitlab_sync::parse_people;
 pub use crate::gitlab_sync::{
     GitlabCachedChangeSize, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
     MAX_GITLAB_DIFF_READINESS_RETRIES,
@@ -51,6 +52,7 @@ pub use crate::gitlab_sync::{
 pub struct GitlabPipelinePage {
     pub page: Page<CheckRun>,
     pub uncounted: Vec<ProviderCheckDiagnostic>,
+    pub superseded: BTreeSet<String>,
 }
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
@@ -147,6 +149,7 @@ const GITLAB_STATE_OPENED: &str = "opened";
 const GITLAB_STATE_EVENT_CLOSE: &str = "close";
 const GITLAB_STATE_EVENT_REOPEN: &str = "reopen";
 const GITLAB_MERGE_SEGMENT: &str = "merge";
+const GITLAB_CHILD_PIPELINE_SOURCE: &str = "parent_pipeline";
 const GITLAB_PIPELINES_SEGMENT: &str = "pipelines";
 const GITLAB_RETRY_SEGMENT: &str = "retry";
 const GITLAB_JOBS_SEGMENT: &str = "jobs";
@@ -1317,7 +1320,9 @@ impl GitlabAdapter {
             }
         }
         page.items = receiving;
-        Ok(GitlabPipelinePage { page: map_pipeline_page(page, &expected_head)?, uncounted })
+        let superseded = superseded_pipelines(&page.items)?;
+        let page = map_pipeline_page(page, &expected_head)?;
+        Ok(GitlabPipelinePage { page, uncounted, superseded })
     }
 
     pub async fn jobs(
@@ -2137,6 +2142,7 @@ pub fn parse_change_request(
         _ => return Err(wire::rejected("state")),
     };
     Ok(ChangeRequest {
+        display: parse_people(value, "author", "reviewers", "username")?,
         id: wire::count(value, "id")?.to_string(),
         number,
         title: wire::text(value, "title")?,
@@ -2405,6 +2411,27 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
         attempt: None,
         failure_excerpt: None,
     })
+}
+
+fn superseded_pipelines(pipelines: &[Value]) -> Result<BTreeSet<String>> {
+    let mut newest = BTreeMap::new();
+    let mut superseded = BTreeSet::new();
+    for pipeline in pipelines {
+        let (Some(source), Some(branch)) =
+            (wire::optional_raw(pipeline, "source")?, wire::optional_raw(pipeline, "ref")?)
+        else {
+            continue;
+        };
+        if source == GITLAB_CHILD_PIPELINE_SOURCE {
+            continue;
+        }
+        let id = wire::count(pipeline, "id")?;
+        if let Some(other) = newest.insert((source, branch), id) {
+            superseded.insert(other.min(id).to_string());
+            newest.insert((source, branch), other.max(id));
+        }
+    }
+    Ok(superseded)
 }
 
 fn map_pipeline_page(page: Page<Value>, expected_head: &str) -> Result<Page<CheckRun>> {

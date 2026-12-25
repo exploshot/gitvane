@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::history_index::HistoryOwner;
@@ -64,6 +65,11 @@ pub trait ToolReadSource: Send + Sync {
         grant: &RunToolGrant,
     ) -> impl Future<Output = Result<String>> + Send;
 
+    fn review_range(
+        &self,
+        grant: &RunToolGrant,
+    ) -> impl Future<Output = Result<Option<ReviewRange>>> + Send;
+
     fn read(
         &self,
         grant: &RunToolGrant,
@@ -105,6 +111,10 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
 
     async fn repository_identity(&self, grant: &RunToolGrant) -> Result<String> {
         Ok(self.tooling.context(grant.run_id()).await?.repository_identity)
+    }
+
+    async fn review_range(&self, grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
+        Ok(self.tooling.context(grant.run_id()).await?.review_range)
     }
 
     async fn read(

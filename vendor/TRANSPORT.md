@@ -172,7 +172,8 @@ retain the patches.
 The Rust bindings also expose checkout baseline and dry run, a checkout probe
 that copies the options as a dry run, a progress callback that can stop a
 checkout between files, repository-aware config files and in-memory config overlays, filters, `Odb::open_ext` for an objects directory,
-and date parsing. Repository config context supports `onbranch` on macOS.
+and date parsing. `Repository::remote_anonymous_effective` creates a remote
+without applying `url.<base>.insteadOf` again. Repository config context supports `onbranch` on macOS.
 Loose per-worktree references are deleted in the worktree Git directory;
 shallow roots are read from the common directory. Working-tree `.gitignore`
 and `.gitattributes` symbolic links are not followed.

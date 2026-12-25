@@ -6,8 +6,9 @@ use crate::support;
 use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
     AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
-    ReviewSideTab, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadAnchor, ThreadBlock,
-    ThreadColumn, ThreadDisplay, ThreadSlot, ThreadUi,
+    ReviewSideTab, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
+    ThreadAnchor, ThreadBlock, ThreadColumn, ThreadDisplay, ThreadFilter, ThreadListIntent,
+    ThreadSlot, ThreadUi, grouped_threads, thread_slot,
 };
 use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
@@ -60,6 +61,88 @@ fn split_threads_stay_in_their_own_column() {
     assert_eq!(block(line(DiffSide::New)).column(DiffLayout::Unified), ThreadColumn::Full);
 }
 
+fn listed_thread(state: ReviewThreadState, outdated: bool) -> Arc<ReviewThread> {
+    let mut thread = Arc::unwrap_or_clone(block(None).thread);
+    thread.state = state;
+    thread.outdated = outdated;
+    Arc::new(thread)
+}
+
+fn listed(threads: &[Arc<ReviewThread>], ui: &ThreadUi) -> Vec<usize> {
+    grouped_threads(threads, ui)
+        .flat_map(|group| group.members.into_iter().map(|(index, _)| index))
+        .collect()
+}
+
+#[test]
+fn thread_filters_combine_and_expand_all_reaches_only_listed_threads() {
+    let threads = [
+        listed_thread(ReviewThreadState::Unresolved, false),
+        listed_thread(ReviewThreadState::Resolved, true),
+        listed_thread(ReviewThreadState::Resolved, false),
+    ];
+    let mut ui = ThreadUi::default();
+
+    ui.apply(ThreadListIntent::Filter(ThreadFilter::Resolved), &threads);
+    ui.apply(ThreadListIntent::Filter(ThreadFilter::Outdated), &threads);
+    ui.apply(ThreadListIntent::SetOpen(true), &threads);
+
+    assert_eq!(listed(&threads, &ui), [1]);
+    assert!(ui.is_open(&threads[1], 1));
+    assert!(!ui.is_open(&threads[2], 2));
+    assert_eq!(thread_slot(&threads, &ui, 2, false), None);
+
+    ui.apply(ThreadListIntent::ClearFilters, &threads);
+    ui.apply(ThreadListIntent::SetOpen(false), &threads);
+
+    assert_eq!(listed(&threads, &ui), [0, 1, 2]);
+    assert!(threads.iter().enumerate().all(|(index, thread)| !ui.is_open(thread, index)));
+}
+
+#[test]
+fn mine_compares_the_author_with_the_account_when_the_host_sends_no_authorship() {
+    let mut thread = Arc::unwrap_or_clone(listed_thread(ReviewThreadState::Unresolved, false));
+    thread.comments = vec![ReviewThreadComment {
+        node_id: None,
+        kind: None,
+        author: "Ada".into(),
+        picture: None,
+        bot: false,
+        association: None,
+        created_at: "".into(),
+        edited: false,
+        body: "".into(),
+        segments: Vec::new(),
+        reactions: Vec::new(),
+        minimized: None,
+        permissions: None,
+        review_state: None,
+        viewer_can_dismiss: false,
+    }];
+    let mut ui = ThreadUi::default();
+
+    assert!(!ui.matches(ThreadFilter::Mine, &thread));
+    ui.set_viewer(Some("ada".to_owned()));
+    assert!(ui.matches(ThreadFilter::Mine, &thread));
+    ui.set_viewer(Some("grace".to_owned()));
+    assert!(!ui.matches(ThreadFilter::Mine, &thread));
+}
+
+#[test]
+fn state_filters_keep_a_conversation_comment_listed() {
+    let threads = [
+        listed_thread(ReviewThreadState::Unresolved, false),
+        listed_thread(ReviewThreadState::Conversation, false),
+    ];
+    for filter in [ThreadFilter::Open, ThreadFilter::Outdated, ThreadFilter::Resolved] {
+        let mut ui = ThreadUi::default();
+
+        ui.apply(ThreadListIntent::Filter(filter), &threads);
+
+        assert!(ui.shows(&threads[1]), "{filter:?}");
+    }
+}
+
 struct ThreadsHost {
     threads: Vec<Arc<ReviewThread>>,
     thread_ui: ThreadUi,
@@ -70,6 +153,7 @@ struct ThreadsHost {
 impl Render for ThreadsHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let side = ReviewSide {
+            notes: None,
             tab: ReviewSideTab::Threads,
             threads: &self.threads,
             thread_ui: &self.thread_ui,

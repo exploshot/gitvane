@@ -434,6 +434,42 @@ fn rejection_before_package_identity_has_no_marker() {
 }
 
 #[tokio::test]
+async fn a_record_with_several_cvss_vectors_keeps_the_highest_rated_one() {
+    const LOW: &str = "CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N";
+    const HIGH: &str = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H";
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["license"] = serde_json::json!("CC0-1.0");
+    record["severity"] = serde_json::json!([
+        {"type": "CVSS_V3", "score": LOW},
+        {"type": "CVSS_V3", "score": HIGH},
+        {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}
+    ]);
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("json"),
+        zip::CompressionMethod::Stored,
+    );
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let downloaded =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download");
+    let AdvisoryDownload::Staged(mut staged) = downloaded else {
+        panic!("expected staged archive");
+    };
+    let packages: Vec<_> =
+        staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
+    assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
+    assert_eq!(
+        packages[0].finding.severity,
+        shared_types::AdvisorySeverity::Known {
+            scale: shared_types::AdvisorySeverityScale::Cvss3,
+            vector: HIGH.to_owned(),
+        },
+    );
+}
+
+#[tokio::test]
 async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
     record["license"] = serde_json::json!("CC0-1.0");

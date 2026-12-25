@@ -368,6 +368,18 @@ fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() 
 }
 
 #[test]
+fn branch_hygiene_cleanup_trusts_a_relative_submodule_origin_that_holds_the_commits() {
+    let fixture = common::repository();
+    let worktree = submodule_worktree(&fixture);
+    let relative = format!("../../{SUBMODULE_ORIGIN}");
+    git_in(&worktree.join(SUBMODULE_PATH), &["remote", "set-url", "origin", &relative]);
+    let reply = hygiene_cleanup(&fixture);
+    assert_eq!(reply["status"], "success");
+    assert!(!worktree.exists(), "{reply}");
+    assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_err());
+}
+
+#[test]
 fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_branch() {
     assert_cleanup_keeps_submodule_work(|submodule| {
         git_in(submodule, &["switch", "-c", UNPUSHED_BRANCH]);

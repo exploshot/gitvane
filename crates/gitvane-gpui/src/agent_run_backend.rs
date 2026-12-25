@@ -43,6 +43,7 @@ use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::automatic_review::is_automatic_review;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
@@ -88,10 +89,13 @@ impl AgentRunBackend {
                         store::AGENT_RUN_PAGE_LIMIT,
                     )
                     .await?;
-                runs.extend(page.rows.into_iter().map(|record| WatchedRun {
-                    run: record.run,
-                    repository: record.source_worktree_path,
-                }));
+                for record in page.rows {
+                    runs.push(WatchedRun {
+                        automatic: is_automatic_review(&record.task_ref)?,
+                        run: record.run,
+                        repository: record.source_worktree_path,
+                    });
+                }
                 cursor = page.next_cursor;
                 if cursor.is_none() {
                     return Ok(runs);

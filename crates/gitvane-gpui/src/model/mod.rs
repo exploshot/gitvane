@@ -38,6 +38,7 @@ mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
 mod ai_help_form;
+mod automatic_review;
 mod bisect;
 mod blame;
 mod branch_contains;
@@ -261,6 +262,12 @@ pub use agent_task_draft::{
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,
+};
+pub use automatic_review::{
+    LoadedReview, NoteAction, NoteGroups, NoticeScope, ReviewFeed, ReviewNotice,
+    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsSave,
+    ReviewSettingsScope, SharedReviewFeed, announce_review_change, note_groups, note_markers,
+    note_status, review_notice,
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
@@ -729,8 +736,8 @@ pub use thread_anchor::{
 };
 pub use thread_ui::{
     CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,
-    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite, WriteKey,
-    grouped_threads, thread_slot,
+    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadFilter, ThreadListIntent, ThreadUi,
+    ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{

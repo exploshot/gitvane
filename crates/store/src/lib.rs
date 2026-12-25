@@ -39,6 +39,7 @@ pub use ai_help_settings::{
 };
 mod agent_run_process_identity;
 mod authorized_repository;
+mod automatic_review;
 mod branch_health_cache;
 mod issue_cache_store;
 pub use issue_cache_store::Reconciliation;
@@ -119,6 +120,13 @@ pub use agent_run_choice::{
 };
 pub use agent_run_process_identity::{
     AgentRunProcessIdentity, get_agent_run_process_identity, put_agent_run_process_identity,
+};
+pub use automatic_review::{
+    ReviewBudget, ReviewRepository, ReviewStart, clear_muted_review_patterns,
+    forget_unlisted_automatic_reviews, get_automatic_review, get_automatic_review_of_run,
+    get_default_review_settings, get_review_repository, list_automatic_reviews,
+    mark_review_finding_not_useful, put_default_review_settings, put_repository_review_settings,
+    reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
 };
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;

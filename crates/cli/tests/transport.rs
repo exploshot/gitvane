@@ -657,6 +657,30 @@ fn push_delete_refuses_stale_expected_remote_oid() {
     );
 }
 
+#[test]
+fn push_delete_removes_a_remote_tag_under_the_expected_value() {
+    let fixture = common::repository();
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v1", head.as_object(), false).unwrap();
+    let bare_path = init_bare_remote(fixture.temp.path(), "delete-tag-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seed = json_in(&fixture.path, ["push", "origin", "refs/tags/v1"]);
+    assert_eq!(seed.0, 0, "{}", seed.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let delete = ["push", "origin", "refs/tags/v1", "--delete", "--expected-remote-oid"];
+
+    let stale = "1".repeat(40);
+    let (exit, reply) = json_in(&fixture.path, delete.into_iter().chain([stale.as_str()]));
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "remote_branch_delete_refused", "refused");
+    assert!(bare.find_reference("refs/tags/v1").is_ok());
+
+    let held = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, delete.into_iter().chain([held.as_str()]));
+    assert_eq!(exit, 0, "{reply}");
+    assert!(bare.find_reference("refs/tags/v1").is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn insecure_token_file_refusal_redacts_json_and_stderr() {

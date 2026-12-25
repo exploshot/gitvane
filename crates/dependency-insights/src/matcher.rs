@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use semver::Version;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::advisory_severity::outranks;
 use shared_types::dependency_insights::*;
 use store::advisory::AdvisoryStore;
 
@@ -463,8 +464,8 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
                     merged.links.push(link.clone());
                 }
             }
-            if merged.severity != member.severity {
-                merged.severity = AdvisorySeverity::Unavailable;
+            if outranks(&member.severity, &merged.severity) {
+                merged.severity = member.severity.clone();
             }
             licences.insert(member.source_licence.clone());
         }

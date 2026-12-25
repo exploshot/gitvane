@@ -931,3 +931,69 @@ fn local_subtree_push_refuses_upload_before_publishing() {
     assert!(matches!(refused, Error::HistoryIndexCancelled));
     assert!(destination.find_reference("refs/heads/split-target").is_err());
 }
+
+fn push_to_origin(main: &Fixture) -> shared_types::SubtreePushRequest {
+    let url = main.repository.find_remote("origin").unwrap().url().unwrap().to_owned();
+    shared_types::SubtreePushRequest {
+        prefix: "vendor/lib".to_owned(),
+        remote_url: url.clone(),
+        git_ref: "split-target".to_owned(),
+        configured_remote: Some(shared_types::ConfiguredSubtreeRemote {
+            name: "origin".to_owned(),
+            url,
+        }),
+    }
+}
+
+#[test]
+fn a_subtree_push_applies_a_rule_that_matches_its_own_result_once() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let written = root.path().join("target.git");
+    let destination = Repository::init_bare(&written).unwrap();
+    let root = root.path().to_str().unwrap();
+    let rule = format!("url.{root}/target.insteadOf");
+    main.repository.config().unwrap().set_str(&rule, &format!("{root}/")).unwrap();
+    main.repository.remote("origin", &format!("{root}/.git")).unwrap();
+
+    let request = push_to_origin(&main);
+    assert_eq!(request.remote_url, written.to_str().unwrap());
+    let pushed = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        &request,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|_| no_checkpoint(),
+    )
+    .unwrap();
+    let tip = destination.refname_to_id(SPLIT_TARGET_REF).unwrap();
+    assert_eq!(tip.to_string(), pushed.split_commit);
+}
+
+#[test]
+fn the_token_of_a_subtree_push_belongs_to_the_address_it_goes_to() {
+    let main = Fixture::main();
+    let host = || {
+        git_engine::subtree_push_credential_identity(
+            &main.path_argument(),
+            &push_to_origin(&main),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap()
+        .unwrap()
+        .host()
+        .to_owned()
+    };
+    main.repository.remote("origin", "https://fetch.example.test/lib.git").unwrap();
+    assert_eq!(host(), "fetch.example.test");
+    let mut config = main.repository.config().unwrap();
+    config
+        .set_str("url.git@rule.example.test:.pushInsteadOf", "https://fetch.example.test/")
+        .unwrap();
+    assert_eq!(host(), "rule.example.test");
+    main.repository
+        .remote_set_pushurl("origin", Some("https://push.example.test/lib.git"))
+        .unwrap();
+    assert_eq!(host(), "push.example.test");
+}

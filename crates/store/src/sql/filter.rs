@@ -225,6 +225,7 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
         | PrQuery::TitleContains(_)
         | PrQuery::HeadOidEquals(_)
         | PrQuery::ReviewRequested(_)
+        | PrQuery::TeamReviewRequested(_)
         | PrQuery::Assignee(_)
         | PrQuery::CiStatus(_)
         | PrQuery::HasConflict(_)

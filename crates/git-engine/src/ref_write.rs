@@ -5,7 +5,10 @@ use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
-use crate::{branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
+use crate::{
+    branch_integration::REF_PREFIX, ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    review_branches::review_branches_glob,
+};
 
 const SET_REF: &str = "set_ref";
 const DELETE_REF: &str = "delete_ref";
@@ -73,6 +76,18 @@ pub fn delete_ref(
         old_oid: Some(current.to_string()),
         new_oid: None,
     })
+}
+
+pub fn review_branches(repo_path: &str) -> Result<Vec<(String, String)>, Error> {
+    let failed = |error| git_err(READ_REF, error);
+    let repo = open_repository(repo_path)?;
+    let mut held = Vec::new();
+    for reference in repo.references_glob(&review_branches_glob()).map_err(failed)? {
+        let reference = reference.map_err(failed)?;
+        let oid = reference.peel_to_commit().map_err(failed)?.id();
+        held.push((reference.name().map_err(failed)?.to_owned(), oid.to_string()));
+    }
+    Ok(held)
 }
 
 pub(crate) fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Result<(), Error> {

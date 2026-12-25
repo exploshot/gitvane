@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
@@ -29,6 +30,7 @@ pub struct LocalCloneRegistry {
     scope: Arc<RepositoryScope>,
     credentials: Arc<dyn git_engine::RepositoryCredentials>,
     missing_folders: MissingFolders,
+    made_folders: MadeFolders,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,44 +39,83 @@ enum MissingFolders {
     Create,
 }
 
-struct CreatedFolders(Vec<PathBuf>);
+type MadeFolders = Arc<Mutex<HashMap<PathBuf, usize>>>;
+
+struct CreatedFolders {
+    made: MadeFolders,
+    claimed: Vec<PathBuf>,
+}
 
 impl CreatedFolders {
-    fn create(folder: &str) -> Result<Self> {
+    fn none(made: &MadeFolders) -> Self {
+        Self { made: Arc::clone(made), claimed: Vec::new() }
+    }
+
+    fn create(folder: &str, made: &MadeFolders) -> Result<Self> {
         let path = Path::new(folder);
         if path.components().any(|part| part == Component::ParentDir) {
             return Err(invalid_destination());
         }
         let refused = || Error::CloneFolderMissing { folder: folder.to_owned() };
-        let mut missing = Vec::new();
+        let mut created = Self::none(made);
+        let mut folders = made.lock().map_err(|_| refused())?;
+        let mut wanted = Vec::new();
         for ancestor in path.ancestors() {
-            if ancestor.try_exists().map_err(|_| refused())? {
+            if !folders.contains_key(ancestor) && ancestor.try_exists().map_err(|_| refused())? {
                 break;
             }
-            missing.push(ancestor);
+            wanted.push(ancestor);
         }
-        let mut created = Self(Vec::new());
-        for folder in missing.into_iter().rev() {
+        for folder in wanted.into_iter().rev() {
             match fs::create_dir(folder) {
-                Ok(()) => created.0.push(folder.to_path_buf()),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    if !folders.contains_key(folder) {
+                        continue;
+                    }
+                }
                 Err(_) => return Err(refused()),
             }
+            *folders.entry(folder.to_path_buf()).or_insert(0) += 1;
+            created.claimed.push(folder.to_path_buf());
         }
+        drop(folders);
         Ok(created)
     }
 
     fn keep(&mut self) {
-        self.0.clear();
+        let claimed = std::mem::take(&mut self.claimed);
+        match self.made.lock() {
+            Ok(mut folders) => {
+                for folder in claimed {
+                    folders.remove(&folder);
+                }
+            }
+            Err(error) => eprintln!("clone folder claims stay: {error}"),
+        }
     }
 }
 
 impl Drop for CreatedFolders {
     fn drop(&mut self) {
-        for folder in self.0.iter().rev() {
+        let mut folders = match self.made.lock() {
+            Ok(folders) => folders,
+            Err(error) => {
+                eprintln!("clone folders stay: {error}");
+                return;
+            }
+        };
+        for folder in self.claimed.iter().rev() {
+            let Some(claims) = folders.get_mut(folder) else {
+                continue;
+            };
+            *claims -= 1;
+            if *claims > 0 {
+                continue;
+            }
+            folders.remove(folder);
             if let Err(error) = fs::remove_dir(folder) {
                 eprintln!("clone folder {} stays: {error}", folder.display());
-                break;
             }
         }
     }
@@ -95,6 +136,7 @@ impl LocalCloneRegistry {
             scope,
             credentials,
             missing_folders: MissingFolders::Refuse,
+            made_folders: MadeFolders::default(),
         }
     }
 
@@ -111,6 +153,7 @@ impl LocalCloneRegistry {
             scope: Arc::clone(&self.scope),
             credentials,
             missing_folders: self.missing_folders,
+            made_folders: Arc::clone(&self.made_folders),
         }
     }
 
@@ -145,8 +188,10 @@ impl LocalCloneRegistry {
             return Err(consent_declined());
         }
         let mut created = match self.missing_folders {
-            MissingFolders::Create => CreatedFolders::create(request.destination().parent())?,
-            MissingFolders::Refuse => CreatedFolders(Vec::new()),
+            MissingFolders::Create => {
+                CreatedFolders::create(request.destination().parent(), &self.made_folders)?
+            }
+            MissingFolders::Refuse => CreatedFolders::none(&self.made_folders),
         };
         if destination_overlaps_granted_checkout(&self.scope, request.destination())? {
             return Err(invalid_destination());

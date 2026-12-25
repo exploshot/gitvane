@@ -61,6 +61,7 @@ fn check(id: &str) -> ProviderCheck {
         run_number: None,
         attempt: None,
         failure_excerpt: None,
+        superseded: false,
     }
 }
 
@@ -368,6 +369,7 @@ impl FakeConnection {
             created_at: timestamp.clone(),
             updated_at: timestamp,
             native_stack: None,
+            display: Default::default(),
         }
     }
 }

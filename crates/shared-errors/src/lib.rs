@@ -52,8 +52,10 @@ mod model_key;
 pub use model_key::ModelKeyRefusal;
 mod ai_help;
 pub use ai_help::AiHelpRefusal;
+mod automatic_review;
 mod lfs_download;
 mod notification;
+pub use automatic_review::AutomaticReviewRejection;
 pub use lfs_download::LfsDownloadRefusal;
 pub use notification::NotificationRejection;
 mod rate_limit_kind;
@@ -612,6 +614,8 @@ pub enum Error {
     Companion { reason: CompanionRejection },
     #[error("system notification: {reason}")]
     Notification { reason: NotificationRejection },
+    #[error("automatic review: {reason}")]
+    AutomaticReview { reason: AutomaticReviewRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]

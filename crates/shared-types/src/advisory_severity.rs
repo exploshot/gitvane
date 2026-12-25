@@ -1,6 +1,7 @@
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use shared_types::dependency_insights::{AdvisorySeverity, AdvisorySeverityScale};
+use crate::dependency_insights::{AdvisorySeverity, AdvisorySeverityScale};
 
 const CVSS3_PREFIXES: [&str; 2] = ["CVSS:3.0/", "CVSS:3.1/"];
 const CHANGED_SCOPE_FACTOR: f64 = 1.08;
@@ -35,9 +36,27 @@ pub enum SeverityBand {
 }
 
 pub fn band(severity: &AdvisorySeverity) -> Option<SeverityBand> {
+    score(severity).map(band_of)
+}
+
+pub fn outranks(next: &AdvisorySeverity, current: &AdvisorySeverity) -> bool {
+    let AdvisorySeverity::Known { scale, vector } = next else {
+        return false;
+    };
+    let AdvisorySeverity::Known { scale: held_scale, vector: held_vector } = current else {
+        return true;
+    };
+    match score(next).partial_cmp(&score(current)) {
+        Some(Ordering::Greater) => true,
+        Some(Ordering::Equal) => (scale, vector) < (held_scale, held_vector),
+        Some(Ordering::Less) | None => false,
+    }
+}
+
+fn score(severity: &AdvisorySeverity) -> Option<f64> {
     match severity {
         AdvisorySeverity::Known { scale: AdvisorySeverityScale::Cvss3, vector } => {
-            cvss3_score(vector).map(band_of)
+            cvss3_score(vector)
         }
         AdvisorySeverity::Known { .. } | AdvisorySeverity::Unavailable => None,
     }

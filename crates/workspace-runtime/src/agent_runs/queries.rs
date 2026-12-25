@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_run_remote::RunInstruction;
+use crate::automatic_review::is_automatic_review;
 use shared_errors::CompanionRejection;
 use shared_types::companion::without_phone_origin;
 
@@ -221,19 +222,39 @@ impl RunServices {
         {
             return Err(Error::invalid_agent_run(InvalidRequestSite::AuthorWorktreeNotRemovable));
         }
-        let admission = self.admit_source(&record)?;
-        let identity = recorded_worktree_identity(&record)?;
+        self.remove_run_worktree(&record).await
+    }
+
+    pub(super) async fn remove_ended_review_worktree(&self, run: AgentRun) -> Result<AgentRun> {
+        let record = self.store.get_agent_run(run.run_id).await?;
+        if record.run.disposition != WorktreeDisposition::RetainedUnknown
+            || !is_automatic_review(&record.task_ref)?
+        {
+            return Ok(run);
+        }
+        match self.remove_run_worktree(&record).await {
+            Ok(removed) => Ok(removed),
+            Err(error) => {
+                tracing::warn!(%error, "the worktree of an ended automatic review stays");
+                Ok(run)
+            }
+        }
+    }
+
+    async fn remove_run_worktree(&self, record: &AgentRunRecord) -> Result<AgentRun> {
+        let admission = self.admit_source(record)?;
+        let identity = recorded_worktree_identity(record)?;
         let source = admission
             .canonical()
             .to_str()
             .ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
         git_engine::remove_clean_agent_worktree(source, &identity)?;
         let (next, step) = apply_run_transition(
-            &record,
+            record,
             &RunTransition::Cleanup(WorktreeDisposition::Removed),
             now_ms()?.max(record.run.updated_at_ms),
         )?;
-        self.store.transition_agent_run(run_id, record.run.revision, next, step).await
+        self.store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
     }
 
     pub async fn abandon_author_worktrees(&self, run_ids: &[AgentRunId]) -> Result<()> {

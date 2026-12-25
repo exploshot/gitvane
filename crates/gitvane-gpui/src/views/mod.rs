@@ -46,9 +46,9 @@ pub use pull_request_commands::{
     spawn_reviewer_search,
 };
 pub use pull_requests::{
-    AccountsRestored, AccountsSettingsRequested, IssueRequested, LocalPullRequestRequested,
-    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
-    RepositoryActionRequested, ReviewRequested,
+    AccountsRestored, AccountsSettingsRequested, ChecksRequested, IssueRequested,
+    LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
+    PullRequestPanel, RepositoryActionRequested, ReviewRequested,
 };
 pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};

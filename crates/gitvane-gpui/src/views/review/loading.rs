@@ -602,10 +602,12 @@ impl ReviewView {
                         view.load_agent_runs(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                         view.load_dependencies(cx);
+                        view.load_automatic_review(cx);
                     }
                     Ok(None) => {
                         view.reset_blame();
                         view.linked = None;
+                        view.notes = None;
                         view.stack = ReviewStackNav::Unlinked;
                         view.agent_runs.clear();
                         view.ownership.reset();
@@ -624,6 +626,69 @@ impl ReviewView {
                 view.load_local_diff(cx);
             },
         );
+    }
+
+    pub(super) fn load_automatic_review(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let key = self.model.target().key();
+        let loading = self.runtime.automatic_review(path, self.model.target());
+        self.spawn_tracked(copy::JOB_LOADING_NOTES, loading, cx, move |view, outcome, cx| {
+            if view.model.target().key() != key {
+                return;
+            }
+            match outcome {
+                Ok(notes) => view.notes = notes,
+                Err(error) => view.report(copy::NOTES_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn note_action(&mut self, action: NoteAction, cx: &mut Context<Self>) {
+        match action {
+            NoteAction::GoTo { path, line } => self.open_in_files(&path, line, cx),
+            NoteAction::ReviewAgain => {
+                let reviews =
+                    cx.try_global::<SharedReviewFeed>().map(|shared| Arc::clone(&shared.reviews));
+                let (Some(linked), Some(notes), Some(reviews)) =
+                    (&self.linked, &self.notes, reviews)
+                else {
+                    return;
+                };
+                let reopening = self.runtime.review_note_again(
+                    linked.path.clone(),
+                    notes.pull_request.clone(),
+                    reviews,
+                );
+                self.spawn_tracked(
+                    copy::JOB_REOPENING_REVIEW,
+                    reopening,
+                    cx,
+                    |view, outcome, cx| match outcome {
+                        Ok(()) => announce_review_change(cx),
+                        Err(error) => view.report(copy::REVIEW_AGAIN_FAILED, &error, cx),
+                    },
+                );
+            }
+            NoteAction::NotUseful(finding) => {
+                let (Some(linked), Some(notes)) = (&self.linked, &self.notes) else {
+                    return;
+                };
+                let hiding = self.runtime.mark_review_note_not_useful(
+                    linked.path.clone(),
+                    notes.pull_request.clone(),
+                    finding,
+                );
+                self.spawn_tracked(copy::JOB_HIDING_NOTE, hiding, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => announce_review_change(cx),
+                        Err(error) => view.report(copy::NOTE_HIDE_FAILED, &error, cx),
+                    }
+                });
+            }
+        }
     }
 
     fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {

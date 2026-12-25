@@ -1,9 +1,10 @@
 use crate::{
-    AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
-    CompanionRejection, DiscardRejection, Error, FlowRejection, HistoryIndexRetry,
-    LfsDownloadRefusal, MultiplanRejection, NotificationRejection, RateLimitKind, RebaseCause,
-    RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
-    TeamDocumentRejection, TerminalError, TransportCause,
+    AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection,
+    AutomaticReviewRejection, CommitCause, CompanionRejection, DiscardRejection, Error,
+    FlowRejection, HistoryIndexRetry, LfsDownloadRefusal, MultiplanRejection,
+    NotificationRejection, RateLimitKind, RebaseCause, RelayRefusal, RelaySpaceError,
+    RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
+    TerminalError, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -830,6 +831,12 @@ define_error_codes! {
     Error::Notification { reason: NotificationRejection::PermissionRefused } => "notification_permission_refused", Refused,
     Error::Notification { reason: NotificationRejection::TargetUnknown } => "notification_target_unknown", InvalidInput,
     Error::Notification { reason: NotificationRejection::LockUnavailable } => "notification_lock_unavailable", Unavailable,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::DailyLimitInvalid } => "automatic_review_daily_limit_invalid", InvalidInput,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::PatternInvalid } => "automatic_review_pattern_invalid", InvalidInput,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::TaskInvalid } => "automatic_review_task_invalid", InvalidInput,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::OutputMalformed } => "automatic_review_output_malformed", Refused,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::NotStored } => "automatic_review_not_stored", NotFound,
+    Error::AutomaticReview { reason: AutomaticReviewRejection::WaitedTooLong } => "automatic_review_waited_too_long", Unavailable,
     Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Refused,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,

@@ -17,6 +17,10 @@ mod agent_tooling;
 mod ai_help_settings;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
+#[path = "../automatic_review.rs"]
+mod automatic_review;
+#[path = "../automatic_review_migration.rs"]
+mod automatic_review_migration;
 #[path = "../support/bus_seed.rs"]
 mod bus_seed;
 #[path = "../cache_budget.rs"]

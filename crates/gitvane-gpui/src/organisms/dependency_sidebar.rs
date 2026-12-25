@@ -160,7 +160,7 @@ fn ref_row(
     )
     .hint(value);
     let opener = Rc::clone(on_action);
-    let trigger = open_on_arrows(trigger, move |cx| {
+    let trigger = open_on_arrows(trigger, open, move |cx| {
         opener(DependencyAction::SetRefMenu(Some(side)), cx);
     });
     let panel = filter.filter(|_| open).map(|filter| SwitcherPanel {

@@ -1,3 +1,5 @@
+use crate::automatic_review::{automatic_review_tools, is_automatic_review};
+
 use super::*;
 
 impl RunServices {
@@ -55,7 +57,9 @@ impl RunServices {
         let account_package = self.account_package(&record)?;
         let capacity = self.dispatch_capacity(&record)?;
 
-        let observed_mailboxes = if let Some(bus) = &self.bus {
+        let bus = if is_automatic_review(&record.task_ref)? { None } else { self.bus.as_ref() };
+        let may_idle = bus.is_some();
+        let observed_mailboxes = if let Some(bus) = bus {
             bus.run_mailbox_revisions(&BusPrincipalId(run_id.to_hex())).await?
         } else {
             Vec::new()
@@ -132,7 +136,7 @@ impl RunServices {
                         .ok_or_else(persistence)?;
                     Ok::<_, Error>((tool, model))
                 });
-                let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
+                let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
                     let inbox_mcp_host_exit = Arc::clone(&mcp_host_exit);
@@ -900,7 +904,7 @@ impl RunServices {
                         entry.account_lease = None;
                     }
                     let idle_session = if entry.subscription_cli
-                        && services.bus.is_some()
+                        && may_idle
                         && inbox_failure.is_none()
                         && terminal_result.is_ok()
                         && terminal_signal.is_none()
@@ -1164,11 +1168,20 @@ impl RunServices {
         max_runtime: std::time::Duration,
     ) -> Result<Option<GuestMcpAdmission>> {
         let GuestMcpRun { run_id, run_kind } = run;
-        let activations = list_server_activations(self.store.as_ref(), repository_identity)
-            .await?
-            .into_iter()
-            .filter(|activation| activation.active())
-            .collect::<Vec<_>>();
+        let record = self.store.get_agent_run(run_id).await?;
+        let automatic = is_automatic_review(&record.task_ref)?;
+        if automatic && self.mcp_host.is_none() {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
+        }
+        let activations = if automatic {
+            Vec::new()
+        } else {
+            list_server_activations(self.store.as_ref(), repository_identity)
+                .await?
+                .into_iter()
+                .filter(|activation| activation.active())
+                .collect::<Vec<_>>()
+        };
         if activations.is_empty() && (self.mcp_host.is_none() || run_kind == RunKind::LocalTask) {
             return Ok(None);
         }
@@ -1198,13 +1211,22 @@ impl RunServices {
         .await?;
         validate_active_server_definitions(&effective, &activations, run_worktree_path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
-        let mut approved_tools = matching_tool_approvals(
-            self.store.as_ref(),
-            run_id,
-            repository_identity,
-            &configuration_digest,
-        )
-        .await?;
+        let mut approved_tools =
+            match automatic_review_tools(self.store.as_ref(), &record, &effective)? {
+                Some(tools) if !tools.contains(&GitVaneTool::CommitDiff) => {
+                    return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
+                }
+                Some(tools) => tools,
+                None => {
+                    matching_tool_approvals(
+                        self.store.as_ref(),
+                        run_id,
+                        repository_identity,
+                        &configuration_digest,
+                    )
+                    .await?
+                }
+            };
         let template = RoleToolTemplate::new(role);
         approved_tools.retain(|tool| template.tools().contains(tool));
         if approved_tools.is_empty() && self.mcp_host.is_none() {
@@ -1218,7 +1240,11 @@ impl RunServices {
         let guest_grant =
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
-        let grant = host_grant(&guest_grant, role, &effective)?;
+        let grant = if automatic {
+            guest_grant.clone()
+        } else {
+            host_grant(&guest_grant, role, &effective)?
+        };
         if let Some(host) = &self.mcp_host {
             host.register(grant.clone(), role, repository_identity.to_owned(), effective.clone())
                 .await?;
@@ -1298,7 +1324,15 @@ impl RunServices {
             .history_root
             .clone()
             .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
-        let plan = match head.as_deref() {
+        let automatic = is_automatic_review(&prepared.task_ref)?;
+        let lane_launch = if automatic {
+            let launch =
+                lane_launch.ok_or(Error::AgentTooling { reason: AgentToolingRejection::Denied })?;
+            Some(launch.restricted_to_reading(prepared.run.required_isolation)?)
+        } else {
+            lane_launch
+        };
+        let plan = match head.as_deref().filter(|_| !automatic) {
             Some(head) => runtime_environment_plan(
                 worktree_path,
                 head,

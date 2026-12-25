@@ -564,7 +564,9 @@ impl PullRequestBarState {
                 self.overflow_open = false;
                 PullRequestBarEffect::OpenInBrowser(ReviewTarget::from_row(row))
             }
-            PullRequestBarAction::TakeOffline | PullRequestBarAction::Defer => {
+            PullRequestBarAction::OpenChecks
+            | PullRequestBarAction::TakeOffline
+            | PullRequestBarAction::Defer => {
                 self.overflow_open = false;
                 PullRequestBarEffect::None
             }

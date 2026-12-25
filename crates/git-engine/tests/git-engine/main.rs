@@ -158,6 +158,8 @@ mod pinned_directory_resolution;
 mod pre_push_hook;
 #[path = "../pull.rs"]
 mod pull;
+#[path = "../purge_repack.rs"]
+mod purge_repack;
 #[path = "../push_over_http.rs"]
 mod push_over_http;
 #[path = "../raw_git_paths.rs"]

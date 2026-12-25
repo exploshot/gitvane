@@ -82,7 +82,7 @@ fn fact(number: u64, authored: bool) -> PullRequestFact {
 fn scan(accounts: &[&str], facts: Vec<PullRequestFact>) -> PullRequestScan {
     let synced_accounts: BTreeSet<_> =
         accounts.iter().map(|account| (*account).to_owned()).collect();
-    PullRequestScan { facts, synced_accounts }
+    PullRequestScan { facts, synced_accounts, ..PullRequestScan::default() }
 }
 
 fn nothing() -> FrontView {
@@ -90,7 +90,7 @@ fn nothing() -> FrontView {
 }
 
 fn watched(state: RunState) -> Vec<WatchedRun> {
-    vec![WatchedRun { run: run(state), repository: Some(REPOSITORY.to_owned()) }]
+    vec![WatchedRun { run: run(state), repository: Some(REPOSITORY.to_owned()), automatic: false }]
 }
 
 fn run(state: RunState) -> AgentRun {
@@ -431,4 +431,26 @@ fn night_builds_are_summed_up_once_a_day() {
     tally.add(&report());
     assert_eq!(tally.take_due("2026-03-29", at + 1, at), None);
     assert!(tally.take_due("2026-03-30", at, at).is_some());
+}
+
+#[test]
+fn an_automatic_review_run_gives_no_finished_event() {
+    let mut watch = AgentRunWatch::default();
+    let ordinary = run(RunState::Running);
+    let automatic = AgentRun { run_id: AgentRunId::from_bytes([8; 16]), ..ordinary.clone() };
+    let both = |state| {
+        [ordinary.run_id, automatic.run_id]
+            .map(|run_id| WatchedRun {
+                run: AgentRun { run_id, ..run(state) },
+                repository: Some(REPOSITORY.to_owned()),
+                automatic: run_id == automatic.run_id,
+            })
+            .to_vec()
+    };
+    assert!(watch.observe_runs(both(RunState::Running), 1).is_empty());
+    let ended = watch.observe_runs(both(RunState::Completed), 2);
+    let target =
+        NotificationTarget::AgentRun { repository: REPOSITORY.to_owned(), run_id: ordinary.run_id };
+    assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
+    assert_eq!(ended[0].target, target);
 }

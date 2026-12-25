@@ -1,7 +1,7 @@
 mod build;
 mod generated;
 mod search;
-mod secrets;
+pub(crate) mod secrets;
 mod text;
 
 pub use secrets::{is_secret_path, secret_lines};

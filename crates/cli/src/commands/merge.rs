@@ -1,9 +1,13 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use super::revision::resolve_revision;
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::{Error, ErrorClass, MergeRecoveryRejection};
-use shared_types::{MergeRecoveryState, MergeRecoveryToken, MergeStatus};
+use shared_types::{
+    MergeRecoveryState, MergeRecoveryToken, MergeStatus, SwitchChangesChoice,
+    SwitchWithChangesRequest,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -11,6 +15,10 @@ const START_COMMAND: &str = "merge.start";
 const CONTINUE_COMMAND: &str = "merge.continue";
 const ABORT_COMMAND: &str = "merge.abort";
 const STATUS_COMMAND: &str = "merge.status";
+const STASH_HELP: &str = "Stash local changes, merge, then leave them stashed";
+const CARRY_HELP: &str = "Carry local changes across the merge";
+const INCLUDE_UNTRACKED_HELP: &str =
+    "Agree to stash all untracked files if any would be overwritten";
 const INVALID_SESSION: &str = "invalid merge recovery session JSON";
 const SESSION_HELP: &str =
     "Expected session JSON from merge status; defaults to the current session";
@@ -37,6 +45,12 @@ pub enum MergeCommand {
         message: Option<String>,
         #[arg(long, help = "Remove the merged local branch and its clean worktree")]
         cleanup: bool,
+        #[arg(long, group = "local_changes", conflicts_with = "carry", help = STASH_HELP)]
+        stash: bool,
+        #[arg(long, group = "local_changes", help = CARRY_HELP)]
+        carry: bool,
+        #[arg(long, requires = "local_changes", help = INCLUDE_UNTRACKED_HELP)]
+        include_untracked: bool,
     },
     #[command(visible_alias = "resume", about = "Complete a merge after resolving conflicts")]
     Continue {
@@ -61,16 +75,37 @@ pub enum MergeCommand {
 }
 
 pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failure> {
+    let mut local_changes = None;
     let (operation, command_name) = match command {
         MergeCommand::Status => {
             let state = recovery_state(target).await?;
             let text = recovery_text(&state);
             return Output::new(STATUS_COMMAND, &ReadResult::MergeRecovery(state), text);
         }
-        MergeCommand::Start { revision, no_ff, ff_only, message, cleanup } => (
-            MutationOperation::StartMerge { revision, no_ff, ff_only, message, cleanup },
-            START_COMMAND,
-        ),
+        MergeCommand::Start {
+            revision,
+            no_ff,
+            ff_only,
+            message,
+            cleanup,
+            stash,
+            carry,
+            include_untracked,
+        } => {
+            let choice = if carry {
+                Some(SwitchChangesChoice::Carry)
+            } else {
+                stash.then_some(SwitchChangesChoice::StashAndSwitch)
+            };
+            if let Some(choice) = choice {
+                local_changes =
+                    Some(changes_request(target, &revision, choice, include_untracked).await?);
+            }
+            (
+                MutationOperation::StartMerge { revision, no_ff, ff_only, message, cleanup },
+                START_COMMAND,
+            )
+        }
         MergeCommand::Continue { cleanup, session_json, resolution_paths, message } => {
             let expected = expected_session(target, session_json).await?;
             (
@@ -91,19 +126,32 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
             )
         }
     };
-    let result = target.mutate(operation.clone()).await?;
+    let requested = match local_changes {
+        Some(request) => {
+            MutationOperation::MergeWithChanges { request, operation: Box::new(operation.clone()) }
+        }
+        None => operation.clone(),
+    };
+    let result = target.mutate(requested).await?;
     let outcome = validate_merge_result(&result, &operation, command_name)?;
     if matches!(outcome.status, MergeStatus::Conflicted) {
         let paths = target.conflicted_paths().await;
         if outcome.structurally_resolved_paths.is_empty() {
             let conflict =
                 |paths| Error::MergeConflict { head_oid: outcome.head_oid.clone(), paths };
-            return Err(match paths {
-                Ok(paths) => conflict(paths).into(),
-                Err(failure) => Failure::LocalWithWarning {
-                    error: Box::new(conflict(Vec::new())),
-                    warning: views::conflicts_unread(&failure),
-                },
+            let stashed = outcome.local_changes.as_ref().map(views::switch_local_changes);
+            let (paths, warning) = match paths {
+                Ok(paths) => (paths, stashed),
+                Err(failure) => {
+                    let mut warning = views::conflicts_unread(&failure);
+                    warning.extend(stashed);
+                    (Vec::new(), Some(warning))
+                }
+            };
+            let error = conflict(paths);
+            return Err(match warning {
+                Some(warning) => Failure::LocalWithWarning { error: Box::new(error), warning },
+                None => error.into(),
             });
         }
         let mut text = views::merge(outcome);
@@ -111,6 +159,24 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         return Ok(Output::new(command_name, &result, text)?.with_exit_class(ErrorClass::Conflict));
     }
     Output::new(command_name, &result, views::merge(outcome))
+}
+
+async fn changes_request(
+    target: &Target,
+    revision: &str,
+    choice: SwitchChangesChoice,
+    include_untracked: bool,
+) -> Result<SwitchWithChangesRequest, Failure> {
+    let head = target.read(ReadOperation::ResolveHeadState {}).await?;
+    expect_read!(head, ResolveHeadState(head), START_COMMAND);
+    let (expected_head_oid, expected_branch) = head;
+    Ok(SwitchWithChangesRequest {
+        target: resolve_revision(target, START_COMMAND, revision).await?,
+        choice,
+        include_untracked,
+        expected_head_oid,
+        expected_branch,
+    })
 }
 
 pub fn validate_merge_result<'a>(

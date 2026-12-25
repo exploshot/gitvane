@@ -409,6 +409,7 @@ pub fn provider_issue_page(page: Page<ProviderIssue>) -> ProviderIssuePage {
 
 fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
     ProviderChangeRequest {
+        display: value.display,
         id: value.id,
         number: value.number,
         title: value.title,
@@ -787,7 +788,7 @@ pub async fn get_provider_reference_impl(
                 if issue.number != number {
                     return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
                 }
-                return Ok(ProviderReferenceOutcome::Issue { issue });
+                return Ok(ProviderReferenceOutcome::Issue { issue: Box::new(issue) });
             }
             None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
             None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
@@ -822,7 +823,7 @@ pub async fn get_provider_reference_impl(
         &mut diagnostics,
     );
     Ok(ProviderReferenceOutcome::PullRequest {
-        request: request_dto(request),
+        request: Box::new(request_dto(request)),
         checks,
         statuses,
         review_decision,

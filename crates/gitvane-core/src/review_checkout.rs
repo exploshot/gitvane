@@ -8,10 +8,13 @@ use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
 };
-use shared_types::{FetchOutcome, FetchRequest};
+use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest};
 use store::SqlStore;
+use workspace_runtime::automatic_review::running_reviews;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
     PullRequestCheckoutInput, PullRequestCheckoutPlan, plan_pull_request_checkout,
 };
@@ -29,6 +32,9 @@ use crate::stack_submission_session::session_credentials;
 
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
+const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
+const REVIEW_BRANCHES: &str = "review branches";
+const REVIEW_SIDES: [&str; 2] = ["source", "target"];
 
 pub async fn fetch_pull_request(
     session: &DashboardSession,
@@ -93,6 +99,84 @@ pub async fn ensure_pull_request_head(
     let plan = plan_pull_request_fetch(session, &path, provider.await?, number, None, head).await?;
     fetch_pull_request(session, path.clone(), plan.fetch).await?;
     resolve_revision(session, path, plan.expected_head).await.map(drop)
+}
+
+fn review_branch_ref(remote: &str, number: u64, side: &str) -> String {
+    git_engine::review_branch_ref(remote, &format!("{number}-{side}"))
+}
+
+pub async fn fetch_review_branches(
+    session: &DashboardSession,
+    path: &Path,
+    provider: ProviderKind,
+    number: u64,
+    head: &str,
+    source: Option<&str>,
+    target: Option<&str>,
+) -> Result<()> {
+    let mut fetch: Option<FetchRequest> = None;
+    for (branch, side) in [source, target].into_iter().zip(REVIEW_SIDES) {
+        let Some(branch) = branch else { continue };
+        let plan = plan_pull_request_fetch(
+            session,
+            path,
+            provider,
+            number,
+            Some(branch.to_owned()),
+            head.to_owned(),
+        )
+        .await?;
+        let remote = plan.fetch.remote_name;
+        let destination = review_branch_ref(&remote, number, side);
+        let refspec = format!("{BRANCH_SOURCE_PREFIX}{}:{destination}", plan.branch_name);
+        fetch
+            .get_or_insert_with(|| FetchRequest {
+                remote_name: remote,
+                refspecs: Vec::new(),
+                prune: false,
+                download_tags: false,
+            })
+            .refspecs
+            .push(refspec);
+    }
+    if let Some(request) = fetch {
+        fetch_pull_request(session, path.to_path_buf(), request).await?;
+    }
+    Ok(())
+}
+
+pub async fn forget_review_branches(
+    session: &DashboardSession,
+    path: &Path,
+    common: &Path,
+    only: Option<u64>,
+) -> Result<()> {
+    let running: Vec<_> = running_reviews(&session.store())?
+        .into_iter()
+        .filter(|(directory, _)| Path::new(directory) == common)
+        .map(|(_, review)| Some(review.number))
+        .collect();
+    let repository = path
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
+        .to_owned();
+    let held =
+        run_blocking(REVIEW_BRANCHES, move || git_engine::review_branches(&repository)).await?;
+    for (ref_name, oid) in held {
+        let number = review_number(&ref_name);
+        if running.contains(&number) || only.is_some_and(|only| number != Some(only)) {
+            continue;
+        }
+        let request =
+            RefDeleteRequest { ref_name, expected_old_oid: Some(oid), allow_protected: false };
+        session.mutate(path.to_path_buf(), MutationOperation::DeleteRef { request }).await?;
+    }
+    Ok(())
+}
+
+fn review_number(ref_name: &str) -> Option<u64> {
+    let (_, name) = ref_name.rsplit_once('/')?;
+    name.split_once('-')?.0.parse().ok()
 }
 
 pub struct DraftSubmission {

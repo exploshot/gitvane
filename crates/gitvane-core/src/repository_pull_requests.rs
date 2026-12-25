@@ -635,6 +635,7 @@ pub fn cached_pull_request_outcome(
     let number = u64::try_from(record.number).ok()?;
     let review_decision = record.shared_review_decision();
     let request = ProviderChangeRequest {
+        display: Default::default(),
         id: record.remote_pull_request_id,
         number,
         title: record.title,
@@ -658,7 +659,7 @@ pub fn cached_pull_request_outcome(
         updated_at: record.provider_updated_at?.to_string(),
     };
     Some(ProviderReferenceOutcome::PullRequest {
-        request,
+        request: Box::new(request),
         checks: None,
         statuses: None,
         review_decision,

@@ -14,27 +14,35 @@ pub struct CiFinished {
 }
 
 pub fn ci_finished<'a>(
-    checks: impl Iterator<Item = &'a ProviderCheck>,
+    checks: impl Iterator<Item = &'a ProviderCheck> + Clone,
     head_oid: &str,
 ) -> Result<Option<CiFinished>> {
+    let current = checks.filter(|check| {
+        !check.superseded && (check.head_oid.is_empty() || check.head_oid == head_oid)
+    });
+    if current.clone().any(|check| {
+        check.status != CHECK_COMPLETED_STATUS
+            || matches!(
+                CheckOutcome::of_check(check),
+                CheckOutcome::Running | CheckOutcome::Pending
+            )
+    }) {
+        return Ok(None);
+    }
     let mut latest: Option<Timestamp> = None;
     let mut outcome = CheckOutcome::Neutral;
-    for check in checks.filter(|check| check.head_oid.is_empty() || check.head_oid == head_oid) {
-        if check.status != CHECK_COMPLETED_STATUS {
-            return Ok(None);
-        }
+    for check in current {
         let completed = check
             .completed_at
             .as_deref()
             .ok_or_else(|| Error::Validation { reason: CHECK_TIME_FIELD.to_owned() })?;
         latest = latest.max(Some(Timestamp::parse(completed, CHECK_TIME_FIELD)?));
         outcome = match (outcome, CheckOutcome::of_check(check)) {
-            (_, CheckOutcome::Running | CheckOutcome::Pending) => return Ok(None),
             (CheckOutcome::Failed, _) | (_, CheckOutcome::Failed) => CheckOutcome::Failed,
             (CheckOutcome::Cancelled, _) | (_, CheckOutcome::Cancelled) => CheckOutcome::Cancelled,
             (CheckOutcome::Unknown, _) | (_, CheckOutcome::Unknown) => CheckOutcome::Unknown,
             (CheckOutcome::Passed, _) | (_, CheckOutcome::Passed) => CheckOutcome::Passed,
-            (_, CheckOutcome::Neutral) => CheckOutcome::Neutral,
+            (kept, _) => kept,
         };
     }
     Ok(latest.map(|at| CiFinished { at: at.as_str().to_owned(), outcome }))

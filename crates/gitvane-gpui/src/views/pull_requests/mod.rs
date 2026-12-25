@@ -954,6 +954,14 @@ impl PullRequestPanel {
         self.request_review(ReviewTarget::from_row(row), cx);
     }
 
+    fn open_checks(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.select_row(key, cx);
+        let target = self.row_refs().find(|row| row.key == key).map(ReviewTarget::from_row);
+        if let Some(target) = target {
+            cx.emit(ChecksRequested(target.in_list(self.row_refs())));
+        }
+    }
+
     fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         cx.emit(ReviewRequested(target.in_list(self.row_refs())));
     }
@@ -1483,6 +1491,9 @@ impl EventEmitter<AccountsRestored> for PullRequestPanel {}
 impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 
 pub struct ReviewRequested(pub ReviewTarget);
+pub struct ChecksRequested(pub ReviewTarget);
+
+impl EventEmitter<ChecksRequested> for PullRequestPanel {}
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
 

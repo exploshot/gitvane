@@ -276,6 +276,7 @@ impl RepositoryView {
             agent_markers: (self.shown_slot() == DiffSlot::Review).then_some(AgentMarkers {
                 suggestions: self.local_review.pending_suggestions(),
                 on_open: &on_open_agent_tab,
+                label: Some(copy::DIFF_AGENT_MARKER_LABEL),
             }),
             on_thread: None,
             tickets: Some(TicketLinks {

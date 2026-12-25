@@ -322,10 +322,10 @@ pub struct ProviderIssuePage {
 )]
 pub enum ProviderReferenceOutcome {
     Issue {
-        issue: ProviderIssue,
+        issue: Box<ProviderIssue>,
     },
     PullRequest {
-        request: ProviderChangeRequest,
+        request: Box<ProviderChangeRequest>,
         checks: Option<ProviderCheckPage>,
         statuses: Option<ProviderCheckPage>,
         #[serde(rename = "reviewDecision")]
@@ -413,6 +413,8 @@ pub struct ProviderChangeRequest {
     pub from_fork: bool,
     pub web_url: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub display: crate::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -830,6 +832,8 @@ pub struct ProviderCheck {
     pub attempt: Option<u32>,
     #[serde(default)]
     pub failure_excerpt: Option<String>,
+    #[serde(default)]
+    pub superseded: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

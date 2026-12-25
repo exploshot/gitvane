@@ -18,7 +18,7 @@ pub fn flow_decision_confirmation(
     Some(scrim_modal(discard_confirmation(
         FLOW_DECISION_CONFIRMATION,
         decision.label(),
-        &subject.join(copy::FLOW_RUN_SEPARATOR),
+        &subject.join(copy::DOT_SEPARATOR),
         copy::AGENT_RUNS_FLOW_DECISION_WARNING,
         decision.label(),
         Box::new(action_click(on_action, FlowAction::ConfirmDecision)),

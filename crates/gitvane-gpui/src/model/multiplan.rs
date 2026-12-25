@@ -480,7 +480,7 @@ fn node_facts(
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(copy::MULTIPLAN_META_SEPARATOR)
+    .join(copy::DOT_SEPARATOR)
 }
 
 fn node_view(

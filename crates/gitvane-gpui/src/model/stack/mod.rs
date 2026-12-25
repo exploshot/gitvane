@@ -618,7 +618,7 @@ fn candidate_row(
     let (mut detail, mut actions) = match overlaps.is_empty() {
         true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
         false => (
-            copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
+            copy::stack_candidate_overlap(&overlaps.join(copy::LIST_SEPARATOR)),
             match overlaps.len() <= copy::STACK_CANDIDATE_MAX_ADOPT_OVERLAPS {
                 true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT_INTO)],
                 false => Vec::new(),
@@ -713,7 +713,7 @@ fn remote_candidate_row(
     StackCandidateRow {
         title: stack.branches.last().map(|branch| branch.title.clone()),
         author: (!authors.is_empty())
-            .then(|| authors.into_iter().collect::<Vec<_>>().join(copy::STACK_BRANCH_SEPARATOR)),
+            .then(|| authors.into_iter().collect::<Vec<_>>().join(copy::LIST_SEPARATOR)),
         numbers: stack
             .branches
             .iter()
@@ -809,7 +809,7 @@ pub(super) fn pause_reason_label(reason: StackPauseReason) -> &'static str {
 }
 
 fn joined(parts: Vec<String>) -> String {
-    parts.join(copy::STACK_DETAIL_SEPARATOR)
+    parts.join(copy::DOT_SEPARATOR)
 }
 
 fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
@@ -1155,7 +1155,7 @@ fn operation_entry(
                     None => (*name).to_owned(),
                 })
                 .collect::<Vec<_>>()
-                .join(copy::STACK_BRANCH_SEPARATOR),
+                .join(copy::LIST_SEPARATOR),
         );
         parts.extend(restore);
     }

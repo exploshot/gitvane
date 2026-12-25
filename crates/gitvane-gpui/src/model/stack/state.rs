@@ -335,7 +335,7 @@ impl StackModel {
         let frozen = (!preview.frozen_branches.is_empty()).then(|| {
             note_entry(
                 copy::stack_import_frozen(preview.frozen_branches.len()),
-                preview.frozen_branches.join(copy::STACK_BRANCH_SEPARATOR),
+                preview.frozen_branches.join(copy::LIST_SEPARATOR),
             )
         });
         let mut seen: Vec<(&str, u64)> = Vec::new();
@@ -664,7 +664,7 @@ impl StackModel {
                 .rejected
                 .iter()
                 .map(|rejection| StackEntry {
-                    label: rejection.branch_names.join(copy::STACK_BRANCH_SEPARATOR),
+                    label: rejection.branch_names.join(copy::LIST_SEPARATOR),
                     detail: rejection.reason.clone(),
                     actions: Vec::new(),
                 })

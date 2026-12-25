@@ -7,7 +7,6 @@ pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
 pub const REPO_PR_LOCAL_OPEN: &str = "Open";
 pub const REPO_PR_LOCAL_MERGED: &str = "Merged";
 pub const REPO_PR_LOCAL_REVISION: &str = "Revision ";
-pub const REPO_PR_LOCAL_SEPARATOR: &str = " · ";
 pub const REPO_PR_SYNC_PARTIAL: &str = "Pull request sync is incomplete. Sync again to finish.";
 pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete.";
 pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";
@@ -17,7 +16,6 @@ pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
 pub const REPO_PR_LOCAL_LISTING_CODE: &str = "local-listing";
 pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
 pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
-pub const REPO_PR_AMBIGUOUS_SEPARATOR: &str = ", ";
 pub const REPO_PR_STALE_REMOTE_PREFIX: &str = "This repository moved on the provider from ";
 pub const REPO_PR_STALE_REMOTE_TO: &str = " to ";
 pub const REPO_PR_STALE_REMOTE_SUFFIX: &str =
@@ -223,7 +221,6 @@ pub fn repo_pr_branches(head: Option<&str>, base: &str) -> String {
 pub const REPO_PR_SELECT_PROMPT: &str = "Select a pull request";
 pub const REPO_PR_SELECT_DETAIL: &str =
     "Its branches, checks and reviewers appear here, with every action one click away.";
-pub const REPO_PR_META_SEPARATOR: &str = " · ";
 pub const REPO_PR_MORE: &str = "More";
 pub const REPO_PR_COPY_LINK: &str = "Copy link";
 pub const REPO_PR_COPY_REFERENCE: &str = "Copy reference";

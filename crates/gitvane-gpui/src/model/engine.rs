@@ -30,7 +30,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
         .iter()
         .map(|artifact| artifact.binary_version.as_str())
         .collect::<Vec<_>>()
-        .join(copy::ENGINE_VERSION_SEPARATOR);
+        .join(copy::LIST_SEPARATOR);
     let lines = [
         grant.proxy_jump.as_ref().map(|jump| copy::labelled(copy::ENGINE_CONSENT_PROXY_JUMP, jump)),
         grant

@@ -406,6 +406,5 @@ pub const DEPENDENCY_VIEW_TABLE: &str = "Table";
 pub const DEPENDENCY_VIEW_TREE: &str = "Tree";
 pub const DEPENDENCY_TREE_LOADING: &str = "Loading dependency tree…";
 pub const DEPENDENCY_TREE_REFERENCE: &str = "↩";
-pub const DEPENDENCY_LICENSE_SEPARATOR: &str = ", ";
 
 pub const DEPENDENCY_COLUMN_LICENSE: &str = "Licence";

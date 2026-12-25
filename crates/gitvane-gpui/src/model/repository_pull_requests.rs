@@ -259,7 +259,7 @@ pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
         merged: record.state == LocalPullRequestState::Merged,
         id: record.id.as_str().to_owned(),
         title: record.title.clone(),
-        reference: format!("{}{}{}", record.id.as_str(), copy::REPO_PR_LOCAL_SEPARATOR, state),
+        reference: format!("{}{}{}", record.id.as_str(), copy::DOT_SEPARATOR, state),
         revision: record.revision,
     }
 }
@@ -1251,7 +1251,7 @@ impl RepositoryPullRequestsModel {
                 detail: Some(format!(
                     "{}{}",
                     copy::REPO_PR_AMBIGUOUS_PREFIX,
-                    candidates.join(copy::REPO_PR_AMBIGUOUS_SEPARATOR)
+                    candidates.join(copy::LIST_SEPARATOR)
                 )),
             },
             RepositoryPullRequests::Local(records) => {

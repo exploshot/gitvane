@@ -65,7 +65,7 @@ pub fn pr_person_row(row: &PullRequestRowView) -> Option<Div> {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(copy::REPO_PR_META_SEPARATOR);
+    .join(copy::DOT_SEPARATOR);
     Some(
         layout::inline(px(theme::INLINE_GROUP_GAP_PX))
             .child(

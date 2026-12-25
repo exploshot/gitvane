@@ -1,3 +1,4 @@
+use super::DOT_SEPARATOR;
 use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendingLimit};
 
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
@@ -28,7 +29,6 @@ pub const JOB_SIGNING_OUT_ANTIGRAVITY: &str = "Signing out of Antigravity";
 pub const MODEL_CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 pub const MODEL_CODEX_INSTALL: &str = "npm install -g @openai/codex";
 pub const MODEL_INSTALL_GUIDANCE: &str = "Install the CLI, then refresh this page.";
-pub const MODEL_SEPARATOR: &str = " · ";
 pub const MODEL_ACTION_CONNECT: &str = "Connect";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
@@ -148,7 +148,7 @@ pub fn run_account_name(account: &AccountProfile, unavailable: Option<&'static s
     let mut parts = vec![account.label.as_str(), tool_name(account.tool)];
     parts.extend(account.paid_by_key().then_some(RUN_ACCOUNT_PAID_BY_KEY));
     parts.extend(unavailable);
-    parts.join(MODEL_SEPARATOR)
+    parts.join(DOT_SEPARATOR)
 }
 
 pub fn model_run_limit(limit: RunSpendingLimit) -> String {

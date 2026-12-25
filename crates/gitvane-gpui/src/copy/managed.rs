@@ -94,7 +94,6 @@ pub const ENGINE_CONSENT_PROXY_COMMAND: &str = "SSH proxy command";
 pub const ENGINE_CONSENT_PROXY_JUMP: &str = "SSH jump host";
 pub const ENGINE_CONSENT_BUILD: &str = "Build";
 pub const ENGINE_DETAIL_SEPARATOR: &str = "\n";
-pub const ENGINE_VERSION_SEPARATOR: &str = ", ";
 pub const ENGINE_FETCHED: &str = "Fetched";
 pub const ENGINE_PUSHED: &str = "Pushed";
 pub const ENGINE_LOCAL_OID: &str = "Local commit";

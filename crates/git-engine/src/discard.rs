@@ -1094,7 +1094,7 @@ fn state_to_replace(
     Ok(Some(state))
 }
 
-fn has_symlinks(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn has_symlinks(repo: &Repository) -> Result<bool, Error> {
     match repo.config().and_then(|config| config.get_bool(SYMLINKS_KEY)) {
         Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
         configured => configured.map_err(git_error),

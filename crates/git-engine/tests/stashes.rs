@@ -922,3 +922,48 @@ fn saving_a_folder_leaves_absent_sparse_files_alone() {
     let skip = git2::IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
     assert_ne!(sparse.flags_extended & skip, 0);
 }
+
+#[test]
+fn saving_keeps_a_case_only_rename_in_both_directions() {
+    for (old, new) in [("note.txt", "NOTE.txt"), ("NOTE.txt", "note.txt")] {
+        let fixture = Fixture::new();
+        let root = fixture.directory.path();
+        test_support::write_and_stage(&fixture.repository, old, "base\n");
+        commit(&fixture.repository, "note");
+        fixture.repository.config().unwrap().set_bool("core.ignorecase", true).unwrap();
+        test_support::git(root, &["mv", old, new]);
+        fixture.overwrite_readme(STASH_BODY);
+
+        let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+        let oid = git2::Oid::from_str(&entry.oid).unwrap();
+        let stash = fixture.repository.find_commit(oid).unwrap();
+        for saved in [&stash, &stash.parent(1).unwrap()] {
+            assert_eq!(saved_in(saved, &fixture.repository, new).unwrap(), "base\n", "{new}");
+            assert_eq!(saved_in(saved, &fixture.repository, old), None, "{old}");
+        }
+        assert_eq!(disk(&fixture, old), "base\n");
+        assert_eq!(staged(&fixture, old), "base\n");
+    }
+}
+
+#[test]
+fn saving_compares_filtered_files_before_their_attributes_are_reset() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.lower.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
+    test_support::write_and_stage(&fixture.repository, "data.low", "base\n");
+    commit(&fixture.repository, "data");
+    write_file(root, ".gitattributes", "*.low filter=lower\n");
+    test_support::git(root, &["add", "--", ".gitattributes"]);
+    write_file(root, "data.low", "MINE\n");
+
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    assert_eq!(disk(&fixture, "data.low"), "base\n");
+    assert!(!root.join(".gitattributes").exists());
+    let oid = git2::Oid::from_str(&entry.oid).unwrap();
+    let stash = fixture.repository.find_commit(oid).unwrap();
+    assert_eq!(saved_in(&stash, &fixture.repository, "data.low").unwrap(), "mine\n");
+}

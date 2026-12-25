@@ -602,7 +602,7 @@ fn put_back(
     (failures, aside.kept)
 }
 
-pub(crate) fn is_name_on_disk(repo: &Repository, relative: &str) -> Result<bool, Error> {
+fn is_name_on_disk(repo: &Repository, relative: &str) -> Result<bool, Error> {
     let path = recovery_path(repo, relative)?;
     let depth = Path::new(OsStr::from_bytes(&decode(relative)?)).components().count();
     for entry in path.ancestors().take(depth) {

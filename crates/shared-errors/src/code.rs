@@ -514,6 +514,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::RemoteNeedsComputer } => "companion_remote_needs_computer", Refused,
     Error::Companion { reason: CompanionRejection::NoPushTarget } => "companion_no_push_target", Refused,
     Error::Companion { reason: CompanionRejection::StashRefused } => "companion_stash_refused", Refused,
+    Error::Companion { reason: CompanionRejection::StashSavedFilesKept } => "companion_stash_saved_files_kept", Conflict,
     Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,
     Error::Companion { reason: CompanionRejection::CodeUnavailable } => "companion_code_unavailable", Internal,
     Error::Companion { reason: CompanionRejection::LinkInvalid } => "companion_link_invalid", InvalidInput,

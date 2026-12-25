@@ -57,6 +57,7 @@ EXPECTED_IGNORED_TESTS = {
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',
         'caller_config::overlay_child',
+        'status_matches_git::status_of_a_large_checkout_is_as_fast_as_git',
     ),
     'providers-remote/live_remote': (
         'production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth',

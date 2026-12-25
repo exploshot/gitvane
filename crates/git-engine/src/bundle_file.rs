@@ -273,7 +273,7 @@ fn resolve_argument(repo: &Repository, argument: &str, file: &str) -> Result<Wan
     if let Some(base) = argument.strip_suffix("^@") {
         let endpoint = resolve_endpoint(repo, base, file)?;
         for parent in commit_of(repo, &endpoint, base, file)?.parent_ids() {
-            wanted.add(endpoint.name.clone(), parent);
+            wanted.add(None, parent);
         }
         return Ok(wanted);
     }

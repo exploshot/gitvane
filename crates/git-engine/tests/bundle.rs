@@ -102,7 +102,7 @@ fn fetch_refuses_option_like_and_forced_refspecs_before_running_git() {
 }
 
 #[test]
-fn create_refuses_an_option_like_revisions() {
+fn create_refuses_option_like_revisions() {
     let source = scratch_repo_path("bundle-unknown-flag");
     let repo = Repository::init(&source).unwrap();
     write_file(&source, FILE, CONTENT);

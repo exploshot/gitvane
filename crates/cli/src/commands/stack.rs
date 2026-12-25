@@ -231,6 +231,8 @@ pub enum StackCommand {
         payload: Option<String>,
         #[arg(long, value_name = "BRANCH", help = MARK_MERGED_HELP, value_parser = crate::parse_text, conflicts_with = "payload")]
         mark_merged: Option<String>,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
@@ -568,8 +570,8 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
         StackCommand::Plan { command } => plan::run(local, command).await,
-        StackCommand::Update { stack_id, payload, mark_merged } => {
-            update(local, stack_id, payload, mark_merged).await
+        StackCommand::Update { stack_id, payload, mark_merged, token } => {
+            update(local, stack_id, payload, mark_merged, token).await
         }
         StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
@@ -935,9 +937,12 @@ async fn update(
     stack_id: String,
     payload: Option<String>,
     mark_merged: Option<String>,
+    token: TokenArgs,
 ) -> Result<Output, Failure> {
     let payload = match (payload, mark_merged) {
-        (_, Some(branch_name)) => return mark_layer_merged(local, stack_id, branch_name).await,
+        (_, Some(branch_name)) => {
+            return mark_layer_merged(local, stack_id, branch_name, token).await;
+        }
         (Some(payload), None) => payload,
         (None, None) => {
             return Err(Error::Validation { reason: UPDATE_WITHOUT_CHANGE.to_string() }.into());
@@ -960,15 +965,18 @@ async fn mark_layer_merged(
     local: &Local,
     stack_id: String,
     branch_name: String,
+    token: TokenArgs,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
+    let provider = submission_provider(local, &store, &token).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
             stack_commands::mark_stack_layer_merged_impl(
                 &STACK_SERVICES,
                 store,
+                provider.as_ref(),
                 repo_path,
                 identity,
                 (stack_id, branch_name),

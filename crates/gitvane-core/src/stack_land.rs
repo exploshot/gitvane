@@ -385,10 +385,10 @@ pub fn preview_with_provider(
     }
     let merge_queue =
         match requests_bottom_to_top.iter().find(|plan| plan.current_base == stack.trunk_branch) {
-            Some(plan) => {
-                provider.queue_standing(&plan.binding, &stack.trunk_branch)?
-                    != MergeQueueStanding::NotRequired
-            }
+            Some(plan) => !matches!(
+                provider.queue_standing(&plan.binding, &stack.trunk_branch)?,
+                MergeQueueStanding::NotRequired | MergeQueueStanding::MergedOutsideQueue { .. }
+            ),
             None => false,
         };
     if merge_queue
@@ -677,7 +677,8 @@ fn queue_step(
         ChangeRequestState::Merged => {
             let landed = contains(&repository, &trunk_tip, &plan.binding.last_seen_head_oid)?
                 || match standing {
-                    MergeQueueStanding::Merged { commit } => {
+                    MergeQueueStanding::Merged { commit }
+                    | MergeQueueStanding::MergedOutsideQueue { commit } => {
                         contains(&repository, &trunk_tip, &commit)?
                     }
                     _ => false,
@@ -742,7 +743,9 @@ fn queue_step(
                 trunk_branch: preview.trunk_branch.clone(),
             }));
         }
-        MergeQueueStanding::Merged { .. } => return Err(changed()),
+        MergeQueueStanding::Merged { .. } | MergeQueueStanding::MergedOutsideQueue { .. } => {
+            return Err(changed());
+        }
         MergeQueueStanding::Queued { position } => completed.queue_position = Some(position),
         MergeQueueStanding::Absent => {
             if let Some(error) = write_failure(provider.enqueue(&plan.binding)) {
@@ -828,6 +831,7 @@ fn stopped_before_an_unknown_outcome(error: &Error) -> bool {
                 | StackRejection::LandLayerConflicts { .. }
                 | StackRejection::LandLayerCarriesLower { .. }
                 | StackRejection::LandLayerNotOnTrunk { .. }
+                | StackRejection::LandWriteNotListed { .. }
         }
     )
 }
@@ -968,6 +972,150 @@ impl StackLandProvider for RehearsingProvider<'_> {
     }
 }
 
+struct ListedProvider<'a> {
+    inner: &'a dyn StackLandProvider,
+    remaining: Mutex<Vec<StackLandWrite>>,
+}
+
+impl ListedProvider<'_> {
+    fn take(&self, binding: &StackProviderBinding, action: StackLandAction) -> Result<()> {
+        let number = binding.change_request_number;
+        let mut remaining = self
+            .remaining
+            .lock()
+            .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
+        let listed = remaining
+            .iter()
+            .position(|write| write.change_request_number == number && write.action == action)
+            .ok_or_else(|| {
+                rejection(StackRejection::LandWriteNotListed {
+                    number,
+                    write: format!("{action:?}").to_lowercase(),
+                })
+            })?;
+        remaining.remove(listed);
+        Ok(())
+    }
+}
+
+impl StackLandProvider for ListedProvider<'_> {
+    fn request(&self, binding: &StackProviderBinding) -> Result<ChangeRequest> {
+        self.inner.request(binding)
+    }
+
+    fn trunk_tip(&self, binding: &StackProviderBinding, branch: &str) -> Result<String> {
+        self.inner.trunk_tip(binding, branch)
+    }
+
+    fn unstack(
+        &self,
+        binding: &StackProviderBinding,
+        stack_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        self.take(binding, StackLandAction::Unstack)?;
+        self.inner.unstack(binding, stack_number)
+    }
+
+    fn close(
+        &self,
+        binding: &StackProviderBinding,
+        head_oid: &str,
+        expected_base: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        self.take(binding, StackLandAction::Close)?;
+        self.inner.close(binding, head_oid, expected_base)
+    }
+
+    fn queue_standing(
+        &self,
+        binding: &StackProviderBinding,
+        trunk_branch: &str,
+    ) -> Result<MergeQueueStanding> {
+        self.inner.queue_standing(binding, trunk_branch)
+    }
+
+    fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        self.take(binding, StackLandAction::Retarget)?;
+        self.inner.retarget(binding, target_branch)
+    }
+
+    fn enqueue(&self, binding: &StackProviderBinding) -> Result<WriteOutcome<()>> {
+        self.take(binding, StackLandAction::Enqueue)?;
+        self.inner.enqueue(binding)
+    }
+}
+
+pub fn confirm_listed_with_provider(
+    repo_path: &str,
+    store: &store::SqlStore,
+    preview: &StackLandPreview,
+    listed: Vec<StackLandWrite>,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandReceipt> {
+    let held = ListedProvider { inner: provider, remaining: Mutex::new(listed) };
+    confirm_with_provider(repo_path, store, preview, &held)
+}
+
+pub fn require_layer_merged_into_trunk(
+    repo_path: &str,
+    stack: &Stack,
+    branch_name: &str,
+    provider: &dyn StackLandProvider,
+) -> Result<()> {
+    let not_merged = || {
+        rejection(StackRejection::LayerNotMergedAtBottom { branch_name: branch_name.to_owned() })
+    };
+    let binding = stack
+        .nodes
+        .iter()
+        .find(|node| node.branch_name == branch_name)
+        .and_then(|node| node.provider_binding.as_ref())
+        .ok_or_else(not_merged)?;
+    let request = provider.request(binding)?;
+    if request.state != ChangeRequestState::Merged {
+        return Err(not_merged());
+    }
+    let not_on_trunk = || {
+        rejection(StackRejection::LandLayerNotOnTrunk {
+            branch_name: branch_name.to_owned(),
+            number: binding.change_request_number,
+            trunk_branch: stack.trunk_branch.clone(),
+        })
+    };
+    if request.target.ref_name != stack.trunk_branch {
+        return Err(not_on_trunk());
+    }
+    let commit = match provider.queue_standing(binding, &stack.trunk_branch)? {
+        MergeQueueStanding::Merged { commit }
+        | MergeQueueStanding::MergedOutsideQueue { commit } => commit,
+        _ => return Err(not_on_trunk()),
+    };
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
+    let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
+    if !contains(&repository, &trunk_tip, &commit)? {
+        return Err(not_on_trunk());
+    }
+    Ok(())
+}
+
+pub fn require_layer_merged_impl(
+    store: &store::SqlStore,
+    provider: &dyn SubmissionProvider,
+    repo_path: &str,
+    stack: &Stack,
+    branch_name: &str,
+) -> Result<()> {
+    let repositories = block_on(bound_repositories(store, provider, stack))?;
+    let connected = ConnectedStackLandProvider::new(repositories);
+    require_layer_merged_into_trunk(repo_path, stack, branch_name, &connected)
+}
+
 pub fn rehearse_with_provider(
     repo_path: &str,
     preview: &StackLandPreview,
@@ -1018,7 +1166,14 @@ pub fn confirm_rehearsed_stack_land_impl(
     if now != offer.rehearsal {
         return Err(preview_stale(&offer.preview));
     }
-    confirm_stack_land_impl(store, provider, canonical, working_path, offer.preview)
+    confirm_held_stack_land(
+        store,
+        provider,
+        canonical,
+        working_path,
+        offer.preview,
+        Some(offer.rehearsal.writes),
+    )
 }
 
 pub fn land_with_provider(
@@ -1293,6 +1448,17 @@ pub fn confirm_stack_land_impl(
     working_path: &Path,
     preview: StackLandPreview,
 ) -> Result<StackLandReceipt> {
+    confirm_held_stack_land(store, provider, canonical, working_path, preview, None)
+}
+
+fn confirm_held_stack_land(
+    store: Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
+    canonical: &Path,
+    working_path: &Path,
+    preview: StackLandPreview,
+    listed: Option<Vec<StackLandWrite>>,
+) -> Result<StackLandReceipt> {
     let identity = path_string(canonical)?;
     let repo_path = path_string(working_path)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
@@ -1314,7 +1480,12 @@ pub fn confirm_stack_land_impl(
     if current != preview {
         return Err(preview_stale(&preview));
     }
-    confirm_with_provider(&repo_path, &store, &preview, &connected)
+    match listed {
+        Some(listed) => {
+            confirm_listed_with_provider(&repo_path, &store, &preview, listed, &connected)
+        }
+        None => confirm_with_provider(&repo_path, &store, &preview, &connected),
+    }
 }
 
 pub fn recover_stack_land_impl(

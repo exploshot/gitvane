@@ -1556,3 +1556,27 @@ fn a_fresh_preview_continues_past_a_layer_an_earlier_run_closed() {
     assert!(!writes.is_empty());
     assert!(writes.iter().all(|write| write.ends_with(":12")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_that_is_not_on_the_confirmed_list_is_not_made() {
+    let (fixture, provider) = queued_stack();
+    let (store, plan) = queued_store(&fixture, &provider).await;
+    let path = plan.repository_identity.clone();
+    let receipt =
+        confirm_listed_with_provider(&path, &store, &plan, Vec::new(), &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Stopped);
+    assert!(receipt.failure.is_some_and(|failure| failure.contains("not on the confirmed list")));
+    assert!(provider.writes().is_empty());
+}
+
+#[test]
+fn a_layer_merged_into_the_layer_below_is_not_marked_as_merged() {
+    let fixture = fixture();
+    let provider = FakeProvider::new(&fixture.stack, None);
+    provider.requests.lock().unwrap().get_mut(&SECOND_NUMBER).unwrap().state =
+        ChangeRequestState::Merged;
+    let path = fixture.directory.path().to_str().unwrap();
+    let refused =
+        require_layer_merged_into_trunk(path, &fixture.stack, SECOND, &provider).unwrap_err();
+    assert!(matches!(refused, Error::Stack { reason: StackRejection::LandLayerNotOnTrunk { .. } }));
+}

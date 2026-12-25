@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_errors::{ConflictAgentRefusal, Error, Result, StackRejection};
@@ -763,8 +763,10 @@ pub async fn mark_layer_merged(
     path: PathBuf,
     stack_id: String,
     branch_name: String,
+    warnings: CredentialWarningSink,
 ) -> Result<Stack> {
     let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
     let identity = session.stack_identity(&path)?;
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
@@ -772,6 +774,7 @@ pub async fn mark_layer_merged(
             stack_commands::mark_stack_layer_merged_impl(
                 &STACK_SERVICES,
                 store,
+                provider.as_ref(),
                 repo_path,
                 identity,
                 (stack_id, branch_name),

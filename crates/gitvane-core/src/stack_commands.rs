@@ -30,7 +30,7 @@ pub async fn mark_dropped_entity_change_reviewed_impl(
 
 use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
-use crate::stack_submission::STACK_NOT_FOUND;
+use crate::stack_submission::{STACK_NOT_FOUND, SubmissionProvider};
 
 pub type StackImportPlan = git_engine::StackImportPlan;
 pub(crate) const STACK_IMPORT_MAX_PULL_REQUESTS: usize =
@@ -828,6 +828,7 @@ fn without_merged_layers(
 pub fn mark_stack_layer_merged_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
     repo_path: String,
     identity_path: PathBuf,
     (stack_id, branch_name): (String, String),
@@ -860,6 +861,13 @@ pub fn mark_stack_layer_merged_impl(
         });
     };
     require_tip_at_merged_head(&repo_path, node, &merged_head)?;
+    crate::stack_land::require_layer_merged_impl(
+        &store,
+        provider,
+        &repo_path,
+        &stack,
+        &branch_name,
+    )?;
     without_layer(&mut stack, &branch_name);
     update_stack_impl(services, store, repo_path, stack, canonical, job_context)
 }

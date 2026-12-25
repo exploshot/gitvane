@@ -154,7 +154,8 @@ impl RepositoryRuntime {
                     return Ok(StackOutcome::Landed(Box::new(receipt)));
                 }
                 StackPlan::MarkMerged { stack_id, branch_name } => {
-                    stack_panel::mark_layer_merged(&session, path, stack_id, branch_name).await?;
+                    stack_panel::mark_layer_merged(&session, path, stack_id, branch_name, sink)
+                        .await?;
                 }
                 StackPlan::RecoverSubmission(stack_id) => {
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;

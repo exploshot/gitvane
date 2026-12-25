@@ -240,7 +240,12 @@ impl GithubAdapter {
             return Ok(MergeQueueStanding::Queued { position: entry.position });
         }
         if repo.merge_queue.is_none() {
-            return Ok(MergeQueueStanding::NotRequired);
+            return Ok(match pull.merge_commit {
+                Some(merge_commit) => {
+                    MergeQueueStanding::MergedOutsideQueue { commit: merge_commit.oid }
+                }
+                None => MergeQueueStanding::NotRequired,
+            });
         }
         if let Some(merge_commit) = pull.merge_commit {
             return Ok(MergeQueueStanding::Merged { commit: merge_commit.oid });

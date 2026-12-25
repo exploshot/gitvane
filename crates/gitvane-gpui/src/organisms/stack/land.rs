@@ -1,3 +1,4 @@
+use crate::molecules::DialogFocus;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, FocusHandle, Window, div};
@@ -17,37 +18,17 @@ pub struct LandDialogHost {
     pub on_action: StackHandler,
 }
 
-struct DialogFocus {
-    handle: FocusHandle,
-    previous: Option<FocusHandle>,
-    open: bool,
-}
-
 impl RenderOnce for LandDialogHost {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(
             ElementId::Name(STACK_LAND_DIALOG_SELECTOR.into()),
             cx,
-            |_, cx| DialogFocus { handle: cx.focus_handle(), previous: None, open: false },
+            |_, cx| DialogFocus::new(cx),
         );
         let shown = self.dialog.is_some();
         let handle = state.update(cx, |focus, cx| {
-            match (shown, focus.open) {
-                (true, false) => {
-                    focus.previous = window.focused(cx);
-                    window.focus(&focus.handle, cx);
-                    focus.open = true;
-                }
-                (false, true) => {
-                    focus.open = false;
-                    match focus.previous.take() {
-                        Some(previous) => window.focus(&previous, cx),
-                        None => window.blur(cx),
-                    }
-                }
-                (true, true) | (false, false) => {}
-            }
-            focus.handle.clone()
+            focus.follow_inside(shown, window, cx);
+            focus.trap.clone()
         });
         div()
             .absolute()

@@ -146,6 +146,10 @@ pub enum StackRejection {
         "'{branch_name}' was merged, but its branch differs from the merged head by {count} later commits; move them to another branch or reset it to the merged head first"
     )]
     RestackMergedLayerChanged { branch_name: String, count: usize },
+    #[error(
+        "stopped before a write that was not on the confirmed list ({write} of pull request {number}); preview the land again"
+    )]
+    LandWriteNotListed { number: u64, write: String },
     #[error("'{branch_name}' is not a merged layer at the bottom of its stack")]
     LayerNotMergedAtBottom { branch_name: String },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]

@@ -308,6 +308,8 @@ const LIST_WORKSPACE_SOURCES = 'find crates vendor -type f | LC_ALL=C sort'
 const WORKSPACE_SOURCES_LIST = '/tmp/workspace-sources'
 const MACOS_APP_DAEMON_DIRECTORY = 'daemon'
 const MACOS_DAEMON_PROBE_DIRECTORY = 'probe'
+const MACOS_DAEMON_PROBE_PLATFORM = `${MACOS_DAEMON_PROBE_DIRECTORY}/platform`
+const MACOS_PART_PLATFORM_UNKNOWN = 'gpui-macos-bundle: the daemon part names no known engine platform'
 const MACOS_DAEMON_VERIFIER = `${MACOS_DAEMON_PROBE_DIRECTORY}/verify_daemon_bundle`
 const MACOS_DAEMON_NATIVE_PROBE = `${MACOS_DAEMON_PROBE_DIRECTORY}/native-probe`
 const MACOS_PARTS_INCOMPLETE = 'gpui-macos-bundle needs both --app and --daemons, or neither'
@@ -1882,6 +1884,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let daemons = dag.directory()
       .withFile(MACOS_DAEMON_VERIFIER, artifacts.verifier)
       .withFile(MACOS_DAEMON_NATIVE_PROBE, artifacts.daemon)
+      .withNewFile(MACOS_DAEMON_PROBE_PLATFORM, `${await dag.defaultPlatform()}\n`)
       .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
     await timedStep(DAEMON_PROBE_STEP, () => daemons.sync())
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
@@ -1908,7 +1911,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async macosDaemonBundleBody(source: Directory, app: Directory, daemons: Directory): Promise<Directory> {
     const executable = { permissions: 0o755 }
-    const assembled = dag.container().from(PYTHON_IMAGE)
+    const recorded = (await daemons.file(MACOS_DAEMON_PROBE_PLATFORM).contents()).trim()
+    const platform = [ENGINE_PLATFORM_AMD64, ENGINE_PLATFORM_ARM64].find((known) => known === recorded)
+    if (platform === undefined) throw new Error(MACOS_PART_PLATFORM_UNKNOWN)
+    const assembled = dag.container({ platform }).from(PYTHON_IMAGE)
       .withFile(`${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`, app.file(`${MACOS_APP_DAEMON_DIRECTORY}/${DAEMON_BINARY}`), executable)
       .withFile(DAEMON_VERIFY_TOOL, daemons.file(MACOS_DAEMON_VERIFIER), executable)
       .withFile(DAEMON_NATIVE_PROBE_TOOL, daemons.file(MACOS_DAEMON_NATIVE_PROBE), executable)

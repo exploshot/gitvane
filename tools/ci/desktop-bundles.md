@@ -8,7 +8,9 @@ on the configured self-hosted runner and can draft a release (tag ref, `publish`
 The workflow builds macOS as two parts side by side, `macos-app` (app, `gv`, macOS
 daemon) and `macos-daemons` (Linux daemon bundles), each on its own engine lease.
 The `macos` job fetches both by manifest digest, checks their source revision,
-then assembles and signs. Signing secrets reach only that job. Without
+then assembles and signs, running the daemon
+checks on the platform the daemon part names. At most two build jobs run at once,
+and `publish` fetches both bundles by digest. Signing secrets reach only that job. Without
 `GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` the `macos` target builds everything in
 one call.
 

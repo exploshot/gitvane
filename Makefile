@@ -645,12 +645,12 @@ gpui-bundle:
 	macos-daemons) \
 		$(DAGGER_RUN) gpui-macos-daemons --source=. --source-revision="$$revision" export --path="$$temporary/bundle";; \
 	macos) \
-		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_DAEMONS)" ]; then inputs='--app=$(GPUI_BUNDLE_APP) --daemons=$(GPUI_BUNDLE_DAEMONS)'; \
-		else $(GPUI_MACOS_PREPARE) inputs="--macos-sdk=$$sdk"; fi; \
+		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_DAEMONS)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --daemons="$(GPUI_BUNDLE_DAEMONS)"; \
+		else $(GPUI_MACOS_PREPARE) set -- --macos-sdk="$$sdk"; fi; \
 		secrets=''; \
 		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \
 			if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ]; then secrets="$$secrets --app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY"; fi; fi; \
-		$(DAGGER_RUN) gpui-macos-bundle --source=. $$inputs --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $$secrets export --path="$$temporary/bundle";; \
+		$(DAGGER_RUN) gpui-macos-bundle --source=. "$$@" --source-revision="$$revision" --source-date-epoch="$$($(GATE_PRECOMMAND) git show -s --format=%ct)" $(ACCOUNT_RELAY_URL_ARG) $$secrets export --path="$$temporary/bundle";; \
 	esac; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \

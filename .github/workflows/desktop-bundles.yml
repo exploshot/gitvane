@@ -32,16 +32,18 @@ jobs:
     name: GPUI ${{ matrix.target }}
     runs-on: [arc-gitvane]
     outputs:
+      linux: ${{ steps.store.outputs.linux }}
       macos-app: ${{ steps.store.outputs.macos-app }}
       macos-daemons: ${{ steps.store.outputs.macos-daemons }}
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
-          - target: linux
-            platform: linux/amd64
           - target: macos-app
           - target: macos-daemons
+          - target: linux
+            platform: linux/amd64
     timeout-minutes: 30
     environment: ci
     env:
@@ -126,6 +128,8 @@ jobs:
     needs: [bundle]
     if: ${{ !cancelled() }}
     runs-on: [arc-gitvane]
+    outputs:
+      digest: ${{ steps.store.outputs.digest }}
     timeout-minutes: 30
     environment: ci
     env:
@@ -168,10 +172,14 @@ jobs:
           (cd dist/gpui-bundle-macos && sha256sum -c SHA256SUMS)
 
       - name: Store bundle in tailnet registry
+        id: store
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
-        run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-macos" --directory dist/gpui-bundle-macos
+        run: |
+          set -euo pipefail
+          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-macos" --directory dist/gpui-bundle-macos)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - *leave-tailnet
 
@@ -210,10 +218,14 @@ jobs:
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
+          LINUX_DIGEST: ${{ needs.bundle.outputs.linux }}
+          MACOS_DIGEST: ${{ needs.macos.outputs.digest }}
         run: |
           set -euo pipefail
           for target in linux macos; do
-            python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-$target" --directory "dist/gpui-bundle-$target"
+            if [ "$target" = linux ]; then digest="$LINUX_DIGEST"; else digest="$MACOS_DIGEST"; fi
+            test -n "$digest" || { echo "::error::no $target bundle digest" >&2; exit 1; }
+            python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$digest" --directory "dist/gpui-bundle-$target"
             test "$(cat "dist/gpui-bundle-$target/source-revision.txt")" = "$GITHUB_SHA"
             (cd "dist/gpui-bundle-$target" && sha256sum -c SHA256SUMS)
           done

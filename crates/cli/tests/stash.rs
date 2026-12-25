@@ -365,3 +365,20 @@ fn save_with_paths_stashes_only_those_files() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED_FILE)).unwrap(), UNTRACKED_BODY);
     assert_eq!(stash_count(&fixture), 1);
 }
+
+#[test]
+fn save_with_a_folder_stashes_every_changed_file_below_it() {
+    let fixture = configured();
+    std::fs::create_dir_all(fixture.path.join("folder/deep")).unwrap();
+    std::fs::write(fixture.path.join("folder/deep/new"), UNTRACKED_BODY).unwrap();
+    dirty(&fixture, DIRTY_CONTENT);
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["stash", "save", "--include-untracked", "--", "folder"]);
+
+    assert_eq!(exit, 0);
+    assert_success(&reply, "stash.save", "saveStash");
+    assert!(!fixture.path.join("folder/deep/new").exists());
+    assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT);
+    assert_eq!(stash_count(&fixture), 1);
+}

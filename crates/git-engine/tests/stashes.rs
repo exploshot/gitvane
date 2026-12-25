@@ -776,3 +776,79 @@ fn saving_paths_refuses_an_untracked_file_without_consent_and_half_a_rename() {
     assert_eq!(disk(&fixture, "new"), "new\n");
     assert!(git_engine::list_stashes(&fixture.path_argument()).unwrap().entries.is_empty());
 }
+
+fn stash_beside_staged_work() -> (Fixture, StashPopRequest) {
+    let fixture = Fixture::new();
+    for path in ["stashed", "other", "gone"] {
+        test_support::write_and_stage(&fixture.repository, path, "base\n");
+    }
+    commit(&fixture.repository, "files");
+    write_file(fixture.directory.path(), "stashed", "changed\n");
+    test_support::write_and_stage(&fixture.repository, "added", "added\n");
+    write_file(fixture.directory.path(), "loose", "loose\n");
+    let request = StashSaveRequest { include_untracked: true, ..save_request() };
+    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+    let pop = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    (fixture, pop)
+}
+
+fn pop(fixture: &Fixture, request: &StashPopRequest) -> Result<shared_types::StashListing, Error> {
+    git_engine::pop_stash(
+        &fixture.path_argument(),
+        request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+#[test]
+fn pop_beside_other_staged_files_keeps_them_staged() {
+    let (fixture, request) = stash_beside_staged_work();
+    test_support::write_and_stage(&fixture.repository, "other", "kept\n");
+    write_file(fixture.directory.path(), "other", "kept and edited\n");
+    test_support::write_and_stage(&fixture.repository, "own", "own\n");
+    std::fs::remove_file(fixture.directory.path().join("gone")).unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.read(true).unwrap();
+    index.remove_path(Path::new("gone")).unwrap();
+    index.write().unwrap();
+
+    let listing = pop(&fixture, &request).unwrap();
+
+    assert!(listing.entries.is_empty());
+    assert_eq!(disk(&fixture, "stashed"), "changed\n");
+    assert_eq!(disk(&fixture, "added"), "added\n");
+    assert_eq!(disk(&fixture, "loose"), "loose\n");
+    assert_eq!(staged(&fixture, "stashed"), "base\n");
+    assert_eq!(staged(&fixture, "added"), "added\n");
+    assert_eq!(staged(&fixture, "other"), "kept\n");
+    assert_eq!(disk(&fixture, "other"), "kept and edited\n");
+    assert_eq!(staged(&fixture, "own"), "own\n");
+    assert!(!fixture.directory.path().join("gone").exists());
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("gone"), 0).is_none());
+}
+
+#[test]
+fn pop_refuses_a_staged_or_partly_staged_stashed_file_and_keeps_the_stash() {
+    for worktree in ["mine\n", "mine and more\n"] {
+        let (fixture, request) = stash_beside_staged_work();
+        test_support::write_and_stage(&fixture.repository, "stashed", "mine\n");
+        write_file(fixture.directory.path(), "stashed", worktree);
+
+        let error = pop(&fixture, &request).unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::LocalChangesWouldBeOverwritten { ref paths },
+                ..
+            } if paths == &["stashed"]
+        ));
+        assert_eq!(disk(&fixture, "stashed"), worktree);
+        assert_eq!(staged(&fixture, "stashed"), "mine\n");
+        assert!(!fixture.directory.path().join("added").exists());
+        assert!(!fixture.directory.path().join("loose").exists());
+        let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+        assert_eq!(listing.entries.len(), 1);
+    }
+}

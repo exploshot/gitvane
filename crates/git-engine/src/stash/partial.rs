@@ -22,6 +22,7 @@ use crate::{
 use super::STASH_REF;
 
 const OPERATION: &str = "save_stash";
+const WORKTREE_MISSING: &str = "the repository has no working tree";
 const DETACHED_BRANCH: &str = "(no branch)";
 const SHORT_OID_CHARACTERS: usize = 7;
 const GITLINK_MODE: u32 = 0o160000;
@@ -60,7 +61,8 @@ pub(super) fn save(
     repository: &Repository,
     request: &StashSaveRequest,
 ) -> Result<StashEntry, Error> {
-    let paths = requested_paths(&request.paths)?;
+    let requested = requested_paths(&request.paths)?;
+    let paths = files_below_folders(repository, requested, request.include_untracked)?;
     let head = repository.head().map_err(failed)?;
     let base = head.peel_to_commit().map_err(failed)?;
     let base_tree = base.tree().map_err(failed)?;
@@ -128,7 +130,9 @@ pub(super) fn save(
 fn requested_paths(paths: &[String]) -> Result<BTreeSet<Vec<u8>>, Error> {
     let mut requested = BTreeSet::new();
     for path in paths {
-        validated_diff_path(path)?;
+        if !path.is_empty() {
+            validated_diff_path(path)?;
+        }
         requested.insert(decode(path)?);
     }
     let folded: BTreeSet<_> = requested.iter().map(|path| path.to_ascii_lowercase()).collect();
@@ -136,6 +140,41 @@ fn requested_paths(paths: &[String]) -> Result<BTreeSet<Vec<u8>>, Error> {
         return Err(not_separable(&requested));
     }
     Ok(requested)
+}
+
+fn files_below_folders(
+    repository: &Repository,
+    requested: BTreeSet<Vec<u8>>,
+    include_untracked: bool,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(include_untracked)
+        .recurse_untracked_dirs(include_untracked)
+        .update_index(false);
+    let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
+    let changed: BTreeSet<_> = statuses.iter().map(|entry| entry.path_bytes().to_vec()).collect();
+    let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
+    let mut files = BTreeSet::new();
+    for path in requested {
+        let is_folder = path.is_empty()
+            || metadata(&root.join(relative(&path)))?.is_some_and(|found| found.is_dir());
+        let below: Vec<_> = changed
+            .iter()
+            .filter(|file| {
+                path.is_empty()
+                    || file.strip_prefix(path.as_slice()).is_some_and(|rest| rest.starts_with(b"/"))
+            })
+            .cloned()
+            .collect();
+        match !changed.contains(&path) && (is_folder || !below.is_empty()) {
+            true => files.extend(below),
+            false => {
+                files.insert(path);
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn refuse_conflicted(index: &Index, paths: &BTreeSet<Vec<u8>>) -> Result<(), Error> {
@@ -159,7 +198,7 @@ fn select(
     head: &Tree<'_>,
     paths: &BTreeSet<Vec<u8>>,
 ) -> Result<Vec<Selected>, Error> {
-    let root = repository.workdir().ok_or_else(|| detail("the repository has no working tree"))?;
+    let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
     let mut selected = Vec::new();
     let mut inseparable = BTreeSet::new();
     for path in paths {
@@ -292,7 +331,7 @@ fn build_trees(repo_path: &str, head: &Tree<'_>, selected: &[Selected]) -> Resul
 
 fn restore(repo_path: &str, changed: &[&Selected], keep_index: bool) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
-    let root = repository.workdir().ok_or_else(|| detail("the repository has no working tree"))?;
+    let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
     let mut index = repository.index().map_err(failed)?;
     if !keep_index {
         for entry in changed.iter().filter(|entry| entry.staged_differs() || entry.untracked()) {

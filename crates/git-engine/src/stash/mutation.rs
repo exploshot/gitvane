@@ -29,7 +29,7 @@ use crate::{
     repository::{git_err, open_repository},
 };
 
-use super::locked::LockedStash;
+use super::{locked::LockedStash, staged::StagedAside};
 
 const SAVE_OPERATION: &str = "save_stash";
 const APPLY_OPERATION: &str = "apply_stash";
@@ -431,6 +431,8 @@ fn apply_without_conflict(
     }
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
+    let staged_commits = stash_index_commits(operation, filters, stash_oid)?;
+    let aside = StagedAside::begin(operation, repository, filters, staged_commits, &written)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
     let environment = GitEnvironmentPolicy::ScrubInherited;
@@ -441,7 +443,7 @@ fn apply_without_conflict(
             result = Some(repository.stash_apply(index, Some(&mut options)));
             Ok(())
         });
-        match (result, session) {
+        let finished = match (result, session) {
             (Some(Ok(())), Err(error)) => {
                 tracing::warn!(%error, "a filter failed after the stash was applied");
                 Ok(())
@@ -455,6 +457,11 @@ fn apply_without_conflict(
                 Ok(())
             }
             (None, Ok(())) => Err(Error::Git { operation, detail: APPLY_NOT_RUN.to_owned() }),
+        };
+        finished?;
+        match aside {
+            Some(aside) if applied.is_ok() => aside.merge_back(),
+            _ => Ok(()),
         }
     })?;
     match applied {
@@ -480,6 +487,20 @@ fn apply_without_conflict(
         return Err(conflict_refusal(operation, index_conflicts));
     }
     Ok(())
+}
+
+fn stash_index_commits(
+    operation: &'static str,
+    repository: &Repository,
+    stash_oid: &str,
+) -> Result<(Oid, Oid), Error> {
+    let failed = |err| git_err(operation, err);
+    let stash_oid =
+        crate::validation::parse_repository_oid(repository, stash_oid).map_err(failed)?;
+    let stash = repository.find_commit(stash_oid).map_err(failed)?;
+    let base = stash.parent_id(STASH_BASE_PARENT).map_err(failed)?;
+    let index = stash.parent_id(STASH_INDEX_PARENT).map_err(failed)?;
+    Ok((base, index))
 }
 
 fn paths_written_by_apply<'repo>(

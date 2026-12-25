@@ -66,7 +66,7 @@ pub enum StashCommand {
         message: Option<String>,
         #[arg(help = "Include untracked files in the stash", long)]
         include_untracked: bool,
-        #[arg(help = "Stash only these files", last = true, value_parser = crate::parse_text)]
+        #[arg(help = "Stash only these files and the changed files below these folders", last = true, value_parser = crate::parse_text)]
         paths: Vec<String>,
     },
     #[command(about = APPLY_ABOUT)]

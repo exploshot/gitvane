@@ -26,8 +26,8 @@ use crate::molecules::{
     author_cell, hash_copy_button, inspector_field_row, sha_text, subject_text, when_text,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
-    modal_footer, modal_shell, modal_title_bar,
+    ModalSections, ModalShell, modal_confirmation, modal_empty, modal_find_bar, modal_footer,
+    modal_shell, modal_title_bar,
 };
 use crate::theme::{self, ThemeStyle};
 

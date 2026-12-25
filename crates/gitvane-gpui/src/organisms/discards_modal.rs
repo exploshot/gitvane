@@ -21,7 +21,7 @@ use crate::model::{
 use crate::molecules::content_layout as layout;
 use crate::molecules::fixed_column;
 use crate::organisms::{
-    ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_bar, modal_empty,
+    ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_empty,
     modal_footer, modal_shell, modal_title_bar,
 };
 use crate::theme::{self, ThemeStyle};

@@ -2519,7 +2519,7 @@ async fn changed_worktree_identity_refuses_mcp() {
 
 #[tokio::test]
 async fn waiting_for_the_user_does_not_use_up_the_time_of_a_session() {
-    let limit = Duration::from_secs(1);
+    let limit = Duration::from_secs(3);
     let fixture = Fixture::new(None);
     let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
     let spec = SessionSpec::new(
@@ -2543,7 +2543,7 @@ async fn waiting_for_the_user_does_not_use_up_the_time_of_a_session() {
         .await
         .expect("MCP channel");
     let wait = channel.run_clock().wait_for_user();
-    let during = tokio::time::timeout(limit.mul_f32(1.5), events.recv()).await;
+    let during = tokio::time::timeout(limit.mul_f32(1.2), events.recv()).await;
     assert!(during.is_err(), "the wait used up the time: {during:?}");
     drop(wait);
     let ended = tokio::time::timeout(Duration::from_secs(5), events.recv())

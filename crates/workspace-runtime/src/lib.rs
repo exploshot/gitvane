@@ -1,5 +1,6 @@
 pub mod agent_author;
 pub mod agent_bus;
+pub mod agent_commit_marks;
 pub mod agent_deliveries;
 pub mod agent_environment;
 pub mod agent_history;

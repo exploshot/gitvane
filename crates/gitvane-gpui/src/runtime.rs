@@ -176,6 +176,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_commit_marks::{LoadedCommitMarks, agent_commit_marks};
 use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
@@ -1950,6 +1951,17 @@ impl RepositoryRuntime {
             in_background_lane(session.load(path, ReadOperation::CommitIdentity {}))
                 .await?
                 .into_get_commit_identity()
+        })
+    }
+
+    pub fn agent_commit_marks(
+        &self,
+        path: PathBuf,
+        known_clock: Option<u64>,
+    ) -> RuntimeFuture<Option<LoadedCommitMarks>> {
+        self.on_session(move |session| async move {
+            let path = path_text(&path)?.to_owned();
+            agent_commit_marks(&session.store(), path, known_clock).await
         })
     }
 

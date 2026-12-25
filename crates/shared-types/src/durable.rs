@@ -115,6 +115,8 @@ pub struct AppearanceSettings {
     pub scale_percent: u16,
     pub content_width: ContentWidth,
     pub graph_hover_lineage: GraphHoverLineage,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mark_agent_commits: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -129,6 +131,7 @@ impl Default for AppearanceSettings {
             scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: ContentWidth::default(),
             graph_hover_lineage: GraphHoverLineage::default(),
+            mark_agent_commits: false,
         }
     }
 }

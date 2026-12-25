@@ -8,15 +8,15 @@ use gpui::{
     px,
 };
 
-use crate::atoms::{ClickHandler, ScrollRegion, scrolled_rows, virtual_list};
+use crate::atoms::{ClickHandler, RunOpen, ScrollRegion, scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
 };
 use crate::model::{
-    BisectMarks, BranchCardView, CommitCardView, CommitRowView, CommitSelection, DisplayRail,
-    GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate,
-    SelectionGesture, WorktreeRowView,
+    AgentMarks, BisectMarks, BranchCardView, CommitCardView, CommitRowView, CommitSelection,
+    DisplayRail, GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow,
+    ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
@@ -69,6 +69,7 @@ pub struct CommitGraph<'a> {
     pub reorder: ReorderGate<'a>,
     pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
     pub bisect: Option<&'a BisectMarks>,
+    pub agent_marks: &'a AgentMarks,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -88,6 +89,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_focus: &'a CommitFocus,
     pub on_reorder: &'a CommitReorder,
     pub branch_drop: &'a BranchDropWiring,
+    pub on_agent_run: &'a RunOpen,
 }
 
 fn ref_menu(
@@ -188,6 +190,7 @@ fn commit_item(
                 props.heat.percent(snapshot, (props.model.origin() + view.index) as u64)
             }),
             bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref())),
+            agent: props.agent_marks.slot(&view.sha),
         },
         props.columns,
         menu,
@@ -211,6 +214,7 @@ fn commit_item(
             branch_drop: handlers.branch_drop.clone(),
             issue: Rc::clone(handlers.on_issue),
             issue_hover: Rc::clone(handlers.on_issue_hover),
+            open_run: Rc::clone(handlers.on_agent_run),
         },
     )
     .relative()

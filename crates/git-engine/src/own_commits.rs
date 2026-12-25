@@ -1,20 +1,146 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
+use std::path::Path;
 
 use git2::{BranchType, Direction, Oid, ReferenceType, Remote, Repository};
 use shared_errors::Error;
 
+use crate::agent_snapshot::GUEST_AGENT_EMAIL;
 use crate::push_target::DEFAULT_REMOTE;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::{git_err, open_repository, open_repository_from_worktree};
+use crate::repository::{
+    git_err, open_admitted_linked_worktree, open_repository, open_repository_from_worktree,
+};
 
 const OPERATION: &str = "is_own_commit";
 const HEAD_REF: &str = "HEAD";
 const MAX_UNPUBLISHED_COMMITS: usize = 10_000;
+const AMEND_MESSAGE: &[u8] = b"commit (amend):";
 const MADE_HERE_MESSAGES: [&[u8]; 4] =
-    [b"commit:", b"commit (amend):", b"commit (initial):", b"commit (merge):"];
+    [b"commit:", AMEND_MESSAGE, b"commit (initial):", b"commit (merge):"];
+
+const SANDBOX_MESSAGE: &str = "sandbox commit: carried";
+const CREATING_MESSAGES: [&[u8]; 16] = [
+    b"am:",
+    b"pull --rebase (pick):",
+    b"commit:",
+    AMEND_MESSAGE,
+    b"commit (initial):",
+    b"commit (merge):",
+    b"commit (cherry-pick):",
+    b"cherry-pick:",
+    b"revert:",
+    b"rebase (pick):",
+    b"rebase (reword):",
+    b"rebase (edit):",
+    b"rebase (squash):",
+    b"rebase (fixup):",
+    b"rebase (continue):",
+    SANDBOX_MESSAGE.as_bytes(),
+];
+const FAST_FORWARD_SUFFIX: &[u8] = b": fast-forward";
+const MERGE_PREFIXES: [&[u8]; 2] = [b"merge ", b"pull"];
+const CARRIED_HEAD_MESSAGE: &str = "sandbox: head";
+const MAX_GUEST_REFLOG_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_GUEST_REFLOG_ENTRIES: usize = 10_000;
+const MERGE_COMMIT_MARK: &[u8] = b": Merge made by ";
 
 type MadeHere = HashMap<Oid, HashSet<Oid>>;
+
+pub fn amended_commits(repo_path: &str) -> Result<Vec<(String, String)>, Error> {
+    let amended = commits_made_here(&open_repository(repo_path)?, &[AMEND_MESSAGE])?;
+    Ok(amended
+        .into_iter()
+        .flat_map(|(new, replaced)| {
+            replaced.into_iter().map(move |old| (old.to_string(), new.to_string()))
+        })
+        .collect())
+}
+
+fn creates_commit(message: &[u8]) -> bool {
+    let message = message.trim_ascii_end();
+    let merged = MERGE_PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        && message.windows(MERGE_COMMIT_MARK.len()).any(|part| part == MERGE_COMMIT_MARK);
+    !message.ends_with(FAST_FORWARD_SUFFIX)
+        && (merged || CREATING_MESSAGES.iter().any(|created| message.starts_with(created)))
+}
+
+pub fn worktree_created_commits(
+    worktree: &Path,
+    base_oid: &str,
+    head_oid: &str,
+    since_seconds: i64,
+    sandboxed: bool,
+) -> Result<Vec<String>, Error> {
+    let repo = open_admitted_linked_worktree(worktree, OPERATION)?;
+    let base = Oid::from_str(base_oid).map_err(failed)?;
+    let head = Oid::from_str(head_oid).map_err(failed)?;
+    let range: HashSet<Oid> = commits_beyond(&repo, &[head], &[base])?.into_iter().collect();
+    let log = repo.reflog(HEAD_REF).map_err(failed)?;
+    let mut created = BTreeSet::new();
+    for entry in log.iter().filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
+        if !range.contains(&entry.id_new()) {
+            continue;
+        }
+        let commit = repo.find_commit(entry.id_new()).map_err(failed)?;
+        let (author, committer) = (commit.author(), commit.committer());
+        let identity = committer.email_bytes();
+        if commit.time().seconds() >= since_seconds
+            && author.email_bytes() == identity
+            && (!sandboxed || identity == GUEST_AGENT_EMAIL.as_bytes())
+        {
+            created.insert(commit.id().to_string());
+        }
+    }
+    Ok(created.into_iter().collect())
+}
+
+fn refuse_oversized_log(repo: &Repository) -> Result<(), Error> {
+    let path = repo.path().join("logs").join(HEAD_REF);
+    let refused =
+        |detail: String| Error::Repo { operation: OPERATION, path: Some(path.clone()), detail };
+    let size = match path.symlink_metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    if size > MAX_GUEST_REFLOG_BYTES {
+        return Err(refused(format!("reflog has {size} bytes")));
+    }
+    let log = std::fs::read(&path).map_err(|error| refused(error.to_string()))?;
+    let entries = log.iter().filter(|byte| **byte == b'\n').count();
+    if entries > MAX_GUEST_REFLOG_ENTRIES {
+        return Err(refused(format!("reflog has {entries} entries")));
+    }
+    Ok(())
+}
+
+pub(crate) fn carry_created_commits(
+    guest: &Repository,
+    host: &Repository,
+    head: Oid,
+) -> Result<(), Error> {
+    refuse_oversized_log(guest)?;
+    let source = guest.reflog(HEAD_REF).map_err(failed)?;
+    let mut target = host.reflog(HEAD_REF).map_err(failed)?;
+    let objects = host.odb().map_err(failed)?;
+    let mut last = None;
+    let created = source.iter().rev();
+    for entry in created.filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
+        if objects.exists(entry.id_new()) {
+            target
+                .append(entry.id_new(), &entry.committer(), Some(SANDBOX_MESSAGE))
+                .map_err(failed)?;
+            last = Some((entry.id_new(), entry.committer().to_owned()));
+        }
+    }
+    if let Some((carried, committer)) = last
+        && carried != head
+    {
+        target.append(head, &committer, Some(CARRIED_HEAD_MESSAGE)).map_err(failed)?;
+    }
+    target.write().map_err(failed)
+}
 
 pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
@@ -26,7 +152,7 @@ pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {
     if unpublished.is_empty() {
         return Ok(true);
     }
-    let made_here = commits_made_here(&repo)?;
+    let made_here = commits_made_here(&repo, &MADE_HERE_MESSAGES)?;
     let objects = repo.odb().map_err(failed)?;
     let mut checked = 0;
     while !unpublished.is_empty() {
@@ -62,20 +188,20 @@ fn commits_beyond(repo: &Repository, starts: &[Oid], settled: &[Oid]) -> Result<
     walk.take(MAX_UNPUBLISHED_COMMITS + 1).collect::<Result<_, _>>().map_err(failed)
 }
 
-fn commits_made_here(repo: &Repository) -> Result<MadeHere, Error> {
+fn commits_made_here(repo: &Repository, messages: &[&[u8]]) -> Result<MadeHere, Error> {
     let main = Repository::open(repo.commondir()).map_err(failed)?;
     let mut made_here = MadeHere::new();
-    read_log(&main, HEAD_REF, &mut made_here)?;
+    read_log(&main, HEAD_REF, messages, &mut made_here)?;
     for branch in main.branches(Some(BranchType::Local)).map_err(failed)? {
         let (branch, _) = branch.map_err(failed)?;
-        read_log(&main, branch.get().name().map_err(failed)?, &mut made_here)?;
+        read_log(&main, branch.get().name().map_err(failed)?, messages, &mut made_here)?;
     }
     for name in main.worktrees().map_err(failed)?.iter() {
         let worktree = main.find_worktree(name.map_err(failed)?).map_err(failed)?;
         match worktree.path().symlink_metadata() {
             Ok(_) => {
                 let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-                read_log(&linked, HEAD_REF, &mut made_here)?;
+                read_log(&linked, HEAD_REF, messages, &mut made_here)?;
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
@@ -90,7 +216,12 @@ fn commits_made_here(repo: &Repository) -> Result<MadeHere, Error> {
     Ok(made_here)
 }
 
-fn read_log(repo: &Repository, reference: &str, made_here: &mut MadeHere) -> Result<(), Error> {
+fn read_log(
+    repo: &Repository,
+    reference: &str,
+    messages: &[&[u8]],
+    made_here: &mut MadeHere,
+) -> Result<(), Error> {
     if !repo.reference_has_log(reference).map_err(failed)? {
         return Ok(());
     }
@@ -98,7 +229,7 @@ fn read_log(repo: &Repository, reference: &str, made_here: &mut MadeHere) -> Res
         let Some(message) = entry.message_bytes() else {
             continue;
         };
-        if MADE_HERE_MESSAGES.iter().any(|made| message.starts_with(made)) {
+        if messages.iter().any(|made| message.starts_with(made)) {
             let previous = made_here.entry(entry.id_new()).or_default();
             if !entry.id_old().is_zero() {
                 previous.insert(entry.id_old());

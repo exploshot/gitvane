@@ -1,5 +1,6 @@
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Instant;
@@ -8,9 +9,10 @@ use agents::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
     RepositoryLeaseBackend,
 };
+use tokio::sync::watch;
 
 use shared_errors::{AgentRunError, BisectRejection, Error, MicroVmSessionId, WorkerResult};
-use shared_types::bisect::BisectVerdict;
+use shared_types::bisect::{BisectPhase, BisectState, BisectVerdict};
 use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::{LocalCheckDefinition, LocalCheckResult, LocalCheckStatus};
 
@@ -48,6 +50,25 @@ pub enum BisectRunStop {
     Signal { signal: i32 },
     TimedOut,
     StartFailed { reason: String },
+}
+
+impl BisectRunStop {
+    pub fn message(&self) -> String {
+        match self {
+            Self::CommandNotRunnable { exit_code } => {
+                format!("the command cannot be run (exit {exit_code})")
+            }
+            Self::ExitCode { exit_code } => format!("the command exited {exit_code}"),
+            Self::Signal { signal } => format!("the command was killed by signal {signal}"),
+            Self::TimedOut => "the command timed out".to_owned(),
+            Self::StartFailed { reason } => {
+                format!(
+                    "the command could not start: {}",
+                    shared_types::text_safety::sanitize(reason)
+                )
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -330,4 +351,136 @@ fn classify(status: LocalCheckStatus) -> BisectRunClassification {
             })
         }
     }
+}
+
+pub struct BisectRunCancellation {
+    cancellation: watch::Receiver<bool>,
+}
+
+impl BisectRunCancellation {
+    pub fn channel() -> (watch::Sender<bool>, Arc<Self>) {
+        let (sender, receiver) = watch::channel(false);
+        (sender, Arc::new(Self { cancellation: receiver }))
+    }
+}
+
+impl FlowProgress for BisectRunCancellation {
+    fn cancel_requested(&self) -> bool {
+        *self.cancellation.borrow() || self.cancellation.has_changed().is_err()
+    }
+
+    fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let mut cancellation = self.cancellation.clone();
+            loop {
+                if *cancellation.borrow_and_update() {
+                    return;
+                }
+                if cancellation.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        _execution: &'a shared_types::flow::FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+pub trait BisectRunProgress: Send + Sync {
+    fn step_started(&self, _commit_oid: &str, _steps_left: Option<u32>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn step_finished(&self, _outcome: &BisectRunOutcome) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+pub struct NoopBisectRunProgress;
+
+impl BisectRunProgress for NoopBisectRunProgress {}
+
+pub struct BisectRunSetup<'a> {
+    pub guest: &'a dyn LocalCheckGuest,
+    pub repository_path: &'a str,
+    pub command: &'a str,
+    pub timeout_secs: u64,
+    pub cancellation: Arc<dyn FlowProgress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BisectRunEnd {
+    Finished(BisectState),
+    Paused { state: BisectState, commit_oid: String },
+    Cancelled(BisectState),
+    Stopped { state: BisectState, reason: BisectRunStop, output_excerpt: String },
+}
+
+pub async fn run<Mutate, MutateFut, E>(
+    setup: &BisectRunSetup<'_>,
+    mut state: BisectState,
+    progress: &dyn BisectRunProgress,
+    mut mutate_step: Mutate,
+) -> Result<BisectRunEnd, E>
+where
+    Mutate: FnMut(String, String, BisectVerdict) -> MutateFut,
+    MutateFut: Future<Output = Result<BisectState, E>>,
+    E: From<Error>,
+{
+    for bad in state.bad.clone() {
+        if let BisectRunAdmission::Paused =
+            admit_run_commit(setup.guest, setup.repository_path, &bad)?
+        {
+            return Ok(BisectRunEnd::Paused { state, commit_oid: bad });
+        }
+    }
+    while matches!(state.phase, BisectPhase::Testing) {
+        if setup.cancellation.cancel_requested() {
+            return Ok(BisectRunEnd::Cancelled(state));
+        }
+        let Some(current) = state.current.clone() else {
+            return Err(Error::Bisect { reason: BisectRejection::CommitMoved }.into());
+        };
+        progress.step_started(&current, state.steps_left)?;
+        let outcome = step(
+            setup.guest,
+            setup.repository_path,
+            &state.worktree_path,
+            &current,
+            setup.command,
+            setup.timeout_secs,
+            Some(Arc::clone(&setup.cancellation)),
+        )
+        .await?;
+        if setup.cancellation.cancel_requested() {
+            return Ok(BisectRunEnd::Cancelled(state));
+        }
+        match outcome {
+            BisectRunStepResult::Paused => {
+                return Ok(BisectRunEnd::Paused { state, commit_oid: current });
+            }
+            BisectRunStepResult::Cancelled => return Ok(BisectRunEnd::Cancelled(state)),
+            BisectRunStepResult::Ran(step_outcome) => {
+                progress.step_finished(&step_outcome)?;
+                let BisectRunOutcome { classification, output_excerpt } = step_outcome;
+                match classification {
+                    BisectRunClassification::Stop(reason) => {
+                        return Ok(BisectRunEnd::Stopped { state, reason, output_excerpt });
+                    }
+                    BisectRunClassification::Mark(verdict) => {
+                        state = mutate_step(state.worktree_path.clone(), current, verdict).await?;
+                    }
+                }
+            }
+        }
+    }
+    if setup.cancellation.cancel_requested() {
+        return Ok(BisectRunEnd::Cancelled(state));
+    }
+    Ok(BisectRunEnd::Finished(state))
 }

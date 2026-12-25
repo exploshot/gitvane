@@ -1,5 +1,3 @@
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::data_dir;
@@ -9,9 +7,8 @@ use crate::views::{sanitize, short_sha};
 use clap::{Args, Subcommand};
 use shared_errors::{BisectRejection, Error, ErrorClass};
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
-use tokio::sync::watch;
 use workspace_runtime::bisect_run::{
-    self, BisectRunAdmission, BisectRunClassification, BisectRunStepResult, BisectRunStop,
+    self, BisectRunCancellation, BisectRunEnd, BisectRunSetup, BisectRunStop, NoopBisectRunProgress,
 };
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::repository_check_guest;
@@ -327,37 +324,6 @@ async fn stop(
     Output::new(STOP, &removed, text)
 }
 
-struct RunProgress {
-    cancellation: watch::Receiver<bool>,
-}
-
-impl FlowProgress for RunProgress {
-    fn cancel_requested(&self) -> bool {
-        *self.cancellation.borrow() || self.cancellation.has_changed().is_err()
-    }
-
-    fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            let mut cancellation = self.cancellation.clone();
-            loop {
-                if *cancellation.borrow_and_update() {
-                    return;
-                }
-                if cancellation.changed().await.is_err() {
-                    return;
-                }
-            }
-        })
-    }
-
-    fn persist<'a>(
-        &'a self,
-        _execution: &'a shared_types::flow::FlowExecution,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
 async fn run_automatic(
     target: &Target,
     mcp: bool,
@@ -390,7 +356,7 @@ async fn run_automatic(
     }
     let local = target.local()?;
     let states = target.read(ReadOperation::BisectStates {}).await?.into_bisect_states()?;
-    let mut state = select(target, &states, selection)?.clone();
+    let state = select(target, &states, selection)?.clone();
     readable(&state)?;
     let repository_path = target.repository_path()?.to_owned();
     git_engine::validate_bisect_run_worktree(&repository_path, &state.worktree_path, None)?;
@@ -401,84 +367,47 @@ async fn run_automatic(
     let Some(guest) = guest else {
         return Err(Error::Validation { reason: RUN_GUEST_UNAVAILABLE.to_owned() }.into());
     };
-    for bad in state.bad.clone() {
-        if let BisectRunAdmission::Paused =
-            bisect_run::admit_run_commit(guest.as_ref(), &repository_path, &bad)?
-        {
-            return paused_output(&state);
-        }
-    }
+    let (cancel, cancellation) = BisectRunCancellation::channel();
+    let setup = BisectRunSetup {
+        guest: guest.as_ref(),
+        repository_path: &repository_path,
+        command: &command,
+        timeout_secs,
+        cancellation: cancellation as Arc<dyn FlowProgress>,
+    };
+    let mut run_future = Box::pin(bisect_run::run(
+        &setup,
+        state,
+        &NoopBisectRunProgress,
+        |worktree_path, expected_commit_oid, verdict| async move {
+            target
+                .mutate(MutationOperation::StepBisect {
+                    worktree_path,
+                    expected_commit_oid,
+                    verdict,
+                })
+                .await?
+                .into_step_bisect()
+                .map_err(Failure::from)
+        },
+    ));
     let mut signal = Box::pin(tokio::signal::ctrl_c());
-    while matches!(state.phase, BisectPhase::Testing) {
-        if cancellation_received(&mut signal).await? {
-            return cancelled_output(&state);
-        }
-        let Some(current) = state.current.clone() else {
-            return Err(Error::Bisect { reason: BisectRejection::CommitMoved }.into());
-        };
-        let (cancellation_tx, cancellation_rx) = watch::channel(false);
-        let progress = Arc::new(RunProgress { cancellation: cancellation_rx });
-        let mut step_future = Box::pin(bisect_run::step(
-            guest.as_ref(),
-            &repository_path,
-            &state.worktree_path,
-            &current,
-            &command,
-            timeout_secs,
-            Some(progress),
-        ));
-        let mut cancelled = false;
-        let outcome = tokio::select! {
-            biased;
-            result = &mut signal => {
-                result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
-                cancellation_tx.send_replace(true);
-                cancelled = true;
-                (&mut step_future).await?
-            }
-            outcome = &mut step_future => outcome?,
-        };
-        drop(step_future);
-        if cancelled || cancellation_received(&mut signal).await? {
-            return cancelled_output(&state);
-        }
-        match outcome {
-            BisectRunStepResult::Paused => return paused_output(&state),
-            BisectRunStepResult::Cancelled => return cancelled_output(&state),
-            BisectRunStepResult::Ran(outcome) => match outcome.classification {
-                BisectRunClassification::Stop(reason) => {
-                    return stopped_output(&state, reason, &outcome.output_excerpt);
-                }
-                BisectRunClassification::Mark(verdict) => {
-                    state = target
-                        .mutate(MutationOperation::StepBisect {
-                            worktree_path: state.worktree_path.clone(),
-                            expected_commit_oid: current,
-                            verdict,
-                        })
-                        .await?
-                        .into_step_bisect()?;
-                }
-            },
-        }
-    }
-    if cancellation_received(&mut signal).await? {
-        return cancelled_output(&state);
-    }
-    state_output(RUN, &state)
-}
-
-async fn cancellation_received<F>(signal: &mut Pin<Box<F>>) -> Result<bool, Error>
-where
-    F: Future<Output = std::io::Result<()>>,
-{
-    tokio::select! {
+    let end = tokio::select! {
         biased;
-        result = signal => {
+        result = &mut signal => {
             result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
-            Ok(true)
+            cancel.send_replace(true);
+            (&mut run_future).await?
         }
-        () = std::future::ready(()) => Ok(false),
+        end = &mut run_future => end?,
+    };
+    match end {
+        BisectRunEnd::Finished(state) => state_output(RUN, &state),
+        BisectRunEnd::Paused { state, .. } => paused_output(&state),
+        BisectRunEnd::Cancelled(state) => cancelled_output(&state),
+        BisectRunEnd::Stopped { state, reason, output_excerpt } => {
+            stopped_output(&state, reason, &output_excerpt)
+        }
     }
 }
 
@@ -507,17 +436,7 @@ fn stopped_output(
     reason: BisectRunStop,
     output_excerpt: &str,
 ) -> Result<Output, Failure> {
-    let message = match &reason {
-        BisectRunStop::CommandNotRunnable { exit_code } => {
-            format!("the command cannot be run (exit {exit_code})")
-        }
-        BisectRunStop::ExitCode { exit_code } => format!("the command exited {exit_code}"),
-        BisectRunStop::Signal { signal } => format!("the command was killed by signal {signal}"),
-        BisectRunStop::TimedOut => "the command timed out".to_owned(),
-        BisectRunStop::StartFailed { reason } => {
-            format!("the command could not start: {}", sanitize(reason))
-        }
-    };
+    let message = reason.message();
     let mut text =
         format!("{}\nStopped: {message}; nothing was marked.\n", sanitize(&state.worktree_path));
     if !output_excerpt.is_empty() {

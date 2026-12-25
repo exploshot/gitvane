@@ -122,7 +122,10 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
-pub use agent_run_choice_modal::{AgentAccessModal, AgentAccessOption, agent_access_modal};
+pub use agent_run_choice_modal::{
+    AgentAccessModal, AgentAccessOption, agent_access_body, agent_access_modal,
+    repository_access_options,
+};
 pub use agent_run_inspector::{
     DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
 };
@@ -132,7 +135,9 @@ pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::agent_tooling_panel;
 pub use agents_header::agent_mode_header;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
-pub use bisect::{BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal};
+pub use bisect::{
+    BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
+};
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};

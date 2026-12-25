@@ -29,7 +29,7 @@ use crate::organisms::{
     modal_footer, modal_shell,
 };
 use crate::picker::{directory_options, picked_paths};
-use crate::runtime::{RepositoryRuntime, on_keychain_answer};
+use crate::runtime::{RepositoryRuntime, keychain_answer_count, on_keychain_answer};
 use crate::theme;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 
@@ -116,6 +116,7 @@ impl ForgeCloneView {
                 let Some(connection) = self.browser.connection_id() else {
                     return;
                 };
+                let answered = keychain_answer_count();
                 let listing = self.runtime.forge_repositories(connection, query);
                 self.spawn_tracked(
                     copy::JOB_LISTING_FORGE,
@@ -143,6 +144,10 @@ impl ForgeCloneView {
                             view.browser.fail(generation);
                             if let Error::CredentialStoreUnavailable { reason } = &error {
                                 view.browser.block(Some(*reason));
+                                if keychain_answer_count() != answered {
+                                    view.query(false, cx);
+                                    return;
+                                }
                             }
                             view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }

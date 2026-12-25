@@ -75,6 +75,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{
     Connection, ProviderService, announce_keychain_answer, ask_keychain_again, keychain_answers,
 };
+pub use gitvane_core::provider_service::{keychain_answer_count, keychain_still_waiting};
 use gitvane_core::pull_request_issue_links::{
     connected_pull_request_scope, set_pull_request_issue,
 };

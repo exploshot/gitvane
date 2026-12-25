@@ -1,6 +1,14 @@
 use super::*;
+use crate::runtime::keychain_answer_count;
 
 impl ReviewView {
+    pub(crate) fn reload_if_unavailable(&mut self, cx: &mut Context<Self>) {
+        let unavailable = self.model.availability() == ReviewAvailability::Unavailable;
+        if !self.loading && (self.blocked.is_some() || unavailable) {
+            self.load(cx);
+        }
+    }
+
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
         self.ownership_subscription = None;
         self.ownership.reset();
@@ -13,6 +21,7 @@ impl ReviewView {
             self.model.fail(generation);
             return;
         };
+        let answered = keychain_answer_count();
         let loading = self.runtime.provider_review(repository, self.model.target().number);
         self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
             if view.model.admits(generation) {
@@ -21,6 +30,10 @@ impl ReviewView {
                     Err(Error::CredentialStoreUnavailable { reason }) => Some(*reason),
                     _ => None,
                 };
+                if view.blocked.is_some() && keychain_answer_count() != answered {
+                    view.load(cx);
+                    return;
+                }
             }
             match outcome {
                 Ok(detail) => {

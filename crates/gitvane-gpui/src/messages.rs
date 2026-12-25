@@ -4,6 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::runtime::keychain_still_waiting;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
@@ -592,7 +593,9 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Error::CredentialStoreUnavailable { reason } = error {
+        if let Error::CredentialStoreUnavailable { reason } = error
+            && reason.is_waiting()
+        {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             self.push_severity(
@@ -614,6 +617,11 @@ impl MessageCentre {
         reason: CredentialStoreUnavailableReason,
         cx: &mut Context<Self>,
     ) {
+        if reason == CredentialStoreUnavailableReason::Slow
+            && matches!(keychain_still_waiting(), Ok(false))
+        {
+            return;
+        }
         let note = copy::credential_note(reason);
         self.dismiss_group_except(KEYCHAIN_GROUP, &[note], cx);
         let key = MessageKey {

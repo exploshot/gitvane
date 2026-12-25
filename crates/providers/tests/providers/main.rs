@@ -10,6 +10,8 @@ mod contract_time;
 mod credential_owner;
 #[path = "../credential_store.rs"]
 mod credential_store;
+#[path = "../credential_store_waiters.rs"]
+mod credential_store_waiters;
 #[path = "../credentials.rs"]
 mod credentials;
 #[path = "../egress.rs"]

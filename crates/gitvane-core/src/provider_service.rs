@@ -256,8 +256,9 @@ async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Resu
 }
 
 pub use providers::credential_store::{
-    announce_answer as announce_keychain_answer, answers as keychain_answers,
-    ask_again as ask_keychain_again,
+    announce_answer as announce_keychain_answer, answer_count as keychain_answer_count,
+    answers as keychain_answers, ask_again as ask_keychain_again,
+    still_waiting as keychain_still_waiting,
 };
 
 pub struct ProviderConnections {
@@ -759,23 +760,36 @@ impl ProviderService {
         }
     }
 
-    async fn reread_waiting(&self, connection_id: Option<&str>) -> Result<(), Error> {
-        let seen = self.rereads.load(Ordering::Acquire);
-        let waiting = self.state.lock().await.credential_unavailable.iter().any(|(id, reason)| {
+    async fn is_waiting_for_keychain(&self, connection_id: Option<&str>) -> bool {
+        self.state.lock().await.credential_unavailable.iter().any(|(id, reason)| {
             connection_id.is_none_or(|wanted| wanted == id) && reason.is_waiting()
-        });
-        if !waiting {
+        })
+    }
+
+    async fn reread_waiting(&self, connection_id: Option<&str>) -> Result<(), Error> {
+        let started_before = self.rereads.load(Ordering::Acquire);
+        if !self.is_waiting_for_keychain(connection_id).await {
             return Ok(());
         }
         let _reread = self.reread_lock.lock().await;
-        if self.rereads.load(Ordering::Acquire) == seen {
-            self.restore().await?;
+        if self.rereads.load(Ordering::Acquire) == started_before
+            && self.is_waiting_for_keychain(connection_id).await
+        {
             self.rereads.fetch_add(1, Ordering::Release);
+            self.restore().await?;
         }
         Ok(())
     }
 
+    async fn await_running_restore(&self, connection_id: &str) {
+        let known = self.state.lock().await.connections.contains_key(connection_id);
+        if !known {
+            drop(self.restore_lock.lock().await);
+        }
+    }
+
     pub async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+        self.await_running_restore(id).await;
         self.reread_waiting(Some(id)).await?;
         let connection = {
             let state = self.state.lock().await;
@@ -901,15 +915,15 @@ impl ProviderService {
     pub async fn stored_instances(
         &self,
     ) -> Result<HashMap<String, identity::ProviderInstance>, Error> {
-        self.profile_load()
-            .await?
-            .profiles
-            .iter()
-            .map(|profile| {
-                let scope = profile_scope(profile)?;
-                Ok((profile.account.connection_id.clone(), scope.instance().clone()))
-            })
-            .collect()
+        let loaded = self.profile_load().await?;
+        let linkable = loaded.profiles.iter().filter_map(|profile| match profile_scope(profile) {
+            Ok(scope) => Some((profile.account.connection_id.clone(), scope.instance().clone())),
+            Err(error) => {
+                tracing::warn!(code = error.code(), "a stored provider profile gives no links");
+                None
+            }
+        });
+        Ok(linkable.collect())
     }
 
     pub async fn require_connection_registered_account(
@@ -1096,7 +1110,7 @@ impl ProviderService {
             let credential_pending: Vec<String> = state
                 .credential_unavailable
                 .iter()
-                .filter(|(_, reason)| is_waiting_reason(**reason))
+                .filter(|(_, reason)| reason.is_waiting())
                 .map(|(connection_id, _)| connection_id.clone())
                 .collect();
             (connected, unavailable, credential_pending)

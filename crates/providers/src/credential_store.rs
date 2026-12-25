@@ -40,6 +40,7 @@ struct Gate {
     deadline_at: Instant,
     reason: CredentialStoreUnavailableReason,
     retry_at: Instant,
+    waited: bool,
     cached: Option<Option<Vec<u8>>>,
 }
 
@@ -101,6 +102,24 @@ static ANSWERS: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::n
 
 pub fn answers() -> watch::Receiver<u64> {
     ANSWERS.subscribe()
+}
+
+pub fn answer_count() -> u64 {
+    *ANSWERS.borrow()
+}
+
+pub fn still_waiting() -> Result<bool> {
+    let state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
+    Ok(state.values().any(|gate| gate.pending && gate.waited))
+}
+
+fn unfinished(error: Error) -> Error {
+    match error {
+        Error::CredentialStoreUnavailable { reason } if reason.is_waiting() => {
+            unavailable(CredentialStoreUnavailableReason::Unfinished)
+        }
+        other => other,
+    }
 }
 
 pub fn announce_answer() {
@@ -275,7 +294,8 @@ fn write_kind(
         let _guard = guard;
         keychain.write(&service_for_call, &account_for_call, &bytes)?;
         Ok(None)
-    })?;
+    })
+    .map_err(unfinished)?;
     Ok(())
 }
 
@@ -312,7 +332,8 @@ fn delete_kind(
         let _guard = guard;
         keychain.delete(&service_for_call, &account_for_call)?;
         Ok(None)
-    })?;
+    })
+    .map_err(unfinished)?;
     Ok(())
 }
 
@@ -341,8 +362,9 @@ where
                 .map_err(|_| unavailable(Unrecognised))?
                 .0;
         }
-        let (workers, mutation_revision) = if let Some(gate) = state.get_mut(&account_key) {
+        let (workers, mutation_revision, waited) = if let Some(gate) = state.get_mut(&account_key) {
             if gate.mutation_pending {
+                gate.waited = true;
                 return Err(unavailable(Slow));
             }
             if kind == AccessKind::Mutation {
@@ -356,11 +378,12 @@ where
                 || Instant::now() < gate.retry_at
                 || gate.workers >= MAX_KEYRING_WORKERS_PER_KEY
             {
+                gate.waited |= gate.pending;
                 return Err(unavailable(gate.reason));
             }
-            (gate.workers, gate.mutation_revision)
+            (gate.workers, gate.mutation_revision, gate.waited)
         } else {
-            (0, INITIAL_CREDENTIAL_MUTATION_REVISION)
+            (0, INITIAL_CREDENTIAL_MUTATION_REVISION, false)
         };
         let mutation_revision = if kind == AccessKind::Mutation {
             mutation_revision
@@ -381,6 +404,7 @@ where
                 deadline_at: give_up_at,
                 reason: Slow,
                 retry_at: Instant::now(),
+                waited,
                 cached: None,
             },
         );
@@ -411,14 +435,13 @@ where
                     }
                     gate.pending = false;
                     gate.cached = cached;
-                    let late = Instant::now() >= gate.deadline_at;
                     if let Err(Error::CredentialStoreUnavailable { reason }) = &result {
                         gate.reason = *reason;
                         gate.retry_at = Instant::now() + cooldown(*reason);
                     }
                     drop(sender.send(result));
                     GATE_SETTLED.notify_all();
-                    if late {
+                    if std::mem::take(&mut gate.waited) {
                         announce_answer();
                     }
                 }
@@ -439,19 +462,28 @@ where
         GATE_SETTLED.notify_all();
         return Err(unavailable(Unrecognised));
     }
-    match receiver.recv_timeout(give_up_at.saturating_duration_since(Instant::now())) {
-        Ok(Ok(bytes)) => {
+    let answered = match receiver.recv_timeout(give_up_at.saturating_duration_since(Instant::now()))
+    {
+        Ok(answered) => answered,
+        Err(_) => {
             let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
-            if let Some(gate) =
-                state.get_mut(&account_key).filter(|gate| gate.generation == generation)
-            {
-                gate.pending = false;
-                gate.retry_at = Instant::now();
-                gate.cached = None;
+            match receiver.try_recv() {
+                Ok(answered) => answered,
+                Err(_) => {
+                    if let Some(gate) = state.get_mut(&account_key) {
+                        gate.waited = true;
+                    }
+                    return Err(unavailable(Slow));
+                }
             }
-            Ok(bytes)
         }
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err(unavailable(Slow)),
+    };
+    let bytes = answered?;
+    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
+    if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
+        gate.pending = false;
+        gate.retry_at = Instant::now();
+        gate.cached = None;
     }
+    Ok(bytes)
 }

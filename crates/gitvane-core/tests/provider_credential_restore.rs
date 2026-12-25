@@ -34,6 +34,7 @@ const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "reviewer/repository";
 const REVIEW_NUMBER: u64 = 7;
 const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct CountingCredentials {
@@ -367,4 +368,71 @@ async fn a_refusal_after_the_deadline_is_asked_again_only_on_request() {
     service.restore().await.expect("asked again");
 
     assert!(service.connection(CONNECTION_ID).await.is_ok());
+}
+
+struct HeldSecondRead {
+    reads: AtomicUsize,
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for HeldSecondRead {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        let waiting = Err(Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::PromptPending,
+        });
+        match self.reads.fetch_add(1, Ordering::SeqCst) {
+            0 => waiting,
+            1 => {
+                self.started.send(()).expect("read started");
+                self.release.lock().expect("release lock").recv().expect("released");
+                waiting
+            }
+            _ => ApiToken::new(CREDENTIAL),
+        }
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_caller_after_the_answer_does_not_take_the_result_of_an_older_read() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    store::put_provider_profile(&sql, &profile()).expect("provider profile");
+    let (started, has_started) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let credentials =
+        Arc::new(HeldSecondRead { reads: AtomicUsize::new(0), started, release: Mutex::new(held) });
+    let service = Arc::new(
+        ProviderService::with_dependencies(
+            Arc::clone(&sql),
+            Arc::clone(&sql),
+            credentials,
+            Arc::new(OsOAuthCredentialStore),
+            Arc::new(AccountTransports),
+            SpendCaller::ManualRefresh,
+        )
+        .expect("provider service"),
+    );
+    let connect = |service: Arc<ProviderService>| {
+        tokio::spawn(async move { service.connection(CONNECTION_ID).await.map(drop) })
+    };
+    let older = connect(Arc::clone(&service));
+    tokio::task::spawn_blocking(move || has_started.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .expect("start task")
+        .expect("older read started");
+    let later = connect(Arc::clone(&service));
+    tokio::time::sleep(SETTLE).await;
+    release.send(()).expect("release the older read");
+
+    assert!(older.await.expect("older caller").is_err());
+    assert!(later.await.expect("later caller").is_ok());
 }

@@ -438,7 +438,8 @@ impl AppShell {
         .detach();
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
-                this.relink_open_repositories(cx)
+                this.relink_open_repositories(cx);
+                this.reload_unavailable_reviews(cx);
             })
             .detach();
             cx.subscribe(&panel, |this, _, _: &OfflineStateChanged, cx| {
@@ -966,16 +967,14 @@ impl AppShell {
         let reading = runtime.reread_provider_accounts();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
-        messages.update(cx, |messages, cx| messages.dismiss_group(KEYCHAIN_GROUP, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let read =
                 track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, reading, cx).await;
             messages.update(cx, |messages, cx| match read {
-                Ok(listing) => {
-                    if let Some(reason) = blocked_credential(&listing) {
-                        messages.push_keychain(reason, cx);
-                    }
-                }
+                Ok(listing) => match blocked_credential(&listing) {
+                    Some(reason) => messages.push_keychain(reason, cx),
+                    None => messages.dismiss_group(KEYCHAIN_GROUP, cx),
+                },
                 Err(error) => messages.push_error(copy::PR_RESTORE_FAILED, &error, cx),
             });
             if let Some(shell) = this.upgrade() {
@@ -985,11 +984,18 @@ impl AppShell {
         .detach();
     }
 
+    fn reload_unavailable_reviews(&self, cx: &mut Context<Self>) {
+        for view in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            view.update(cx, |view, cx| view.reload_if_unavailable(cx));
+        }
+    }
+
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(backend) = self.backend.clone() {
             self.watch_account_hints(&backend, cx);
         }
         self.relink_open_repositories(cx);
+        self.reload_unavailable_reviews(cx);
         if let Some(forge) = self.forge_clone.clone() {
             forge.update(cx, |forge, cx| forge.refresh_accounts(cx));
         }

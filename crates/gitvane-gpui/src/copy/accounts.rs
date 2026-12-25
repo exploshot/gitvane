@@ -102,6 +102,8 @@ pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane ma
 #[cfg(not(target_os = "macos"))]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "Your keyring is asking before GitVane may read your \
     saved sign-in. Answer it, for example with your keyring password.";
+pub const ACCOUNT_CREDENTIAL_UNFINISHED: &str = "The system keychain did not answer in time, \
+    so this was not finished. Answer its question, then do it again.";
 pub const KEYCHAIN_SUMMARY: &str = "Saved sign-in not read yet";
 pub const KEYCHAIN_ASK_AGAIN: &str = "Ask again";
 pub const ACCOUNT_CREDENTIAL_LOCKED: &str =
@@ -203,6 +205,7 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
         CredentialStoreUnavailableReason::Denied => ACCOUNT_CREDENTIAL_DENIED,
         CredentialStoreUnavailableReason::ServiceMissing => ACCOUNT_CREDENTIAL_SERVICE_MISSING,
         CredentialStoreUnavailableReason::Unrecognised => ACCOUNT_CREDENTIAL_UNRECOGNISED,
+        CredentialStoreUnavailableReason::Unfinished => ACCOUNT_CREDENTIAL_UNFINISHED,
     }
 }
 

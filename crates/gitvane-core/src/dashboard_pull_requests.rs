@@ -424,13 +424,23 @@ async fn link_stored_repositories(
     provider: &ProviderService,
     groups: &mut [DashboardPullRequestGroup],
 ) -> Result<(), Error> {
+    let mut rows = groups.iter().flat_map(|group| &group.rows);
+    if rows.all(|row| row.repository_web_url.is_some()) {
+        return Ok(());
+    }
     let instances = provider.stored_instances().await?;
     for row in groups.iter_mut().flat_map(|group| &mut group.rows) {
         if row.repository_web_url.is_none()
             && let Some(instance) = instances.get(&row.inbox_row.connection_id)
         {
-            let locator = RepositoryLocator::parse(&row.inbox_row.repository_full_path)?;
-            row.repository_web_url = Some(repository_browser_url(instance, &locator)?);
+            match RepositoryLocator::parse(&row.inbox_row.repository_full_path)
+                .and_then(|locator| repository_browser_url(instance, &locator))
+            {
+                Ok(url) => row.repository_web_url = Some(url),
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "a pull request row gives no link");
+                }
+            }
         }
     }
     Ok(())

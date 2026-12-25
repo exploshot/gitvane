@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use std::ops::Range;
+
+use gpui::{Div, FontWeight, HighlightStyle, SharedString, StyledText, div, px, rgb};
 
 use crate::theme::{self, ThemeStyle};
 
@@ -33,4 +35,13 @@ pub fn mono_text(text: impl Into<SharedString>, color: u32) -> Div {
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(color))
         .child(text.into())
+}
+
+pub fn marked_text(text: impl Into<SharedString>, ranges: &[Range<usize>]) -> StyledText {
+    let style = HighlightStyle {
+        color: Some(rgb(theme::palette().accent).into()),
+        font_weight: Some(FontWeight::BOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(text).with_highlights(ranges.iter().map(|range| (range.clone(), style)))
 }

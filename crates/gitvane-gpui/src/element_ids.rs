@@ -480,6 +480,7 @@ pub const PALETTE_BODY_ID: &str = "command-palette-body";
 pub const PALETTE_FILTER_ID: &str = "command-palette-filter";
 pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
+pub const PALETTE_HINT_SELECTOR: &str = "command-palette-hint";
 const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";

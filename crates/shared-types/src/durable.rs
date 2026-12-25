@@ -786,6 +786,8 @@ pub struct WorkspaceTab {
 pub struct WorkspaceSession {
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub palette_uses: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

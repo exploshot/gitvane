@@ -478,7 +478,11 @@ fn enable_session_restore(store: &SqlStore) {
 }
 
 fn seed_session(store: &SqlStore, tabs: Vec<SessionTab>, active: &str) {
-    let session = WorkspaceSession { tabs, active_tab_id: Some(active.to_owned()) };
+    let session = WorkspaceSession {
+        tabs,
+        active_tab_id: Some(active.to_owned()),
+        ..WorkspaceSession::default()
+    };
     store::put_workspace_session(store, &session).expect("seed session");
 }
 

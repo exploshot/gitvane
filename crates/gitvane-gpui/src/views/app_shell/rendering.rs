@@ -147,14 +147,12 @@ impl Render for AppShell {
         });
         let palette_overlay = self.palette_input.as_ref().map(|input| {
             let shell = cx.entity();
-            let entries = self.palette_entries(cx);
             let on_pick: PickHandler = Rc::new(move |target, window, cx| {
                 shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
             deferred(
                 dismissable_overlay(
                     command_palette(
-                        &entries,
                         &self.palette,
                         input.state(),
                         window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,

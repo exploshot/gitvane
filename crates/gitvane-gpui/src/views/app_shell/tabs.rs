@@ -312,7 +312,7 @@ impl AppShell {
         }
         let shown_active = shown_active.filter(|_| !self.on_dashboard());
         let active_tab_id = self.foreign_active.clone().or(shown_active);
-        Ok(WorkspaceSession { tabs, active_tab_id })
+        Ok(WorkspaceSession { tabs, active_tab_id, palette_uses: self.palette.uses().clone() })
     }
 
     fn on_dashboard(&self) -> bool {
@@ -325,11 +325,16 @@ impl AppShell {
         }
     }
 
-    fn persist_tabs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn persist_tabs(&mut self, cx: &mut Context<Self>) {
         self.saved_on_dashboard = self.on_dashboard();
         let Some(store) = self.store.clone() else {
             return;
         };
+        match get_workspace_session(&store) {
+            Ok(Some(stored)) => self.palette.merge_uses(stored.palette_uses),
+            Ok(None) => {}
+            Err(error) => self.report(copy::PALETTE_USE_FAILED, error, cx),
+        }
         let written =
             self.session_snapshot().and_then(|session| put_workspace_session(&store, &session));
         match written {
@@ -407,7 +412,7 @@ impl AppShell {
     }
 
     fn adopt_session(&mut self, session: WorkspaceSession, cx: &mut Context<Self>) {
-        let WorkspaceSession { tabs, active_tab_id } = session;
+        let WorkspaceSession { tabs, active_tab_id, .. } = session;
         let active_id = match active_tab_id {
             Some(id) if tabs.iter().any(|tab| tab.id == id) => Some(id),
             Some(_) => tabs.first().map(|tab| tab.id.clone()),

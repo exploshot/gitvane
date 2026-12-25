@@ -1648,7 +1648,7 @@ impl Render for PullRequestPanel {
                     link_offer: self
                         .spaces
                         .as_ref()
-                        .and_then(|spaces| SpacesView::link_offer(spaces, cx)),
+                        .map(|spaces| SpacesView::link_offer(spaces, cx)),
                 },
             )
             .into_any_element()

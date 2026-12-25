@@ -200,7 +200,6 @@ fn programme_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
-        .children(link_offer)
         .child(presence_avatars(tab.presence.names()))
         .children(tab.presence.typing_line().map(|line| meta_text(line).flex_none()))
         .child(
@@ -251,7 +250,8 @@ fn programme_page(
                     tap(on, MultiplanAction::AskDelete),
                 ),
             )
-        }));
+        }))
+        .children(link_offer);
     let confirmation = tab.deleting().then(|| {
         discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,

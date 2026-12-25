@@ -238,7 +238,7 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     let controls = layout::inline(layout::LOOSE)
         .child(open(copy::SPACE_CREATE, page, SpaceStep::Create))
         .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName))
-        .children(space_link_offer(model, on_action));
+        .child(space_link_offer(model, on_action));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
     let heading = settings_group(page, None, Some(controls.into_any_element()), empty);
     let elsewhere = overview.elsewhere.as_ref().filter(|spaces| !spaces.is_empty()).map(|spaces| {
@@ -261,10 +261,12 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     )
 }
 
-pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> Option<AnyElement> {
-    let step = model.link_offer()?;
+pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> AnyElement {
     let label = copy::SPACE_LINK_OPEN;
-    Some(control(label, label, true, on_action, SpaceAction::Open(step)))
+    let press = model
+        .link_offer()
+        .and_then(|step| press_if(true, action_click(on_action, SpaceAction::Open(step))));
+    text_action(space_control_id(label, label), label, press).into_any_element()
 }
 
 pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) -> Option<Div> {

@@ -206,7 +206,8 @@ impl AppShell {
         let Some(spaces) = &self.spaces else {
             return;
         };
-        let open = self.shown_repository().and_then(|(_, path)| path.to_str());
+        let viewed = self.shown_repository().filter(|(open, _)| open.view().is_some());
+        let open = viewed.and_then(|(_, path)| path.to_str());
         let open = open.filter(|path| !is_remote_endpoint(path)).map(str::to_owned);
         spaces.update(cx, |spaces, cx| spaces.set_open_repository(open, cx));
     }

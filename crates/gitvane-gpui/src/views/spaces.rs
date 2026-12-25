@@ -38,6 +38,7 @@ pub struct SpacesView {
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
     model: SpacesModel,
+    reading: HashMap<String, bool>,
     held: Held,
     focus: DialogFocus,
     focus_pending: bool,
@@ -85,6 +86,7 @@ impl SpacesView {
             jobs,
             messages,
             model: SpacesModel::default(),
+            reading: HashMap::new(),
             held: Held::Nothing,
             focus: DialogFocus::new(cx),
             focus_pending: false,
@@ -106,7 +108,7 @@ impl SpacesView {
         space_link_group(&view.read(cx).model, path, &Self::handler(view))
     }
 
-    pub fn link_offer(view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+    pub fn link_offer(view: &Entity<Self>, cx: &App) -> AnyElement {
         space_link_offer(&view.read(cx).model, &Self::handler(view))
     }
 
@@ -124,6 +126,7 @@ impl SpacesView {
     pub fn load_open_link(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.model.open.clone()
             && !self.model.links.contains_key(&path)
+            && !self.reading.contains_key(&path)
         {
             self.load_link(path, cx);
         }
@@ -166,6 +169,11 @@ impl SpacesView {
     }
 
     pub fn load_link(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(stale) = self.reading.get_mut(&path) {
+            *stale = true;
+            return;
+        }
+        self.reading.insert(path.clone(), false);
         if self.model.overview.is_none() && !self.model.loading {
             self.reload(cx);
         }
@@ -173,6 +181,9 @@ impl SpacesView {
         let reading =
             self.backend.call(|service| async move { service.repository_link(read).await });
         self.spawn_tracked(copy::JOB_SPACE_LINK_LOADING, reading, cx, |view, outcome, cx| {
+            if view.reading.remove(&path) == Some(true) {
+                return view.load_link(path, cx);
+            }
             match outcome {
                 Ok(link) => {
                     view.model.links.insert(path, link);

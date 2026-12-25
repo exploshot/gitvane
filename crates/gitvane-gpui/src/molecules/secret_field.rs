@@ -22,19 +22,21 @@ struct ConcealedClipboardGuard {
 
 impl Global for ConcealedClipboardGuard {}
 
-fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) -> bool {
-    let still_holds = cx
-        .read_from_clipboard()
-        .and_then(|item| item.text())
-        .is_some_and(|current| ClipboardString::text_hash(&current) == hash);
+fn clear_clipboard_if(cx: &mut App, matches: impl FnOnce(&str) -> bool) -> bool {
+    let still_holds =
+        cx.read_from_clipboard().and_then(|item| item.text()).is_some_and(|text| matches(&text));
     if still_holds {
         cx.write_to_clipboard(ClipboardItem { entries: Vec::new() });
     }
     still_holds
 }
 
+fn clear_clipboard_if_hash_matches(cx: &mut App, hash: u64) -> bool {
+    clear_clipboard_if(cx, |current| ClipboardString::text_hash(current) == hash)
+}
+
 pub fn forget_copied_secret(value: &str, cx: &mut App) {
-    clear_clipboard_if_hash_matches(cx, ClipboardString::text_hash(value));
+    clear_clipboard_if(cx, |current| current.trim() == value.trim());
 }
 
 fn copy_concealed(value: &SharedString, cx: &mut App) {

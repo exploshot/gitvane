@@ -3,6 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 
+use crate::recover_lock;
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent,
 };
@@ -350,13 +351,6 @@ impl CloneSubscribers {
     }
 }
 
-fn clone_subscribers(shared: &Mutex<CloneSubscribers>) -> MutexGuard<'_, CloneSubscribers> {
-    match shared.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
 pub struct CloneProgressReceiver {
     id: u64,
     router: Weak<Mutex<CloneSubscribers>>,
@@ -366,7 +360,7 @@ pub struct CloneProgressReceiver {
 impl CloneProgressReceiver {
     fn bind(&self, job: RemoteCloneJobId) -> Result<()> {
         match self.router.upgrade() {
-            Some(router) => clone_subscribers(&router).bind(self.id, job),
+            Some(router) => recover_lock(&router).bind(self.id, job),
             None => Err(Error::RemoteSessionUnavailable),
         }
     }
@@ -379,7 +373,7 @@ impl CloneProgressReceiver {
 impl Drop for CloneProgressReceiver {
     fn drop(&mut self) {
         if let Some(router) = self.router.upgrade() {
-            clone_subscribers(&router).release(self.id);
+            recover_lock(&router).release(self.id);
         }
     }
 }
@@ -390,11 +384,11 @@ async fn forward_clone_progress(
 ) {
     let ended = loop {
         match progress.next().await {
-            Ok(frame) => clone_subscribers(&subscribers).publish(&frame),
+            Ok(frame) => recover_lock(&subscribers).publish(&frame),
             Err(error) => break error,
         }
     };
-    clone_subscribers(&subscribers).end(ended);
+    recover_lock(&subscribers).end(ended);
 }
 
 pub struct HeadlessSession {
@@ -721,7 +715,7 @@ impl RemoteSession for HeadlessSession {
     }
 
     fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
-        let (id, updates) = clone_subscribers(&self.clone_subscribers).subscribe()?;
+        let (id, updates) = recover_lock(&self.clone_subscribers).subscribe()?;
         Ok(CloneProgressReceiver { id, router: Arc::downgrade(&self.clone_subscribers), updates })
     }
 }

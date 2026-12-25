@@ -279,7 +279,7 @@ impl BusService {
         let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
         let sender = BusPrincipalId(principal_id.clone());
         let human_id = human.0.clone();
-        let (outcome, receiving_run) = self
+        let (outcome, receiving_run, delivered_to_human) = self
             .store
             .send_review_validated(
                 human.0.clone(),
@@ -342,12 +342,14 @@ impl BusService {
             Some((run, held)) => (Some(AgentRunId::try_from(run)?), held),
             None => (None, false),
         };
-        if !outcome.duplicate {
+        if delivered_to_human {
             self.notify(&human.0)?;
-            if let Some(run) = receiving_run {
-                for mailbox in self.run_mailboxes(run).await? {
-                    self.notify_with_run(&mailbox.principal_id.0).await?;
-                }
+        }
+        if !outcome.duplicate
+            && let Some(run) = receiving_run
+        {
+            for mailbox in self.run_mailboxes(run).await? {
+                self.notify_with_run(&mailbox.principal_id.0).await?;
             }
         }
         Ok((

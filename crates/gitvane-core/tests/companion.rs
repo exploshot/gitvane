@@ -3387,6 +3387,21 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
         let device = phone.to_hex();
         allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
             .unwrap();
+        let refreshed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for fails in [true, false] {
+            let refreshed = Arc::clone(&refreshed);
+            desktop
+                .store
+                .observe_companion_rights(move || {
+                    refreshed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if fails {
+                        Err(Error::Validation { reason: "refresh failure".to_owned() })
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap();
+        }
         let services = services_of(&desktop);
         let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
         let input: ToolCallInput = serde_json::from_value(json!({
@@ -3411,6 +3426,7 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
                 assert!(store::revoke_companion_device(&desktop.store, &device).unwrap());
             }
         }
+        assert_eq!(refreshed.load(std::sync::atomic::Ordering::SeqCst), 2);
         let answer = wait.answer_within(Duration::ZERO).await.unwrap();
         assert!(matches!(answer, CallAnswer::Unavailable));
         assert_eq!(waiting.list_for_companion().unwrap().len(), 0);

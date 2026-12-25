@@ -999,12 +999,19 @@ impl SqlStore {
         Ok(())
     }
 
-    pub(crate) fn publish_companion_rights(&self) -> Result<()> {
-        self.companion_rights_observers
-            .lock()
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?
-            .iter()
-            .try_for_each(|observer| observer())
+    pub(crate) fn publish_companion_rights(&self) {
+        match self.companion_rights_observers.lock() {
+            Ok(observers) => {
+                for observer in observers.iter() {
+                    if let Err(error) = observer() {
+                        eprintln!("sql companion rights notification failed after commit: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("sql companion rights notification lock failed after commit: {error}");
+            }
+        }
     }
 
     pub fn observe_run_states(

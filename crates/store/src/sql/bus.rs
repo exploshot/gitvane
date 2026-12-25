@@ -1263,14 +1263,19 @@ pub(crate) fn ack_gui_delivery(
     })
 }
 
+fn delivery_message(snapshot: &Snapshot, row: &StoredBusDeliveryRow) -> Result<StoredBusMessage> {
+    message_by_id(snapshot, &row.message_id)?
+        .filter(|message| row.message_seq >= message.seq)
+        .ok_or_else(|| bus_storage_error(DANGLING_INDEX))
+}
+
 fn available_message(
     snapshot: &Snapshot,
-    seq: i64,
+    row: &StoredBusDeliveryRow,
     deleting: &Option<String>,
 ) -> Result<StoredBusMessage> {
-    message_by_seq(snapshot, seq)?
-        .filter(|message| is_available(deleting, &message.id))
-        .ok_or_else(invalid_reference)
+    let message = delivery_message(snapshot, row)?;
+    if is_available(deleting, &message.id) { Ok(message) } else { Err(invalid_reference()) }
 }
 
 fn stored_delivery(
@@ -1279,7 +1284,7 @@ fn stored_delivery(
 ) -> Result<StoredBusDelivery> {
     Ok(StoredBusDelivery {
         delivery_id: row.id.clone(),
-        seq: message.seq,
+        seq: row.message_seq,
         message_id: BusMessageId(message.id),
         thread_id: BusThreadId(message.thread_id),
         sender_id: message.sender_id,
@@ -1306,7 +1311,7 @@ pub(crate) fn read_bus_delivery(
         .map(|record| record.value)
         .filter(|row| row.recipient_id == recipient_id)
         .ok_or_else(invalid_reference)?;
-    let message = available_message(&snapshot, row.message_seq, &deleting_message(&snapshot)?)?;
+    let message = available_message(&snapshot, &row, &deleting_message(&snapshot)?)?;
     validate_delivery_receipt(&row.state, row.acked_at_ms, READ_OPERATION)?;
     let refusal = row.refusal_reason.clone();
     Ok((stored_delivery(&row, message)?, refusal))
@@ -1357,8 +1362,8 @@ pub struct StoredBusConversationRow {
 fn human_message_seqs(snapshot: &Snapshot, human_id: &str) -> Result<BTreeSet<i64>> {
     let mut seqs: BTreeSet<i64> = recipient_deliveries(snapshot, human_id)?
         .into_iter()
-        .map(|record| record.value.message_seq)
-        .collect();
+        .map(|record| delivery_message(snapshot, &record.value).map(|message| message.seq))
+        .collect::<Result<_>>()?;
     seqs.extend(prefix_seqs(snapshot, &BUS_MESSAGES_BY_IDEMPOTENCY, human_id)?);
     Ok(seqs)
 }
@@ -1455,7 +1460,10 @@ pub(crate) fn gui_run_conversation_page(
         seqs.extend(
             recipient_deliveries(&snapshot, id)?
                 .into_iter()
-                .map(|delivery| delivery.value.message_seq),
+                .map(|delivery| {
+                    delivery_message(&snapshot, &delivery.value).map(|message| message.seq)
+                })
+                .collect::<Result<Vec<_>>>()?,
         );
     }
     let older = seqs.into_iter().rev().filter(|seq| before_seq.is_none_or(|before| *seq < before));
@@ -1506,7 +1514,7 @@ pub(crate) fn bus_delivery_body_bytes(
         .map(|record| record.value)
         .filter(|row| row.recipient_id == recipient_id)
         .ok_or_else(invalid_reference)?;
-    let message = available_message(&snapshot, row.message_seq, &deleting_message(&snapshot)?)?;
+    let message = available_message(&snapshot, &row, &deleting_message(&snapshot)?)?;
     Ok(message.body.len())
 }
 
@@ -1834,7 +1842,7 @@ pub(crate) fn send_review_validated<F>(
     request: &StoredBusSendRequest,
     run_ids: &[String],
     mut decide: F,
-) -> Result<(StoredBusSendOutcome, Option<(String, bool)>)>
+) -> Result<(StoredBusSendOutcome, Option<(String, bool)>, bool)>
 where
     F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision>,
 {
@@ -1920,7 +1928,9 @@ where
             let principal = get_principal(snapshot, recipient)?.ok_or_else(invalid_reference)?;
             receiving_run = Some((principal.value.run_id.ok_or_else(invalid_reference)?, *held));
         }
-        Ok((tx.finish()?, (outcome, receiving_run)))
+        let delivered_to_human =
+            !outcome.duplicate && recipients.iter().any(|(recipient, _)| recipient == human_id);
+        Ok((tx.finish()?, (outcome, receiving_run, delivered_to_human)))
     })
 }
 
@@ -1939,20 +1949,12 @@ fn extend_review_delivery(
         .snapshot
         .get(&BUS_MESSAGES, &message_key(existing.outcome.seq))?
         .ok_or_else(invalid_reference)?;
-    stage_message_delete(&mut tx.writes, &record)?;
-    let mut message = record.value;
-    message.seq = tx.next_seq()?;
-    message.body_digest = digest(&send);
-    stage_message(&mut tx.writes, &message)?;
-    for record in message_deliveries(tx.snapshot, &message.id)? {
-        let mut delivery = record.value;
-        delivery.message_seq = message.seq;
-        tx.put_delivery(delivery)?;
-    }
+    let message = record.value;
+    let seq = tx.next_seq()?;
     tx.put_delivery(StoredBusDeliveryRow {
         id: new_id()?,
         message_id: message.id.clone(),
-        message_seq: message.seq,
+        message_seq: seq,
         recipient_id: recipient.principal_id.clone(),
         state: recipient.state.clone(),
         attempts: 0,
@@ -1966,7 +1968,7 @@ fn extend_review_delivery(
     })?;
     Ok(StoredBusSendOutcome {
         message_id: BusMessageId(message.id),
-        seq: message.seq,
+        seq,
         duplicate: false,
         refusals: existing.outcome.refusals.clone(),
     })
@@ -2151,9 +2153,8 @@ pub(crate) fn claim_bus_delivery(
         });
         let mut chosen = None;
         for row in candidates {
-            if let Some(message) = message_by_seq(snapshot, row.message_seq)?
-                && is_available(&deleting, &message.id)
-            {
+            let message = delivery_message(snapshot, &row)?;
+            if is_available(&deleting, &message.id) {
                 chosen = Some((row, message));
                 break;
             }
@@ -2301,7 +2302,7 @@ fn stored_page_row(
         kind: parse_kind(&message.kind)?,
         state: row.state.clone(),
         sent_at_ms: message.sent_at_ms,
-        seq: message.seq,
+        seq: row.message_seq,
     })
 }
 
@@ -2320,7 +2321,7 @@ fn page_rows(
     let mut rows = Vec::new();
     let mut sequences = BTreeSet::new();
     for delivery in deliveries {
-        let Some(message) = message_by_seq(snapshot, delivery.message_seq)? else { continue };
+        let message = delivery_message(snapshot, &delivery)?;
         if !is_available(&deleting, &message.id) {
             continue;
         }
@@ -2467,7 +2468,7 @@ pub(crate) fn run_inbox_delivery_recipient(
         .into_iter()
         .find(|principal| principal.id == delivery.recipient_id)
         .ok_or_else(invalid_reference)?;
-    available_message(&snapshot, delivery.message_seq, &deleting_message(&snapshot)?)?;
+    available_message(&snapshot, &delivery, &deleting_message(&snapshot)?)?;
     Ok(principal.id)
 }
 
@@ -2510,8 +2511,7 @@ pub(crate) fn pending_bus_delivery_sequences(
     let mut sequences = Vec::new();
     for recipient in recipients {
         for record in deliveries_in_state(&snapshot, &recipient, STATE_PENDING)? {
-            let message = message_by_seq(&snapshot, record.value.message_seq)?
-                .ok_or_else(|| bus_storage_error(DANGLING_INDEX))?;
+            let message = delivery_message(&snapshot, &record.value)?;
             if is_available(&deleting, &message.id) {
                 sequences.push(record.value.message_seq);
             }

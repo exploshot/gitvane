@@ -87,7 +87,7 @@ pub fn set_companion_capability(
         writes.put_if(&COMPANION_DEVICES, &key, held.version, &paired)?;
         Ok(paired)
     })?;
-    store.publish_companion_rights()?;
+    store.publish_companion_rights();
     Ok(paired)
 }
 
@@ -100,7 +100,7 @@ pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
         }
         Ok(held.is_some())
     })?;
-    store.publish_companion_rights()?;
+    store.publish_companion_rights();
     Ok(removed)
 }
 

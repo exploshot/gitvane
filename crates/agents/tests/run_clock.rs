@@ -68,7 +68,7 @@ fn waiting_never_passes_the_longest_runtime_of_a_worker() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn another_tool_call_ends_the_pause_even_after_that_call_finishes() {
+async fn the_pause_resumes_after_another_tool_call_finishes() {
     let clock = Arc::<RunClock>::default();
     let work = async {
         let mut first = clock.tool_call();
@@ -78,12 +78,12 @@ async fn another_tool_call_ends_the_pause_even_after_that_call_finishes() {
         let second = clock.tool_call();
         sleep(MINUTE).await;
         drop(second);
-        sleep(LIMIT).await;
+        sleep(MINUTE).await;
         drop(wait);
         drop(first);
     };
     let (ended, ()) = tokio::join!(end_of(&clock, LIMIT), work);
-    assert_ends_at(ended, LIMIT + MINUTE);
+    assert_ends_at(ended, LIMIT + 2 * MINUTE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -128,4 +128,24 @@ async fn work_started_before_the_wait_can_finish_then_the_clock_pauses() {
     };
     let (ended, ()) = tokio::join!(end_of(&clock, LIMIT), work);
     assert_ends_at(ended, LIMIT + MINUTE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn answering_one_of_two_waits_runs_the_clock_until_its_work_ends() {
+    let clock = Arc::<RunClock>::default();
+    let work = async {
+        let mut first = clock.tool_call();
+        let mut second = clock.tool_call();
+        let first_wait = first.wait_for_user();
+        let second_wait = second.wait_for_user();
+        sleep(MINUTE).await;
+        drop(first_wait);
+        sleep(MINUTE).await;
+        drop(first);
+        sleep(MINUTE).await;
+        drop(second_wait);
+        drop(second);
+    };
+    let (ended, ()) = tokio::join!(end_of(&clock, LIMIT), work);
+    assert_ends_at(ended, LIMIT + 2 * MINUTE);
 }

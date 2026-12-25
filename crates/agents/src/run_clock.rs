@@ -14,7 +14,6 @@ pub fn longest_run(limit: Duration) -> Duration {
 struct UserWaits {
     open: usize,
     working: usize,
-    interrupted: bool,
     since: Option<Instant>,
     ended: Duration,
 }
@@ -24,7 +23,7 @@ pub struct RunClock(watch::Sender<UserWaits>);
 
 impl UserWaits {
     fn start_pause(&mut self) {
-        if self.open > 0 && self.working == 0 && !self.interrupted && self.since.is_none() {
+        if self.open > 0 && self.working == 0 && self.since.is_none() {
             self.since = Some(Instant::now());
         }
     }
@@ -37,10 +36,7 @@ impl UserWaits {
 
     fn begin_work(&mut self) {
         self.working += 1;
-        if self.open > 0 {
-            self.interrupted = true;
-            self.stop_pause();
-        }
+        self.stop_pause();
     }
 }
 
@@ -83,7 +79,6 @@ impl Drop for UserWait {
             waits.open -= 1;
             if waits.open == 0 {
                 waits.stop_pause();
-                waits.interrupted = false;
             }
         });
     }

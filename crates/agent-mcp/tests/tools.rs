@@ -163,7 +163,9 @@ async fn status_reads_the_admitted_repository_and_returns_clean_state() {
 }
 
 async fn permit(grant: &RunToolGrant, input: &ToolCallInput) -> ToolCallPermit {
-    let waiting = Arc::<WaitingToolCalls>::default();
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let waiting = WaitingToolCalls::observing(&store).unwrap();
     let mut wait = waiting.register(grant, 1, input).unwrap();
     let call = waiting.list().unwrap().remove(0);
     let (call_id, argument_sha256) = (call.call_id, call.argument_sha256);

@@ -93,12 +93,11 @@ struct Calls {
     phone_available: bool,
 }
 
-#[derive(Default)]
-pub struct WaitingToolCalls(watch::Sender<Calls>, Option<Weak<store::SqlStore>>);
+pub struct WaitingToolCalls(watch::Sender<Calls>, Weak<store::SqlStore>);
 
 impl WaitingToolCalls {
     pub fn observing(store: &Arc<store::SqlStore>) -> Result<Arc<Self>> {
-        let calls = Arc::new(Self(watch::Sender::default(), Some(Arc::downgrade(store))));
+        let calls = Arc::new(Self(watch::Sender::default(), Arc::downgrade(store)));
         let weak_calls = Arc::downgrade(&calls);
         let weak_store = Arc::downgrade(store);
         store.observe_companion_rights(move || {
@@ -180,18 +179,10 @@ impl WaitingToolCalls {
         sequence: u64,
         input: &ToolCallInput,
     ) -> Result<CallWait> {
-        let rights = match &self.1 {
-            Some(store) => {
-                let store =
-                    store.upgrade().ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
-                let changes = store.profile_change_feed();
-                Some(PhoneRights { store, changes })
-            }
-            None => None,
-        };
-        if let Some(rights) = &rights {
-            self.refresh_phones(&rights.store)?;
-        }
+        let store = self.1.upgrade().ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let changes = store.profile_change_feed();
+        let rights = PhoneRights { store, changes };
+        self.refresh_phones(&rights.store)?;
         let asked_at_ms = now_ms()?;
         let wait_ms = i64::try_from(TOOL_CALL_WAIT.as_millis())
             .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
@@ -276,7 +267,7 @@ pub struct CallWait {
     answer: oneshot::Receiver<CallAnswer>,
     ends: Instant,
     deadline_ms: i64,
-    rights: Option<PhoneRights>,
+    rights: PhoneRights,
 }
 
 impl CallWait {
@@ -285,23 +276,15 @@ impl CallWait {
             tokio::select! {
                 answered = &mut self.answer => return Ok(answered.ok()),
                 changed = async {
-                    match &mut self.rights {
-                        Some(rights) => {
-                            rights.changes.changed_within(ANSWERER_CHECK_INTERVAL).await?;
-                            self.calls.refresh_phones(&rights.store)?;
-                            Ok(())
-                        }
-                        None => std::future::pending::<Result<()>>().await,
-                    }
+                    self.rights.changes.changed_within(ANSWERER_CHECK_INTERVAL).await?;
+                    self.calls.refresh_phones(&self.rights.store)
                 } => changed?,
             }
         }
     }
 
     pub async fn answer_within(&mut self, limit: Duration) -> Result<CallAnswer> {
-        if let Some(rights) = &self.rights {
-            self.calls.refresh_phones(&rights.store)?;
-        }
+        self.calls.refresh_phones(&self.rights.store)?;
         let limit = limit.min(self.ends.saturating_duration_since(Instant::now()));
         let answered = match tokio::time::timeout(limit, self.receive()).await {
             Ok(answered) => answered?,

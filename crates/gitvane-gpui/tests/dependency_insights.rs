@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
-    FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus,
+    DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, DependencyFileSummary,
+    DependencyReleaseRow, FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus,
 };
 use gpui::prelude::*;
 use gpui::{App, Context, IntoElement, Render, TestAppContext, Window, div, px};
@@ -27,11 +27,11 @@ use gitvane_core::dependency_policy::UpdateStatus;
 use gitvane_gpui::model::{FacetValue, RiskGroup, StatusFacet};
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryIdentifier, AdvisoryProvenance,
-    AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison, DependencyIdentity,
-    DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyRelation, DependencyTreeNode,
-    DependencyTreeView, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
-    ResolvedVersion, SourceSpan,
+    AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison, DependencyDelta,
+    DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
+    DependencyRelation, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
+    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 
 const HEAD: &str = "abc";
@@ -1239,4 +1239,47 @@ fn the_package_detail_draws_the_why_and_update_policy_sections() {
         support::bounds(window, copy::DEPENDENCY_POLICY_CARDS_TITLE.to_owned()).is_some(),
         "the Update policy section never drew"
     );
+}
+
+#[test]
+fn each_locked_version_of_a_package_has_its_own_compare_row() {
+    let delta = |from: &str, to: &str| DependencyDelta {
+        identity: root_identity(),
+        section: None,
+        from: Some(from.to_owned()),
+        to: Some(to.to_owned()),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+    };
+    let mut model = DependencyInsightsModel::default();
+    let _ = model.toggle_compare();
+    model.set_ref_menu(Some((RefSide::Base, vec!["main".to_owned()])));
+    model.pick_ref(0).expect("base ref");
+    let load = model.begin_compare().expect("compare load");
+    model.apply_compare(
+        load.generation,
+        DependencyCompareOutcome::Ready(Box::new(DependencyInventoryDiff {
+            comparison: DependencyComparison {
+                base_provenance: Vec::new(),
+                head_provenance: Vec::new(),
+                introduced: Vec::new(),
+                fixed: Vec::new(),
+                unchanged: Vec::new(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                incomparable: Vec::new(),
+                incomplete: None,
+            },
+            changed: vec![delta("0.8.5", "0.8.6"), delta("0.9.9", "0.10.0")],
+        })),
+    );
+    let view = model.inventory_view(|total| 0..total);
+    let DependencyInventoryBody::Delta { rows, .. } = view.body else {
+        panic!("compare rows");
+    };
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].key, rows[1].key);
+    let _ = model.select_row(rows[1].key);
+    let detail = model.delta_detail_view().expect("detail");
+    assert_eq!(detail.version, rows[1].to);
 }

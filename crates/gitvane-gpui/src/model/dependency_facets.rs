@@ -33,10 +33,8 @@ impl PackageId {
     }
 
     pub fn of_delta(delta: &DependencyDelta) -> Self {
-        let package = Self::of(&delta.identity);
-        let Some(section) = &delta.section else { return package };
         let mut hasher = DefaultHasher::new();
-        (package.0, section).hash(&mut hasher);
+        (Self::of(&delta.identity).0, &delta.section, &delta.from, &delta.to).hash(&mut hasher);
         Self(hasher.finish())
     }
 }

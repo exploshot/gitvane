@@ -452,6 +452,33 @@ fn unlocked_npm_sections_give_one_row_for_each_real_change() {
     );
 }
 
+#[test]
+fn a_version_locked_for_two_sections_changes_as_one_row() {
+    let documents = |version: &str| {
+        let lock = format!(
+            "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
+            registry_package("a", version, &[]),
+        );
+        cargo_documents("a='1'\n[dev-dependencies]\na='1'", &lock)
+    };
+    let changes =
+        section_changes(documents("1.0.0"), documents("1.0.1"), Ecosystem::CratesIo).expect("diff");
+    assert_eq!(changes, vec![(None, Some("1.0.0".to_owned()), Some("1.0.1".to_owned()))]);
+}
+
+#[test]
+fn an_inherited_version_changes_as_one_row_where_it_is_written() {
+    let documents = |version: &str| {
+        let manifest = format!("a.workspace=true\n[workspace.dependencies]\na='{version}'");
+        let mut documents = cargo_documents(&manifest, "");
+        documents.remove("Cargo.lock");
+        documents
+    };
+    let changes =
+        section_changes(documents("1"), documents("2"), Ecosystem::CratesIo).expect("diff");
+    assert_eq!(changes, vec![(None, Some("1".to_owned()), Some("2".to_owned()))]);
+}
+
 fn npm_v1_documents(manifest: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         ("package.json".to_owned(), manifest.as_bytes().to_vec()),

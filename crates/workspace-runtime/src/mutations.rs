@@ -355,6 +355,9 @@ pub enum MutationOperation {
     UnstageHunk {
         selection: HunkSelection,
     },
+    CreateSplitCommits {
+        request: shared_types::split_changes::SplitCommitRequest,
+    },
     CreateCommit {
         request: CommitRequest,
     },
@@ -521,6 +524,7 @@ pub enum MutationResult {
     StagePathspec(StagePathspecOutcome),
     StageHunk(()),
     UnstageHunk(()),
+    CreateSplitCommits(shared_types::split_changes::SplitOutcome),
     CreateCommit(CommitOutcome),
     AmendCommit(CommitOutcome),
     Checkout(CheckoutOutcome),
@@ -585,6 +589,7 @@ impl MutationOperation {
             | Self::StagePathspec { .. }
             | Self::StageHunk { .. }
             | Self::UnstageHunk { .. }
+            | Self::CreateSplitCommits { .. }
             | Self::CreateCommit { .. }
             | Self::AmendCommit { .. }
             | Self::CheckoutCommit { .. } => MutationLeaseScope::Worktree,
@@ -678,6 +683,7 @@ impl MutationOperation {
             Self::StagePathspec { .. } => "stage_pathspec",
             Self::StageHunk { .. } => "stage_hunk",
             Self::UnstageHunk { .. } => "unstage_hunk",
+            Self::CreateSplitCommits { .. } => "create_split_commits",
             Self::CreateCommit { .. } => "create_commit",
             Self::AmendCommit { .. } => "amend_commit",
             Self::Checkout { .. } => "checkout_branch",
@@ -800,6 +806,7 @@ impl MutationResult {
         into_stage_pathspec => StagePathspec: StagePathspecOutcome,
         into_stage_hunk => StageHunk: (),
         into_unstage_hunk => UnstageHunk: (),
+        into_create_split_commits => CreateSplitCommits: shared_types::split_changes::SplitOutcome,
         into_create_commit => CreateCommit: CommitOutcome,
         into_amend_commit => AmendCommit: CommitOutcome,
         into_checkout_branch => Checkout: CheckoutOutcome,
@@ -933,6 +940,7 @@ impl MutationResult {
                 | (Self::StagePathspec(_), MutationOperation::StagePathspec { .. })
                 | (Self::StageHunk(_), MutationOperation::StageHunk { .. })
                 | (Self::UnstageHunk(_), MutationOperation::UnstageHunk { .. })
+                | (Self::CreateSplitCommits(_), MutationOperation::CreateSplitCommits { .. })
                 | (Self::CreateCommit(_), MutationOperation::CreateCommit { .. })
                 | (Self::AmendCommit(_), MutationOperation::AmendCommit { .. })
                 | (Self::Checkout(_), MutationOperation::Checkout { .. })
@@ -1847,6 +1855,11 @@ fn dispatch_mutation(
         }
         MutationOperation::UnstageHunk { selection } => {
             git_engine::unstage_hunk(path, &selection).map(MutationResult::UnstageHunk)
+        }
+        MutationOperation::CreateSplitCommits { request } => {
+            request.plan.validate()?;
+            git_engine::create_split_commits(path, &request, environment, checkpoint)
+                .map(MutationResult::CreateSplitCommits)
         }
         MutationOperation::CreateCommit { request } => {
             git_engine::create_commit(path, &request, environment).map(MutationResult::CreateCommit)

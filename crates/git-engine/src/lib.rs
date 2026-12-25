@@ -1,3 +1,5 @@
+mod split_changes;
+pub use split_changes::{create_split_commits, list_split_blocks};
 mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;

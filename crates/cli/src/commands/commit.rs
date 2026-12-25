@@ -23,8 +23,8 @@ const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
-const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
-const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+pub(super) const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
+pub(super) const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const LINT_UNAVAILABLE: &str = "Commit-message guidance unavailable";
 const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline";
 const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
@@ -149,7 +149,7 @@ fn date_override(name: &str) -> Result<Option<String>, Failure> {
     }
 }
 
-fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
+pub(super) fn identity_override(name: &str, configured: String) -> Result<String, Failure> {
     match std::env::var(name) {
         Ok(value) => Ok(value),
         Err(std::env::VarError::NotPresent) => Ok(configured),

@@ -1,3 +1,5 @@
+#[path = "../split_changes.rs"]
+mod split_changes;
 use git_engine as validation;
 
 #[path = "../admitted_reopen_structure.rs"]

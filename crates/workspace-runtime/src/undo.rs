@@ -163,6 +163,9 @@ pub(crate) fn undo_scope(path: &str, operation: &MutationOperation) -> Option<Un
 
 fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<UndoScope>, Error> {
     Ok(match operation {
+        MutationOperation::CreateSplitCommits { .. } => {
+            Some(head_scope(UndoKind::Commit, "Split changes"))
+        }
         MutationOperation::CreateCommit { request } => {
             Some(head_scope(UndoKind::Commit, &subject(&request.message)))
         }

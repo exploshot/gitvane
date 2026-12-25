@@ -335,6 +335,7 @@ pub enum ReadOperation {
         untracked_sha: Option<String>,
     },
 
+    ListSplitBlocks {},
     CommitIdentity {},
     DestructivePreview {
         operation: DestructiveOperation,
@@ -587,6 +588,7 @@ pub enum ReadResult {
     CommitPatch(String),
     Changelog(crate::changelog::ChangelogReport),
 
+    ListSplitBlocks(shared_types::split_changes::SplitBlocks),
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
     ContextTarget(ContextTargetState),
@@ -709,6 +711,7 @@ impl ReadOperation {
             Self::DependencyBumpPlan { .. } => "get_dependency_bump_plan",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
+            Self::ListSplitBlocks {} => "list_split_blocks",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::ContextTarget { .. } => "inspect_context_target",
@@ -833,6 +836,7 @@ impl ReadOperation {
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
+            Self::ListSplitBlocks {} => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. }
@@ -958,6 +962,7 @@ impl ReadResult {
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
+        into_list_split_blocks => ListSplitBlocks: shared_types::split_changes::SplitBlocks,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_context_target => ContextTarget: ContextTargetState,
@@ -1108,6 +1113,7 @@ impl ReadResult {
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::Changelog(_), ReadOperation::Changelog { .. })
+                | (Self::ListSplitBlocks(_), ReadOperation::ListSplitBlocks {})
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
@@ -2070,6 +2076,9 @@ fn dispatch_read(
             .map(ReadResult::StashShowPatch)
         }
 
+        ReadOperation::ListSplitBlocks {} => {
+            git_engine::list_split_blocks(path).map(ReadResult::ListSplitBlocks)
+        }
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
         }

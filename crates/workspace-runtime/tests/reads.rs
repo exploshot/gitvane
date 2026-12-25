@@ -236,6 +236,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 limit: 20,
             },
         },
+        ReadOperation::ListSplitBlocks {},
         ReadOperation::ListUndoSteps {},
     ];
     let operation_count = operations.len();
@@ -283,6 +284,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)
             | ReadResult::Subtrees(_)
+            | ReadResult::ListSplitBlocks(_)
             | ReadResult::CommitIdentity(_)
             | ReadResult::DestructivePreview(_)
             | ReadResult::CommitIndexStatus(_)

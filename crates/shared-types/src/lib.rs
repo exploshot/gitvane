@@ -1,6 +1,7 @@
 pub mod account_registry;
 pub mod automatic_fetch;
 mod merge_recovery;
+pub mod split_changes;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 
 pub use account_registry::{

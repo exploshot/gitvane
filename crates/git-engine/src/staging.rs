@@ -1283,6 +1283,17 @@ pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
     snapshot_with_mode(repo, SnapshotMode::Content)
 }
 
+pub(crate) fn snapshot_worktree(repo: &Repository, tracked: &SnapshotPaths) -> Result<Oid, Error> {
+    let root = repo.workdir().ok_or_else(unsupported_partial)?;
+    let index = repo.index().map_err(|error| staging_err(SNAPSHOT_IO, error))?;
+    let checkout =
+        SnapshotCheckout { repo, root, index: &index, written: None, mode: SnapshotMode::Content };
+    let mut bytes = Vec::new();
+    snapshot_directory(&checkout, root, Some(tracked), false, &mut bytes)?;
+    Oid::hash_object_ext(git2::ObjectType::Blob, &bytes, repo.object_format())
+        .map_err(|error| staging_err(SNAPSHOT_IO, error))
+}
+
 pub(crate) fn snapshot_path(repo: &Repository, path: &str) -> Result<Oid, Error> {
     let relative = crate::validation::validated_diff_path(path)?;
     let target = crate::validation::validated_diff_index_entry_path(repo, path)?;

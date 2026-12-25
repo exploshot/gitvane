@@ -1353,6 +1353,40 @@ fn a_failed_stash_apply_puts_a_conflicted_file_back() {
 }
 
 #[test]
+fn a_failed_stash_apply_puts_an_add_add_conflict_back() {
+    let (directory, repository) = filtered_repository(&[("b.txt", "B BASE\n")]);
+    let root = directory.path().to_str().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(directory.path().join(name), "STASHED\n").unwrap();
+    }
+    git_engine::stage_file(root, "a.txt").unwrap();
+    let entry = git_engine::save_stash(
+        root,
+        &shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .unwrap();
+    commit_change(&repository, "a.txt", "COMMITTED\n");
+    commit_change(&repository, "b.txt", "COMMITTED\n");
+    let smudge = format!("case %f in b.txt) exit 1;; *) {UPPER_SMUDGE};; esac");
+    repository.config().unwrap().set_str("filter.upper.smudge", &smudge).unwrap();
+
+    let error = git_engine::apply_stash(
+        root,
+        &shared_types::StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false },
+    )
+    .unwrap_err();
+
+    assert!(!matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
+    for name in ["a.txt", "b.txt"] {
+        assert_eq!(fs::read(directory.path().join(name)).unwrap(), b"COMMITTED\n");
+    }
+}
+
+#[test]
 fn a_submodule_cloned_in_an_agent_worktree_stays_updatable() {
     test_support::isolate_ambient_git_config();
     let directory = tempfile::tempdir().unwrap();

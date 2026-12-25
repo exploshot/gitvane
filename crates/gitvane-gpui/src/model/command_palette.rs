@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView, RepositorySurface,
-    RowView,
+    AgentsMode, HighlightStep, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView,
+    RepositorySurface, RowView,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -14,12 +14,6 @@ use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry,
 };
 use crate::theme;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaletteStep {
-    Previous,
-    Next,
-}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum FileListing {
@@ -63,13 +57,15 @@ impl CommandPalette {
         self.searching = false;
     }
 
-    pub fn step(&mut self, step: PaletteStep, count: usize) {
+    pub fn step(&mut self, step: HighlightStep, count: usize) {
         let Some(current) = self.active(count) else {
             return;
         };
         self.active = match step {
-            PaletteStep::Next => (current + 1) % count,
-            PaletteStep::Previous => (current + count - 1) % count,
+            HighlightStep::First => 0,
+            HighlightStep::Last => count - 1,
+            HighlightStep::Next => (current + 1) % count,
+            HighlightStep::Previous => (current + count - 1) % count,
         };
     }
 
@@ -171,28 +167,30 @@ impl CommandPalette {
     }
 
     pub fn merge_uses(&mut self, stored: BTreeMap<String, u32>) {
-        let mut stored: Vec<_> = stored.into_iter().collect();
-        stored.sort_by_key(|(_, count)| Reverse(*count));
         for (key, stored) in stored {
-            match self.uses.get_mut(&key) {
-                Some(count) => *count = (*count).max(stored),
-                None if self.uses.len() < PALETTE_USE_LIMIT => {
-                    self.uses.insert(key, stored);
-                }
-                None => {}
+            if let Some(count) = self.uses.get_mut(&key) {
+                *count = (*count).max(stored);
+            } else if self.make_room(stored) {
+                self.uses.insert(key, stored);
             }
         }
     }
 
     pub fn count_use(&mut self, key: &str) {
-        if self.uses.len() >= PALETTE_USE_LIMIT && !self.uses.contains_key(key) {
-            let least = self.uses.iter().min_by_key(|(_, count)| **count);
-            if let Some(least) = least.map(|(key, _)| key.clone()) {
-                self.uses.remove(&least);
-            }
+        if !self.uses.contains_key(key) {
+            self.make_room(u32::MAX);
         }
         let count = self.uses.entry(key.to_owned()).or_default();
         *count = count.saturating_add(1);
+    }
+
+    fn make_room(&mut self, newcomer: u32) -> bool {
+        if self.uses.len() < PALETTE_USE_LIMIT {
+            return true;
+        }
+        let least = self.uses.iter().min_by_key(|(_, count)| **count);
+        let least = least.filter(|(_, count)| **count < newcomer).map(|(key, _)| key.clone());
+        least.is_some_and(|least| self.uses.remove(&least).is_some())
     }
 }
 

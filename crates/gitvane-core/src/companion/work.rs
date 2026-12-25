@@ -677,6 +677,7 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             | StashMutationRefusal::MarkedFilesChanged { .. }
             | StashMutationRefusal::UnsavedFilesInUntrackedFolder { .. }
             | StashMutationRefusal::UntrackedFilesReplaced { .. }
+            | StashMutationRefusal::UntrackedFilesAlreadyTracked { .. }
             | StashMutationRefusal::RenamedFileChanged { .. } => Refused::StashRefused,
         },
         Error::SwitchMutationRefused { reason, .. } => match reason {

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::molecules::open_on_arrows;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -126,6 +127,8 @@ fn overflow_menu<A: Clone + 'static>(
         IconButtonKind::Compact,
         action_press(on_action, wrap(PullRequestBarAction::SetOverflow(!view.overflow_open))),
     );
+    let opener = action_click(on_action, wrap(PullRequestBarAction::SetOverflow(true)));
+    let trigger = open_on_arrows(trigger, view.overflow_open, opener);
     dropdown_host(
         REPO_PR_MORE_ID,
         trigger,
@@ -246,6 +249,8 @@ fn merge_split<A: Clone + 'static>(
     )
     .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned())
     .hint(copy::PR_ACTION_MERGE_METHODS);
+    let opener = action_click(on_action, wrap(PullRequestBarAction::SetMergeMenu(true)));
+    let chevron = open_on_arrows(chevron, view.merge_menu_open, opener);
     let panel = view.merge_menu_open.then(|| merge_methods_panel(view, wrap, on_action));
     let dismiss = Rc::clone(on_action);
     dropdown_host(

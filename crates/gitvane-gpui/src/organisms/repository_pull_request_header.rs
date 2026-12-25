@@ -170,6 +170,7 @@ fn filters_dropdown(
                 title: Some(copy::PR_NAV_FILTERS),
                 search: Some(tabs.into_any_element()),
                 rows: facet_rows(model, index, on_action),
+                highlighted: None,
                 empty: copy::PR_FACET_EMPTY,
                 footer: Vec::new(),
             })
@@ -195,6 +196,7 @@ fn sort_dropdown(
                 title: Some(facet.title()),
                 search: None,
                 rows: facet_rows(model, index, on_action),
+                highlighted: None,
                 empty: copy::PR_FACET_EMPTY,
                 footer: Vec::new(),
             })

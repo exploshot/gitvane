@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use crate::support;
 use gitvane_gpui::atoms::{ActionHandler, press, pressable};
+use gitvane_gpui::model::MenuHighlight;
 use gitvane_gpui::molecules::{
     DropdownAlign, PickerRow, choice_list, dropdown_host, menu_row, open_on_arrows, picker_dropdown,
 };
@@ -50,7 +51,8 @@ impl Render for KeysHost {
             TRIGGER,
             press(move |_, _, cx| open(Action::Open(true), cx)),
         );
-        let trigger = open_on_arrows(trigger, self.open, move |cx| opened(Action::Open(true), cx));
+        let trigger =
+            open_on_arrows(trigger, self.open, move |_, _, cx| opened(Action::Open(true), cx));
         let panel = self.open.then(|| {
             if self.long {
                 let choices = (0..LONG_LIST)
@@ -212,4 +214,15 @@ fn the_picker_opens_on_its_button_and_reports_the_row_picked(cx: &mut TestAppCon
     support::redraw(window);
     assert_eq!(host.read_with(window, |host, _| host.picked.clone()), [1]);
     assert!(support::bounds(window, "picker-main".to_owned()).is_none());
+}
+
+#[test]
+fn a_typed_letter_jumps_to_the_next_row_starting_with_it() {
+    let labels = ["main", "feature", "maintenance"];
+    let mut cursor = MenuHighlight::default();
+    cursor.seed(&[true; 3]);
+    assert_eq!(cursor.jump('M', &labels), Some(2));
+    assert_eq!(cursor.jump('m', &labels), Some(0));
+    assert_eq!(cursor.jump('z', &labels), None);
+    assert_eq!(cursor.index(), Some(0));
 }

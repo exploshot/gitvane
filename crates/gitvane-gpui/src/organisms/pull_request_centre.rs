@@ -198,6 +198,7 @@ fn sort_dropdown(
                         )
                     })
                     .collect(),
+                highlighted: None,
                 empty: copy::PR_FACET_EMPTY,
                 footer: Vec::new(),
             })

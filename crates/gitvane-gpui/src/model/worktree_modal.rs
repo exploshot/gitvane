@@ -8,7 +8,7 @@ use super::management::{
     live_lease_for, registration_only, single_word, valid_name, worktree_remove_refusal,
 };
 use super::{
-    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, PaletteStep,
+    ContextTarget, HighlightStep, Listing, ManagementAction, ManagementPlan, ManagementRefusal,
     WorktreeReadout, WorktreeRowView, describe_worktree,
 };
 use crate::copy;
@@ -203,7 +203,7 @@ impl WorktreeModalModel {
 
     pub fn step(
         &mut self,
-        step: PaletteStep,
+        step: HighlightStep,
         rows: &[WorktreeListRow],
         entries: &[WorktreeEntry],
     ) -> Option<usize> {
@@ -221,10 +221,10 @@ impl WorktreeModalModel {
         let last = listed.len().checked_sub(1)?;
         let current = listed.iter().position(|(_, entry)| self.is_selected(entry));
         let next = match (step, current) {
-            (PaletteStep::Next, None) => 0,
-            (PaletteStep::Next, Some(at)) => last.min(at + 1),
-            (PaletteStep::Previous, None) => last,
-            (PaletteStep::Previous, Some(at)) => at.saturating_sub(1),
+            (HighlightStep::First, _) | (HighlightStep::Next, None) => 0,
+            (HighlightStep::Last, _) | (HighlightStep::Previous, None) => last,
+            (HighlightStep::Next, Some(at)) => last.min(at + 1),
+            (HighlightStep::Previous, Some(at)) => at.saturating_sub(1),
         };
         let (position, entry) = *listed.get(next)?;
         self.selected = Some(entry.path.clone());

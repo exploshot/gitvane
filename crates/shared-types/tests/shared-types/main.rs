@@ -1,5 +1,7 @@
 #[path = "../account_registry.rs"]
 mod account_registry;
+#[path = "../advisory_severity.rs"]
+mod advisory_severity;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
 #[path = "../agent_lease_advisory.rs"]

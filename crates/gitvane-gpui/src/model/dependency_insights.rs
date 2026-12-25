@@ -50,7 +50,7 @@ use super::dependency_policy_form::{
     PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use super::{LoadGate, Notice, invalid};
+use super::{CommandPalette, HighlightStep, LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::insights::day_label;
@@ -1477,7 +1477,7 @@ struct InventoryState {
     group_toggles: BTreeSet<RiskGroup>,
     menu: Option<usize>,
     ref_menu: Option<(RefSide, Vec<String>)>,
-    ref_filter: String,
+    ref_search: CommandPalette,
     compare_selected: Option<usize>,
     base: String,
     head: String,
@@ -1866,32 +1866,45 @@ impl DependencyInsightsModel {
     }
 
     pub fn set_ref_menu(&mut self, menu: Option<(RefSide, Vec<String>)>) {
-        self.inventory.ref_filter.clear();
+        self.inventory.ref_search.clear();
         self.inventory.ref_menu = menu;
     }
 
     pub fn ref_filter(&self) -> &str {
-        &self.inventory.ref_filter
+        self.inventory.ref_search.query()
     }
 
     pub fn set_ref_filter(&mut self, text: String) {
-        self.inventory.ref_filter = text;
+        self.inventory.ref_search.set_query(text);
+    }
+
+    fn matching_refs(&self) -> impl Iterator<Item = (usize, &String)> {
+        let needle = self.inventory.ref_search.query().as_bytes();
+        self.inventory
+            .ref_menu
+            .iter()
+            .flat_map(|(_, choices)| choices.iter().enumerate())
+            .filter(move |(_, name)| contains_ignoring_ascii_case(name, needle))
+    }
+
+    pub fn step_ref(&mut self, step: HighlightStep) -> bool {
+        let count = self.matching_refs().count();
+        self.inventory.ref_search.step(step, count);
+        count > 0
+    }
+
+    pub fn highlighted_ref(&self) -> Option<usize> {
+        let position = self.inventory.ref_search.active(self.matching_refs().count())?;
+        self.matching_refs().nth(position).map(|(index, _)| index)
     }
 
     pub fn refs_view(&self) -> Option<DependencyRefsView> {
-        let needle = self.inventory.ref_filter.as_bytes();
         self.inventory.compare.then(|| DependencyRefsView {
             base: self.compare_base().map(str::to_owned),
             head: self.head_ref().to_owned(),
             menu: self.inventory.ref_menu.as_ref().map(|(side, _)| *side),
-            choices: self
-                .inventory
-                .ref_menu
-                .iter()
-                .flat_map(|(_, choices)| choices.iter().enumerate())
-                .filter(|(_, name)| contains_ignoring_ascii_case(name, needle))
-                .map(|(index, name)| (index, name.clone()))
-                .collect(),
+            highlighted: self.highlighted_ref(),
+            choices: self.matching_refs().map(|(index, name)| (index, name.clone())).collect(),
         })
     }
 

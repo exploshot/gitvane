@@ -145,6 +145,8 @@ mod pull_request_support;
 mod queue_check_items;
 #[path = "../quit_drain.rs"]
 mod quit_drain;
+#[path = "../ref_panel_keys.rs"]
+mod ref_panel_keys;
 #[path = "../ref_reveal.rs"]
 mod ref_reveal;
 #[path = "../remote_worker_view.rs"]

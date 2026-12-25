@@ -974,6 +974,7 @@ impl RepositoryView {
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
                     config_refusal: model.config_refusal(),
+                    ref_focus: &self.ref_focus,
                 },
                 &handler,
             )

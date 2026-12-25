@@ -241,7 +241,7 @@ impl RepositoryView {
         ))
     }
 
-    fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+    pub(super) fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         let shared = matches!(
             action,
             DependencyAction::SyncCorpus

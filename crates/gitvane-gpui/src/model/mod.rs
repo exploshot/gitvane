@@ -302,7 +302,7 @@ pub use code_search::{
 };
 pub use command_palette::{
     CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
-    PaletteRepository, PaletteScope, PaletteSources, PaletteStep, PaletteTarget, palette_entries,
+    PaletteRepository, PaletteScope, PaletteSources, PaletteTarget, palette_entries,
 };
 pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
 pub use commit_card::{

@@ -1,6 +1,7 @@
 use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_land::{
-    StackLandPreview, StackLandReceipt, StackLandRequest, StackLandResult, StackLandState,
+    StackLandAction, StackLandOffer, StackLandPreview, StackLandReceipt, StackLandRehearsal,
+    StackLandRequest, StackLandResult, StackLandState, StackLandWrite,
 };
 use gitvane_core::stack_panel::StackPanelData;
 use gitvane_gpui::model::{StackBody, StackModel, StackPlan, StackSections};
@@ -110,31 +111,47 @@ fn receipt(bottom: StackLandState, top: StackLandState) -> StackLandReceipt {
     }
 }
 
+fn offer() -> StackLandOffer {
+    StackLandOffer {
+        preview: preview(),
+        rehearsal: StackLandRehearsal {
+            writes: vec![StackLandWrite {
+                branch_name: BOTTOM.to_owned(),
+                change_request_number: 11,
+                action: StackLandAction::Enqueue,
+            }],
+            stop: None,
+        },
+    }
+}
+
 #[test]
 fn a_land_preview_is_confirmed_in_a_dialog_and_the_rows_show_the_queue() {
     let mut model = model();
     assert!(sections(&model).can_land);
-    model.set_land_offer(preview());
+    model.set_land_offer(offer(), "repository".to_owned());
     let dialog = sections(&model).land_dialog.expect("dialog");
+    assert!(dialog.subject.starts_with("repository"));
     assert_eq!(dialog.trunk, TRUNK);
-    assert_eq!(dialog.layers.len(), 2);
+    assert_eq!(dialog.writes.len(), 1);
     assert!(matches!(model.confirm_land(), Some(StackPlan::Land(_))));
     assert!(sections(&model).land_dialog.is_none());
 
-    model.set_landed(preview(), receipt(StackLandState::Queued, StackLandState::Pending));
+    model.set_landed(receipt(StackLandState::Queued, StackLandState::Pending));
     let shown = sections(&model);
     assert!(shown.can_continue_land);
     let states: Vec<&str> = shown.table.iter().map(|row| row.sync.label.as_str()).collect();
     assert!(states.contains(&"Queued, place 2"));
     assert!(states.contains(&"Waiting"));
-    assert!(matches!(model.continue_land_plan(), Ok(StackPlan::PreviewLand(_))));
+    assert!(matches!(model.land_plan(), Ok(StackPlan::PreviewLand(_))));
 }
 
 #[test]
-fn an_uncertain_layer_is_read_again_and_a_landed_stack_offers_no_continue() {
+fn discarding_previews_and_a_landed_stack_offer_no_continue() {
     let mut model = model();
-    model.set_landed(preview(), receipt(StackLandState::Uncertain, StackLandState::Pending));
-    assert!(matches!(model.continue_land_plan(), Ok(StackPlan::RecoverLand(_))));
-    model.set_landed(preview(), receipt(StackLandState::Merged, StackLandState::Merged));
+    model.set_landed(receipt(StackLandState::Uncertain, StackLandState::Pending));
+    model.clear_preview();
+    assert!(!sections(&model).can_continue_land);
+    model.set_landed(receipt(StackLandState::Merged, StackLandState::Merged));
     assert!(!sections(&model).can_continue_land);
 }

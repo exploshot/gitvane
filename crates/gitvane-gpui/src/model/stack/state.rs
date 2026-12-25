@@ -38,8 +38,25 @@ impl StackModel {
         let other_stack = |id: &StackId| selected != Some(id.as_str());
         if self.preview.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
             || self.submission.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
+            || self
+                .land_offer
+                .as_ref()
+                .is_some_and(|(offer, _)| other_stack(&offer.preview.stack_id))
         {
             self.clear_restack_preview();
+        }
+        let layers = |stack: Option<&Stack>| {
+            stack.map(|stack| {
+                stack
+                    .nodes
+                    .iter()
+                    .map(|node| (node.branch_name.clone(), node.tip_oid.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let shown = self.data.as_ref().and_then(|data| data.selected.as_ref());
+        if shown.is_some() && layers(shown) != layers(data.selected.as_ref()) {
+            self.landed = None;
         }
         self.trim_disclosures(&data);
         if data.operations.is_empty() && data.recoverable_operations.is_empty() {
@@ -457,6 +474,7 @@ impl StackModel {
         self.preview = None;
         self.submission = None;
         self.land_offer = None;
+        self.landed = None;
     }
 
     pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
@@ -1170,6 +1188,12 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_SUBMIT,
                 subject: self.submit_subject(preview),
             }),
+            Pending::MarkMerged { subject, .. } => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_MARK_MERGED_TITLE,
+                warning: copy::STACK_CONFIRM_MARK_MERGED_WARNING,
+                confirm: copy::STACK_ACTION_MARK_MERGED,
+                subject: subject.clone(),
+            }),
             Pending::Import(tool, preview) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_IMPORT_TITLE,
                 warning: copy::STACK_CONFIRM_IMPORT_WARNING,
@@ -1222,6 +1246,9 @@ impl StackModel {
             Pending::RefreshCheckout(id, _) => Some(StackPlan::RefreshCheckout(id)),
             Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
+            Pending::MarkMerged { stack_id, branch_name, .. } => {
+                Some(StackPlan::MarkMerged { stack_id, branch_name })
+            }
         }
     }
 

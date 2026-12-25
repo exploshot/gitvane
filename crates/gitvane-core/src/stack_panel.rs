@@ -22,7 +22,7 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_land::{self, StackLandPreview, StackLandReceipt};
+use crate::stack_land::{self, StackLandOffer, StackLandReceipt};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -707,12 +707,26 @@ pub async fn preview_land(
     path: PathBuf,
     stack_id: String,
     warnings: CredentialWarningSink,
-) -> Result<StackLandPreview> {
+) -> Result<StackLandOffer> {
     let store = session.store();
     let (provider, _) = submission_route(session, path.clone(), warnings).await?;
     let identity = session.stack_identity(&path)?;
     run_blocking(STACK_PANEL_READ, move || {
-        stack_land::preview_stack_land_impl(&store, provider.as_ref(), &identity, &path, &stack_id)
+        let preview = stack_land::preview_stack_land_impl(
+            &store,
+            provider.as_ref(),
+            &identity,
+            &path,
+            &stack_id,
+        )?;
+        let rehearsal = stack_land::rehearse_stack_land_impl(
+            &store,
+            provider.as_ref(),
+            &identity,
+            &path,
+            &preview,
+        )?;
+        Ok(StackLandOffer { preview, rehearsal })
     })
     .await
 }
@@ -720,32 +734,53 @@ pub async fn preview_land(
 pub async fn land_stack(
     session: &DashboardSession,
     path: PathBuf,
-    preview: StackLandPreview,
-    recover: bool,
+    offer: StackLandOffer,
     warnings: CredentialWarningSink,
 ) -> Result<StackLandReceipt> {
     let store = session.store();
     let (provider, _) = submission_route(session, path.clone(), warnings).await?;
     let identity = session.stack_identity(&path)?;
-    let (interruption, land): (_, LandOperation) = match recover {
-        true => (MutationInterruption::Unsupported, stack_land::recover_stack_land_impl),
-        false => (MutationInterruption::ResumableAtSafePoint, stack_land::confirm_stack_land_impl),
-    };
     session
-        .stack_mutation(path, interruption, move |canonical, context| {
-            context.checkpoint()?;
-            land(store, provider.as_ref(), &identity, &canonical, preview)
-        })
+        .stack_mutation(
+            path,
+            MutationInterruption::ResumableAtSafePoint,
+            move |canonical, context| {
+                context.checkpoint()?;
+                stack_land::confirm_rehearsed_stack_land_impl(
+                    store,
+                    provider.as_ref(),
+                    &identity,
+                    &canonical,
+                    offer,
+                )
+            },
+        )
         .await
 }
 
-type LandOperation = fn(
-    Arc<store::SqlStore>,
-    &dyn SubmissionProvider,
-    &Path,
-    &Path,
-    StackLandPreview,
-) -> Result<StackLandReceipt>;
+pub async fn mark_layer_merged(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+    branch_name: String,
+) -> Result<Stack> {
+    let store = session.store();
+    let identity = session.stack_identity(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            let repo_path = stack_commands::path_to_utf8_owned(&canonical)?;
+            stack_commands::mark_stack_layer_merged_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                identity,
+                (stack_id, branch_name),
+                canonical,
+                &context,
+            )
+        })
+        .await
+}
 
 pub async fn recover_submission(
     session: &DashboardSession,

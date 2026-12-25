@@ -79,6 +79,9 @@ const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack 
 const PLAN_JSON_HELP: &str = "The plan draft as a JSON-encoded store::StackPlanDraft payload";
 const PLAN_SUBMIT_HELP: &str = "Print the submit preview and confirmation token for the new stack";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
+const MARK_MERGED_HELP: &str =
+    "Take a merged bottom layer out of the stack, keeping the fork of the layer above";
+const UPDATE_WITHOUT_CHANGE: &str = "give either a payload or a branch to mark as merged";
 const RENAME_NAME_HELP: &str = "New stack name";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
@@ -224,8 +227,10 @@ pub enum StackCommand {
     Update {
         #[arg(help = "Stack to update", value_parser = crate::parse_text)]
         stack_id: String,
-        #[arg(long, value_name = "JSON", help = UPDATE_JSON_HELP, value_parser = crate::parse_text)]
-        payload: String,
+        #[arg(long, value_name = "JSON", help = UPDATE_JSON_HELP, value_parser = crate::parse_text, required_unless_present = "mark_merged")]
+        payload: Option<String>,
+        #[arg(long, value_name = "BRANCH", help = MARK_MERGED_HELP, value_parser = crate::parse_text, conflicts_with = "payload")]
+        mark_merged: Option<String>,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
@@ -563,7 +568,9 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
         StackCommand::Plan { command } => plan::run(local, command).await,
-        StackCommand::Update { stack_id, payload } => update(local, stack_id, payload).await,
+        StackCommand::Update { stack_id, payload, mark_merged } => {
+            update(local, stack_id, payload, mark_merged).await
+        }
         StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
         StackCommand::Reconcile { stack_id } => reconcile(local, stack_id).await,
@@ -923,7 +930,19 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     Output::new(CREATE_COMMAND, &result, text)
 }
 
-async fn update(local: &Local, stack_id: String, payload: String) -> Result<Output, Failure> {
+async fn update(
+    local: &Local,
+    stack_id: String,
+    payload: Option<String>,
+    mark_merged: Option<String>,
+) -> Result<Output, Failure> {
+    let payload = match (payload, mark_merged) {
+        (_, Some(branch_name)) => return mark_layer_merged(local, stack_id, branch_name).await,
+        (Some(payload), None) => payload,
+        (None, None) => {
+            return Err(Error::Validation { reason: UPDATE_WITHOUT_CHANGE.to_string() }.into());
+        }
+    };
     let stack: Stack = serde_json::from_str(&payload)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
     if stack.id.as_str() != stack_id {
@@ -932,6 +951,32 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let updated = stack_mutation!(local, update_stack_impl, store, repo_path, stack).await?;
+    let text = views::stack::show(&updated);
+    let result = StackResult::Update(Box::new(updated));
+    Output::new(UPDATE_COMMAND, &result, text)
+}
+
+async fn mark_layer_merged(
+    local: &Local,
+    stack_id: String,
+    branch_name: String,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(local)?;
+    let store = open_store().await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::mark_stack_layer_merged_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                identity,
+                (stack_id, branch_name),
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::show(&updated);
     let result = StackResult::Update(Box::new(updated));
     Output::new(UPDATE_COMMAND, &result, text)

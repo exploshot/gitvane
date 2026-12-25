@@ -139,13 +139,15 @@ pub enum StackRejection {
         secondary_oid: String,
     },
     #[error(
-        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: take '{branch_name}' out of the stack with `gv stack update` and restack"
+        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: if {trunk_branch} already has it, run `gv stack update <stack> --mark-merged {branch_name}` and restack"
     )]
     RestackTrunkBehind { branch_name: String, trunk_branch: String },
     #[error(
         "'{branch_name}' was merged, but its branch differs from the merged head by {count} later commits; move them to another branch or reset it to the merged head first"
     )]
     RestackMergedLayerChanged { branch_name: String, count: usize },
+    #[error("'{branch_name}' is not a merged layer at the bottom of its stack")]
+    LayerNotMergedAtBottom { branch_name: String },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]

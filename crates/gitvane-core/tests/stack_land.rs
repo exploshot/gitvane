@@ -5,9 +5,9 @@ use gitvane_core::stack_commands::{
 };
 use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
-    StackLandProvider, StackLandState, confirm_stack_land_impl, confirm_with_provider,
-    land_with_provider, preview_stack_land_impl, preview_with_provider, recover_stack_land_impl,
-    recover_with_provider, recover_with_store,
+    StackLandAction, StackLandProvider, StackLandState, StackLandWrite, confirm_stack_land_impl,
+    confirm_with_provider, land_with_provider, preview_stack_land_impl, preview_with_provider,
+    recover_stack_land_impl, recover_with_provider, recover_with_store, rehearse_with_provider,
 };
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use providers::contract::dto::{
@@ -1513,4 +1513,46 @@ fn amended_lower_layer_keeps_the_next_one_out_of_the_queue() {
     };
     assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
     assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rehearsal_lists_the_writes_without_making_them() {
+    let (fixture, provider) = queued_stack();
+    let (_, plan) = queued_store(&fixture, &provider).await;
+    let path = plan.repository_identity.clone();
+    let rehearsal = rehearse_with_provider(&path, &plan, &provider).unwrap();
+    assert_eq!(
+        rehearsal.writes,
+        [StackLandWrite {
+            branch_name: FIRST.to_owned(),
+            change_request_number: FIRST_NUMBER,
+            action: StackLandAction::Enqueue,
+        }]
+    );
+    assert!(provider.writes().is_empty());
+
+    provider.queue.lock().unwrap().insert(FIRST_NUMBER, MergeQueueStanding::ChecksPending);
+    let stopped = rehearse_with_provider(&path, &plan, &provider).unwrap();
+    assert!(stopped.writes.is_empty());
+    assert!(stopped.stop.is_some());
+    let receipt = land_with_provider(&path, &plan, &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Stopped);
+}
+
+#[test]
+fn a_fresh_preview_continues_past_a_layer_an_earlier_run_closed() {
+    let fixture = fixture();
+    let provider = FakeProvider::new(&fixture.stack, None);
+    {
+        let mut requests = provider.requests.lock().unwrap();
+        let first = requests.get_mut(&FIRST_NUMBER).unwrap();
+        first.state = ChangeRequestState::Closed;
+        first.native_stack = None;
+    }
+    let plan = preview(&fixture, &provider);
+    let receipt = land_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Closed);
+    let writes = provider.writes();
+    assert!(!writes.is_empty());
+    assert!(writes.iter().all(|write| write.ends_with(":12")));
 }

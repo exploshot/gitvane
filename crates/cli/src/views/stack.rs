@@ -554,6 +554,7 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
                 StackLandState::NotMerged => "not merged".to_owned(),
                 StackLandState::Uncertain => "uncertain".to_owned(),
                 StackLandState::Pending => "not attempted".to_owned(),
+                StackLandState::Stopped => "stopped".to_owned(),
                 StackLandState::Queued => match result.queue_position {
                     Some(position) => format!("in merge queue at {position}"),
                     None => "added to merge queue".to_owned(),

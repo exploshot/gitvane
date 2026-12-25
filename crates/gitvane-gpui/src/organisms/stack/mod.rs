@@ -14,7 +14,7 @@ use gpui::{AnyElement, Deferred, Div, FocusHandle, SharedString, Stateful, div, 
 
 use self::centre::centre_column;
 use self::common::loading_body;
-use self::land::land_dialog;
+use self::land::LandDialogHost;
 pub use self::plan::PlanHandler;
 use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
@@ -26,7 +26,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
-    STACK_LAND_DIALOG_SELECTOR, STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
+    STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
     ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
@@ -156,11 +156,12 @@ pub fn stack_panel(
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .children(match body {
-            StackBody::Sections(sections) => sections.land_dialog.as_ref().map(|dialog| {
-                land_dialog(dialog, &side.cards.row_focus(STACK_LAND_DIALOG_SELECTOR), on_action)
-            }),
-            StackBody::Idle | StackBody::Unavailable(_) => None,
+        .child(LandDialogHost {
+            dialog: match body {
+                StackBody::Sections(sections) => sections.land_dialog.clone(),
+                StackBody::Idle | StackBody::Unavailable(_) => None,
+            },
+            on_action: std::rc::Rc::clone(on_action),
         })
         .children(form.map(|view| stack_form(view, on_action)))
         .children(confirmation.map(|(text, cancel_label)| {

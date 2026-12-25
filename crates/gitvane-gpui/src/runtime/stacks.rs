@@ -149,17 +149,12 @@ impl RepositoryRuntime {
                     .await?;
                     return Ok(StackOutcome::LandPreviewed(Box::new(preview)));
                 }
-                StackPlan::Land(preview) => {
-                    let receipt =
-                        stack_panel::land_stack(&session, path, (*preview).clone(), false, sink)
-                            .await?;
-                    return Ok(StackOutcome::Landed(preview, Box::new(receipt)));
+                StackPlan::Land(offer) => {
+                    let receipt = stack_panel::land_stack(&session, path, *offer, sink).await?;
+                    return Ok(StackOutcome::Landed(Box::new(receipt)));
                 }
-                StackPlan::RecoverLand(preview) => {
-                    let receipt =
-                        stack_panel::land_stack(&session, path, (*preview).clone(), true, sink)
-                            .await?;
-                    return Ok(StackOutcome::Landed(preview, Box::new(receipt)));
+                StackPlan::MarkMerged { stack_id, branch_name } => {
+                    stack_panel::mark_layer_merged(&session, path, stack_id, branch_name).await?;
                 }
                 StackPlan::RecoverSubmission(stack_id) => {
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;

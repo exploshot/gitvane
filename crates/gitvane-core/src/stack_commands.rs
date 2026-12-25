@@ -709,9 +709,8 @@ fn merged_bottom_layer<'a>(stack: &'a Stack, kept: &BTreeSet<String>) -> Option<
     })
 }
 
-fn require_merged_layer_may_leave(
+fn require_tip_at_merged_head(
     repo_path: &str,
-    stack: &Stack,
     node: &StackNode,
     merged_head_oid: &str,
 ) -> shared_errors::Result<()> {
@@ -739,6 +738,22 @@ fn require_merged_layer_may_leave(
             },
         });
     }
+    Ok(())
+}
+
+fn require_merged_layer_may_leave(
+    repo_path: &str,
+    stack: &Stack,
+    node: &StackNode,
+    merged_head_oid: &str,
+) -> shared_errors::Result<()> {
+    require_tip_at_merged_head(repo_path, node, merged_head_oid)?;
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let detector = git_engine::StackMergeDetector::open(
+        repo_path,
+        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+    )?;
     let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
     let held = match stack
         .edges
@@ -770,6 +785,29 @@ fn require_merged_layer_may_leave(
     Ok(())
 }
 
+fn without_layer(stack: &mut Stack, merged: &str) {
+    stack.nodes.retain(|node| node.branch_name != merged);
+    stack.edges.retain(|edge| edge.child_branch != merged);
+    for edge in stack.edges.iter_mut().filter(|edge| edge.parent_branch == merged) {
+        edge.parent_branch.clone_from(&stack.trunk_branch);
+    }
+    let on_trunk: BTreeSet<String> = stack
+        .edges
+        .iter()
+        .filter(|edge| edge.primary && edge.parent_branch == stack.trunk_branch)
+        .map(|edge| edge.child_branch.clone())
+        .collect();
+    stack.edges.retain(|edge| {
+        edge.primary
+            || edge.parent_branch != stack.trunk_branch
+            || !on_trunk.contains(&edge.child_branch)
+    });
+    stack.frozen_branches.retain(|branch| branch != merged);
+    stack
+        .native_chain_overrides
+        .retain(|chosen| chosen.fork_branch != merged && chosen.native_child_branch != merged);
+}
+
 fn without_merged_layers(
     mut stack: Stack,
     kept: &BTreeSet<String>,
@@ -781,29 +819,49 @@ fn without_merged_layers(
             require_merged_layer_may_leave(repo_path, &stack, node, &binding.last_seen_head_oid)?;
         }
         let merged = node.branch_name.clone();
-        stack.nodes.retain(|node| node.branch_name != merged);
-        stack.edges.retain(|edge| edge.child_branch != merged);
-        for edge in stack.edges.iter_mut().filter(|edge| edge.parent_branch == merged) {
-            edge.parent_branch.clone_from(&stack.trunk_branch);
-        }
-        let on_trunk: BTreeSet<String> = stack
-            .edges
-            .iter()
-            .filter(|edge| edge.primary && edge.parent_branch == stack.trunk_branch)
-            .map(|edge| edge.child_branch.clone())
-            .collect();
-        stack.edges.retain(|edge| {
-            edge.primary
-                || edge.parent_branch != stack.trunk_branch
-                || !on_trunk.contains(&edge.child_branch)
-        });
-        stack.frozen_branches.retain(|branch| *branch != merged);
-        stack
-            .native_chain_overrides
-            .retain(|chosen| chosen.fork_branch != merged && chosen.native_child_branch != merged);
+        without_layer(&mut stack, &merged);
         leaving.push(merged);
     }
     Ok((stack, leaving))
+}
+
+pub fn mark_stack_layer_merged_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    identity_path: PathBuf,
+    (stack_id, branch_name): (String, String),
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let existing = block_on(store.load_stack_with_import(stack_id.clone(), repository_identity))?
+        .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+    })?;
+    let mut stack = (services.stack_with_import_to_dto)(existing)?;
+    let node = stack.nodes.iter().find(|node| node.branch_name == branch_name).filter(|_| {
+        stack
+            .edges
+            .iter()
+            .filter(|edge| edge.child_branch == branch_name)
+            .all(|edge| edge.parent_branch == stack.trunk_branch)
+    });
+    let merged_head = node.and_then(|node| {
+        node.provider_binding
+            .as_ref()
+            .filter(|binding| binding.state == ProviderRequestState::Merged)
+            .map(|binding| (node, binding.last_seen_head_oid.clone()))
+    });
+    let Some((node, merged_head)) = merged_head else {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::LayerNotMergedAtBottom { branch_name },
+        });
+    };
+    require_tip_at_merged_head(&repo_path, node, &merged_head)?;
+    without_layer(&mut stack, &branch_name);
+    update_stack_impl(services, store, repo_path, stack, canonical, job_context)
 }
 
 fn leaving_the_restack(

@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use providers::contract::dto::{
     ChangeRequest, ChangeRequestState, MergeQueueStanding, ProviderStack, WriteOutcome,
@@ -15,6 +16,7 @@ use crate::stack_submission::{
     BoundRepositories, SubmissionProvider, bound_for, bound_repositories, load_stack, now_unix_ms,
 };
 
+const REHEARSAL_UNAVAILABLE: &str = "the stack land rehearsal could not be read";
 const PREVIEW_COMMAND: &str = "preview_stack_land";
 const CONFIRM_COMMAND: &str = "confirm_stack_land";
 const RECOVER_COMMAND: &str = "recover_stack_land";
@@ -61,6 +63,7 @@ pub enum StackLandState {
     Uncertain,
     Pending,
     Queued,
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -359,7 +362,8 @@ pub fn preview_with_provider(
         let state = match request.state {
             ChangeRequestState::Open => ProviderRequestState::Open,
             ChangeRequestState::Merged => ProviderRequestState::Merged,
-            ChangeRequestState::Closed | ChangeRequestState::Locked => {
+            ChangeRequestState::Closed => ProviderRequestState::Closed,
+            ChangeRequestState::Locked => {
                 return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
             }
         };
@@ -387,6 +391,11 @@ pub fn preview_with_provider(
             }
             None => false,
         };
+    if merge_queue
+        && requests_bottom_to_top.iter().any(|plan| plan.state == ProviderRequestState::Closed)
+    {
+        return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
+    }
     let trunk_tip_oid = if merge_queue {
         repository.remote_trunk_tip(remote_name, &stack.trunk_branch)?
     } else {
@@ -762,8 +771,13 @@ fn run_land(
     let mut recoverable = false;
     let mut failure = None;
     for plan in &preview.requests_bottom_to_top {
-        if !preview.merge_queue && !recovering && plan.state == ProviderRequestState::Merged {
-            results_bottom_to_top.push(result(plan, StackLandState::Merged));
+        let settled = match plan.state {
+            ProviderRequestState::Merged => Some(StackLandState::Merged),
+            ProviderRequestState::Closed => Some(StackLandState::Closed),
+            _ => None,
+        };
+        if let Some(state) = settled.filter(|_| !preview.merge_queue && !recovering) {
+            results_bottom_to_top.push(result(plan, state));
             continue;
         }
         let mut completed = result(plan, StackLandState::Uncertain);
@@ -785,6 +799,9 @@ fn run_land(
                 return Err(error);
             }
             Err(error) => {
+                if stopped_before_an_unknown_outcome(&error) {
+                    completed.state = StackLandState::Stopped;
+                }
                 results_bottom_to_top.push(completed);
                 recoverable = true;
                 failure = Some(error.to_string());
@@ -801,6 +818,207 @@ fn run_land(
         recoverable,
         failure,
     })
+}
+
+fn stopped_before_an_unknown_outcome(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Stack {
+            reason: StackRejection::LandChecksPending { .. }
+                | StackRejection::LandLayerConflicts { .. }
+                | StackRejection::LandLayerCarriesLower { .. }
+                | StackRejection::LandLayerNotOnTrunk { .. }
+        }
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackLandAction {
+    Unstack,
+    Retarget,
+    Enqueue,
+    Close,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLandWrite {
+    pub branch_name: String,
+    pub change_request_number: u64,
+    pub action: StackLandAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLandRehearsal {
+    pub writes: Vec<StackLandWrite>,
+    pub stop: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLandOffer {
+    pub preview: StackLandPreview,
+    pub rehearsal: StackLandRehearsal,
+}
+
+#[derive(Default, Clone)]
+struct Rehearsed {
+    unstacked: bool,
+    target: Option<String>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Rehearsal {
+    requests: BTreeMap<u64, Rehearsed>,
+    writes: Vec<(u64, StackLandAction)>,
+}
+
+struct RehearsingProvider<'a> {
+    inner: &'a dyn StackLandProvider,
+    rehearsal: Mutex<Rehearsal>,
+}
+
+impl RehearsingProvider<'_> {
+    fn rehearsal(&self) -> Result<MutexGuard<'_, Rehearsal>> {
+        self.rehearsal
+            .lock()
+            .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })
+    }
+
+    fn record(&self, binding: &StackProviderBinding, action: StackLandAction) -> Result<()> {
+        let number = binding.change_request_number;
+        let mut rehearsal = self.rehearsal()?;
+        rehearsal.writes.push((number, action));
+        let request = rehearsal.requests.entry(number).or_default();
+        match action {
+            StackLandAction::Unstack => request.unstacked = true,
+            StackLandAction::Close => request.closed = true,
+            StackLandAction::Retarget | StackLandAction::Enqueue => {}
+        }
+        Ok(())
+    }
+}
+
+impl StackLandProvider for RehearsingProvider<'_> {
+    fn request(&self, binding: &StackProviderBinding) -> Result<ChangeRequest> {
+        let mut request = self.inner.request(binding)?;
+        if let Some(rehearsed) = self.rehearsal()?.requests.get(&binding.change_request_number) {
+            if rehearsed.unstacked {
+                request.native_stack = None;
+            }
+            if let Some(target) = &rehearsed.target {
+                request.target.ref_name.clone_from(target);
+            }
+            if rehearsed.closed {
+                request.state = ChangeRequestState::Closed;
+            }
+        }
+        Ok(request)
+    }
+
+    fn trunk_tip(&self, binding: &StackProviderBinding, branch: &str) -> Result<String> {
+        self.inner.trunk_tip(binding, branch)
+    }
+
+    fn unstack(
+        &self,
+        binding: &StackProviderBinding,
+        stack_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        self.record(binding, StackLandAction::Unstack)?;
+        Ok(WriteOutcome::Confirmed(ProviderStack {
+            number: stack_number,
+            base_ref: binding.target_branch.clone(),
+            open: false,
+            pull_requests: Vec::new(),
+        }))
+    }
+
+    fn close(
+        &self,
+        binding: &StackProviderBinding,
+        _head_oid: &str,
+        _expected_base: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        self.record(binding, StackLandAction::Close)?;
+        Ok(WriteOutcome::Confirmed(self.request(binding)?))
+    }
+
+    fn queue_standing(
+        &self,
+        binding: &StackProviderBinding,
+        trunk_branch: &str,
+    ) -> Result<MergeQueueStanding> {
+        self.inner.queue_standing(binding, trunk_branch)
+    }
+
+    fn retarget(
+        &self,
+        binding: &StackProviderBinding,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        self.record(binding, StackLandAction::Retarget)?;
+        self.rehearsal()?.requests.entry(binding.change_request_number).or_default().target =
+            Some(target_branch.to_owned());
+        Ok(WriteOutcome::Confirmed(self.request(binding)?))
+    }
+
+    fn enqueue(&self, binding: &StackProviderBinding) -> Result<WriteOutcome<()>> {
+        self.record(binding, StackLandAction::Enqueue)?;
+        Ok(WriteOutcome::Confirmed(()))
+    }
+}
+
+pub fn rehearse_with_provider(
+    repo_path: &str,
+    preview: &StackLandPreview,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandRehearsal> {
+    let rehearsing =
+        RehearsingProvider { inner: provider, rehearsal: Mutex::new(Rehearsal::default()) };
+    let receipt = run_land(repo_path, preview, &rehearsing, false)?;
+    let mut writes = Vec::new();
+    for (number, action) in &rehearsing.rehearsal()?.writes {
+        let plan = preview
+            .requests_bottom_to_top
+            .iter()
+            .find(|plan| plan.binding.change_request_number == *number)
+            .ok_or_else(|| preview_stale(preview))?;
+        writes.push(StackLandWrite {
+            branch_name: plan.branch_name.clone(),
+            change_request_number: *number,
+            action: *action,
+        });
+    }
+    Ok(StackLandRehearsal { writes, stop: receipt.failure })
+}
+
+pub fn rehearse_stack_land_impl(
+    store: &store::SqlStore,
+    provider: &dyn SubmissionProvider,
+    canonical: &Path,
+    working_path: &Path,
+    preview: &StackLandPreview,
+) -> Result<StackLandRehearsal> {
+    let identity = path_string(canonical)?;
+    let repo_path = path_string(working_path)?;
+    let stack = block_on(load_stack(store, &identity, preview.stack_id.as_str()))?;
+    validate_repository_identity(&stack, &identity, &repo_path, PREVIEW_COMMAND)?;
+    let repositories = block_on(bound_repositories(store, provider, &stack))?;
+    rehearse_with_provider(&repo_path, preview, &ConnectedStackLandProvider::new(repositories))
+}
+
+pub fn confirm_rehearsed_stack_land_impl(
+    store: Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
+    canonical: &Path,
+    working_path: &Path,
+    offer: StackLandOffer,
+) -> Result<StackLandReceipt> {
+    let now = rehearse_stack_land_impl(&store, provider, canonical, working_path, &offer.preview)?;
+    if now != offer.rehearsal {
+        return Err(preview_stale(&offer.preview));
+    }
+    confirm_stack_land_impl(store, provider, canonical, working_path, offer.preview)
 }
 
 pub fn land_with_provider(

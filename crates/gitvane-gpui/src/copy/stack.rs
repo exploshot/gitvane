@@ -798,7 +798,6 @@ pub const STACK_LAND_CONTAINED_NOTE: &str = "The trunk already holds these branc
     pull requests are closed out from the bottom up.";
 pub const JOB_PREVIEWING_LAND: &str = "Previewing stack landing";
 pub const JOB_LANDING_STACK: &str = "Landing the stack";
-pub const JOB_CHECKING_LAND: &str = "Checking the stack landing";
 pub const STACK_LAND_PREVIEW_FAILED: &str = "Could not preview landing the stack";
 pub const STACK_LAND_FAILED: &str = "Could not land the stack";
 pub const STACK_LAND_STOPPED: &str = "Landing the stack stopped";
@@ -807,6 +806,17 @@ pub const STACK_LAND_CLOSED: &str = "Closed";
 pub const STACK_LAND_NOT_MERGED: &str = "Not merged";
 pub const STACK_LAND_UNCERTAIN: &str = "Uncertain";
 pub const STACK_LAND_PENDING: &str = "Waiting";
+pub const STACK_LAND_STOPPED_CHIP: &str = "Stopped";
+pub const STACK_LAND_UNSTACK: &str = "leaves the native stack";
+pub const STACK_LAND_ENQUEUE: &str = "joins the merge queue";
+pub const STACK_LAND_CLOSE: &str = "is closed";
+pub const STACK_LAND_NO_WRITES: &str = "No pull request is changed";
+pub const STACK_ACTION_MARK_MERGED: &str = "Mark as merged";
+pub const STACK_CONFIRM_MARK_MERGED_TITLE: &str = "Mark this layer as merged?";
+pub const STACK_CONFIRM_MARK_MERGED_WARNING: &str = "Only do this if the trunk already has this \
+    change. The layer leaves the stack and the next restack replays the layers above without it.";
+pub const JOB_MARKING_MERGED: &str = "Marking the layer as merged";
+pub const STACK_MARK_MERGED_FAILED: &str = "Could not mark the layer as merged";
 
 pub fn stack_land_queued(position: Option<i64>) -> String {
     match position {
@@ -819,8 +829,20 @@ pub fn stack_land_number(number: u64) -> String {
     format!("#{number}")
 }
 
-pub fn stack_land_base(base: &str) -> String {
-    format!("base {base}")
+pub fn stack_land_retarget(trunk: &str) -> String {
+    format!("moves its base to {trunk}")
+}
+
+pub fn stack_land_subject(repository: &str, stack: &str) -> String {
+    format!("{repository}: {stack}")
+}
+
+pub fn stack_land_stop(reason: &str) -> String {
+    format!("Then it stops: {reason}")
+}
+
+pub fn stack_mark_merged_subject(branch: &str, head: &str, trunk: &str) -> String {
+    format!("{branch}, merged at commit {head} into {trunk}")
 }
 
 pub fn stack_land_target(trunk: &str) -> String {

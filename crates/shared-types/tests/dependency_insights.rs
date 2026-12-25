@@ -73,6 +73,7 @@ fn sample_insight() -> DependencyInsight {
             raw: "^1.3.0".to_owned(),
             span: Some(SourceSpan { byte_start: 42, byte_end: 48, line: 7, column: 5 }),
             kind: ConstraintKind::Caret,
+            section: None,
         },
         resolved: Some(ResolvedVersion {
             version: "1.3.4".to_owned(),

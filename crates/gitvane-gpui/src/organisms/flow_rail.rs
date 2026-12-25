@@ -64,7 +64,7 @@ fn run_row(row: ExecutionRow, on_action: &ActionHandler<FlowAction>) -> AnyEleme
         RailRowView {
             selector: flow_rail_run_id(&row.id),
             label: SharedString::from(
-                [row.title.as_str(), row.branch.as_str()].join(copy::FLOW_RUN_SEPARATOR),
+                [row.title.as_str(), row.branch.as_str()].join(copy::DOT_SEPARATOR),
             ),
             meta: Some(SharedString::from(row.started.clone())),
             detail: None,

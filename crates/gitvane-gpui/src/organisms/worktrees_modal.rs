@@ -9,9 +9,8 @@ use gpui::{
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
-    badge, button, edit_action, icon_button, meta_text, mono_text, press, press_if, scrolled_rows,
-    status_dot, text_input, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, TooltipExt, action_click, badge, button, edit_action,
+    meta_text, mono_text, press, press_if, scrolled_rows, status_dot, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -30,7 +29,7 @@ use crate::model::{
 use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
 use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
-    modal_shell,
+    modal_shell, modal_title_bar,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -90,26 +89,21 @@ fn header(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     let entries = props.entries;
     let changed = count_in(entries, WorktreeGroup::Changes);
     let stale = count_in(entries, WorktreeGroup::Stale);
-    modal_bar()
-        .child(
-            div()
-                .type_primary()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(copy::WORKTREES_MODAL_TITLE),
-        )
-        .child(badge(copy::worktrees_total(entries.len()), BadgeTone::Neutral))
-        .children(
-            (changed > 0).then(|| badge(copy::worktrees_with_changes(changed), BadgeTone::Neutral)),
-        )
-        .children((stale > 0).then(|| badge(copy::worktrees_stale(stale), BadgeTone::Neutral)))
-        .child(div().flex_1())
-        .child(icon_button(
-            WORKTREES_CLOSE_ID,
-            IconName::X,
-            copy::WORKTREES_CLOSE,
-            IconButtonKind::Chrome,
-            press(action_click(on_action, WorktreeModalAction::Manage(ManagementAction::Close))),
-        ))
+    let badges = [
+        Some(copy::worktrees_total(entries.len())),
+        (changed > 0).then(|| copy::worktrees_with_changes(changed)),
+        (stale > 0).then(|| copy::worktrees_stale(stale)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|text| badge(text, BadgeTone::Neutral));
+    modal_title_bar(
+        copy::WORKTREES_MODAL_TITLE,
+        badges,
+        WORKTREES_CLOSE_ID,
+        copy::WORKTREES_CLOSE,
+        press(action_click(on_action, WorktreeModalAction::Manage(ManagementAction::Close))),
+    )
 }
 
 fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {

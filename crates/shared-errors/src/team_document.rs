@@ -60,6 +60,10 @@ pub enum TeamDocumentRejection {
     UndeclaredContainer,
     #[error("team document thread is unknown")]
     UnknownThread,
+    #[error("team document note is unknown")]
+    UnknownNote,
+    #[error("team document deletes a record that only its author may replace")]
+    ForeignDeletion,
     #[error("team document schema version is newer than this build supports")]
     UnsupportedSchema,
     #[error("team document record key is malformed")]

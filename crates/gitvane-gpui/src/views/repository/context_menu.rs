@@ -28,10 +28,11 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, OperationRefusal,
-    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
-    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
+    CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
+    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
+    NoteLine, OperationRefusal, ReviewTarget, TipCommit, apply_patch_plan, items as context_items,
+    mutation_unavailable_reason, names_folder, names_remote, push_warning_lines, saved_view_id,
+    short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -262,6 +263,7 @@ impl RepositoryView {
                 checkout: self.shown_path(),
             })
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        self.load_code_notes(cx);
         self.open_context_menu(target, position, cx);
     }
 
@@ -558,6 +560,7 @@ impl RepositoryView {
             .file(index)
             .map(|file| ContextTarget::File { index, path: file.path.to_string() })
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        self.load_code_notes(cx);
         self.open_context_menu(target, position, cx);
     }
 
@@ -573,6 +576,20 @@ impl RepositoryView {
             .map(|path| ContextTarget::ReviewFile(path.to_owned()))
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
+    }
+
+    pub(super) fn open_diff_line_menu(
+        &mut self,
+        file: usize,
+        line: u32,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.diff.new_path(file).map(|path| {
+            let blob = self.diff.new_blob_oid(file).map(str::to_owned);
+            ContextTarget::DiffLine(NoteLine { path: path.to_owned(), line, blob })
+        });
+        self.open_context_menu(target.ok_or(copy::REFUSAL_TARGET_CHANGED), position, cx);
     }
 
     pub(super) fn open_issue_menu(
@@ -814,6 +831,8 @@ impl RepositoryView {
                 self.open_working_file(path, WorkdirFileAction::Reveal, cx)
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
+            ContextEffect::FileNotes(path) => self.open_code_notes(path, None, cx),
+            ContextEffect::AddNote(line) => self.add_note_on_line(line, cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
             ContextEffect::Surface(surface) => self.open_surface(surface, cx),
             ContextEffect::Management(action) => self.management_action(action, cx),
@@ -873,9 +892,18 @@ impl RepositoryView {
             enabled_flags(self.context.picker().map(|picker| picker.entry_count()), &items);
         self.context.seed_highlight(&enabled);
         let registry = cx.global::<ShortcutRegistry>();
+        let notes = self.context.target().and_then(|target| match target {
+            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. } => {
+                self.code_notes.model.count(path)
+            }
+            _ => None,
+        });
         let items: Vec<(ContextItem, Option<SharedString>)> = items
             .into_iter()
-            .map(|item| {
+            .map(|mut item| {
+                if item.command == ContextCommand::FileNotes {
+                    item.count = notes;
+                }
                 let chord = item.command.shortcut_id().and_then(|id| registry.chord_label(id));
                 (item, chord)
             })

@@ -97,6 +97,11 @@ const SECRET_KEYS: [&str; 15] = [
     "auth_token",
     "api_token",
 ];
+const ENVIRONMENT_KEYS: [&str; 4] = ["PASS", "PASSPHRASE", "PWD", "TOKEN"];
+const ENVIRONMENT_JOINER: char = '_';
+const CONFIG_FILE_SUFFIXES: [&str; 8] =
+    [".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties"];
+const LOCATION_STARTS: [char; 2] = ['/', '.'];
 const SECRET_MIN_BYTES: usize = 8;
 const GENERATED_MIN_BYTES: usize = 20;
 const VALUE_SCAN_BYTES: usize = 256;
@@ -150,6 +155,13 @@ const TYPE_WORDS: [&str; 45] = [
     "value",
     "x25519",
 ];
+const WORD_SEPARATORS: [char; 7] = ['_', '-', '.', '/', ':', '[', ']'];
+const ORDINARY_WORD_MAX_LETTERS: usize = 24;
+const ORDINARY_WORD_MAX_DIGITS: usize = 5;
+const TYPE_SEPARATOR: char = ':';
+const TYPE_SCAN_BYTES: usize = 64;
+const TYPE_ENDS: [char; 7] = ['(', ')', '{', '}', ';', '"', '='];
+const LITERAL_MARKS: [char; 3] = ['b', 'r', '#'];
 const REFERENCE_STARTS: [char; 3] = ['$', '<', '{'];
 const PATH_JOINER: &str = "::";
 const DIFF_MARKS: [char; 3] = ['+', '-', ' '];
@@ -237,7 +249,10 @@ pub(crate) fn secret_hunk_lines(lines: &[&str], key_in_file: bool) -> Vec<bool> 
 fn holds_token(line: &str) -> bool {
     line.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))).any(|word| {
         word.len() >= TOKEN_MIN_BYTES
-            && TOKEN_PREFIXES.iter().any(|prefix| word.starts_with(prefix))
+            && TOKEN_PREFIXES
+                .iter()
+                .filter_map(|prefix| word.strip_prefix(prefix))
+                .any(|rest| !is_lowercase_name(rest))
     })
 }
 
@@ -254,20 +269,137 @@ fn holds_url_password(line: &str) -> bool {
 fn holds_assigned(line: &str) -> bool {
     line.match_indices(ASSIGNMENTS).any(|(at, operator)| {
         let before = &line[..at];
+        let rest = &line[at + operator.len()..];
+        if operator.starts_with(BARE_ASSIGNMENT)
+            && typed_name(before).is_some_and(|name| is_typed_secret(name, rest))
+        {
+            return true;
+        }
         let name = before.trim_end();
+        let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
         let key = name.trim_end_matches(QUOTES);
+        if holds_environment_secret(key, bare, rest) {
+            return true;
+        }
         let password = ends_with_key(key, &PASSWORD_KEYS);
         let secret = ends_with_key(key, &SECRET_KEYS);
         if !password && !secret {
             return false;
         }
-        let rest = &line[at + operator.len()..];
-        let bare = operator.starts_with(BARE_ASSIGNMENT) && name.len() == before.len();
         let value = scanned(rest.trim_start());
         (bare && is_bare_password(scanned(rest)))
             || (password && is_literal_password(value))
             || (secret && is_literal_secret(key, value))
     })
+}
+
+fn environment_word(key: &str) -> Option<&str> {
+    let word =
+        key.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != ENVIRONMENT_JOINER).next()?;
+    ENVIRONMENT_KEYS
+        .iter()
+        .filter(|key| ends_with_key(word, &[**key]))
+        .map(|key| &word[..word.len() - key.len()])
+        .any(|before| before.is_empty() || before.ends_with(ENVIRONMENT_JOINER))
+        .then_some(word)
+}
+
+fn assigned_literal(value: &str) -> Option<&str> {
+    let literal = match value.strip_prefix(QUOTES) {
+        Some(quoted) => quoted.split(QUOTES).next(),
+        None => value.split_whitespace().next(),
+    };
+    literal.filter(|literal| !literal.starts_with(REFERENCE_STARTS))
+}
+
+fn holds_environment_secret(key: &str, bare: bool, rest: &str) -> bool {
+    let value = scanned(rest.trim_start());
+    let word =
+        environment_word(key).filter(|word| !word.contains(|c: char| c.is_ascii_lowercase()));
+    let (Some(word), Some(literal)) = (word, assigned_literal(value)) else { return false };
+    if bare {
+        is_bare_password(scanned(rest)) || is_literal_password(value)
+    } else {
+        word.contains(ENVIRONMENT_JOINER) && is_literal_password(value) && has_digit(literal)
+    }
+}
+
+fn is_config_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    CONFIG_FILE_SUFFIXES.iter().any(|suffix| path.ends_with(suffix))
+        || path
+            .rsplit(PATH_SEPARATOR)
+            .next()
+            .is_some_and(|name| name.starts_with(ENVIRONMENT_FILE_PREFIX))
+}
+
+pub fn holds_config_secret(path: &str, lines: &[&str]) -> bool {
+    is_config_path(path)
+        && lines.iter().any(|line| {
+            line.match_indices(ASSIGNMENTS).any(|(at, operator)| {
+                let key = line[..at].trim_end().trim_end_matches(QUOTES);
+                let value = scanned(line[at + operator.len()..].trim_start());
+                environment_word(key).is_some()
+                    && is_literal_password(value)
+                    && assigned_literal(value).is_some_and(|literal| {
+                        has_digit(literal)
+                            && literal.contains(char::is_alphabetic)
+                            && !literal.starts_with(LOCATION_STARTS)
+                            && !literal.contains(URL_SCHEME_END)
+                    })
+            })
+        })
+}
+
+fn typed_name(before: &str) -> Option<&str> {
+    let start = before.floor_char_boundary(before.len().saturating_sub(TYPE_SCAN_BYTES));
+    let (at, _) = before[start..].rmatch_indices(TYPE_SEPARATOR).find(|(at, _)| {
+        !before[..start + at].ends_with(TYPE_SEPARATOR)
+            && !before[start + at + 1..].starts_with(TYPE_SEPARATOR)
+    })?;
+    let (name, annotation) = before.split_at(start + at);
+    (!annotation.contains(TYPE_ENDS)).then(|| name.trim_end())
+}
+
+fn is_typed_secret(name: &str, rest: &str) -> bool {
+    let password = ends_with_key(name, &PASSWORD_KEYS);
+    if !password && !ends_with_key(name, &SECRET_KEYS) {
+        return false;
+    }
+    let shortest = if password { PASSWORD_MIN_BYTES } else { SECRET_MIN_BYTES };
+    scanned(rest.trim_start())
+        .trim_start_matches(LITERAL_MARKS)
+        .strip_prefix(QUOTES)
+        .and_then(|quoted| quoted.split(QUOTES).next())
+        .is_some_and(|literal| {
+            literal.len() >= shortest
+                && !literal.contains(char::is_whitespace)
+                && !literal.starts_with(REFERENCE_STARTS)
+                && (!is_ordinary(literal) || (password && has_digit(literal)))
+        })
+}
+
+fn is_ordinary(literal: &str) -> bool {
+    is_plain_word(literal)
+        || !literal.contains(char::is_alphanumeric)
+        || literal.split(WORD_SEPARATORS).filter(|word| !word.is_empty()).all(|word| {
+            let parts = if is_mixed(word) { word_parts(word) } else { vec![word] };
+            parts.iter().all(|part| is_ordinary_word(part))
+                && (parts.len() == 1 || parts.len() * WORD_MIN_BYTES <= word.len())
+        })
+}
+
+fn is_ordinary_word(word: &str) -> bool {
+    let letters = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    letters.len() <= ORDINARY_WORD_MAX_LETTERS
+        && word.len() - letters.len() <= ORDINARY_WORD_MAX_DIGITS
+        && letters.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
+fn is_lowercase_name(text: &str) -> bool {
+    text.contains(NAME_JOINERS)
+        && !text.contains(|c: char| c.is_ascii_uppercase())
+        && is_ordinary(text)
 }
 
 fn ends_with_key(name: &str, keys: &[&str]) -> bool {

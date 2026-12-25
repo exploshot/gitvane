@@ -27,6 +27,8 @@ use options::{
     PullRequestState, RepositoryPermission, RepositoryRuleType,
 };
 
+const REMOVED_BY_MERGE: &str = "merged";
+
 const MERGE_UNAVAILABLE: &str = "the requested merge action is unavailable";
 const RECEIPT_MISMATCH: &str = "merge action receipt";
 const INCOMPLETE_RULES: &str = "incomplete branch rules";
@@ -248,13 +250,33 @@ impl GithubAdapter {
             });
         }
         if let Some(merge_commit) = pull.merge_commit {
-            return Ok(MergeQueueStanding::Merged { commit: merge_commit.oid });
+            use standing::PullRequestQueueStandingRepositoryPullRequestQueueEventsNodes as Queue;
+            let commit = merge_commit.oid;
+            let events =
+                pull.queue_events.nodes.ok_or_else(|| wire::rejected("queueEvents.nodes"))?;
+            return Ok(match events.into_iter().flatten().last() {
+                Some(Queue::AddedToMergeQueueEvent) => {
+                    MergeQueueStanding::MergedUnsettled { commit }
+                }
+                Some(Queue::RemovedFromMergeQueueEvent(event))
+                    if event.reason.as_deref() == Some(REMOVED_BY_MERGE) =>
+                {
+                    MergeQueueStanding::Merged { commit }
+                }
+                Some(Queue::RemovedFromMergeQueueEvent(event)) => {
+                    MergeQueueStanding::MergedUnproven { commit, removal: event.reason }
+                }
+                _ => MergeQueueStanding::MergedUnproven { commit, removal: None },
+            });
         }
         let events =
             pull.timeline_items.nodes.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
         if let Some(Event::RemovedFromMergeQueueEvent(event)) = events.into_iter().flatten().last()
         {
-            return Ok(MergeQueueStanding::Removed { reason: event.reason });
+            return Ok(match event.reason.as_deref() {
+                Some(REMOVED_BY_MERGE) => MergeQueueStanding::Merging,
+                _ => MergeQueueStanding::Removed { reason: event.reason },
+            });
         }
         if matches!(pull.mergeable, Mergeable::CONFLICTING) {
             return Ok(MergeQueueStanding::Conflicting);

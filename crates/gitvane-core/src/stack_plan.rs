@@ -9,7 +9,7 @@ use shared_types::{
 };
 
 use crate::stack_commands::{
-    StackJobContext, StackServices, create_stack_impl, path_to_utf8_owned, stacks_for_repository,
+    StackServices, create_stack_impl, path_to_utf8_owned, stacks_for_repository,
 };
 
 pub const STACK_NAME_MAX_CHARS: usize = 128;
@@ -35,7 +35,6 @@ pub fn create_stack_from_plan_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
     canonical: PathBuf,
-    job_context: &dyn StackJobContext,
 ) -> Result<Stack> {
     let repo_path = path_to_utf8_owned(&canonical)?;
     let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
@@ -54,10 +53,9 @@ pub fn create_stack_from_plan_impl(
     let persisted = persist_plan(
         services,
         &store,
-        &PlanCreation { identity: &identity, repo_path: &repo_path, titles: &titles },
+        &PlanCreation { identity: &identity, titles: &titles },
         stack,
         canonical,
-        job_context,
     );
     persisted.map_err(|error| {
         match roll_back(&store, &identity, &repo_path, &draft, &materialized, &titles) {
@@ -69,7 +67,6 @@ pub fn create_stack_from_plan_impl(
 
 struct PlanCreation<'a> {
     identity: &'a str,
-    repo_path: &'a str,
     titles: &'a [(String, String)],
 }
 
@@ -79,18 +76,10 @@ fn persist_plan(
     creation: &PlanCreation<'_>,
     stack: Stack,
     canonical: PathBuf,
-    job_context: &dyn StackJobContext,
 ) -> Result<Stack> {
     store::save_stack_plan_titles(store, creation.identity, creation.titles)?;
     store::discard_stack_plan_draft(store, creation.identity)?;
-    create_stack_impl(
-        services,
-        Arc::clone(store),
-        creation.repo_path.to_string(),
-        stack,
-        canonical,
-        job_context,
-    )
+    create_stack_impl(services, Arc::clone(store), stack, canonical)
 }
 
 fn rollback_failure(

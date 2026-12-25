@@ -326,11 +326,7 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dim
         selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.id),
         kind: &kind,
         label: if far { &kind } else { &node.title },
-        meta: waits_on
-            .into_iter()
-            .chain(facts)
-            .collect::<Vec<_>>()
-            .join(copy::MULTIPLAN_META_SEPARATOR),
+        meta: waits_on.into_iter().chain(facts).collect::<Vec<_>>().join(copy::DOT_SEPARATOR),
         accent: tone.color(),
         bar: true,
         rect,

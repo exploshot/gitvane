@@ -1,12 +1,20 @@
-use gpui::{Context, Entity, SvgRenderer};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use gpui::{App, AsyncApp, Context, Entity, SvgRenderer, WeakEntity};
 use shared_errors::Result;
-use shared_types::UassetSummaryRead;
+use shared_types::{LfsDownloadRequest, LfsPreviewUse, UassetSummaryRead};
 
 use crate::copy;
-use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
+use crate::jobs::{
+    BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with, track_lfs_download,
+};
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
-use crate::model::{DiffEffect, DiffModel, LoadedImage, PictureId};
-use crate::runtime::RuntimeFuture;
+use crate::model::{DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId};
+use crate::organisms::LfsConsent;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
 const IMAGE_MESSAGE_GROUP: &str = "image-load:";
 const UASSET_MESSAGE_GROUP: &str = "uasset-load:";
@@ -54,7 +62,7 @@ pub(super) fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
     }
 }
 
-pub(super) fn load_diff_images<V: 'static>(
+fn load_diff_images<V: 'static>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     generation: u64,
@@ -79,7 +87,7 @@ pub(super) fn load_diff_images<V: 'static>(
     );
 }
 
-pub(super) fn load_diff_uassets<V: 'static>(
+fn load_diff_uassets<V: 'static>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     generation: u64,
@@ -102,4 +110,248 @@ pub(super) fn load_diff_uassets<V: 'static>(
         (generation, diff),
         cx,
     );
+}
+
+pub(super) trait DiffMediaHost: Sized + 'static {
+    type Slot: Copy + 'static;
+
+    fn media_diff(&self, slot: Self::Slot) -> &DiffModel;
+    fn media_diff_mut(&mut self, slot: Self::Slot) -> &mut DiffModel;
+    fn media_path(&self) -> Option<PathBuf>;
+    fn media_services(
+        &self,
+    ) -> (&RepositoryRuntime, &Entity<BackgroundJobs>, &Entity<MessageCentre>);
+    fn lfs_consent_slot(&mut self) -> &mut Option<LfsConsent>;
+    fn lfs_text_found(&mut self, slot: Self::Slot, cx: &mut Context<Self>);
+
+    fn load_images(
+        &mut self,
+        path: PathBuf,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) {
+        let pictures = self.media_diff(slot).pending_images();
+        self.load_pictures(path, pictures, generation, slot, cx);
+    }
+
+    fn load_pictures(
+        &mut self,
+        path: PathBuf,
+        pictures: Vec<PictureId>,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) {
+        let renderer = cx.svg_renderer();
+        let wanted = self.media_diff(slot).wanted();
+        let (runtime, jobs, messages) = self.media_services();
+        let loads = pictures
+            .into_iter()
+            .map(|picture| {
+                let (path, renderer) = (path.clone(), renderer.clone());
+                let loading = runtime.image_blob(path, picture.clone(), wanted.clone(), renderer);
+                (picture, loading)
+            })
+            .collect();
+        load_diff_images(
+            jobs,
+            messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.media_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn load_uassets(
+        &mut self,
+        path: PathBuf,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) {
+        let blobs = self.media_diff(slot).pending_uassets();
+        self.load_uasset_blobs(path, blobs, generation, slot, cx);
+    }
+
+    fn load_uasset_blobs<I>(
+        &mut self,
+        path: PathBuf,
+        blobs: I,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) where
+        I: IntoIterator<Item = (String, shared_types::DiffBlob)>,
+    {
+        let (runtime, jobs, messages) = self.media_services();
+        let loads = blobs
+            .into_iter()
+            .map(|(key, source)| (key, runtime.uasset_summary(path.clone(), source)))
+            .collect();
+        load_diff_uassets(
+            jobs,
+            messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.media_diff_mut(slot),
+            cx,
+        );
+    }
+
+    fn apply_lfs_download(
+        &mut self,
+        slot: Self::Slot,
+        oid: &str,
+        preview: LfsPreviewUse,
+        size: u64,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.media_diff(slot).generation();
+        match preview {
+            LfsPreviewUse::Image => {
+                let pictures: Vec<PictureId> = self
+                    .media_diff(slot)
+                    .pending_images()
+                    .into_iter()
+                    .filter(|picture| picture.oid == oid)
+                    .collect();
+                for picture in &pictures {
+                    self.media_diff_mut(slot).reset_image(picture);
+                }
+                self.load_pictures(path, pictures, generation, slot, cx);
+            }
+            LfsPreviewUse::Uasset => {
+                let found = self
+                    .media_diff(slot)
+                    .pending_uassets()
+                    .into_iter()
+                    .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
+                let Some((key, source)) = found else {
+                    return;
+                };
+                self.media_diff_mut(slot).reset_uasset(&key);
+                self.load_uasset_blobs(path, [(key, source)], generation, slot, cx);
+            }
+            LfsPreviewUse::Text => {
+                if self.media_diff_mut(slot).mark_lfs_found(oid, size) {
+                    self.lfs_text_found(slot, cx);
+                }
+            }
+        }
+    }
+
+    fn start_lfs_download(
+        &mut self,
+        slot: Self::Slot,
+        target: LfsDownloadTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let request = LfsDownloadRequest {
+            blob_oid: target.oid.clone(),
+            remote_name: None,
+            preview: target.preview,
+            allow_server: None,
+            allow_storage: None,
+        };
+        self.start_lfs_download_request(slot, target, request, cx);
+    }
+
+    fn start_lfs_download_request(
+        &mut self,
+        slot: Self::Slot,
+        target: LfsDownloadTarget,
+        request: LfsDownloadRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.media_path() else {
+            return;
+        };
+        if self.media_diff(slot).is_downloading_lfs(&target.oid) {
+            return;
+        }
+        self.media_diff_mut(slot).set_downloading_lfs(target.oid.clone(), true);
+        cx.notify();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let canceller: JobCanceller = {
+            let cancelled = Arc::clone(&cancelled);
+            Rc::new(move |_id: u64, _cx: &mut App| cancelled.store(true, Ordering::SeqCst))
+        };
+        let bytes = Arc::new(AtomicU64::new(0));
+        let (runtime, jobs, messages) = self.media_services();
+        let loading = runtime.download_lfs_object(
+            path.clone(),
+            request.clone(),
+            cancelled,
+            Arc::clone(&bytes),
+        );
+        let (jobs, messages) = (jobs.clone(), messages.clone());
+        let oid = target.oid.clone();
+        let preview = target.preview;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track_lfs_download(&jobs, &messages, canceller, loading, (bytes, target.bytes), cx)
+                    .await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if !view.media_diff(slot).is_downloading_lfs(&oid) {
+                    return;
+                }
+                view.media_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
+                match outcome {
+                    Ok(result) => {
+                        view.apply_lfs_download(slot, &oid, preview, result.size, path, cx)
+                    }
+                    Err(error) if is_cancelled(&error) => {}
+                    Err(error) => {
+                        let weak = cx.weak_entity();
+                        let retry_target = target.clone();
+                        let retry_path = path.clone();
+                        let on_decide =
+                            Rc::new(move |request: Option<LfsDownloadRequest>, cx: &mut App| {
+                                if let Some(entity) = weak.upgrade() {
+                                    entity.update(cx, |view, cx| {
+                                        *view.lfs_consent_slot() = None;
+                                        if let Some(request) = request
+                                            && view.media_path().as_ref() == Some(&retry_path)
+                                        {
+                                            view.start_lfs_download_request(
+                                                slot,
+                                                retry_target.clone(),
+                                                request,
+                                                cx,
+                                            );
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        let Some(detail) = LfsConsent::show_or_explain(
+                            view.lfs_consent_slot(),
+                            &error,
+                            &request,
+                            on_decide,
+                            cx,
+                        ) else {
+                            cx.notify();
+                            return;
+                        };
+                        let key = MessageKey::bare(
+                            format!("lfs-download:{oid}"),
+                            MessageKind::LfsDownloadFailed,
+                        );
+                        messages.update(cx, |messages, cx| {
+                            messages.push_keyed(key, copy::LFS_DOWNLOAD_FAILED, Some(detail), cx)
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }

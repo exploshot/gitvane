@@ -1,5 +1,6 @@
+use super::DOT_SEPARATOR;
+
 pub const WORKING_TITLE: &str = "Working tree";
-pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
 pub const WORKTREE_STATE_MISMATCH: &str = "The worktree state read did not match the request";
@@ -117,5 +118,5 @@ pub fn identity_line(name: &str, email: &str) -> String {
 }
 
 pub fn worktree_title(name: &str) -> String {
-    format!("{WORKING_TITLE}{WORKTREE_TITLE_SEPARATOR}{name}")
+    format!("{WORKING_TITLE}{DOT_SEPARATOR}{name}")
 }

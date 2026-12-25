@@ -11,6 +11,8 @@ use super::{
 };
 use crate::error::store_err;
 
+type DecodedRecord<V> = (RecordKey, Result<Record<V>, Error>);
+
 pub struct Snapshot {
     transaction: ReadTransaction,
     reads: Mutex<Vec<RangeRead>>,
@@ -119,6 +121,19 @@ impl Snapshot {
         prefix: &RecordKey,
     ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
         self.scan_prefix_from(keyspace, prefix, prefix, usize::MAX)
+    }
+
+    pub fn scan_each<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<Vec<DecodedRecord<V>>, Error> {
+        let mut records = Vec::new();
+        self.walk_prefix(keyspace, prefix, prefix, |record_key, value| {
+            records.push((RecordKey::from_encoded(record_key), keyspace.decode_record(value)));
+            Ok(true)
+        })?;
+        Ok(records)
     }
 
     pub fn scan_values<V: DeserializeOwned>(

@@ -27,6 +27,8 @@ pub use commit_churn::commit_churn;
 mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
+mod commit_message_rules;
+pub use commit_message_rules::commit_message_rules;
 mod bundle;
 mod bundle_file;
 mod caller_config;
@@ -201,7 +203,7 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature,
+    EMPTY_INDEX, amend_commit, author_signature_at, create_commit, current_author_signature,
     get_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
@@ -390,7 +392,7 @@ pub use review_diff::{
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
-    resolve_head_commit, resolve_merge_base, resolve_revision,
+    is_shallow_repository, resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
@@ -436,7 +438,7 @@ pub use team_document_refs::{
 };
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
-    list_tree, scan_tree,
+    list_tree, scan_tree, working_blob_oid,
 };
 pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
 pub use undo::{

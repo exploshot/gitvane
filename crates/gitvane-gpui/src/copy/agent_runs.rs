@@ -1,13 +1,13 @@
+use super::DOT_SEPARATOR;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
-pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
 pub fn agent_runs_ledger(total: usize, running: usize, attention: usize, queued: usize) -> String {
     let total = super::plural(total, "run", "runs");
     let attention = super::plural(attention, "needs you", "need you");
-    let separator = AGENT_RUNS_SEPARATOR;
+    let separator = DOT_SEPARATOR;
     format!(
         "{total}{separator}{running} running{separator}{attention}{separator}\
          {queued} queued"
@@ -158,11 +158,11 @@ pub const AGENT_RUN_FACT_REASON: &str = "Reason";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
-    format!("{owner}{AGENT_RUNS_SEPARATOR}{task}")
+    format!("{owner}{DOT_SEPARATOR}{task}")
 }
 
 pub fn agent_runs_worktree_fact(path: &str, availability: &str) -> String {
-    format!("{path}{AGENT_RUNS_SEPARATOR}{availability}")
+    format!("{path}{DOT_SEPARATOR}{availability}")
 }
 
 pub const AGENT_RUN_WORKTREE_NONE: &str = "No worktree";
@@ -398,7 +398,7 @@ pub fn agent_runs_partial_artifacts(count: usize) -> String {
 }
 
 pub fn agent_runs_user_layer(name: &str, digest: &str) -> String {
-    format!("Attached user layer: {name}{AGENT_RUNS_SEPARATOR}{digest}")
+    format!("Attached user layer: {name}{DOT_SEPARATOR}{digest}")
 }
 
 pub fn agent_runs_artifact_digest(digest: &str) -> String {
@@ -411,20 +411,20 @@ pub fn agent_runs_dropped_lines(count: usize) -> String {
 }
 
 pub fn agent_runs_artifact_meta(size_bytes: u64, age: &str) -> String {
-    format!("{size_bytes} B{AGENT_RUNS_SEPARATOR}{age}")
+    format!("{size_bytes} B{DOT_SEPARATOR}{age}")
 }
 
 pub fn agent_runs_egress_denial(host: &str, port: Option<u16>, reason: &str, count: u64) -> String {
     match port {
         Some(port) => {
-            format!("{host}:{port}{AGENT_RUNS_SEPARATOR}{reason}{AGENT_RUNS_SEPARATOR}{count}x")
+            format!("{host}:{port}{DOT_SEPARATOR}{reason}{DOT_SEPARATOR}{count}x")
         }
-        None => format!("{host}{AGENT_RUNS_SEPARATOR}{reason}{AGENT_RUNS_SEPARATOR}{count}x"),
+        None => format!("{host}{DOT_SEPARATOR}{reason}{DOT_SEPARATOR}{count}x"),
     }
 }
 
 pub fn agent_runs_egress_allowed(host: &str, status: u16, elapsed_ms: u64) -> String {
-    format!("{host}{AGENT_RUNS_SEPARATOR}{status}{AGENT_RUNS_SEPARATOR}{elapsed_ms} ms")
+    format!("{host}{DOT_SEPARATOR}{status}{DOT_SEPARATOR}{elapsed_ms} ms")
 }
 
 pub fn agent_runs_egress_overflow(count: u64) -> String {

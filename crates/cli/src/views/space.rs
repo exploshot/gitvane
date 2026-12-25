@@ -363,9 +363,16 @@ pub fn linked_elsewhere(space: &str) -> String {
     )
 }
 
-pub fn linked(documents: usize) -> String {
+pub fn linked(outcome: &LinkOutcome) -> String {
+    let documents = outcome.documents;
+    let notes = if outcome.notes_elsewhere {
+        "Notes on code are not shared from here: another clone with the same history owns them\n"
+    } else {
+        ""
+    };
     format!(
-        "Linked the repository; {documents} existing reviews and its programmes will be shared\n"
+        "Linked the repository; {documents} existing reviews and its programmes will be shared\n\
+         {notes}"
     )
 }
 

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::recover_lock;
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
     self, OsTrackerCredentialStore, PreviewCache, PreviewFetcher, PreviewGeneration,
@@ -562,10 +563,7 @@ fn validate_preview_request_id(request_id: &str) -> Result<(), Error> {
 
 impl Drop for PreviewRequestGuard<'_> {
     fn drop(&mut self) {
-        let mut requests = match self.service.preview_requests.lock() {
-            Ok(requests) => requests,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut requests = recover_lock(&self.service.preview_requests);
         let _ = requests.active.remove(&self.request_id);
     }
 }

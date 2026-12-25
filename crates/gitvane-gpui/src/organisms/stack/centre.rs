@@ -20,7 +20,7 @@ use crate::element_ids::{
     STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
-    STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_STOP_LANDING_ID, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
     STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_attention_action_id, stack_attention_id,
     stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
@@ -194,6 +194,13 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 STACK_PREVIEW_SUBMISSION_ID,
                 copy::STACK_ACTION_SUBMIT_MORE,
                 action_press(on_action, StackAction::PreviewSubmission),
+            )
+        }))
+        .children(sections.can_stop_landing.then(|| {
+            stack_button(
+                STACK_STOP_LANDING_ID,
+                copy::STACK_ACTION_STOP_LANDING,
+                action_press(on_action, StackAction::StopLanding),
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {

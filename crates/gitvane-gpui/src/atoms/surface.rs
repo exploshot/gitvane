@@ -87,9 +87,13 @@ pub fn inline_row() -> Div {
 }
 
 pub fn toolbar_divider() -> Div {
+    vertical_divider(theme::TOOLBAR_DIVIDER_HEIGHT_PX)
+}
+
+pub fn vertical_divider(height_px: f32) -> Div {
     div()
         .flex_none()
         .w(px(theme::PANEL_BORDER_PX))
-        .h(px(theme::TOOLBAR_DIVIDER_HEIGHT_PX))
+        .h(px(height_px))
         .bg(rgb(theme::palette().border))
 }

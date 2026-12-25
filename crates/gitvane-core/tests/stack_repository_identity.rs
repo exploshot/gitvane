@@ -1,6 +1,5 @@
 use git2::{Oid, Repository};
-use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
-use shared_errors::Result;
+use gitvane_core::stack_commands::{STACK_SERVICES, create_stack_impl};
 use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
 use std::sync::Arc;
 
@@ -14,18 +13,6 @@ const STACK_ID: &str = "stack";
 const COMMIT_MESSAGE: &str = "fixture";
 const SIGNATURE_NAME: &str = "fixture";
 const SIGNATURE_EMAIL: &str = "fixture@example.com";
-
-struct JobContext;
-
-impl StackJobContext for JobContext {
-    fn cancellation_requested(&self) -> Result<bool> {
-        Ok(false)
-    }
-
-    fn complete_safe_point_cancellation(&self) -> Result<()> {
-        Ok(())
-    }
-}
 
 fn commit(repository: &Repository, parent: Option<Oid>) -> Oid {
     let signature = test_support::signature(SIGNATURE_NAME, SIGNATURE_EMAIL);
@@ -80,14 +67,7 @@ async fn stack_creation_validates_the_admitted_repository_path() {
     };
     let store =
         Arc::new(store::open_app_sql_store(&root.path().join(STORE_DIRECTORY)).expect("store"));
-    let result = create_stack_impl(
-        &STACK_SERVICES,
-        store,
-        alias_path.to_str().expect("alias is UTF-8").to_string(),
-        stack,
-        admitted_path,
-        &JobContext,
-    );
+    let result = create_stack_impl(&STACK_SERVICES, store, stack, admitted_path);
 
     assert!(result.is_err());
     drop(repository_a);

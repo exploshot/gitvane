@@ -680,7 +680,7 @@ pub fn process_group_kill_result(result: std::result::Result<(), Errno>) -> Resu
     }
 }
 
-fn missing(request: &CredentialRequest) -> Error {
+pub(crate) fn missing(request: &CredentialRequest) -> Error {
     Error::MissingCredential {
         host: request.remote().host().to_owned(),
         username: request.username_from_url().map(str::to_owned),

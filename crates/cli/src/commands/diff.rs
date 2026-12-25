@@ -263,6 +263,7 @@ async fn path_is_known(
             tree_path_is_known(target, new_sha, path).await?
         }
         DiffTarget::TreeToWorkdir { sha } => tree_path_is_known(target, sha, path).await?,
+        DiffTarget::TreeToIndex { old_sha } => tree_path_is_known(target, old_sha, path).await?,
         DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => false,
     };
     if in_compared_tree {

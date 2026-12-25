@@ -116,6 +116,7 @@ fn credential_references_never_carry_a_secret_value() {
         (service("http://openrouter.ai/api/v1"), false),
         (service("https://localhost/v1"), false),
         (service("https://127.0.0.1/v1"), false),
+        (service("https://10.0.0.0x1/v1"), false),
         (service("https://user@openrouter.ai/v1"), false),
         (service("https://openrouter.ai/../v1"), false),
         (AccountCredentialReference::SubscriptionProfile, true),
@@ -135,7 +136,6 @@ fn credential_references_never_carry_a_secret_value() {
             false,
         ),
     ];
-    assert_eq!(cases.len(), 14);
     for (credential, accepted) in cases {
         assert_eq!(credential.validate().is_ok(), accepted, "credential {credential:?}");
     }

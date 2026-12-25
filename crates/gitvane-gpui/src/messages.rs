@@ -998,7 +998,7 @@ impl MessageCentre {
         groups: &BTreeMap<&str, Vec<String>>,
         cx: &mut Context<Self>,
     ) {
-        let prefix = format!("{scope}{}", copy::WORKTREE_TITLE_SEPARATOR);
+        let prefix = format!("{scope}{}", copy::DOT_SEPARATOR);
         self.dismiss_matching(
             |key| {
                 key.kind == MessageKind::WorktreeStatusFailed

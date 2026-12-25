@@ -449,7 +449,6 @@ impl RestackSource {
     fn plan(&self, path: &str) -> Result<(Planned, StackPreview)> {
         require_no_tracked_changes(path)?;
         let preview = preview_stack_subtree_restack_impl(
-            &STACK_SERVICES,
             path.to_owned(),
             self.stack.clone(),
             self.identity.clone(),

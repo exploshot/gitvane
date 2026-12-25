@@ -33,7 +33,7 @@ use crate::sql::review_analysis_records::{
     StoredReviewAnalysis, StoredReviewAnalysisChunk, StoredReviewAnalysisSection,
     StoredReviewComparison, StoredReviewNodeExpansion, StoredReviewPublicationState,
 };
-use crate::sql::types::{CommitOid, RecordId, StoredProviderKind};
+use crate::sql::types::{CommitOid, RecordId, StoredProviderKind, column_labels};
 
 const PUBLICATION_MANIFEST_MISSING: &str = "review analysis publication manifest is missing";
 const FILE_NODE_KIND: &str = "file";
@@ -1584,22 +1584,11 @@ fn set_review_nodes_in_scope(
     })
 }
 
-fn density_label(density: ReviewDensity) -> &'static str {
-    match density {
-        ReviewDensity::PointOne => "0.1x",
-        ReviewDensity::One => "1x",
-        ReviewDensity::Ten => "10x",
-    }
-}
-
-fn parse_density(value: &str) -> Result<ReviewDensity> {
-    match value {
-        "0.1x" => Ok(ReviewDensity::PointOne),
-        "1x" => Ok(ReviewDensity::One),
-        "10x" => Ok(ReviewDensity::Ten),
-        _ => Err(invalid(format!("review analysis density is invalid: {}", bounded_value(value)))),
-    }
-}
+column_labels!(density_label(ReviewDensity), parse_density -> ReviewDensity, |value| invalid(format!("review analysis density is invalid: {}", bounded_value(value))), {
+    PointOne => "0.1x",
+    One => "1x",
+    Ten => "10x",
+});
 
 fn node_parts(node_id: &ReviewNodeId) -> Result<(&'static str, &str, Option<&str>)> {
     match node_id {

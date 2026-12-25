@@ -1,4 +1,7 @@
-use redb::{ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
+use redb::{
+    ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle,
+    WriteTransaction,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
@@ -9,7 +12,7 @@ use crate::schema::{
     COMMIT_NODE_CACHE_TABLE, ISSUE_CACHE_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
     REGISTRY_RELEASE_CACHE_TABLE,
 };
-use crate::{GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES};
+use crate::{GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, StoreHandle};
 
 pub(crate) const GRAPH_CACHE_KIND: u8 = 0;
 pub(crate) const NODE_CACHE_KIND: u8 = 1;
@@ -71,6 +74,33 @@ pub(crate) fn initialize(transaction: &WriteTransaction) -> Result<(), Error> {
             .map_err(store_err("initialize_total", CACHE_RETENTION_SUBJECT))?;
     }
     Ok(())
+}
+
+pub(crate) fn read_entry<T>(
+    database: &StoreHandle,
+    definition: TableDefinition<&[u8], &[u8]>,
+    key: &[u8],
+    decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    let table_name = definition.name();
+    let transaction = database.begin_read().map_err(store_err("begin_read", table_name))?;
+    let table = transaction.open_table(definition).map_err(store_err("open_table", table_name))?;
+    let value = table.get(key).map_err(store_err("get", table_name))?;
+    value.map(|value| decode(value.value())).transpose()
+}
+
+pub(crate) fn commit_entry(
+    database: &StoreHandle,
+    definition: TableDefinition<&[u8], &[u8]>,
+    kind: u8,
+    repository_id: &[u8],
+    key: &[u8],
+    value: &[u8],
+) -> Result<(), Error> {
+    let table_name = definition.name();
+    let transaction = database.begin_write().map_err(store_err("begin_write", table_name))?;
+    put(&transaction, kind, repository_id, key, value)?;
+    transaction.commit().map_err(store_err("commit", table_name))
 }
 
 pub(crate) fn put(

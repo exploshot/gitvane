@@ -148,7 +148,7 @@ fn agent_history(reports: &[LocalAgentReviewReport]) -> Vec<String> {
                     copy::LOCAL_REVIEW_AGENT_HISTORY_SUGGESTIONS_SUFFIX
                 ),
             ]
-            .join(copy::LOCAL_REVIEW_AGENT_HISTORY_SEPARATOR)
+            .join(copy::DOT_SEPARATOR)
         })
         .collect()
 }

@@ -310,6 +310,7 @@ impl RepositoryView {
 
     fn after_diff_applied(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
         if slot == DiffSlot::History {
+            self.load_code_notes(cx);
             self.show_untracked_when_tracked_empty(cx);
             if let Some(title) = self.pending_file.take() {
                 self.scroll_to_file(&title, cx);
@@ -321,8 +322,8 @@ impl RepositoryView {
             self.load_dependencies(slot, cx);
         }
         let generation = self.slot_diff(slot).generation();
-        self.load_images(generation, slot, cx);
-        self.load_uassets(generation, slot, cx);
+        self.load_images(self.path.clone(), generation, slot, cx);
+        self.load_uassets(self.path.clone(), generation, slot, cx);
         self.load_sources(slot, cx);
         if slot != DiffSlot::History {
             self.refresh_review_coupling(cx);
@@ -395,242 +396,6 @@ impl RepositoryView {
                 }
             },
         );
-    }
-
-    fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
-        let renderer = cx.svg_renderer();
-        let wanted = self.slot_diff(slot).wanted();
-        let loads = self
-            .slot_diff(slot)
-            .pending_images()
-            .into_iter()
-            .map(|image| {
-                let (path, renderer) = (self.path.clone(), renderer.clone());
-                let loading =
-                    self.runtime.image_blob(path, image.clone(), wanted.clone(), renderer);
-                (image, loading)
-            })
-            .collect();
-        load_diff_images(
-            &self.jobs,
-            &self.messages,
-            generation,
-            loads,
-            move |view: &mut Self| view.slot_diff_mut(slot),
-            cx,
-        );
-    }
-
-    fn load_uassets(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
-        let loads = self
-            .slot_diff(slot)
-            .pending_uassets()
-            .into_iter()
-            .map(|(key, source)| {
-                let loading = self.runtime.uasset_summary(self.path.clone(), source);
-                (key, loading)
-            })
-            .collect();
-        load_diff_uassets(
-            &self.jobs,
-            &self.messages,
-            generation,
-            loads,
-            move |view: &mut Self| view.slot_diff_mut(slot),
-            cx,
-        );
-    }
-
-    fn reload_lfs_image(
-        &mut self,
-        slot: DiffSlot,
-        oid: &str,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let renderer = cx.svg_renderer();
-        let wanted = self.slot_diff(slot).wanted();
-        let matches: Vec<PictureId> = self
-            .slot_diff(slot)
-            .pending_images()
-            .into_iter()
-            .filter(|picture| picture.oid == oid)
-            .collect();
-        for picture in &matches {
-            self.slot_diff_mut(slot).reset_image(picture);
-        }
-        let loads = matches
-            .into_iter()
-            .map(|picture| {
-                let (path, renderer) = (self.path.clone(), renderer.clone());
-                let loading =
-                    self.runtime.image_blob(path, picture.clone(), wanted.clone(), renderer);
-                (picture, loading)
-            })
-            .collect();
-        load_diff_images(
-            &self.jobs,
-            &self.messages,
-            generation,
-            loads,
-            move |view: &mut Self| view.slot_diff_mut(slot),
-            cx,
-        );
-    }
-
-    fn reload_lfs_uasset(
-        &mut self,
-        slot: DiffSlot,
-        oid: &str,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let found = self
-            .slot_diff(slot)
-            .pending_uassets()
-            .into_iter()
-            .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
-        let Some((key, source)) = found else {
-            return;
-        };
-        self.slot_diff_mut(slot).reset_uasset(&key);
-        let loading = self.runtime.uasset_summary(self.path.clone(), source);
-        load_diff_uassets(
-            &self.jobs,
-            &self.messages,
-            generation,
-            vec![(key, loading)],
-            move |view: &mut Self| view.slot_diff_mut(slot),
-            cx,
-        );
-    }
-
-    fn apply_lfs_download(
-        &mut self,
-        slot: DiffSlot,
-        oid: &str,
-        preview: LfsPreviewUse,
-        size: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let generation = self.slot_diff(slot).generation();
-        match preview {
-            LfsPreviewUse::Image => self.reload_lfs_image(slot, oid, generation, cx),
-            LfsPreviewUse::Uasset => self.reload_lfs_uasset(slot, oid, generation, cx),
-            LfsPreviewUse::Text => {
-                if self.slot_diff_mut(slot).mark_lfs_found(oid, size) {
-                    self.reload_lfs_text(slot, cx);
-                }
-            }
-        }
-    }
-
-    pub(super) fn start_lfs_download(
-        &mut self,
-        slot: DiffSlot,
-        target: LfsDownloadTarget,
-        cx: &mut Context<Self>,
-    ) {
-        let request = LfsDownloadRequest {
-            blob_oid: target.oid.clone(),
-            remote_name: None,
-            preview: target.preview,
-            allow_server: None,
-            allow_storage: None,
-        };
-        self.start_lfs_download_request(slot, target, request, cx);
-    }
-
-    fn start_lfs_download_request(
-        &mut self,
-        slot: DiffSlot,
-        target: LfsDownloadTarget,
-        request: LfsDownloadRequest,
-        cx: &mut Context<Self>,
-    ) {
-        if self.slot_diff(slot).is_downloading_lfs(&target.oid) {
-            return;
-        }
-        self.slot_diff_mut(slot).set_downloading_lfs(target.oid.clone(), true);
-        cx.notify();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let canceller: JobCanceller = {
-            let cancelled = Arc::clone(&cancelled);
-            Rc::new(move |_id: u64, _cx: &mut App| {
-                cancelled.store(true, std::sync::atomic::Ordering::SeqCst)
-            })
-        };
-        let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let loading = self.runtime.download_lfs_object(
-            self.path.clone(),
-            request.clone(),
-            cancelled,
-            Arc::clone(&bytes),
-        );
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let oid = target.oid.clone();
-        let preview = target.preview;
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track_lfs_download(&jobs, &messages, canceller, loading, (bytes, target.bytes), cx)
-                    .await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if !view.slot_diff(slot).is_downloading_lfs(&oid) {
-                    return;
-                }
-                view.slot_diff_mut(slot).set_downloading_lfs(oid.clone(), false);
-                match outcome {
-                    Ok(result) => view.apply_lfs_download(slot, &oid, preview, result.size, cx),
-                    Err(error) if crate::jobs::is_cancelled(&error) => {}
-                    Err(error) => {
-                        let weak = cx.weak_entity();
-                        let retry_target = target.clone();
-                        let retry_path = view.path.clone();
-                        let on_decide =
-                            Rc::new(move |request: Option<LfsDownloadRequest>, cx: &mut App| {
-                                if let Some(entity) = weak.upgrade() {
-                                    entity.update(cx, |view, cx| {
-                                        view.lfs_consent = None;
-                                        if let Some(request) = request
-                                            && view.path == retry_path
-                                        {
-                                            view.start_lfs_download_request(
-                                                slot,
-                                                retry_target.clone(),
-                                                request,
-                                                cx,
-                                            );
-                                        }
-                                        cx.notify();
-                                    });
-                                }
-                            });
-                        let Some(detail) = crate::organisms::LfsConsent::show_or_explain(
-                            &mut view.lfs_consent,
-                            &error,
-                            &request,
-                            on_decide,
-                            cx,
-                        ) else {
-                            cx.notify();
-                            return;
-                        };
-                        let key = MessageKey::bare(
-                            format!("lfs-download:{oid}"),
-                            MessageKind::LfsDownloadFailed,
-                        );
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed(key, copy::LFS_DOWNLOAD_FAILED, Some(detail), cx)
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
@@ -890,5 +655,35 @@ impl RepositoryView {
             self.scoped_diff(self.path.clone(), target, Some(path))
         };
         self.refresh_diff(copy::JOB_LOADING_DIFF, loading, slot, cx);
+    }
+}
+
+impl DiffMediaHost for RepositoryView {
+    type Slot = DiffSlot;
+
+    fn media_diff(&self, slot: DiffSlot) -> &DiffModel {
+        self.slot_diff(slot)
+    }
+
+    fn media_diff_mut(&mut self, slot: DiffSlot) -> &mut DiffModel {
+        self.slot_diff_mut(slot)
+    }
+
+    fn media_path(&self) -> Option<PathBuf> {
+        Some(self.path.clone())
+    }
+
+    fn media_services(
+        &self,
+    ) -> (&RepositoryRuntime, &Entity<BackgroundJobs>, &Entity<MessageCentre>) {
+        (&self.runtime, &self.jobs, &self.messages)
+    }
+
+    fn lfs_consent_slot(&mut self) -> &mut Option<crate::organisms::LfsConsent> {
+        &mut self.lfs_consent
+    }
+
+    fn lfs_text_found(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        self.reload_lfs_text(slot, cx);
     }
 }

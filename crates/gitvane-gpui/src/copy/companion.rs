@@ -39,7 +39,6 @@ pub const COMPANION_RELAY: &str = "Relay";
 pub const COMPANION_NO_RELAY: &str = "None";
 pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of phones";
 pub const COMPANION_LIST_SEPARATOR: &str = "\n";
-pub const COMPANION_SUMMARY_SEPARATOR: &str = " · ";
 pub const COMPANION_PAIRED: &str = "Paired";
 pub const COMPANION_NONE_TITLE: &str = "No phone paired";
 pub const COMPANION_NONE_SENTENCE: &str =

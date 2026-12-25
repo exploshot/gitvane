@@ -1,7 +1,9 @@
 use crate::views::{render_table, sanitize};
 use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_commands::{LiveRefState, StaleTip};
-use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
+use gitvane_core::stack_land::{
+    StackLandAction, StackLandApproval, StackLandReceipt, StackLandState,
+};
 use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault, stack_order};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
@@ -517,11 +519,13 @@ const LAND_TITLE: &str = "Stack land preview";
 const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
 const LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. Confirming, and each later \
     land-recover, handles one layer from the bottom: it leaves the native stack, moves the pull \
-    request's base onto the trunk and adds it to the queue, which merges it.";
+    request's base onto the trunk and adds it to the queue, which merges it. \
+    `gv pr dequeue` takes a queued pull request out again and so stops the landing.";
 const LAND_RESULT_TITLE: &str = "Stack land result";
 const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
 
-pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
+pub fn land_preview(approval: &StackLandApproval, stop: Option<&str>, token: &str) -> String {
+    let preview = &approval.preview;
     let rows = preview
         .requests_bottom_to_top
         .iter()
@@ -540,6 +544,19 @@ pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
     if preview.merge_queue {
         text.push_str(&format!("\n{LAND_QUEUE_NOTE}"));
     }
+    for write in &approval.writes {
+        let action = match write.action {
+            StackLandAction::Unstack => "leaves the native stack",
+            StackLandAction::Retarget => "moves its base to the trunk",
+            StackLandAction::Enqueue => "joins the merge queue",
+            StackLandAction::Close => "is closed",
+        };
+        let when = if write.later { " (after the layer below is merged)" } else { "" };
+        text.push_str(&format!("\n#{} {action}{when}", write.change_request_number));
+    }
+    if let Some(stop) = stop {
+        text.push_str(&format!("\nThen it stops: {}", sanitize(stop)));
+    }
     format!("{text}\n{CONFIRMATION_PREFIX}{}\n", sanitize(token))
 }
 
@@ -555,6 +572,9 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
                 StackLandState::Uncertain => "uncertain".to_owned(),
                 StackLandState::Pending => "not attempted".to_owned(),
                 StackLandState::Stopped => "stopped".to_owned(),
+                StackLandState::Queued if result.settling => {
+                    "merged by the queue, waiting for the provider".to_owned()
+                }
                 StackLandState::Queued => match result.queue_position {
                     Some(position) => format!("in merge queue at {position}"),
                     None => "added to merge queue".to_owned(),

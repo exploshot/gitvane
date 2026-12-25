@@ -8,6 +8,15 @@ query PullRequestQueueStanding($owner: String!, $name: String!, $number: Int!, $
       mergeQueueEntry { position }
       mergeCommit { oid }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      queueEvents: timelineItems(
+        last: 1
+        itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]
+      ) {
+        nodes {
+          __typename
+          ... on RemovedFromMergeQueueEvent { reason }
+        }
+      }
       timelineItems(
         last: 1
         itemTypes: [

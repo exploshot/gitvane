@@ -2054,12 +2054,11 @@ impl DependencyInsightsModel {
         let selected = state
             .compare_selected
             .and_then(|key| result.deltas.get(key))
-            .map(|entry| entry.delta.identity.clone());
+            .map(|entry| entry.delta.clone());
         let load = &state.load;
         result.order(!state.flat, &|identity| head_profile(load, identity));
-        state.compare_selected = selected.and_then(|identity| {
-            result.deltas.iter().position(|entry| entry.delta.identity == identity)
-        });
+        state.compare_selected =
+            selected.and_then(|delta| result.deltas.iter().position(|entry| entry.delta == delta));
     }
 
     pub fn sort_by(&mut self, column: DependencyColumn) {
@@ -2081,7 +2080,7 @@ impl DependencyInsightsModel {
 
     fn delta_index(&self, id: PackageId) -> Option<usize> {
         let result = self.inventory.result()?;
-        result.deltas.iter().position(|entry| PackageId::of(&entry.delta.identity) == id)
+        result.deltas.iter().position(|entry| PackageId::of_delta(&entry.delta) == id)
     }
 
     pub fn open_menu(&mut self, id: PackageId) {

@@ -18,7 +18,7 @@ use crate::repository::{git_err, open_repository};
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
 const ACTIVE_OPERATION: &str = "repository has an active operation or unresolved conflicts";
-const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
+pub const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
 const DIRECTORY_FLAG: &str = "-C";

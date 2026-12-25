@@ -193,6 +193,7 @@ pub(crate) fn parse_manifest_locked<'a>(
                     .and_then(|spans| spans.get(&(section.to_owned(), alias.clone())))
                     .cloned(),
                 kind: constraint_kind(version_constraint),
+                section: Some(section.to_owned()),
             };
             let locked = match (&parsed_lock, &importer) {
                 (Some(lockfile), Some(importer)) => {

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use gitvane_core::ai_help::{
-    AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentClone, MaterialCandidate,
-    ai_help_consent_service, ai_help_overview, collect_material, list_ai_help_accounts,
-    list_ai_help_consents, prepare, revoke_ai_help_consent, send, set_ai_help_consent,
+    AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentClone, AiHelpConsents, MaterialCandidate,
+    ai_help_consent_question, ai_help_overview, collect_material, forget_ai_help_consent,
+    list_ai_help_accounts, list_ai_help_consents, prepare, send, set_ai_help_consent,
     set_ai_help_settings, test_ai_help_connection,
 };
 use shared_errors::{AiHelpRefusal, Error};
@@ -39,8 +39,19 @@ async fn consent(
     directory: &str,
     granted: bool,
 ) -> shared_errors::Result<()> {
-    let shown = ai_help_consent_service(Arc::clone(store), local(directory)).await?;
-    set_ai_help_consent(Arc::clone(store), local(directory), shown, granted).await
+    let question = ai_help_consent_question(Arc::clone(store), local(directory)).await?;
+    set_ai_help_consent(Arc::clone(store), question, granted).await
+}
+
+fn saved_service(store: &store::SqlStore) -> String {
+    let mut saved = store::list_ai_help_consents(store).expect("saved consents");
+    assert_eq!(saved.len(), 1);
+    saved.remove(0).consent.expect("readable consent").service_identity
+}
+
+fn clone_again(path: &std::path::Path) {
+    std::fs::remove_dir_all(path.join(".git")).expect("remove the clone");
+    git2::Repository::init(path).expect("clone again");
 }
 
 fn never_cancelled() -> watch::Receiver<bool> {
@@ -199,22 +210,22 @@ fn secret_ignored_and_binary_material_is_left_out_and_listed() {
         MaterialCandidate {
             path: "src/lib.rs".to_owned(),
             content: b"fn main() {}".to_vec(),
-            ignored: false,
+            omission: None,
         },
         MaterialCandidate {
             path: ".env".to_owned(),
             content: b"TOKEN=abc".to_vec(),
-            ignored: false,
+            omission: None,
         },
         MaterialCandidate {
             path: "dist/bundle.js".to_owned(),
             content: b"// built".to_vec(),
-            ignored: true,
+            omission: Some(MaterialOmission::Ignored),
         },
         MaterialCandidate {
             path: "image.bin".to_owned(),
             content: vec![0, 159, 146, 150],
-            ignored: false,
+            omission: None,
         },
     ];
 
@@ -248,7 +259,7 @@ fn an_oversized_file_is_shortened_with_its_reason_noted() {
     let candidates = vec![MaterialCandidate {
         path: "generated.rs".to_owned(),
         content: body.into_bytes(),
-        ignored: false,
+        omission: None,
     }];
 
     let collected = collect_material(candidates, AI_HELP_MAX_MATERIAL_BYTES).expect("material");
@@ -267,14 +278,14 @@ fn when_the_total_budget_is_tight_generated_material_is_cut_before_normal_materi
         candidates.push(MaterialCandidate {
             path: format!("gen{index}.rs"),
             content: body.into_bytes(),
-            ignored: false,
+            omission: None,
         });
     }
     let normal_body = "n".repeat(5_000);
     candidates.push(MaterialCandidate {
         path: "src/important.rs".to_owned(),
         content: normal_body.clone().into_bytes(),
-        ignored: false,
+        omission: None,
     });
 
     let collected = collect_material(candidates, AI_HELP_MAX_MATERIAL_BYTES).expect("material");
@@ -293,7 +304,7 @@ fn repository_markers_and_paths_cannot_forge_material_records() {
         vec![MaterialCandidate {
             path: path.to_owned(),
             content: content.as_bytes().to_vec(),
-            ignored: false,
+            omission: None,
         }]
     };
     let first = collect_material(make(), AI_HELP_MAX_MATERIAL_BYTES).expect("first");
@@ -320,7 +331,7 @@ fn headers_and_escaped_paths_count_towards_the_material_budget() {
         .map(|index| MaterialCandidate {
             path: format!("{index}{}", "\n\"".repeat(200)),
             content: b"x".to_vec(),
-            ignored: false,
+            omission: None,
         })
         .collect::<Vec<_>>();
     let population = candidates.len();
@@ -331,7 +342,7 @@ fn headers_and_escaped_paths_count_towards_the_material_budget() {
     let kept = collected.text.lines().count().saturating_sub(2);
     assert_eq!(kept + collected.omitted.len(), population);
     let oversized = collect_material(
-        vec![MaterialCandidate { path: "x".to_owned(), content: b"x".to_vec(), ignored: false }],
+        vec![MaterialCandidate { path: "x".to_owned(), content: b"x".to_vec(), omission: None }],
         1,
     )
     .expect_err("framing too large");
@@ -350,7 +361,7 @@ fn secret_contents_and_additional_secret_suffixes_are_excluded() {
             } else {
                 b"ghp_abcdefghijklmnopqrstuvwxyz0123456789".to_vec()
             },
-            ignored: false,
+            omission: None,
         })
         .collect::<Vec<_>>();
     let population = candidates.len();
@@ -470,7 +481,10 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
     };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
 
-    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list before"), Vec::new());
+    assert_eq!(
+        list_ai_help_consents(Arc::clone(&store)).await.expect("list before"),
+        AiHelpConsents::default()
+    );
 
     consent(&store, &directory, true).await.expect("allow");
     set_ai_help_settings(
@@ -483,7 +497,9 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
     .await
     .expect("other service");
     consent(&store, &directory, false).await.expect("decline the other service");
-    let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    let AiHelpConsents { readable: listed, unreadable } =
+        list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    assert!(unreadable.is_empty());
     assert_eq!(
         listed.iter().filter(|record| record.granted && record.address == ADDRESS).count(),
         3
@@ -494,14 +510,11 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
     assert_eq!(declined[0].address, "https://other.example.test/v1");
     assert_eq!(declined[0].account_label.as_deref(), Some("AI help account"));
 
-    revoke_ai_help_consent(
-        Arc::clone(&store),
-        directory.clone(),
-        declined[0].service_identity.clone(),
-    )
-    .await
-    .expect("revoke");
-    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list after").len(), 3);
+    let id = declined[0].id.clone();
+    assert!(forget_ai_help_consent(Arc::clone(&store), id.clone()).await.expect("forget"));
+    assert!(!forget_ai_help_consent(Arc::clone(&store), id).await.expect("already forgotten"));
+    let left = list_ai_help_consents(Arc::clone(&store)).await.expect("list after");
+    assert_eq!(left.readable.len(), 3);
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
 }
 
@@ -515,18 +528,20 @@ async fn consent_is_refused_when_another_service_was_saved_after_it_was_shown() 
         models: AiHelpModelAssignment::Shared { model: "shown".to_owned() },
     };
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
-    let shown = ai_help_consent_service(Arc::clone(&store), local(&directory))
+    let question = ai_help_consent_question(Arc::clone(&store), local(&directory))
         .await
         .expect("shown service");
     let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
     settings.models = AiHelpModelAssignment::Shared { model: "saved meanwhile".to_owned() };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("change");
 
-    let error = set_ai_help_consent(Arc::clone(&store), local(&directory), shown, true)
-        .await
-        .expect_err("changed service");
+    let error =
+        set_ai_help_consent(Arc::clone(&store), question, true).await.expect_err("changed service");
     expect_refusal(error, AiHelpRefusal::ServiceChanged);
-    assert_eq!(list_ai_help_consents(Arc::clone(&store)).await.expect("list"), Vec::new());
+    assert_eq!(
+        list_ai_help_consents(Arc::clone(&store)).await.expect("list"),
+        AiHelpConsents::default()
+    );
     consent(&store, &directory, true).await.expect("allow the new service");
     let error =
         send(store, prepared.size_shown(), never_cancelled()).await.expect_err("changed service");
@@ -553,23 +568,110 @@ async fn a_new_clone_in_the_same_folder_and_a_record_without_a_creation_time_ask
     let folder = workspace_runtime::repository_scope::repository_identity_from_directory(&path)
         .expect("folder identity");
 
-    std::fs::remove_dir_all(path.join(".git")).expect("remove the clone");
-    git2::Repository::init(&path).expect("clone again");
+    clone_again(&path);
     assert_eq!(state().await, AiHelpConsentState::NeedsConsent);
 
-    let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list").readable;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].made_for, AiHelpConsentClone::Earlier);
     store::set_ai_help_consent(
         &store,
         &directory,
         folder.as_str(),
-        &records[0].service_identity,
+        &saved_service(&store),
         true,
         1,
     )
     .expect("record of an earlier version");
     assert_eq!(state().await, AiHelpConsentState::NeedsConsent);
+}
+
+#[tokio::test]
+async fn consent_names_the_repository_root_and_is_kept_for_exactly_that_clone() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let path = repository(scratch.path());
+    let directory = path.to_str().expect("directory").to_owned();
+    let subfolder = format!("{directory}/src");
+    std::fs::create_dir(&subfolder).expect("subfolder");
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let ask_about = |folder: &str| ai_help_consent_question(Arc::clone(&store), local(folder));
+
+    let at_root = ask_about(&directory).await.expect("question");
+    assert_eq!((at_root.repository_directory(), at_root.named_folder()), (&*directory, None));
+    let below = ask_about(&subfolder).await.expect("question");
+    assert_eq!(below.repository_directory(), directory);
+    assert_eq!(below.named_folder(), Some(&*subfolder));
+
+    git2::Repository::init(&subfolder).expect("repository in the subfolder");
+    set_ai_help_consent(Arc::clone(&store), below, true).await.expect("allow the shown root");
+    let saved = list_ai_help_consents(Arc::clone(&store)).await.expect("list").readable;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].repository_directory, directory);
+
+    clone_again(&path);
+    let error =
+        set_ai_help_consent(Arc::clone(&store), at_root, true).await.expect_err("other clone");
+    expect_refusal(error, AiHelpRefusal::RepositoryChanged);
+}
+
+#[tokio::test]
+async fn a_prepared_request_is_not_sent_for_another_clone_in_the_same_folder() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let path = repository(scratch.path());
+    let directory = path.to_str().expect("directory").to_owned();
+    let services = [
+        AiHelpService::Local { address: "http://localhost:11434/v1".to_owned() },
+        account(&store, ADDRESS, ACCOUNT_ID),
+    ];
+    for service in services {
+        let needs_consent = matches!(service, AiHelpService::Account { .. });
+        let models = AiHelpModelAssignment::Shared { model: "model".to_owned() };
+        set_ai_help_settings(Arc::clone(&store), AiHelpSettings { service, models })
+            .await
+            .expect("set");
+        let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
+        clone_again(&path);
+        if needs_consent {
+            consent(&store, &directory, true).await.expect("allow the new clone");
+        }
+        let error = send(Arc::clone(&store), prepared.size_shown(), never_cancelled())
+            .await
+            .expect_err("another clone");
+        expect_refusal(error, AiHelpRefusal::RepositoryChanged);
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_consent_is_named_and_leaves_the_page_and_the_others_readable() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let identity = clone_identity(&directory);
+    store::set_ai_help_consent(&store, &directory, &identity, "not a service", true, 1)
+        .expect("unreadable consent");
+    expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
+    consent(&store, &directory, false).await.expect("decline");
+
+    let consents = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
+    assert_eq!(consents.readable.len(), 1);
+    assert!(!consents.readable[0].granted);
+    assert_eq!(consents.unreadable.len(), 1);
+    assert_eq!(consents.unreadable[0].repository_directory.as_deref(), Some(&*directory));
+    let id = consents.unreadable[0].id.clone();
+    assert!(forget_ai_help_consent(Arc::clone(&store), id).await.expect("forget"));
+    let consents = list_ai_help_consents(store).await.expect("list after");
+    assert_eq!((consents.readable.len(), consents.unreadable.len()), (1, 0));
 }
 
 #[tokio::test]
@@ -585,7 +687,7 @@ async fn a_paid_request_shows_what_would_be_sent_before_the_first_use() {
     let candidate = |path: &str| MaterialCandidate {
         path: path.to_owned(),
         content: b"fn main() {}".to_vec(),
-        ignored: false,
+        omission: None,
     };
     let mut request = request(&directory);
     request.material = vec![candidate("src/main.rs"), candidate(".env")];
@@ -603,12 +705,11 @@ async fn a_paid_request_shows_what_would_be_sent_before_the_first_use() {
     assert!(allowed.details().size_must_be_shown);
     let error = send(Arc::clone(&store), allowed, never_cancelled()).await.expect_err("not shown");
     expect_refusal(error, AiHelpRefusal::SizeNotShown);
-    let records = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
     store::record_ai_help_paid_use(
         &store,
         &directory,
         &clone_identity(&directory),
-        &records[0].service_identity,
+        &saved_service(&store),
     )
     .expect("paid use");
     let used = prepare(store, request).await.expect("prepared");
@@ -657,7 +758,7 @@ async fn a_remote_repository_is_refused_even_when_its_path_exists_here() {
     consent(&store, &directory, true).await.expect("allow");
     let remote =
         RepositoryEndpoint::Remote { host: "server".to_owned(), port: None, path: directory };
-    let error = ai_help_consent_service(Arc::clone(&store), remote.clone())
+    let error = ai_help_consent_question(Arc::clone(&store), remote.clone())
         .await
         .expect_err("remote consent");
     expect_refusal(error, AiHelpRefusal::RemoteRepository);
@@ -762,7 +863,7 @@ async fn a_local_service_receives_exactly_the_prepared_prompt() {
     request.material = vec![MaterialCandidate {
         path: "src/main.rs".to_owned(),
         content: b"fn main() {}".to_vec(),
-        ignored: false,
+        omission: None,
     }];
     let prepared = prepare(Arc::clone(&store), request).await.expect("prepared");
     let details = prepared.details().clone();

@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
@@ -46,10 +45,7 @@ use crate::element_ids::{
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
-use crate::jobs::{
-    BackgroundJobs, JobCanceller, JobOutcome, settle, track, track_lfs_download, track_routine,
-    tracked_view,
-};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
@@ -58,7 +54,7 @@ use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
-    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction,
+    DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
     InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
     MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState,
     ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
@@ -71,8 +67,8 @@ use crate::model::{
     thread_slot,
 };
 use crate::model::{
-    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, PictureId,
-    ReviewAvailability, ReviewThread, ReviewThreadsStatus, ThreadListIntent,
+    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
+    ReviewThread, ReviewThreadsStatus, ThreadListIntent,
 };
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
@@ -98,7 +94,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
-use crate::views::diff_images::{load_diff_images, load_diff_uassets};
+use crate::views::diff_images::DiffMediaHost;
 use crate::views::pane_persistence::PanePersistence;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
@@ -112,8 +108,8 @@ use shared_types::provider::{
     ProviderRepository, ProviderReviewSubmit,
 };
 use shared_types::{
-    AgentRunId, DiffLine, DiffSide, DiffTarget, LfsDownloadRequest, LfsPreviewUse,
-    ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+    AgentRunId, DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId,
+    ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 

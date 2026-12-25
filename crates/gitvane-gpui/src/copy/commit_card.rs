@@ -6,5 +6,4 @@ pub const COMMIT_CARD_PARENTS: &str = "Parents";
 pub const COMMIT_CARD_REFS: &str = "Refs and tags";
 pub const COMMIT_CARD_ROOT: &str = "Root commit";
 pub const COMMIT_CARD_COPIED: &str = "Copied";
-pub const COMMIT_CARD_DATE_SEPARATOR: &str = " · ";
 pub const COMMIT_CARD_COPY_ISSUE: &str = "Copy issue key";

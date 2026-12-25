@@ -94,7 +94,7 @@ impl AgentsView {
                 question.selector = AGENT_ACCESS_FORK_MODAL_SELECTOR;
                 question.title = copy::AGENT_ACCESS_FORK_TITLE;
                 question.body = Some(match question.body {
-                    Some(label) => format!("{label}{}{prompt}", copy::AGENT_RUNS_SEPARATOR),
+                    Some(label) => format!("{label}{}{prompt}", copy::DOT_SEPARATOR),
                     None => prompt,
                 });
                 question.options = &[];

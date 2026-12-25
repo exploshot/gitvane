@@ -540,7 +540,7 @@ impl<'a> BranchMembers<'a> {
                         )
                     })
                     .collect::<Vec<_>>()
-                    .join(copy::DEPENDENCY_LICENSE_SEPARATOR)
+                    .join(copy::LIST_SEPARATOR)
             }),
         }
     }

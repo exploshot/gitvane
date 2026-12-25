@@ -338,6 +338,8 @@ pub enum RemoteDisconnectReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteLossSide {
+    TunnelSsh,
+    LauncherSsh,
     Daemon,
     WebSocket,
 }

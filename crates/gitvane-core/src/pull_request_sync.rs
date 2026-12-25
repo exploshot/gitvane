@@ -301,15 +301,6 @@ pub struct IncrementalSyncPasses {
     pub history_prefix: &'static str,
 }
 
-pub async fn sync_pull_requests<S: PullRequestPageSource>(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
-    source: &S,
-    clock: &dyn Clock,
-) -> Result<StoreSyncState> {
-    sync_pull_requests_from(store, scope, source, clock, false).await
-}
-
 pub async fn sync_pull_requests_from<S: PullRequestPageSource>(
     store: &SqlStore,
     scope: &PullRequestSyncScope,

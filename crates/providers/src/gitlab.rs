@@ -15,10 +15,7 @@ use shared_types::provider::{
 use crate::contract::{
     account::verify_account as verify_account_value,
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
-    description::{
-        DescriptionUpdate, confirm_title, prepare_description,
-        update_description as update_description_workflow, validate_outgoing_description,
-    },
+    description::{confirm_title, validate_outgoing_description},
     dto::*,
     identity::*,
     time::Timestamp,
@@ -1590,37 +1587,6 @@ impl GitlabAdapter {
         ).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
     }
-    pub async fn update_description(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        expected_head: &str,
-        expected_body: &str,
-        body: &str,
-    ) -> Result<WriteOutcome<ChangeRequest>> {
-        let (expected_head, body) = prepare_description(expected_head, body)?;
-        let current = self.change_request(repository, number).await?;
-        let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?]);
-        let provider = self.scope().instance().kind().label();
-        let client = &self.client;
-        update_description_workflow(
-            current,
-            DescriptionUpdate {
-                expected_head: &expected_head,
-                expected_body,
-                body: &body,
-                number,
-                provider,
-            },
-            move |body| async move {
-                client.put(&borrow_path(&path), json!({ "description": body })).await
-            },
-            move || async move { self.change_request(repository, number).await },
-        )
-        .await
-    }
-
     pub async fn pull_request_action(
         &self,
         repository: &RepositoryIdentity,

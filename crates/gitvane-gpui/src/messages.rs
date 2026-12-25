@@ -162,6 +162,7 @@ pub enum MessageKind {
     RemoteWorkerAcknowledgeFailed,
     RemoteWorkerBundleFailed,
     RemoteWatchStopped,
+    RemoteConnectionLost,
     CouplingWarning,
     MessageInsightsNotice,
     AmendNotice,

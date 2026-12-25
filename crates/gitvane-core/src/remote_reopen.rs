@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent,
@@ -12,8 +12,8 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryBinding,
-    RemoteRepositoryEvent, SSH_CONFIG_PORT,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteLossCause,
+    RemoteRepositoryBinding, RemoteRepositoryEvent, SSH_CONFIG_PORT,
 };
 use shared_types::remote_consent::{
     RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
@@ -45,6 +45,7 @@ use crate::remote_connections::{
     connect_headless_staged, launch_worker_impl, list_worker_profiles_impl,
     start_remote_clone_impl,
 };
+use crate::remote_loss::RemoteLossLog;
 use crate::remote_reconnect::{Intents, ReconnectSupervision, ReconnectTarget, catalog_key};
 use crate::remote_repository_events::RepositoryEventHub;
 use crate::remote_routing::{
@@ -400,7 +401,7 @@ pub struct HeadlessSession {
     catalog: Arc<Mutex<RemoteConnectionCatalog>>,
     daemon_version: String,
     resource_bundle_status: ResourceBundleStatus,
-    connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+    connection: SharedConnection,
     closing: Cancellation,
     consent: Arc<dyn DaemonDeploymentConsent>,
     consent_request: RemoteDeploymentConsentRequest,
@@ -409,6 +410,37 @@ pub struct HeadlessSession {
     clone_subscribers: Arc<Mutex<CloneSubscribers>>,
     clone_forwarding: tokio::task::JoinHandle<()>,
     invalidation_forwarding: tokio::task::JoinHandle<()>,
+}
+
+type SharedConnection = Arc<tokio::sync::RwLock<Option<HeadlessRemoteConnection>>>;
+
+static LOSS_LOG: LazyLock<RemoteLossLog> = LazyLock::new(RemoteLossLog::default);
+
+async fn record_loss(
+    catalog: &Mutex<RemoteConnectionCatalog>,
+    connection: &SharedConnection,
+) -> Option<RemoteLossCause> {
+    let cause = match connection.read().await.as_ref()?.loss_cause().await {
+        Ok(cause) => cause,
+        Err(error) => {
+            tracing::warn!(%error, "remote loss cause unavailable");
+            return None;
+        }
+    };
+    let session_id = match catalog.lock() {
+        Ok(catalog) => catalog.session_id().as_str().to_owned(),
+        Err(_) => {
+            tracing::error!(state = SESSION_STATE, "state lock poisoned");
+            return Some(cause);
+        }
+    };
+    let record = cause.clone();
+    match tokio::task::spawn_blocking(move || LOSS_LOG.record(&session_id, &record)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "remote loss was not logged"),
+        Err(error) => tracing::warn!(%error, "remote loss log task failed"),
+    }
+    Some(cause)
 }
 
 async fn forward_invalidations(
@@ -461,18 +493,24 @@ impl HeadlessSession {
             events.clone(),
         ));
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));
+        let daemon_version = connection.catalog().daemon_version().to_owned();
+        let resource_bundle_status = connection.resource_bundle_status();
+        let consent_request = connection.consent_request().clone();
+        let connection = Arc::new(tokio::sync::RwLock::new(Some(connection)));
         let forwarding = tokio::spawn({
             let (catalog, outputs) = (Arc::clone(&catalog), Arc::clone(&outputs));
+            let connection = Arc::clone(&connection);
             async move {
                 let ended = forward_worker_output(&*catalog, &outputs, frames).await;
                 match outputs.lock() {
                     Ok(mut owner) => owner.end(ended.to_string()),
                     Err(_) => tracing::error!(state = OUTPUT_STATE, "state lock poisoned"),
                 }
+                let cause = record_loss(&catalog, &connection).await;
                 match catalog.lock() {
                     Ok(catalog) => {
                         for event in
-                            catalog.disconnected(RemoteDisconnectReason::TransportLost, None)
+                            catalog.disconnected(RemoteDisconnectReason::TransportLost, cause)
                         {
                             if let Err(error) = events.publish(&event) {
                                 tracing::warn!(%error, "remote disconnect event delivery failed");
@@ -485,10 +523,10 @@ impl HeadlessSession {
         });
         Ok(Self {
             catalog,
-            daemon_version: connection.catalog().daemon_version().to_owned(),
-            resource_bundle_status: connection.resource_bundle_status(),
-            consent_request: connection.consent_request().clone(),
-            connection: tokio::sync::RwLock::new(Some(connection)),
+            daemon_version,
+            resource_bundle_status,
+            consent_request,
+            connection,
             closing: Cancellation::default(),
             consent,
             outputs,

@@ -235,6 +235,7 @@ impl RepositoryView {
                     view.fetch_dependency_release_batch(generation, scan, cx);
                 }
                 Ok(ReleaseFetch::Offline) => {
+                    view.history_deps_mut().finish_releases(generation);
                     view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
                 Err(error) => {
@@ -253,6 +254,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let Some(batch) = scan.next_batch() else {
+            self.history_deps_mut().finish_releases(generation);
+            cx.notify();
             return;
         };
         if !self.history_deps_mut().inventory_admits(generation) {
@@ -274,6 +277,7 @@ impl RepositoryView {
             move |view| view.history_deps_mut().inventory_admits(generation),
             move |view, outcome, cx| match outcome {
                 Ok(ReleaseFetch::Offline) => {
+                    view.history_deps_mut().finish_releases(generation);
                     view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
                 Ok(ReleaseFetch::Fetched(fetched)) => {
@@ -294,6 +298,8 @@ impl RepositoryView {
                 Err(error) => {
                     let summary = copy::dependency_release_batch_failed(position);
                     view.report_operation_error(summary, &error, cx);
+                    view.history_deps_mut().finish_releases(generation);
+                    cx.notify();
                 }
             },
         );

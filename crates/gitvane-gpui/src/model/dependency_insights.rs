@@ -1110,6 +1110,13 @@ fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView>
     update.into_iter().chain(fixes).collect()
 }
 
+const NOT_CHECKED_STATUS: DependencyStatus = short_status(
+    copy::DEPENDENCY_STATUS_NOT_CHECKED,
+    copy::DEPENDENCY_LABEL_NOT_CHECKED,
+    BadgeTone::Neutral,
+    IconName::Search,
+);
+
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
 
@@ -1333,7 +1340,7 @@ impl InventoryData {
                     risk_label(
                         risk,
                         self.advisories_offline && self.releases_offline,
-                        state.syncing || state.reevaluating,
+                        state.syncing || state.reevaluating || state.releases_pending,
                     ),
                     count,
                 )
@@ -1451,6 +1458,7 @@ struct InventoryState {
     loads: LoadGate,
     matching: bool,
     reevaluating: bool,
+    releases_pending: bool,
     listed: Option<MatchedInventory>,
     policy_loads: LoadGate,
     compares: LoadGate,
@@ -1636,6 +1644,7 @@ pub struct DependencyInventoryView {
 fn node_facts(
     node: &DependencyNode,
     insights: &HashMap<&str, Vec<&DependencyInsight>>,
+    online: bool,
 ) -> NodeFacts {
     let insight = insights
         .get(node.identity.name.as_str())
@@ -1648,6 +1657,9 @@ fn node_facts(
         }
         DependencyInsightStatus::Clear => {
             (StatusFacet::Unassessed, RiskGroup::Unassessed, NO_ADVISORIES_STATUS)
+        }
+        DependencyInsightStatus::Offline if online => {
+            (StatusFacet::Unassessed, RiskGroup::Unassessed, NOT_CHECKED_STATUS)
         }
         other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
@@ -1722,7 +1734,8 @@ fn inventory_row_view(
         };
         (update_name(update), tone, update == UpdateKind::Major)
     });
-    let pending = state.matching || (state.reevaluating && facts.risk == RiskGroup::Unassessed);
+    let awaited = state.reevaluating || state.releases_pending && facts.unreported;
+    let pending = state.matching || (awaited && facts.risk == RiskGroup::Unassessed);
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),
         name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
@@ -2294,6 +2307,7 @@ impl DependencyInsightsModel {
         state.loaded_head = head.clone();
         state.matching = true;
         state.reevaluating = false;
+        state.releases_pending = false;
         state.listed = None;
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
@@ -2313,6 +2327,7 @@ impl DependencyInsightsModel {
         data.forget_release_statuses();
         state.forest.trees.values_mut().for_each(|tree| tree.invalidate());
         state.reevaluating = true;
+        state.releases_pending = true;
         Some((state.loads.begin(), rows))
     }
 
@@ -2321,7 +2336,14 @@ impl DependencyInsightsModel {
             return None;
         }
         self.inventory.reevaluating = false;
+        self.inventory.releases_pending = false;
         self.republish_statuses()
+    }
+
+    pub fn finish_releases(&mut self, generation: u64) {
+        if self.inventory.loads.admits(generation) {
+            self.inventory.releases_pending = false;
+        }
     }
 
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
@@ -2353,6 +2375,7 @@ impl DependencyInsightsModel {
         }
         self.inventory.listed = None;
         let direct = self.show_inventory(matched, true);
+        self.inventory.releases_pending = direct.is_some();
         (direct, self.finish_matching())
     }
 
@@ -2382,8 +2405,12 @@ impl DependencyInsightsModel {
                     .iter()
                     .chain(&transitive)
                     .any(|insight| insight.status == DependencyInsightStatus::Offline);
-                let facts =
-                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
+                let facts = read
+                    .inventory
+                    .nodes
+                    .iter()
+                    .map(|node| node_facts(node, &insights, online))
+                    .collect();
                 self.inventory.facets.retain(|value| match value {
                     FacetValue::Ecosystem(ecosystem) => read
                         .inventory
@@ -2962,7 +2989,9 @@ impl DependencyInsightsModel {
                                         risk_label(
                                             group,
                                             data.advisories_offline && data.releases_offline,
-                                            state.syncing || state.reevaluating,
+                                            state.syncing
+                                                || state.reevaluating
+                                                || state.releases_pending,
                                         )
                                     },
                                     count,

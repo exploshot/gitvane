@@ -19,6 +19,7 @@ impl Render for AppShell {
             });
         }
         window.set_rem_size(px(palette.rem_size_px));
+        self.follow_terminal_questions(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
@@ -492,6 +493,7 @@ impl Render for AppShell {
             .children(self.spaces.clone())
             .children(self.updates.clone())
             .child(self.feedback.clone())
+            .children(self.terminal_busy_overlay(cx))
             .children(self.terminal_quit_overlay(cx))
             .children(window_resize_edges(window))
     }

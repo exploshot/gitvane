@@ -24,6 +24,10 @@ pub fn scrim_modal(content: Div) -> AnyElement {
     window_layer(modal_frame(content), theme::MODAL_SHELL_PRIORITY)
 }
 
+pub fn trapped_modal(content: Div, focus: &FocusHandle) -> AnyElement {
+    window_layer(modal_frame(content).trap_focus(focus), theme::MODAL_SHELL_PRIORITY)
+}
+
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
     backdrop().child(v_flex().w(px(width_px)).max_h_full().child(content))
 }

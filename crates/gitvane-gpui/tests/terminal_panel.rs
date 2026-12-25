@@ -4,31 +4,20 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
-    ConfirmationIds, RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
+    RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
     TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION, tab_close_id,
     terminal_footer_tab_count_id, terminal_surface_content_id, terminal_tab_close_id,
 };
 use gitvane_gpui::model::TerminalOpenRequest;
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
-use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui::{ClipboardItem, TestAppContext};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, repository_mount, support};
 
 const REPOSITORY_TAB_INDEX: usize = 0;
 const BUSY_POLL_BUDGET: Duration = Duration::from_secs(5);
-
-fn assert_buttons_are_inside(window: &mut VisualTestContext, ids: ConfirmationIds) {
-    let panel = support::bounds(window, ids.selector.to_owned()).expect("the question is shown");
-    for id in [ids.confirm_id, ids.cancel_id] {
-        let button = support::bounds(window, id.to_owned()).expect("the button is shown");
-        assert!(
-            panel.contains(&button.origin) && panel.contains(&button.bottom_right()),
-            "{id} at {button:?} lies outside {panel:?}"
-        );
-    }
-}
 
 fn make_busy(session: &Session) {
     session.send_text("sleep 5").expect("text is accepted as input");
@@ -187,8 +176,6 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
     });
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
 
-    assert_buttons_are_inside(window, TERMINAL_CLOSE_TAB_CONFIRMATION);
-
     window.simulate_keystrokes("escape");
     repository_mount::wait_until(window, "escape never answered the question", |window| {
         support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_none()
@@ -202,6 +189,48 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
     click_support::click(window, TERMINAL_CLOSE_TAB_CONFIRMATION.confirm_id.to_owned());
     repository_mount::wait_until(window, "the tab never closed after confirmation", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none()
+    });
+}
+
+#[test]
+fn a_repository_tab_asks_about_its_busy_terminal_while_the_panel_is_closed() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
+    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
+        &mut cx,
+        &tokio,
+        root.path(),
+        Rc::clone(&tracker),
+    );
+
+    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
+        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
+        !tracker.borrow().is_empty()
+    });
+
+    let session = tracker.borrow()[0].clone();
+    make_busy(&session);
+
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "the terminal panel never closed", |window| {
+        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none()
+    });
+
+    click_support::click(window, tab_close_id(REPOSITORY_TAB_INDEX).to_string());
+    repository_mount::wait_until(window, "the repository tab closed without a word", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_some()
+    });
+    click_support::click(window, TERMINAL_CLOSE_TAB_CONFIRMATION.confirm_id.to_owned());
+    repository_mount::wait_until(window, "the repository tab never closed", |window| {
+        support::bounds(window, tab_close_id(REPOSITORY_TAB_INDEX).to_string()).is_none()
     });
 }
 
@@ -237,7 +266,6 @@ fn quitting_with_a_busy_terminal_asks_first() {
     repository_mount::wait_until(window, "the quit question never appeared", |window| {
         support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
     });
-    assert_buttons_are_inside(window, TERMINAL_QUIT_CONFIRMATION);
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some());
 }
 

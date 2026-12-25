@@ -26,7 +26,7 @@ use crate::model::{
     TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell, scrim_modal,
+    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell, trapped_modal,
 };
 use crate::theme;
 
@@ -252,6 +252,7 @@ pub fn terminal_busy_confirmation(
     confirm_label: &'static str,
     subject: &str,
     programs: &[String],
+    focus: &FocusHandle,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> AnyElement {
     let text = ManagementConfirmation {
@@ -268,15 +269,18 @@ pub fn terminal_busy_confirmation(
         rewrites_published: false,
         reserves_space: true,
     };
-    scrim_modal(labelled_confirmation(
-        TERMINAL_CLOSE_TAB_CONFIRMATION,
-        &text,
-        &consequence,
-        (ButtonKind::Primary, copy::CANCEL, None),
-        true,
-        Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
-        Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
-    ))
+    trapped_modal(
+        labelled_confirmation(
+            TERMINAL_CLOSE_TAB_CONFIRMATION,
+            &text,
+            &consequence,
+            (ButtonKind::Primary, copy::CANCEL, None),
+            true,
+            Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
+            Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
+        ),
+        focus,
+    )
 }
 
 fn terminal_paste_header(preview: &PastePreview) -> Div {

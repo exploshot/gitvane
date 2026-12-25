@@ -112,7 +112,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
 
     let cases: &[(&str, BisectVerdict)] = &[
         ("exit 0", BisectVerdict::Good),
-        ("exit 1", BisectVerdict::Bad),
+        ("printf 'first\\nsecond\\n'; exit 1", BisectVerdict::Bad),
         ("exit 124", BisectVerdict::Bad),
         ("exit 125", BisectVerdict::Skip),
     ];
@@ -132,6 +132,8 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
             panic!("{command:?} must run, got {outcome:?}");
         };
         assert_eq!(ran.classification, BisectRunClassification::Mark(verdict), "{command}");
+        let printed = if command.starts_with("printf") { "first\nsecond" } else { "" };
+        assert_eq!(ran.output_excerpt, printed, "{command}");
     }
 
     for (command, exit_code) in [("exit 126", 126), ("exit 127", 127), ("exit 200", 200)] {

@@ -10,7 +10,7 @@ use gitvane_gpui::model::{BisectRunLocation, BisectRunModel, BisectRunStage};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
 use shared_types::RepositoryAgentChoice;
-use shared_types::bisect::{BisectPhase, BisectRequest, BisectVerdict};
+use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -275,6 +275,8 @@ fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     let generation = model.open(initial.worktree_path.clone());
     model.resolve_access(generation, Ok(Some(RepositoryAgentChoice::OnThisComputer)));
     assert_eq!(model.state_for_run(&visible), Some(&initial));
+    let started_outside = BisectState { origin: BisectOrigin::Other, ..initial.clone() };
+    assert_eq!(model.state_for_run(&[started_outside]), None);
     let (sender, _receiver) = tokio::sync::watch::channel(false);
     model.begin_running(sender);
     let returned = git_engine::step_bisect(

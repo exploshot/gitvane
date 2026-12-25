@@ -191,6 +191,7 @@ pub fn commit_composer(
                             .min_w_0()
                             .line_height(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
                             .line_clamp(theme::COMPOSER_AMEND_NOTE_LINES)
+                            .text_ellipsis()
                             .hint(note.full)
                             .child(muted_text(note.summary))
                     }),

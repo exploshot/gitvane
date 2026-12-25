@@ -2,13 +2,14 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AutomaticReviewRejection, Error, InvalidRequestSite, Result};
 use shared_types::DiffFile;
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunKind,
+    AgentRunId, AgentRunRequest, IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState,
 };
 use shared_types::agent_tooling::{
     GitVaneTool, TOOL_TEXT_REDACTION, ToolPath, ToolText, redact_tool_text_credentials,
@@ -36,6 +37,9 @@ use crate::repository_scope::repository_identity_from_directory;
 use crate::tool_patch::file_patch;
 
 const REVIEW_OPERATION: &str = "automatic_review";
+const STANDING_POLL: Duration = Duration::from_secs(60);
+const OUTPUT_GRACE: Duration = Duration::from_secs(10);
+const CODE_FENCE: &str = "```";
 const MAX_TITLE_BYTES: usize = 200;
 const MAX_FAILURE_CASE_BYTES: usize = 1000;
 const MAX_DESCRIPTION_BYTES: usize = 4096;
@@ -115,18 +119,35 @@ pub trait ReviewRuns: Send + Sync {
 impl ReviewRuns for RunServices {
     fn start<'a>(&'a self, run: ReviewRun<'a>) -> RunFuture<'a, Option<ReviewSkip>> {
         Box::pin(async move {
+            let run_id = run.run_id;
             let request = match self.automatic_review_request(run)? {
                 Ok(request) => request,
                 Err(skip) => return Ok(Some(skip)),
             };
-            self.submit(request).await.map(|_| None)
+            let Err(error) = self.submit(request).await else {
+                return Ok(None);
+            };
+            match self.get(run_id).await {
+                Ok(run) if waits_or_works(run.state) => Ok(None),
+                _ => Err(error),
+            }
         })
     }
 
     fn output(&self, run_id: AgentRunId) -> RunFuture<'_, Option<String>> {
         Box::pin(async move {
-            self.get(run_id).await?;
-            await_review_output(self, run_id, RUN_WAIT, QUEUED_POLL).await
+            let mut worked = Duration::ZERO;
+            while worked < RUN_WAIT {
+                let state = self.get(run_id).await?.state;
+                if !waits_or_works(state) {
+                    break;
+                }
+                if !matches!(state, RunState::Queued | RunState::WaitingForAccount) {
+                    worked += QUEUED_POLL;
+                }
+                tokio::time::sleep(QUEUED_POLL).await;
+            }
+            await_review_output(self, run_id, OUTPUT_GRACE, QUEUED_POLL).await
         })
     }
 
@@ -139,6 +160,17 @@ impl ReviewRuns for RunServices {
             }
         })
     }
+}
+
+fn waits_or_works(state: RunState) -> bool {
+    !matches!(
+        state,
+        RunState::Completed
+            | RunState::Idle
+            | RunState::Failed
+            | RunState::RecoveryBlocked
+            | RunState::Cancelled
+    )
 }
 
 fn rejected(reason: AutomaticReviewRejection) -> Error {
@@ -216,7 +248,7 @@ pub fn set_default_review_settings(
 pub fn reviews_started_today(store: &SqlStore, common: &Path, day: &str) -> Result<u16> {
     in_repository(common, |repository| {
         let row = store::get_review_repository(store, repository)?;
-        Ok(if row.counted_day == day { row.started_that_day } else { 0 })
+        Ok(if row.counted_day.as_str() >= day { row.started_that_day } else { 0 })
     })
 }
 
@@ -348,6 +380,7 @@ struct ReviewScope {
     range: Vec<DiffFile>,
     full: Vec<DiffFile>,
     since_reviewed: Option<Vec<DiffFile>>,
+    base_moved: Option<Vec<DiffFile>>,
 }
 
 fn reviewed_is_ancestor(path: &str, reviewed: &str, head: &str) -> Result<Option<bool>> {
@@ -376,15 +409,22 @@ impl ReviewScope {
                 range: full.clone(),
                 full,
                 since_reviewed: None,
+                base_moved: None,
             });
         };
         let since = git_engine::diff_tree_to_tree(path, reviewed, head)?;
+        let reviewed_base = git_engine::resolve_merge_base(path, base, reviewed)?;
+        let base_moved = if reviewed_base == merge_base {
+            None
+        } else {
+            Some(git_engine::diff_tree_to_tree(path, &reviewed_base, &merge_base)?)
+        };
         let (base_oid, range) = if ancestor {
             (reviewed.to_owned(), since.clone())
         } else {
             (merge_base, full.clone())
         };
-        Ok(Self { base_oid, range, full, since_reviewed: Some(since) })
+        Ok(Self { base_oid, range, full, since_reviewed: Some(since), base_moved })
     }
 
     fn changed_files(&self) -> Vec<&str> {
@@ -431,16 +471,22 @@ impl ReviewScope {
             if finding.state == FindingState::Solved {
                 continue;
             }
-            let place = match finding.side {
-                DiffSide::New => moved_line(since, finding.file_path.as_str(), finding.line),
-                DiffSide::Old => Some((finding.file_path.as_str().to_owned(), finding.line)),
+            let moves = match finding.side {
+                DiffSide::New => Some(since),
+                DiffSide::Old => self.base_moved.as_ref(),
+            };
+            let place = match moves {
+                Some(moves) => moved_line(moves, finding.file_path.as_str(), finding.line),
+                None => Some((finding.file_path.as_str().to_owned(), finding.line)),
             }
             .filter(|(path, line)| diff_line(&self.full, path, finding.side, *line).is_some());
-            let touched = since.iter().any(|file| {
-                [&file.old_path, &file.new_path]
-                    .into_iter()
-                    .any(|path| path.as_deref() == Some(finding.file_path.as_str()))
-            });
+            let rebased = finding.side == DiffSide::Old && self.base_moved.is_some();
+            let touched = rebased
+                || since.iter().any(|file| {
+                    [&file.old_path, &file.new_path]
+                        .into_iter()
+                        .any(|path| path.as_deref() == Some(finding.file_path.as_str()))
+                });
             let Some((path, line)) = place else {
                 finding.state = FindingState::Solved;
                 carried.kept.push(finding);
@@ -594,8 +640,20 @@ struct Verdict {
     certainty: FindingCertainty,
 }
 
+fn without_fence(answer: &str) -> &str {
+    let fenced = answer.trim().strip_prefix(CODE_FENCE).and_then(|rest| {
+        let (language, json) = rest.strip_suffix(CODE_FENCE)?.split_once('\n')?;
+        language.trim().chars().all(char::is_alphanumeric).then_some(json)
+    });
+    match fenced {
+        Some(json) => json,
+        None => answer,
+    }
+}
+
 fn parsed<T: DeserializeOwned>(answer: &str) -> Result<T> {
-    serde_json::from_str(answer).map_err(|_| rejected(AutomaticReviewRejection::OutputMalformed))
+    serde_json::from_str(without_fence(answer))
+        .map_err(|_| rejected(AutomaticReviewRejection::OutputMalformed))
 }
 
 struct FindingRules<'a> {
@@ -667,28 +725,31 @@ fn standing_findings(
     carried: Carried,
 ) -> Result<Vec<ReviewFinding>> {
     let answer: DisproveAnswer = parsed(answer)?;
-    let mut stands = vec![None; candidates.len()];
+    let mut verdicts: Vec<Option<Verdict>> = candidates.iter().map(|_| None).collect();
     for verdict in answer.verdicts {
-        let slot = stands
+        let slot = verdicts
             .get_mut(verdict.index)
             .filter(|slot| slot.is_none())
             .ok_or_else(|| rejected(AutomaticReviewRejection::OutputMalformed))?;
-        *slot = Some(verdict.stands && verdict.certainty != FindingCertainty::Unsure);
+        *slot = Some(verdict);
     }
     let mut findings = carried.kept;
-    findings.extend(
-        candidates
-            .iter()
-            .zip(&stands)
-            .filter(|(_, stands)| **stands == Some(true))
-            .map(|(finding, _)| finding.clone()),
-    );
-    for mut finding in carried.recheck {
-        if !findings.iter().any(|kept| kept.id == finding.id) {
-            finding.state = FindingState::Solved;
-            findings.push(finding);
+    let mut recheck = carried.recheck;
+    for (candidate, verdict) in candidates.iter().zip(verdicts) {
+        let known = recheck.iter_mut().find(|finding| finding.id == candidate.id);
+        match (known, verdict) {
+            (Some(finding), Some(verdict)) if !verdict.stands => {
+                finding.state = FindingState::Solved;
+            }
+            (None, Some(verdict))
+                if verdict.stands && verdict.certainty != FindingCertainty::Unsure =>
+            {
+                findings.push(candidate.clone());
+            }
+            _ => {}
         }
     }
+    findings.extend(recheck);
     Ok(findings)
 }
 
@@ -952,20 +1013,48 @@ where
                 review.state = state.clone();
             })
         };
-        let answer = match runs.output(run_id).await {
+        let trigger = review.trigger;
+        let overtaken = || async {
+            if !starts_for(&automatic_review_settings(store, common)?, trigger) {
+                return Ok(Some(failed(&review_cancelled())));
+            }
+            Ok::<_, Error>(match standing().await? {
+                ReviewStanding::Current => None,
+                ReviewStanding::HeadMoved => {
+                    Some(AutomaticReviewState::Skipped(ReviewSkip::HeadMoved))
+                }
+                ReviewStanding::Closed => {
+                    Some(AutomaticReviewState::Skipped(ReviewSkip::PullRequestClosed))
+                }
+            })
+        };
+        let mut output = runs.output(run_id);
+        let answer = loop {
+            tokio::select! {
+                biased;
+                answer = &mut output => break answer,
+                () = tokio::time::sleep(STANDING_POLL) => {
+                    match overtaken().await {
+                        Ok(Some(state)) => {
+                            let settled = settle(state)?;
+                            runs.cancel(run_id).await?;
+                            return Ok(settled);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "the pull request under review was not read");
+                        }
+                    }
+                }
+            }
+        };
+        let answer = match answer {
             Ok(Some(answer)) => answer,
             Ok(None) => return settle(failed(&review_cancelled())),
             Err(error) => return settle(failed(&error)),
         };
-        if !starts_for(&automatic_review_settings(store, common)?, review.trigger) {
-            return settle(failed(&review_cancelled()));
-        }
-        match standing().await? {
-            ReviewStanding::Current => {}
-            ReviewStanding::HeadMoved => return Ok(review),
-            ReviewStanding::Closed => {
-                return settle(AutomaticReviewState::Skipped(ReviewSkip::PullRequestClosed));
-            }
+        if let Some(state) = overtaken().await? {
+            return settle(state);
         }
         let step = {
             let (store, common, path, review) = (

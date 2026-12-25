@@ -36,6 +36,7 @@ struct ScriptedRuns {
     answers: Mutex<VecDeque<String>>,
     started: Mutex<Vec<(AgentRunId, AutomaticReviewTask, String)>>,
     cancelled: Mutex<Vec<AgentRunId>>,
+    never_answers: bool,
 }
 
 impl ScriptedRuns {
@@ -62,6 +63,9 @@ impl ReviewRuns for ScriptedRuns {
     }
 
     fn output(&self, _run_id: AgentRunId) -> Answer {
+        if self.never_answers {
+            return Box::pin(std::future::pending());
+        }
         let answer = self.answers.lock().expect("answers").pop_front();
         Box::pin(async move { Ok(answer) })
     }
@@ -285,19 +289,20 @@ async fn a_pull_request_closed_during_the_run_keeps_no_finding() {
 }
 
 #[tokio::test]
-async fn a_push_during_the_run_drops_its_answer_and_cancels_the_run() {
+async fn a_push_during_the_run_drops_its_answer_and_frees_the_record() {
     let fixture = Fixture::new(BASE_TEXT);
     let head = fixture.change(fixture.base, HEAD_TEXT);
     let runs = ScriptedRuns::answering(&[json!({ "findings": [finding(2)] })]);
     fixture.claim(&runs, head).await;
     let review =
         fixture.finish(&runs, head, &[Some(ReviewStanding::HeadMoved)]).await.expect("finish");
+    assert_eq!(review.state, AutomaticReviewState::Skipped(ReviewSkip::HeadMoved));
     assert!(review.findings.is_empty());
 
     let pushed = fixture.change(head, "one\nTWO\nthree\nFOUR\nFIVE\n");
     assert!(matches!(fixture.claim(&runs, pushed).await, ReviewClaim::Claimed(_)));
     let started = runs.started();
-    assert_eq!(*runs.cancelled.lock().expect("cancelled"), [started[0].0]);
+    assert_eq!(started.len(), 2);
     assert_eq!(fixture.stored().head_oid, pushed.to_string());
 }
 
@@ -412,4 +417,86 @@ fn a_repository_switched_off_stays_off_when_the_default_is_on() {
     set_repository_review_settings(&fixture.store, &fixture.common, None).expect("own removed");
     let settings = automatic_review_settings(&fixture.store, &fixture.common).expect("settings");
     assert!(settings.prepare_requested);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_nobody_needs_any_more_is_cancelled_while_the_model_works() {
+    let ends = [
+        (Some(ReviewStanding::HeadMoved), AutomaticReviewState::Skipped(ReviewSkip::HeadMoved)),
+        (
+            Some(ReviewStanding::Closed),
+            AutomaticReviewState::Skipped(ReviewSkip::PullRequestClosed),
+        ),
+    ];
+    let population = ends.len();
+    let mut cancelled = 0;
+    for (standing, state) in ends {
+        let fixture = Fixture::new(BASE_TEXT);
+        let head = fixture.change(fixture.base, HEAD_TEXT);
+        let runs = ScriptedRuns { never_answers: true, ..ScriptedRuns::default() };
+        fixture.claim(&runs, head).await;
+        let standings = [Some(ReviewStanding::Current), None, standing];
+        let review = fixture.finish(&runs, head, &standings).await.expect("finish");
+        assert_eq!(review.state, state);
+        assert_eq!(*runs.cancelled.lock().expect("cancelled"), [runs.started()[0].0]);
+        cancelled += 1;
+    }
+    assert_eq!(cancelled, population);
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_the_setting_off_cancels_the_working_run() {
+    let fixture = Fixture::new(BASE_TEXT);
+    let head = fixture.change(fixture.base, HEAD_TEXT);
+    let runs = ScriptedRuns { never_answers: true, ..ScriptedRuns::default() };
+    fixture.claim(&runs, head).await;
+    let off = Some(AutomaticReviewSettings::off());
+    set_repository_review_settings(&fixture.store, &fixture.common, off).expect("off");
+    let review = fixture.finish(&runs, head, &[]).await.expect("finish");
+    assert!(matches!(review.state, AutomaticReviewState::Failed { .. }));
+    assert_eq!(*runs.cancelled.lock().expect("cancelled"), [runs.started()[0].0]);
+}
+
+#[tokio::test]
+async fn only_a_verdict_solves_a_finding_that_was_looked_at_again() {
+    for (verdicts, state) in
+        [(Vec::new(), FindingState::Open), (vec![verdict(0, false)], FindingState::Solved)]
+    {
+        let fixture = Fixture::new(BASE_TEXT);
+        let head = fixture.change(fixture.base, HEAD_TEXT);
+        let found = json!({ "findings": [finding(2)] });
+        fixture.reviewed(head, &[found, json!({ "verdicts": [verdict(0, true)] })]).await;
+        let pushed = fixture.change(head, "one\nTWO\nthree\nFOUR\nFIVE\n");
+        let answers = [json!({ "findings": [] }), json!({ "verdicts": verdicts })];
+        let review = fixture.reviewed(pushed, &answers).await;
+        assert_eq!(lines(&review.findings), [(2, state)]);
+    }
+}
+
+#[tokio::test]
+async fn a_note_on_an_old_line_is_checked_again_after_the_base_moved() {
+    let mut fixture = Fixture::new(BASE_TEXT);
+    let head = fixture.change(fixture.base, HEAD_TEXT);
+    let old = finding_with(2, "side", json!("old"));
+    fixture
+        .reviewed(head, &[json!({ "findings": [old] }), json!({ "verdicts": [verdict(0, true)] })])
+        .await;
+    fixture.base = fixture.change(fixture.base, "zero\none\ntwo\nthree\nfour\nfive\n");
+    let rebased = fixture.change(fixture.base, "zero\none\nTWO\nthree\nFOUR\nfive\n");
+    let runs = ScriptedRuns::answering(&[json!({ "findings": [] })]);
+    fixture.claim(&runs, rebased).await;
+    let standings = [Some(ReviewStanding::Current), None];
+    assert!(fixture.finish(&runs, rebased, &standings).await.is_ok());
+    let started = runs.started();
+    assert_eq!(started.len(), 2);
+    assert!(started[1].2.contains("\"line\":3"), "{}", started[1].2);
+}
+
+#[tokio::test]
+async fn one_code_fence_around_the_answer_is_accepted() {
+    let fixture = Fixture::new(BASE_TEXT);
+    let head = fixture.change(fixture.base, HEAD_TEXT);
+    let fenced = json!("```json\n{\"findings\": []}\n```\n");
+    let review = fixture.reviewed(head, &[fenced]).await;
+    assert_eq!(review.state, AutomaticReviewState::Ready);
 }

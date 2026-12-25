@@ -21,6 +21,7 @@ const SKIPS: [ReviewSkip; 9] = [
     ReviewSkip::DailyLimitReached,
     ReviewSkip::PullRequestClosed,
     ReviewSkip::ChangeTooLarge,
+    ReviewSkip::HeadMoved,
 ];
 
 fn finding(

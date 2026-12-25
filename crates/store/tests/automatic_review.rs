@@ -179,3 +179,18 @@ fn an_import_drops_settings_and_reviews() {
     assert_eq!((row.settings, row.started_that_day), (None, 0));
     assert!(list_automatic_reviews(&store).expect("reviews").is_empty());
 }
+
+#[test]
+fn a_clock_that_goes_back_does_not_open_the_daily_limit() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(scratch.path()).expect("store");
+    let clone = LocalClone::new(scratch.path());
+
+    assert!(is_running(clone.start(&store, 1, FIRST_HEAD, TOMORROW)));
+    assert_eq!(
+        clone.start(&store, 2, FIRST_HEAD, TODAY),
+        Some(AutomaticReviewState::Skipped(ReviewSkip::DailyLimitReached))
+    );
+    let row = get_review_repository(&store, clone.repository()).expect("row");
+    assert_eq!((row.counted_day.as_str(), row.started_that_day), (TOMORROW, 1));
+}

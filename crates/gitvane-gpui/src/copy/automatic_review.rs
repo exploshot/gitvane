@@ -102,5 +102,6 @@ pub const fn review_skip_line(skip: ReviewSkip) -> &'static str {
         ReviewSkip::DailyLimitReached => "Not prepared: today's limit of reviews is reached.",
         ReviewSkip::PullRequestClosed => "Not prepared: the pull request is closed.",
         ReviewSkip::ChangeTooLarge => "Not prepared: the change is too large.",
+        ReviewSkip::HeadMoved => "Not finished: a newer commit was pushed.",
     }
 }

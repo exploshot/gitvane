@@ -209,6 +209,7 @@ pub enum ReviewSkip {
     DailyLimitReached,
     PullRequestClosed,
     ChangeTooLarge,
+    HeadMoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

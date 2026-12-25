@@ -211,7 +211,7 @@ pub fn start_automatic_review(
         let (repository_version, mut row) = repository.row(snapshot)?;
         let starts = matches!(record.state, AutomaticReviewState::Running { .. });
         if starts {
-            if row.counted_day != budget.day {
+            if row.counted_day.as_str() < budget.day {
                 budget.day.clone_into(&mut row.counted_day);
                 row.started_that_day = 0;
             }

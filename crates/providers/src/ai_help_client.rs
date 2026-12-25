@@ -251,7 +251,7 @@ fn client() -> Result<reqwest::Client> {
 }
 
 fn nobody_listens(error: &reqwest::Error) -> bool {
-    std::iter::successors(error.source(), |error| error.source())
+    std::iter::successors(error.source(), |&cause| cause.source())
         .filter_map(|error| error.downcast_ref::<std::io::Error>())
         .any(|error| {
             matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::AddrNotAvailable)

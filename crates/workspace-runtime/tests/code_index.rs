@@ -141,7 +141,6 @@ fn named_secret_shapes_are_kept_back() {
         "secret: \"correcthorse\"",
         "password: Secret123",
     ];
-    assert!(!lines.is_empty());
     for line in lines {
         assert_eq!(secret_lines(&[line]), [true], "{line}");
     }
@@ -160,7 +159,6 @@ fn types_and_translations_are_no_secrets() {
         "\"secret\": \"\u{421}\u{435}\u{43a}\u{440}\u{435}\u{442}\u{43d}\u{44b}\u{439}\"",
         "Secret: JavaScript is used here",
     ];
-    assert!(!lines.is_empty());
     for line in lines {
         assert_eq!(secret_lines(&[line]), [false], "{line}");
     }

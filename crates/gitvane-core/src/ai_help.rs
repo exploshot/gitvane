@@ -822,13 +822,7 @@ pub async fn send(
     )
     .await;
     let recorded = if answered(&outcome) { record_paid_use(store, paid).await } else { Ok(()) };
-    let answer = match outcome {
-        Ok(answer) => answer,
-        Err(error) => {
-            recorded?;
-            return Err(error);
-        }
-    };
+    let answer = outcome?;
     Ok(AiHelpAskResponse {
         paid_use_unsaved: recorded.err().map(|error| error.to_string()),
         text: answer.text,

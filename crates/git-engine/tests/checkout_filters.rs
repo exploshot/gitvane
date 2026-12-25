@@ -808,15 +808,15 @@ fn discarding_lines_of_a_filtered_file_writes_them_as_checkout_does() {
 }
 
 #[test]
-fn discarding_a_hunk_of_an_lfs_file_is_refused_and_keeps_the_file() {
+fn a_changed_lfs_file_offers_no_hunk_to_discard() {
     let (directory, _repository) = filtered_repository(&[("image.psd", "first image\n")]);
     let root = directory.path().to_str().unwrap();
-    let file = directory.path().join("image.psd");
-    fs::write(&file, b"second image\n").unwrap();
+    fs::write(directory.path().join("image.psd"), b"second image\n").unwrap();
 
-    git_engine::discard_hunk(root, &worktree_hunk(root, "image.psd"), false).unwrap_err();
+    let files = git_engine::get_diff(root, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
 
-    assert_eq!(fs::read(&file).unwrap(), b"second image\n");
+    let file = files.iter().find(|file| file.new_path.as_deref() == Some("image.psd")).unwrap();
+    assert!(file.hunks.is_empty());
 }
 
 #[test]
@@ -972,6 +972,7 @@ fn updating_a_missing_submodule_over_https_runs_its_filters() {
         add_submodule(&parent, &url);
         let module = root.join("parent/module");
         fs::remove_dir_all(&module).unwrap();
+        fs::create_dir(&module).unwrap();
         fs::remove_dir_all(parent.path().join("modules")).unwrap();
 
         update_module(&root.join("parent")).unwrap();
@@ -1178,7 +1179,7 @@ fn updating_a_submodule_folder_with_files_and_no_repository_keeps_them() {
 }
 
 #[test]
-fn a_file_saved_while_a_stash_apply_fails_is_kept() {
+fn a_file_saved_while_a_stash_apply_fails_is_set_aside() {
     let (directory, repository) =
         filtered_repository(&[("a.txt", "A BASE\n"), ("b.txt", "B BASE\n")]);
     let root = directory.path().to_str().unwrap();
@@ -1205,11 +1206,15 @@ fn a_file_saved_while_a_stash_apply_fails_is_kept() {
     )
     .unwrap_err();
 
-    assert!(matches!(error, shared_errors::Error::CheckoutFilterPartial { .. }), "{error:?}");
-    assert!(error.to_string().contains("a.txt"), "{error}");
-    assert!(error.to_string().contains("(copy: "), "{error}");
-    assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"SAVED MEANWHILE\n");
+    assert!(error.to_string().contains("a.txt: changed while"), "{error}");
+    assert_eq!(fs::read(directory.path().join("a.txt")).unwrap(), b"A BASE\n");
     assert_eq!(fs::read(directory.path().join("b.txt")).unwrap(), b"B BASE\n");
+    let kept = fs::read_dir(repository.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("changed-0"))
+        .find(|path| path.is_file())
+        .unwrap();
+    assert_eq!(fs::read(kept).unwrap(), b"SAVED MEANWHILE\n");
 }
 
 #[test]

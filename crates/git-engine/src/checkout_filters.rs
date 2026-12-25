@@ -31,7 +31,8 @@ use crate::{
 
 const OPERATION: &str = "checkout_filters";
 const RESTORED_COPY: &str = "restored";
-const CHANGED_MEANWHILE: &str = "changed while the files were written, kept as it is";
+const CHANGED_MEANWHILE: &str = "changed while the files were written, that version is at";
+const CHANGED_COPY: &str = "changed";
 const EXECUTE_BITS: u32 = 0o111;
 const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
@@ -301,16 +302,18 @@ pub(crate) fn restoring_on_failure(
         }
         let ignores_case = ignores_case(repo)?;
         let written = written_ids(diff, also_written, ignores_case);
-        let failures = put_back(repo, &backup, &written, environment, ignores_case);
+        let (failures, set_aside) =
+            put_back(repo, &backup, &written, environment, ignores_case, directory.path());
         if !failures.is_empty() {
             return Err(Error::CheckoutFilterPartial {
                 detail: format!(
                     "{error}; {}; backup: {}",
-                    failures.join("; "),
+                    [failures, set_aside].concat().join("; "),
                     directory.keep().display()
                 ),
             });
         }
+        let error = reporting_set_aside(error, set_aside, directory);
         if cancellation().is_err() {
             return Err(error);
         }
@@ -321,6 +324,23 @@ pub(crate) fn restoring_on_failure(
         });
     }
     Ok(())
+}
+
+fn reporting_set_aside(
+    error: Error,
+    set_aside: Vec<String>,
+    directory: tempfile::TempDir,
+) -> Error {
+    if set_aside.is_empty() {
+        return error;
+    }
+    let kept = format!("{}; backup: {}", set_aside.join("; "), directory.keep().display());
+    match error {
+        Error::CheckoutFilterFailed { detail } => {
+            Error::CheckoutFilterFailed { detail: format!("{detail}; {kept}") }
+        }
+        other => Error::CheckoutFilterPartial { detail: format!("{other}; {kept}") },
+    }
 }
 
 type Written = HashMap<String, Vec<Oid>>;
@@ -434,8 +454,15 @@ fn found_after_write(
     Ok(if is_target(&stored)? { Found::Written } else { Found::Changed })
 }
 
-fn kept() -> Error {
-    Error::Validation { reason: CHANGED_MEANWHILE.to_owned() }
+fn set_aside_copy(
+    repo: &Repository,
+    relative: &str,
+    directory: &Path,
+    number: usize,
+) -> Result<PathBuf, Error> {
+    let copy = directory.join(format!("{CHANGED_COPY}-{number}"));
+    copy_entry(&recovery_path(repo, relative)?, &copy).map_err(io_error)?;
+    Ok(copy)
 }
 
 fn put_back(
@@ -444,7 +471,8 @@ fn put_back(
     written: &Written,
     environment: GitEnvironmentPolicy,
     ignores_case: bool,
-) -> Vec<String> {
+    directory: &Path,
+) -> (Vec<String>, Vec<String>) {
     let mut failures = Vec::new();
     let mut note = |relative: &str, outcome: Result<(), Error>| {
         if let Err(error) = outcome {
@@ -461,10 +489,19 @@ fn put_back(
             copies.entry(folded(relative, ignores_case)).or_default().push(saved);
         }
     }
+    let mut set_aside = Vec::new();
     let mut decided = Vec::new();
     for (relative, before) in backup {
-        match found_after_write(repo, relative, &copies, written, environment, ignores_case) {
-            Ok(Found::Changed) => note(relative, Err(kept())),
+        let found = found_after_write(repo, relative, &copies, written, environment, ignores_case)
+            .and_then(|found| match found {
+                Found::Changed => {
+                    let copy = set_aside_copy(repo, relative, directory, set_aside.len())?;
+                    set_aside.push(format!("{relative}: {CHANGED_MEANWHILE}: {}", copy.display()));
+                    Ok(Found::Written)
+                }
+                found => Ok(found),
+            });
+        match found {
             Ok(found) => decided.push((relative, before, found)),
             Err(error) => note(relative, Err(error)),
         }
@@ -498,7 +535,7 @@ fn put_back(
         };
         note(relative, restored);
     }
-    failures
+    (failures, set_aside)
 }
 
 fn is_name_on_disk(repo: &Repository, relative: &str) -> Result<bool, Error> {

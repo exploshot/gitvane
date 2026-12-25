@@ -237,7 +237,6 @@ mod write_queue;
 
 pub(super) use self::write_queue::WriteQueue;
 use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
-use gpui_component::scroll::Scrollable;
 
 struct BaseSections {
     revision: u64,
@@ -581,6 +580,7 @@ pub struct RepositoryView {
     switch_dialog_focus: FocusHandle,
     switch_dialog_focus_pending: bool,
     history_purge: HistoryPurgeModel,
+    history_purge_scroll: ScrollHandle,
     release: ReleaseModel,
     branch_review: BranchReviewModel,
     stack: StackModel,
@@ -876,6 +876,7 @@ impl RepositoryView {
             switch_dialog_focus: cx.focus_handle(),
             switch_dialog_focus_pending: false,
             history_purge: HistoryPurgeModel::default(),
+            history_purge_scroll: ScrollHandle::new(),
             release: ReleaseModel::default(),
             branch_review: BranchReviewModel::default(),
             stack: StackModel::default(),
@@ -990,9 +991,11 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
-    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<Scrollable<Div>> {
+    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.history_purge.is_open() && !self.operations.panel_open() {
+            return self.history_purge_panel(cx).map(IntoElement::into_any_element);
+        }
         (self.operations.panel_open()
-            || self.history_purge.is_open()
             || self.release.is_open()
             || self.branch_review.is_open()
             || self.settings.tab().is_some())
@@ -1009,6 +1012,7 @@ impl RepositoryView {
                 .children(self.history_purge_panel(cx).map(fill_overlay))
                 .children(self.release_panel(cx).map(fill_overlay))
                 .children(self.branch_review_panel(cx).map(fill_overlay))
+                .into_any_element()
         })
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::scroll::Scrollable;
 
 impl RepositoryView {
     fn centre_bar(&self, find_panel: Div, cx: &mut Context<Self>) -> Div {
@@ -1109,7 +1110,7 @@ impl RepositoryView {
 
     pub(super) fn ready(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let content = match self.overlay_stack(cx) {
-            Some(overlay) => overlay.into_any_element(),
+            Some(overlay) => overlay,
             None => match self.subview {
                 RepositorySubview::History => self.history_columns(cx).into_any_element(),
                 RepositorySubview::PullRequests => {

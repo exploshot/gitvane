@@ -6,11 +6,11 @@ use shared_types::history_purge::{
     PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern,
 };
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeReport};
+use workspace_runtime::jobs::issue_job_sequence;
 
 use crate::copy;
 
 const JOB_QUERY_PREFIX: &str = "history-purge:";
-const JOB_SEQUENCE: u32 = 0;
 const LINE_BREAK: char = '\n';
 const GLOB_CHARACTERS: [char; 3] = ['*', '?', '['];
 const DIRECTORY_SUFFIX: char = '/';
@@ -129,8 +129,9 @@ impl Default for HistoryPurgeModel {
     }
 }
 
-pub fn purge_job_id(background_job: u64) -> JobId {
-    JobId { query_key: format!("{JOB_QUERY_PREFIX}{background_job}"), sequence: JOB_SEQUENCE }
+pub fn purge_job_id() -> shared_errors::Result<JobId> {
+    let sequence = issue_job_sequence()?;
+    Ok(JobId { query_key: format!("{JOB_QUERY_PREFIX}{sequence}"), sequence })
 }
 
 pub fn repository_name(repository: &Path) -> Option<&str> {

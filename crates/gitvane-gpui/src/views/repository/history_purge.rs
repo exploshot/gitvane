@@ -6,6 +6,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Error;
+use shared_types::JobId;
 use shared_types::history_purge::{PurgeReport, PurgeRequest, RefScope};
 
 use super::{RepositoryState, RepositoryView};
@@ -79,11 +80,18 @@ impl RepositoryView {
 
     fn spawn_purge(&mut self, request: PurgeRequest, cx: &mut Context<Self>) {
         let dry_run = request.dry_run;
+        let id = match purge_job_id() {
+            Ok(id) => id,
+            Err(error) => {
+                self.settle_purge(dry_run, Err(error), cx);
+                return;
+            }
+        };
         let label = if dry_run { copy::JOB_PREVIEWING_PURGE } else { copy::JOB_PURGING_HISTORY };
         let job = self.jobs.update(cx, |jobs, cx| jobs.start(label, cx));
-        let running = self.runtime.purge_history(self.path.clone(), request, purge_job_id(job));
+        let running = self.runtime.purge_history(self.path.clone(), request, id.clone());
         let settled = Rc::new(Cell::new(false));
-        self.spawn_purge_progress(job, Rc::clone(&settled), cx);
+        self.spawn_purge_progress(job, id, Rc::clone(&settled), cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -100,14 +108,20 @@ impl RepositoryView {
         .detach();
     }
 
-    fn spawn_purge_progress(&mut self, job: u64, settled: Rc<Cell<bool>>, cx: &mut Context<Self>) {
+    fn spawn_purge_progress(
+        &mut self,
+        job: u64,
+        id: JobId,
+        settled: Rc<Cell<bool>>,
+        cx: &mut Context<Self>,
+    ) {
         let runtime = self.runtime.clone();
         let jobs = self.jobs.clone();
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             while !settled.get() {
                 cx.background_executor().timer(PURGE_POLL_INTERVAL).await;
-                match runtime.job_progress(purge_job_id(job)).await {
+                match runtime.job_progress(id.clone()).await {
                     Ok(progress) => {
                         let reported = jobs.update(cx, |jobs, cx| {
                             if settled.get() {
@@ -281,6 +295,12 @@ impl RepositoryView {
         let name = repository_name(&self.path)?;
         let handler: PurgeHandler = Self::bind(&cx.entity(), Self::purge_action);
         let can_run = self.history_purge.can_run(&self.path);
-        Some(history_purge_panel(&self.history_purge, name, can_run, &handler))
+        Some(history_purge_panel(
+            &self.history_purge,
+            name,
+            can_run,
+            &self.history_purge_scroll,
+            &handler,
+        ))
     }
 }

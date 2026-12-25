@@ -361,11 +361,14 @@ fn run_safe_checkout(
     }
 }
 
+type SparseEntry = (Vec<u8>, Oid, u32);
+type SparseSplit = (Vec<Vec<u8>>, Vec<SparseEntry>);
+
 fn sparse_split(
     sparse: &SparsePatterns,
     target: &Tree<'_>,
     touched: &BTreeSet<Vec<u8>>,
-) -> Result<(Vec<Vec<u8>>, Vec<(Vec<u8>, Oid, u32)>), Error> {
+) -> Result<SparseSplit, Error> {
     if !sparse.enabled() {
         return Ok((touched.iter().cloned().collect(), Vec::new()));
     }
@@ -388,10 +391,7 @@ fn sparse_split(
     Ok((included, excluded))
 }
 
-fn apply_sparse_entries(
-    repo: &Repository,
-    excluded: &[(Vec<u8>, Oid, u32)],
-) -> Result<bool, Error> {
+fn apply_sparse_entries(repo: &Repository, excluded: &[SparseEntry]) -> Result<bool, Error> {
     if excluded.is_empty() {
         return Ok(false);
     }

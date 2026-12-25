@@ -883,10 +883,10 @@ impl Session<'_> {
 
     fn label(&self, label: &str) -> Result<(), Error> {
         let name = label_name(label)?;
-        let mut labels = match self.files.read("refs-to-delete")? {
-            Some(bytes) => bytes,
-            None => Vec::new(),
-        };
+        let mut labels = Vec::new();
+        if let Some(previous) = self.files.read("refs-to-delete")? {
+            labels.extend(previous);
+        }
         labels.extend_from_slice(format!("{name}\n").as_bytes());
         self.files.write("refs-to-delete", &labels)?;
         let mut update = transaction(self.repo, self.policy, OPERATION)?;
@@ -1355,9 +1355,13 @@ fn hook(
     if let HookOutcome::Refused(output) = outcome
         && required
     {
-        let status = match output.status.code() {
-            Some(code) => code,
-            None => -1,
+        let Some(status) = output.status.code() else {
+            return Err(failure(&format!(
+                "{} hook was killed by a signal ({}): {}",
+                name.file_name(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )));
         };
         return Err(Error::HookRejected {
             hook: name.file_name().to_owned(),

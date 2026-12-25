@@ -581,11 +581,8 @@ fn suppressed_destination(repo: &Repository, branch: &str) -> Result<bool, Error
         Err(error) => return Err(git_err(MERGE, error)),
     };
     let mut configured = false;
-    loop {
-        let entry = match entries.next() {
-            Some(entry) => entry.map_err(|error| git_err(MERGE, error))?,
-            None => break,
-        };
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(MERGE, error))?;
         if !entry.has_value() {
             continue;
         }

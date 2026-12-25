@@ -599,7 +599,7 @@ fn conflict(
             hash.extend_from_slice(&sides[1]);
             hash.push(0);
             return Ok((block, hash));
-        } else if [b'|', b'=', b'>'].iter().any(|byte| marker(line, *byte, size, canonical)) {
+        } else if b"|=>".iter().any(|byte| marker(line, *byte, size, canonical)) {
             return Err(failure("invalid rerere conflict marker order"));
         } else if !in_base {
             sides[side].extend_from_slice(line);

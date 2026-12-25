@@ -31,8 +31,6 @@ pub(crate) enum HookName {
     PostCheckout,
     PostRewrite,
     PreRebase,
-    ReferenceTransaction,
-    PrePush,
     PostIndexChange,
 }
 
@@ -48,8 +46,6 @@ impl HookName {
             Self::PostCheckout => "post-checkout",
             Self::PostRewrite => "post-rewrite",
             Self::PreRebase => "pre-rebase",
-            Self::ReferenceTransaction => "reference-transaction",
-            Self::PrePush => "pre-push",
             Self::PostIndexChange => "post-index-change",
         }
     }
@@ -198,11 +194,4 @@ pub(crate) fn run_hook(
             }
         }
     }
-}
-
-pub(crate) fn hook_installed(repo: &Repository, name: HookName) -> Result<bool, Error> {
-    if configured_hooks(repo, name)?.into_iter().any(|hook| hook.enabled) {
-        return Ok(true);
-    }
-    Ok(matches!(lookup_hook_file(repo, name)?, HookFile::Executable(_)))
 }

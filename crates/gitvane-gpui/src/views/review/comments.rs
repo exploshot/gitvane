@@ -1,6 +1,7 @@
 use super::*;
-use crate::model::discard_capture;
+use crate::model::{DraftCommentEdit, discard_capture};
 use crate::views::repository::discard::{push_discard, push_restored, restore_discard_action};
+use gitvane_core::review_drafts::AnchorBase;
 use workspace_runtime::mutations::MutationOperation;
 
 impl ReviewView {
@@ -97,8 +98,8 @@ impl ReviewView {
     fn revert_target(&self) -> Option<DiffTarget> {
         let request = self.model.request()?;
         let new_sha = request.head_oid.clone();
-        Some(match &request.base_oid {
-            Some(old_sha) => DiffTarget::TreeToTree { old_sha: old_sha.clone(), new_sha },
+        Some(match self.model.shown_base() {
+            Some(old_sha) => DiffTarget::TreeToTree { old_sha: old_sha.to_owned(), new_sha },
             None => DiffTarget::EmptyTreeToTree { new_sha },
         })
     }
@@ -158,10 +159,15 @@ impl ReviewView {
             return;
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
-        let save = match self.drafts.begin_save(base, head) {
+        let mut save = match self.drafts.begin_save(base, head) {
             Ok(save) => save,
             Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
         };
+        if let DraftCommentEdit::Add(target, _) = &save.edit
+            && let Some(merge_base) = self.model.merge_base_of(&target.path)
+        {
+            save.anchor_base = AnchorBase::Shown(merge_base.to_owned());
+        }
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {

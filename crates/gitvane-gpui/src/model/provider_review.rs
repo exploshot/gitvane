@@ -1640,14 +1640,22 @@ impl ProviderReviewModel {
         })
     }
 
+    pub fn merge_base_of(&self, path: &str) -> Option<&str> {
+        let local = self.local.as_ref()?;
+        let listed = self.files.get(local.from..)?;
+        listed.iter().any(|file| file.path == path).then_some(local.base_oid.as_str())
+    }
+
+    pub fn shown_base(&self) -> Option<&str> {
+        match self.selected_file().and_then(|file| self.merge_base_of(&file.path)) {
+            Some(merge_base) => Some(merge_base),
+            None => self.request.as_ref()?.base_oid.as_deref(),
+        }
+    }
+
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
         let file = self.selected_file()?;
         let request = self.request.as_ref()?;
-        let local_base = self
-            .local
-            .as_ref()
-            .filter(|local| self.selected.is_some_and(|at| at >= local.from))
-            .map(|local| local.base_oid.clone());
         let image = [Some(&file.path), file.previous_path.as_ref()]
             .into_iter()
             .flatten()
@@ -1656,9 +1664,9 @@ impl ProviderReviewModel {
             .parsed
             .peek(&file.path)
             .is_some_and(|parsed| git_engine::is_lfs_text_pointer_change(&parsed));
-        (local_base.is_some() || image || lfs_text).then_some(())?;
+        (self.merge_base_of(&file.path).is_some() || image || lfs_text).then_some(())?;
         Some((
-            local_base.or_else(|| request.base_oid.clone())?,
+            self.shown_base()?.to_owned(),
             request.head_oid.clone(),
             file.path.clone(),
             file.previous_path.clone(),
@@ -1840,6 +1848,7 @@ impl ProviderReviewModel {
         let head = Some(PullRequestHead {
             branch: request.source_branch.clone(),
             oid: request.head_oid.clone(),
+            from_fork: request.from_fork,
         });
         let mut row = match self.target.source.as_deref() {
             Some(source) => {
@@ -1949,6 +1958,7 @@ impl ProviderReviewModel {
             head: Some(PullRequestHead {
                 branch: request.source_branch.clone(),
                 oid: request.head_oid.clone(),
+                from_fork: request.from_fork,
             }),
             detail: PullRequestRowDetail {
                 created: summary.and_then(|summary| summary.created.clone()),

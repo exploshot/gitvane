@@ -1087,19 +1087,25 @@ async fn start_stack(
     sql: Arc<store::SqlStore>,
     pull_request: shared_types::NormalizedPullRequest,
 ) -> Result<Output, Failure> {
-    let branch = pull_request
-        .display
-        .head_branch
-        .filter(|_| pull_request.state == PrQueryState::Open)
-        .ok_or_else(|| Error::Validation { reason: START_STACK_UNAVAILABLE.to_owned() })?;
+    if pull_request.state != PrQueryState::Open {
+        return Err(Error::Validation { reason: START_STACK_UNAVAILABLE.to_owned() }.into());
+    }
+    let seed = gitvane_core::stack_plan::PlanSeed::of_pull_request(
+        pull_request.display.head_branch.as_deref(),
+        false,
+        &pull_request.title,
+        &pull_request.head_oid,
+    )?;
     let repo_path = gitvane_core::stack_commands::path_to_utf8_owned(local.path())?;
-    let title = pull_request.title;
     let draft = crate::commands::stack::blocking(move || {
         let identity = gitvane_core::stack_commands::path_to_utf8_owned(
             &git_engine::repository_identity(&repo_path)?,
         )?;
+        let tip =
+            git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+                .branch_tip(&seed.branch)?;
         let current = store::load_stack_plan_draft(&sql, &identity)?;
-        let draft = gitvane_core::stack_plan::seeded_draft(current, &branch, &title)?;
+        let draft = gitvane_core::stack_plan::seeded_draft(current, &seed, Some(&tip))?;
         store::save_stack_plan_draft(&sql, &identity, &draft)?;
         Ok(draft)
     })

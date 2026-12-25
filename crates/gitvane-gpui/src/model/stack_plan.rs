@@ -3,9 +3,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gitvane_core::stack_plan::{
-    StackNameFault, layer_bases, layer_branch, layer_faults, seeded_draft, stack_name_fault,
+    PlanSeed, StackNameFault, layer_bases, layer_branch, layer_faults, seeded_draft,
+    stack_name_fault,
 };
 use shared_errors::Result;
+use shared_types::{BranchRef, RefKind};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -23,12 +25,6 @@ pub struct PlacedCommit {
 pub struct PlanCommit {
     pub oid: String,
     pub placed: Option<PlacedCommit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanSeed {
-    pub branch: String,
-    pub title: String,
 }
 
 pub struct PlanContext<'a> {
@@ -212,16 +208,27 @@ impl StackPlanModel {
         self.seed = Some(seed);
     }
 
-    pub fn opened(&mut self, trunk: String) -> Result<()> {
+    pub fn drop_seed(&mut self) {
+        self.seed = None;
+    }
+
+    pub fn opened(&mut self, trunk: String, branches: &[BranchRef]) -> Result<()> {
         self.trunk = trunk;
         self.open = true;
-        if let Some(seed) = self.seed.take() {
-            self.draft = Some(seeded_draft(self.draft.clone(), &seed.branch, &seed.title)?);
-            self.touch_all();
-        }
-        if self.draft.is_none() {
+        let seeded = self.seed.take().map(|seed| {
+            let tip = branches
+                .iter()
+                .find(|branch| branch.kind == RefKind::LocalBranch && branch.name == seed.branch)
+                .map(|branch| branch.target_sha.as_str());
+            seeded_draft(self.draft.clone(), &seed, tip)
+        });
+        if self.draft.is_none() && !matches!(seeded, Some(Ok(_))) {
             self.draft =
                 Some(StackPlanDraft { display_name: String::new(), layers: vec![blank_layer(1)] });
+        }
+        if let Some(draft) = seeded {
+            self.draft = Some(draft?);
+            self.touch_all();
         }
         Ok(())
     }

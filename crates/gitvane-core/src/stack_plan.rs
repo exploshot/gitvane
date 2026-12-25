@@ -26,6 +26,10 @@ const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const PLAN_DRAFT_KEPT: &str = "a stack plan draft already exists without this branch; \
      add the branch there or discard the draft";
 const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
+const SEED_NOT_OWN_BRANCH: &str = "a stack starts only from a branch of this repository; \
+     this pull request comes from a fork or names no branch";
+const SEED_TIP_DIFFERS: &str = "the local branch is missing or is not at the head commit \
+     of the pull request; check out the pull request first";
 
 pub fn create_stack_from_plan_impl(
     services: &StackServices,
@@ -137,11 +141,40 @@ fn validated_display_name(display_name: &str) -> Result<String> {
     Ok(display_name.trim().to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanSeed {
+    pub branch: String,
+    pub title: String,
+    pub head_oid: String,
+}
+
+impl PlanSeed {
+    pub fn of_pull_request(
+        branch: Option<&str>,
+        from_fork: bool,
+        title: &str,
+        head_oid: &str,
+    ) -> Result<Self> {
+        let branch = branch
+            .filter(|_| !from_fork)
+            .ok_or_else(|| Error::Validation { reason: SEED_NOT_OWN_BRANCH.to_string() })?;
+        Ok(Self {
+            branch: branch.to_string(),
+            title: title.to_string(),
+            head_oid: head_oid.to_string(),
+        })
+    }
+}
+
 pub fn seeded_draft(
     current: Option<store::StackPlanDraft>,
-    branch: &str,
-    title: &str,
+    seed: &PlanSeed,
+    local_tip: Option<&str>,
 ) -> Result<store::StackPlanDraft> {
+    if local_tip != Some(seed.head_oid.as_str()) {
+        return Err(Error::Validation { reason: SEED_TIP_DIFFERS.to_string() });
+    }
+    let (branch, title) = (seed.branch.as_str(), seed.title.as_str());
     match current {
         None => Ok(store::StackPlanDraft {
             display_name: title.trim().chars().take(STACK_NAME_MAX_CHARS).collect(),

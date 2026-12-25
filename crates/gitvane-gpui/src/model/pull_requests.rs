@@ -453,6 +453,7 @@ pub enum PullRequestBarAction {
 pub struct PullRequestHead {
     pub branch: Option<String>,
     pub oid: String,
+    pub from_fork: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1049,11 +1050,11 @@ pub(super) fn author_picture(
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {
-    pull_request
-        .display
-        .head_branch
-        .clone()
-        .map(|branch| PullRequestHead { branch: Some(branch), oid: pull_request.head_oid.clone() })
+    pull_request.display.head_branch.clone().map(|branch| PullRequestHead {
+        branch: Some(branch),
+        oid: pull_request.head_oid.clone(),
+        from_fork: false,
+    })
 }
 
 fn inbox_signals(

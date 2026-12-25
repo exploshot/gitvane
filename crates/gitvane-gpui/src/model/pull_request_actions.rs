@@ -567,13 +567,19 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::StartStack => {
                 self.overflow_open = false;
-                match row.head.as_ref().and_then(|head| head.branch.clone()) {
-                    Some(branch) if row.is_open() && view.local_repository_open => {
-                        PullRequestBarEffect::StartStack(PlanSeed {
-                            branch,
-                            title: row.title.clone(),
-                        })
+                let seed = row.head.as_ref().map(|head| {
+                    PlanSeed::of_pull_request(
+                        head.branch.as_deref(),
+                        head.from_fork,
+                        &row.title,
+                        &head.oid,
+                    )
+                });
+                match seed {
+                    Some(Ok(seed)) if row.is_open() && view.local_repository_open => {
+                        PullRequestBarEffect::StartStack(seed)
                     }
+                    Some(Err(error)) => PullRequestBarEffect::Failed(error),
                     _ => PullRequestBarEffect::Refused(copy::PR_START_STACK_UNAVAILABLE),
                 }
             }

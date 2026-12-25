@@ -36,6 +36,13 @@ pub struct DraftPlace {
     pub repo_path: String,
     pub base_oid: Option<String>,
     pub head_oid: String,
+    pub anchor_base: AnchorBase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnchorBase {
+    Draft,
+    Shown(String),
 }
 
 pub struct DraftLines {
@@ -169,15 +176,13 @@ pub async fn change_review_draft_impl(
     };
     match change {
         DraftChange::Add(lines, body) => {
-            let comment = anchored_comment(
-                &place,
-                &request.id,
-                &request.base_oid,
-                lines,
-                body,
-                request.updated_at,
-            )
-            .await?;
+            let anchor_base = match &place.anchor_base {
+                AnchorBase::Draft => &request.base_oid,
+                AnchorBase::Shown(oid) => oid,
+            };
+            let comment =
+                anchored_comment(&place, &request.id, anchor_base, lines, body, request.updated_at)
+                    .await?;
             request.comments.push(comment);
         }
         DraftChange::Replace { id, body, revision } => {

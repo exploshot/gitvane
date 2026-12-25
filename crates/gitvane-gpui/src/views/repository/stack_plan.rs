@@ -75,18 +75,24 @@ impl RepositoryView {
             PlanEffect::Unchanged => {}
             PlanEffect::Edited => self.save_plan(cx),
             PlanEffect::Load => self.load_plan(cx),
-            PlanEffect::ResolveTrunk => match self.repository_data().map(|data| data.trunk.clone())
-            {
-                Some(Listing::Listed(trunk)) => {
-                    if let Err(error) = self.stack_plan.opened(trunk) {
-                        self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
+            PlanEffect::ResolveTrunk => {
+                match self.repository_data().map(|data| (data.trunk.clone(), data.branches.clone()))
+                {
+                    Some((Listing::Listed(trunk), branches)) => {
+                        if let Err(error) = self.stack_plan.opened(trunk, &branches) {
+                            self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
+                        }
+                    }
+                    Some((Listing::Unavailable(error), _)) => {
+                        self.stack_plan.drop_seed();
+                        self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx)
+                    }
+                    _ => {
+                        self.stack_plan.drop_seed();
+                        self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx)
                     }
                 }
-                Some(Listing::Unavailable(error)) => {
-                    self.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx)
-                }
-                _ => self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx),
-            },
+            }
             PlanEffect::Discard => self.discard_plan(cx),
             PlanEffect::Create => {
                 self.stack_plan.defer_create();

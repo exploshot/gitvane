@@ -1,3 +1,4 @@
+use gitvane_core::review_drafts::AnchorBase;
 use gpui::SharedString;
 use shared_errors::Result;
 use shared_types::DiffSide;
@@ -54,6 +55,7 @@ pub struct DraftSave {
     pub binding: DraftBinding,
     pub base_oid: Option<String>,
     pub head_oid: String,
+    pub anchor_base: AnchorBase,
     pub edit: DraftCommentEdit,
 }
 
@@ -507,7 +509,7 @@ impl ReviewDrafts {
             (None, None) => return Err(refused(copy::REVIEW_DRAFT_NOTHING_TO_SAVE)),
         };
         self.start_mutation();
-        Ok(DraftSave { binding, base_oid, head_oid, edit })
+        Ok(DraftSave { binding, base_oid, head_oid, anchor_base: AnchorBase::Draft, edit })
     }
 
     pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {

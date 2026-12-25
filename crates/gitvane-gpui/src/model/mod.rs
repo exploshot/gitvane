@@ -543,6 +543,7 @@ pub use node_canvas::{
 };
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
+pub use gitvane_core::stack_plan::PlanSeed;
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
@@ -713,7 +714,7 @@ pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stack_plan::{
     PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect, PlanLayerView,
-    PlanSeed, PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
+    PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
 pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePage};

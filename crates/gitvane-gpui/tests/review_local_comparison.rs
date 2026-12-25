@@ -78,3 +78,13 @@ fn a_refused_comment_on_a_left_out_file_is_explained() {
     assert!(!line.contains(LISTED));
     assert_eq!(model.local_comment_refusal(&refused, &[LISTED]), None);
 }
+
+#[test]
+fn a_revert_starts_from_the_base_the_file_is_shown_from() {
+    let mut model = completed();
+    model.select(0).unwrap();
+    assert_eq!(model.shown_base(), Some(BASE));
+    model.select(1).unwrap();
+    assert_eq!(model.shown_base(), Some(MERGE_BASE));
+    assert_eq!(model.merge_base_of(LISTED), None);
+}

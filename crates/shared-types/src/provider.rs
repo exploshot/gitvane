@@ -322,7 +322,7 @@ pub struct ProviderIssuePage {
 )]
 pub enum ProviderReferenceOutcome {
     Issue {
-        issue: ProviderIssue,
+        issue: Box<ProviderIssue>,
     },
     PullRequest {
         request: Box<ProviderChangeRequest>,

@@ -4,17 +4,18 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, ScrollRegion, SurfaceVariant, TextInput,
-    TooltipExt, button, chevron_action, muted_text, press, press_if, surface, text_action, toggle,
+    TooltipExt, button, chevron_action, meta_text, muted_text, press, press_if, surface,
+    text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     COMMIT_SUGGEST_AGAIN_ID, COMMIT_SUGGEST_BRING_BACK_ID, COMMIT_SUGGEST_CANCEL_ID,
-    COMMIT_SUGGEST_ID, COMMIT_SUGGEST_MORE_DETAIL_ID, COMMIT_SUGGEST_OFF_SETTINGS_ID,
-    COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID, COMMIT_SUGGEST_REASON_ID,
-    COMMIT_SUGGEST_SHORTER_ID, COMPOSER_AMEND_ID, COMPOSER_AMEND_WARNING_ID,
-    COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID,
-    COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID,
-    COMPOSER_SUGGESTION_ID,
+    COMMIT_SUGGEST_ID, COMMIT_SUGGEST_MORE_DETAIL_ID, COMMIT_SUGGEST_NOTE_ID,
+    COMMIT_SUGGEST_OFF_SETTINGS_ID, COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID,
+    COMMIT_SUGGEST_REASON_ID, COMMIT_SUGGEST_SHORTER_ID, COMPOSER_AMEND_ID,
+    COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID,
+    COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR,
+    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
 use crate::model::{AmendState, CommitSuggestionPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
@@ -28,6 +29,7 @@ pub struct CommitSuggestionState {
     pub can_bring_back: bool,
     pub has_applied: bool,
     pub has_offer: bool,
+    pub note: Option<(SharedString, SharedString)>,
 }
 
 pub struct CommitSuggestionHandlers {
@@ -122,6 +124,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             press(move |event, window, cx| on_bring_back(event, window, cx)),
         ))
     })
+}
+
+fn suggestion_note(note: Option<(SharedString, SharedString)>) -> Div {
+    div().h(px(theme::COMMIT_SUGGESTION_NOTE_HEIGHT_PX)).flex_shrink_0().min_w_0().children(
+        note.map(|(summary, full)| {
+            meta_text(summary).truncate().id(COMMIT_SUGGEST_NOTE_ID).hint(full)
+        }),
+    )
 }
 
 pub struct CommitComposer {
@@ -336,7 +346,13 @@ pub fn commit_composer(
                         }),
                     )))
             }))
-            .child(suggestion_row(&props.ai_suggestion, ai_suggestion_handlers))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .child(suggestion_row(&props.ai_suggestion, ai_suggestion_handlers))
+                    .child(suggestion_note(props.ai_suggestion.note.clone())),
+            )
             .child(options)
             .children(props.identity_missing.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .child(primary_action(

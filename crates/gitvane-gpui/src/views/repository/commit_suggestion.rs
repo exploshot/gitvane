@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::model::{
-    CommitSuggestionAvailability, CommitSuggestionOutcome, CommitSuggestionRun,
-    CommitSuggestionStep, commit_suggestion_availability,
+    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionOutcome,
+    CommitSuggestionRun, CommitSuggestionStep, commit_suggestion_availability,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -76,6 +76,8 @@ impl RepositoryView {
             can_bring_back: self.commit_suggestion.can_bring_back(),
             has_applied: self.commit_suggestion.applied().is_some(),
             has_offer: self.commit_suggestion.pending_offer().is_some(),
+            note: copy::commit_suggestion_note(self.commit_suggestion.facts())
+                .map(|(summary, full)| (summary.into(), full.into())),
         }
     }
 
@@ -150,8 +152,9 @@ impl RepositoryView {
             let released = view
                 .update(cx, |view, cx| view.apply_prepared_commit_suggestion(run, prepared, cx));
             if let Some(prepared) = released {
+                let facts = CommitSuggestionFacts::from(prepared.details());
                 let sent = backend.commit_suggestion_send(prepared, receiver).await;
-                Self::finish_commit_suggestion(&this, run, sent, cx).await;
+                Self::finish_commit_suggestion(&this, run, facts, sent, cx).await;
             }
         })
         .detach();
@@ -238,6 +241,7 @@ impl RepositoryView {
             if !allowed {
                 return;
             }
+            let facts = CommitSuggestionFacts::from(prepared.details());
             let sent = async {
                 if let Some(question) = prepared.consent_question() {
                     backend.set_ai_help_consent(question, true).await?;
@@ -245,7 +249,7 @@ impl RepositoryView {
                 backend.commit_suggestion_send(prepared.size_shown(), receiver).await
             }
             .await;
-            Self::finish_commit_suggestion(&this, run, sent, cx).await;
+            Self::finish_commit_suggestion(&this, run, facts, sent, cx).await;
         })
         .detach();
         cx.notify();
@@ -263,6 +267,7 @@ impl RepositoryView {
     async fn finish_commit_suggestion(
         this: &WeakEntity<Self>,
         run: CommitSuggestionRun,
+        facts: CommitSuggestionFacts,
         sent: Result<(SuggestedCommitMessage, AiHelpAskResponse)>,
         cx: &mut AsyncApp,
     ) {
@@ -273,8 +278,22 @@ impl RepositoryView {
         view.update(cx, |view, cx| {
             let now = view.shown_commit_suggestion_basis(now);
             let form = view.composer.snapshot();
-            let outcome = sent
-                .and_then(|(message, _)| view.commit_suggestion.complete(run, now, form, message));
+            let outcome = sent.and_then(|(message, response)| {
+                if let Some(detail) = response.paid_use_unsaved {
+                    let summary = copy::COMMIT_SUGGESTION_PAID_USE_UNSAVED;
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            summary,
+                            Some(detail),
+                            None,
+                            cx,
+                        )
+                    });
+                }
+                let facts = CommitSuggestionFacts { cut_off: response.cut_off, ..facts };
+                view.commit_suggestion.complete(run, now, form, (message, facts))
+            });
             match outcome {
                 Ok(CommitSuggestionOutcome::Stale) => {}
                 Ok(CommitSuggestionOutcome::Offered) => view.commit_suggestion_cancel = None,

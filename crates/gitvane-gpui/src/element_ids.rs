@@ -815,6 +815,7 @@ pub const COMMIT_SUGGEST_MORE_DETAIL_ID: &str = "commit-suggest-more-detail";
 pub const COMMIT_SUGGEST_BRING_BACK_ID: &str = "commit-suggest-bring-back";
 pub const COMMIT_SUGGEST_OFFER_USE_ID: &str = "commit-suggest-offer-use";
 pub const COMMIT_SUGGEST_OFFER_DISMISS_ID: &str = "commit-suggest-offer-dismiss";
+pub const COMMIT_SUGGEST_NOTE_ID: &str = "commit-suggest-note";
 pub const COMMIT_SUGGEST_REASON_ID: &str = "commit-suggest-reason";
 pub const COMMIT_SUGGEST_OFF_SETTINGS_ID: &str = "commit-suggest-off-settings";
 pub const AI_HELP_CONSENT_SELECTOR: &str = "ai-help-consent";

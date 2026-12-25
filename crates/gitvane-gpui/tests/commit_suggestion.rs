@@ -4,14 +4,14 @@ use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun,
-    CommitSuggestionStep, ComposerSnapshot,
+    CommitSuggestionFacts, CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase,
+    CommitSuggestionRun, CommitSuggestionStep, ComposerSnapshot,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::ai_help::{
     AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
-    AiHelpServiceIdentity,
+    AiHelpServiceIdentity, MaterialOmission, OmittedMaterial,
 };
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 
@@ -45,6 +45,10 @@ fn message(title: &str) -> SuggestedCommitMessage {
     SuggestedCommitMessage { title: title.to_owned(), body: None }
 }
 
+fn answer(title: &str) -> (SuggestedCommitMessage, CommitSuggestionFacts) {
+    (message(title), CommitSuggestionFacts::default())
+}
+
 fn running(
     model: &mut CommitSuggestionModel,
     kind: CommitSuggestionHintKind,
@@ -63,7 +67,7 @@ fn suggest(
     title: &str,
 ) -> ComposerSnapshot {
     let run = running(model, kind, &form);
-    match model.complete(run, Ok(basis()), form, message(title)).expect("completed") {
+    match model.complete(run, Ok(basis()), form, answer(title)).expect("completed") {
         CommitSuggestionOutcome::Apply(shown) => shown,
         other => panic!("expected Apply, got {other:?}"),
     }
@@ -108,7 +112,7 @@ fn an_untouched_suggestion_is_not_kept_as_the_persons_text() {
 fn typing_while_a_suggestion_runs_offers_it_and_accepting_keeps_the_typed_text() {
     let mut model = CommitSuggestionModel::default();
     let run = running(&mut model, CommitSuggestionHintKind::New, &typed(""));
-    let outcome = model.complete(run, Ok(basis()), typed("typed meanwhile"), message("one"));
+    let outcome = model.complete(run, Ok(basis()), typed("typed meanwhile"), answer("one"));
     assert_eq!(outcome.expect("completed"), CommitSuggestionOutcome::Offered);
     assert_eq!(model.pending_offer(), Some(&message("one")));
 
@@ -125,7 +129,7 @@ fn a_result_for_another_staged_content_branch_or_amend_state_never_reaches_the_f
     for now in moved_bases() {
         let mut model = CommitSuggestionModel::default();
         let run = running(&mut model, CommitSuggestionHintKind::New, &typed("mine"));
-        assert_moved(model.complete(run, Ok(now), typed("mine"), message("one")));
+        assert_moved(model.complete(run, Ok(now), typed("mine"), answer("one")));
         assert!(model.applied().is_none());
         assert!(model.fail(run), "the failed run is ended and reported once");
         assert!(!model.fail(run));
@@ -147,6 +151,30 @@ fn allow_is_refused_once_the_staged_change_moved_on() {
 }
 
 #[test]
+fn a_cut_off_answer_and_left_out_files_are_told_until_the_next_run() {
+    let mut model = CommitSuggestionModel::default();
+    let run = running(&mut model, CommitSuggestionHintKind::New, &typed(""));
+    let omitted = (0..14).map(|index| OmittedMaterial {
+        path: format!("deploy{index}/.env"),
+        reason: MaterialOmission::SecretLooking,
+    });
+    let facts = CommitSuggestionFacts {
+        cut_off: true,
+        omitted: omitted.collect(),
+        ..CommitSuggestionFacts::default()
+    };
+    model.complete(run, Ok(basis()), typed(""), (message("one"), facts)).expect("completed");
+
+    let (summary, full) = copy::commit_suggestion_note(model.facts()).expect("note");
+    assert!(summary.contains("cut off") && summary.contains("14 left out"), "{summary}");
+    assert!(full.contains("deploy0/.env (looks like a secret)"), "{full}");
+    assert!(full.ends_with("and 2 more"), "{full}");
+
+    model.start(CommitSuggestionHintKind::Again, typed("one"));
+    assert_eq!(copy::commit_suggestion_note(model.facts()), None);
+}
+
+#[test]
 fn a_cancelled_run_never_decides_fails_or_completes_the_next_one() {
     let mut model = CommitSuggestionModel::default();
     let (cancelled, _) = model.start(CommitSuggestionHintKind::New, typed(""));
@@ -160,9 +188,9 @@ fn a_cancelled_run_never_decides_fails_or_completes_the_next_one() {
 
     let step = model.decide(next, Ok(basis()), AiHelpConsentState::NotRequired, false);
     assert_eq!(step.expect("decided"), CommitSuggestionStep::Send);
-    let late = model.complete(cancelled, Ok(basis()), typed(""), message("late"));
+    let late = model.complete(cancelled, Ok(basis()), typed(""), answer("late"));
     assert_eq!(late.expect("ignored"), CommitSuggestionOutcome::Stale);
-    let outcome = model.complete(next, Ok(basis()), typed(""), message("next"));
+    let outcome = model.complete(next, Ok(basis()), typed(""), answer("next"));
     assert_eq!(outcome.expect("completed"), CommitSuggestionOutcome::Apply(typed("next")));
 }
 
@@ -176,7 +204,7 @@ fn a_commit_forgets_the_texts_and_the_run_that_was_under_way() {
 
     let (next, _) = model.start(CommitSuggestionHintKind::New, typed(""));
     assert_ne!(run, next);
-    let late = model.complete(run, Ok(basis()), typed(""), message("late"));
+    let late = model.complete(run, Ok(basis()), typed(""), answer("late"));
     assert_eq!(late.expect("ignored"), CommitSuggestionOutcome::Stale);
 }
 

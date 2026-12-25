@@ -4,15 +4,15 @@ use std::fs;
 use std::path::Path;
 
 use git_engine::{
-    GitEnvironmentPolicy, LocalCheckVerdict, LocalMergeGate, LocalMergeStrategy,
-    LocalPullRequestId, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, MergeStatus,
-    StructuralPolicy, abort_cherry_pick, abort_merge, abort_revert, cherry_pick_commits,
-    continue_cherry_pick, continue_merge, continue_revert, create_local_pull_request,
-    merge_local_pull_request_with_rendezvous, revert_commit, skip_cherry_pick,
-    start_fast_forward_merge, start_merge,
+    CreateLocalPullRequestRequest, GitEnvironmentPolicy, LocalCheckVerdict, LocalMergeGate,
+    LocalMergeStrategy, LocalPullRequestId, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, MergeStatus, StructuralPolicy, abort_cherry_pick, abort_merge,
+    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_merge, continue_revert,
+    create_local_pull_request, merge_local_pull_request_with_rendezvous, revert_commit,
+    skip_cherry_pick, start_fast_forward_merge, start_merge,
 };
 use git2::Repository;
-use shared_types::{CreateLocalPullRequestRequest, RevertRequest};
+use shared_types::RevertRequest;
 
 use crate::common::git_twin::{
     TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_commits_match,
@@ -136,7 +136,7 @@ fn merge_lifecycle_matches_stock_git() {
     );
     match case.as_str() {
         "up-to-date" => {
-            assert_eq!(result.expect("up to date merge").status, MergeStatus::UpToDate);
+            assert!(matches!(result.expect("up to date merge").status, MergeStatus::UpToDate));
             assert_eq!(before, real_git(&twin.git_path, &["rev-parse", "HEAD"]));
         }
         "ff-only-diverged" | "local-changes-block" | "hook-refuses-pre-merge" => {
@@ -204,7 +204,7 @@ fn merge_conflict_both_ways_match_stock_git() {
             StructuralPolicy::Disabled,
         )
         .expect("conflicted merge still returns an outcome");
-        assert_eq!(result.status, MergeStatus::Conflicted);
+        assert!(matches!(result.status, MergeStatus::Conflicted));
     } else {
         assert!(!real_git_output(&twin.gitvane_path, &["merge", "topic"]).status.success());
     }

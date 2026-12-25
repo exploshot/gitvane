@@ -1,0 +1,171 @@
+use std::collections::BTreeMap;
+
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    CommandPalette, CommitRanking, Needle, PaletteCommit, PaletteEntry, PaletteRepository,
+    PaletteScope, PaletteSources, PaletteTarget, RefRowKind, RefRowView, palette_entries,
+    palette_files,
+};
+use gitvane_gpui::shortcuts::{FETCH_REPOSITORY_ID, Platform, ShortcutRegistry};
+use shared_types::{CommitNode, Signature};
+
+const HASH_BRANCH: &str = "fix#42";
+const AT_BRANCH: &str = "@scope/at@name";
+const SETTINGS_KEY: &str = "action-repository-settings";
+
+fn reference(label: &str) -> RefRowView {
+    RefRowView {
+        id: format!("refs/heads/{label}"),
+        kind: RefRowKind::LocalBranch,
+        color: None,
+        label: label.to_owned(),
+        current: false,
+        ahead: 0,
+        behind: 0,
+        readout: None,
+        tooltip: None,
+        meta: None,
+        overlap_hint: None,
+    }
+}
+
+fn entries(
+    query: &str,
+    repository: Option<PaletteRepository>,
+    uses: &BTreeMap<String, u32>,
+) -> Vec<PaletteEntry> {
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let refs = [reference(HASH_BRANCH), reference(AT_BRANCH)];
+    palette_entries(
+        &PaletteSources {
+            registry: &registry,
+            repositories: &[],
+            refs: &refs,
+            pull_requests: &[],
+            files: &[],
+            commits: &[],
+            uses,
+            repository,
+        },
+        query,
+    )
+}
+
+fn labels(found: &[PaletteEntry]) -> Vec<&str> {
+    found.iter().map(|entry| entry.label.as_str()).collect()
+}
+
+fn node(sha: &str, summary: &str) -> CommitNode {
+    let signature = Signature {
+        name: "Ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    };
+    CommitNode {
+        sha: sha.to_owned(),
+        parents: Vec::new(),
+        author: signature.clone(),
+        committer: signature,
+        summary: summary.to_owned(),
+        body: None,
+    }
+}
+
+#[test]
+fn a_leading_character_narrows_the_search() {
+    let cases = [
+        ("@main", PaletteScope::Refs),
+        ("#main", PaletteScope::Commits),
+        ("/main", PaletteScope::Files),
+        ("!main", PaletteScope::PullRequests),
+        (">main", PaletteScope::Commands),
+        ("main", PaletteScope::All),
+    ];
+    for (query, scope) in cases {
+        assert_eq!(PaletteScope::split(query), (scope, "main"));
+    }
+}
+
+#[test]
+fn branches_with_prefix_characters_in_their_name_are_found() {
+    let uses = BTreeMap::new();
+    for (query, label) in
+        [(HASH_BRANCH, HASH_BRANCH), ("@fix#4", HASH_BRANCH), ("@@scope/at@", AT_BRANCH)]
+    {
+        assert_eq!(labels(&entries(query, None, &uses)), [label], "{query}");
+    }
+}
+
+#[test]
+fn the_most_used_command_comes_first() {
+    let uses = BTreeMap::from([(SETTINGS_KEY.to_owned(), 3)]);
+    let found = entries(">", None, &uses);
+    assert!(found.len() > 1);
+    assert_eq!(found[0].key, SETTINGS_KEY);
+}
+
+#[test]
+fn a_typing_error_still_matches_and_marks_letters() {
+    for typed in ["setings", "settnigs", "settimgs"] {
+        let found = Needle::new(typed).find("Open Settings");
+        assert!(
+            found.is_some_and(|found| found.errors == 1 && !found.ranges.is_empty()),
+            "{typed}"
+        );
+    }
+    assert!(Needle::new("zzzzzz").find("Open Settings").is_none());
+    assert!(Needle::new("opn").find("Open Settings").is_none());
+}
+
+#[test]
+fn commands_that_cannot_run_say_why() {
+    let uses = BTreeMap::new();
+    let reason = |repository| {
+        entries(">", repository, &uses)
+            .into_iter()
+            .find(|entry| entry.target == PaletteTarget::Command(FETCH_REPOSITORY_ID))
+            .map(|entry| entry.disabled_reason)
+    };
+    assert_eq!(reason(None), Some(Some(copy::PALETTE_REASON_NO_REPOSITORY)));
+    let local = PaletteRepository { remote: false, branch: true };
+    assert_eq!(reason(Some(local)), Some(Some(copy::PALETTE_REASON_NO_REMOTE)));
+    let remote = PaletteRepository { remote: true, branch: true };
+    assert_eq!(reason(Some(remote)), Some(None));
+}
+
+#[test]
+fn answers_for_an_older_input_are_dropped() {
+    let mut palette = CommandPalette::default();
+    palette.set_query("#old".to_owned());
+    let older = palette.generation();
+    palette.set_query("#new".to_owned());
+    let commit = PaletteCommit {
+        sha: "a".repeat(40),
+        summary: "old".to_owned(),
+        author: "Ada".to_owned(),
+        matched: Default::default(),
+    };
+    assert!(!palette.apply_commits(older, vec![commit.clone()]));
+    assert!(palette.commits().is_empty());
+    assert!(palette.apply_commits(palette.generation(), vec![commit]));
+    assert_eq!(palette.commits().len(), 1);
+}
+
+#[test]
+fn commits_match_message_author_and_id() {
+    let nodes = [node(&"1".repeat(40), "Add palette"), node(&"2".repeat(40), "Other")];
+    for (term, expected) in [("palette", 1), ("ada@", 2), ("2222", 1), ("paltte", 1)] {
+        let mut ranking = CommitRanking::new(term);
+        ranking.take(&nodes);
+        assert_eq!(ranking.hits().len(), expected, "{term}");
+    }
+}
+
+#[test]
+fn exact_file_matches_come_before_misspelled_ones() {
+    let paths = ["src/palete.rs".to_owned(), "src/palette.rs".to_owned()];
+    let found: Vec<_> =
+        palette_files(&paths, "palette").into_iter().map(|file| file.path).collect();
+    assert_eq!(found, ["src/palette.rs", "src/palete.rs"]);
+}

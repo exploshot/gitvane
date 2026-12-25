@@ -1,8 +1,19 @@
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use super::{AgentsMode, PullRequestRowView, RefRowView, RepositorySurface, RowView};
+use super::{
+    AgentsMode, Needle, PaletteCommit, PaletteFile, PaletteMatch, PullRequestRowView, RefRowView,
+    RepositorySurface, RowView, short_oid,
+};
 use crate::copy;
-use crate::shortcuts::ShortcutRegistry;
+use crate::shortcuts::{
+    FETCH_REPOSITORY_ID, PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID, REFRESH_REPOSITORY_ID,
+    REPOSITORY_CONTEXT, ShortcutRegistry,
+};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteStep {
@@ -11,9 +22,24 @@ pub enum PaletteStep {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum FileListing {
+    #[default]
+    Unasked,
+    Loading,
+    Ready(Arc<[String]>),
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CommandPalette {
     query: String,
     active: usize,
+    generation: u64,
+    session: u64,
+    uses: BTreeMap<String, u32>,
+    listing: FileListing,
+    files: Vec<PaletteFile>,
+    commits: Vec<PaletteCommit>,
+    searching: bool,
 }
 
 impl CommandPalette {
@@ -28,6 +54,14 @@ impl CommandPalette {
     pub fn set_query(&mut self, query: String) {
         self.query = query;
         self.active = 0;
+        self.generation += 1;
+        self.files.clear();
+        self.commits.clear();
+        self.searching = false;
+    }
+
+    pub fn hold(&mut self, position: usize) {
+        self.active = position;
     }
 
     pub fn step(&mut self, step: PaletteStep, count: usize) {
@@ -41,12 +75,131 @@ impl CommandPalette {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.set_query(String::new());
+        self.session += 1;
+        self.listing = FileListing::Unasked;
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn session(&self) -> u64 {
+        self.session
+    }
+
+    pub fn files(&self) -> &[PaletteFile] {
+        &self.files
+    }
+
+    pub fn commits(&self) -> &[PaletteCommit] {
+        &self.commits
+    }
+
+    pub fn searching(&self) -> bool {
+        self.searching || self.listing == FileListing::Loading
+    }
+
+    pub fn begin_commits(&mut self) {
+        self.searching = true;
+    }
+
+    pub fn apply_commits(&mut self, generation: u64, commits: Vec<PaletteCommit>) -> bool {
+        let current = generation == self.generation;
+        if current {
+            self.commits = commits;
+        }
+        current
+    }
+
+    pub fn finish_commits(&mut self, generation: u64) {
+        if generation == self.generation {
+            self.searching = false;
+        }
+    }
+
+    pub fn apply_files(&mut self, generation: u64, files: Vec<PaletteFile>) -> bool {
+        let current = generation == self.generation;
+        if current {
+            self.files = files;
+        }
+        current
+    }
+
+    pub fn listing(&self) -> &FileListing {
+        &self.listing
+    }
+
+    pub fn set_listing(&mut self, session: u64, listing: FileListing) -> bool {
+        let current = session == self.session;
+        if current {
+            self.listing = listing;
+        }
+        current
+    }
+
+    pub fn uses(&self) -> &BTreeMap<String, u32> {
+        &self.uses
+    }
+
+    pub fn set_uses(&mut self, uses: BTreeMap<String, u32>) {
+        self.uses = uses;
+    }
+
+    pub fn count_use(&mut self, key: &str) {
+        let count = self.uses.entry(key.to_owned()).or_default();
+        *count = count.saturating_add(1);
     }
 }
 
 pub const PALETTE_RESULT_LIMIT: usize = 8;
-const COMMAND_PREFIX: char = '>';
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteScope {
+    All,
+    Refs,
+    Commits,
+    Files,
+    PullRequests,
+    Commands,
+}
+
+const SCOPE_PREFIXES: [(char, PaletteScope); 5] = [
+    ('@', PaletteScope::Refs),
+    ('#', PaletteScope::Commits),
+    ('/', PaletteScope::Files),
+    ('!', PaletteScope::PullRequests),
+    ('>', PaletteScope::Commands),
+];
+
+impl PaletteScope {
+    pub fn split(query: &str) -> (Self, &str) {
+        let query = query.trim_start();
+        for (prefix, scope) in SCOPE_PREFIXES {
+            if let Some(rest) = query.strip_prefix(prefix) {
+                return (scope, rest.trim());
+            }
+        }
+        (Self::All, query.trim())
+    }
+
+    fn admits(self, scope: Self) -> bool {
+        self == Self::All || self == scope
+    }
+
+    fn searches(self, scope: Self, term: &str) -> bool {
+        self == scope
+            || self == Self::All && term.chars().count() >= theme::PALETTE_HISTORY_MIN_CHARS
+    }
+
+    pub fn searches_commits(self, term: &str) -> bool {
+        self.searches(Self::Commits, term)
+    }
+
+    pub fn searches_files(self, term: &str) -> bool {
+        self.searches(Self::Files, term)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteAction {
@@ -61,97 +214,141 @@ pub enum PaletteAction {
     Surface(RepositorySurface),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteNeed {
+    Nothing,
+    Repository,
+    Remote,
+    Branch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaletteRepository {
+    pub remote: bool,
+    pub branch: bool,
+}
+
+impl PaletteNeed {
+    fn unmet(self, repository: Option<PaletteRepository>) -> Option<&'static str> {
+        let Some(repository) = repository else {
+            return (self != Self::Nothing).then_some(copy::PALETTE_REASON_NO_REPOSITORY);
+        };
+        match self {
+            Self::Remote | Self::Branch if !repository.remote => {
+                Some(copy::PALETTE_REASON_NO_REMOTE)
+            }
+            Self::Branch if !repository.branch => Some(copy::MENU_REASON_NO_CURRENT_BRANCH),
+            Self::Nothing | Self::Repository | Self::Remote | Self::Branch => None,
+        }
+    }
+}
+
 struct ActionSpec {
     action: PaletteAction,
     key: &'static str,
     label: &'static str,
-    needs_repository: bool,
+    need: PaletteNeed,
 }
 
 const fn action(
     action: PaletteAction,
     key: &'static str,
     label: &'static str,
-    needs_repository: bool,
+    need: PaletteNeed,
 ) -> ActionSpec {
-    ActionSpec { action, key, label, needs_repository }
+    ActionSpec { action, key, label, need }
 }
 
 const ACTIONS: [ActionSpec; 15] = [
-    action(PaletteAction::CodeSearch, "action-code-search", copy::PALETTE_ACTION_CODE_SEARCH, true),
+    action(
+        PaletteAction::CodeSearch,
+        "action-code-search",
+        copy::PALETTE_ACTION_CODE_SEARCH,
+        PaletteNeed::Repository,
+    ),
     action(
         PaletteAction::RepositorySettings,
         "action-repository-settings",
         copy::PALETTE_ACTION_REPOSITORY_SETTINGS,
-        true,
+        PaletteNeed::Repository,
     ),
-    action(PaletteAction::Dashboard, "action-dashboard", copy::PALETTE_ACTION_DASHBOARD, false),
+    action(
+        PaletteAction::Dashboard,
+        "action-dashboard",
+        copy::PALETTE_ACTION_DASHBOARD,
+        PaletteNeed::Nothing,
+    ),
     action(
         PaletteAction::Surface(RepositorySurface::PullRequests),
         "action-pull-requests",
         copy::PALETTE_ACTION_REPOSITORY_PULL_REQUESTS,
-        true,
+        PaletteNeed::Remote,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Issues),
         "action-issues",
         copy::PALETTE_ACTION_ISSUES,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Stack),
         "action-stack",
         copy::PALETTE_ACTION_STACK,
-        true,
+        PaletteNeed::Repository,
     ),
-    action(PaletteAction::BranchForm, "action-branch", copy::PALETTE_ACTION_BRANCH, true),
+    action(
+        PaletteAction::BranchForm,
+        "action-branch",
+        copy::PALETTE_ACTION_BRANCH,
+        PaletteNeed::Repository,
+    ),
     action(
         PaletteAction::Surface(RepositorySurface::Stashes),
         "action-stash",
         copy::ACTION_STASH_CHANGES,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::HistoryPurge),
         "action-history-purge",
         copy::PALETTE_ACTION_HISTORY_PURGE,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::LaunchWorker,
         "action-launch-worker",
         copy::PALETTE_ACTION_LAUNCH_WORKER,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::BranchReview),
         "action-branch-review",
         copy::PALETTE_ACTION_BRANCH_REVIEW,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Releases),
         "action-release",
         copy::PALETTE_ACTION_RELEASE,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Worktrees),
         "action-worktrees",
         copy::PALETTE_ACTION_WORKTREES,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Discards),
         "action-discards",
         copy::PALETTE_ACTION_DISCARDS,
-        true,
+        PaletteNeed::Repository,
     ),
     action(
         PaletteAction::Surface(RepositorySurface::Bisect),
         "action-bisect",
         copy::PALETTE_ACTION_BISECT,
-        true,
+        PaletteNeed::Repository,
     ),
 ];
 
@@ -162,6 +359,31 @@ pub enum PaletteTarget {
     Repository(PathBuf),
     Ref(String),
     PullRequest(Box<PullRequestRowView>),
+    File(String),
+    Commit(String),
+    HistorySearch(String),
+}
+
+fn agents_key(mode: AgentsMode) -> String {
+    format!("action-agents-{}", mode.label())
+}
+
+impl PaletteTarget {
+    pub fn use_key(&self) -> Option<String> {
+        match self {
+            Self::Command(id) => Some((*id).to_owned()),
+            Self::Action(PaletteAction::Agents(mode)) => Some(agents_key(*mode)),
+            Self::Action(action) => {
+                ACTIONS.iter().find(|spec| spec.action == *action).map(|spec| spec.key.to_owned())
+            }
+            Self::Repository(_)
+            | Self::Ref(_)
+            | Self::PullRequest(_)
+            | Self::File(_)
+            | Self::Commit(_)
+            | Self::HistorySearch(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +391,7 @@ pub struct PaletteEntry {
     pub key: String,
     pub section: &'static str,
     pub label: String,
+    pub matched: Vec<Range<usize>>,
     pub detail: Option<String>,
     pub tokens: Vec<String>,
     pub target: PaletteTarget,
@@ -180,118 +403,205 @@ pub struct PaletteSources<'a> {
     pub repositories: &'a [RowView],
     pub refs: &'a [RefRowView],
     pub pull_requests: &'a [PullRequestRowView],
-    pub repository_open: bool,
+    pub files: &'a [PaletteFile],
+    pub commits: &'a [PaletteCommit],
+    pub uses: &'a BTreeMap<String, u32>,
+    pub repository: Option<PaletteRepository>,
 }
 
-fn matches(term: &str, values: &[&str]) -> bool {
-    term.is_empty() || values.iter().any(|value| value.to_lowercase().contains(term))
-}
-
-fn entity(
+fn entry(
     key: &str,
     section: &'static str,
     label: String,
-    detail: Option<String>,
+    matched: PaletteMatch,
     target: PaletteTarget,
 ) -> PaletteEntry {
     PaletteEntry {
         key: key.to_owned(),
         section,
         label,
-        detail,
+        matched: matched.ranges,
+        detail: None,
         tokens: Vec::new(),
         target,
         disabled_reason: None,
     }
 }
 
-pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
-    let (commands_only, query) = match query.trim_start().strip_prefix(COMMAND_PREFIX) {
-        Some(rest) => (true, rest),
-        None => (false, query),
-    };
-    let term = query.trim().to_lowercase();
+fn matched_any(needle: &Needle, label: &str, others: &[&str]) -> Option<PaletteMatch> {
+    needle.find(label).or_else(|| {
+        others
+            .iter()
+            .find_map(|value| needle.find(value))
+            .map(|found| PaletteMatch { errors: found.errors, ranges: Vec::new() })
+    })
+}
+
+fn command_need(id: &str, group: &str, context: Option<&str>) -> PaletteNeed {
+    let repository = group == copy::SHORTCUT_GROUP_REPO_ACTIONS && id != REFRESH_REPOSITORY_ID
+        || context == Some(REPOSITORY_CONTEXT);
+    match id {
+        FETCH_REPOSITORY_ID => PaletteNeed::Remote,
+        PULL_REPOSITORY_ID | PUSH_REPOSITORY_ID => PaletteNeed::Branch,
+        _ if repository => PaletteNeed::Repository,
+        _ => PaletteNeed::Nothing,
+    }
+}
+
+fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> {
     let platform = sources.registry.platform();
-    let commands = sources.registry.commands(query).into_iter().map(|command| PaletteEntry {
-        key: command.id.to_owned(),
-        section: copy::PALETTE_SECTION_COMMANDS,
-        label: command.label.to_owned(),
-        detail: None,
-        tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
-        target: PaletteTarget::Command(command.id),
-        disabled_reason: None,
-    });
-    let actions =
-        ACTIONS.iter().filter(|spec| matches(&term, &[spec.label])).map(|spec| PaletteEntry {
-            disabled_reason: (spec.needs_repository && !sources.repository_open)
-                .then_some(copy::PALETTE_REASON_NO_REPOSITORY),
-            ..entity(
-                spec.key,
-                copy::PALETTE_SECTION_ACTIONS,
-                spec.label.to_owned(),
-                None,
-                PaletteTarget::Action(spec.action),
-            )
-        });
-    let agent_actions = AgentsMode::EVERY
-        .into_iter()
-        .map(|mode| (mode, format!("{}{}", copy::PALETTE_ACTION_AGENTS_PREFIX, mode.label())))
-        .filter(|(_, label)| matches(&term, &[label]))
-        .map(|(mode, label)| {
-            entity(
-                &format!("action-agents-{}", mode.label()),
-                copy::PALETTE_SECTION_ACTIONS,
-                label,
-                None,
-                PaletteTarget::Action(PaletteAction::Agents(mode)),
-            )
-        });
-    let entity_limit = if commands_only { 0 } else { PALETTE_RESULT_LIMIT };
-    let repositories = sources
-        .repositories
-        .iter()
-        .filter(|row| matches(&term, &[&row.title, &row.display_path, &row.path]))
-        .take(entity_limit)
-        .map(|row| {
-            entity(
-                &row.path,
-                copy::PALETTE_SECTION_REPOSITORIES,
-                row.title.clone(),
-                Some(row.display_path.clone()),
-                PaletteTarget::Repository(PathBuf::from(&row.path)),
-            )
-        });
-    let refs =
-        sources.refs.iter().filter(|row| matches(&term, &[&row.label])).take(entity_limit).map(
-            |row| {
-                entity(
-                    &row.id,
-                    copy::PALETTE_SECTION_REFS,
-                    row.label.clone(),
-                    None,
-                    PaletteTarget::Ref(row.id.clone()),
-                )
-            },
+    let section = copy::PALETTE_SECTION_COMMANDS;
+    let registered = sources.registry.commands("").into_iter().filter_map(|command| {
+        let matched = matched_any(needle, command.label, &[command.group])?;
+        let errors = matched.errors;
+        let mut found = entry(
+            command.id,
+            section,
+            command.label.to_owned(),
+            matched,
+            PaletteTarget::Command(command.id),
         );
-    let pull_requests = sources
-        .pull_requests
-        .iter()
-        .filter(|row| matches(&term, &[&row.title, &row.reference, &row.repository]))
-        .take(entity_limit)
-        .map(|row| {
-            entity(
-                &row.key,
-                copy::PALETTE_SECTION_PULL_REQUESTS,
-                format!("{} {}", row.reference, row.title),
-                Some(row.repository.clone()),
-                PaletteTarget::PullRequest(Box::new(row.clone())),
-            )
-        });
-    commands
-        .chain(actions)
-        .chain(agent_actions)
-        .chain(repositories)
-        .chain(refs)
-        .chain(pull_requests)
-        .collect()
+        found.tokens = command.tokens(platform).iter().map(ToString::to_string).collect();
+        found.disabled_reason =
+            command_need(command.id, command.group, command.context).unmet(sources.repository);
+        Some((errors, found))
+    });
+    let actions = ACTIONS.iter().filter_map(|spec| {
+        let matched = needle.find(spec.label)?;
+        let errors = matched.errors;
+        let target = PaletteTarget::Action(spec.action);
+        let mut found = entry(spec.key, section, spec.label.to_owned(), matched, target);
+        found.disabled_reason = spec.need.unmet(sources.repository);
+        Some((errors, found))
+    });
+    let agents = AgentsMode::EVERY.into_iter().filter_map(|mode| {
+        let label = format!("{}{}", copy::PALETTE_ACTION_AGENTS_PREFIX, mode.label());
+        let matched = needle.find(&label)?;
+        let errors = matched.errors;
+        let key = agents_key(mode);
+        let target = PaletteTarget::Action(PaletteAction::Agents(mode));
+        Some((errors, entry(&key, section, label, matched, target)))
+    });
+    let mut ranked: Vec<_> = registered.chain(actions).chain(agents).collect();
+    ranked.sort_by_key(|(errors, found)| (*errors, Reverse(sources.uses.get(&found.key))));
+    ranked.into_iter().map(|(_, found)| found).collect()
+}
+
+fn best(mut found: Vec<(usize, PaletteEntry)>) -> impl Iterator<Item = PaletteEntry> {
+    found.sort_by_key(|(errors, _)| *errors);
+    found.into_iter().take(PALETTE_RESULT_LIMIT).map(|(_, found)| found)
+}
+
+fn repositories(rows: &[RowView], needle: &Needle) -> impl Iterator<Item = PaletteEntry> {
+    best(
+        rows.iter()
+            .filter_map(|row| {
+                let matched = matched_any(needle, &row.title, &[&row.display_path, &row.path])?;
+                let errors = matched.errors;
+                let target = PaletteTarget::Repository(PathBuf::from(&row.path));
+                let section = copy::PALETTE_SECTION_REPOSITORIES;
+                let mut found = entry(&row.path, section, row.title.clone(), matched, target);
+                found.detail = Some(row.display_path.clone());
+                Some((errors, found))
+            })
+            .collect(),
+    )
+}
+
+fn refs(rows: &[RefRowView], needle: &Needle) -> impl Iterator<Item = PaletteEntry> {
+    best(
+        rows.iter()
+            .filter_map(|row| {
+                let matched = needle.find(&row.label)?;
+                let errors = matched.errors;
+                let target = PaletteTarget::Ref(row.id.clone());
+                let section = copy::PALETTE_SECTION_REFS;
+                Some((errors, entry(&row.id, section, row.label.clone(), matched, target)))
+            })
+            .collect(),
+    )
+}
+
+fn pull_requests(
+    rows: &[PullRequestRowView],
+    needle: &Needle,
+) -> impl Iterator<Item = PaletteEntry> {
+    best(
+        rows.iter()
+            .filter_map(|row| {
+                let label = format!("{} {}", row.reference, row.title);
+                let matched = matched_any(needle, &label, &[&row.repository])?;
+                let errors = matched.errors;
+                let target = PaletteTarget::PullRequest(Box::new(row.clone()));
+                let section = copy::PALETTE_SECTION_PULL_REQUESTS;
+                let mut found = entry(&row.key, section, label, matched, target);
+                found.detail = Some(row.repository.clone());
+                Some((errors, found))
+            })
+            .collect(),
+    )
+}
+
+fn files(files: &[PaletteFile]) -> impl Iterator<Item = PaletteEntry> {
+    files.iter().map(|file| {
+        entry(
+            &format!("file-{}", file.path),
+            copy::PALETTE_SECTION_FILES,
+            file.path.clone(),
+            file.matched.clone(),
+            PaletteTarget::File(file.path.clone()),
+        )
+    })
+}
+
+fn commits(commits: &[PaletteCommit]) -> impl Iterator<Item = PaletteEntry> {
+    commits.iter().map(|commit| {
+        let mut found = entry(
+            &format!("commit-{}", commit.sha),
+            copy::PALETTE_SECTION_COMMITS,
+            commit.summary.clone(),
+            commit.matched.clone(),
+            PaletteTarget::Commit(commit.sha.clone()),
+        );
+        found.detail = Some(format!("{} {}", short_oid(&commit.sha), commit.author));
+        found
+    })
+}
+
+fn history_search(term: &str) -> PaletteEntry {
+    entry(
+        "history-search",
+        copy::PALETTE_SECTION_COMMITS,
+        copy::PALETTE_SHOW_ALL_IN_HISTORY.to_owned(),
+        PaletteMatch::default(),
+        PaletteTarget::HistorySearch(term.to_owned()),
+    )
+}
+
+pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
+    let (scope, term) = PaletteScope::split(query);
+    let needle = Needle::new(term);
+    let mut entries = Vec::new();
+    if scope.admits(PaletteScope::Commands) {
+        entries.extend(commands(sources, &needle));
+    }
+    if scope == PaletteScope::All {
+        entries.extend(repositories(sources.repositories, &needle));
+    }
+    if scope.admits(PaletteScope::Refs) {
+        entries.extend(refs(sources.refs, &needle));
+    }
+    if scope.admits(PaletteScope::PullRequests) {
+        entries.extend(pull_requests(sources.pull_requests, &needle));
+    }
+    if scope.searches_files(term) {
+        entries.extend(files(sources.files));
+    }
+    if scope.searches_commits(term) {
+        entries.extend(commits(sources.commits));
+        if !term.is_empty() && sources.repository.is_some() {
+            entries.push(history_search(term));
+        }
+    }
+    entries
 }

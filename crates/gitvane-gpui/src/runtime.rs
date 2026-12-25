@@ -1,5 +1,6 @@
 mod dependency_insights;
 mod issue_intake;
+mod palette_search;
 mod previews;
 mod provider_reviews;
 mod repository_preferences;

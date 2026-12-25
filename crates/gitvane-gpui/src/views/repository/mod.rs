@@ -209,6 +209,7 @@ mod management;
 pub(crate) mod modal_focus;
 pub(super) mod operations;
 mod ownership;
+mod palette;
 mod pin;
 mod pull_requests;
 mod ref_menu;

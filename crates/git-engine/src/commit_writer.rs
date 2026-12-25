@@ -603,6 +603,15 @@ pub(crate) fn commit_index_at(
         request.reflog
     };
     move_head(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
+    match crate::tree_merge::rerere::run(repo, policy) {
+        Ok(messages) => {
+            for message in messages {
+                hooks.stderr.extend_from_slice(message.as_bytes());
+                hooks.stderr.push(b'\n');
+            }
+        }
+        Err(error) => hooks.stderr.extend_from_slice(format!("warning: {error}\n").as_bytes()),
+    }
     crate::operation_state::remove_branch_state(repo, policy)?;
     if request.hooks.post_commit {
         hooks.run(HookName::PostCommit, Vec::new(), None, false)?;

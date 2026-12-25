@@ -201,6 +201,9 @@ mod remotes;
 mod repository_binding;
 #[path = "../repository_discovery.rs"]
 mod repository_discovery;
+#[cfg(unix)]
+#[path = "../rerere_twin.rs"]
+mod rerere_twin;
 #[path = "../reset.rs"]
 mod reset;
 #[cfg(unix)]

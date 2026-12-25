@@ -138,6 +138,9 @@ pub(crate) fn reset_merge(
         }
     })?;
     notify_index_changed(repo, policy, true, false)?;
+    if let Err(error) = crate::tree_merge::rerere::clear(repo) {
+        tracing::warn!(%error, "rerere abort cleanup failed");
+    }
     Ok(())
 }
 
@@ -170,7 +173,11 @@ pub(crate) fn reset_to(
         Some(oid) => oid,
         None => old,
     };
-    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)
+    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)?;
+    if let Err(error) = crate::tree_merge::rerere::clear(repo) {
+        tracing::warn!(%error, "rerere reset cleanup failed");
+    }
+    Ok(())
 }
 
 pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), Error> {

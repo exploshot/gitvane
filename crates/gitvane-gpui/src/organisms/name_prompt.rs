@@ -9,6 +9,7 @@ use crate::theme;
 
 #[derive(Debug, Clone, Copy)]
 pub struct NamePromptIds {
+    pub title: &'static str,
     pub selector: &'static str,
     pub input: &'static str,
     pub submit: &'static str,
@@ -30,7 +31,7 @@ pub fn name_prompt<A: Clone + 'static>(
     form_dialog(
         FormDialog {
             selector: ids.selector,
-            title: copy::SAVED_NAME_LABEL,
+            title: ids.title,
             body: div().child(
                 div().h(px(theme::SAVED_NAME_BODY_HEIGHT_PX)).child(
                     labeled_input(copy::SAVED_NAME_LABEL, input)

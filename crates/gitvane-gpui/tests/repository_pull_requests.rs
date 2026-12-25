@@ -420,13 +420,16 @@ mod github_merge {
 
 mod stack_layers_detail {
     use super::*;
+    use gitvane_core::remote_stacks::{PullRequestStack, StackMember};
     use gitvane_gpui::element_ids::stack_layer_row_selector;
-    use gitvane_gpui::model::{PullRequestBarState, ReviewStackNav, ReviewTarget};
+    use gitvane_gpui::model::{
+        PullRequestBarState, ReviewStackLayer, ReviewStackNav, ReviewTarget,
+    };
     use gitvane_gpui::organisms::{
         DetailPlacement, PullRequestDetail, RepositoryPullRequestsHandler, pull_request_detail,
     };
     use shared_types::provider::{ProviderKind, ProviderRequestState};
-    use shared_types::{Stack, StackNode, StackProviderBinding};
+    use shared_types::{PrQueryState, Stack, StackNode, StackProviderBinding};
     use std::rc::Rc;
 
     const BASE_BRANCH: &str = crate::stack_order::TRUNK;
@@ -470,6 +473,45 @@ mod stack_layers_detail {
         let stack: Stack = crate::stack_order::stack(nodes, edges);
         let target = ReviewTarget::from_row(row);
         ReviewStackNav::from_stacks(&[stack], &target, &ReviewStackNav::Pending)
+    }
+
+    #[test]
+    fn a_remote_stack_gives_the_header_its_place_and_neighbours_without_a_repository() {
+        let row = selected_row();
+        let target = ReviewTarget::from_row(&row);
+        let member = |number, branch: &str| StackMember {
+            number,
+            branch: branch.to_owned(),
+            title: format!("change {number}"),
+            state: PrQueryState::Open,
+        };
+        let remote = [PullRequestStack {
+            path: vec![
+                member(row.number + 1, MIDDLE_BRANCH),
+                member(row.number, FEATURE_BRANCH),
+                member(row.number + 2, "top"),
+            ],
+            others: vec![member(row.number + 3, "side")],
+        }];
+
+        let nav = ReviewStackNav::from_sources(None, &remote, &target, &ReviewStackNav::Pending);
+
+        let place = nav.layers().iter().position(ReviewStackLayer::is_current);
+        assert_eq!((place, nav.layers().len()), (Some(1), 3));
+        let number = |delta| nav.neighbour(delta, &target).map(|sibling| sibling.number);
+        assert_eq!(number(1), Some(row.number + 1));
+        assert_eq!(number(-1), Some(row.number + 2));
+        assert_eq!(nav.sibling(3, &target).map(|sibling| sibling.number), Some(row.number + 3));
+    }
+
+    #[test]
+    fn layers_without_a_pull_request_are_not_reported_as_merged_or_closed() {
+        let nav = stacked_nav(&selected_row());
+
+        let stack = nav.chosen().expect("local stack");
+
+        assert!(stack.layers.iter().any(|layer| layer.state.is_none()));
+        assert!(!stack.lower_layers_settled());
     }
 
     struct DetailHost {

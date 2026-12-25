@@ -35,9 +35,9 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackNav,
-    ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadFilter, ThreadListIntent, ThreadUi,
-    grouped_threads, updated_ago,
+    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStack,
+    ReviewStackLayer, ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus,
+    ThreadFilter, ThreadListIntent, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
@@ -782,6 +782,18 @@ fn stack_choice(nav: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> 
 pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElement {
     let dismiss = Rc::clone(on_action);
     let gate = nav.chosen().and_then(|stack| stack.gate.as_ref());
+    let others = nav.chosen().map_or(&[][..], |stack| stack.others.as_slice());
+    let row = |(index, layer): (usize, &ReviewStackLayer)| {
+        crate::molecules::stack_layer_row(
+            review_stack_layer_id(index),
+            layer,
+            action_press_if(
+                !layer.is_current() && layer.number.is_some(),
+                on_action,
+                ReviewAction::OpenStackLayer(index),
+            ),
+        )
+    };
     window_layer(
         dismissable_overlay(
             surface(SurfaceVariant::Menu)
@@ -794,17 +806,16 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
                         .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
                 )
                 .children(stack_choice(nav, on_action))
-                .children(nav.layers().iter().enumerate().map(|(index, layer)| {
-                    crate::molecules::stack_layer_row(
-                        review_stack_layer_id(index),
-                        layer,
-                        action_press_if(
-                            !layer.is_current() && layer.number.is_some(),
-                            on_action,
-                            ReviewAction::OpenStackLayer(index),
-                        ),
-                    )
-                }))
+                .children(nav.layers().iter().enumerate().map(row))
+                .children(
+                    nav.chosen()
+                        .is_some_and(ReviewStack::lower_layers_settled)
+                        .then(|| muted_text(copy::REVIEW_STACK_LOWER_SETTLED)),
+                )
+                .children(
+                    (!others.is_empty()).then(|| muted_text(copy::REVIEW_STACK_OTHER_BRANCHES)),
+                )
+                .children((nav.layers().len()..).zip(others).map(row))
                 .child(text_action(
                     REVIEW_STACK_CLOSE_ID,
                     copy::REVIEW_STACK_CLOSE,

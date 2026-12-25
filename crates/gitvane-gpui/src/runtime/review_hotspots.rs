@@ -1,3 +1,4 @@
+use gitvane_core::remote_stacks::{PullRequestStack, review_stacks};
 use gitvane_core::review_comparison::prepare_review_comparison;
 use std::path::PathBuf;
 
@@ -30,6 +31,14 @@ pub struct LinkedRepository {
 }
 
 impl RepositoryRuntime {
+    pub fn review_stacks(&self, review: WorkspaceReview) -> RuntimeFuture<Vec<PullRequestStack>> {
+        let providers = self.providers();
+        self.on_session(move |_| async move {
+            let environment = providers?.environment;
+            review_stacks(&review, environment.store(), environment.provider()).await
+        })
+    }
+
     pub fn review_repository_path(
         &self,
         review: WorkspaceReview,

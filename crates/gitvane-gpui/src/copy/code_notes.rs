@@ -43,6 +43,13 @@ pub fn code_note_unknown_device(device: &str) -> String {
     format!("Unknown device {}", short_device(device))
 }
 
+pub fn code_note_agent(agent: &str, unknown_device: Option<&str>) -> String {
+    match unknown_device {
+        Some(device) => format!("Agent {agent} (unknown device {})", short_device(device)),
+        None => format!("Agent {agent}"),
+    }
+}
+
 pub fn code_note_lines(start: u32, end: u32) -> String {
     match start == end {
         true => format!("Line {start}"),

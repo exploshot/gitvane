@@ -2,10 +2,11 @@ use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
+use crate::agent_notes::{set_agent_notes_allowed, show_agent_notes_allowed};
 use crate::automatic_review::{ReviewRun, automatic_review_settings, path_text};
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
 use crate::tool_permissions::{
-    ToolGroup, ToolPermissions, set_tool_permission, show_tool_permissions,
+    AgentToolSettings, ToolGroup, set_tool_permission, show_tool_permissions,
 };
 
 use super::*;
@@ -195,9 +196,18 @@ impl RunServices {
         )
     }
 
-    pub async fn tool_permissions(&self, path: &str) -> Result<ToolPermissions> {
+    pub async fn tool_settings(&self, path: &str) -> Result<AgentToolSettings> {
         let admission = self.scope.admit(Path::new(path))?;
-        show_tool_permissions(self.store.as_ref(), admission.common()).await
+        let common = admission.common();
+        Ok(AgentToolSettings {
+            permissions: show_tool_permissions(self.store.as_ref(), common).await?,
+            notes_allowed: show_agent_notes_allowed(self.store.as_ref(), common)?,
+        })
+    }
+
+    pub fn set_agent_notes(&self, path: &str, allowed: bool) -> Result<()> {
+        let admission = self.scope.admit(Path::new(path))?;
+        set_agent_notes_allowed(self.store.as_ref(), admission.common(), allowed)
     }
 
     pub fn set_tool_permission(

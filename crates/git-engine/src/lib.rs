@@ -438,7 +438,7 @@ pub use team_document_refs::{
 };
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
-    list_tree, scan_tree, working_blob_oid,
+    list_tree, scan_tree, working_blob_oid, working_line_count,
 };
 pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
 pub use undo::{

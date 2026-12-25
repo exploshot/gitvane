@@ -147,9 +147,19 @@ pub(super) fn bounded_guest_mcp_exchange(
 }
 
 pub(super) fn revoke_guest_mcp_server(inner: &Arc<SessionInner>, server_id: &str) -> Result<()> {
-    let id = &inner.description.session_id;
     let mut payload = GUEST_MCP_REVOKE_COMMAND.to_vec();
     payload.extend_from_slice(server_id.as_bytes());
+    let mut expected_reply = GUEST_MCP_REVOKED_REPLY.to_vec();
+    expected_reply.extend_from_slice(server_id.as_bytes());
+    verified_guest_mcp_exchange(inner, payload, &expected_reply)
+}
+
+pub(super) fn verified_guest_mcp_exchange(
+    inner: &Arc<SessionInner>,
+    payload: Vec<u8>,
+    expected_reply: &[u8],
+) -> Result<()> {
+    let id = &inner.description.session_id;
     let frame = GuestFrame::new(
         GuestChannel::Control,
         id.clone(),
@@ -163,8 +173,6 @@ pub(super) fn revoke_guest_mcp_server(inner: &Arc<SessionInner>, server_id: &str
         .checked_add(OUTPUT_SEQUENCE_STEP)
         .ok_or_else(|| failed(MicroVmStage::Stream, id))?;
     let reply = bounded_guest_mcp_exchange(inner, frame)?;
-    let mut expected_reply = GUEST_MCP_REVOKED_REPLY.to_vec();
-    expected_reply.extend_from_slice(server_id.as_bytes());
     if reply.channel() != GuestChannel::Control
         || reply.session_id() != id
         || reply.nonce() != &inner.nonce

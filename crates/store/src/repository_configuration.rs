@@ -44,6 +44,19 @@ fn record_key(repository_identity: &str, scope: &ConfigurationScope) -> Result<S
     Ok(format!("{repository_identity}{separator}{scope_key}"))
 }
 
+pub fn repository_configuration(
+    store: &SqlStore,
+    repository_identity: &str,
+) -> Result<Option<RepositoryConfiguration>> {
+    let name = record_key(repository_identity, &ConfigurationScope::Repository)?;
+    let key = RecordKey::new().text(repository_identity).text(&name);
+    let budget = REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES;
+    let snapshot = store.durable().snapshot()?;
+    durable_blob::get(&snapshot, &REPOSITORY_CONFIGURATION, &key, budget)?
+        .map(|payload| decode(repository_identity, &name, &payload))
+        .transpose()
+}
+
 pub fn update_repository_configuration(
     store: &SqlStore,
     repository_identity: &str,

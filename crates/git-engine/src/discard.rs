@@ -1,10 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs::{self, File, Metadata, Permissions};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -20,7 +20,6 @@ use shared_types::{
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
-use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
 use crate::external_filter::{commit_index, with_clean_filters};
@@ -32,6 +31,7 @@ use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
 use crate::validation::is_absent;
+use crate::worktree_file::{Standing, replace};
 
 pub(crate) const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -56,9 +56,7 @@ pub(crate) const LINK_MODE: u32 = 0o120_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
 pub(crate) const GITLINK_MODE: u32 = 0o160_000;
-const EXECUTE_BITS: u32 = 0o111;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
-const READ_BITS: u32 = 0o444;
 const GIT_DIRECTORY_NAME: &str = ".git";
 
 const NO_WORKDIR: &str = "repository has no working directory";
@@ -1119,34 +1117,17 @@ fn restore_file(
         return remove_empty_parents(workdir(repo)?, relative);
     };
     let blob = repo.find_blob(*oid).map_err(git_error)?;
-    match &present {
+    let standing = match &present {
+        None => Standing::Nothing,
         Some((content, (_, present_mode))) if ![*present_mode, *mode].contains(&LINK_MODE) => {
-            if !publish_if_matches(&target, blob.content(), content).map_err(failed)? {
-                return Err(unsavable(CHANGED_SINCE));
-            }
+            Standing::Holding(content)
         }
-        _ => {
-            if present.is_some() {
-                fs::remove_file(&target).map_err(failed)?;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(failed)?;
-            }
-            if *mode == LINK_MODE {
-                return symlink(OsStr::from_bytes(blob.content()), &target).map_err(failed);
-            }
-            publish(&target, blob.content(), true).map_err(failed)?;
-        }
-    }
-    let bits = fs::symlink_metadata(&target).map_err(failed)?.permissions().mode();
-    let wanted = match *mode == EXECUTABLE_MODE {
-        true => bits | ((bits & READ_BITS) >> 2),
-        false => bits & !EXECUTE_BITS,
+        Some(_) => Standing::Anything,
     };
-    if wanted != bits {
-        fs::set_permissions(&target, Permissions::from_mode(wanted)).map_err(failed)?;
+    match replace(&target, blob.content(), *mode, standing).map_err(failed)? {
+        true => Ok(()),
+        false => Err(unsavable(CHANGED_SINCE)),
     }
-    Ok(())
 }
 
 fn checks_in_as(repo: &Repository, relative: &Path, after: Option<&Entry>) -> Result<bool, Error> {

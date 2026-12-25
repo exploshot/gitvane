@@ -967,3 +967,20 @@ fn saving_compares_filtered_files_before_their_attributes_are_reset() {
     let stash = fixture.repository.find_commit(oid).unwrap();
     assert_eq!(saved_in(&stash, &fixture.repository, "data.low").unwrap(), "mine\n");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saving_takes_an_untracked_file_whose_name_is_stored_decomposed() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    fixture.repository.config().unwrap().set_bool("core.precomposeunicode", true).unwrap();
+    write_file(root, "U\u{308}.txt", "mine\n");
+
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    let oid = git2::Oid::from_str(&entry.oid).unwrap();
+    let stash = fixture.repository.find_commit(oid).unwrap();
+    let untracked = stash.parent(2).unwrap();
+    assert_eq!(saved_in(&untracked, &fixture.repository, "\u{dc}.txt").unwrap(), "mine\n");
+    assert!(!root.join("\u{dc}.txt").exists());
+}

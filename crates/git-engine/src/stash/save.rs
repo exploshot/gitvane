@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, Metadata, OpenOptions};
-use std::io::{ErrorKind as IoErrorKind, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, symlink};
+use std::ffi::OsStr;
+use std::fs::{self, Metadata};
+use std::io::ErrorKind as IoErrorKind;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -20,7 +20,10 @@ use crate::{
     open_change::IndexLock,
     path_identity::{decode, encode},
     repository::{git_err, open_repository},
+    status::Conventions,
     validation::validated_diff_path,
+    worktree_file::{Standing, replace},
+    worktree_update::read_stat,
 };
 
 use super::STASH_REF;
@@ -33,29 +36,34 @@ const SHORT_OID_CHARACTERS: usize = 7;
 const GITLINK_MODE: u32 = 0o160000;
 const FIRST_CONFLICT_STAGE: i32 = 1;
 const LAST_CONFLICT_STAGE: i32 = 3;
-const EXECUTABLE_MODE: u32 = 0o100_755;
-const PLAIN_PERMISSIONS: u32 = 0o666;
-const EXECUTABLE_PERMISSIONS: u32 = 0o777;
 const ATTRIBUTES_FILE: &[u8] = b".gitattributes";
 
 type Version = (Oid, u32);
-type Stamp = (u64, i64, i64, u64);
+type Stamp = (u64, [i64; 4], u64, u32);
 
-#[derive(Default)]
-struct Listings(BTreeMap<PathBuf, BTreeSet<OsString>>);
+struct Listings {
+    conventions: Conventions,
+    folders: BTreeMap<PathBuf, BTreeSet<Vec<u8>>>,
+}
 
 impl Listings {
+    fn read(repository: &Repository) -> Result<Self, Error> {
+        Ok(Self { conventions: Conventions::read(repository)?, folders: BTreeMap::new() })
+    }
+
     fn lists(&mut self, root: &Path, file: &Path) -> Result<bool, Error> {
         let mut folder = root.to_path_buf();
         for name in file.iter() {
-            if !self.0.contains_key(&folder) {
+            if !self.folders.contains_key(&folder) {
                 let mut names = BTreeSet::new();
                 for listed in fs::read_dir(&folder).map_err(unreadable)? {
-                    names.insert(listed.map_err(unreadable)?.file_name());
+                    let listed = listed.map_err(unreadable)?.file_name().into_vec();
+                    names.insert(self.conventions.repository_name(listed)?);
                 }
-                self.0.insert(folder.clone(), names);
+                self.folders.insert(folder.clone(), names);
             }
-            if !self.0.get(&folder).is_some_and(|names| names.contains(name)) {
+            let wanted = self.conventions.repository_name(name.as_bytes().to_vec())?;
+            if !self.folders.get(&folder).is_some_and(|names| names.contains(&wanted)) {
                 return Ok(false);
             }
             folder.push(name);
@@ -172,8 +180,9 @@ pub(super) fn save(
     repository.reference(STASH_REF, stash, true, &message).map_err(failed)?;
 
     let saved = restore(repository, &mut index, &trees, &changed, request.keep_index)
-        .and_then(|left| {
+        .and_then(|(left, written)| {
             lock.commit().map_err(failed)?;
+            written?;
             let entry = crate::stash::list_stashes(repo_path)?
                 .entries
                 .into_iter()
@@ -237,8 +246,10 @@ fn files_below_folders(
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let changed = changed_files(repository, include_untracked)?;
     let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
+    let conventions = Conventions::read(repository)?;
     let mut files = BTreeSet::new();
     for path in requested {
+        let path = conventions.repository_name(path)?;
         let is_folder = path.is_empty()
             || metadata(&root.join(relative(&path)))?.is_some_and(|found| found.is_dir());
         let below: Vec<_> = changed
@@ -284,7 +295,7 @@ fn select(
     let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
     let mut selected = Vec::new();
     let mut inseparable = BTreeSet::new();
-    let mut listings = Listings::default();
+    let mut listings = Listings::read(repository)?;
     for path in paths {
         let file = relative(path);
         let head_entry = tree_entry(head, file)?;
@@ -454,7 +465,7 @@ fn restore(
     trees: &Trees,
     changed: &[&Selected],
     keep_index: bool,
-) -> Result<BTreeSet<Vec<u8>>, Error> {
+) -> Result<(BTreeSet<Vec<u8>>, Result<(), Error>), Error> {
     let root = repository.workdir().ok_or_else(|| detail(WORKTREE_MISSING))?;
     let worktree = repository.find_tree(trees.worktree).map_err(failed)?;
     let untracked =
@@ -469,7 +480,7 @@ fn restore(
         }
     }
 
-    let mut listings = Listings::default();
+    let mut listings = Listings::read(repository)?;
     let mut recorded = BTreeMap::new();
     let mut saved = Vec::new();
     for entry in changed.iter().filter(|entry| !entry.sparse && !entry.submodule) {
@@ -495,50 +506,68 @@ fn restore(
     }
     left.extend(changed_from(repository, saved)?);
 
-    if !keep_index {
-        reset_entries(index, changed, &left)?;
-    }
     let (mut kept, dropped): (Vec<_>, Vec<_>) = changed
         .iter()
+        .copied()
         .filter(|entry| !entry.sparse && !entry.submodule && !left.contains(&entry.path))
-        .map(|entry| (entry, staged_entry(index, &entry.path).map(|staged| identity(&staged))))
+        .map(|entry| match keep_index {
+            true => (entry, entry.staged.as_ref().map(identity)),
+            false => (entry, entry.head),
+        })
         .partition(|(_, target)| target.is_some());
     kept.sort_by_key(|(entry, _)| !entry.path.ends_with(ATTRIBUTES_FILE));
+    let mut done: Vec<_> = changed
+        .iter()
+        .copied()
+        .filter(|entry| (entry.sparse || entry.submodule) && !left.contains(&entry.path))
+        .collect();
     let links = has_symlinks(repository)?;
     let environment = GitEnvironmentPolicy::ScrubInherited;
-    with_filters(repository, environment, FilterUse::Checkout, &|| Ok(()), || {
-        for (entry, target) in dropped.into_iter().chain(kept) {
+    let mut outcome = None;
+    let session = with_filters(repository, environment, FilterUse::Checkout, &|| Ok(()), || {
+        let mut restore_one = |(entry, target): (&Selected, Option<Version>)| -> Result<(), Error> {
             let file = entry.relative();
             let content =
                 target.map(|version| content(repository, file, version, links)).transpose()?;
-            let untouched = match recorded.get(entry.path.as_slice()) {
-                Some(found) => stamp(root, file)? == Some(*found),
-                None if content.is_none() => stamp(root, file)?.is_none(),
-                None => vacant(root, file)?,
+            let (untouched, standing) = match recorded.get(entry.path.as_slice()) {
+                Some(found) => (stamp(root, file)? == Some(*found), Standing::Anything),
+                None if content.is_none() => (stamp(root, file)?.is_none(), Standing::Nothing),
+                None => (vacant(root, file)?, Standing::Nothing),
             };
             if !untouched {
                 left.insert(entry.path.clone());
-            } else if let Some((content, mode)) = content {
-                write(root, file, &content, mode)?;
-            } else {
-                remove(root, file)?;
+                return Ok(());
             }
-        }
+            match content {
+                Some((content, mode)) => {
+                    replace(&root.join(file), &content, mode, standing).map_err(unreadable)?;
+                }
+                None => remove(root, file)?,
+            }
+            done.push(entry);
+            Ok(())
+        };
+        outcome = Some(dropped.into_iter().chain(kept).try_for_each(&mut restore_one));
         Ok(())
-    })?;
-    Ok(left)
+    });
+    let written = match (outcome, session) {
+        (Some(Ok(())), Err(error)) => {
+            tracing::warn!(%error, "a filter failed after the stash was written");
+            Ok(())
+        }
+        (Some(written), _) => written,
+        (None, session) => session,
+    };
+    if !keep_index {
+        reset_entries(index, &done)?;
+    }
+    refresh_stats(index, root, &done)?;
+    Ok((left, written))
 }
 
-fn reset_entries(
-    index: &mut Index,
-    changed: &[&Selected],
-    left: &BTreeSet<Vec<u8>>,
-) -> Result<(), Error> {
-    let resets: Vec<_> = changed
-        .iter()
-        .filter(|entry| entry.staged_differs() || entry.untracked())
-        .filter(|entry| !left.contains(&entry.path))
-        .collect();
+fn reset_entries(index: &mut Index, done: &[&Selected]) -> Result<(), Error> {
+    let resets: Vec<_> =
+        done.iter().filter(|entry| entry.staged_differs() || entry.untracked()).collect();
     for entry in resets.iter().filter(|entry| entry.head.is_none() && entry.staged.is_some()) {
         index.remove_path(entry.relative()).map_err(failed)?;
     }
@@ -551,6 +580,19 @@ fn reset_entries(
             None => index_entry(entry.path.clone(), id, mode),
         };
         index.add(&reset).map_err(failed)?;
+    }
+    Ok(())
+}
+
+fn refresh_stats(index: &mut Index, root: &Path, done: &[&Selected]) -> Result<(), Error> {
+    for entry in done.iter().filter(|entry| !entry.sparse && !entry.submodule) {
+        let Some(mut current) = staged_entry(index, &entry.path) else {
+            continue;
+        };
+        if let Some(found) = metadata(&root.join(entry.relative()))? {
+            read_stat(&mut current, &found);
+            index.add(&current).map_err(failed)?;
+        }
     }
     Ok(())
 }
@@ -572,9 +614,10 @@ fn stamp(root: &Path, file: &Path) -> Result<Option<Stamp>, Error> {
     if !under_folders(root, file)? {
         return Ok(None);
     }
-    Ok(metadata(&root.join(file))?
-        .filter(|found| !found.is_dir())
-        .map(|found| (found.len(), found.mtime(), found.mtime_nsec(), found.ino())))
+    Ok(metadata(&root.join(file))?.filter(|found| !found.is_dir()).map(|found| {
+        let times = [found.mtime(), found.mtime_nsec(), found.ctime(), found.ctime_nsec()];
+        (found.len(), times, found.ino(), found.mode())
+    }))
 }
 
 fn vacant(root: &Path, file: &Path) -> Result<bool, Error> {
@@ -606,32 +649,6 @@ fn content(
         false => u32::from(git2::FileMode::Blob),
     };
     Ok((blob.content().to_vec(), mode))
-}
-
-fn write(root: &Path, file: &Path, content: &[u8], mode: u32) -> Result<(), Error> {
-    let absolute = root.join(file);
-    match metadata(&absolute)? {
-        Some(found) if found.is_dir() => fs::remove_dir(&absolute).map_err(unreadable)?,
-        Some(_) => fs::remove_file(&absolute).map_err(unreadable)?,
-        None => {}
-    }
-    if let Some(parent) = absolute.parent() {
-        fs::create_dir_all(parent).map_err(unreadable)?;
-    }
-    if mode == LINK_MODE {
-        return symlink(OsStr::from_bytes(content), &absolute).map_err(unreadable);
-    }
-    let permissions = match mode == EXECUTABLE_MODE {
-        true => EXECUTABLE_PERMISSIONS,
-        false => PLAIN_PERMISSIONS,
-    };
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(permissions)
-        .open(&absolute)
-        .and_then(|mut written| written.write_all(content))
-        .map_err(unreadable)
 }
 
 fn remove(root: &Path, file: &Path) -> Result<(), Error> {

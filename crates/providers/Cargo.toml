@@ -39,7 +39,7 @@ getrandom = { workspace = true }
 base64 = { workspace = true }
 blake3 = { workspace = true }
 regex = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["json", "stream"] }
 graphql_client = { workspace = true }
 futures-util = { workspace = true }
 tracing = { workspace = true }

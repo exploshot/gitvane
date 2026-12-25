@@ -1,5 +1,7 @@
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
+#[path = "../ai_help_client.rs"]
+mod ai_help_client;
 #[path = "../companion_iroh_session.rs"]
 mod companion_iroh_session;
 #[path = "../contract_time.rs"]

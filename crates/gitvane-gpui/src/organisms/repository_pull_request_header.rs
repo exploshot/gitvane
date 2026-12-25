@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString};
+use gpui::{AnyElement, Div, FocusHandle, SharedString};
 
 use super::repository_pull_requests::sync_control;
 use crate::atoms::{ActionHandler, TooltipExt, action_click, muted_text};
@@ -17,12 +17,12 @@ use crate::model::{
     RepositoryPullRequestsBody, RepositoryPullRequestsModel, ViewChipView, updated_ago,
 };
 use crate::molecules::{
-    DropdownAlign, FacetOptionItem, NamePromptIds, OverflowItem, Segment, SwitcherPanel,
-    adornment_element, facet_option_row, name_prompt, segmented_control, switcher_panel,
+    DropdownAlign, FacetOptionItem, OverflowItem, Segment, SwitcherPanel, adornment_element,
+    facet_option_row, segmented_control, switcher_panel,
 };
 use crate::organisms::{
-    HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
-    discard_confirmation, pull_request_header,
+    HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, NamePromptIds, PullRequestHeader,
+    ScopeRow, discard_confirmation, name_prompt, pull_request_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -270,7 +270,11 @@ fn overflow(
     }
 }
 
-fn naming_prompt(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Option<Div> {
+pub fn repository_pull_request_naming(
+    model: &RepositoryPullRequestsModel,
+    focus: &FocusHandle,
+    on_action: &Handler,
+) -> Option<AnyElement> {
     model.view_naming().map(|text| {
         name_prompt(
             NamePromptIds {
@@ -280,6 +284,7 @@ fn naming_prompt(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Op
                 cancel: REPO_PR_VIEW_NAMING_CANCEL_ID,
             },
             text,
+            focus,
             on_action,
             RepositoryPullRequestsAction::EditViewName,
             (
@@ -359,9 +364,5 @@ pub fn repository_pull_request_header(
         },
         on_action,
     );
-    v_flex()
-        .gap_2()
-        .child(header)
-        .children(naming_prompt(model, on_action))
-        .children(release_confirmation(model, on_action))
+    v_flex().gap_2().child(header).children(release_confirmation(model, on_action))
 }

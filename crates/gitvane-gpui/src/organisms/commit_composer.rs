@@ -183,13 +183,6 @@ pub fn commit_composer(
                     ))
             }));
         layout::column(px(theme::SPACE_8_PX))
-            .child(toggle_row(
-                COMPOSER_AMEND_ID,
-                copy::COMPOSER_AMEND,
-                props.amend,
-                !props.committing && (props.amend_available || props.amend),
-                on_amend,
-            ))
             .children(props.amend.then(|| {
                 div().h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX)).flex_shrink_0().children(
                     props.remote_warning.clone().map(|text| {
@@ -202,6 +195,13 @@ pub fn commit_composer(
                     }),
                 )
             }))
+            .child(toggle_row(
+                COMPOSER_AMEND_ID,
+                copy::COMPOSER_AMEND,
+                props.amend,
+                !props.committing && (props.amend_available || props.amend),
+                on_amend,
+            ))
             .child(message_box(summary, description, counter))
             .children((props.amend_state == AmendState::Moved).then(|| {
                 text_action(

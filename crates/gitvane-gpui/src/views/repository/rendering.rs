@@ -75,6 +75,11 @@ impl Render for RepositoryView {
         {
             window.focus(&self.root_focus, cx);
         }
+        self.pull_request_naming.follow_inside(
+            self.repository_pull_requests.view_naming().is_some(),
+            window,
+            cx,
+        );
         self.local_pull_request_modal.take_focus(window, cx);
         if !self.repository_pull_requests.local_form().is_open()
             && self.local_pull_request_modal.focus.contains_focused(window, cx)
@@ -166,6 +171,7 @@ impl Render for RepositoryView {
             .children(self.bisect_preview_modal(cx))
             .children(self.bisect_result_modal(cx))
             .children(self.bisect_stop_modal(cx))
+            .children(self.pull_request_naming_modal(cx))
             .children(self.local_pull_request_form_modal(cx))
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))

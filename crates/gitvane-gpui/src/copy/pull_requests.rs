@@ -104,6 +104,7 @@ pub const SAVED_VIEW_SLUG: &str = "view";
 pub const SAVED_INCLUDE_DRAFTS: &str = "Include drafts";
 pub const SAVED_CLEAR_FILTER: &str = "Clear filter";
 pub const SAVED_SAVE_CURRENT: &str = "Save current";
+pub const SAVED_EDIT_VIEW: &str = "Edit view";
 pub const SAVED_NEW_VIEW: &str = "New view";
 pub const SAVED_APPLY: &str = "Apply";
 pub const SAVED_EDIT: &str = "Edit";

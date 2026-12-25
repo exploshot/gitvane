@@ -2,11 +2,11 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text, press,
-    press_if, secondary_button, text_action, text_input, toggle,
+    press_if, scroll_column, secondary_button, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,10 +24,13 @@ use crate::model::{
     ViewEditor,
 };
 use crate::molecules::{
-    DropdownAlign, NamePromptIds, dropdown_host, labeled_input, menu_row, mode_pill, name_prompt,
+    DropdownAlign, FocusTrap, dropdown_host, labeled_input, menu_row, mode_pill,
 };
-use crate::organisms::discard_confirmation;
-use crate::theme::{self, ThemeStyle};
+use crate::organisms::{
+    ModalSections, ModalShell, NamePromptIds, discard_confirmation, modal_bar, modal_footer,
+    modal_shell, name_prompt, scrim_modal,
+};
+use crate::theme;
 use gpui_base::v_flex;
 
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
@@ -235,7 +238,12 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
         ))
 }
 
-fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
+fn view_editor(
+    editor: &ViewEditor,
+    title: &'static str,
+    focus: &FocusHandle,
+    on_action: &SavedHandler,
+) -> AnyElement {
     let raw = editor.raw.as_deref();
     let query = match raw {
         Some(text) => div()
@@ -253,62 +261,80 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let preview = editor
         .current_preview()
         .map(|found| muted_text(copy::saved_preview(found.matched, found.truncated)));
-    div()
-        .debug_selector(|| SAVED_EDITOR_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .radius_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .child(field(
-            SAVED_VIEW_NAME_ID,
-            copy::SAVED_NAME_LABEL,
-            SavedField::ViewName,
-            &editor.name,
-            copy::SAVED_NAME_PLACEHOLDER,
-            on_action,
-        ))
-        .child(pills(
-            [
-                (
-                    SAVED_MODE_BUILDER_ID,
-                    copy::SAVED_MODE_BUILDER,
-                    raw.is_none(),
-                    SavedAction::SetRaw(false),
-                ),
-                (SAVED_MODE_RAW_ID, copy::SAVED_MODE_RAW, raw.is_some(), SavedAction::SetRaw(true)),
-            ],
-            on_action,
-        ))
-        .children(
-            editor
-                .invalid
-                .iter()
-                .enumerate()
-                .map(|(index, clause)| invalid_clause_row(index, clause, on_action)),
-        )
-        .child(query)
-        .children(preview)
-        .child(button_row([
-            secondary_button(
-                SAVED_PREVIEW_ID,
-                copy::SAVED_PREVIEW,
-                action_click(on_action, SavedAction::Preview),
-            ),
-            button(
-                ButtonKind::Secondary,
-                SAVED_EDITOR_SAVE_ID,
-                copy::SAVED_SAVE,
-                press_if(editor.can_save(), action_click(on_action, SavedAction::SaveView)),
-            ),
-            secondary_button(
-                SAVED_EDITOR_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, SavedAction::CancelEditor),
-            ),
-        ]))
+    let body = v_flex().flex_1().min_h_0().child(
+        scroll_column(SAVED_EDITOR_SELECTOR)
+            .p_3()
+            .gap_2()
+            .child(field(
+                SAVED_VIEW_NAME_ID,
+                copy::SAVED_NAME_LABEL,
+                SavedField::ViewName,
+                &editor.name,
+                copy::SAVED_NAME_PLACEHOLDER,
+                on_action,
+            ))
+            .child(pills(
+                [
+                    (
+                        SAVED_MODE_BUILDER_ID,
+                        copy::SAVED_MODE_BUILDER,
+                        raw.is_none(),
+                        SavedAction::SetRaw(false),
+                    ),
+                    (
+                        SAVED_MODE_RAW_ID,
+                        copy::SAVED_MODE_RAW,
+                        raw.is_some(),
+                        SavedAction::SetRaw(true),
+                    ),
+                ],
+                on_action,
+            ))
+            .children(
+                editor
+                    .invalid
+                    .iter()
+                    .enumerate()
+                    .map(|(index, clause)| invalid_clause_row(index, clause, on_action)),
+            )
+            .child(query),
+    );
+    let close = Rc::clone(on_action);
+    modal_shell(
+        &ModalShell {
+            selector: SAVED_EDITOR_SELECTOR,
+            width_px: theme::SAVED_EDITOR_WIDTH_PX,
+            height_px: theme::SAVED_EDITOR_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: modal_bar().flex_none().child(title),
+            toolbar: div(),
+            body,
+            footer: v_flex()
+                .flex_none()
+                .child(div().h(px(theme::SAVED_PREVIEW_HEIGHT_PX)).px_3().children(preview))
+                .child(modal_footer().children([
+                    secondary_button(
+                        SAVED_PREVIEW_ID,
+                        copy::SAVED_PREVIEW,
+                        action_click(on_action, SavedAction::Preview),
+                    ),
+                    button(
+                        ButtonKind::Secondary,
+                        SAVED_EDITOR_SAVE_ID,
+                        copy::SAVED_SAVE,
+                        press_if(editor.can_save(), action_click(on_action, SavedAction::SaveView)),
+                    ),
+                    secondary_button(
+                        SAVED_EDITOR_CANCEL_ID,
+                        copy::CANCEL,
+                        action_click(on_action, SavedAction::CancelEditor),
+                    ),
+                ])),
+        },
+        move |_, _, cx| close(SavedAction::CancelEditor, cx),
+    )
 }
 
 pub fn filter_popover(
@@ -360,17 +386,27 @@ pub fn filter_popover(
     })
 }
 
-pub fn saved_forms(saved: &SavedPullRequests, on_action: &SavedHandler) -> Option<Div> {
+pub fn saved_forms(
+    saved: &SavedPullRequests,
+    focus: &FocusHandle,
+    on_action: &SavedHandler,
+) -> Option<Div> {
     let confirmation = saved.confirming().and_then(|(kind, id)| {
         saved.row_name(*kind, id).map(|subject| {
-            discard_confirmation(
-                SAVED_DELETE_CONFIRMATION,
-                copy::SAVED_DELETE_TITLE,
-                &subject,
-                copy::SAVED_DELETE_WARNING,
-                copy::SAVED_DELETE,
-                Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
-                Box::new(action_click(on_action, SavedAction::CancelDelete)),
+            let close = Rc::clone(on_action);
+            scrim_modal(
+                div()
+                    .trap_focus(focus)
+                    .on_escape(move |_, _, cx| close(SavedAction::CancelDelete, cx))
+                    .child(discard_confirmation(
+                        SAVED_DELETE_CONFIRMATION,
+                        copy::SAVED_DELETE_TITLE,
+                        &subject,
+                        copy::SAVED_DELETE_WARNING,
+                        copy::SAVED_DELETE,
+                        Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
+                        Box::new(action_click(on_action, SavedAction::CancelDelete)),
+                    )),
             )
         })
     });
@@ -378,19 +414,23 @@ pub fn saved_forms(saved: &SavedPullRequests, on_action: &SavedHandler) -> Optio
         name_prompt(
             SAVED_NAMING_IDS,
             text,
+            focus,
             on_action,
             |text| SavedAction::Type(SavedField::FilterName, text),
             (SavedAction::SubmitNaming, SavedAction::CancelNaming),
         )
     });
-    let editor = saved.editor().map(|editor| view_editor(editor, on_action));
+    let title = if saved.editing_view_id().is_some() {
+        copy::SAVED_EDIT_VIEW
+    } else {
+        copy::SAVED_NEW_VIEW
+    };
+    let editor = saved.editor().map(|editor| view_editor(editor, title, focus, on_action));
     (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
         div()
             .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
+            .absolute()
+            .inset_0()
             .children(naming)
             .children(editor)
             .children(confirmation)

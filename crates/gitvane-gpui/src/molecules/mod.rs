@@ -68,7 +68,6 @@ mod message_card;
 mod messages_trigger;
 mod mode_pill;
 mod multiplan_row;
-mod name_prompt;
 mod offline_actions;
 mod open_run;
 mod option_row;
@@ -226,7 +225,6 @@ pub use message_card::{
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_row::{queue_row, step_circle};
-pub use name_prompt::{NamePromptIds, name_prompt};
 pub use offline_actions::offline_actions;
 pub use open_run::open_run_control;
 pub use option_row::{muted_row, option_row, recovery_row};

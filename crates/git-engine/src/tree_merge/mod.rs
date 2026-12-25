@@ -1,5 +1,6 @@
 mod content;
 mod renames;
+pub mod rerere;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -210,6 +211,14 @@ pub(crate) fn apply_merge(
         merge.tree,
     )?;
     worktree_update::notify_index_changed(repo, policy, true, false)?;
+    match rerere::run(repo, policy) {
+        Ok(messages) => {
+            for message in messages {
+                tracing::info!(%message, "rerere");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "rerere cache ignored"),
+    }
     Ok(())
 }
 

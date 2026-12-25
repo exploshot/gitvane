@@ -96,6 +96,7 @@ mod repository;
 mod sparse_patterns;
 mod tag_writer;
 mod tree_merge;
+pub use tree_merge::rerere;
 mod worktree_update;
 pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;

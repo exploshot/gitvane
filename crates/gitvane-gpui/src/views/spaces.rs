@@ -386,6 +386,12 @@ impl SpacesView {
             let offer = (copy::SPACE_OPEN_PAGE, SpaceAction::OpenSettings(ManagedPage::TeamSpace));
             self.report(MessageSeverity::Info, summary, detail, offer, cx);
         }
+        if let Some(space) = next.unshared_notes {
+            let summary = copy::space_line(space, copy::SPACE_ATTENTION);
+            let offer = (copy::SPACE_OPEN_PAGE, SpaceAction::OpenSettings(ManagedPage::TeamSpace));
+            let detail = copy::SPACE_NOTES_ELSEWHERE.to_owned();
+            self.report(MessageSeverity::Warning, summary, detail, offer, cx);
+        }
         if let Some(space) = next.left {
             self.forget(space, cx);
         }

@@ -49,6 +49,7 @@ pub(crate) struct Next {
     pub(crate) left: Option<SpaceId>,
     pub(crate) link: Option<String>,
     pub(crate) done: Option<(SpaceId, String)>,
+    pub(crate) unshared_notes: Option<SpaceId>,
 }
 
 impl Next {
@@ -164,7 +165,9 @@ pub(crate) async fn advance(
                     outcome => {
                         let outcome = outcome?;
                         if outcome.linked {
-                            return Ok(Next { link: Some(path), ..Next::default() });
+                            let unshared_notes = outcome.notes_elsewhere.then_some(space);
+                            let link = Some(path);
+                            return Ok(Next { link, unshared_notes, ..Next::default() });
                         }
                         let unknown = outcome.unknown_root.iter();
                         let unknown = unknown.map(|path| copy::space_unknown_clone(path));

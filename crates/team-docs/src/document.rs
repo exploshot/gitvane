@@ -400,6 +400,9 @@ fn operations(doc: &LoroDoc) -> Result<u64> {
 }
 
 fn written_keys(doc: &LoroDoc, shapes: &[ContainerShape]) -> Result<Vec<String>> {
+    if doc.is_shallow() {
+        return Err(rejected(TeamDocumentRejection::Decode));
+    }
     let history = doc
         .export_json_updates(&VersionVector::default(), &doc.oplog_vv())
         .map_err(|_| rejected(TeamDocumentRejection::Decode))?;

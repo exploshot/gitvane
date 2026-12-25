@@ -174,10 +174,12 @@ fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {
     })
 }
 
-pub(crate) fn document_identity(document: &StoredSpaceDocument) -> Result<DocumentIdentity> {
+pub(crate) fn document_identity(
+    document: &StoredSpaceDocument,
+) -> Result<Option<DocumentIdentity>> {
     TeamDocumentKind::for_document(&document.name)
-        .ok_or_else(|| refuse(RelaySpaceError::Malformed))
-        .and_then(|kind| DocumentIdentity::new(&document.root, kind, &document.scope))
+        .map(|kind| DocumentIdentity::new(&document.root, kind, &document.scope))
+        .transpose()
 }
 
 pub(crate) fn accepted_record(row: &StoredSpaceEntry) -> Option<&[u8]> {
@@ -311,7 +313,9 @@ impl OpenSpace {
             .find(|document| document.name == name)
             .ok_or_else(|| refuse(RelaySpaceError::NoSpaceVersion))?;
         let generations = Generations::load(&self.store)?;
-        if self.owner(&generations, &document_identity(&document)?)?.is_none() {
+        let identity =
+            document_identity(&document)?.ok_or_else(|| refuse(RelaySpaceError::Malformed))?;
+        if self.owner(&generations, &identity)?.is_none() {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere });
         }
         let mut waiting = Vec::new();
@@ -452,6 +456,7 @@ impl OpenSpace {
         let superseded = self.superseded_documents()?;
         let generations = Generations::load(&self.store)?;
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let Some(identity) = document_identity(&document)? else { continue };
             let concerns = |row: &StoredSpaceEntry| {
                 row.state == StoredSpaceEntryState::Merged
                     && row.document.as_deref() == Some(document.name.as_str())
@@ -460,7 +465,7 @@ impl OpenSpace {
                 vanished.iter().filter(|row| concerns(row)).collect();
             if lost.is_empty()
                 || superseded.contains(&document.name)
-                || self.owner(&generations, &document_identity(&document)?)?.is_none()
+                || self.owner(&generations, &identity)?.is_none()
             {
                 continue;
             }
@@ -527,7 +532,7 @@ impl OpenSpace {
         let generations = Generations::load(&self.store)?;
         let mut owned = Vec::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            let identity = document_identity(&document)?;
+            let Some(identity) = document_identity(&document)? else { continue };
             if !superseded.contains(&document.name)
                 && self.owner(&generations, &identity)?.is_some()
             {
@@ -629,9 +634,10 @@ impl OpenSpace {
                 }
                 StoredSpaceEntryState::NotLinked => {
                     match row.document.as_ref().and_then(|name| documents.get(name)) {
-                        Some(document) => {
-                            self.owner(&generations, &document_identity(document)?)?.is_some()
-                        }
+                        Some(document) => match document_identity(document)? {
+                            Some(identity) => self.owner(&generations, &identity)?.is_some(),
+                            None => false,
+                        },
                         None => false,
                     }
                 }

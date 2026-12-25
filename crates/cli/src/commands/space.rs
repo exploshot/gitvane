@@ -501,7 +501,7 @@ async fn link(
         confirm(&view::clones_question(&outcome), false)?;
         outcome = attempt(true).await?;
     }
-    Output::new(LINK_COMMAND, &outcome, view::linked(outcome.documents))
+    Output::new(LINK_COMMAND, &outcome, view::linked(&outcome))
 }
 
 async fn sync(

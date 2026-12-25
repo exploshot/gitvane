@@ -54,6 +54,8 @@ pub const SPACE_UNLINKED: &str =
     "This repository was unlinked. Reviews that were shared stay out of Git until you allow it.";
 pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
 pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
+pub const SPACE_NOTES_ELSEWHERE: &str = "Notes on code are not shared from this repository: \
+    another clone with the same history owns them.";
 pub const SPACE_LINKED_LINE: &str = "All branch reviews, local pull request reviews and programmes \
     (title, goal, groups, steps, pull request state) are shared with every member. Notes on code \
     are shared with every member too, once the repository is linked again if it was linked before \

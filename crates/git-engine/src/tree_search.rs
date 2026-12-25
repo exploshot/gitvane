@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use git2::{ObjectType, Oid, Pathspec, PathspecFlags, Tree};
+use git2::{
+    AttrCheckFlags, AttrValue, ErrorClass, ObjectType, Oid, Pathspec, PathspecFlags, Repository,
+    Tree,
+};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -22,6 +25,7 @@ const MAX_GREP_LINE_BYTES: usize = 4096;
 const MAX_GREP_SCAN_BYTES: usize = 256 * 1024 * 1024;
 const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
 const BINARY_PROBE_BYTES: usize = 8000;
+const CONVERTER_ATTRIBUTES: [&str; 2] = ["filter", "working-tree-encoding"];
 pub(crate) const TREE_TOO_LARGE: &str = "tree exceeds the entry limit";
 const INVALID_PATTERN: &str = "search pattern is invalid";
 const DIRECTORY_SEPARATOR: char = '/';
@@ -129,10 +133,36 @@ fn search_lines(
 pub fn working_blob_oid(repo_path: &str, file: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
     let root = working_root(&repo)?;
-    let Some(content) = working_content(&root, file)? else { return Ok(None) };
-    Oid::hash_object_ext(ObjectType::Blob, &content, repo.object_format())
+    let content = match working_content(&root, file) {
+        Ok(Some(content)) => content,
+        Ok(None) | Err(Error::WorkingFile { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let relative = Path::new(file);
+    let stored = if names_a_converter(&repo, relative)? {
+        content
+    } else {
+        match repo.filter_to_odb(relative, &content) {
+            Ok(stored) => stored,
+            Err(error) if error.class() == ErrorClass::Filter => return Ok(None),
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    };
+    Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
         .map(|id| Some(id.to_string()))
         .map_err(|error| git_err(OPERATION, error))
+}
+
+fn names_a_converter(repo: &Repository, path: &Path) -> Result<bool, Error> {
+    for attribute in CONVERTER_ATTRIBUTES {
+        let value = repo
+            .get_attr_bytes(path, attribute, AttrCheckFlags::FILE_THEN_INDEX)
+            .map_err(|error| git_err(OPERATION, error))?;
+        if !matches!(AttrValue::from_bytes(value), AttrValue::False | AttrValue::Unspecified) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {

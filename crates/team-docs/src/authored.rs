@@ -108,12 +108,12 @@ impl<S: Schema> TeamDocument<S> {
         let revision = position_text(self.next_revision()?);
         let document = self.name()?;
         for Change { container, removed, added } in changes {
-            removed.iter().try_for_each(|key| self.remove(container, key))?;
             for text in added {
                 let signed = signed_text(container, &revision, text);
                 let signature = encode_hex(&sign_payload(RECORD_DOMAIN, key, document, &signed));
                 self.put(container, &join(&[&author, &revision, &signature, text]))?;
             }
+            removed.iter().try_for_each(|key| self.remove(container, key))?;
         }
         self.commit();
         Ok(())

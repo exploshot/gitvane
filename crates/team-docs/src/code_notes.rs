@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Result, TeamDocumentRejection};
 use shared_types::LocalReviewAnchorOutcome;
-use shared_types::text_safety::is_bidi_control;
+use shared_types::text_safety::{is_bidi_control, is_invisible_format};
 
 use crate::authored::{
     Change, Record, Stated, authored, parse, require, require_bounded, verify_records,
@@ -18,12 +18,14 @@ pub const MAX_CODE_NOTES_BYTES: usize = 1024 * 1024;
 const MAX_MERGED_CODE_NOTE_VERSIONS: usize = 4096;
 const MAX_MERGED_CODE_NOTE_REMOVALS: usize = 4096;
 const MAX_MERGED_CODE_NOTES_BYTES: usize = 3 * 1024 * 1024;
+const MAX_DOCUMENT_CODE_NOTES_BYTES: usize = 6 * 1024 * 1024;
 const MAX_LOCAL_CODE_NOTE_VERSIONS: usize = MAX_MERGED_CODE_NOTE_VERSIONS / 2;
 const MAX_LOCAL_CODE_NOTES_STORED_BYTES: usize = MAX_MERGED_CODE_NOTES_BYTES / 2;
 pub const MAX_CODE_NOTE_TEXT_BYTES: usize = 4096;
 const MAX_CODE_NOTE_RECORD_BYTES: usize = 24 * 1024;
 const MAX_CODE_NOTE_ID_BYTES: usize = 64;
 const MAX_CODE_NOTE_PATH_BYTES: usize = 4096;
+const MAX_CODE_NOTE_PATH_PART_BYTES: usize = 255;
 const MAX_CODE_NOTE_LINE: u32 = 10_000_000;
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
@@ -51,8 +53,10 @@ pub struct AuthoredCodeNote {
 fn is_repository_path(path: &str) -> bool {
     path.len() <= MAX_CODE_NOTE_PATH_BYTES
         && !path.contains('\\')
-        && !path.chars().any(is_refused_character)
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && !path.chars().any(|symbol| is_refused_character(symbol) || is_invisible_format(symbol))
+        && path.split('/').all(|part| {
+            part.len() <= MAX_CODE_NOTE_PATH_PART_BYTES && !matches!(part, "" | "." | "..")
+        })
 }
 
 fn is_refused_character(symbol: char) -> bool {
@@ -128,26 +132,31 @@ struct Stored {
     bytes: usize,
 }
 
-fn stored(keys: &[String]) -> Result<Stored> {
-    let mut held = Stored::default();
+fn stored(keys: &[String]) -> Result<BTreeMap<String, Stored>> {
+    let mut authors: BTreeMap<String, Stored> = BTreeMap::new();
     for key in keys {
         require(key.len() <= MAX_CODE_NOTE_RECORD_BYTES, TeamDocumentRejection::TooLarge)?;
+        let stated = parse::<CodeNote>(key)?;
+        let held = authors.entry(stated.author).or_default();
         held.bytes += key.len();
-        if parse::<CodeNote>(key)?.record.removed {
+        if stated.record.removed {
             held.removals += 1;
         } else {
             held.versions += 1;
         }
     }
-    Ok(held)
+    Ok(authors)
 }
 
 fn require_mergeable(keys: &[String]) -> Result<()> {
-    let held = stored(keys)?;
+    let authors = stored(keys)?;
     require(
-        held.versions <= MAX_MERGED_CODE_NOTE_VERSIONS
-            && held.removals <= MAX_MERGED_CODE_NOTE_REMOVALS
-            && held.bytes <= MAX_MERGED_CODE_NOTES_BYTES,
+        authors.values().all(|held| {
+            held.versions <= MAX_MERGED_CODE_NOTE_VERSIONS
+                && held.removals <= MAX_MERGED_CODE_NOTE_REMOVALS
+                && held.bytes <= MAX_MERGED_CODE_NOTES_BYTES
+        }) && authors.values().map(|held| held.bytes).sum::<usize>()
+            <= MAX_DOCUMENT_CODE_NOTES_BYTES,
         TeamDocumentRejection::TooLarge,
     )
 }
@@ -229,21 +238,22 @@ impl CodeNotesDocument {
         if note.removed {
             return require_mergeable(&self.keys(CodeNote::CONTAINER));
         }
-        self.require_local_room(adds)
+        self.require_local_room(&author, adds)
     }
 
-    fn require_local_room(&self, adds: bool) -> Result<()> {
-        let kept = stored(&self.keys(CodeNote::CONTAINER))?;
+    fn require_local_room(&self, author: &str, adds: bool) -> Result<()> {
+        let authors = stored(&self.keys(CodeNote::CONTAINER))?;
         let live: Vec<usize> = self
             .latest()?
             .into_iter()
-            .filter(|held| !held.stated.record.removed)
+            .filter(|held| held.stated.author == author && !held.stated.record.removed)
             .map(|held| held.key.len())
             .collect();
         require(
-            kept.versions <= MAX_LOCAL_CODE_NOTE_VERSIONS
-                && kept.bytes <= MAX_LOCAL_CODE_NOTES_STORED_BYTES
-                && (!adds || live.len() <= MAX_CODE_NOTES)
+            authors.get(author).is_none_or(|own| {
+                own.versions <= MAX_LOCAL_CODE_NOTE_VERSIONS
+                    && own.bytes <= MAX_LOCAL_CODE_NOTES_STORED_BYTES
+            }) && (!adds || live.len() <= MAX_CODE_NOTES)
                 && live.iter().sum::<usize>() <= MAX_CODE_NOTES_BYTES,
             TeamDocumentRejection::TooLarge,
         )

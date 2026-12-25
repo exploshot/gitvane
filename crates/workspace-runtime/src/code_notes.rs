@@ -4,6 +4,7 @@ use std::collections::btree_map::Entry;
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::agent_tooling::RetrievalTrust;
+use shared_types::text_safety::revealed;
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
@@ -173,13 +174,15 @@ impl<'a> CodeNotes<'a> {
     fn visible(&self, document: &str, within: Option<&str>) -> Result<Vec<AuthoredCodeNote>> {
         let trust_scope = trust_scope_at(self.store, self.path)?;
         require_claimable_document(self.store, document, &trust_scope, false)?;
-        let trusted = store::list_trusted_devices(self.store, &trust_scope)?;
         let mut notes = self.load(document)?.notes()?;
         notes.retain(|held| {
             !held.note.removed
-                && trusted.contains(&held.device_id)
                 && within.is_none_or(|path| is_within(&held.note.anchor.anchor.file_path, path))
         });
+        for held in &mut notes {
+            let kept = |symbol| matches!(symbol, '\n' | '\t');
+            held.note.text = revealed(&held.note.text, usize::MAX, kept).0;
+        }
         notes.sort_by_key(|held| {
             let anchor = &held.note.anchor.anchor;
             (anchor.file_path.clone(), anchor.line_start, held.note.created_at)

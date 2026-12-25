@@ -25,6 +25,7 @@ pub struct LinkOutcome {
     pub same_root: Vec<String>,
     pub unknown_root: Vec<String>,
     pub documents: usize,
+    pub notes_elsewhere: bool,
 }
 
 pub fn link(
@@ -58,22 +59,23 @@ pub fn link(
     let moves_from = moves_from.as_ref().map(SpaceId::as_bytes);
     store::link_space_repository(store, &repository, &link, moves_from)?;
     outcome.documents = register_documents(store, path, &repository, None)?;
-    register_code_notes(store, &repository, &link)?;
+    outcome.notes_elsewhere = !register_code_notes(store, &repository, &link)?;
     outcome.linked = true;
     Ok(outcome)
 }
 
-fn register_code_notes(store: &SqlStore, repository: &str, link: &StoredSpaceLink) -> Result<()> {
+fn register_code_notes(store: &SqlStore, repository: &str, link: &StoredSpaceLink) -> Result<bool> {
     let document =
         DocumentIdentity::new(&link.root, TeamDocumentKind::CodeNotes, CODE_NOTES_SCOPE)?;
     let name = document.name();
-    if store::claim_team_document(store, &name, repository, ForeignOwner::Keep)? {
+    let owned = store::claim_team_document(store, &name, repository, ForeignOwner::Keep)?;
+    if owned {
         let root = link.root.clone();
         let scope = CODE_NOTES_SCOPE.to_owned();
         let shared = StoredSpaceDocument { name, root, scope };
         store::register_linked_document(store, repository, &shared)?;
     }
-    Ok(())
+    Ok(owned)
 }
 
 pub fn allow_git_publishing(store: &SqlStore, path: &str) -> Result<()> {

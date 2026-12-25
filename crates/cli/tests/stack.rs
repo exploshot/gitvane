@@ -2024,7 +2024,7 @@ fn remote_only_candidate_lists_and_is_adopted_from_the_linked_remote() {
 
 #[test]
 fn land_preview_says_that_it_moves_bases_and_merges_through_the_queue() {
-    let mut preview = gitvane_core::stack_land::StackLandPreview {
+    let preview = gitvane_core::stack_land::StackLandPreview {
         stack_id: shared_types::StackId::new("queued".to_owned()),
         repository_identity: "repository".to_owned(),
         remote_name: "origin".to_owned(),
@@ -2034,7 +2034,9 @@ fn land_preview_says_that_it_moves_bases_and_merges_through_the_queue() {
         merge_queue: true,
         requests_bottom_to_top: Vec::new(),
     };
-    assert!(gitvane_cli::views::stack::land_preview(&preview, "token").contains("merge queue"));
-    preview.merge_queue = false;
-    assert!(!gitvane_cli::views::stack::land_preview(&preview, "token").contains("merge queue"));
+    let mut approval = gitvane_core::stack_land::StackLandApproval { preview, writes: Vec::new() };
+    let shown = |approval: &_| gitvane_cli::views::stack::land_preview(approval, None, "token");
+    assert!(shown(&approval).contains("merge queue"));
+    approval.preview.merge_queue = false;
+    assert!(!shown(&approval).contains("merge queue"));
 }

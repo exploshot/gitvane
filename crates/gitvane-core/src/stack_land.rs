@@ -84,6 +84,7 @@ pub struct StackLandReceipt {
     pub results_bottom_to_top: Vec<StackLandResult>,
     pub recoverable: bool,
     pub failure: Option<String>,
+    pub restack_needed: bool,
 }
 
 pub trait StackLandProvider: Send + Sync {
@@ -773,6 +774,7 @@ fn run_land(
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
+    let mut restack_needed = false;
     for plan in &preview.requests_bottom_to_top {
         let settled = match plan.state {
             ProviderRequestState::Merged => Some(StackLandState::Merged),
@@ -806,6 +808,10 @@ fn run_land(
                     completed.state = StackLandState::Stopped;
                 }
                 results_bottom_to_top.push(completed);
+                restack_needed = matches!(
+                    error,
+                    Error::Stack { reason: StackRejection::LandLayerCarriesLower { .. } }
+                );
                 recoverable = true;
                 failure = Some(error.to_string());
                 break;
@@ -820,6 +826,7 @@ fn run_land(
         results_bottom_to_top,
         recoverable,
         failure,
+        restack_needed,
     })
 }
 
@@ -836,7 +843,8 @@ fn stopped_before_an_unknown_outcome(error: &Error) -> bool {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StackLandAction {
     Unstack,
     Retarget,
@@ -844,11 +852,26 @@ pub enum StackLandAction {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackLandWrite {
     pub branch_name: String,
     pub change_request_number: u64,
     pub action: StackLandAction,
+    pub later: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackLandApproval {
+    pub preview: StackLandPreview,
+    pub writes: Vec<StackLandWrite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLandRun {
+    pub receipt: StackLandReceipt,
+    pub approval: StackLandApproval,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1049,15 +1072,41 @@ impl StackLandProvider for ListedProvider<'_> {
     }
 }
 
+fn run_listed(
+    approval: StackLandApproval,
+    provider: &dyn StackLandProvider,
+    run: impl FnOnce(&StackLandPreview, &dyn StackLandProvider) -> Result<StackLandReceipt>,
+) -> Result<StackLandRun> {
+    let StackLandApproval { preview, writes } = approval;
+    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes) };
+    let receipt = run(&preview, &held)?;
+    let writes = held
+        .remaining
+        .into_inner()
+        .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
+    Ok(StackLandRun { receipt, approval: StackLandApproval { preview, writes } })
+}
+
 pub fn confirm_listed_with_provider(
     repo_path: &str,
     store: &store::SqlStore,
-    preview: &StackLandPreview,
-    listed: Vec<StackLandWrite>,
+    approval: StackLandApproval,
     provider: &dyn StackLandProvider,
-) -> Result<StackLandReceipt> {
-    let held = ListedProvider { inner: provider, remaining: Mutex::new(listed) };
-    confirm_with_provider(repo_path, store, preview, &held)
+) -> Result<StackLandRun> {
+    run_listed(approval, provider, |preview, held| {
+        confirm_with_provider(repo_path, store, preview, held)
+    })
+}
+
+pub fn recover_listed_with_provider(
+    repo_path: &str,
+    store: &store::SqlStore,
+    approval: StackLandApproval,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandRun> {
+    run_listed(approval, provider, |preview, held| {
+        recover_with_store(repo_path, store, preview, held)
+    })
 }
 
 pub fn require_layer_merged_into_trunk(
@@ -1116,6 +1165,15 @@ pub fn require_layer_merged_impl(
     require_layer_merged_into_trunk(repo_path, stack, branch_name, &connected)
 }
 
+fn listed_write(plan: &StackLandRequest, action: StackLandAction, later: bool) -> StackLandWrite {
+    StackLandWrite {
+        branch_name: plan.branch_name.clone(),
+        change_request_number: plan.binding.change_request_number,
+        action,
+        later,
+    }
+}
+
 pub fn rehearse_with_provider(
     repo_path: &str,
     preview: &StackLandPreview,
@@ -1131,11 +1189,23 @@ pub fn rehearse_with_provider(
             .iter()
             .find(|plan| plan.binding.change_request_number == *number)
             .ok_or_else(|| preview_stale(preview))?;
-        writes.push(StackLandWrite {
-            branch_name: plan.branch_name.clone(),
-            change_request_number: *number,
-            action: *action,
-        });
+        writes.push(listed_write(plan, *action, false));
+    }
+    if preview.merge_queue && receipt.failure.is_none() {
+        for (plan, result) in
+            preview.requests_bottom_to_top.iter().zip(&receipt.results_bottom_to_top)
+        {
+            if result.state != StackLandState::Pending {
+                continue;
+            }
+            if plan.native_stack_number.is_some() {
+                writes.push(listed_write(plan, StackLandAction::Unstack, true));
+            }
+            if plan.current_base != preview.trunk_branch {
+                writes.push(listed_write(plan, StackLandAction::Retarget, true));
+            }
+            writes.push(listed_write(plan, StackLandAction::Enqueue, true));
+        }
     }
     Ok(StackLandRehearsal { writes, stop: receipt.failure })
 }
@@ -1161,19 +1231,13 @@ pub fn confirm_rehearsed_stack_land_impl(
     canonical: &Path,
     working_path: &Path,
     offer: StackLandOffer,
-) -> Result<StackLandReceipt> {
+) -> Result<StackLandRun> {
     let now = rehearse_stack_land_impl(&store, provider, canonical, working_path, &offer.preview)?;
     if now != offer.rehearsal {
         return Err(preview_stale(&offer.preview));
     }
-    confirm_held_stack_land(
-        store,
-        provider,
-        canonical,
-        working_path,
-        offer.preview,
-        Some(offer.rehearsal.writes),
-    )
+    let approval = StackLandApproval { preview: offer.preview, writes: offer.rehearsal.writes };
+    confirm_stack_land_impl(store, provider, canonical, working_path, approval)
 }
 
 pub fn land_with_provider(
@@ -1377,6 +1441,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
             .collect(),
         recoverable: false,
         failure: None,
+        restack_needed: false,
     }
 }
 
@@ -1446,19 +1511,9 @@ pub fn confirm_stack_land_impl(
     provider: &dyn SubmissionProvider,
     canonical: &Path,
     working_path: &Path,
-    preview: StackLandPreview,
-) -> Result<StackLandReceipt> {
-    confirm_held_stack_land(store, provider, canonical, working_path, preview, None)
-}
-
-fn confirm_held_stack_land(
-    store: Arc<store::SqlStore>,
-    provider: &dyn SubmissionProvider,
-    canonical: &Path,
-    working_path: &Path,
-    preview: StackLandPreview,
-    listed: Option<Vec<StackLandWrite>>,
-) -> Result<StackLandReceipt> {
+    approval: StackLandApproval,
+) -> Result<StackLandRun> {
+    let preview = &approval.preview;
     let identity = path_string(canonical)?;
     let repo_path = path_string(working_path)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
@@ -1468,7 +1523,7 @@ fn confirm_held_stack_land(
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: CONFIRM_COMMAND.to_owned(),
             expected: identity,
-            actual: preview.repository_identity,
+            actual: preview.repository_identity.clone(),
         }));
     }
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
@@ -1477,15 +1532,10 @@ fn confirm_held_stack_land(
     let connected = ConnectedStackLandProvider::new(repositories);
     let mut current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
     current.store_revision = Some(block_on(store.stack_revision(identity))?);
-    if current != preview {
-        return Err(preview_stale(&preview));
+    if current != *preview {
+        return Err(preview_stale(preview));
     }
-    match listed {
-        Some(listed) => {
-            confirm_listed_with_provider(&repo_path, &store, &preview, listed, &connected)
-        }
-        None => confirm_with_provider(&repo_path, &store, &preview, &connected),
-    }
+    confirm_listed_with_provider(&repo_path, &store, approval, &connected)
 }
 
 pub fn recover_stack_land_impl(
@@ -1493,8 +1543,9 @@ pub fn recover_stack_land_impl(
     provider: &dyn SubmissionProvider,
     canonical: &Path,
     working_path: &Path,
-    preview: StackLandPreview,
-) -> Result<StackLandReceipt> {
+    approval: StackLandApproval,
+) -> Result<StackLandRun> {
+    let preview = &approval.preview;
     let identity = path_string(canonical)?;
     let repo_path = path_string(working_path)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
@@ -1503,7 +1554,7 @@ pub fn recover_stack_land_impl(
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: RECOVER_COMMAND.to_owned(),
             expected: identity,
-            actual: preview.repository_identity,
+            actual: preview.repository_identity.clone(),
         }));
     }
     let already_landed = stack.nodes.is_empty()
@@ -1513,14 +1564,15 @@ pub fn recover_stack_land_impl(
                 .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
         });
     if already_landed {
-        return recover_with_store(
+        return recover_listed_with_provider(
             &repo_path,
             &store,
-            &preview,
+            approval,
             &ConnectedStackLandProvider::new(BoundRepositories::default()),
         );
     }
-    validate_recovery_preview(&stack, &preview)?;
+    validate_recovery_preview(&stack, preview)?;
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
-    recover_with_store(&repo_path, &store, &preview, &ConnectedStackLandProvider::new(repositories))
+    let connected = ConnectedStackLandProvider::new(repositories);
+    recover_listed_with_provider(&repo_path, &store, approval, &connected)
 }

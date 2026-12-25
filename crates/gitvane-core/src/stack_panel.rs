@@ -22,7 +22,7 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_land::{self, StackLandOffer, StackLandReceipt};
+use crate::stack_land::{self, StackLandApproval, StackLandOffer, StackLandRun};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -736,7 +736,7 @@ pub async fn land_stack(
     path: PathBuf,
     offer: StackLandOffer,
     warnings: CredentialWarningSink,
-) -> Result<StackLandReceipt> {
+) -> Result<StackLandRun> {
     let store = session.store();
     let (provider, _) = submission_route(session, path.clone(), warnings).await?;
     let identity = session.stack_identity(&path)?;
@@ -755,6 +755,29 @@ pub async fn land_stack(
                 )
             },
         )
+        .await
+}
+
+pub async fn continue_land(
+    session: &DashboardSession,
+    path: PathBuf,
+    approval: StackLandApproval,
+    warnings: CredentialWarningSink,
+) -> Result<StackLandRun> {
+    let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
+    let identity = session.stack_identity(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            stack_land::recover_stack_land_impl(
+                store,
+                provider.as_ref(),
+                &identity,
+                &canonical,
+                approval,
+            )
+        })
         .await
 }
 

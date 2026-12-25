@@ -6,11 +6,11 @@ use gitvane_core::stack_commands::{
 };
 use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandProvider, StackLandState, StackLandWrite,
+    StackLandAction, StackLandApproval, StackLandProvider, StackLandState, StackLandWrite,
     confirm_listed_with_provider, confirm_stack_land_impl, confirm_with_provider,
-    land_with_provider, preview_stack_land_impl, preview_with_provider, recover_stack_land_impl,
-    recover_with_provider, recover_with_store, rehearse_with_provider,
-    require_layer_merged_into_trunk,
+    land_with_provider, preview_stack_land_impl, preview_with_provider,
+    recover_listed_with_provider, recover_stack_land_impl, recover_with_provider,
+    recover_with_store, rehearse_with_provider, require_layer_merged_into_trunk,
 };
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use providers::contract::dto::{
@@ -650,10 +650,15 @@ async fn land_entries_refuse_a_foreign_working_repository_identity() {
             &UnboundProvider,
             &identity,
             &foreign_path,
-            plan.clone(),
+            StackLandApproval { preview: plan.clone(), writes: Vec::new() },
         );
-        let recover =
-            recover_stack_land_impl(store, &UnboundProvider, &identity, &foreign_path, plan);
+        let recover = recover_stack_land_impl(
+            store,
+            &UnboundProvider,
+            &identity,
+            &foreign_path,
+            StackLandApproval { preview: plan, writes: Vec::new() },
+        );
         [preview.err(), confirm.err(), recover.err()]
     })
     .await
@@ -1560,6 +1565,7 @@ fn amended_lower_layer_keeps_the_next_one_out_of_the_queue() {
         lower_branch: FIRST.to_owned(),
     };
     assert_eq!(receipt.failure, Some(Error::Stack { reason: expected }.to_string()));
+    assert!(receipt.restack_needed);
     assert_eq!(provider.writes(), ["enqueue:11"]);
 }
 
@@ -1570,13 +1576,15 @@ async fn rehearsal_lists_the_writes_without_making_them() {
     let path = plan.repository_identity.clone();
     let rehearsal = rehearse_with_provider(&path, &plan, &provider).unwrap();
     assert_eq!(
-        rehearsal.writes,
-        [StackLandWrite {
+        rehearsal.writes[0],
+        StackLandWrite {
             branch_name: FIRST.to_owned(),
             change_request_number: FIRST_NUMBER,
             action: StackLandAction::Enqueue,
-        }]
+            later: false,
+        }
     );
+    assert!(rehearsal.writes[1..].iter().all(|write| write.later));
     assert!(provider.writes().is_empty());
 
     provider.queue.lock().unwrap().insert(FIRST_NUMBER, MergeQueueStanding::ChecksPending);
@@ -1610,8 +1618,8 @@ async fn a_write_that_is_not_on_the_confirmed_list_is_not_made() {
     let (fixture, provider) = queued_stack();
     let (store, plan) = queued_store(&fixture, &provider).await;
     let path = plan.repository_identity.clone();
-    let receipt =
-        confirm_listed_with_provider(&path, &store, &plan, Vec::new(), &provider).unwrap();
+    let approval = StackLandApproval { preview: plan, writes: Vec::new() };
+    let receipt = confirm_listed_with_provider(&path, &store, approval, &provider).unwrap().receipt;
     assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::Stopped);
     assert!(receipt.failure.is_some_and(|failure| failure.contains("not on the confirmed list")));
     assert!(provider.writes().is_empty());
@@ -1627,4 +1635,51 @@ fn a_layer_merged_into_the_layer_below_is_not_marked_as_merged() {
     let refused =
         require_layer_merged_into_trunk(path, &fixture.stack, SECOND, &provider).unwrap_err();
     assert!(matches!(refused, Error::Stack { reason: StackRejection::LandLayerNotOnTrunk { .. } }));
+}
+
+async fn approved_queue_landing() -> (Fixture, FakeProvider, Arc<store::SqlStore>, StackLandApproval)
+{
+    let (fixture, provider) = queued_stack();
+    let (store, plan) = queued_store(&fixture, &provider).await;
+    let path = plan.repository_identity.clone();
+    let writes = rehearse_with_provider(&path, &plan, &provider).unwrap().writes;
+    let approval = StackLandApproval { preview: plan, writes };
+    let started = confirm_listed_with_provider(&path, &store, approval, &provider).unwrap();
+    (fixture, provider, store, started.approval)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_landing_continues_with_the_listed_writes_only() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let path = approval.preview.repository_identity.clone();
+    assert_eq!(approval.writes.len(), 4);
+    assert!(approval.writes.iter().all(|write| write.later));
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    let next = recover_listed_with_provider(&path, &store, approval, &provider).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11", "retarget:12", "enqueue:12"]);
+    assert_eq!(next.approval.writes.len(), 2);
+    assert_eq!(next.receipt.failure, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_elses_push_stops_an_approved_landing_before_any_write() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let path = approval.preview.repository_identity.clone();
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    provider.requests.lock().unwrap().get_mut(&SECOND_NUMBER).unwrap().head_oid =
+        provider.live_trunk_tip.clone();
+    assert!(recover_listed_with_provider(&path, &store, approval, &provider).is_err());
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_a_fresh_preview_lists_the_remaining_writes_and_makes_none() {
+    let (fixture, mut provider, store, _lost) = approved_queue_landing().await;
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let path = plan.repository_identity.clone();
+    let rehearsal = rehearse_with_provider(&path, &plan, &provider).unwrap();
+    assert!(!rehearsal.writes.is_empty());
+    assert!(rehearsal.writes.iter().all(|write| write.change_request_number != FIRST_NUMBER));
+    assert_eq!(provider.writes(), ["enqueue:11"]);
 }

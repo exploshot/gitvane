@@ -25,6 +25,7 @@ pub mod remote;
 pub mod runtime;
 pub mod shortcuts;
 pub mod space_backend;
+pub mod system_notifications;
 pub mod theme;
 mod theme_bridge;
 pub mod views;

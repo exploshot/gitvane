@@ -425,6 +425,16 @@ pub async fn sweep_pull_request_inbox_with<S: PullRequestInboxSource>(
             source.forget_cached_pages().await?;
         }
     }
+    sweep_keeping_cached_pages(store, gate, accounts, reconnect, clock).await
+}
+
+async fn sweep_keeping_cached_pages<S: PullRequestInboxSource>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    reconnect: &[ReconnectAccount],
+    clock: &dyn Clock,
+) -> Result<PrInboxSyncSummary, Error> {
     let adapted: Vec<_> = accounts
         .iter()
         .map(|account| InboxSweepAccount {
@@ -903,6 +913,20 @@ pub async fn sweep_pull_request_inbox_refreshing_facts(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
     let summary = sweep_pull_request_inbox_service(provider, store, gate, clock).await?;
+    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    Ok(summary)
+}
+
+pub async fn revalidate_pull_request_inbox_refreshing_facts(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    clock: &dyn Clock,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxSyncSummary, Error> {
+    let accounts = connected_accounts(provider, None).await?;
+    let reconnect = select_reconnect_accounts(provider.reconnect_required().await?, None);
+    let summary = sweep_keeping_cached_pages(store, gate, &accounts, &reconnect, clock).await?;
     enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     Ok(summary)
 }

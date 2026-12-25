@@ -27,7 +27,7 @@ const WORKTREE_FALLBACKS: [(SettingId, &str); 2] = [
     (SettingId::WorktreeBranchPrefix, copy::EFFECT_WORKTREE_PREFIX_NONE),
 ];
 
-const GENERIC_CATEGORIES: [SettingCategory; 7] = [
+const GENERIC_CATEGORIES: [SettingCategory; 8] = [
     SettingCategory::General,
     SettingCategory::Appearance,
     SettingCategory::Performance,
@@ -35,6 +35,7 @@ const GENERIC_CATEGORIES: [SettingCategory; 7] = [
     SettingCategory::Sandboxing,
     SettingCategory::Worktrees,
     SettingCategory::Git,
+    SettingCategory::Notifications,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

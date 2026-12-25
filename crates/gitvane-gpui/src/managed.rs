@@ -740,11 +740,13 @@ impl ManagedBackend {
                     let runtime = engine_runtime(engine)?;
                     match scope {
                         SettingScope::Global => {
-                            let grants = match runtime.remote() {
+                            let remote = runtime.remote();
+                            let grants = match remote {
                                 Some(remote) => Some(remote.consent_grants().await?),
                                 None => None,
                             };
-                            Ok(consent_rows(grants.as_ref()))
+                            let refused = remote.and_then(|remote| remote.known_hosts_failure());
+                            Ok(consent_rows(grants.as_ref(), refused))
                         }
                         SettingScope::Repository => {
                             let data = match &repository {

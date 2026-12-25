@@ -40,6 +40,10 @@ const INVALID_GITLAB_QUERY: &str = "GitLab query is invalid";
 const GITLAB_REVIEWER_SIZE_FIELD: &str = "reviewerSize";
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GITLAB_BASE_REFS_OPERATION: &str = "GitLabMergeRequestBaseRefs";
+const GITLAB_PIPELINE_GRAPH_OPERATION: &str = "GitLabPipelineGraph";
+const GITLAB_PIPELINE_ID_PREFIX: &str = "gid://gitlab/Ci::Pipeline/";
+const GITLAB_GRAPH_PAGE_SIZE: usize = 100;
+const MAX_GITLAB_GRAPH_PAGES: usize = 5;
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
 const GRAPHQL_INBOX_AUTHOR_PATH: &str = "search.nodes.author";
 const GRAPHQL_INBOX_REPOSITORY_PATH: &str = "search.nodes.repository";
@@ -397,7 +401,77 @@ const GITLAB_BASE_REFS_QUERY: &str = r#"query GitLabMergeRequestBaseRefs($projec
 }
 "#;
 
+const GITLAB_PIPELINE_GRAPH_QUERY: &str = r#"query GitLabPipelineGraph($projectPath: ID!, $pipelineId: CiPipelineID!, $pageSize: Int!, $after: String) {
+  project(fullPath: $projectPath) {
+    pipeline(id: $pipelineId) {
+      stages { nodes { name } }
+      jobs(first: $pageSize, after: $after, retried: false) {
+        nodes {
+          name
+          needs { nodes { name } }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+"#;
+
+#[derive(Debug, Default)]
+pub(crate) struct GitlabPipelineGraph {
+    pub stages: Vec<String>,
+    pub needs: BTreeMap<String, Vec<String>>,
+}
+
+fn node_names(connection: &Value) -> Result<Vec<String>> {
+    wire::list(connection, "nodes")?.iter().map(|node| wire::ci_name(node, "name")).collect()
+}
+
 impl ApiClient {
+    pub(crate) async fn execute_gitlab_pipeline_graph(
+        &self,
+        project_path: &str,
+        pipeline_id: &str,
+    ) -> Result<GitlabPipelineGraph> {
+        let url = self.credential.origin().gitlab_graphql_url()?;
+        let mut graph = GitlabPipelineGraph::default();
+        let mut after = None;
+        for _ in 0..MAX_GITLAB_GRAPH_PAGES {
+            let variables = serde_json::json!({
+                "projectPath": project_path,
+                "pipelineId": format!("{GITLAB_PIPELINE_ID_PREFIX}{pipeline_id}"),
+                "pageSize": GITLAB_GRAPH_PAGE_SIZE,
+                "after": after,
+            });
+            let payload = serde_json::json!({
+                "query": GITLAB_PIPELINE_GRAPH_QUERY,
+                "variables": variables,
+            });
+            let response = self
+                .execute_graphql(
+                    url.clone(),
+                    payload,
+                    GITLAB_PIPELINE_GRAPH_OPERATION,
+                    BackoffPolicy::bounded(),
+                )
+                .await?;
+            let project = wire::object(wire::object(&response.value, "data")?, "project")?;
+            let pipeline = wire::object(project, "pipeline")?;
+            graph.stages = node_names(wire::object(pipeline, "stages")?)?;
+            let jobs = wire::object(pipeline, "jobs")?;
+            for job in wire::list(jobs, "nodes")? {
+                let needs = node_names(wire::object(job, "needs")?)?;
+                graph.needs.insert(wire::ci_name(job, "name")?, needs);
+            }
+            let page = wire::object(jobs, "pageInfo")?;
+            if !wire::flag(page, "hasNextPage")? {
+                return Ok(graph);
+            }
+            after = Some(wire::text(page, "endCursor")?);
+        }
+        Err(wire::rejected("pipeline.jobs.pageInfo"))
+    }
+
     pub(crate) async fn execute_github_sync(
         &self,
         request: &GitHubSyncRequest,

@@ -103,6 +103,22 @@ pub fn scope_text(scope: ProviderScopeProfile) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccountTab {
+    #[default]
+    SignIn,
+    Token,
+}
+
+pub const ACCOUNT_TABS: [AccountTab; 2] = [AccountTab::SignIn, AccountTab::Token];
+
+pub fn account_tab_text(tab: AccountTab) -> &'static str {
+    match tab {
+        AccountTab::SignIn => copy::MODEL_ACTION_SIGN_IN,
+        AccountTab::Token => copy::ACCOUNT_TAB_TOKEN,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountMenu {
     Kind,
@@ -132,6 +148,7 @@ pub enum AccountAction {
     OpenVerification,
     CopyCode,
     SetMenu(Option<AccountMenu>),
+    PickTab(AccountTab),
     PickKind(IntegrationKind),
     PickDeployment(ProviderDeployment),
     PickTokenKind(ProviderTokenKind),
@@ -208,6 +225,7 @@ pub struct AccountForm {
     prefixes: String,
     editing: Option<String>,
     menu: Option<AccountMenu>,
+    tab: AccountTab,
 }
 
 impl Default for AccountForm {
@@ -229,6 +247,7 @@ impl Default for AccountForm {
             prefixes: String::new(),
             editing: None,
             menu: None,
+            tab: AccountTab::default(),
         }
     }
 }
@@ -301,6 +320,22 @@ impl AccountForm {
             .filter(|key| !key.is_empty())
             .map(str::to_owned)
             .collect()
+    }
+
+    pub fn tab(&self) -> AccountTab {
+        self.tab
+    }
+
+    pub fn pick_tab(&mut self, tab: AccountTab) {
+        self.tab = tab;
+        self.menu = None;
+    }
+
+    pub fn asked_fields(&self) -> impl Iterator<Item = AccountField> {
+        let hosted = self.deployment == ProviderDeployment::Cloud && !self.kind.is_tracker();
+        self.kind.fields().iter().copied().filter(move |field| {
+            !(hosted && matches!(field, AccountField::ApiOrigin | AccountField::WebOrigin))
+        })
     }
 
     pub fn menu(&self) -> Option<AccountMenu> {

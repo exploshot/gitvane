@@ -24,7 +24,6 @@ pub type ForgeHandler = ActionHandler<ForgeAction>;
 pub enum ForgeRowMode {
     CloneEach,
     SelectMany,
-    Connected,
 }
 
 fn visibility(row: &ForgeRepository) -> (&'static str, BadgeTone) {
@@ -54,7 +53,6 @@ fn row_action(
             press(action_click(on_action, ForgeAction::Toggle(index))),
         ))
         .into_any_element(),
-        ForgeRowMode::Connected => div().into_any_element(),
     }
 }
 
@@ -172,11 +170,6 @@ pub fn forge_repositories(
 ) -> Div {
     if browser.accounts().is_empty() {
         return without_rows(browser, on_action);
-    }
-    if mode == ForgeRowMode::Connected {
-        return v_flex().gap_1().children(browser.accounts().iter().map(|account| {
-            meta_text(copy::forge_account_label(account.kind.label(), &account.login))
-        }));
     }
     let owners = browser.owners();
     let body = if browser.rows().is_empty() {

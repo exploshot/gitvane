@@ -31,7 +31,7 @@ pub mod refresh;
 pub mod resource;
 pub mod tracker;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -66,7 +66,7 @@ use crate::github_graphql::{
     pull_request_review_threads, pull_request_sync_page, pull_request_sync_probe,
     pull_request_timeline, review_thread_comments,
 };
-use crate::wire::invalid;
+use crate::wire::{self, invalid};
 use backoff::{
     BASE_BACKOFF, BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext,
     RetryDecision, RetrySchedule, RetryStop,

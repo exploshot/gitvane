@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{AccountAction, IntegrationKind};
 
 impl AppShell {
     pub(super) fn open_repository_picker(&mut self, cx: &mut Context<Self>) {
@@ -103,7 +104,19 @@ impl AppShell {
             ForgeCloneEvent::Close => this.forge_clone = None,
             ForgeCloneEvent::ConnectAccount => {
                 this.forge_clone = None;
-                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx);
+                if let Some(settings) = this.settings.clone() {
+                    let connect = AccountAction::PickKind(IntegrationKind::GitHub);
+                    settings.update(cx, |settings, cx| settings.account_action(connect, cx));
+                }
+            }
+            ForgeCloneEvent::CloneByAddress => {
+                this.forge_clone = None;
+                this.open_source_dialog(SourceKind::Clone, cx)
+            }
+            ForgeCloneEvent::OpenFolder => {
+                this.forge_clone = None;
+                this.open_repository_picker(cx)
             }
             ForgeCloneEvent::Clone { requests, folder } => {
                 this.last_clone_folder = Some(folder.clone());

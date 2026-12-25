@@ -606,6 +606,23 @@ pub async fn repository_ci_insights(
     }
 }
 
+pub async fn repository_branch_ci_insights(
+    environment: &ProviderEnvironment,
+    cache: &store::StoreHandle,
+    repository: ProviderRepository,
+    branch: String,
+) -> Result<CiInsights> {
+    match crate::ci_insights::collect_branch(environment.provider(), cache, repository, &branch)
+        .await
+    {
+        Err(error) => match ci_unavailable_reason(&error) {
+            Some(reason) => Ok(CiInsights::Unavailable { reason }),
+            None => Err(error),
+        },
+        collected => collected,
+    }
+}
+
 const GITLAB_PATH_PREFIX: &str = "-/";
 
 pub fn cached_pull_request_outcome(

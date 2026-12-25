@@ -31,6 +31,7 @@ pub mod account_watch;
 mod agent_channels;
 mod agent_environment;
 mod agent_map;
+mod agent_marks;
 mod agent_metrics;
 mod agent_runs;
 mod agent_setup;
@@ -44,6 +45,7 @@ mod change_request_links;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
+mod ci_runs;
 mod code_search;
 mod command_palette;
 mod comment_body;
@@ -217,10 +219,10 @@ use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
 
 pub use account_form::{
-    AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
-    IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
-    deployment_text, scope_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished,
-    sign_in_line, token_kind_text,
+    ACCOUNT_TABS, AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest,
+    AccountTab, DEPLOYMENTS, IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability,
+    TOKEN_KINDS, TrackerRequest, account_tab_text, deployment_text, scope_text, sign_in_descriptor,
+    sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
@@ -231,6 +233,7 @@ pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
+pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
 pub use agent_metrics::{
     MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
@@ -267,7 +270,8 @@ pub use branch_review::{
 };
 pub use change_request_links::link_references;
 pub use check_log::{
-    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,
+    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, LogSubject,
+    wrapping_step,
 };
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
@@ -275,6 +279,10 @@ pub use check_log_parse::{
 pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
+};
+pub use ci_runs::{
+    CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm,
+    CiViewAction, job_scene,
 };
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
@@ -466,10 +474,11 @@ pub use local_review::{
     LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
 };
 pub use managed::{
-    CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_loading_rows, agent_status_rows,
-    cli_gate, git_account_rows, guest_layer_rows, has_trackers, layer_rows, model_provider_rows,
-    snapshot_usage_rows, tracker_rows,
+    CliGate, DeliveryState, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail,
+    ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelLogin, about_rows,
+    agent_status_loading_rows, agent_status_rows, cli_gate, delivery_rows, git_account_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, snapshot_usage_rows,
+    tracker_rows,
 };
 pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,

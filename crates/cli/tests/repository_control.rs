@@ -215,6 +215,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.appearance.scalePercent" => ("110", json!(110)),
         "app.appearance.contentWidth" => ("readable", json!("readable")),
         "app.appearance.graphHoverLineage" => ("both", json!("both")),
+        "app.appearance.markAgentCommits" => ("true", json!(true)),
         "app.diffLayout" => ("split", json!("split")),
         "app.afterReviewSubmit" => ("close", json!("close")),
         "app.reviewOrder" => {
@@ -261,6 +262,18 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.presence.relayUrl" => {
             ("https://relay.example.test", json!("https://relay.example.test"))
         }
+        "app.notifications.checks" => ("failed", json!("failed")),
+        "app.notifications.agentWaiting" => ("true", json!(true)),
+        "app.notifications.agentFinished" => ("true", json!(true)),
+        "app.notifications.agentFailed" => ("true", json!(true)),
+        "app.notifications.nightBuild" => ("true", json!(true)),
+        "app.notifications.reviewRequested" => ("true", json!(true)),
+        "app.notifications.reviewReceived" => ("true", json!(true)),
+        "app.notifications.titles" => ("true", json!(true)),
+        "app.notifications.quietHours" => ("true", json!(true)),
+        "app.notifications.quietFrom" => ("21:30", json!("21:30")),
+        "app.notifications.quietUntil" => ("06:15", json!("06:15")),
+        "app.notifications.nightSummaryAt" => ("09:05", json!("09:05")),
         "signing.format" => ("ssh", json!("ssh")),
         "signing.key" => ("test-signing-key", json!("test-signing-key")),
         "signing.commitSign" => ("true", json!(true)),

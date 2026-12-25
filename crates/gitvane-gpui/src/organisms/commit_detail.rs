@@ -7,10 +7,11 @@ use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, MouseButton, MouseDownEvent, ScrollHandle,
     SharedString, Stateful, div, px, rgb,
 };
+use shared_types::agent_runtime::AgentRunId;
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, flow_leading_px, flow_rows, flow_window_after, icon,
-    muted_text, press, press_if, scrollbar_frame, surface, text_action,
+    ClickHandler, IconName, RunOpen, SurfaceVariant, flow_leading_px, flow_rows, flow_window_after,
+    icon, muted_text, press, press_if, scrollbar_frame, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +21,9 @@ use crate::element_ids::{
     SCROLL_FRAME_SUFFIX, detail_directory_id, detail_directory_selector, detail_file_id,
     detail_file_selector,
 };
-use crate::model::{DetailModel, DetailRow, DetailStatus, RowHeights, SplitLayout, Unavailable};
+use crate::model::{
+    AgentMarkView, DetailModel, DetailRow, DetailStatus, RowHeights, SplitLayout, Unavailable,
+};
 use crate::molecules::{
     CommitHeaderProps, HashAction, IssueHover, IssueOpen, RowContext, changed_file_row,
     commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
@@ -37,6 +40,7 @@ pub enum DetailIntent {
     ToggleTree,
     ToggleDirectory(String),
     ToggleInspector,
+    OpenAgentRun(AgentRunId),
 }
 
 pub type IntentAction = Rc<dyn Fn(DetailIntent, &mut App)>;
@@ -55,6 +59,7 @@ pub struct CommitDetail<'a> {
     pub layout: &'a SplitLayout,
     pub issue_binding: ReferenceBinding<'a>,
     pub now: i64,
+    pub agent_mark: Option<&'a AgentMarkView>,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -65,6 +70,11 @@ fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandle
 fn hash_action(on_intent: &IntentAction, intent: fn(String) -> DetailIntent) -> HashAction {
     let action = Rc::clone(on_intent);
     Rc::new(move |sha, cx| action(intent(sha.to_owned()), cx))
+}
+
+fn run_action(on_intent: &IntentAction) -> RunOpen {
+    let action = Rc::clone(on_intent);
+    Rc::new(move |run, cx| action(DetailIntent::OpenAgentRun(run), cx))
 }
 
 fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&str>) -> AnyElement {
@@ -227,6 +237,8 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                         issue_binding: props.issue_binding,
                         on_issue: &actions.on_issue,
                         on_issue_hover: &actions.on_issue_hover,
+                        agent_mark: props.agent_mark,
+                        on_open_run: &run_action(&actions.on_intent),
                     })
                 }))
                 .child(files_header(props, &actions.on_intent))

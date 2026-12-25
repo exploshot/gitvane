@@ -68,7 +68,8 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.scope),
                 Arc::clone(&self.scheduler),
                 Arc::clone(&self.code_index),
-            );
+            )
+            .with_code_notes(Arc::clone(&self.store));
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
             let run = self.store.get_agent_run(grant.run_id()).await?;
             let bus = if is_automatic_review(&run.task_ref)? { None } else { self.bus.as_ref() };

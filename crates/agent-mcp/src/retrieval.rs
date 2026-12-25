@@ -2,18 +2,21 @@ use crate::broker::{ReadCheckpoint, ToolReadSource};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
     BlobOid, BlobReadRequest, CodeGrepRequest, CodeSearchRequest, CodeTreeEntry, CodeTreeRequest,
-    LineRange, MAX_RETRIEVAL_TEXT_BYTES, RetrievalExcerpt, RetrievalPath, RetrievalRepository,
-    RetrievalSource, RetrievalTrust, RetrievedText, RunToolGrant, ToolResult,
+    LineRange, MAX_RETRIEVAL_TEXT_BYTES, MAX_TOOL_PAYLOAD_BYTES, RetrievalExcerpt, RetrievalPath,
+    RetrievalRepository, RetrievalSource, RetrievalTrust, RetrievedText, RunToolGrant,
+    ToolIdentifier, ToolResult,
 };
 use std::collections::HashMap;
 use std::time::Duration;
 use workspace_runtime::code_index::{CodeSearchReport, DEFAULT_CODE_SEARCH_LIMIT};
+use workspace_runtime::code_notes::AuthoredCodeNote;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::tool_patch::{is_secret_path, without_secrets};
 
 pub const RETRIEVAL_REVISION: &str = "HEAD";
 pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
 pub const MAX_RETRIEVAL_ENTRIES: usize = 256;
+const MAX_NOTED_RESULT_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - ENTRY_OVERHEAD_BYTES;
 const ENTRY_OVERHEAD_BYTES: usize = 512;
 const INDEX_WAIT: Duration = Duration::from_secs(12);
 const BLOB_KIND: &str = "blob";
@@ -310,16 +313,57 @@ pub(crate) async fn blob_read<S: ToolReadSource>(
         object.pretty = without_secrets(&object.pretty, false);
     }
     let slice = slice_lines(&object.pretty, request.line_range)?;
-    Ok(ToolResult::BlobRead {
-        excerpt: RetrievalExcerpt {
-            repository: RetrievalRepository::new(source.repository_identity(grant).await?)?,
-            blob_oid: request.blob_oid.clone(),
-            path: request.path.clone(),
-            line_range: LineRange::new(slice.first, slice.last)?,
-            source: RetrievalSource::LocalObject,
-            trust: RetrievalTrust::Untrusted,
-            text: RetrievedText::new(slice.text)?,
-            truncated: slice.truncated,
-        },
+    let excerpt = RetrievalExcerpt {
+        repository: RetrievalRepository::new(source.repository_identity(grant).await?)?,
+        blob_oid: request.blob_oid.clone(),
+        path: request.path.clone(),
+        line_range: LineRange::new(slice.first, slice.last)?,
+        source: RetrievalSource::LocalObject,
+        trust: RetrievalTrust::Untrusted,
+        text: RetrievedText::new(slice.text)?,
+        truncated: slice.truncated,
+    };
+    let held = source.code_notes(grant, request.path.as_str()).await?;
+    let mut notes_incomplete = held.is_none();
+    let mut notes = Vec::new();
+    let mut used = encoded_bytes(&excerpt)?;
+    for held in held.into_iter().flatten() {
+        let note = note_excerpt(&excerpt, held, automatic)?;
+        used = used.saturating_add(encoded_bytes(&note)?);
+        if used > MAX_NOTED_RESULT_BYTES {
+            notes_incomplete = true;
+            break;
+        }
+        notes.push(note);
+    }
+    Ok(ToolResult::BlobRead { excerpt, notes, notes_incomplete })
+}
+
+fn encoded_bytes(excerpt: &RetrievalExcerpt) -> Result<usize> {
+    serde_json::to_vec(excerpt)
+        .map(|encoded| encoded.len())
+        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
+}
+
+fn note_excerpt(
+    blob: &RetrievalExcerpt,
+    held: AuthoredCodeNote,
+    automatic: bool,
+) -> Result<RetrievalExcerpt> {
+    let anchor = held.note.anchor.anchor;
+    let line_range = match anchor.line_start {
+        0 => blob.line_range,
+        start => LineRange::new(start, anchor.line_end)?,
+    };
+    let text = if automatic { without_secrets(&held.note.text, true) } else { held.note.text };
+    Ok(RetrievalExcerpt {
+        repository: blob.repository.clone(),
+        blob_oid: blob.blob_oid.clone(),
+        path: blob.path.clone(),
+        line_range,
+        source: RetrievalSource::PeerAnnotation { device_id: ToolIdentifier::new(held.device_id)? },
+        trust: RetrievalTrust::Untrusted,
+        text: RetrievedText::new(text)?,
+        truncated: false,
     })
 }

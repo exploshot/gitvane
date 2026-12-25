@@ -50,7 +50,9 @@ fn kind_tag(kind: TeamDocumentKind) -> Result<u8> {
         TeamDocumentKind::Multiplan => Ok(3),
         TeamDocumentKind::PullRequestThreads => Ok(4),
         TeamDocumentKind::WeeklyTotals => Ok(5),
-        TeamDocumentKind::ReadMarks => Err(refuse(RelaySpaceError::PersonalDocument)),
+        TeamDocumentKind::ReadMarks | TeamDocumentKind::CodeNotes => {
+            Err(refuse(RelaySpaceError::PersonalDocument))
+        }
     }
 }
 

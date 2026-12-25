@@ -7,8 +7,8 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
 
 use crate::{
-    MAX_PAYLOAD_BYTES, Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, WeeklyTotals,
-    rejected,
+    CodeNotes, MAX_PAYLOAD_BYTES, Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads,
+    WeeklyTotals, rejected,
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -28,16 +28,18 @@ pub enum TeamDocumentKind {
     Multiplan,
     PullRequestThreads,
     WeeklyTotals,
+    CodeNotes,
 }
 
 impl TeamDocumentKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Threads,
         Self::ReadMarks,
         Self::ReviewState,
         Self::Multiplan,
         Self::PullRequestThreads,
         Self::WeeklyTotals,
+        Self::CodeNotes,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -48,6 +50,7 @@ impl TeamDocumentKind {
             Self::Multiplan => "multiplan",
             Self::PullRequestThreads => "pull_request_threads",
             Self::WeeklyTotals => "weekly_totals",
+            Self::CodeNotes => "code_notes",
         }
     }
 
@@ -59,6 +62,7 @@ impl TeamDocumentKind {
             Self::Multiplan => "multiplan",
             Self::PullRequestThreads => "pr-threads",
             Self::WeeklyTotals => "weekly-totals",
+            Self::CodeNotes => "code-notes",
         }
     }
 
@@ -81,6 +85,7 @@ impl TeamDocumentKind {
             Self::Multiplan => Box::new(TeamDocument::<Multiplan>::named(name, peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
             Self::WeeklyTotals => Box::new(TeamDocument::<WeeklyTotals>::named(name, peer)?),
+            Self::CodeNotes => Box::new(TeamDocument::<CodeNotes>::named(name, peer)?),
         })
     }
 
@@ -92,6 +97,7 @@ impl TeamDocumentKind {
             Self::Multiplan => Box::new(TeamDocument::<Multiplan>::bare(Some(name), peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
             Self::WeeklyTotals => Box::new(TeamDocument::<WeeklyTotals>::bare(Some(name), peer)?),
+            Self::CodeNotes => Box::new(TeamDocument::<CodeNotes>::bare(Some(name), peer)?),
         })
     }
 }

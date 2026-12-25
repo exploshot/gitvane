@@ -8,10 +8,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use store::SqlStore;
 use tokio::sync::watch;
 use workspace_runtime::agent_author::ReviewRange;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::code_index::CodeIndexService;
+use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNotes};
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
@@ -76,6 +78,15 @@ pub trait ToolReadSource: Send + Sync {
         operation: ReadOperation,
         checkpoint: ReadCheckpoint,
     ) -> impl Future<Output = Result<ReadResult>> + Send;
+
+    fn code_notes(
+        &self,
+        grant: &RunToolGrant,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<Vec<AuthoredCodeNote>>>> + Send {
+        let _ = (grant, path);
+        async { Ok(Some(Vec::new())) }
+    }
 }
 
 pub struct WorkspaceToolReadSource<S> {
@@ -83,6 +94,7 @@ pub struct WorkspaceToolReadSource<S> {
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
+    notes: Option<Arc<SqlStore>>,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -93,7 +105,12 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         code_index: Arc<CodeIndexService>,
     ) -> Self {
         let services = ReadServices { code_index: Some(code_index), ..Default::default() };
-        Self { tooling, scope, scheduler, services }
+        Self { tooling, scope, scheduler, services, notes: None }
+    }
+
+    pub fn with_code_notes(mut self, store: Arc<SqlStore>) -> Self {
+        self.notes = Some(store);
+        self
     }
 }
 
@@ -115,6 +132,23 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
 
     async fn review_range(&self, grant: &RunToolGrant) -> Result<Option<ReviewRange>> {
         Ok(self.tooling.context(grant.run_id()).await?.review_range)
+    }
+
+    async fn code_notes(
+        &self,
+        grant: &RunToolGrant,
+        path: &str,
+    ) -> Result<Option<Vec<AuthoredCodeNote>>> {
+        let Some(store) = &self.notes else {
+            return Ok(Some(Vec::new()));
+        };
+        let context = self.tooling.context(grant.run_id()).await?;
+        let admission = self.scope.admit(&context.worktree_path)?;
+        let worktree = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
+        CodeNotes::new(store, worktree).attached(path)
     }
 
     async fn read(

@@ -334,7 +334,7 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 13] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 16] = [
     "account.model",
     "account.gitvane",
     "account.set-aside-sign-ins",
@@ -348,6 +348,9 @@ const EXCLUDED_OPERATOR_TOOLS: [&str; 13] = [
     "clone",
     "init",
     "forge.repos",
+    "code-note.add",
+    "code-note.edit",
+    "code-note.remove",
 ];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const LOG_TOOL: &str = "log";

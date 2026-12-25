@@ -1643,6 +1643,10 @@ pub enum ToolResult {
     },
     BlobRead {
         excerpt: RetrievalExcerpt,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<RetrievalExcerpt>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        notes_incomplete: bool,
     },
     CodeSearch {
         excerpts: Vec<RetrievalExcerpt>,

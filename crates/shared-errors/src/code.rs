@@ -557,6 +557,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::SnapshotTooLarge } => "team_document_snapshot_too_large", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::BlockingTaskFailed } => "team_document_blocking_task_failed", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::UnknownThread } => "team_document_unknown_thread", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::UnknownNote } => "team_document_unknown_note", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::UnsupportedSchema } => "team_document_unsupported_schema", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord } => "team_document_malformed_record", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::MissingParent } => "team_document_missing_parent", InvalidInput,

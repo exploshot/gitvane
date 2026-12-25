@@ -568,7 +568,7 @@ pub async fn publish_author_run(
         AuthorPublishOutcome::Published { .. } | AuthorPublishOutcome::ProjectionPending { .. },
     ) = (delivery, &outcome)
     {
-        record_delivery(store, delivery).await;
+        record_delivery(store, record.run.worktree_path.as_deref(), delivery).await;
     }
     Ok(outcome)
 }

@@ -78,6 +78,14 @@ impl StoredAgentRunDelivery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAgentRunCommits {
+    pub run_id: String,
+    pub repository_id: String,
+    pub written_at_ms: i64,
+    pub commits: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredDeliveredCommits {
     pub base_oid: String,
     pub head_oid: String,

@@ -1,10 +1,10 @@
 use git_fixtures::commit_blobs;
-use git2::{Oid, Repository};
+use git2::{Oid, Repository, Signature};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
-use store::{AgentRunRecord, StoredAgentRunDelivery, StoredDeliveredCommits};
+use store::{AgentRunRecord, StoredAgentRunCommits};
 use workspace_runtime::agent_commit_marks::agent_commit_marks;
 
 const BRANCH: &str = "refs/heads/work";
@@ -48,23 +48,17 @@ fn run(repository_id: &str, run_id: AgentRunId) -> AgentRunRecord {
     }
 }
 
-fn delivery(repository: &str, run: AgentRunId, base: Oid, head: Oid) -> StoredAgentRunDelivery {
-    StoredAgentRunDelivery {
+fn written(repository: &str, run: AgentRunId, commits: &[Oid]) -> StoredAgentRunCommits {
+    StoredAgentRunCommits {
         run_id: run.to_hex(),
         repository_id: repository.to_owned(),
-        local_pull_request_id: run.to_hex(),
-        delivered_at_ms: 0,
-        commits: Some(StoredDeliveredCommits {
-            base_oid: base.to_string(),
-            head_oid: head.to_string(),
-        }),
-        local_merge: None,
-        pull_request: None,
+        written_at_ms: 0,
+        commits: commits.iter().map(Oid::to_string).collect(),
     }
 }
 
 #[tokio::test]
-async fn marks_known_run_commits_and_amended_ones_but_none_of_a_deleted_run() {
+async fn marks_only_commits_the_run_created_and_their_amendments() {
     let directory = tempfile::tempdir().expect("directory");
     let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let path = directory.path().join("repository");
@@ -72,26 +66,44 @@ async fn marks_known_run_commits_and_amended_ones_but_none_of_a_deleted_run() {
     let git_dir = std::fs::canonicalize(repository.path()).expect("canonical");
     let git_dir = git_dir.to_str().expect("path");
     let base = commit(&repository, None, "base");
-    let first = commit(&repository, Some(base), "first");
-    let second = commit(&repository, Some(first), "second");
-    let unknown = commit(&repository, Some(second), "of a deleted run");
-    let amended = commit(&repository, Some(first), "second, amended");
-    repository.reference(BRANCH, second, false, "commit: second").expect("branch");
-    repository.reference(BRANCH, amended, true, "commit (amend): second").expect("amend");
+    let by_hand = commit(&repository, Some(base), "by hand");
+    let created = commit(&repository, Some(by_hand), "by the run");
+    let unknown = commit(&repository, Some(created), "of a deleted run");
+    let amended = commit(&repository, Some(by_hand), "by the run, amended");
+    repository.reference(BRANCH, created, false, "commit: by the run").expect("branch");
+    repository.reference(BRANCH, amended, true, "commit (amend): by the run").expect("amend");
+
+    repository.set_head(BRANCH).expect("head");
+    let checkout = directory.path().join("run");
+    repository.worktree("run", &checkout, None).expect("worktree");
+    let linked = Repository::open(&checkout).expect("linked");
+    let author = Signature::now("agent", "agent@localhost").expect("signature");
+    let mut log = linked.reflog("HEAD").expect("reflog");
+    log.append(by_hand, &author, Some("rebase: fast-forward")).expect("forwarded");
+    log.append(created, &author, Some("commit: by the run")).expect("created");
+    log.write().expect("write");
+    let checkout = std::fs::canonicalize(checkout).expect("checkout");
+    let captured =
+        git_engine::worktree_created_commits(&checkout, &base.to_string(), &created.to_string())
+            .expect("captured");
+    assert_eq!(captured, [created.to_string()]);
+
     let kept = AgentRunId::from_bytes([1; 16]);
     let deleted = AgentRunId::from_bytes([2; 16]);
     store.insert_agent_run(run(git_dir, kept)).await.expect("run");
-    for (id, start, head) in [(kept, base, second), (deleted, second, unknown)] {
-        let recorded = delivery(git_dir, id, start, head);
-        store.record_agent_run_delivery(recorded).await.expect("delivery");
+    for (id, commits) in [(kept, [created]), (deleted, [unknown])] {
+        let record = written(git_dir, id, &commits);
+        store.record_agent_run_commits(record).await.expect("commits");
     }
 
     let path = path.to_str().expect("path").to_owned();
-    let marks = agent_commit_marks(&store, path).await.expect("marks");
+    let loaded = agent_commit_marks(&store, path.clone(), None).await.expect("marks");
+    let loaded = loaded.expect("first load");
 
-    let changed = |oid: Oid| marks.get(&oid.to_string()).map(|mark| mark.changed);
-    assert_eq!(marks.len(), 3);
-    assert_eq!([changed(first), changed(second)], [Some(false), Some(false)]);
-    assert_eq!(changed(amended), Some(true));
-    assert_eq!(changed(unknown), None);
+    let changed = |oid: Oid| loaded.marks.get(&oid.to_string()).map(|mark| mark.changed);
+    assert_eq!(loaded.marks.len(), 2);
+    assert_eq!([changed(created), changed(amended)], [Some(false), Some(true)]);
+    assert_eq!([changed(by_hand), changed(unknown)], [None, None]);
+    let again = agent_commit_marks(&store, path, Some(loaded.clock)).await.expect("unchanged");
+    assert!(again.is_none());
 }

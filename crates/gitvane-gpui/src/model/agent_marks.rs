@@ -4,7 +4,7 @@ use chrono::Local;
 use gpui::SharedString;
 use shared_types::AgentCli;
 use shared_types::agent_runtime::{AgentRunId, RunKind};
-use workspace_runtime::agent_commit_marks::{AgentCommitMark, AgentCommitMarks};
+use workspace_runtime::agent_commit_marks::{AgentCommitMark, LoadedCommitMarks};
 
 use super::agent_runs::named_run_title;
 use super::times::day_label;
@@ -16,17 +16,25 @@ pub struct AgentMarkView {
     pub hint: SharedString,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkLoad {
+    pub snapshot: String,
+    pub known_clock: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkPlan {
     Idle,
-    Load,
+    Load(MarkLoad),
     Cleared,
 }
 
 #[derive(Default)]
 pub struct AgentMarks {
     enabled: bool,
-    loaded_for: Option<String>,
+    snapshot: Option<String>,
+    clock: Option<u64>,
+    stale: bool,
     marks: HashMap<String, AgentMarkView>,
 }
 
@@ -39,18 +47,33 @@ impl AgentMarks {
             };
         }
         self.enabled = true;
-        match snapshot {
-            Some(snapshot) if self.loaded_for.as_deref() != Some(snapshot) => {
-                self.loaded_for = Some(snapshot.to_owned());
-                MarkPlan::Load
-            }
-            _ => MarkPlan::Idle,
+        let Some(snapshot) = snapshot else {
+            return MarkPlan::Idle;
+        };
+        let moved = self.snapshot.as_deref() != Some(snapshot);
+        if !std::mem::take(&mut self.stale) && !moved {
+            return MarkPlan::Idle;
         }
+        if moved {
+            self.snapshot = Some(snapshot.to_owned());
+            self.clock = None;
+        }
+        MarkPlan::Load(MarkLoad { snapshot: snapshot.to_owned(), known_clock: self.clock })
     }
 
-    pub fn apply(&mut self, marks: AgentCommitMarks) {
-        if self.enabled {
-            self.marks = marks.into_iter().map(|(sha, mark)| (sha, mark_view(&mark))).collect();
+    pub fn recheck(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn apply(&mut self, snapshot: &str, loaded: Option<LoadedCommitMarks>) {
+        let Some(loaded) = loaded else {
+            return;
+        };
+        let current = self.snapshot.as_deref() == Some(snapshot);
+        if current && self.clock <= Some(loaded.clock) {
+            self.clock = Some(loaded.clock);
+            self.marks =
+                loaded.marks.into_iter().map(|(sha, mark)| (sha, mark_view(&mark))).collect();
         }
     }
 
@@ -74,7 +97,7 @@ fn program_name(cli: Option<AgentCli>) -> &'static str {
 
 fn mark_view(mark: &AgentCommitMark) -> AgentMarkView {
     let name = named_run_title(mark.run_name.as_deref(), RunKind::Author, mark.run_id);
-    let day = day_label(mark.delivered_at_ms, &Local);
+    let day = day_label(mark.written_at_ms, &Local);
     let hint = if mark.changed {
         copy::agent_mark_changed(&name, day.as_deref())
     } else {

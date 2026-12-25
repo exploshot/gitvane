@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 use git2::{ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
@@ -142,32 +142,6 @@ impl RevisionBlobSource {
             Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(error) => Err(git_err("anchor_source_commit_time", error)),
         }
-    }
-
-    pub fn first_parent_commits_since(
-        &self,
-        base_oid: &str,
-        head_oid: &str,
-        not_before_seconds: i64,
-        limit: usize,
-    ) -> Result<Option<Vec<String>>, Error> {
-        let Some(range) = self.commits_beyond(&[base_oid], head_oid, limit)? else {
-            return Ok(None);
-        };
-        let range: HashSet<String> = range.into_iter().map(|commit| commit.sha).collect();
-        let mut line = Vec::new();
-        let mut next = Some(parse_commit_oid(head_oid)?);
-        while let Some(oid) = next.filter(|oid| range.contains(&oid.to_string())) {
-            let commit = self
-                .repository
-                .find_commit(oid)
-                .map_err(|error| git_err("anchor_source_first_parent", error))?;
-            if commit.time().seconds() >= not_before_seconds {
-                line.push(oid.to_string());
-            }
-            next = commit.parent_ids().next();
-        }
-        Ok(Some(line))
     }
 
     pub fn commits_beyond(

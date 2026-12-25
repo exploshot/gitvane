@@ -12,6 +12,7 @@ use git2::{Index, ObjectType, Oid, Repository, RepositoryInitOptions};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
+use crate::own_commits::carry_created_commits;
 use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
 
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
@@ -363,6 +364,8 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
         copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
         let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        carry_created_commits(&guest, &host)
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
         imported_index
             .write()

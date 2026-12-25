@@ -310,15 +310,17 @@ impl RepositoryView {
 
     pub(super) fn sync_agent_marks(&mut self, cx: &mut Context<Self>) {
         let enabled = theme::palette().mark_agent_commits && self.remote_host.is_none();
-        match self.agent_marks.plan(enabled, self.graph.snapshot()) {
+        let load = match self.agent_marks.plan(enabled, self.graph.snapshot()) {
             MarkPlan::Idle => return,
             MarkPlan::Cleared => return cx.notify(),
-            MarkPlan::Load => {}
-        }
-        let loading = self.runtime.agent_commit_marks(self.path.clone());
-        self.spawn_loading(copy::AGENT_MARKS_JOB, loading, cx, |view, outcome, cx| match outcome {
-            Ok(marks) => view.agent_marks.apply(marks),
-            Err(error) => view.report_read_error(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+            MarkPlan::Load(load) => load,
+        };
+        let loading = self.runtime.agent_commit_marks(self.path.clone(), load.known_clock);
+        self.spawn_loading(copy::AGENT_MARKS_JOB, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.agent_marks.apply(&load.snapshot, loaded),
+                Err(error) => view.report_read_error(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+            }
         });
     }
 

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use git_engine::{
@@ -8,7 +9,8 @@ use git_engine::{
 use shared_errors::{Error, Result};
 use store::{
     ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    SqlStore, StoredAgentRunDelivery, StoredDeliveredPullRequest, StoredDeliveryMerge,
+    SqlStore, StoredAgentRunCommits, StoredAgentRunDelivery, StoredDeliveredPullRequest,
+    StoredDeliveryMerge,
 };
 
 use crate::blocking::run_blocking;
@@ -17,15 +19,47 @@ use crate::review_inventory::matching_remote_name;
 
 pub const UNSETTLED_DELIVERIES: &str = "the merges of agent runs could not be recorded";
 const UNRECORDED_DELIVERY: &str = "the pull request of an agent run could not be recorded";
+const UNRECORDED_COMMITS: &str = "the commits of an agent run could not be recorded";
 const OPERATION: &str = "settle_agent_run_deliveries";
 const MAX_RANGE_COMMITS: usize = 5_000;
 const MILLIS_PER_SECOND: i64 = 1_000;
 const LINK_WINDOW_SECONDS: i64 = 14 * 24 * 60 * 60;
 
-pub(crate) async fn record_delivery(store: &SqlStore, delivery: StoredAgentRunDelivery) {
+pub(crate) async fn record_delivery(
+    store: &SqlStore,
+    worktree_path: Option<&str>,
+    delivery: StoredAgentRunDelivery,
+) {
+    if let Some(path) = worktree_path
+        && let Err(error) = record_written_commits(store, path.into(), &delivery).await
+    {
+        tracing::warn!(%error, "{UNRECORDED_COMMITS}");
+    }
     if let Err(error) = store.record_agent_run_delivery(delivery).await {
         tracing::warn!(%error, "{UNRECORDED_DELIVERY}");
     }
+}
+
+async fn record_written_commits(
+    store: &SqlStore,
+    worktree: PathBuf,
+    delivery: &StoredAgentRunDelivery,
+) -> Result<()> {
+    let Some(range) = delivery.commits.clone() else {
+        return Ok(());
+    };
+    let commits = run_blocking(OPERATION, move || {
+        git_engine::worktree_created_commits(&worktree, &range.base_oid, &range.head_oid)
+    })
+    .await?;
+    store
+        .record_agent_run_commits(StoredAgentRunCommits {
+            run_id: delivery.run_id.clone(),
+            repository_id: delivery.repository_id.clone(),
+            written_at_ms: delivery.delivered_at_ms,
+            commits,
+        })
+        .await
 }
 
 pub async fn settle_linked_deliveries(

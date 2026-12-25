@@ -1,12 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
+use std::path::Path;
 
 use git2::{BranchType, Direction, Oid, ReferenceType, Remote, Repository};
 use shared_errors::Error;
 
 use crate::push_target::DEFAULT_REMOTE;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::{git_err, open_repository, open_repository_from_worktree};
+use crate::repository::{
+    git_err, open_admitted_linked_worktree, open_repository, open_repository_from_worktree,
+};
 
 const OPERATION: &str = "is_own_commit";
 const HEAD_REF: &str = "HEAD";
@@ -14,6 +17,27 @@ const MAX_UNPUBLISHED_COMMITS: usize = 10_000;
 const AMEND_MESSAGE: &[u8] = b"commit (amend):";
 const MADE_HERE_MESSAGES: [&[u8]; 4] =
     [b"commit:", AMEND_MESSAGE, b"commit (initial):", b"commit (merge):"];
+
+const SANDBOX_MESSAGE: &str = "sandbox commit: carried";
+const CREATING_MESSAGES: [&[u8]; 14] = [
+    b"commit:",
+    AMEND_MESSAGE,
+    b"commit (initial):",
+    b"commit (merge):",
+    b"commit (cherry-pick):",
+    b"cherry-pick:",
+    b"revert:",
+    b"rebase (pick):",
+    b"rebase (reword):",
+    b"rebase (edit):",
+    b"rebase (squash):",
+    b"rebase (fixup):",
+    b"rebase (continue):",
+    SANDBOX_MESSAGE.as_bytes(),
+];
+const FAST_FORWARD_SUFFIX: &[u8] = b": fast-forward";
+const MERGE_PREFIX: &[u8] = b"merge ";
+const MERGE_COMMIT_MARK: &[u8] = b": Merge made by ";
 
 type MadeHere = HashMap<Oid, HashSet<Oid>>;
 
@@ -25,6 +49,48 @@ pub fn amended_commits(repo_path: &str) -> Result<Vec<(String, String)>, Error> 
             replaced.into_iter().map(move |old| (old.to_string(), new.to_string()))
         })
         .collect())
+}
+
+fn creates_commit(message: &[u8]) -> bool {
+    let message = message.trim_ascii_end();
+    let merged = message.starts_with(MERGE_PREFIX)
+        && message.windows(MERGE_COMMIT_MARK.len()).any(|part| part == MERGE_COMMIT_MARK);
+    !message.ends_with(FAST_FORWARD_SUFFIX)
+        && (merged || CREATING_MESSAGES.iter().any(|created| message.starts_with(created)))
+}
+
+pub fn worktree_created_commits(
+    worktree: &Path,
+    base_oid: &str,
+    head_oid: &str,
+) -> Result<Vec<String>, Error> {
+    let repo = open_admitted_linked_worktree(worktree, OPERATION)?;
+    let base = Oid::from_str(base_oid).map_err(failed)?;
+    let head = Oid::from_str(head_oid).map_err(failed)?;
+    let range: HashSet<Oid> = commits_beyond(&repo, &[head], &[base])?.into_iter().collect();
+    let log = repo.reflog(HEAD_REF).map_err(failed)?;
+    let created: BTreeSet<String> = log
+        .iter()
+        .filter(|entry| entry.message_bytes().is_some_and(creates_commit))
+        .filter(|entry| range.contains(&entry.id_new()))
+        .map(|entry| entry.id_new().to_string())
+        .collect();
+    Ok(created.into_iter().collect())
+}
+
+pub(crate) fn carry_created_commits(
+    guest: &Repository,
+    host: &Repository,
+) -> Result<(), git2::Error> {
+    let source = guest.reflog(HEAD_REF)?;
+    let mut target = host.reflog(HEAD_REF)?;
+    let objects = host.odb()?;
+    for entry in source.iter().filter(|entry| entry.message_bytes().is_some_and(creates_commit)) {
+        if objects.exists(entry.id_new()) {
+            target.append(entry.id_new(), &entry.committer(), Some(SANDBOX_MESSAGE))?;
+        }
+    }
+    target.write()
 }
 
 pub fn is_own_commit(repo_path: &str, commit_oid: &str) -> Result<bool, Error> {

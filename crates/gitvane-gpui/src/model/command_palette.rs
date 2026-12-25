@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
@@ -172,18 +172,30 @@ impl CommandPalette {
 
     pub fn merge_uses(&mut self, stored: BTreeMap<String, u32>) {
         for (key, stored) in stored {
-            let count = self.uses.entry(key).or_default();
-            *count = (*count).max(stored);
+            match self.uses.get_mut(&key) {
+                Some(count) => *count = (*count).max(stored),
+                None if self.uses.len() < PALETTE_USE_LIMIT => {
+                    self.uses.insert(key, stored);
+                }
+                None => {}
+            }
         }
     }
 
     pub fn count_use(&mut self, key: &str) {
+        if self.uses.len() >= PALETTE_USE_LIMIT && !self.uses.contains_key(key) {
+            let least = self.uses.iter().min_by_key(|(_, count)| **count);
+            if let Some(least) = least.map(|(key, _)| key.clone()) {
+                self.uses.remove(&least);
+            }
+        }
         let count = self.uses.entry(key.to_owned()).or_default();
         *count = count.saturating_add(1);
     }
 }
 
 pub const PALETTE_RESULT_LIMIT: usize = 8;
+pub const PALETTE_USE_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteScope {
@@ -390,7 +402,7 @@ pub enum PaletteTarget {
     Command(&'static str),
     Action(PaletteAction),
     Repository(PathBuf),
-    Ref(String),
+    Ref { id: String, counted: String },
     PullRequest(Box<PullRequestRowView>),
     File(String),
     Commit(String),
@@ -410,7 +422,7 @@ impl PaletteTarget {
                 ACTIONS.iter().find(|spec| spec.action == *action).map(|spec| spec.key.to_owned())
             }
             Self::Repository(path) => path.to_str().map(str::to_owned),
-            Self::Ref(id) => Some(id.clone()),
+            Self::Ref { counted, .. } => Some(counted.clone()),
             Self::PullRequest(row) => Some(row.key.clone()),
             Self::File(_) | Self::Commit(_) | Self::HistorySearch(_) => None,
         }
@@ -434,6 +446,7 @@ pub struct PaletteSources<'a> {
     pub registry: &'a ShortcutRegistry,
     pub repositories: &'a [RowView],
     pub refs: &'a [RefRowView],
+    pub refs_repository: Option<&'a Path>,
     pub pull_requests: &'a [&'a PullRequestRowView],
     pub files: &'a [PaletteEntry],
     pub commits: &'a [PaletteEntry],
@@ -542,8 +555,7 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
 
 fn best<'a, T>(
     rows: impl Iterator<Item = &'a T>,
-    uses: &BTreeMap<String, u32>,
-    key: impl Fn(&'a T) -> &'a str,
+    used: impl Fn(&T) -> Option<u32>,
     matched: impl Fn(&T, bool) -> Option<PaletteMatch>,
     build: impl Fn(&T, PaletteMatch) -> PaletteEntry,
 ) -> Vec<PaletteEntry>
@@ -551,7 +563,7 @@ where
     T: 'a,
 {
     let mut rows: Vec<_> = rows.collect();
-    rows.sort_by_key(|row| Reverse(uses.get(key(*row))));
+    rows.sort_by_cached_key(|row| Reverse(used(row)));
     let mut ranked = Ranked::default();
     for row in rows {
         if ranked.is_full() {
@@ -571,8 +583,7 @@ fn repositories(
 ) -> Vec<PaletteEntry> {
     best(
         rows.iter(),
-        uses,
-        |row| &row.path,
+        |row| uses.get(&row.path).copied(),
         |row, misspellings| {
             matched_any(needle, &row.title, &[&row.display_path, &row.path], misspellings)
         },
@@ -587,21 +598,27 @@ fn repositories(
     )
 }
 
-fn refs(rows: &[RefRowView], needle: &Needle, uses: &BTreeMap<String, u32>) -> Vec<PaletteEntry> {
+fn ref_key(repository: Option<&Path>, id: &str) -> String {
+    match repository {
+        Some(repository) => format!("{}:{id}", repository.display()),
+        None => id.to_owned(),
+    }
+}
+
+fn refs(
+    rows: &[RefRowView],
+    repository: Option<&Path>,
+    needle: &Needle,
+    uses: &BTreeMap<String, u32>,
+) -> Vec<PaletteEntry> {
     best(
         rows.iter(),
-        uses,
-        |row| &row.id,
+        |row| uses.get(&ref_key(repository, &row.id)).copied(),
         |row, misspellings| needle.search(&row.label, misspellings),
         |row, matched| {
-            let target = PaletteTarget::Ref(row.id.clone());
-            PaletteEntry::new(
-                &row.id,
-                copy::PALETTE_SECTION_REFS,
-                row.label.clone(),
-                matched,
-                target,
-            )
+            let key = ref_key(repository, &row.id);
+            let target = PaletteTarget::Ref { id: row.id.clone(), counted: key.clone() };
+            PaletteEntry::new(&key, copy::PALETTE_SECTION_REFS, row.label.clone(), matched, target)
         },
     )
 }
@@ -617,8 +634,7 @@ fn pull_requests(
 ) -> Vec<PaletteEntry> {
     best(
         rows.iter().copied(),
-        uses,
-        |row| &row.key,
+        |row| uses.get(&row.key).copied(),
         |row, misspellings| {
             matched_any(needle, &pull_request_label(row), &[&row.repository], misspellings)
         },
@@ -664,7 +680,7 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
         entries.extend(repositories(sources.repositories, &needle, sources.uses));
     }
     if scope.admits(PaletteScope::Refs) {
-        entries.extend(refs(sources.refs, &needle, sources.uses));
+        entries.extend(refs(sources.refs, sources.refs_repository, &needle, sources.uses));
     }
     if scope.admits(PaletteScope::PullRequests) {
         entries.extend(pull_requests(sources.pull_requests, &needle, sources.uses));

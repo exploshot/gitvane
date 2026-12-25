@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
@@ -41,6 +42,7 @@ fn entries(
             registry: &registry,
             repositories: &[],
             refs: &refs,
+            refs_repository: None,
             pull_requests: &[],
             files: &[],
             commits: &[],
@@ -182,6 +184,7 @@ fn exact_hits_of_any_kind_come_before_misspelled_ones() {
             registry: &registry,
             repositories: &[],
             refs: &refs,
+            refs_repository: None,
             pull_requests: &[],
             files: &[],
             commits: &[],
@@ -233,24 +236,30 @@ fn a_commit_id_matches_anywhere_from_four_characters() {
 fn the_start_list_leads_with_the_most_used_entries() {
     let registry = ShortcutRegistry::defaults(Platform::Mac);
     let refs: Vec<_> = (0..12).map(|number| reference(&format!("topic-{number}"))).collect();
-    let used = PaletteTarget::Ref(refs[11].id.clone()).use_key();
-    assert_eq!(used.as_ref(), Some(&refs[11].id));
-    let uses = BTreeMap::from([(refs[11].id.clone(), 3), (SETTINGS_KEY.to_owned(), 1)]);
-    let found = palette_entries(
-        &PaletteSources {
-            registry: &registry,
-            repositories: &[],
-            refs: &refs,
-            pull_requests: &[],
-            files: &[],
-            commits: &[],
-            uses: &uses,
-            repository: Some(PaletteRepository::Ready { remote: true, branch: true }),
-        },
-        "",
-    );
+    let counted = format!("/work/one:{}", refs[11].id);
+    let uses = BTreeMap::from([(counted.clone(), 3), (SETTINGS_KEY.to_owned(), 1)]);
+    let start = |repository: &str| {
+        palette_entries(
+            &PaletteSources {
+                registry: &registry,
+                repositories: &[],
+                refs: &refs,
+                refs_repository: Some(Path::new(repository)),
+                pull_requests: &[],
+                files: &[],
+                commits: &[],
+                uses: &uses,
+                repository: Some(PaletteRepository::Ready { remote: true, branch: true }),
+            },
+            "",
+        )
+    };
+    let section = copy::PALETTE_SECTION_MOST_USED;
+    let found = start("/work/one");
     let leading: Vec<_> =
         found.iter().take(uses.len()).map(|entry| (entry.key.as_str(), entry.section)).collect();
-    let section = copy::PALETTE_SECTION_MOST_USED;
-    assert_eq!(leading, [(refs[11].id.as_str(), section), (SETTINGS_KEY, section)]);
+    assert_eq!(leading, [(counted.as_str(), section), (SETTINGS_KEY, section)]);
+    assert_eq!(found[0].target.use_key(), Some(counted));
+    let elsewhere = start("/work/two");
+    assert_eq!(elsewhere.first().map(|entry| entry.key.as_str()), Some(SETTINGS_KEY));
 }

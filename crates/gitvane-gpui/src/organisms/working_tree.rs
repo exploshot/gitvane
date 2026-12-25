@@ -21,7 +21,6 @@ use crate::model::{
 };
 use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
 pub type WorkingRowHover = Rc<dyn Fn(usize, bool, &mut App)>;
@@ -236,5 +235,5 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
         .child(div().px(px(theme::SPACE_16_PX)).pb_2().child(filter))
-        .child(v_flex().flex_1().min_h(px(theme::WORKING_LIST_MIN_HEIGHT_PX)).child(body))
+        .child(body)
 }

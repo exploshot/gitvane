@@ -99,7 +99,7 @@ fn mount(cx: &mut TestAppContext, long: bool) -> (gpui::Entity<KeysHost>, &mut V
     (host, window)
 }
 
-fn key(window: &mut VisualTestContext, name: &str) {
+fn key(window: &mut VisualTestContext, name: &'static str) {
     window.simulate_keystrokes(name);
     window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(name).expect("keystroke") });
     support::redraw(window);

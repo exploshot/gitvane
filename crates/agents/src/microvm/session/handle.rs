@@ -1111,28 +1111,7 @@ impl MicroVmSession {
             .try_lock()
             .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         self.revalidate_guest_traffic()?;
-        let frame = GuestFrame::new(
-            GuestChannel::Control,
-            self.inner.description.session_id.clone(),
-            self.inner.nonce,
-            self.inner.next_sequence()?,
-            payload.to_vec(),
-            FrameLimits::default(),
-        )?;
-        let expected_sequence = frame
-            .sequence()
-            .checked_add(OUTPUT_SEQUENCE_STEP)
-            .ok_or_else(|| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
-        let reply = bounded_guest_mcp_exchange(&self.inner, frame)?;
-        if reply.channel() != GuestChannel::Control
-            || reply.session_id() != &self.inner.description.session_id
-            || reply.nonce() != &self.inner.nonce
-            || reply.sequence() != expected_sequence
-            || reply.payload() != expected_reply
-        {
-            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
-        }
-        Ok(())
+        verified_guest_mcp_exchange(&self.inner, payload.to_vec(), expected_reply)
     }
 
     pub fn mark_guest_mcp_server(&self, server_id: &str) -> Result<()> {

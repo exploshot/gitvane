@@ -8,9 +8,27 @@ use git_engine::{GitEnvironmentPolicy, StructuralPolicy, continue_native_rebase}
 use crate::common::git_twin::{
     TwinRepos, assert_identical, real_git, real_git_output, spawn_gitvane_child,
 };
+use crate::common::git_version::{Version, case_runs_on_this_git};
 
-fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
-    let failures: Vec<String> = cases
+fn assert_all_cases_succeed(
+    marker_env: &str,
+    cases: &[&str],
+    exact_test_path: &str,
+    required_versions: &[(&str, Version)],
+    minimum_compared: usize,
+) {
+    let compared: Vec<&str> = cases
+        .iter()
+        .copied()
+        .filter(|case| case_runs_on_this_git(case, required_versions))
+        .collect();
+    assert!(
+        compared.len() >= minimum_compared,
+        "only {} of {} cases ran against this git, need at least {minimum_compared}",
+        compared.len(),
+        cases.len()
+    );
+    let failures: Vec<String> = compared
         .iter()
         .filter_map(|case| {
             let output = spawn_gitvane_child(marker_env, case, exact_test_path);
@@ -27,7 +45,7 @@ fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &
         failures.is_empty(),
         "{} of {} cases failed:\n{}",
         failures.len(),
-        cases.len(),
+        compared.len(),
         failures.join("\n---\n")
     );
 }
@@ -200,7 +218,7 @@ fn resolve_conflicts(path: &Path, content: &[u8]) {
 #[test]
 fn strategy_options_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
-        assert_all_cases_succeed(CHILD, CASES, TEST);
+        assert_all_cases_succeed(CHILD, CASES, TEST, &[("no-renames", (2, 54, 0))], 10);
         return;
     };
     assert!(CASES.contains(&case.as_str()));

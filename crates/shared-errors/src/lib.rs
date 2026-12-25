@@ -817,11 +817,6 @@ pub enum Error {
     #[error("object {oid} is not in this partial clone and '{remote}' did not supply it: {detail}")]
     PartialCloneObjectMissing { oid: String, remote: String, detail: String },
 
-    #[error(
-        "'{first}' and '{second}' differ only by case; this filesystem cannot hold both at once"
-    )]
-    CaseOnlyPathCollision { first: String, second: String },
-
     #[error("file inspection refused for '{path}': {reason}")]
     FileInspectionRefused { path: String, reason: &'static str },
 

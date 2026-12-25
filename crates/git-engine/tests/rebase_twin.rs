@@ -7,9 +7,24 @@ use git_engine::{
 use git2::Repository;
 
 use crate::common::git_twin::{TwinRepos, real_git, real_git_output, spawn_gitvane_child};
+use crate::common::git_version::{Version, case_runs_on_this_git};
 
-fn assert_all_cases_succeeded(marker_env: &str, exact_test_path: &str, labels: &[String]) {
-    let failures: Vec<String> = labels
+fn assert_all_cases_succeeded(
+    marker_env: &str,
+    exact_test_path: &str,
+    labels: &[String],
+    required_versions: &[(&str, Version)],
+    minimum_compared: usize,
+) {
+    let compared: Vec<&String> =
+        labels.iter().filter(|label| case_runs_on_this_git(label, required_versions)).collect();
+    assert!(
+        compared.len() >= minimum_compared,
+        "only {} of {} cases ran against this git, need at least {minimum_compared}",
+        compared.len(),
+        labels.len()
+    );
+    let failures: Vec<String> = compared
         .iter()
         .filter_map(|label| {
             let output = spawn_gitvane_child(marker_env, label, exact_test_path);
@@ -26,7 +41,7 @@ fn assert_all_cases_succeeded(marker_env: &str, exact_test_path: &str, labels: &
         failures.is_empty(),
         "{} of {} cases failed:\n{}",
         failures.len(),
-        labels.len(),
+        compared.len(),
         failures.join("\n---\n")
     );
 }
@@ -121,7 +136,7 @@ fn fixture(path: &Path, case: &str) {
 fn rebase_matches_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|case| case.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[("merge-config", (2, 41, 0))], 17);
         return;
     };
     assert!(CASES.contains(&case.as_str()));
@@ -241,7 +256,7 @@ fn interactive_todos_started_by_git_continue_without_git() {
     const COMMANDS: &[&str] = &["edit", "reword", "squash", "fixup", "exec", "break", "labels"];
     let Ok(command) = std::env::var(MARKER) else {
         let labels: Vec<String> = COMMANDS.iter().map(|command| command.to_string()).collect();
-        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels);
+        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels, &[("labels", (2, 54, 0))], 6);
         return;
     };
     assert!(COMMANDS.contains(&command.as_str()));
@@ -317,7 +332,7 @@ fn abort_after_each_of_three_conflicts_restores_the_original_tip() {
             .into_iter()
             .flat_map(|origin| (1..=3).map(move |stop| format!("{origin}-{stop}")))
             .collect();
-        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels);
+        assert_all_cases_succeeded(MARKER, TEST_PATH, &labels, &[], labels.len());
         return;
     };
     let (origin, stop) = case.split_once('-').unwrap();

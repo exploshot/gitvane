@@ -3,6 +3,8 @@ pub mod bare_remote;
 #[cfg(unix)]
 pub mod git_twin;
 #[cfg(unix)]
+pub mod git_version;
+#[cfg(unix)]
 pub mod script_fixture;
 #[cfg(unix)]
 pub mod terminal_sync;

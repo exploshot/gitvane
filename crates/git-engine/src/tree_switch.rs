@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -30,7 +30,6 @@ const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
 const SYMBOLIC_HEAD_UPDATE: &str = "expected a direct reference or an absent reference";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const IGNORE_CASE_KEY: &str = "core.ignorecase";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IgnoredFiles {
@@ -44,15 +43,6 @@ pub(crate) enum ResetKind {
     Mixed,
     Hard,
     Merge,
-}
-
-fn config_flag(repo: &Repository, key: &str) -> Result<bool, Error> {
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    match config.get_bool(key) {
-        Ok(value) => Ok(value),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
-        Err(error) => Err(git_err(OPERATION, error)),
-    }
 }
 
 pub(crate) fn switch_tree(
@@ -160,7 +150,6 @@ pub(crate) fn reset_merge(
     refuse_unstaged_edit_within(repo, &changed)?;
     let touched_set: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
     let touched: Vec<Vec<u8>> = touched_set.iter().cloned().collect();
-    refuse_case_only_collisions(repo, &target_tree)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     let (included, excluded) = sparse_split(&sparse, &target_tree, &touched_set, &conflicts)?;
     run_forced_checkout(repo, &target_tree, &included)?;
@@ -391,43 +380,6 @@ fn refuse_unstaged_edit_within(
     let matching: Vec<Vec<u8>> =
         touched.iter().filter(|path| dirty.contains(path.as_slice())).cloned().collect();
     refuse_if_any(matching)
-}
-
-fn refuse_case_only_collisions(repo: &Repository, target: &Tree<'_>) -> Result<(), Error> {
-    if !config_flag(repo, IGNORE_CASE_KEY)? {
-        return Ok(());
-    }
-    // A conflicted index can lose track of one of two case-colliding paths
-    // (libgit2 folds index lookups under core.ignorecase), so deriving the
-    // watch set from the touched paths is not reliable: scan the whole
-    // target tree directly instead (NGG-4248).
-    let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut collision: Option<(Vec<u8>, Vec<u8>)> = None;
-    target
-        .walk(TreeWalkMode::PreOrder, |root, entry| {
-            if collision.is_some() || entry.kind() == Some(ObjectType::Tree) {
-                return 0;
-            }
-            let mut full = root.as_bytes().to_vec();
-            full.extend_from_slice(entry.name_bytes());
-            let key = String::from_utf8_lossy(&full).to_lowercase();
-            if let Some(first) = folded.get(&key) {
-                if first.as_slice() != full.as_slice() {
-                    collision = Some((first.clone(), full));
-                }
-                return 0;
-            }
-            folded.insert(key, full);
-            0
-        })
-        .map_err(|error| git_err(OPERATION, error))?;
-    match collision {
-        Some((first, second)) => Err(Error::CaseOnlyPathCollision {
-            first: String::from_utf8_lossy(&first).into_owned(),
-            second: String::from_utf8_lossy(&second).into_owned(),
-        }),
-        None => Ok(()),
-    }
 }
 
 fn refuse_index_divergence(

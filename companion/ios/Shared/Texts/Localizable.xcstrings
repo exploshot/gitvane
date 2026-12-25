@@ -4527,6 +4527,17 @@
         }
       }
     },
+    "refusedStashSavedFilesKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The stash was saved. Some files changed meanwhile and stayed as they are. Look at it on the computer."
+          }
+        }
+      }
+    },
     "refusedStateChanged" : {
       "extractionState" : "manual",
       "localizations" : {

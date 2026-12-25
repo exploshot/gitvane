@@ -1,3 +1,4 @@
+use super::git::loss_text;
 use super::revision::resolve_revision;
 use super::transport::{TokenArgs, delete_remote_branch};
 use crate::reply::{EXIT_GIT_NOT_ANCESTOR, EXIT_SUCCESS, Failure, Output, expect_read};
@@ -5,7 +6,7 @@ use crate::target::Target;
 use crate::views;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::RefKind;
+use shared_types::{DestructiveOperation, RefKind};
 use workspace_runtime::reads::ReadOperation;
 
 const MERGED_COMMAND: &str = "branch.merged";
@@ -100,14 +101,24 @@ pub(super) async fn delete(
     let mut rows = Vec::new();
     let mut text = String::new();
     let mut status = EXIT_SUCCESS;
+    let mut warnings = Vec::new();
     for branch_name in names {
+        let operation = DestructiveOperation::DeleteBranches {
+            branch_names: vec![branch_name.clone()],
+            remote: Some(remote.clone()),
+        };
+        let loss = loss_text(target, operation).await;
         let result = delete_one(target, &remote, &branch_name, into.as_deref(), token).await;
         let mut row = DeleteRow { branch_name, outcome: None, warning: None, error: None };
         match result {
             Ok(output) => {
                 text.push_str(&output.text);
                 row.outcome = Some(output.result);
-                row.warning = output.warning;
+                let warning: Vec<String> =
+                    [Some(loss), output.warning].into_iter().flatten().collect();
+                let warning = warning.join(" ");
+                warnings.push(format!("{}: {warning}", views::sanitize(&row.branch_name)));
+                row.warning = Some(warning);
             }
             Err(error) => {
                 if status == EXIT_SUCCESS {
@@ -124,7 +135,8 @@ pub(super) async fn delete(
         }
         rows.push(row);
     }
-    Ok(Output::new(DELETE_COMMAND, &rows, text)?.with_exit_status(status))
+    let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
+    Ok(Output::new(DELETE_COMMAND, &rows, text)?.with_warning(warning).with_exit_status(status))
 }
 
 async fn delete_one(

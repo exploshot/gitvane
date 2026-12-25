@@ -47,8 +47,9 @@ fn browser_login() {
         executable(
             &helper,
             &format!(
-                "#!/bin/sh\nGITVANE_TEST_BROWSER_URL=\"$1\" exec '{}' --exact browser_helper --nocapture\n",
-                test_executable.display()
+                "#!/bin/sh\nGITVANE_TEST_BROWSER_URL=\"$1\" exec '{}' --exact {} --nocapture\n",
+                test_executable.display(),
+                test_support::sibling_test("browser_helper")
             ),
         );
         let url = format!("https://claude.com/login?{case}");
@@ -72,8 +73,8 @@ fn browser_login() {
                 .chain(std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))),
         )
         .expect("path");
-        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "login_case", "--nocapture"])
+        let output = test_support::test_process(&test_support::sibling_test("login_case"))
+            .arg("--nocapture")
             .env_remove("GITVANE_BROWSER_SOCKET")
             .env_remove("GITVANE_TEST_BROWSER_URL")
             .env("GITVANE_TEST_LOGIN_ROOT", &root)
@@ -81,7 +82,7 @@ fn browser_login() {
             .env("PATH", path)
             .output()
             .expect("fixture process");
-        assert!(output.status.success(), "{case}: {}", String::from_utf8_lossy(&output.stderr));
+        test_support::assert_one_test_ran(&output);
     }
 }
 

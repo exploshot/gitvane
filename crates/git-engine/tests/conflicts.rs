@@ -293,6 +293,28 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
 }
 
 #[test]
+fn hunks_stay_verified_across_crlf_checkouts_and_a_missing_final_newline() {
+    let cases = [
+        ("crlf-checkout", "a\nb\nc\n", "a\nours\nc\n", "a\ntheirs\nc\n", "\r\n"),
+        ("no-final-newline", "a\nb", "a\nours", "a\ntheirs", "\n"),
+    ];
+    for (name, initial, ours, theirs, line_end) in cases {
+        let fixture = build_fixture_with_contents(name, CONFLICT_FILE, initial, ours, theirs);
+        let path = fixture.path.join(CONFLICT_FILE);
+        let merged = std::fs::read_to_string(&path).expect("merged file");
+        std::fs::write(&path, merged.replace('\n', line_end)).expect("rewrite merged file");
+
+        let conflict = single_conflict(&fixture);
+
+        assert!(conflict.editor.is_some(), "{name}: the hunks must be verified");
+        assert_eq!(conflict.hunks.len(), EXPECTED_HUNK_COUNT, "{name}");
+        let hunk = &conflict.hunks[0];
+        assert_eq!((hunk.ours_start, hunk.ours_end), (1, 2), "{name}");
+        assert_eq!((hunk.theirs_start, hunk.theirs_end), (1, 2), "{name}");
+    }
+}
+
+#[test]
 fn get_merge_conflicts_rejects_parent_symlink_outside_repository() {
     let mut fixture = build_fixture_with_conflict_path("parent-symlink", NESTED_CONFLICT_FILE);
     let outside_path = create_outside_path(&mut fixture, "parent-symlink");

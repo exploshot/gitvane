@@ -10,6 +10,8 @@ mod contract_time;
 mod credential_owner;
 #[path = "../credential_store.rs"]
 mod credential_store;
+#[path = "../credential_store_waiters.rs"]
+mod credential_store_waiters;
 #[path = "../credentials.rs"]
 mod credentials;
 #[path = "../egress.rs"]
@@ -52,8 +54,6 @@ mod oauth_sessions;
 mod oauth_sign_in;
 #[path = "../oauth_units.rs"]
 mod oauth_units;
-#[path = "../os_keychain.rs"]
-mod os_keychain;
 #[path = "../password_manager.rs"]
 mod password_manager;
 #[path = "../per_pr_conditional.rs"]
@@ -82,8 +82,6 @@ mod providers_pr_inbox_github;
 mod providers_pr_inbox_gitlab;
 #[path = "../providers_pr_sync.rs"]
 mod providers_pr_sync;
-#[path = "../providers_stack_navigation.rs"]
-mod providers_stack_navigation;
 #[path = "../providers_stack_retarget.rs"]
 mod providers_stack_retarget;
 #[path = "../providers_viewer_teams.rs"]
@@ -106,6 +104,8 @@ mod retry_after;
 mod review_capture;
 #[path = "../review_repository.rs"]
 mod review_repository;
+#[path = "../sealed_keychain.rs"]
+mod sealed_keychain;
 #[path = "../subscription_auth.rs"]
 mod subscription_auth;
 mod support;

@@ -25,7 +25,8 @@ use crate::model::{
     ToolbarReadiness, default_remote_name, policy_hint, policy_label,
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, ghost_split, option_row, radio_row, reason_menu_row, recovery_row,
+    DropdownAlign, dropdown_host, ghost_split, open_on_arrows, option_row, radio_row,
+    reason_menu_row, recovery_row,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -219,7 +220,11 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
+    let open = state.open_menu == Some(menu);
+    let opener = action_click(on_menu, MenuAction::Toggle(menu));
+    let chevron = chevron
+        .when(menu.enabled(state.readiness), |chevron| open_on_arrows(chevron, open, opener));
+    let panel = open.then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         toolbar_action_id(menu.slug()),
@@ -484,8 +489,7 @@ fn toggle_row(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
-    let switch = toggle(id, on, action_press(handlers.command, action))
-        .debug_selector(move || id.to_owned());
+    let switch = toggle(id, on, action_press(handlers.command, action));
     option_row(label, state.focusable(switch, id))
         .justify_between()
         .px(px(theme::SPACE_12_PX))

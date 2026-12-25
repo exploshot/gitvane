@@ -290,6 +290,15 @@ impl GraphicalEnvironment {
     pub fn apply_to(&self, _command: &mut std::process::Command) {}
 }
 
+static CHILD_COMMAND_FILTER: std::sync::OnceLock<fn(&mut std::process::Command)> =
+    std::sync::OnceLock::new();
+
+/// Sets what [`GraphicalEnvironment::apply_to`] first does to the command of a program that the
+/// platform starts. The first call wins.
+pub fn set_child_command_filter(filter: fn(&mut std::process::Command)) {
+    CHILD_COMMAND_FILTER.get_or_init(|| filter);
+}
+
 /// A display mode for [`App::request_windowing`] to switch to.
 #[derive(Clone, Debug)]
 pub enum WindowingRequest {
@@ -318,6 +327,9 @@ impl GraphicalEnvironment {
     /// set, so the program connects to this graphical session rather than the one this process
     /// started in. Leaves `XDG_ACTIVATION_TOKEN` alone.
     pub fn apply_to(&self, command: &mut std::process::Command) {
+        if let Some(filter) = CHILD_COMMAND_FILTER.get() {
+            filter(command);
+        }
         for (name, value) in [
             ("WAYLAND_DISPLAY", &self.wayland_display),
             ("DISPLAY", &self.x11_display),

@@ -11,7 +11,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 16] = [
     ("init.rs", 1),
     ("repository.rs", 13),
     ("rebase/sequencer.rs", 1),
-    ("submodules/mod.rs", 1),
+    ("submodules/mod.rs", 2),
     ("clone_process.rs", 1),
     ("managed_review.rs", 1),
     ("managed_review_commits.rs", 1),

@@ -773,14 +773,11 @@ fn competing_gui_open_is_refused_until_owner_closes() {
     let owner = open_app_sql_store(directory.path()).expect("first GUI store");
     let competitor = open_app_sql_store(directory.path());
     assert!(matches!(competitor, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
-    let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .arg("competing_gui_open_is_refused_until_owner_closes")
+    let child = test_support::test_process(&test_support::this_test())
         .env(COMPETING_GUI_DIRECTORY_ENV, directory.path())
         .output()
         .expect("competing process");
-    assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
-    let stdout = String::from_utf8(child.stdout).expect("child test output");
-    assert_eq!(stdout.matches("test result: ok. 1 passed; 0 failed;").count(), 1, "{stdout}");
+    test_support::assert_one_test_ran(&child);
     runtime().block_on(owner.close()).expect("close GUI store");
     let successor = open_app_sql_store(directory.path()).expect("successor GUI store");
     runtime().block_on(successor.close()).expect("close successor");

@@ -94,7 +94,7 @@ fn rebase_hook_command(
     let workdir = repository
         .workdir()
         .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, DETACHED_HEAD_DETAIL))?;
-    let mut command = Command::new(hook);
+    let mut command = shared_types::child_environment::command(hook);
     command.current_dir(workdir);
     select_repository_location(&mut command, repository, environment)?;
     Ok(command)

@@ -113,7 +113,7 @@ fn protocol_round_trip_validates_length_oid_and_hash() {
 
 #[test]
 fn unsupported_and_oversized_input_decline() {
-    if !isolated_case("unsupported_and_oversized_input_decline") {
+    if !isolated_case() {
         return;
     }
     configure_helper_executable(PathBuf::from(HELPER)).unwrap();
@@ -191,21 +191,13 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
     assert!(available >= REQUIRED_DECLINE_CASES);
     assert_eq!(available, cases.len());
     for (program, expected) in cases {
-        let name =
-            "structural_helper::timeout_crash_malformed_oversized_and_stale_response_decline";
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--test-threads=1"])
+        let output = test_support::test_process(&test_support::this_test())
+            .arg("--test-threads=1")
             .env(PROGRAM_ENV, program)
             .env(EXPECTED_ENV, format!("{:?}", StructuralResolution::Declined(expected)))
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {name} ... ok")));
+        test_support::assert_one_test_ran(&output);
     }
 }
 
@@ -224,22 +216,16 @@ fn malformed_and_stale_requests_are_rejected_before_parsing() {
 
 const ISOLATED_CASE_ENV: &str = "GITVANE_STRUCTURAL_HELPER_CASE";
 
-fn isolated_case(name: &str) -> bool {
-    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(name) {
+fn isolated_case() -> bool {
+    let test = test_support::this_test();
+    if std::env::var(ISOLATED_CASE_ENV).as_deref() == Ok(test.as_str()) {
         return true;
     }
-    let full_name = format!("structural_helper::{name}");
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &full_name, "--test-threads=1"])
-        .env(ISOLATED_CASE_ENV, name)
+    let output = test_support::test_process(&test)
+        .arg("--test-threads=1")
+        .env(ISOLATED_CASE_ENV, &test)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("test {full_name} ... ok")));
+    test_support::assert_one_test_ran(&output);
     false
 }

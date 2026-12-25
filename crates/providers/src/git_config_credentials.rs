@@ -511,7 +511,7 @@ impl GitConfigCredentialSource {
     fn ask(&self, prompt: &str, hidden: bool, program: Option<&OsStr>) -> Result<Option<Vec<u8>>> {
         if let Some(program) = program {
             let limit = (!self.interactive).then_some(NONINTERACTIVE_FILL_TIMEOUT);
-            let mut command = Command::new(program);
+            let mut command = shared_types::child_environment::command(program);
             command.arg(prompt).stdout(Stdio::piped());
             if let Ok(mut output) = self.run_program(&mut command, &[], limit)? {
                 let answer = first_line(&output).to_vec();

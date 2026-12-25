@@ -290,17 +290,13 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
         let path = std::env::var_os("PATH").expect("search path");
         let paths =
             std::iter::once(programs.path().to_path_buf()).chain(std::env::split_paths(&path));
-        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args([
-                "--exact",
-                "host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ended",
-            ])
+        let output = git_fixtures::test_process(&git_fixtures::this_test())
             .env("PATH", std::env::join_paths(paths).expect("joined search path"))
             .env(KEY_RUN_MARKER, "1")
             .env_remove("SHELL")
             .output()
             .expect("isolated key run");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        git_fixtures::assert_one_test_ran(&output);
         return;
     }
     let (_root, repo) = git_fixtures::repository();
@@ -508,8 +504,7 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         return;
     }
     let (_scratch, directory) = canonical_tempdir();
-    let mut program = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "host_run_outlives_its_starting_thread_and_ends_with_the_program"])
+    let mut program = git_fixtures::test_process(&git_fixtures::this_test())
         .env(DIRECTORY, &directory)
         .spawn()
         .expect("program that owns the run");

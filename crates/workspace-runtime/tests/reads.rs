@@ -521,6 +521,7 @@ async fn stash_diff_targets_cover_the_untracked_files_of_a_stash() {
         message: None,
         include_untracked: true,
         keep_index: false,
+        paths: Vec::new(),
     };
     let stash = git_engine::save_stash(path.to_str().unwrap(), &request).unwrap();
     let untracked_oid = stash.untracked_parent_oid.clone().unwrap();

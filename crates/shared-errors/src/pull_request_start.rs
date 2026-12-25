@@ -4,6 +4,8 @@ pub enum PullRequestStartRejection {
     DisconnectedAccount,
     #[error("the selected remote is not linked to this repository")]
     RemoteNotLinked,
+    #[error("several remotes point at this repository and none is origin; name the remote")]
+    RemoteAmbiguous,
     #[error("this provider host is not supported for starting a pull request")]
     UnsupportedHost,
     #[error("the provider repository has no default branch")]

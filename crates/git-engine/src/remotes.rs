@@ -3,7 +3,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -252,7 +252,7 @@ fn mutate_remote(
     environment: GitEnvironmentPolicy,
 ) -> Result<RemoteMutationOutcome, Error> {
     let repo = open_repository(repo_path)?;
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = shared_types::child_environment::command(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
     let output = command

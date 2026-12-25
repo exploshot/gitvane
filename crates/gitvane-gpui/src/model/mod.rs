@@ -150,6 +150,7 @@ mod pr_saved_views;
 mod presence;
 mod preview_comparison;
 mod preview_components;
+mod preview_places;
 mod preview_runtime;
 mod provider_card;
 mod provider_review;
@@ -301,7 +302,7 @@ pub use code_search::{
 };
 pub use command_palette::{
     CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
-    PaletteRepository, PaletteScope, PaletteSources, PaletteStep, PaletteTarget, palette_entries,
+    PaletteRepository, PaletteScope, PaletteSources, PaletteTarget, palette_entries,
 };
 pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
 pub use commit_card::{
@@ -322,7 +323,7 @@ pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,
     HunkState, LineSelection, PaneLine, PaneText, ResultEditor,
 };
-pub use consequence::{ConsequenceRead, ConsequenceView, RemoteRewriteNote};
+pub use consequence::{ConsequenceRead, ConsequenceView, RemoteRewriteNote, StashDropPrompt};
 pub use constellation::{
     AnalysisState, CARD_GUTTERS, CardHunk, CardNote, CardRows, CardThread, Constellation,
     ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
@@ -542,6 +543,7 @@ pub use node_canvas::{
 };
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
+pub use gitvane_core::stack_plan::PlanSeed;
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
@@ -568,6 +570,7 @@ pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
+pub use preview_places::{PreviewPlaces, PreviewViewport};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
@@ -703,9 +706,10 @@ pub use spaces::{
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,
-    StackInspector, StackMode, StackModel, StackOutcome, StackOverviewGroup, StackPlan,
-    StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections, StackTableRow, StackTitle,
-    StackTrunkRow, import_issues, remote_stack_notice, stack_label, submission_notice,
+    StackInspector, StackLandDialog, StackLandLine, StackMode, StackModel, StackOutcome,
+    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, remote_stack_notice, stack_label,
+    submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
@@ -730,8 +734,8 @@ pub use thread_ui::{
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
-    ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingRow,
-    WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

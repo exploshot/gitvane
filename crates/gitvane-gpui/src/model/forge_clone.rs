@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use shared_errors::Result;
+use shared_errors::{CredentialStoreUnavailableReason, Result};
 use shared_types::forge_repository::{
     FIRST_FORGE_PAGE, ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery,
 };
@@ -61,6 +61,7 @@ pub enum ForgeListing {
 
 #[derive(Debug, Default)]
 pub struct ForgeBrowser {
+    blocked: Option<CredentialStoreUnavailableReason>,
     accounts: Vec<ProviderAccount>,
     account: usize,
     search: String,
@@ -141,7 +142,16 @@ impl ForgeBrowser {
         }
     }
 
+    pub fn blocked(&self) -> Option<CredentialStoreUnavailableReason> {
+        self.blocked
+    }
+
+    pub fn block(&mut self, reason: Option<CredentialStoreUnavailableReason>) {
+        self.blocked = reason;
+    }
+
     pub fn begin_accounts(&mut self) {
+        self.blocked = None;
         if self.accounts.is_empty() {
             self.listing = ForgeListing::Loading;
         }
@@ -173,6 +183,7 @@ impl ForgeBrowser {
         if self.connection_id().is_none() {
             return Ok(None);
         }
+        self.blocked = None;
         if more && self.listing == ForgeListing::Loading {
             return Ok(None);
         }

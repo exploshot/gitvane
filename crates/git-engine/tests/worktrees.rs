@@ -2043,7 +2043,6 @@ const READ_ONLY_DIRECTORY_MODE: u32 = 0o555;
 #[cfg(unix)]
 const ROOT_EFFECTIVE_UID: u32 = 0;
 #[cfg(unix)]
-const SINGLE_TEST_PASSED: &str = "1 passed";
 #[cfg(unix)]
 const FORCE_REMOVE_IGNORED_TREE: u8 = 1;
 #[cfg(unix)]
@@ -2053,10 +2052,8 @@ const READ_ONLY_INNER: &str = "nested";
 #[cfg(unix)]
 const READ_ONLY_LEAF: &str = "leaf.txt";
 #[cfg(unix)]
-const REMOVE_READ_ONLY_TEST: &str =
-    "worktrees::remove_worktree_deletes_read_only_directories_without_leaving_staging";
 #[cfg(unix)]
-fn run_without_root(test_name: &str, scenario: fn()) {
+fn run_without_root(scenario: fn()) {
     use std::os::unix::fs::PermissionsExt;
 
     if rustix::process::geteuid().as_raw() != ROOT_EFFECTIVE_UID {
@@ -2066,16 +2063,14 @@ fn run_without_root(test_name: &str, scenario: fn()) {
     let scratch = tempfile::tempdir().expect("unprivileged scratch must be creatable");
     std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(WORLD_WRITABLE_MODE))
         .expect("unprivileged scratch must be writable");
-    let output = process::Command::new(std::env::current_exe().expect("test binary must resolve"))
-        .args([test_name, "--exact", "--nocapture"])
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
         .env("TMPDIR", scratch.path())
         .current_dir(scratch.path())
         .uid(UNPRIVILEGED_UID)
         .output()
         .expect("unprivileged test process must start");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-    assert!(stdout.contains(SINGLE_TEST_PASSED), "{stdout}");
+    test_support::assert_one_test_ran(&output);
 }
 
 #[cfg(unix)]
@@ -2139,7 +2134,7 @@ fn remove_read_only_scenario() {
 #[cfg(unix)]
 #[test]
 fn remove_worktree_deletes_read_only_directories_without_leaving_staging() {
-    run_without_root(REMOVE_READ_ONLY_TEST, remove_read_only_scenario);
+    run_without_root(remove_read_only_scenario);
 }
 
 #[cfg(unix)]

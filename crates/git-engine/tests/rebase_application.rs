@@ -1,7 +1,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use git2::{Oid, Repository};
@@ -234,14 +233,15 @@ fn conflict_resumes_in_another_process_and_completes_remaining_steps() {
     let pause = resolve(error, "two\n");
     let output_directory = tempfile::tempdir().unwrap();
     let output = output_directory.path().join("continued.json");
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "rebase_application::restart_continuation_worker", "--nocapture"])
-        .env("NGG_REBASE_TEST_SOURCE", fixture.path())
-        .env("NGG_REBASE_TEST_PAUSE", serde_json::to_string(&pause).unwrap())
-        .env("NGG_REBASE_TEST_OUTPUT", &output)
-        .output()
-        .unwrap();
-    assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
+    let child =
+        test_support::test_process(&test_support::sibling_test("restart_continuation_worker"))
+            .arg("--nocapture")
+            .env("NGG_REBASE_TEST_SOURCE", fixture.path())
+            .env("NGG_REBASE_TEST_PAUSE", serde_json::to_string(&pause).unwrap())
+            .env("NGG_REBASE_TEST_OUTPUT", &output)
+            .output()
+            .unwrap();
+    test_support::assert_one_test_ran(&child);
     let execution: RebaseExecution = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
     assert_eq!(execution.applied_step_count as usize, fixture.plan.steps.len() - 1);
     assert_complete(&fixture, &execution, "four\n");

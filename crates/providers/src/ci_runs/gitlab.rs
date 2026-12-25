@@ -177,24 +177,31 @@ impl GitlabAdapter {
         path.pop();
         path.push("bridges".into());
         let validator = known.and_then(|known| known.bridges_validator.as_deref());
-        let bridges =
-            pipeline_jobs(job_pages(self.client(), &path, listed_jobs, validator).await?, false)?;
+        let listed = job_pages(self.client(), &path, listed_jobs, validator).await;
+        let (bridges, mut problem) = match listed.and_then(|pages| pipeline_jobs(pages, false)) {
+            Ok(bridges) => (bridges, None),
+            Err(error) => (Some((Vec::new(), None)), Some(error.to_string())),
+        };
         if run.is_none() && jobs.is_none() && bridges.is_none() {
             return Ok(None);
         }
         let relink = jobs.is_some() || bridges.is_some();
         let run = kept(run, known_run(known))?;
-        let (mut jobs, jobs_validator) = kept(jobs, known_jobs(known, true))?;
+        let (mut jobs, mut jobs_validator) = kept(jobs, known_jobs(known, true))?;
         let (bridges, bridges_validator) = kept(bridges, known_jobs(known, false))?;
         match known.filter(|_| !relink) {
             Some(known) => jobs = known.detail.jobs.clone(),
             None => {
                 jobs.extend(bridges);
-                self.link_pipeline(repository, &id, &mut jobs).await?;
+                if let Err(error) = self.link_pipeline(repository, &id, &mut jobs).await {
+                    problem = Some(error.to_string());
+                    jobs_validator = None;
+                }
             }
         }
         let mut snapshot = snapshot(run, (jobs, jobs_validator));
         snapshot.bridges_validator = bridges_validator;
+        snapshot.detail.problem = problem;
         Ok(Some(snapshot))
     }
 

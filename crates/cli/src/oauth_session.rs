@@ -183,15 +183,16 @@ pub async fn begin(request: ProviderSignInRequest) -> shared_errors::Result<Prov
     match exchange(&wire).await {
         Ok(status) => Ok(status),
         Err(Error::OAuthSessionUnavailable) => {
-            let mut child = tokio::process::Command::new(
-                std::env::current_exe().map_err(|_| session_unavailable())?,
-            )
-            .arg(SERVICE_ARGUMENT)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| session_unavailable())?;
+            let mut child =
+                tokio::process::Command::from(shared_types::child_environment::command(
+                    std::env::current_exe().map_err(|_| session_unavailable())?,
+                ))
+                .arg(SERVICE_ARGUMENT)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| session_unavailable())?;
             await_startup(&mut child).await?;
             exchange(&wire).await
         }

@@ -15,7 +15,7 @@ import shutil
 import threading
 from types import SimpleNamespace
 from gate_lock_probe import gate_lock_run
-from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting
+from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting, startup_proven_silence
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -838,7 +838,7 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             pid = self.term_resistant_git(root)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', silence_seconds=1.0,
+                             stamp=root / 'gate.sha', silence_seconds=startup_proven_silence(1.0),
                              command=CANONICAL_COMMAND.copy())
             with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
                 with mock.patch.object(gate, 'STOP_SECONDS', 0.5):
@@ -1009,7 +1009,7 @@ class GateSupervisorTests(unittest.TestCase):
                 ' time.sleep(0.02)\n'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
+                             silence_seconds=startup_proven_silence(LAUNCH_SILENCE_SECONDS), stream=False,
                              command=[sys.executable, '-c', script, str(pid)])
             token = gate.SILENCE_DEADLINE.set(
                 time.monotonic() + PROCESS_START_SECONDS + LAUNCH_SILENCE_SECONDS)
@@ -1753,7 +1753,7 @@ class GateSupervisorTests(unittest.TestCase):
                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
                      f'time.sleep({outlasting(KILL_SILENCE_SECONDS)})')
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=KILL_SILENCE_SECONDS, stream=False,
+                             silence_seconds=startup_proven_silence(KILL_SILENCE_SECONDS), stream=False,
                              command=[sys.executable, '-c', child, str(marker)])
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
                 started = time.monotonic()
@@ -1767,9 +1767,11 @@ class GateSupervisorTests(unittest.TestCase):
     def test_growing_log_survives_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            script = 'import time; [print(i, flush=True) or time.sleep(0.1) for i in range(15)]'
+            silence = startup_proven_silence(1)
+            script = ('import time; [print(i, flush=True) or time.sleep(0.1) '
+                      f'for i in range({int(silence * 15)})]')
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=1, stream=False, command=[sys.executable, '-c', script])
+                             silence_seconds=silence, stream=False, command=[sys.executable, '-c', script])
             with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
                 started = time.monotonic()
                 self.assertEqual(gate.run(args), 0)

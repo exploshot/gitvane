@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use git_engine::{GitEnvironmentPolicy, amend_commit, create_commit};
 use git2::{Oid, Repository, Signature, Time};
@@ -20,10 +20,10 @@ const HOOK_MARKER: &str = "hook-ran";
 const CONFIG_OVERRIDE_COUNT: &str = "3";
 const DISABLED_HOOKS_PATH: &str = "/dev/null";
 
-fn poisoned_child(test: &str, case: &str) {
-    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+fn poisoned_child(case: &str) {
+    let mut command = test_support::test_process(&test_support::this_test());
     command
-        .args(["--exact", test, "--nocapture"])
+        .arg("--nocapture")
         .env(CHILD_CASE, case)
         .env("GIT_AUTHOR_NAME", POISON_NAME)
         .env("GIT_AUTHOR_EMAIL", POISON_EMAIL)
@@ -42,12 +42,7 @@ fn poisoned_child(test: &str, case: &str) {
             .env("GIT_CONFIG_VALUE_2", DISABLED_HOOKS_PATH);
     }
     let output = command.output().expect("child execution");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    test_support::assert_one_test_ran(&output);
 }
 
 #[cfg(unix)]
@@ -96,10 +91,7 @@ fn assert_config_environment_is_scrubbed() {
 #[test]
 fn commit_ignores_daemon_config_count_and_runs_repository_hook() {
     if std::env::var_os(CHILD_CASE).is_none() {
-        poisoned_child(
-            "commit_subprocess_environment::commit_ignores_daemon_config_count_and_runs_repository_hook",
-            CONFIG_COUNT_CASE,
-        );
+        poisoned_child(CONFIG_COUNT_CASE);
         return;
     }
     assert_config_environment_is_scrubbed();
@@ -129,10 +121,7 @@ fn assert_configured_commit(repository: &Repository, oid: Oid) {
 #[test]
 fn commit_uses_request_author_and_configured_committer() {
     if std::env::var_os(CHILD_CASE).is_none() {
-        poisoned_child(
-            "commit_subprocess_environment::commit_uses_request_author_and_configured_committer",
-            "commit",
-        );
+        poisoned_child("commit");
         return;
     }
     let (directory, repository) = fixture();
@@ -171,10 +160,7 @@ fn commit_uses_request_author_and_configured_committer() {
 #[test]
 fn amend_preserves_author_and_uses_configured_committer() {
     if std::env::var_os(CHILD_CASE).is_none() {
-        poisoned_child(
-            "commit_subprocess_environment::amend_preserves_author_and_uses_configured_committer",
-            "amend",
-        );
+        poisoned_child("amend");
         return;
     }
     let (directory, repository) = fixture();

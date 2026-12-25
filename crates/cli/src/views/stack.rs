@@ -375,6 +375,10 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
         text.push_str(&current_topology(&preview.before_edges));
     }
     text.push_str(&topology(PREVIEW_TITLE, &preview.after_edges));
+    for branch_name in &preview.leaving_branches {
+        text.push_str(&leaving(branch_name));
+        text.push('\n');
+    }
     if show_verdicts {
         let rows = preview
             .nodes
@@ -384,6 +388,10 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
         text.push_str(&render_table(VERDICTS_TITLE, VERDICT_HEADERS, rows));
     }
     text
+}
+
+pub fn leaving(branch_name: &str) -> String {
+    format!("{}{LEAVES_SUFFIX}", sanitize(branch_name))
 }
 
 fn state_label(state: &StackOperationState) -> String {
@@ -504,8 +512,12 @@ pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
     format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
 }
 
+const LEAVES_SUFFIX: &str = " is merged and leaves the stack";
 const LAND_TITLE: &str = "Stack land preview";
 const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
+const LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. Confirming, and each later \
+    land-recover, handles one layer from the bottom: it leaves the native stack, moves the pull \
+    request's base onto the trunk and adds it to the queue, which merges it.";
 const LAND_RESULT_TITLE: &str = "Stack land result";
 const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
 
@@ -524,11 +536,11 @@ pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
             ]
         })
         .collect();
-    format!(
-        "{}\n{CONFIRMATION_PREFIX}{}\n",
-        render_table(LAND_TITLE, LAND_HEADERS, rows),
-        sanitize(token)
-    )
+    let mut text = render_table(LAND_TITLE, LAND_HEADERS, rows);
+    if preview.merge_queue {
+        text.push_str(&format!("\n{LAND_QUEUE_NOTE}"));
+    }
+    format!("{text}\n{CONFIRMATION_PREFIX}{}\n", sanitize(token))
 }
 
 pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) -> String {
@@ -537,24 +549,25 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
         .iter()
         .map(|result| {
             let state = match result.state {
-                StackLandState::Merged => "merged",
-                StackLandState::Closed => "closed",
-                StackLandState::NotMerged => "not merged",
-                StackLandState::Uncertain => "uncertain",
-                StackLandState::Pending => "not attempted",
+                StackLandState::Merged => "merged".to_owned(),
+                StackLandState::Closed => "closed".to_owned(),
+                StackLandState::NotMerged => "not merged".to_owned(),
+                StackLandState::Uncertain => "uncertain".to_owned(),
+                StackLandState::Pending => "not attempted".to_owned(),
+                StackLandState::Stopped => "stopped".to_owned(),
+                StackLandState::Queued => match result.queue_position {
+                    Some(position) => format!("in merge queue at {position}"),
+                    None => "added to merge queue".to_owned(),
+                },
             };
-            [
-                sanitize(&result.branch_name),
-                result.change_request_number.to_string(),
-                state.to_owned(),
-            ]
+            [sanitize(&result.branch_name), result.change_request_number.to_string(), state]
         })
         .collect();
     let mut text = render_table(LAND_RESULT_TITLE, LAND_RESULT_HEADERS, rows);
     if let Some(failure) = &receipt.failure {
         text.push_str(&format!("Recover with land-recover: {}\n", sanitize(failure)));
     } else if receipt.recoverable {
-        text.push_str("Some pull requests are not merged; use land-recover to read them back.\n");
+        text.push_str("Some pull requests are not merged; land-recover reads them again and, with a merge queue, queues the next layer.\n");
     }
     if let Some(token) = recovery_token {
         text.push_str(&format!("Recovery token: {}\n", sanitize(token)));

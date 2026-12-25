@@ -8,7 +8,7 @@ use crate::atoms::{ActionHandler, action_click, action_press, secondary_button};
 use crate::copy;
 use crate::element_ids::{REVIEW_OPEN_RUN_ID, review_run_id};
 use crate::model::{ReviewRuns, ReviewRunsIntent};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme;
 
 fn trigger(on_intent: &ActionHandler<ReviewRunsIntent>, intent: ReviewRunsIntent) -> Stateful<Div> {
@@ -40,7 +40,11 @@ pub fn open_run_control(
             let dismiss = Rc::clone(on_intent);
             Some(dropdown_host(
                 REVIEW_OPEN_RUN_ID,
-                trigger(on_intent, ReviewRunsIntent::Toggle(!runs.is_open())),
+                open_on_arrows(
+                    trigger(on_intent, ReviewRunsIntent::Toggle(!runs.is_open())),
+                    runs.is_open(),
+                    action_click(on_intent, ReviewRunsIntent::Toggle(true)),
+                ),
                 panel,
                 theme::CONTEXT_MENU_WIDTH_PX,
                 DropdownAlign::Start,

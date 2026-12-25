@@ -17,6 +17,7 @@ pub(crate) trait ReadQuery: GraphQLQuery {}
 impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for RepositoryIssues {}
 impl ReadQuery for PullRequestMergeOptions {}
+impl ReadQuery for PullRequestQueueStanding {}
 impl ReadQuery for RepositoryCollaborators {}
 impl ReadQuery for RepositoryAssignableUsers {}
 impl ReadQuery for RepositoryViewerPermission {}
@@ -244,6 +245,13 @@ pub(crate) struct ReviewThreadComments;
     query_path = "graphql/github/pull_request_merge_options.graphql"
 )]
 pub(crate) struct PullRequestMergeOptions;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_queue_standing.graphql"
+)]
+pub(crate) struct PullRequestQueueStanding;
 
 #[derive(GraphQLQuery)]
 #[graphql(

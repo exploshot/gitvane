@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
 use crate::credential_store;
-use crate::credential_store::{Keychain, SystemKeychain};
+use crate::credential_store::Keychain;
 use crate::oauth::device::{
     ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime,
     valid_user_code,
@@ -476,7 +476,7 @@ pub struct OsGitVaneAccountStore {
 
 impl OsGitVaneAccountStore {
     pub fn new(origin: &RelayOrigin) -> Self {
-        Self::with_keychain(origin, Arc::new(SystemKeychain))
+        Self::with_keychain(origin, credential_store::system())
     }
 
     pub fn with_keychain(origin: &RelayOrigin, keychain: Arc<dyn Keychain>) -> Self {

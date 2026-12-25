@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
+use shared_errors::{Error, StackRejection};
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
 use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
@@ -17,7 +18,7 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, SidebarKey, SplitSide,
     StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, remote_stack_notice,
-    submission_notice,
+    repository_name, submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
@@ -27,6 +28,15 @@ use crate::organisms::{
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
 use crate::views::open_external;
+
+fn merged_layer_behind(error: &Error) -> Option<String> {
+    match error {
+        Error::Stack { reason: StackRejection::RestackTrunkBehind { branch_name, .. } } => {
+            Some(branch_name.clone())
+        }
+        _ => None,
+    }
+}
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -82,6 +92,14 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::PreviewLand => self.run_stack(self.stack.land_plan(), cx),
+            StackAction::ContinueLand => self.run_stack(self.stack.land_plan(), cx),
+            StackAction::ConfirmLand => {
+                if let Some(plan) = self.stack.confirm_land() {
+                    self.spawn_stack_plan(plan, cx);
+                }
+            }
+            StackAction::CancelLand => self.stack.cancel_land(),
             StackAction::CheckUpstream => {
                 let plan = self.stack.upstream_plan();
                 self.run_stack(plan, cx);
@@ -428,8 +446,13 @@ impl RepositoryView {
         let generation = self.stack.generation();
         let closes_form = plan.closes_form();
         let done_line = plan.done_line();
-        let reloads_on_failure =
-            matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
+        let reloads_on_failure = matches!(
+            plan,
+            StackPlan::Submit(_)
+                | StackPlan::RecoverSubmission(_)
+                | StackPlan::PreviewLand(_)
+                | StackPlan::Land(_)
+        );
         let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
             copy::STACK_ADOPT_BIND_WARNING
         } else {
@@ -464,6 +487,25 @@ impl RepositoryView {
                         None => view.announce(copy::STACK_DONE, cx),
                     }
                     view.stack.clear_preview();
+                    view.reload(cx);
+                }
+                Ok(StackOutcome::LandPreviewed(offer)) => {
+                    if view.stack.admits(generation) {
+                        let repository = match repository_name(&view.path) {
+                            Some(name) => name.to_owned(),
+                            None => view.path.display().to_string(),
+                        };
+                        view.stack.set_land_offer(*offer, repository);
+                    }
+                }
+                Ok(StackOutcome::Landed(receipt)) => {
+                    match &receipt.failure {
+                        Some(detail) => {
+                            view.warn(copy::STACK_LAND_STOPPED, Some(detail.clone()), cx)
+                        }
+                        None => view.announce(copy::STACK_DONE, cx),
+                    }
+                    view.stack.set_landed(*receipt);
                     view.reload(cx);
                 }
                 Ok(StackOutcome::Recovered) => {
@@ -510,7 +552,30 @@ impl RepositoryView {
                     view.reload(cx);
                 }
                 Err(error) => {
-                    view.report_operation_error(copy::stack_failure(failure, &error), &error, cx);
+                    let title = copy::stack_failure(failure, &error);
+                    match merged_layer_behind(&error) {
+                        Some(branch_name) => {
+                            let action = view.retry_action(
+                                copy::STACK_ACTION_MARK_MERGED,
+                                cx,
+                                move |view, cx| {
+                                    if let Err(refusal) =
+                                        view.stack.request_mark_merged(&branch_name)
+                                    {
+                                        view.refuse_management(refusal.line(), cx);
+                                    }
+                                    cx.notify();
+                                },
+                            );
+                            view.report_operation_error_with_action(
+                                title,
+                                &error,
+                                Some(action),
+                                cx,
+                            );
+                        }
+                        None => view.report_operation_error(title, &error, cx),
+                    }
                     if reloads_on_failure {
                         view.stack.clear_preview();
                         view.reload(cx);

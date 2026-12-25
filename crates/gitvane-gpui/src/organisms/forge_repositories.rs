@@ -4,8 +4,8 @@ use gpui_base::{h_flex, v_flex};
 use shared_types::forge_repository::{ForgeRepository, ForgeVisibility};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, button, edit_action, meta_text, press,
-    scrolled_rows, soft_badge, tab_reachable, text_action, text_input, toggle, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, TooltipExt, action_click, button, edit_action, meta_text,
+    press, scrolled_rows, soft_badge, tab_reachable, text_action, text_input, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,8 +21,8 @@ use crate::theme;
 pub type ForgeHandler = ActionHandler<ForgeAction>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ForgeRowMode {
-    CloneEach,
+pub enum ForgeRowMode<'a> {
+    CloneEach { folder: &'a str },
     SelectMany,
 }
 
@@ -37,15 +37,19 @@ fn visibility(row: &ForgeRepository) -> (&'static str, BadgeTone) {
 fn row_action(
     browser: &ForgeBrowser,
     index: usize,
-    mode: ForgeRowMode,
+    row: &ForgeRepository,
+    mode: ForgeRowMode<'_>,
     on_action: &ForgeHandler,
 ) -> AnyElement {
     match mode {
-        ForgeRowMode::CloneEach => tab_reachable(text_action(
-            forge_row_clone_id(index),
-            copy::FORGE_CLONE,
-            press(action_click(on_action, ForgeAction::CloneRow(index))),
-        ))
+        ForgeRowMode::CloneEach { folder } => tab_reachable(
+            text_action(
+                forge_row_clone_id(index),
+                copy::FORGE_CLONE,
+                press(action_click(on_action, ForgeAction::CloneRow(index))),
+            )
+            .hint(copy::forge_clone_target(folder, &row.name)),
+        )
         .into_any_element(),
         ForgeRowMode::SelectMany => tab_reachable(toggle(
             forge_row_clone_id(index),
@@ -60,7 +64,7 @@ fn repository_row(
     browser: &ForgeBrowser,
     index: usize,
     row: &ForgeRepository,
-    mode: ForgeRowMode,
+    mode: ForgeRowMode<'_>,
     on_action: &ForgeHandler,
 ) -> AnyElement {
     let (label, tone) = visibility(row);
@@ -88,14 +92,14 @@ fn repository_row(
         .child(
             div()
                 .w(px(theme::FORGE_ROW_ACTION_WIDTH_PX))
-                .child(row_action(browser, index, mode, on_action)),
+                .child(row_action(browser, index, row, mode, on_action)),
         )
         .into_any_element()
 }
 
 fn rows(
     browser: &ForgeBrowser,
-    mode: ForgeRowMode,
+    mode: ForgeRowMode<'_>,
     scroll: &ScrollHandle,
     on_action: &ForgeHandler,
 ) -> Div {
@@ -143,7 +147,10 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
         ForgeListing::Loading => skeleton_rows(theme::PR_SKELETON_ROWS)
             .debug_selector(|| FORGE_LOADING_SELECTOR.to_owned()),
         ForgeListing::Failed => prompt(
-            copy::FORGE_NOT_LOADED,
+            match browser.blocked() {
+                Some(reason) => copy::credential_note(reason),
+                None => copy::FORGE_NOT_LOADED,
+            },
             FORGE_FAILED_SELECTOR,
             FORGE_RETRY_ID,
             copy::RETRY,
@@ -164,7 +171,7 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
 
 pub fn forge_repositories(
     browser: &ForgeBrowser,
-    mode: ForgeRowMode,
+    mode: ForgeRowMode<'_>,
     scroll: &ScrollHandle,
     on_action: &ForgeHandler,
 ) -> Div {

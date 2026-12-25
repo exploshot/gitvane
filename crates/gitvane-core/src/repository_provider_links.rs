@@ -42,7 +42,7 @@ const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link chan
 const REVIEW_TAB_RELINK_CHANGED: &str = "repository provider link changed during automatic relink";
 pub const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
     "review tab repository identity changed during inspection";
-const ORIGIN_REMOTE_NAME: &str = "origin";
+pub(crate) const ORIGIN_REMOTE_NAME: &str = "origin";
 const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;

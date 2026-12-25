@@ -31,9 +31,15 @@ build {
     cp -r --no-preserve=mode,ownership ${resources}/lib $out/lib
     wrapProgram $out/bin/${package} --suffix PATH : ${pkgs.lib.makeBinPath runtimeTools} --run '
       if [ ! -d ${driverRoot} ]; then
-        export VK_DRIVER_FILES="''${VK_DRIVER_FILES:-${mesa}/share/vulkan/icd.d}"
-        export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"
-        export LIBGL_DRIVERS_PATH="''${LIBGL_DRIVERS_PATH:-${mesa}/lib/dri}"
+        gitvane_default() {
+          if [ -n "''${!1:-}" ]; then return; fi
+          if [ -n "''${!1+set}" ]; then export "GITVANE_USER_$1="; fi
+          export "$1=$2"
+          export GITVANE_DRAWING_VARIABLES="''${GITVANE_DRAWING_VARIABLES:-} $1"
+        }
+        gitvane_default VK_DRIVER_FILES ${mesa}/share/vulkan/icd.d
+        gitvane_default __EGL_VENDOR_LIBRARY_FILENAMES ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+        gitvane_default LIBGL_DRIVERS_PATH ${mesa}/lib/dri
       fi'
   '';
   meta.mainProgram = package;

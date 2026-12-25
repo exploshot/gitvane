@@ -20,7 +20,7 @@ pub fn review_header_controls(props: &ReviewHeaderControls<'_>) -> Div {
         .children(props.credential_pending.then(|| {
             meta_text(copy::REVIEW_CREDENTIAL_PENDING)
                 .id(REVIEW_CREDENTIAL_ID)
-                .hint(copy::ACCOUNT_CREDENTIAL_PENDING)
+                .hint(copy::ACCOUNT_CREDENTIAL_WAITING)
                 .debug_selector(|| REVIEW_CREDENTIAL_ID.to_owned())
         }))
 }

@@ -6,14 +6,15 @@ use gpui_component::scroll::Scrollable;
 use super::StackHandler;
 use super::common::{entry_section, pill, stack_button};
 use crate::atoms::{
-    BadgeTone, action_press, badge, caps_title, meta_text, muted_text, scroll_column, text_action,
+    BadgeTone, action_press, badge, caps_title, clamped_text, meta_text, muted_text, scroll_column,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_INSPECTOR_CHECKOUT_ID, STACK_INSPECTOR_OPEN_PR_ID, STACK_INSPECTOR_SELECTOR,
-    STACK_JOIN_GATE_SELECTOR, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
-    STACK_RESTORE_OVERFLOW_ID, STACK_SUBMIT_SUBTREE_ID, STACK_TIMELINE_SELECTOR,
-    stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
+    STACK_INSPECTOR_CHECKOUT_ID, STACK_INSPECTOR_NAME_ID, STACK_INSPECTOR_OPEN_PR_ID,
+    STACK_INSPECTOR_SELECTOR, STACK_JOIN_GATE_SELECTOR, STACK_RESTACK_SUBTREE_ID,
+    STACK_RESTORE_EMPTY_SELECTOR, STACK_RESTORE_OVERFLOW_ID, STACK_SUBMIT_SUBTREE_ID,
+    STACK_TIMELINE_SELECTOR, stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
     stack_operation_action_id, stack_operation_id, stack_pause_action_id,
     stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_restore_action_id,
     stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
@@ -27,11 +28,13 @@ use gpui_base::v_flex;
 fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>) -> Div {
     layout::column(layout::COMPACT)
         .child(
-            div()
-                .type_primary()
-                .font_weight(FontWeight::SEMIBOLD)
-                .line_clamp(theme::STACK_TITLE_MAX_LINES)
-                .child(SharedString::from(inspector.title.clone())),
+            clamped_text(
+                STACK_INSPECTOR_NAME_ID,
+                inspector.title.clone(),
+                theme::STACK_TITLE_MAX_LINES,
+            )
+            .type_primary()
+            .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
             layout::inline(layout::NORMAL)

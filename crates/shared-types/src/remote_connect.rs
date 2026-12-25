@@ -13,7 +13,6 @@ use shared_errors::RemoteConnectError as Error;
 use shared_errors::SshDirectoryError;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
-pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 3;
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
 pub const HOST_BYTES: usize = 253;
 pub const USER_BYTES: usize = 64;
@@ -338,6 +337,8 @@ pub enum RemoteDisconnectReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteLossSide {
+    TunnelSsh,
+    LauncherSsh,
     Daemon,
     WebSocket,
 }
@@ -431,70 +432,6 @@ fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RemoteConnectFailureCode {
-    InvalidIntent,
-    InputTooLarge,
-    UnsupportedHost,
-    AppArmorProfileUnavailable,
-    ResourceDirectoryUnavailable,
-    ConsentMissing,
-    ConsentArtifactUnapproved,
-    ConsentUnreadable,
-    InvalidSshPort,
-    ArtifactRejected,
-    ArtifactUnavailable,
-    ArtifactIncompatible,
-    ResourceBundleUnavailable,
-    ResourceBundleFailedVerification,
-    PreparationFailed,
-    TunnelFailed,
-    ProtocolFailed,
-    ProtocolVersionMismatch,
-    VersionMismatch,
-    InvalidCatalog,
-    InvalidEvent,
-    IoFailed,
-    TimedOut,
-    OutputTooLarge,
-    ProcessExited,
-    HostKeyChanged,
-    HostKeyUnverified,
-    AuthenticationRefused,
-    HostUnreachable,
-    Cancelled,
-    SupervisorStopped,
-    CleanupRetentionLimitReached,
-    CleanupFailed,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RemoteConnectFailurePhase {
-    Capability,
-    Upload,
-    Preparation,
-    Launch,
-    Tunnel,
-    Authentication,
-    Catalog,
-    Shutdown,
-}
-impl From<shared_errors::RemoteConnectPhase> for RemoteConnectFailurePhase {
-    fn from(value: shared_errors::RemoteConnectPhase) -> Self {
-        use shared_errors::RemoteConnectPhase as Phase;
-        match value {
-            Phase::Capability => Self::Capability,
-            Phase::Upload => Self::Upload,
-            Phase::Preparation => Self::Preparation,
-            Phase::Launch => Self::Launch,
-            Phase::Tunnel => Self::Tunnel,
-            Phase::Authentication => Self::Authentication,
-            Phase::Catalog => Self::Catalog,
-            Phase::Shutdown => Self::Shutdown,
-        }
-    }
-}
 const MILLIS_PER_SECOND: u64 = 1000;
 pub fn duration_ms(value: std::time::Duration) -> u64 {
     value
@@ -502,182 +439,6 @@ pub fn duration_ms(value: std::time::Duration) -> u64 {
         .saturating_mul(MILLIS_PER_SECOND)
         .saturating_add(u64::from(value.subsec_millis()))
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteConnectFailure {
-    schema_version: u16,
-    code: RemoteConnectFailureCode,
-    phase: Option<RemoteConnectFailurePhase>,
-    exit_code: Option<i32>,
-    cleanup_code: Option<RemoteConnectFailureCode>,
-    staging_path: Option<String>,
-    host: Option<String>,
-    elapsed_ms: Option<u64>,
-    budget_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    server_version: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_version: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    artifact_target: Option<String>,
-}
-impl RemoteConnectFailure {
-    pub fn from_error(error: &Error) -> Self {
-        use RemoteConnectFailureCode as Code;
-        use RemoteConnectFailurePhase as Phase;
-        let (code, phase) = match error {
-            Error::InvalidIntent { .. } => (Code::InvalidIntent, None),
-            Error::InputTooLarge => (Code::InputTooLarge, None),
-            Error::UnsupportedHost => (Code::UnsupportedHost, Some(Phase::Capability)),
-            Error::AppArmorProfileUnavailable { .. } => {
-                (Code::AppArmorProfileUnavailable, Some(Phase::Launch))
-            }
-            Error::ResourceDirectoryUnavailable { .. } => {
-                (Code::ResourceDirectoryUnavailable, Some(Phase::Launch))
-            }
-            Error::ConsentMissing => (Code::ConsentMissing, None),
-            Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
-            Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
-            Error::ResourceBundleUnavailable => {
-                (Code::ResourceBundleUnavailable, Some(Phase::Upload))
-            }
-            Error::ResourceBundleFailedVerification => {
-                (Code::ResourceBundleFailedVerification, Some(Phase::Upload))
-            }
-            Error::InvalidSshPort { .. } => (Code::InvalidSshPort, Some(Phase::Capability)),
-            Error::Artifact(_) => (Code::ArtifactRejected, None),
-            Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),
-            Error::Tunnel(shared_errors::SshTunnelError::StartTimeout) => {
-                (Code::TimedOut, Some(Phase::Tunnel))
-            }
-            Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Tunnel)),
-            Error::Protocol(
-                shared_errors::Error::RemoteDaemonArtifactUnavailable { .. }
-                | shared_errors::Error::RemoteDaemonArtifactMissing { .. },
-            ) => (Code::ArtifactUnavailable, None),
-            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible { .. }) => {
-                (Code::ArtifactIncompatible, None)
-            }
-            Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch { .. }) => {
-                (Code::ProtocolVersionMismatch, None)
-            }
-            Error::Protocol(_) => (Code::ProtocolFailed, None),
-            Error::VersionMismatch => (Code::VersionMismatch, Some(Phase::Catalog)),
-            Error::InvalidCatalog => (Code::InvalidCatalog, Some(Phase::Catalog)),
-            Error::InvalidEvent => (Code::InvalidEvent, None),
-            Error::Io { phase, .. } => (Code::IoFailed, Some((*phase).into())),
-            Error::Timeout { phase, .. } => (Code::TimedOut, Some((*phase).into())),
-            Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
-            Error::Exited { phase, .. } | Error::SessionFailed { phase, .. } => {
-                (Code::ProcessExited, Some((*phase).into()))
-            }
-            Error::LauncherExited => (Code::ProcessExited, Some(Phase::Launch)),
-            Error::HostKeyChanged { phase } => (Code::HostKeyChanged, Some((*phase).into())),
-            Error::HostKeyUnverified { phase } => (Code::HostKeyUnverified, Some((*phase).into())),
-            Error::AuthenticationRefused { phase } => {
-                (Code::AuthenticationRefused, Some((*phase).into()))
-            }
-            Error::HostUnreachable { phase } => (Code::HostUnreachable, Some((*phase).into())),
-            Error::Cancelled => (Code::Cancelled, None),
-            Error::SupervisorStopped => (Code::SupervisorStopped, None),
-            Error::CleanupRetentionLimitReached => (Code::CleanupRetentionLimitReached, None),
-            Error::CleanupFailed { primary, cleanup } => {
-                let mut failure = Self::from_error(primary);
-                let secondary = Self::from_error(cleanup);
-                failure.cleanup_code = Some(secondary.code);
-                failure.staging_path = secondary.staging_path.or(failure.staging_path);
-                return failure;
-            }
-            Error::ResourceStagingFailed { phase, source, .. } => {
-                let mut failure = Self::from_error(source);
-                failure.phase = Some((*phase).into());
-                return failure;
-            }
-            Error::StagingCleanup { path, source } => {
-                let mut failure = Self::from_error(source);
-                failure.staging_path = Some(path.clone());
-                return failure;
-            }
-            Error::Diagnosed { diagnostics, source } => {
-                let mut failure = Self::from_error(source);
-                failure.host = Some(diagnostics.host.clone());
-                failure.elapsed_ms = Some(duration_ms(diagnostics.elapsed));
-                failure.budget_ms = diagnostics.budget.map(duration_ms);
-                return failure;
-            }
-        };
-        let exit_code = match error {
-            Error::Exited { code, .. } => *code,
-            _ => None,
-        };
-        let (server_version, client_version) = match error {
-            Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch {
-                server_version,
-                client_version,
-            }) => (Some(*server_version), Some(*client_version)),
-            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
-                protocol_mismatch: Some(mismatch),
-                ..
-            }) => (Some(mismatch.found), Some(mismatch.expected)),
-            _ => (None, None),
-        };
-        let artifact_target = match error {
-            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible {
-                target,
-                ..
-            }) => Some(target.clone()),
-            _ => None,
-        };
-        Self {
-            schema_version: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
-            code,
-            phase,
-            exit_code,
-            cleanup_code: None,
-            staging_path: None,
-            host: None,
-            elapsed_ms: None,
-            budget_ms: None,
-            server_version,
-            client_version,
-            artifact_target,
-        }
-    }
-    pub fn code(&self) -> RemoteConnectFailureCode {
-        self.code
-    }
-    pub fn phase(&self) -> Option<RemoteConnectFailurePhase> {
-        self.phase
-    }
-    pub fn exit_code(&self) -> Option<i32> {
-        self.exit_code
-    }
-    pub fn cleanup_code(&self) -> Option<RemoteConnectFailureCode> {
-        self.cleanup_code
-    }
-    pub fn staging_path(&self) -> Option<&str> {
-        self.staging_path.as_deref()
-    }
-    pub fn host(&self) -> Option<&str> {
-        self.host.as_deref()
-    }
-    pub fn elapsed_ms(&self) -> Option<u64> {
-        self.elapsed_ms
-    }
-    pub fn budget_ms(&self) -> Option<u64> {
-        self.budget_ms
-    }
-    pub fn server_version(&self) -> Option<u16> {
-        self.server_version
-    }
-    pub fn client_version(&self) -> Option<u16> {
-        self.client_version
-    }
-    pub fn artifact_target(&self) -> Option<&str> {
-        self.artifact_target.as_deref()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigHost {

@@ -378,8 +378,8 @@ pub const JOB_PUBLISHING_AGENT_RUN: &str = "Opening local pull request";
 pub const AGENT_RUNS_PUBLISH_GROUP: &str = "agent-runs-publish";
 pub const AGENT_RUNS_PUBLISH_FAILED: &str = "The local pull request could not be opened";
 pub const AGENT_RUNS_PUBLISHED: &str = "Local pull request opened or revised.";
-pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but its review index \
-     could not be saved. Publish again to repair it.";
+pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but it changed again during \
+     publishing. Check it before you publish again.";
 pub const AGENT_RUNS_PUBLISH_UNAVAILABLE: &str =
     "The committed agent result is no longer available.";
 pub const AGENT_RUNS_PUBLISH_REFUSED: &str =

@@ -120,6 +120,13 @@ async fn actual_frame_bound_receipt_launch_and_eof_preserve_installed_artifact()
     assert!(fixture.stages().is_empty());
 }
 
+fn cleanup_root(error: &shared_errors::RemoteConnectError) -> &shared_errors::RemoteConnectError {
+    match error.without_diagnostics() {
+        shared_errors::RemoteConnectError::StagingCleanup { source, .. } => cleanup_root(source),
+        other => other,
+    }
+}
+
 #[tokio::test]
 async fn lost_unbound_and_nonzero_receipts_preserve_unconfirmed_runtime() {
     let mut outcomes = Vec::new();
@@ -130,15 +137,11 @@ async fn lost_unbound_and_nonzero_receipts_preserve_unconfirmed_runtime() {
             Ok(_) => panic!("unconfirmed receipt cannot launch"),
             Err(error) => error,
         };
-        let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
-        assert_ne!(
-            public.code(),
-            shared_types::remote_connect::RemoteConnectFailureCode::CleanupFailed
-        );
-        assert_eq!(
-            public.cleanup_code(),
-            Some(shared_types::remote_connect::RemoteConnectFailureCode::IoFailed)
-        );
+        assert!(matches!(
+            error.without_diagnostics(),
+            shared_errors::RemoteConnectError::CleanupFailed { cleanup, .. }
+                if matches!(cleanup_root(cleanup), shared_errors::RemoteConnectError::Io { .. })
+        ));
         assert!(uncertain(&error));
         assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 2);
         assert!(!fixture.root.path().join("serving").exists());

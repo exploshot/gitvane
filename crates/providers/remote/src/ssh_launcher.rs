@@ -516,7 +516,7 @@ fn command(
     let resources = Path::new(receipt.executable_path()).parent().ok_or(invalid("resource"))?;
     safe_path(resources, "resource")?;
     let resources = resources.to_str().ok_or(invalid("resource"))?;
-    let mut command = Command::new(&config.ssh_binary);
+    let mut command = Command::from(shared_types::child_environment::command(&config.ssh_binary));
     add_hardened_arguments(&mut command);
     if let Some(host) = &config.pinned_host {
         add_pinned_host(

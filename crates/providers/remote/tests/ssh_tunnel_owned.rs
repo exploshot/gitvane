@@ -32,10 +32,9 @@ async fn owned_open_reports_changed_host_key_without_retrying_ssh() {
         Ok(_) => panic!("changed host key must block tunnel startup"),
         Err(error) => error,
     };
-    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
-    assert_eq!(
-        public.code(),
-        shared_types::remote_connect::RemoteConnectFailureCode::HostKeyChanged
-    );
+    assert!(matches!(
+        error.without_diagnostics(),
+        shared_errors::RemoteConnectError::HostKeyChanged { .. }
+    ));
     assert_eq!(fs::read_to_string(root.path().join("calls")).unwrap().lines().count(), 1);
 }

@@ -1,4 +1,6 @@
 use super::*;
+use std::sync::atomic::AtomicBool;
+use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 impl RepositoryRuntime {
     pub fn with_preview(mut self, store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
@@ -78,6 +80,30 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(move |service, dashboard| {
             preview_host::edit(service, dashboard, path, identity, edit)
+        })
+    }
+
+    pub fn preview_copy_configuration(
+        &self,
+        path: PathBuf,
+        source: PreviewIdentity,
+        target: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::copy_configuration(service, dashboard, path, source, target)
+        })
+    }
+
+    pub fn preview_file_routes(
+        &self,
+        path: PathBuf,
+        revision: String,
+        source_prefix: String,
+        file: String,
+        cancel: Arc<AtomicBool>,
+    ) -> RuntimeFuture<PreviewFileRoutes> {
+        self.preview_operation(move |service, _| {
+            preview_host::file_routes(service, path, revision, source_prefix, file, cancel)
         })
     }
 

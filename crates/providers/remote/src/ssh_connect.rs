@@ -94,6 +94,9 @@ where
         }
         Ok(report)
     }
+    pub fn parts(&self) -> Result<&RemoteConnectionParts<P, R>> {
+        self.parts.as_ref().ok_or(Error::SupervisorStopped)
+    }
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
     }

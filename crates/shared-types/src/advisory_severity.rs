@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use crate::cvss4;
 use crate::dependency_insights::{AdvisorySeverity, AdvisorySeverityScale};
 
 const CVSS3_PREFIXES: [&str; 2] = ["CVSS:3.0/", "CVSS:3.1/"];
@@ -53,10 +54,13 @@ pub fn outranks(next: &AdvisorySeverity, current: &AdvisorySeverity) -> bool {
     }
 }
 
-fn score(severity: &AdvisorySeverity) -> Option<f64> {
+pub fn score(severity: &AdvisorySeverity) -> Option<f64> {
     match severity {
         AdvisorySeverity::Known { scale: AdvisorySeverityScale::Cvss3, vector } => {
             cvss3_score(vector)
+        }
+        AdvisorySeverity::Known { scale: AdvisorySeverityScale::Cvss4, vector } => {
+            cvss4::score(vector)
         }
         AdvisorySeverity::Known { .. } | AdvisorySeverity::Unavailable => None,
     }

@@ -30,8 +30,12 @@ impl Fixture {
     }
 
     fn save_stash(&self) -> Result<shared_types::StashEntry, Error> {
-        let request =
-            StashSaveRequest { message: None, include_untracked: false, keep_index: false };
+        let request = StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+            paths: Vec::new(),
+        };
         git_engine::save_stash(&self.path_argument(), &request)
     }
 }

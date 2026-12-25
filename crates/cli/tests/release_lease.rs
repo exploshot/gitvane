@@ -273,19 +273,15 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
 #[test]
 fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
     if std::env::var_os(FORKED_INSTALL_TEST_CHILD).is_none() {
+        let test = test_support::this_test();
         let output = retry_executable_file_busy(|| {
-            Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "release_lease::direct_process_with_deleted_release_reexecs_current_before_helper_use",
-                    "--nocapture",
-                ])
+            test_support::test_process(&test)
+                .arg("--nocapture")
                 .env(FORKED_INSTALL_TEST_CHILD, "1")
                 .output()
         })
         .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        test_support::assert_one_test_ran(&output);
         return;
     }
     let root = tempfile::tempdir().unwrap();

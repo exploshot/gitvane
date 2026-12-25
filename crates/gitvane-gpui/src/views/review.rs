@@ -4,6 +4,7 @@ mod file_diff;
 mod loading;
 mod rendering;
 
+use super::pull_request_preview::PreviewPreflightRefreshed;
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -91,7 +92,7 @@ use crate::organisms::{
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture, on_keychain_answer};
 use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
@@ -203,7 +204,7 @@ pub struct ReviewView {
     loading: bool,
     linked: Option<LinkedRepository>,
     noticed: HashSet<&'static str>,
-    credential_pending: bool,
+    blocked: Option<CredentialStoreUnavailableReason>,
     overflow_open: bool,
     verdict_menu_open: bool,
     issue_read: u64,
@@ -235,6 +236,7 @@ pub struct ReviewView {
     bar: PullRequestBarState,
     repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
+    preflight_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
     blame: BlameModel,
@@ -340,7 +342,7 @@ impl ReviewView {
             loading: false,
             linked: None,
             noticed: HashSet::new(),
-            credential_pending: false,
+            blocked: None,
             overflow_open: false,
             verdict_menu_open: false,
             issue_read: 0,
@@ -372,6 +374,7 @@ impl ReviewView {
             bar: PullRequestBarState::default(),
             repository: None,
             repository_watch: None,
+            preflight_watch: None,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
             blame: BlameModel::default(),
@@ -385,6 +388,11 @@ impl ReviewView {
         if let Some(feed) = cx.try_global::<SharedReviewFeed>().map(|shared| shared.feed.clone()) {
             cx.observe(&feed, |view, _, cx| view.load_automatic_review(cx)).detach();
         }
+        on_keychain_answer(cx, |view: &mut Self, cx| {
+            if view.blocked.is_some() {
+                view.load(cx);
+            }
+        });
         cx.on_release(|view, cx| {
             if let Some(key) = view.snapshot_key.take() {
                 view.close_snapshot_stream(&key, cx);
@@ -1404,6 +1412,11 @@ impl ReviewView {
             }
             cx.notify();
         }));
+        let host = repository.read(cx).preview_host.clone();
+        self.preflight_watch =
+            Some(cx.subscribe(&host, |view, _, _: &PreviewPreflightRefreshed, cx| {
+                view.probe_preview_runtime(cx)
+            }));
         self.repository = Some(repository.downgrade());
         self.share_reviewed_files(cx);
         cx.notify();
@@ -1882,6 +1895,7 @@ impl ReviewView {
             }
             ReviewAction::CancelDeleteProviderPending => self.confirming_pending_delete = false,
             ReviewAction::CancelDraftComment => self.cancel_draft_composer(cx),
+            ReviewAction::RetrySignIn => self.retry_sign_in(cx),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),

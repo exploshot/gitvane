@@ -111,7 +111,7 @@ impl RepositoryView {
 
     fn discard_prompt_checkout_current(&self, prompt: &DiscardSaveRequired) -> bool {
         match &prompt.retry {
-            DiscardRetry::Plan(_) => self.path == prompt.path,
+            DiscardRetry::Plan(_) => [&self.path, &self.shown_path()].contains(&&prompt.path),
             DiscardRetry::Mutation(_) => self.shown_path() == prompt.path,
         }
     }
@@ -132,7 +132,7 @@ impl RepositoryView {
                 return;
             }
             match prompt.retry {
-                DiscardRetry::Plan(plan) => self.spawn_plan(plan, cx),
+                DiscardRetry::Plan(plan) => self.spawn_plan_at(prompt.path, plan, cx),
                 DiscardRetry::Mutation(mutation) => self.run_mutation(mutation, None, cx),
             }
         }

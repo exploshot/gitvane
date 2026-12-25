@@ -1,3 +1,4 @@
+use super::git::loss_text;
 use crate::commands::integrate::{self, IntegrateCommand};
 use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::Target;
@@ -6,7 +7,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use shared_types::{
     AgentLeaseStatus, BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest,
-    BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
+    BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest, DestructiveOperation,
 };
 use std::collections::HashSet;
 use std::io::IsTerminal;
@@ -957,9 +958,13 @@ async fn create(
 
 async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {
     let request = BranchDeleteRequest { branch_name: name.clone(), force, expected_tip_oid: None };
+    let operation =
+        DestructiveOperation::DeleteBranches { branch_names: vec![name.clone()], remote: None };
+    let loss = loss_text(target, operation).await;
     let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
     expect_mutation!(&result, DeleteBranch(()), DELETE_COMMAND);
-    Output::new(DELETE_COMMAND, &result, views::branch_deleted(&name))
+    let output = Output::new(DELETE_COMMAND, &result, views::branch_deleted(&name))?;
+    Ok(output.with_warning(Some(loss)))
 }
 
 async fn rename(target: &Target, old_name: String, new_name: String) -> Result<Output, Failure> {

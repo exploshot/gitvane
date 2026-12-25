@@ -11,6 +11,7 @@ use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
 use workspace_runtime::preview_guest_layers::required_layers;
+use workspace_runtime::preview_routes::RouteIndex;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -161,4 +162,53 @@ fn unknown_keys_schema_mismatches_and_outside_paths_are_rejected() {
             "{name}"
         );
     }
+}
+
+fn routes(files: &[(&str, &str)], changed: &str) -> Vec<(String, bool)> {
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, files);
+    let path = directory.path().to_str().expect("path");
+    RouteIndex::read(path, &revision, "web/", &|| Ok(()))
+        .expect("routes")
+        .showing(changed)
+        .routes
+        .into_iter()
+        .map(|found| (found.route, found.openable))
+        .collect()
+}
+
+#[test]
+fn a_changed_file_leads_to_the_route_files_that_import_it() {
+    let next = [
+        ("web/package.json", r#"{"dependencies":{"next":"15"}}"#),
+        ("web/src/components/Card.tsx", "export const Card = () => null"),
+        ("web/src/components/index.ts", "export * from './Card'"),
+        ("web/src/app/(shop)/cart/page.tsx", "import { Card } from '@/components'"),
+        ("web/src/app/items/[id]/page.tsx", "import { Card } from '../../../components/Card'"),
+    ];
+    assert_eq!(
+        routes(&next, "web/src/components/Card.tsx"),
+        [("/cart".to_owned(), true), ("/items/[id]".to_owned(), false)]
+    );
+    let svelte = [
+        ("web/package.json", r#"{"devDependencies":{"@sveltejs/kit":"2"}}"#),
+        ("web/src/lib/Card.svelte", "<p>card</p>"),
+        (
+            "web/src/routes/about/+page.svelte",
+            "<script>import Card from '$lib/Card.svelte'</script>",
+        ),
+    ];
+    assert_eq!(routes(&svelte, "web/src/lib/Card.svelte"), [("/about".to_owned(), true)]);
+    let nuxt = [
+        ("web/package.json", r#"{"dependencies":{"nuxt":"3"}}"#),
+        ("web/components/shop/Card.vue", "<template><p/></template>"),
+        ("web/pages/index.vue", "<template><shop-card /></template>"),
+    ];
+    assert_eq!(routes(&nuxt, "web/components/shop/Card.vue"), [("/".to_owned(), true)]);
+    assert!(routes(&nuxt, "server/main.rs").is_empty());
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &nuxt);
+    let path = directory.path().to_str().expect("path");
+    let cancelled = || Err(shared_errors::Error::ReviewAnalysisCancelled);
+    RouteIndex::read(path, &revision, "web/", &cancelled).expect_err("a cancelled read ends");
 }

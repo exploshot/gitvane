@@ -19,15 +19,14 @@ use shared_types::agent_tooling::CliSessionId;
 use shared_types::automatic_review::{AutomaticReviewTask, ReviewPass};
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
 const OWNER: &str = "guard-run-owner";
-const LEASE_CHILD_TEST: &str =
-    "agent_runs::run_guards::stale_active_frame_does_not_prove_owner_liveness";
+const LEASE_CHILD_TEST: &str = "stale_active_frame_does_not_prove_owner_liveness";
 const LEASE_CHILD_PATH: &str = "GITVANE_GUARD_LEASE_PATH";
 const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
@@ -170,8 +169,8 @@ fn hold_lease_until_killed(path: PathBuf) {
 }
 
 fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
-    let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", LEASE_CHILD_TEST, "--nocapture"])
+    let mut child = git_fixtures::test_process(&git_fixtures::sibling_test(LEASE_CHILD_TEST))
+        .arg("--nocapture")
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())
         .stdin(Stdio::piped())

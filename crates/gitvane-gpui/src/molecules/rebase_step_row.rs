@@ -21,8 +21,8 @@ use crate::model::{
     action_label,
 };
 use crate::molecules::{
-    DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, sha_text, subject_text,
-    when_text,
+    DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, open_on_arrows, sha_text,
+    subject_text, when_text,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -86,11 +86,15 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         on_drop,
     } = handlers;
     let columns = GraphColumns::default();
+    let on_menu = Rc::new(on_menu);
+    let opener = Rc::clone(&on_menu);
     let trigger =
         secondary_button(rebase_step_id(row.index), row.label, move |event, window, cx| {
             cx.stop_propagation();
             on_menu(event, window, cx)
         });
+    let trigger =
+        open_on_arrows(trigger, row.menu_open, move |event, window, cx| opener(event, window, cx));
     let menu = row.menu_open.then(|| action_menu(row.index, &on_pick));
     let note = if row.dropped {
         Some(copy::REBASE_DROPPED_NOTE)

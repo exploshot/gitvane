@@ -114,6 +114,16 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     }
 }
 
+pub const REVIEW_FILE_LOCAL: &str = "Local comparison";
+
+pub fn review_local_comments_refused(paths: &[&str]) -> String {
+    format!(
+        "The provider refused the comments. It may not accept comments on files that only the \
+         local comparison lists: {}",
+        paths.join(", ")
+    )
+}
+
 pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
 pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";
 pub const REVIEW_SUBMIT_UNCONFIRMED: &str = "The provider did not confirm the review";

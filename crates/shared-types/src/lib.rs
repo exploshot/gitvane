@@ -26,6 +26,8 @@ pub mod agent_run_metrics;
 pub mod agent_runtime;
 pub mod companion;
 pub mod conflict_agent;
+mod cvss4;
+mod cvss4_scores;
 pub mod relay_space;
 pub mod review_target;
 pub use conflict_agent::{
@@ -55,11 +57,10 @@ pub use agent_runtime::{
 };
 pub use agent_tooling::{
     AgentProposalDraftRef, AgentRole, AgentStreamEvent, CliSessionId, GitVaneTool, LimitKind,
-    LimitSignal, McpServerActivation, McpServerStatus, ModelLane, ModelProvenance,
-    PositiveTimestamp, ResetTime, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    SavedToolApproval, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallOutput,
-    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
-    ToolingConfigurationStatus,
+    LimitSignal, McpServerActivation, McpServerStatus, ModelLane, PositiveTimestamp, ResetTime,
+    RoleToolTemplate, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApproval,
+    ToolApprovalScope, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision,
+    ToolDecisionSource, ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
 pub use microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
@@ -68,6 +69,7 @@ pub use microvm::{
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
 pub mod check_outcome;
+pub mod child_environment;
 pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
@@ -137,17 +139,16 @@ pub mod review_marks;
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 pub use local_checks::*;
 pub use local_merge::{
-    LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest,
 };
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, LocalCommitOid,
     LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome,
     LocalPullRequestCreateRefusal, LocalPullRequestDiff, LocalPullRequestDiffRefusal,
-    LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRecord,
-    LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState,
-    LocalRepositoryIdentity, LocalReviewUnreadableCause, ReadLocalPullRequestDiffOutcome,
-    ReadLocalPullRequestDiffRequest,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    LocalReviewUnreadableCause, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 pub use local_review_threads::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,
@@ -517,7 +518,7 @@ pub struct CommitGraph {
     pub layout: Vec<GraphLayoutRow>,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RefKind {
     LocalBranch,
@@ -2139,6 +2140,30 @@ pub enum DestructiveOperation {
         #[serde(rename = "branchName")]
         branch_name: String,
     },
+    DeleteBranches {
+        #[serde(rename = "branchNames")]
+        branch_names: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote: Option<String>,
+    },
+    DeleteTag {
+        name: String,
+    },
+    DropStash {
+        oid: String,
+    },
+    DiscardFiles {
+        paths: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum DeletionLoss {
+    Branches { merged: Option<bool>, published: bool },
+    Tag { commit_reachable: Option<bool> },
+    Stash { files: usize, only_copy: bool },
+    Files { files: usize, bytes: u64, unsaved: usize },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -2155,6 +2180,10 @@ pub enum ConsequenceBlocker {
         branch_name: String,
         #[serde(rename = "checkedRef")]
         checked_ref: String,
+    },
+    BranchMergeUnknown {
+        #[serde(rename = "branchName")]
+        branch_name: String,
     },
     DirtyWorktree,
     NestedRepository {
@@ -2184,6 +2213,79 @@ pub struct OperationConsequence {
     pub blockers: Vec<ConsequenceBlocker>,
     #[serde(default)]
     pub remote_rewrite: Option<RemoteRewrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss: Option<DeletionLoss>,
+}
+
+impl OperationConsequence {
+    pub fn unchanged(operation: DestructiveOperation) -> Self {
+        Self {
+            operation,
+            discarded_commits: Vec::new(),
+            deleted_refs: Vec::new(),
+            discarded_paths: Vec::new(),
+            changed_paths: Vec::new(),
+            removed_worktree_paths: Vec::new(),
+            truncated: false,
+            blockers: Vec::new(),
+            remote_rewrite: None,
+            loss: None,
+        }
+    }
+
+    pub fn loss_sentences(&self) -> Vec<String> {
+        let Some(loss) = &self.loss else {
+            return Vec::new();
+        };
+        let at_least = if self.truncated { "At least " } else { "" };
+        match loss {
+            DeletionLoss::Branches { merged, published } => vec![
+                match self.discarded_commits.len() {
+                    0 => "No commits are lost: another branch, tag or HEAD keeps them.".to_owned(),
+                    lost => {
+                        format!("{at_least}{lost} commit(s) would be reachable from nowhere else.")
+                    }
+                },
+                match merged {
+                    Some(true) => "Merged: yes.",
+                    Some(false) => "Merged: no.",
+                    None => "Merged: not known.",
+                }
+                .to_owned(),
+                if *published { "Published: yes." } else { "Published: no." }.to_owned(),
+            ],
+            DeletionLoss::Tag { commit_reachable } => vec![
+                match commit_reachable {
+                    Some(true) => "The tagged commit stays reachable without this tag.",
+                    Some(false) => "Nothing else reaches the tagged commit.",
+                    None => "Whether the tagged object stays reachable is not known.",
+                }
+                .to_owned(),
+            ],
+            DeletionLoss::Stash { files, only_copy } => vec![
+                format!("{at_least}{files} file(s) are in this stash."),
+                if *only_copy {
+                    "No branch or tag holds these changes: this is the only copy."
+                } else {
+                    "A branch or tag also holds this commit."
+                }
+                .to_owned(),
+            ],
+            DeletionLoss::Files { files, bytes, unsaved } => vec![
+                format!("{at_least}{files} file(s), {bytes} bytes on disk."),
+                match *unsaved {
+                    0 => "A copy is kept under Discarded changes.".to_owned(),
+                    lost if lost == *files => {
+                        format!("No copy can be kept: {lost} file(s) would be gone for good.")
+                    }
+                    lost => format!(
+                        "{lost} file(s) cannot be saved and would be gone for good; a copy of \
+                         the rest is kept under Discarded changes."
+                    ),
+                },
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2299,9 +2401,6 @@ pub use feedback::{
     FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackLogPreview,
     FeedbackReceipt, FeedbackReporter,
 };
-
-mod youtrack;
-pub use youtrack::IssuePreviewDto;
 
 mod issue_source;
 mod issue_tracker;

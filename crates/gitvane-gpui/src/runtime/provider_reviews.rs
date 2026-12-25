@@ -1,6 +1,30 @@
 use super::*;
 
 impl RepositoryRuntime {
+    pub fn reread_provider_accounts(&self) -> RuntimeFuture<ProviderAccountListing> {
+        self.on_providers(
+            |providers| async move { providers?.environment.provider().restore().await },
+        )
+    }
+
+    pub fn ask_keychain_again(&self) -> RuntimeFuture<()> {
+        self.on_providers(|providers| async move {
+            ask_keychain_again()?;
+            providers?.environment.provider().restore().await?;
+            announce_keychain_answer();
+            Ok(())
+        })
+    }
+
+    pub fn set_sign_ins_aside(&self) -> RuntimeFuture<()> {
+        self.on_providers(|providers| async move {
+            set_unopened_sign_ins_aside().await?;
+            providers?.environment.provider().restore().await?;
+            announce_keychain_answer();
+            Ok(())
+        })
+    }
+
     pub fn forge_repositories(
         &self,
         connection_id: String,
@@ -836,7 +860,6 @@ impl RepositoryRuntime {
         draft: LocalPullRequestDraft,
     ) -> RuntimeFuture<()> {
         self.on_session(move |session| async move {
-            let store = session.store();
             let id = LocalPullRequestId::new(format!(
                 "{LOCAL_PR_ID_PREFIX}{}",
                 store::RecordId::generate()?.as_str()
@@ -850,12 +873,11 @@ impl RepositoryRuntime {
             };
             let outcome = session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::create(
+                    local_review_quality::create(
                         &canonical,
-                        &store,
                         request,
                         GitEnvironmentPolicy::ScrubInherited,
-                    ))
+                    )
                 })
                 .await?;
             match outcome {

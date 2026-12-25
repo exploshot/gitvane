@@ -1,4 +1,3 @@
-use bincode::Options;
 use redb::ReadableDatabase;
 use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
 use sha2::{Digest, Sha256};
@@ -93,20 +92,22 @@ fn repository_key(repository_id: &str) -> Result<[u8; 32], Error> {
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T, Error> {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(limit)
-        .reject_trailing_bytes()
-        .deserialize(bytes)
-        .map_err(failure)
+    crate::bounded_record_codec::decode(
+        bytes,
+        limit,
+        OPERATION,
+        GRAPH_DATE_CACHE_TABLE.name(),
+        "graph insight record exceeds its byte limit",
+    )
 }
 
 fn encode<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, Error> {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(MAX_DATE_INDEX_BYTES)
-        .serialize(value)
-        .map_err(failure)
+    crate::bounded_record_codec::encode(
+        value,
+        MAX_DATE_INDEX_BYTES,
+        OPERATION,
+        GRAPH_DATE_CACHE_TABLE.name(),
+    )
 }
 
 fn load_date_index(

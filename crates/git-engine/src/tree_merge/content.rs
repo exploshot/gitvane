@@ -58,6 +58,7 @@ pub(crate) fn driver_command(repo: &Repository, name: &str) -> Result<Option<Str
 
 pub(super) const MODE_BLOB: i32 = 0o100644;
 pub(super) const MODE_EXECUTABLE: i32 = 0o100755;
+pub(super) const MODE_COMMIT: i32 = 0o160000;
 pub(super) const MODE_TREE: i32 = 0o40000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

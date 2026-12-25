@@ -151,6 +151,14 @@ pub(crate) fn reset_to(
 ) -> Result<(), Error> {
     let head_ref_name = head_reference_name(repo)?;
     let old = resolve_old_tip(repo, &head_ref_name)?;
+    match kind {
+        ResetKind::Soft => {}
+        ResetKind::Mixed => reset_index_to(repo, policy, target)?,
+        ResetKind::Hard => {
+            reset_worktree_to(repo, policy, target)?;
+            reset_index_to(repo, policy, target)?;
+        }
+    }
     crate::operation_state::write_worktree_ref(
         repo,
         policy,
@@ -162,16 +170,7 @@ pub(crate) fn reset_to(
         Some(oid) => oid,
         None => old,
     };
-    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)?;
-    match kind {
-        ResetKind::Soft => {}
-        ResetKind::Mixed => reset_index_to(repo, policy, target)?,
-        ResetKind::Hard => {
-            reset_worktree_to(repo, policy, target)?;
-            reset_index_to(repo, policy, target)?;
-        }
-    }
-    Ok(())
+    update_ref(repo, policy, &head_ref_name, Some(target), expected, &message)
 }
 
 pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), Error> {

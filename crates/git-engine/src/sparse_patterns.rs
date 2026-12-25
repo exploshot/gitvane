@@ -9,6 +9,7 @@ const SPARSE_CHECKOUT_FILE: &str = "info/sparse-checkout";
 const MAX_SPARSE_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const SPARSE_FILE_TOO_LARGE: &str = "sparse-checkout pattern file is too large";
 const SPARSE_FILE_UNREADABLE: &str = "sparse-checkout pattern file is unreadable";
+const DOUBLE_STAR: &[u8] = b"**";
 
 #[derive(Debug)]
 pub(crate) struct SparsePatterns {
@@ -21,7 +22,27 @@ struct Pattern {
     negated: bool,
     directory_only: bool,
     anchored: bool,
-    segments: Vec<Vec<u8>>,
+    segments: Vec<Segment>,
+}
+
+#[derive(Debug)]
+enum Segment {
+    DoubleStar,
+    Tokens(Vec<Token>),
+}
+
+#[derive(Debug, Clone)]
+enum Token {
+    Literal(u8),
+    AnyChar,
+    Star,
+    Class { negated: bool, items: Vec<ClassItem> },
+}
+
+#[derive(Debug, Clone)]
+enum ClassItem {
+    Char(u8),
+    Range(u8, u8),
 }
 
 impl SparsePatterns {
@@ -91,10 +112,11 @@ fn read_bounded(path: &std::path::Path) -> Result<Option<String>, Error> {
 
 fn parse_line(line: &str) -> Option<Pattern> {
     let line = line.trim_end_matches(['\r', '\n']);
+    let line = trim_trailing_unescaped_spaces(line);
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let mut rest = line;
+    let mut rest = line.as_str();
     let negated = if let Some(stripped) = rest.strip_prefix('!') {
         rest = stripped;
         true
@@ -106,13 +128,127 @@ fn parse_line(line: &str) -> Option<Pattern> {
     }
     let directory_only = rest.ends_with('/') && rest.len() > 1;
     let body = if directory_only { &rest[..rest.len() - 1] } else { rest };
-    let anchored = body.contains('/');
+    let anchored = unescaped_contains_slash(body);
     let body = match body.strip_prefix('/') {
         Some(stripped) => stripped,
         None => body,
     };
-    let segments = body.split('/').map(|segment| segment.as_bytes().to_vec()).collect();
+    let segments = body.split('/').map(|segment| parse_segment(segment.as_bytes())).collect();
     Some(Pattern { negated, directory_only, anchored, segments })
+}
+
+fn trim_trailing_unescaped_spaces(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == b' ' {
+        let mut index = end - 1;
+        let mut backslashes = 0usize;
+        while index > 0 && bytes[index - 1] == b'\\' {
+            backslashes += 1;
+            index -= 1;
+        }
+        if backslashes % 2 == 1 {
+            break;
+        }
+        end -= 1;
+    }
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+fn unescaped_contains_slash(body: &str) -> bool {
+    let bytes = body.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if index + 1 < bytes.len() => index += 2,
+            b'/' => return true,
+            _ => index += 1,
+        }
+    }
+    false
+}
+
+fn parse_segment(raw: &[u8]) -> Segment {
+    if raw == DOUBLE_STAR {
+        return Segment::DoubleStar;
+    }
+    Segment::Tokens(tokenize(raw))
+}
+
+fn tokenize(bytes: &[u8]) -> Vec<Token> {
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if index + 1 < bytes.len() => {
+                tokens.push(Token::Literal(bytes[index + 1]));
+                index += 2;
+            }
+            b'\\' => {
+                tokens.push(Token::Literal(b'\\'));
+                index += 1;
+            }
+            b'*' => {
+                tokens.push(Token::Star);
+                index += 1;
+                while index < bytes.len() && bytes[index] == b'*' {
+                    index += 1;
+                }
+            }
+            b'?' => {
+                tokens.push(Token::AnyChar);
+                index += 1;
+            }
+            b'[' => match parse_class(&bytes[index..]) {
+                Some((token, consumed)) => {
+                    tokens.push(token);
+                    index += consumed;
+                }
+                None => {
+                    tokens.push(Token::Literal(b'['));
+                    index += 1;
+                }
+            },
+            byte => {
+                tokens.push(Token::Literal(byte));
+                index += 1;
+            }
+        }
+    }
+    tokens
+}
+
+fn parse_class(bytes: &[u8]) -> Option<(Token, usize)> {
+    let mut index = 1usize;
+    let negated = matches!(bytes.get(index), Some(b'!') | Some(b'^'));
+    if negated {
+        index += 1;
+    }
+    let mut items = Vec::new();
+    let mut first = true;
+    loop {
+        let byte = *bytes.get(index)?;
+        if byte == b']' && !first {
+            index += 1;
+            break;
+        }
+        first = false;
+        if bytes.get(index + 1) == Some(&b'-') {
+            if let Some(&end) = bytes.get(index + 2) {
+                if end != b']' {
+                    items.push(ClassItem::Range(byte, end));
+                    index += 3;
+                    continue;
+                }
+            }
+        }
+        items.push(ClassItem::Char(byte));
+        index += 1;
+    }
+    if items.is_empty() {
+        return None;
+    }
+    Some((Token::Class { negated, items }, index))
 }
 
 fn split_segments(path: &[u8]) -> Vec<&[u8]> {
@@ -124,10 +260,17 @@ fn pattern_matches(pattern: &Pattern, path_segments: &[&[u8]]) -> bool {
         let segments: Vec<&[u8]> = pattern.segments.iter().map(Vec::as_slice).collect();
         segments_match(&segments, path_segments)
     } else {
-        let mut prefixed: Vec<&[u8]> = vec![DOUBLE_STAR];
-        prefixed.extend(pattern.segments.iter().map(Vec::as_slice));
-        segments_match(&prefixed, path_segments)
+        unanchored_match(&pattern.segments, path_segments)
     }
+}
+
+fn unanchored_match(segments: &[Segment], path_segments: &[&[u8]]) -> bool {
+    for start in 0..=path_segments.len() {
+        if segments_match(segments, &path_segments[start..]) {
+            return true;
+        }
+    }
+    false
 }
 
 fn ancestor_matches(pattern: &Pattern, path_segments: &[&[u8]]) -> bool {
@@ -139,40 +282,66 @@ fn ancestor_matches(pattern: &Pattern, path_segments: &[&[u8]]) -> bool {
     false
 }
 
-const DOUBLE_STAR: &[u8] = b"**";
-
-fn segments_match(pattern_segments: &[&[u8]], text_segments: &[&[u8]]) -> bool {
-    match pattern_segments.split_first() {
-        None => text_segments.is_empty(),
-        Some((segment, rest)) if *segment == DOUBLE_STAR => {
-            if segments_match(rest, text_segments) {
-                return true;
-            }
-            match text_segments.split_first() {
-                Some((_, tail)) => segments_match(pattern_segments, tail),
-                None => false,
-            }
+fn segments_match(pattern_segments: &[Segment], text_segments: &[&[u8]]) -> bool {
+    let pattern_len = pattern_segments.len();
+    let text_len = text_segments.len();
+    let mut table = vec![vec![false; text_len + 1]; pattern_len + 1];
+    table[0][0] = true;
+    for pattern_index in 1..=pattern_len {
+        if matches!(pattern_segments[pattern_index - 1], Segment::DoubleStar) {
+            table[pattern_index][0] = table[pattern_index - 1][0];
         }
-        Some((segment, rest)) => match text_segments.split_first() {
-            Some((candidate, tail)) => {
-                segment_matches(segment, candidate) && segments_match(rest, tail)
-            }
-            None => false,
-        },
     }
+    for pattern_index in 1..=pattern_len {
+        for text_index in 1..=text_len {
+            table[pattern_index][text_index] = match &pattern_segments[pattern_index - 1] {
+                Segment::DoubleStar => {
+                    table[pattern_index - 1][text_index] || table[pattern_index][text_index - 1]
+                }
+                Segment::Tokens(tokens) => {
+                    table[pattern_index - 1][text_index - 1]
+                        && segment_matches(tokens, text_segments[text_index - 1])
+                }
+            };
+        }
+    }
+    table[pattern_len][text_len]
 }
 
-fn segment_matches(pattern: &[u8], text: &[u8]) -> bool {
-    fn step(pattern: &[u8], text: &[u8]) -> bool {
-        match (pattern.first(), text.first()) {
-            (None, None) => true,
-            (Some(b'*'), _) => {
-                step(&pattern[1..], text) || (!text.is_empty() && step(pattern, &text[1..]))
-            }
-            (Some(b'?'), Some(_)) => step(&pattern[1..], &text[1..]),
-            (Some(expected), Some(found)) if expected == found => step(&pattern[1..], &text[1..]),
-            _ => false,
+fn segment_matches(tokens: &[Token], text: &[u8]) -> bool {
+    let token_len = tokens.len();
+    let text_len = text.len();
+    let mut table = vec![vec![false; text_len + 1]; token_len + 1];
+    table[0][0] = true;
+    for token_index in 1..=token_len {
+        if let Token::Star = tokens[token_index - 1] {
+            table[token_index][0] = table[token_index - 1][0];
         }
     }
-    step(pattern, text)
+    for token_index in 1..=token_len {
+        for text_index in 1..=text_len {
+            table[token_index][text_index] = match &tokens[token_index - 1] {
+                Token::Star => {
+                    table[token_index - 1][text_index] || table[token_index][text_index - 1]
+                }
+                Token::AnyChar => table[token_index - 1][text_index - 1],
+                Token::Literal(expected) => {
+                    table[token_index - 1][text_index - 1] && *expected == text[text_index - 1]
+                }
+                Token::Class { negated, items } => {
+                    table[token_index - 1][text_index - 1]
+                        && class_matches(items, *negated, text[text_index - 1])
+                }
+            };
+        }
+    }
+    table[token_len][text_len]
+}
+
+fn class_matches(items: &[ClassItem], negated: bool, byte: u8) -> bool {
+    let hit = items.iter().any(|item| match item {
+        ClassItem::Char(expected) => *expected == byte,
+        ClassItem::Range(low, high) => *low <= byte && byte <= *high,
+    });
+    hit != negated
 }

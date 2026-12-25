@@ -9,6 +9,7 @@ const MIN_SOURCE_FILES: usize = 1000;
 const TEST_CRATE: &str = "test-support";
 const UNRESOLVED: char = '\u{FFFD}';
 const PROCESS_TYPE: &str = "Command";
+const PROCESS_BUILDER: [&str; 2] = ["child_environment", "command"];
 const ARGUMENT_PARSER: &str = "clap";
 const SHELL_SCRIPT_FLAGS: [&str; 4] = ["-c", "-lc", "-ec", "-ic"];
 const PROGRAM_FIELDS: [&str; 2] = ["program", "script"];
@@ -26,7 +27,7 @@ const EXEC_FUNCTIONS: [&str; 11] = [
     "posix_spawnp",
 ];
 const WRAPPERS: [&str; 7] = ["!", "command", "do", "env", "exec", "then", "time"];
-const PROCESS_STARTS: [(&str, usize); 23] = [
+const PROCESS_STARTS: [(&str, usize); 24] = [
     ("agents/src/host_process.rs", 1),
     ("agents/src/microvm/linux.rs", 1),
     ("cli/src/commands/lease.rs", 1),
@@ -48,6 +49,7 @@ const PROCESS_STARTS: [(&str, usize); 23] = [
     ("providers/src/credential_helper.rs", 1),
     ("providers/src/git_config_credentials.rs", 1),
     ("providers/src/password_manager.rs", 1),
+    ("shared-types/src/child_environment.rs", 1),
     ("workspace-runtime/src/agent_run_microvm.rs", 1),
     ("workspace-runtime/src/workdir_files.rs", 3),
 ];
@@ -299,8 +301,9 @@ impl Source<'_> {
     fn starts_process(&self, function: &syn::Expr) -> bool {
         let syn::Expr::Path(path) = function else { return false };
         let names = self.names.full_path(&path.path);
-        matches!(names.as_slice(), [.., owner, name] if owner == PROCESS_TYPE && name == "new")
-            && !names.iter().any(|name| name == ARGUMENT_PARSER)
+        names.ends_with(&PROCESS_BUILDER.map(str::to_owned))
+            || matches!(names.as_slice(), [.., owner, name] if owner == PROCESS_TYPE && name == "new")
+                && !names.iter().any(|name| name == ARGUMENT_PARSER)
     }
 
     fn function(&mut self, block: &syn::Block, visit: impl FnOnce(&mut Self)) {
@@ -392,6 +395,7 @@ impl<'ast> Visit<'ast> for Source<'_> {
         } else {
             let text: String = call.tokens.to_string().split_whitespace().collect();
             self.starts += text.matches("Command::new(").count();
+            self.starts += text.matches("child_environment::command(").count();
             self.starts += text.matches(".exec()").count();
         }
     }
@@ -481,6 +485,9 @@ fn every_way_to_start_git_is_found() {
         "fn run() { std::process::Command::new(\"/usr/bin/git\"); }",
         "use tokio::process::Command as Started; fn run() { Started::new(\"git\"); }",
         "use std::process as p; fn run() { p::Command::new(\"git\"); }",
+        "fn run() { shared_types::child_environment::command(\"git\"); }",
+        "use shared_types::child_environment as c; fn run() { c::command(crate::tools::TOOL); }",
+        "use shared_types::child_environment::command; fn run() { command(\"git\"); }",
         "type Started = std::process::Command; fn run() { Started::new(\"git\"); }",
         "use crate::tools::TOOL; fn run() { Command::new(TOOL); }",
         "use crate::tools::TOOL as T; fn run() { Command::new(&T); }",

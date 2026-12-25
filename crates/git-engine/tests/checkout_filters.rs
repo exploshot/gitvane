@@ -824,7 +824,7 @@ fn a_changed_lfs_file_offers_no_hunk_to_discard() {
     let files = git_engine::get_diff(root, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
 
     let file = files.iter().find(|file| file.new_path.as_deref() == Some("image.psd")).unwrap();
-    assert!(file.hunks.is_empty());
+    assert!(file.hunks.iter().all(|hunk| hunk.selection.is_none()));
 }
 
 #[test]

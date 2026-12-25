@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use gitvane_gpui::element_ids::{
-    CONFLICT_OURS_ID, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR, DISCARD_CANCEL_ID,
-    OPERATION_CONFLICTS_SLUG, operation_button_id,
+    CONFLICT_OURS_ID, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
@@ -154,7 +154,7 @@ fn mount_with_a_choice<'a>(
 ) -> (Entity<AppShell>, &'a mut VisualTestContext) {
     let repository = repository_mount::init_repository(root);
     let write = |body: &str| {
-        let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n"))];
+        let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n{}", "same\n".repeat(200)))];
         repository_mount::commit_files(&repository, &files, body);
     };
     write("base");
@@ -189,6 +189,9 @@ fn closing_a_tab_or_quitting_with_conflict_choices_asks_first() {
     let mut cx = TestAppContext::single();
     let (shell, window) = mount_with_a_choice(&mut cx, &tokio, root.path());
     assert!(support::bounds(window, CONFLICTS_LEAVE_MODAL_SELECTOR.to_owned()).is_none());
+    let apply = support::bounds(window, CONFLICTS_SUBMIT_ID.to_owned()).expect("apply button");
+    let visible = window.update(|window, _| window.viewport_size().height);
+    assert!(apply.bottom() < visible, "a long file must not push the actions out of the window");
 
     window.dispatch_action(CloseTab);
     support::redraw(window);

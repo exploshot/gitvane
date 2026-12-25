@@ -731,8 +731,9 @@ pub fn conflicts_panel(
         .child(case_notice(selected, sides_swapped))
         .child(
             layout::row(layout::NORMAL)
-                .flex_1()
-                .min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
+                .h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
+                .flex_grow_1()
+                .flex_shrink_0()
                 .child(files)
                 .child(panes)
                 .child(div().w(px(theme::CONFLICT_OVERVIEW_WIDTH_PX)).flex_none().children(

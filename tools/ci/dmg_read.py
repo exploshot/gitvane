@@ -14,6 +14,9 @@ BLOCK_HEADER_SIZE = 204
 CHUNK_SIZE = 40
 CHUNK_ZLIB = 0x80000005
 CHUNK_END = 0xffffffff
+FORK_CRC = 88
+MASTER_CRC = 360
+BLOCK_CRC = 72
 HFS_PARTITION = b'Apple_HFS'
 HFS_SIGNATURES = (b'H+', b'HX')
 VOLUME_HEADER = 1024
@@ -31,19 +34,28 @@ ROOT_MODE = 0o755
 OPEN_BITS = 0o555
 
 
+def verify_crc(dmg: Path, what: str, stored: bytes, offset: int, content) -> None:
+    if struct.unpack_from('>I', stored, offset)[0] != zlib.crc32(content):
+        raise ValueError(f'{dmg} has a wrong {what} checksum')
+
+
 def udif_bytes(dmg: Path) -> bytearray:
     data = Path(dmg).read_bytes()
     trailer = data[-TRAILER_SIZE:]
     if trailer[:4] != TRAILER_MAGIC:
         raise ValueError(f'{dmg} is not a disk image')
+    fork_offset, fork_length = struct.unpack_from('>QQ', trailer, 24)
+    verify_crc(dmg, 'data fork', trailer, FORK_CRC, data[fork_offset:fork_offset + fork_length])
     xml_offset, xml_length = struct.unpack_from('>QQ', trailer, 216)
     sectors = struct.unpack_from('>Q', trailer, 492)[0]
     image = bytearray(sectors * SECTOR_SIZE)
+    block_checksums = bytearray()
     for block in plistlib.loads(data[xml_offset:xml_offset + xml_length])['resource-fork']['blkx']:
         table = block['Data']
         if table[:4] != BLOCK_MAGIC:
             raise ValueError(f'{dmg} has a damaged block table')
         first = struct.unpack_from('>Q', table, 8)[0]
+        unpacked = 0
         for index in range(struct.unpack_from('>I', table, BLOCK_HEADER_SIZE - 4)[0]):
             kind, _, sector, count, offset, length = struct.unpack_from(
                 '>IIQQQQ', table, BLOCK_HEADER_SIZE + index * CHUNK_SIZE)
@@ -56,6 +68,11 @@ def udif_bytes(dmg: Path) -> bytearray:
                 raise ValueError(f'{dmg} has a short chunk')
             start = (first + sector) * SECTOR_SIZE
             image[start:start + len(content)] = content
+            unpacked = zlib.crc32(content, unpacked)
+        if struct.unpack_from('>I', table, BLOCK_CRC)[0] != unpacked:
+            raise ValueError(f'{dmg} has a wrong block table checksum')
+        block_checksums += table[BLOCK_CRC:BLOCK_CRC + 4]
+    verify_crc(dmg, 'master', trailer, MASTER_CRC, block_checksums)
     return image
 
 

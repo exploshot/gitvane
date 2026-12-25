@@ -264,7 +264,7 @@ where
     let merge = matches!(&scope, ExplainScope::Commit { .. }) && commits[0].parents.len() > 1;
 
     let target = diff_target(&scope, &commits);
-    let files = read(path, ReadOperation::Diff { target }).await?.into_diff()?;
+    let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
     let (mut material, known_paths) = explain_material_from_diff(&files, request.path.as_deref());
     if material.is_empty() {
         return Err(refused(ExplainRefusal::NothingToExplain).into());

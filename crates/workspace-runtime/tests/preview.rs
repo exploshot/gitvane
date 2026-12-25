@@ -1583,3 +1583,43 @@ async fn preview_open_retains_the_preflight_error_alongside_open_data() {
     assert_eq!(error.class(), expected.class());
     assert_eq!(error.to_string(), expected.to_string());
 }
+
+struct StalledGuestLayers(Arc<tokio::sync::Notify>);
+
+impl PreviewGuestLayers for StalledGuestLayers {
+    fn ensure<'a>(&'a self, _layers: &'a [&'static str]) -> GuestLayerProvision<'a> {
+        Box::pin(async move {
+            self.0.notify_one();
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test]
+async fn stopping_every_preview_ends_a_start_that_is_still_fetching_guest_files() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let fetching = Arc::new(tokio::sync::Notify::new());
+    let service = PreviewService::with_launcher_and_clock(
+        Arc::clone(&fixture.store),
+        launcher,
+        Arc::new(FakeClock::new()),
+        Arc::new(StalledGuestLayers(Arc::clone(&fetching))),
+    );
+    let (starter, request) = (service.clone(), fixture.request.clone());
+    let starting = tokio::spawn(async move { starter.start(request).await });
+    fetching.notified().await;
+
+    service.stop_all().await.expect("stop all");
+
+    let outcome = tokio::time::timeout(Duration::from_secs(30), starting)
+        .await
+        .expect("the start ends")
+        .expect("start task")
+        .expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+    assert_eq!(
+        service.session(fixture.identity.clone()).expect("session"),
+        PreviewSessionOutcome::Absent
+    );
+}

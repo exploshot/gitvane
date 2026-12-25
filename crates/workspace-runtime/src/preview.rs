@@ -25,6 +25,7 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
+use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
@@ -280,6 +281,7 @@ pub fn prepare_preview_workspace_recorded(
 pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
+    stops: Arc<watch::Sender<()>>,
     recovery: Result<BTreeMap<PreviewIdentity, PreviewUnavailable>>,
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
@@ -796,6 +798,7 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            stops: Arc::new(watch::Sender::new(())),
             recovery: Ok(BTreeMap::new()),
             launcher: Arc::new(UnavailablePreviewLauncher),
             clock: Arc::new(SystemPreviewClock),
@@ -824,6 +827,7 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            stops: Arc::new(watch::Sender::new(())),
             recovery,
             launcher,
             clock,
@@ -1556,6 +1560,7 @@ impl PreviewService {
         capacity: Option<usize>,
     ) -> Result<PreviewStartOutcome> {
         request.validate().map_err(|_| invalid())?;
+        let mut stopped = self.stops.subscribe();
         self.admit_repository(&request.repository_path).await?;
         if self.peer {
             return Ok(PreviewStartOutcome::Unavailable(
@@ -1621,9 +1626,17 @@ impl PreviewService {
         if let Some(reason) = self.preflight().await?.iter().find(|reason| !reason.is_image()) {
             return Ok(PreviewStartOutcome::Unavailable(*reason));
         }
-        self.provision_guest_layers(&proposal).await?;
+        tokio::select! {
+            provisioned = self.provision_guest_layers(&proposal) => provisioned?,
+            Ok(()) = stopped.changed() => {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+            }
+        }
         let session = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
+            if stopped.has_changed().map_err(|_| state_error())? {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+            }
             if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
@@ -2307,6 +2320,7 @@ impl PreviewService {
     }
 
     pub fn stop_every(&self) -> Result<bool> {
+        self.stops.send_replace(());
         let identities: Vec<_> =
             self.live.lock().map_err(|_| state_error())?.keys().cloned().collect();
         let mut stopping = false;

@@ -87,7 +87,7 @@ fn evict_stale_repositories(
         .filter(|(key, _)| *key != current_key)
         .map(|(key, record)| (record.value, key))
         .collect();
-    if repositories.len() + 1 <= EXPLAIN_ANSWER_REPOSITORIES_BUDGET {
+    if repositories.len() < EXPLAIN_ANSWER_REPOSITORIES_BUDGET {
         return Ok(());
     }
     repositories.sort_by_key(|(used_at, _)| *used_at);

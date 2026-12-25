@@ -9,15 +9,15 @@ use super::sections::{
 use super::table::branch_table;
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    ButtonKind, IconName, action_click, action_press, meta_text, muted_text, scroll_column,
-    secondary_button,
+    ButtonKind, IconName, action_click, action_press, clamped_text, meta_text, muted_text,
+    scroll_column, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_ALERT_PREVIEW_ID, STACK_ALERT_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID,
     STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR,
     STACK_IMPORT_ID, STACK_MENU_ID, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR,
-    STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
+    STACK_NAME_ID, STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
     STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
@@ -46,12 +46,13 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                 .child(
                     layout::inline(layout::NORMAL)
                         .child(
-                            div()
-                                .min_w_0()
-                                .text_lg()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .line_clamp(theme::STACK_TITLE_MAX_LINES)
-                                .child(title.name.clone()),
+                            clamped_text(
+                                STACK_NAME_ID,
+                                title.name.clone(),
+                                theme::STACK_TITLE_MAX_LINES,
+                            )
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD),
                         )
                         .children(stack_menu(sections, on_action)),
                 )

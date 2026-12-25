@@ -98,6 +98,7 @@ impl AppShell {
                 registry: cx.global::<ShortcutRegistry>(),
                 repositories: &dashboard.model().rows,
                 refs: &refs,
+                refs_repository: self.tabs.active().and_then(OpenRepository::path),
                 pull_requests: &pull_requests,
                 files: self.palette.files(),
                 commits: self.palette.commits(),
@@ -290,7 +291,9 @@ impl AppShell {
             PaletteTarget::Repository(path) => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
             }
-            PaletteTarget::Ref(id) => self.show_in_repository(cx, |view, cx| view.select(&id, cx)),
+            PaletteTarget::Ref { id, .. } => {
+                self.show_in_repository(cx, |view, cx| view.select(&id, cx))
+            }
             PaletteTarget::PullRequest(row) => {
                 if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
                     panel.update(cx, |panel, cx| panel.open_row(&row, cx));

@@ -221,6 +221,9 @@ fn detail_text(detail: &CiRunDetail) -> String {
         sanitize(&run.name),
         sanitize(&run.head_oid)
     );
+    if let Some(problem) = &detail.problem {
+        text.push_str(&format!("  {}\n", sanitize(problem)));
+    }
     for job in &detail.jobs {
         text.push_str(&format!(
             "  {}  {}  {}  {}",

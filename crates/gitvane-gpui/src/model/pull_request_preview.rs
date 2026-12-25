@@ -14,6 +14,7 @@ use workspace_runtime::preview::{
 };
 
 use super::preview_components::PreviewStep;
+use super::preview_places::PreviewViewport;
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_FORM_ENVIRONMENT_ID, PR_PREVIEW_FORM_INSTALL_ID, PR_PREVIEW_FORM_PORT_ID,
@@ -149,6 +150,8 @@ pub enum PreviewAction {
     Show,
     Navigate(WebViewNavigation),
     Locate(PreviewStep),
+    Viewport(PreviewViewport),
+    OpenRoute(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -520,6 +523,21 @@ impl PreviewModel {
         let identity = self.configurable()?.identity.clone();
         self.busy = edit.is_ok();
         Some(edit.map(|edit| (identity, edit)))
+    }
+
+    pub fn configuration_origin(&self) -> Option<(&PreviewIdentity, &str)> {
+        let opened = self.idle_opened()?;
+        Some((&opened.identity, &opened.settings.as_ref()?.proposal_sha256))
+    }
+
+    pub fn configuration_target(&self) -> Option<(&PreviewIdentity, Option<&str>)> {
+        let opened = self.idle_opened()?;
+        let digest = opened.settings.as_ref().map(|settings| settings.proposal_sha256.as_str());
+        startable(&opened.session).then_some((&opened.identity, digest))
+    }
+
+    pub fn begin_copy(&mut self) {
+        self.busy = true;
     }
 
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {

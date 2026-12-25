@@ -30,54 +30,52 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
     let background =
         if active { theme::palette().accent_bg.rgba() } else { rgb(theme::palette().surface) };
     let enabled = entry.disabled_reason.is_none();
-    let row =
-        pressable(
-            div()
-                .debug_selector(move || debug.to_string())
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .px_2()
-                .py_1()
-                .radius_md()
-                .bg(background)
-                .child(
-                    layout::row(layout::NORMAL)
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(marked_text(entry.label.clone(), &entry.matched)),
-                        )
-                        .children(
-                            entry
-                                .detail
-                                .clone()
-                                .map(|detail| div().min_w_0().truncate().child(muted_text(detail))),
-                        )
-                        .children(entry.disabled_reason.map(disabled_reason)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .font_family(theme::MONO_FONT_FAMILY)
-                        .children(entry.tokens.iter().map(|token| {
+    let row = pressable(
+        div()
+            .debug_selector(move || debug.to_string())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_2()
+            .py_1()
+            .radius_md()
+            .bg(background)
+            .child(
+                layout::row(layout::NORMAL)
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(marked_text(entry.label.clone(), &entry.matched)),
+                    )
+                    .children(
+                        entry.detail.clone().map(|detail| muted_text(detail).min_w_0().truncate()),
+                    )
+                    .children(entry.disabled_reason.map(disabled_reason)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .font_family(theme::MONO_FONT_FAMILY)
+                    .children(
+                        entry.tokens.iter().map(|token| {
                             badge(SharedString::from(token.clone()), BadgeTone::Neutral)
-                        })),
-                ),
-            selector,
-            press_if(enabled, {
-                let on_pick = Rc::clone(on_pick);
-                let target = entry.target.clone();
-                move |_, window, cx| on_pick(target.clone(), window, cx)
-            }),
-        );
+                        }),
+                    ),
+            ),
+        selector,
+        press_if(enabled, {
+            let on_pick = Rc::clone(on_pick);
+            let target = entry.target.clone();
+            move |_, window, cx| on_pick(target.clone(), window, cx)
+        }),
+    );
     named(row, Role::ListBoxOption, entry.label.clone())
         .aria_selected(active)
         .when_some(entry.disabled_reason, |row, reason| row.aria_description(reason))

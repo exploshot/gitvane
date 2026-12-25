@@ -122,6 +122,18 @@ pub const PREVIEW_BEFORE: &str = "Before";
 pub const PREVIEW_BACK: &str = "Back in the preview";
 pub const PREVIEW_FORWARD: &str = "Forward in the preview";
 pub const PREVIEW_RELOAD: &str = "Reload the preview page";
+pub const PREVIEW_VIEWPORT_PANEL: &str = "Panel width";
+pub const PREVIEW_VIEWPORT_TABLET: &str = "Tablet";
+pub const PREVIEW_VIEWPORT_PHONE: &str = "Phone";
+pub const PREVIEW_DETAILS: &str = "Show preview details and logs";
+pub const PREVIEW_LINK_FAILED: &str = "Could not open the link from the preview";
+pub const PREVIEW_ROUTES_INCOMPLETE: &str = "Page list incomplete";
+pub const PREVIEW_DYNAMIC_ROUTE_PREFIX: &str = "Dynamic page: ";
+pub const PREVIEW_ROUTES_FAILED: &str = "Could not find the pages that show this file";
+pub const JOB_FINDING_PREVIEW_PAGES: &str = "Finding pages that show the file";
+pub const PREVIEW_COPY_CONFIGURATION: &str = "Use After configuration";
+pub const PREVIEW_COPY_CONFIGURATION_FAILED: &str = "Could not copy the preview configuration";
+pub const JOB_COPYING_PREVIEW_CONFIGURATION: &str = "Copying preview configuration";
 pub const PREVIEW_PAGE_GROUP: &str = "pull-request-preview-page";
 pub const PREVIEW_PAGE_MISSING: &str = "Could not open the preview page";
 pub const PREVIEW_PAGE_FAILED: &str = "The preview page did not load. Reload it to try again.";
@@ -173,6 +185,10 @@ pub const PREVIEW_COMPARE_BASE_PREFIX: &str = "Base: ";
 pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
 pub const JOB_LOADING_PREVIEW_COMPARISON: &str = "Loading preview comparison";
 pub const PREVIEW_COMPARISON_FAILED: &str = "Could not load the preview comparison";
+
+pub fn preview_open_route(route: &str) -> String {
+    format!("Open {route}")
+}
 
 pub fn preview_file_position(position: usize, total: usize) -> String {
     format!("Place {position} of {total}")

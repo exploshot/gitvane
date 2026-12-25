@@ -198,10 +198,7 @@ pub async fn resolve_review_file_repository(
         admitted_linked_review_repository(&repository_id, store, &repository_scope).await?
     {
         let present = admission.with_binding(|| {
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+            let path = admitted_path(&admission, REVIEW_REPOSITORY_UNAVAILABLE)?;
             git_engine::review_commit_pair_present(path, &scope.base_oid, &scope.head_oid)
         });
         match present {
@@ -295,10 +292,7 @@ pub async fn get_review_file_diff_for_review(
             checkpoint()?;
             scope.validate_repository_admission(&admission)?;
             admission.with_binding(|| {
-                let path = admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                let path = admitted_path(&admission, REVIEW_REPOSITORY_UNAVAILABLE)?;
                 let diff =
                     project_review_file(path, &projection_scope, &file, checkpoint.as_ref())?;
                 scope.validate_repository_admission(&admission)?;
@@ -344,6 +338,13 @@ pub async fn get_review_file_diff_for_review(
         return Ok(None);
     }
     Ok(diff)
+}
+
+pub(crate) fn admitted_path<'a>(
+    admission: &'a RepositoryAdmission,
+    unavailable: &str,
+) -> Result<&'a str, Error> {
+    admission.canonical().to_str().ok_or_else(|| invalid(unavailable))
 }
 
 fn invalid(reason: impl Into<String>) -> Error {

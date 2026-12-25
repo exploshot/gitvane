@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::ci_runs::{
     CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunFilter, CiRunPage, CiRunSnapshot, CiRunState, CiStep,
 };
 
 use super::{
-    CiWorkflowSources, FILE_FIELD, changed, counted_next, file_name, file_text, finished_at, kept,
-    known_jobs, known_run, page_number, resolved_commit, run_id, seconds, settled, snapshot,
-    workflow_sources,
+    CiWorkflowSources, FILE_FIELD, changed, dispatch_workflow, file_name, file_text, finished_at,
+    kept, known_jobs, known_run, page_number, resolved_commit, run_id, seconds, settled, snapshot,
+    workflow_run_page, workflow_sources,
 };
 use crate::contract::capability::{Capability, CapabilityOutcome};
 use crate::contract::dto::{JobLog, WriteOutcome};
@@ -175,17 +175,9 @@ impl ForgejoAdapter {
         if let Some(workflow) = &filter.workflow {
             query.push(("workflow_id", file_name(workflow)?));
         }
-        self.client().conditional_fetch(&borrow_path(&path), &query, validator).await?.try_map(
-            |value| {
-                Ok(CiRunPage {
-                    runs: wire::list(&value, "workflow_runs")?
-                        .iter()
-                        .map(parse_run)
-                        .collect::<Result<_>>()?,
-                    next_page: counted_next(wire::count(&value, "total_count")?, page),
-                })
-            },
-        )
+        let fetched =
+            self.client().conditional_fetch(&borrow_path(&path), &query, validator).await?;
+        fetched.try_map(|value| workflow_run_page(&value, parse_run, page))
     }
 
     pub async fn ci_run(
@@ -377,14 +369,7 @@ impl ForgejoAdapter {
         inputs: &BTreeMap<String, String>,
     ) -> Result<WriteOutcome<()>> {
         let reference = wire::ref_name(reference, "ref")?;
-        let mut path = self.rest().repository_path(repository).await?;
-        path.extend([
-            "actions".into(),
-            "workflows".into(),
-            file_name(workflow)?,
-            "dispatches".into(),
-        ]);
-        let body = json!({ "ref": reference, "inputs": inputs });
-        settled(self.client().post(&borrow_path(&path), body).await?)
+        let path = self.rest().repository_path(repository).await?;
+        dispatch_workflow(self.client(), path, workflow, &reference, inputs).await
     }
 }

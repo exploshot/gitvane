@@ -9,7 +9,7 @@ use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::review_inventory::{LocalReviewFile, ReviewCommitFetchOutcome};
 
 use crate::provider_service::ProviderService;
-use crate::review_analysis::admitted_linked_review_repository;
+use crate::review_analysis::{admitted_linked_review_repository, admitted_path};
 use crate::review_analysis_start::{
     LinkedCommitsProbe, fetch_linked_commits, probe_linked_commits, resolve_target,
 };
@@ -69,10 +69,7 @@ pub async fn prepare_review_comparison(
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: LINKED_PATH_UNAVAILABLE.to_owned() })?;
+            let path = admitted_path(&admission, LINKED_PATH_UNAVAILABLE)?;
             git_engine::resolve_merge_base(path, &base_oid, &head_oid)
         })
     })

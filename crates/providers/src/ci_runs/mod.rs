@@ -4,10 +4,11 @@ mod gitlab;
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::ci_runs::{
-    CI_RUN_PAGE_SIZE, CI_WORKFLOW_LIMIT, CiJob, CiRun, CiRunDetail, CiRunSnapshot, CiRunState,
+    CI_RUN_PAGE_SIZE, CI_WORKFLOW_LIMIT, CiJob, CiRun, CiRunDetail, CiRunPage, CiRunSnapshot,
+    CiRunState,
 };
 
 use crate::contract::dto::WriteOutcome;
@@ -142,6 +143,29 @@ async fn workflow_sources(
         files.insert(name, file_text(bytes)?);
     }
     Ok((!files.is_empty()).then_some(CiWorkflowSources { files, truncated }))
+}
+
+fn workflow_run_page(
+    value: &Value,
+    parse_run: fn(&Value) -> Result<CiRun>,
+    page: u32,
+) -> Result<CiRunPage> {
+    Ok(CiRunPage {
+        runs: wire::list(value, "workflow_runs")?.iter().map(parse_run).collect::<Result<_>>()?,
+        next_page: counted_next(wire::count(value, "total_count")?, page),
+    })
+}
+
+async fn dispatch_workflow(
+    client: &ApiClient,
+    mut path: Vec<String>,
+    workflow: &str,
+    reference: &str,
+    inputs: &BTreeMap<String, String>,
+) -> Result<WriteOutcome<()>> {
+    path.extend(["actions".into(), "workflows".into(), file_name(workflow)?, "dispatches".into()]);
+    let body = json!({ "ref": reference, "inputs": inputs });
+    settled(client.post(&borrow_path(&path), body).await?)
 }
 
 async fn resolved_commit(

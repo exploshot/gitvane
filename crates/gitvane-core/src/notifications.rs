@@ -419,7 +419,7 @@ impl AgentRunWatch {
         self.last_scan_ms = Some(scanned_at_ms);
         let mut events = Vec::new();
         for WatchedRun { run, repository, automatic } in runs {
-            if automatic || matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
+            if matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {
                 continue;
             }
             let known = KnownRun {
@@ -433,18 +433,24 @@ impl AgentRunWatch {
                 Some(held) => (held.state, held.attempt) != (known.state, known.attempt),
                 None => !baseline,
             };
-            let kind = match known.state {
-                RunState::Completed => Some(NotificationKind::AgentFinished),
-                RunState::Failed | RunState::RecoveryBlocked => Some(NotificationKind::AgentFailed),
-                RunState::Queued
-                | RunState::WaitingForAccount
-                | RunState::Preparing
-                | RunState::Running
-                | RunState::Idle
-                | RunState::Pausing
-                | RunState::Paused
-                | RunState::Cancelling
-                | RunState::Cancelled => None,
+            let kind = if automatic {
+                None
+            } else {
+                match known.state {
+                    RunState::Completed => Some(NotificationKind::AgentFinished),
+                    RunState::Failed | RunState::RecoveryBlocked => {
+                        Some(NotificationKind::AgentFailed)
+                    }
+                    RunState::Queued
+                    | RunState::WaitingForAccount
+                    | RunState::Preparing
+                    | RunState::Running
+                    | RunState::Idle
+                    | RunState::Pausing
+                    | RunState::Paused
+                    | RunState::Cancelling
+                    | RunState::Cancelled => None,
+                }
             };
             if let Some(kind) = kind.filter(|_| changed) {
                 events.push(run_event(kind, &known, run.run_id));

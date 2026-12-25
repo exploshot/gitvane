@@ -376,7 +376,23 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.pointer_inside {
+            return;
+        }
         self.update_hover(window.mouse_position(), event.modifiers, cx);
+    }
+
+    pub(super) fn handle_hover_changed(
+        &mut self,
+        hovering: &bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pointer_inside = *hovering;
+        if !hovering && self.hovered_link.is_some() {
+            self.hovered_link = None;
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_scroll_wheel(
@@ -608,6 +624,7 @@ impl EntityInputHandler for TerminalView {
             element_bounds,
             usize::from(self.snapshot.cursor.column),
             self.snapshot.cursor.row,
+            1,
             self.cell_width_px(),
             self.cell_height_px(),
         ))

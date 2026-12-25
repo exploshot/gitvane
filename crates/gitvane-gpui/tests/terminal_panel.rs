@@ -56,6 +56,10 @@ fn first_terminal_surface_content_selector() -> String {
     terminal_surface_content_id(id).to_string()
 }
 
+fn paste_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" }
+}
+
 fn fixture() -> (Runtime, tempfile::TempDir) {
     let root = tempfile::tempdir().expect("root");
     let repository = repository_mount::init_repository(root.path());
@@ -324,9 +328,13 @@ fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
     repository_mount::wait_until(window, "terminal panel never opened", |window| {
         support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
     });
+    repository_mount::wait_until(window, "terminal surface never appeared", |window| {
+        support::bounds(window, first_terminal_surface_content_selector()).is_some()
+    });
+    click_support::click(window, first_terminal_surface_content_selector());
 
     window.write_to_clipboard(ClipboardItem::new_string("echo one\necho two\n".to_owned()));
-    window.simulate_keystrokes("secondary-v");
+    window.simulate_keystrokes(paste_shortcut());
     repository_mount::wait_until(window, "the paste question never appeared", |window| {
         support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_some()
     });
@@ -335,7 +343,7 @@ fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
         support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_none()
     });
 
-    window.simulate_keystrokes("secondary-v");
+    window.simulate_keystrokes(paste_shortcut());
     repository_mount::wait_until(window, "the terminal never got the keyboard back", |window| {
         support::bounds(window, TERMINAL_PASTE_SELECTOR.to_owned()).is_some()
     });

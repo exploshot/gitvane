@@ -2,7 +2,7 @@ use std::ffi::{CString, OsString};
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use rustix::fs::{Mode, OFlags, fchmod};
 use rustix::process::{Resource, Rlimit, setrlimit, setsid};
@@ -165,7 +165,7 @@ pub(crate) fn spawn_child(
     let stdout_fd = open_user_side(&pty.user_path)?;
     let stderr_fd = open_user_side(&pty.user_path)?;
 
-    let mut command = Command::new(&shell.executable);
+    let mut command = shared_types::child_environment::command(&shell.executable);
     command.arg0(&shell.arg0);
     command.current_dir(directory);
     command.env_clear();

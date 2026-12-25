@@ -45,6 +45,50 @@ pub(crate) fn sanitize_paste(text: &str) -> String {
     strip_unsafe_control_characters(&normalize_line_endings(text))
 }
 
+fn is_emoji_joiner_or_variation_selector(character: char) -> bool {
+    matches!(character, '\u{200D}' | '\u{FE0F}')
+}
+
+fn is_emoji_pictograph(character: char) -> bool {
+    matches!(
+        character,
+        '\u{1F000}'..='\u{1FFFF}' | '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}'
+    )
+}
+
+fn hidden_chars_in_typed_text(sanitized: &str) -> usize {
+    sanitized
+        .chars()
+        .filter(|character| {
+            is_direction_or_invisible(*character)
+                && !is_emoji_joiner_or_variation_selector(*character)
+        })
+        .count()
+}
+
+fn hidden_chars_in_paste(sanitized: &str) -> usize {
+    let chars: Vec<char> = sanitized.chars().collect();
+    let mut count = 0;
+    for (index, &character) in chars.iter().enumerate() {
+        if !is_direction_or_invisible(character) {
+            continue;
+        }
+        if is_emoji_joiner_or_variation_selector(character) {
+            let before = index.checked_sub(1).map(|previous| chars[previous]);
+            let after = chars.get(index + 1).copied();
+            if before.is_some_and(is_emoji_pictograph) || after.is_some_and(is_emoji_pictograph) {
+                continue;
+            }
+        }
+        count += 1;
+    }
+    count
+}
+
+pub(crate) fn typed_text_needs_confirmation(sanitized: &str, ask_multiline: bool) -> bool {
+    (ask_multiline && sanitized.contains('\r')) || hidden_chars_in_typed_text(sanitized) > 0
+}
+
 pub(crate) fn encode_paste(sanitized: &str, bracketed_paste_mode: bool) -> Vec<u8> {
     if !bracketed_paste_mode {
         return sanitized.as_bytes().to_vec();
@@ -124,8 +168,7 @@ pub(crate) fn exceeds_preview_limit(sanitized: &str) -> bool {
 
 pub(crate) fn needs_confirmation(sanitized: &str, ask_multiline: bool) -> Option<PastePreview> {
     let ask_for_lines = ask_multiline && sanitized.contains('\r');
-    let invisible_char_count =
-        sanitized.chars().filter(|character| is_direction_or_invisible(*character)).count();
+    let invisible_char_count = hidden_chars_in_paste(sanitized);
     if !ask_for_lines && invisible_char_count == 0 {
         return None;
     }

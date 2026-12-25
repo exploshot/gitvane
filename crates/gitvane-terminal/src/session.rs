@@ -535,10 +535,10 @@ impl Session {
         self.ensure_running()?;
         validate_input_size(text)?;
         let sanitized = paste::sanitize_paste(text);
-        if paste::needs_confirmation(&sanitized, ask_multiline).is_some() {
+        if paste::typed_text_needs_confirmation(&sanitized, ask_multiline) {
             return Err(Error::Terminal { reason: TerminalError::TextRequiresConfirmation });
         }
-        self.write_paste(&sanitized)
+        write_raw(&self.shared, sanitized.as_bytes())
     }
 
     pub fn running_program(&self) -> Result<Option<String>, Error> {
@@ -718,24 +718,43 @@ impl Session {
         Ok(None)
     }
 
-    pub fn find_all(&self, query: &str) -> Result<Vec<FindHit>, Error> {
+    pub fn search_summary(
+        &self,
+        query: &str,
+        current: Option<FindHit>,
+    ) -> Result<(Option<usize>, usize), Error> {
         if query.is_empty() || query.chars().count() > MAX_SEARCH_QUERY_CHARS {
             return Err(Error::Terminal { reason: TerminalError::InvalidSearch });
         }
-        let (top, bottom) = {
+        let (top, bottom, current_generation, reflow_epoch) = {
             let screen = self.shared.screen.lock();
-            (screen.topmost_line(), screen.bottommost_line())
+            (
+                screen.topmost_line(),
+                screen.bottommost_line(),
+                screen.scroll_generation(),
+                screen.reflow_epoch(),
+            )
         };
+        let shifted_current = current.filter(|hit| hit.reflow_epoch == reflow_epoch).map(|hit| {
+            let shift = current_generation.saturating_sub(hit.generation) as i32;
+            FindHit { line: hit.line - shift, ..hit }
+        });
         let lines: Vec<i32> = (top..=bottom).collect();
-        let mut hits = Vec::new();
+        let mut total = 0;
+        let mut position = None;
         for batch in lines.chunks(SEARCH_BATCH_LINES) {
             let screen = self.shared.screen.lock();
             for &line in batch {
-                hits.extend(screen.find_in_line(query, line));
+                for hit in screen.find_in_line(query, line) {
+                    if position.is_none() && shifted_current == Some(hit) {
+                        position = Some(total);
+                    }
+                    total += 1;
+                }
             }
             MutexGuard::unlock_fair(screen);
         }
-        Ok(hits)
+        Ok((position, total))
     }
 
     pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {

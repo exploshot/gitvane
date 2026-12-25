@@ -749,11 +749,7 @@ impl AppShell {
             .map(|element| element.into_any_element());
         let match_summary = (self.terminal.search_evaluated
             && !self.terminal.search_query.is_empty())
-        .then(|| {
-            active_view
-                .as_ref()
-                .and_then(|view| view.read(cx).search_match_count(&self.terminal.search_query))
-        })
+        .then(|| active_view.as_ref().and_then(|view| view.read(cx).search_summary()))
         .flatten();
         let has_match = self.terminal.search_query.is_empty()
             || !self.terminal.search_evaluated
@@ -812,7 +808,7 @@ impl AppShell {
     }
 
     pub(super) fn follow_terminal_questions(&mut self, window: &mut Window, cx: &mut App) {
-        self.terminal.question_focus.follow(self.terminal.question.is_some(), window, cx);
+        self.terminal.question_focus.follow_inside(self.terminal.question.is_some(), window, cx);
     }
 
     pub(super) fn terminal_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

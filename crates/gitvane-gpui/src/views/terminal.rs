@@ -50,11 +50,15 @@ pub struct TerminalView {
     composing: String,
     selecting: bool,
     search_hit: Option<FindHit>,
+    search_query: Option<String>,
+    search_summary: Option<(usize, usize)>,
+    search_refreshing: bool,
     font_size_px: f32,
     redacted: bool,
     ask_before_multiline_paste: bool,
     visible: bool,
     hovered_link: Option<ArmedLink>,
+    pointer_inside: bool,
     armed_link: Option<ArmedLink>,
     ended_emitted: bool,
     ended_hint_shown: bool,
@@ -114,11 +118,15 @@ impl TerminalView {
             composing: String::new(),
             selecting: false,
             search_hit: None,
+            search_query: None,
+            search_summary: None,
+            search_refreshing: false,
             font_size_px,
             redacted: false,
             ask_before_multiline_paste: true,
             visible: false,
             hovered_link: None,
+            pointer_inside: false,
             armed_link: None,
             ended_emitted: false,
             ended_hint_shown: false,
@@ -168,12 +176,8 @@ impl TerminalView {
         self.search_hit
     }
 
-    pub fn search_match_count(&self, query: &str) -> Option<(usize, usize)> {
-        let hits = self.session.find_all(query).ok()?;
-        let total = hits.len();
-        let index =
-            self.search_hit.and_then(|hit| hits.iter().position(|candidate| *candidate == hit));
-        Some((index.map_or(0, |position| position + 1), total))
+    pub fn search_summary(&self) -> Option<(usize, usize)> {
+        self.search_summary
     }
 
     fn shell_directory(&self, cx: &mut Context<Self>) -> Option<PathBuf> {
@@ -201,6 +205,8 @@ impl TerminalView {
     }
 
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.search_query = None;
+        self.search_summary = None;
         self.set_search_hit(None, cx);
     }
 
@@ -213,16 +219,66 @@ impl TerminalView {
         let session = self.session.clone();
         let query = query.to_owned();
         let from = self.search_hit;
+        self.search_query = Some(query.clone());
         cx.spawn(async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-            let outcome =
-                cx.background_spawn(async move { session.find(&query, direction, from) }).await;
+            let outcome = cx
+                .background_spawn(async move {
+                    let hit = session.find(&query, direction, from)?;
+                    let summary = session.search_summary(&query, hit)?;
+                    Ok::<_, Error>((hit, summary))
+                })
+                .await;
             let Some(view) = this.upgrade() else { return };
             view.update(cx, |view, cx| match outcome {
-                Ok(hit) => view.set_search_hit(hit, cx),
+                Ok((hit, summary)) => view.apply_search_step(hit, summary, cx),
                 Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
             });
         })
         .detach();
+    }
+
+    fn apply_search_step(
+        &mut self,
+        hit: Option<FindHit>,
+        summary: (Option<usize>, usize),
+        cx: &mut Context<Self>,
+    ) {
+        self.set_search_hit(hit, cx);
+        self.search_summary = Some((summary.0.map_or(0, |index| index + 1), summary.1));
+    }
+
+    fn refresh_search_summary(&mut self, cx: &mut Context<Self>) {
+        if self.search_refreshing {
+            return;
+        }
+        let Some(query) = self.search_query.clone() else {
+            return;
+        };
+        self.search_refreshing = true;
+        let session = self.session.clone();
+        let current = self.search_hit;
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+            let outcome =
+                cx.background_spawn(async move { session.search_summary(&query, current) }).await;
+            let Some(view) = this.upgrade() else { return };
+            view.update(cx, |view, cx| view.apply_search_summary(outcome, cx));
+        })
+        .detach();
+    }
+
+    fn apply_search_summary(
+        &mut self,
+        outcome: Result<(Option<usize>, usize), Error>,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_refreshing = false;
+        match outcome {
+            Ok((position, total)) => {
+                self.search_summary = Some((position.map_or(0, |index| index + 1), total));
+                cx.notify();
+            }
+            Err(error) => cx.emit(TerminalViewEvent::InputRejected(error)),
+        }
     }
 
     fn pull_change(&mut self, cx: &mut Context<Self>) -> bool {
@@ -238,6 +294,9 @@ impl TerminalView {
         {
             self.ended_emitted = true;
             cx.emit(TerminalViewEvent::Ended(reason.into()));
+        }
+        if change.screen_updated {
+            self.refresh_search_summary(cx);
         }
         if self.visible {
             cx.notify();
@@ -319,6 +378,7 @@ impl Render for TerminalView {
             .key_context(TERMINAL_KEY_CONTEXT)
             .track_focus(&self.focus)
             .when_some(hover_text, |element, text| element.hint(text))
+            .on_hover(cx.listener(Self::handle_hover_changed))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_modifiers_changed(cx.listener(Self::handle_modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))

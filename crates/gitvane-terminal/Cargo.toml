@@ -18,6 +18,7 @@ parking_lot = { workspace = true }
 polling = { workspace = true }
 rustix = { workspace = true, features = ["pty"] }
 shared-errors = { workspace = true }
+shared-types = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 unicode-width = { workspace = true }

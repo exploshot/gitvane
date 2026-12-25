@@ -406,9 +406,13 @@ mod lifecycle {
         assert!(
             session.find(&"a".repeat(257), crate::screen::FindDirection::Forward, None).is_err()
         );
-        assert_eq!(session.find_all("CONFIRMED4378").unwrap().len(), 1);
-        assert!(session.find_all("NEVER_PRINTED_4378").unwrap().is_empty());
-        assert!(session.find_all(&"a".repeat(257)).is_err());
+        let hit = session
+            .find("CONFIRMED4378", crate::screen::FindDirection::Forward, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.search_summary("CONFIRMED4378", Some(hit)).unwrap(), (Some(0), 1));
+        assert_eq!(session.search_summary("NEVER_PRINTED_4378", None).unwrap(), (None, 0));
+        assert!(session.search_summary(&"a".repeat(257), None).is_err());
         session.select(crate::keys::SelectionChange::Clear).unwrap();
         assert!(session.selected_text().is_none());
         session.scroll(crate::keys::ScrollBy::Top).unwrap();
@@ -441,6 +445,74 @@ mod lifecycle {
                 reason: shared_errors::TerminalError::TextRequiresConfirmation
             })
         ));
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_real_paste_of_an_emoji_sequence_skips_the_question_but_a_lone_joiner_still_asks() {
+        let fixture = Fixture::new();
+        let family_emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        assert!(fixture.session.paste(family_emoji, true).unwrap().is_none());
+        assert!(fixture.session.paste("a\u{200D}b", true).unwrap().is_some());
+        assert!(fixture.session.paste("a\u{FE0F}b", true).unwrap().is_some());
+        assert!(fixture.session.paste("a\u{200E}b", true).unwrap().is_some());
+        fixture.finish();
+    }
+
+    #[test]
+    fn typed_text_stays_raw_while_a_real_paste_follows_bracketed_paste_mode() {
+        let fixture = Fixture::new();
+        let session = &fixture.session;
+        let enter = || crate::keys::KeyPress {
+            code: crate::keys::KeyCode::Enter,
+            modifiers: crate::keys::KeyModifiers::default(),
+        };
+        let end_of_file = || crate::keys::KeyPress {
+            code: crate::keys::KeyCode::Char('d'),
+            modifiers: crate::keys::KeyModifiers { control: true, ..Default::default() },
+        };
+        let capture = |label: &str, path: &std::path::Path| {
+            fixture.command(&format!("cat > {} ; echo {label}", path.display()));
+        };
+
+        let typed_path = fixture.directory.path().join("typed4378.bin");
+        capture("TYPED_DONE4378", &typed_path);
+        session.send_text("hi", false).unwrap();
+        session.send_key(enter()).unwrap();
+        session.send_key(end_of_file()).unwrap();
+        fixture.wait_text("TYPED_DONE4378");
+        assert_eq!(std::fs::read(&typed_path).unwrap(), b"hi\n");
+
+        let unbracketed_path = fixture.directory.path().join("unbracketed4378.bin");
+        capture("UNBRACKETED_DONE4378", &unbracketed_path);
+        session.paste_confirmed("hi").unwrap();
+        session.send_key(enter()).unwrap();
+        session.send_key(end_of_file()).unwrap();
+        fixture.wait_text("UNBRACKETED_DONE4378");
+        assert_eq!(std::fs::read(&unbracketed_path).unwrap(), b"hi\n");
+
+        fixture.command("printf '\\033[?2004h'");
+        let began = Instant::now();
+        while !fixture
+            .session
+            .shared
+            .screen
+            .lock()
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE)
+        {
+            assert!(began.elapsed() < DEADLINE, "bracketed paste mode never turned on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let bracketed_path = fixture.directory.path().join("bracketed4378.bin");
+        capture("BRACKETED_DONE4378", &bracketed_path);
+        session.paste_confirmed("hi").unwrap();
+        session.send_key(enter()).unwrap();
+        session.send_key(end_of_file()).unwrap();
+        fixture.wait_text("BRACKETED_DONE4378");
+        assert_eq!(std::fs::read(&bracketed_path).unwrap(), b"\x1b[200~hi\x1b[201~\n");
+
         fixture.finish();
     }
 
@@ -645,6 +717,29 @@ mod lifecycle {
         let wrapped = session.find("needle4378", Forward, Some(second)).unwrap().unwrap();
         assert_eq!(wrapped.line, second.line);
         assert!(wrapped.start_column < second.start_column);
+        fixture.finish();
+    }
+
+    #[test]
+    fn search_summary_position_stays_right_across_a_scrollback_trim() {
+        let fixture = Fixture::new();
+        use crate::screen::FindDirection::Forward;
+        super::feed(
+            &fixture.session.shared,
+            b"filler4378\r\n".repeat(crate::limits::SCROLLBACK_LINES).as_slice(),
+        );
+        super::feed(&fixture.session.shared, b"needle4378\r\n");
+        let session = &fixture.session;
+        let before = session.find("needle4378", Forward, None).unwrap().unwrap();
+        assert_eq!(session.search_summary("needle4378", Some(before)).unwrap(), (Some(0), 1));
+        let post_needle_filler = crate::limits::SCROLLBACK_SLACK;
+        super::feed(
+            &fixture.session.shared,
+            b"filler4378\r\nneedle4378\r\n".repeat(post_needle_filler).as_slice(),
+        );
+        let (position, total) = session.search_summary("needle4378", Some(before)).unwrap();
+        assert_eq!(position, Some(0));
+        assert_eq!(total, 1 + post_needle_filler);
         fixture.finish();
     }
 

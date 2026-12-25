@@ -34,6 +34,7 @@ pub fn cell_bounds(
     area: Bounds<Pixels>,
     column: usize,
     row: u16,
+    columns: usize,
     cell_width: f32,
     cell_height: f32,
 ) -> Bounds<Pixels> {
@@ -42,7 +43,7 @@ pub fn cell_bounds(
             area.origin.x + px(column as f32 * cell_width),
             area.origin.y + px(f32::from(row) * cell_height),
         ),
-        size(px(cell_width), px(cell_height)),
+        size(px(columns.max(1) as f32 * cell_width), px(cell_height)),
     )
 }
 
@@ -201,7 +202,8 @@ fn paint_glyph_run(
         Some(force_width),
     );
     let origin =
-        cell_bounds(area, run.start_column, row, style.cell_width_px, style.cell_height_px).origin;
+        cell_bounds(area, run.start_column, row, 1, style.cell_width_px, style.cell_height_px)
+            .origin;
     if let Err(error) =
         shaped.paint(origin, px(style.cell_height_px), TextAlign::Left, None, window, cx)
     {
@@ -262,6 +264,7 @@ fn paint_cursor(
         area,
         usize::from(snapshot.cursor.column),
         snapshot.cursor.row,
+        1,
         style.cell_width_px,
         style.cell_height_px,
     );
@@ -325,7 +328,8 @@ fn paint_composing(
         area,
         start_column,
         snapshot.cursor.row,
-        style.cell_width_px * cells.len() as f32,
+        cells.len(),
+        style.cell_width_px,
         style.cell_height_px,
     );
     window.paint_quad(fill(background, style.background));
@@ -350,7 +354,8 @@ fn paint_link_hover(
         area,
         usize::from(hover.start_column),
         hover.row,
-        style.cell_width_px * f32::from(columns),
+        usize::from(columns),
+        style.cell_width_px,
         style.cell_height_px,
     );
     let underline = Bounds::new(

@@ -3454,6 +3454,7 @@ dependencies = [
  "polling",
  "rustix",
  "shared-errors",
+ "shared-types",
  "tempfile",
  "test-support",
  "tokio",

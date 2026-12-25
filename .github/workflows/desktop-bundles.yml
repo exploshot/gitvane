@@ -41,6 +41,7 @@ jobs:
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
       GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

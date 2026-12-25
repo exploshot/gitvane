@@ -2958,7 +2958,6 @@ async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
         frozen_branches: Vec::new(),
     };
     let store = Arc::clone(&worked.browsed.desktop.store);
-    let repository = path.to_str().unwrap().to_owned();
     tokio::task::spawn_blocking(move || create_stack_impl(&STACK_SERVICES, store, stack, path))
         .await
         .unwrap()

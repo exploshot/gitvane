@@ -924,9 +924,12 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
 async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     let stack: Stack = serde_json::from_str(&payload)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
-    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let created = stack_mutation!(local, create_stack_impl, store, repo_path, stack).await?;
+    let created = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::create_stack_impl(&STACK_SERVICES, store, stack, canonical)
+        })
+        .await?;
     let text = views::stack::create(&created);
     let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
@@ -1004,10 +1007,13 @@ async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output,
 }
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let deleted_id = stack_id.clone();
-    stack_mutation!(local, delete_stack_impl, store, repo_path, stack_id).await?;
+    local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::delete_stack_impl(store, stack_id, canonical)
+        })
+        .await?;
     let text = views::stack::delete(&deleted_id);
     let result = StackResult::Delete(());
     Output::new(DELETE_COMMAND, &result, text)
@@ -1095,10 +1101,19 @@ async fn sync(
     let store = open_store().await?;
     let remedy_stack_id = stack_id.clone();
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
-    let updated =
-        stack_mutation!(local, sync_stack_impl, store, repo_path, stack, &adopt_rewritten)
-            .await
-            .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::sync_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                &adopt_rewritten,
+                canonical,
+            )
+        })
+        .await
+        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let text = views::stack::show(&updated);
     let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)

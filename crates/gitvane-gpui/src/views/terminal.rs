@@ -1,5 +1,6 @@
 mod input;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -9,8 +10,8 @@ use gitvane_terminal::{
 };
 use gpui::prelude::*;
 use gpui::{
-    Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, Font, FontFeatures,
-    Hsla, MouseButton, Pixels, Render, Role, ScrollHandle, Size, Window, canvas, div, px, rgb,
+    Bounds, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    FontFeatures, Hsla, MouseButton, Pixels, Render, Role, Size, Window, canvas, div, px, rgb,
 };
 use shared_errors::Error;
 
@@ -45,7 +46,7 @@ pub struct TerminalView {
     size: GridSize,
     glyph_size_px: (f32, f32),
     focus: FocusHandle,
-    bounds_handle: ScrollHandle,
+    surface_bounds: Rc<Cell<Bounds<Pixels>>>,
     composing: String,
     selecting: bool,
     search_hit: Option<FindHit>,
@@ -108,7 +109,7 @@ impl TerminalView {
             size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
             glyph_size_px: (0.0, 0.0),
             focus: cx.focus_handle(),
-            bounds_handle: ScrollHandle::new(),
+            surface_bounds: Rc::default(),
             composing: String::new(),
             selecting: false,
             search_hit: None,
@@ -263,7 +264,7 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let available = self.bounds_handle.bounds().size;
+        let available = self.surface_bounds.get().size;
         if available.width > px(0.0) && available.height > px(0.0) {
             self.layout_geometry(available, window, cx);
         }
@@ -290,6 +291,7 @@ impl Render for TerminalView {
         });
         let composing = (!self.composing.is_empty()).then(|| self.composing.clone());
         let hover_text = self.hovered_link.as_ref().map(|armed| link_hover_text(&armed.link.kind));
+        let surface_bounds = Rc::clone(&self.surface_bounds);
         let entity = cx.entity();
         let selector_id = self.id;
         let redacted = self.redacted;
@@ -298,7 +300,6 @@ impl Render for TerminalView {
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
             .role(Role::Terminal)
             .aria_label(copy::TERMINAL_UNNAMED_TAB)
-            .track_scroll(&self.bounds_handle)
             .size_full()
             .overflow_hidden()
             .key_context(TERMINAL_KEY_CONTEXT)
@@ -311,6 +312,11 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .child(
+                canvas(move |bounds, _, _| surface_bounds.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .when(!redacted, |element| {
                 element.child(
                     div()

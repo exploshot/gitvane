@@ -235,6 +235,8 @@ pub const AGENT_ACCESS_SAVE_FAILED: &str = "The setting could not be saved";
 
 pub const AGENT_ACCESS_SAVE: &str = "Save";
 pub const AGENT_ACCESS_CHOICE_TITLE: &str = "Agent runs";
+pub const AGENT_ACCESS_DOCS_LINK: &str = "Compare the choices";
+pub const AGENT_ACCESS_DOCS_OPEN_FAILED: &str = "Could not open the page about agents";
 pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";

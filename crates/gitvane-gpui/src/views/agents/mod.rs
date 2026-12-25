@@ -13,8 +13,10 @@ use gpui::{
 };
 use gpui_base::v_flex;
 
+use super::external_browser::open_external;
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
+use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
 use gitvane_core::run_host::RunOwner;
 use workspace_runtime::flows;
 
@@ -911,6 +913,13 @@ impl AgentsView {
             AgentRunAction::PickStartAnswer(answer) => self.start_question.pick(answer),
             AgentRunAction::ConfirmStartAnswer => self.confirm_start_answer(cx),
             AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
+            AgentRunAction::OpenAgentsDocs => open_external(
+                Ok(Some(AGENTS_DOCS_URL.to_owned())),
+                copy::AGENT_ACCESS_DOCS_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
             AgentRunAction::OpenAgentAccessQuestion => {
                 if let Some(path) = self.repository.clone() {
                     self.start_question.open_choice(path);

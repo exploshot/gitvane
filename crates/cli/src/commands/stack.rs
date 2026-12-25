@@ -1063,13 +1063,7 @@ async fn preview(
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {
-        stack_commands::preview_stack_restack_impl(
-            &STACK_SERVICES,
-            repo_path,
-            stack,
-            identity,
-            &data_dir,
-        )
+        stack_commands::preview_stack_restack_impl(repo_path, stack, identity, &data_dir)
     })
     .await
     .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
@@ -1121,7 +1115,6 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let data_dir = data_dir::app_data_dir()?;
     let preview = blocking(move || {
         stack_commands::preview_stack_restack_impl(
-            &STACK_SERVICES,
             repo_path,
             stack_for_preview,
             identity,

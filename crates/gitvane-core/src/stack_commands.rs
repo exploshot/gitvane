@@ -883,7 +883,6 @@ fn leaving_the_restack(
 }
 
 pub fn preview_stack_restack_impl(
-    services: &StackServices,
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,

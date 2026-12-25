@@ -1265,7 +1265,6 @@ fn restack_preview(
 ) -> shared_errors::Result<shared_types::StackPreview> {
     let data_dir = tempfile::tempdir().unwrap();
     preview_stack_restack_impl(
-        &STACK_SERVICES,
         bottom.path.clone(),
         stack.clone(),
         PathBuf::from(&stack.repository_identity),

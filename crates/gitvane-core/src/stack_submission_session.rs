@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use git_engine::RepositoryCredentials as _;
 use providers::contract::auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore};
 use providers::contract::identity::AccountScope;
 use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};

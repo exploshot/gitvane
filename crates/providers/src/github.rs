@@ -7,7 +7,8 @@ use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 use shared_types::provider::{ProviderIssue, ProviderMergeMethod, ProviderPullRequestAction};
 use shared_types::{
     MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason,
-    ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome,
 };
 use tokio::sync::Mutex;
 
@@ -24,9 +25,10 @@ use crate::contract::{
     dto::*,
     identity::*,
     inbox::PullRequestInboxPage,
-    sync::PullRequestSyncPage,
+    sync::{PullRequestReviewerState, PullRequestSyncPage},
     time::Timestamp,
 };
+use crate::gitlab_sync::{parse_actor_display, parse_people};
 use crate::probe_cache::ProbeCache;
 use crate::provider_issues::{
     IssueReport, checked_issue_url, comments_of, github_comment, report_comments,
@@ -2128,7 +2130,21 @@ pub fn parse_change_request(
         "closed" => ChangeRequestState::Closed,
         _ => return Err(wire::rejected("state")),
     };
+    let mut display = parse_people(value, "user", "requested_reviewers", "login")?;
+    let teams = parse_actor_display(
+        value,
+        "requested_teams",
+        "slug",
+        Some(PullRequestReviewerState::Requested),
+    )?;
+    if let Some(reviewers) = &mut display.reviewers {
+        reviewers.extend(teams.into_iter().flatten().map(|team| PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::Team),
+            ..team
+        }));
+    }
     Ok(ChangeRequest {
+        display,
         id: wire::count(value, "id")?.to_string(),
         number,
         title: wire::text(value, "title")?,

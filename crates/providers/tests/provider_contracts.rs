@@ -2250,6 +2250,28 @@ async fn forgejo_token_stays_on_the_web_origin_and_never_follows_a_redirect() {
 }
 
 #[test]
+fn a_pull_request_read_keeps_its_picture_labels_and_reviewers() {
+    let instance = instance(ProviderKind::GitHub, Deployment::Cloud);
+    let mut pull = github_pull(&instance);
+    pull["user"]["avatar_url"] = json!("https://avatars.example.test/octo");
+    pull["labels"] = json!([{"name": "bug", "color": "ee0701"}]);
+    pull["requested_reviewers"] = json!([{"login": "reviewer"}]);
+    pull["requested_teams"] = json!([{"slug": "core"}]);
+
+    let display =
+        github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(42))
+            .unwrap()
+            .display;
+
+    assert_eq!(display.author_avatar_url.as_deref(), Some("https://avatars.example.test/octo"));
+    let labels: Vec<String> = display.labels.unwrap().into_iter().map(|label| label.name).collect();
+    assert_eq!(labels, ["bug"]);
+    let reviewers: Vec<String> =
+        display.reviewers.unwrap().into_iter().map(|reviewer| reviewer.login).collect();
+    assert_eq!(reviewers, ["reviewer", "core"]);
+}
+
+#[test]
 fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
     let instance = instance(ProviderKind::Forgejo, Deployment::SelfHosted);
     let mut pull = github_pull(&instance);

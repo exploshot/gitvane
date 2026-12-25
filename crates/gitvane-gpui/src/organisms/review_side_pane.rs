@@ -23,22 +23,26 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID,
-    REVIEW_THREADS_EMPTY_SELECTOR, choice_id, review_check_bar_id, review_check_id,
-    review_group_file_id, review_group_id, review_group_notes_id, review_group_section_id,
-    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
-    review_pending_save_id, review_stack_layer_id, review_thread_id,
+    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_CLEAR_ID,
+    REVIEW_THREADS_COLLAPSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    REVIEW_THREADS_EXPAND_ID, REVIEW_THREADS_TOOLBAR_ID, choice_id, review_check_bar_id,
+    review_check_id, review_group_file_id, review_group_id, review_group_notes_id,
+    review_group_section_id, review_pending_body_id, review_pending_cancel_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
+    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id,
+    review_thread_filter_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackNav,
-    ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadFilter, ThreadListIntent, ThreadUi,
+    grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
-    icon_empty_state, open_run_control, ownership_section, section_caption, window_layer,
+    icon_empty_state, open_run_control, ownership_section, section_caption, toggle_chip,
+    window_layer,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ReviewNotes, ci_insights_content, danger_tint_panel, review_notes_block};
@@ -315,6 +319,7 @@ enum ThreadEntry {
     Pending(Box<ProviderPendingReview>),
     Skeleton,
     Empty,
+    NoMatch,
     GroupHeader(ReviewThreadState, usize),
     Thread(usize, Arc<ReviewThread>),
     Composer,
@@ -329,7 +334,9 @@ fn thread_entries(props: &ReviewSide<'_>) -> Vec<ThreadEntry> {
         ReviewThreadsStatus::Loaded => Some(ThreadEntry::Empty),
     }
     .filter(|_| props.threads.is_empty());
-    let listed = grouped_threads(props.threads).flat_map(|group| {
+    let hidden = !props.threads.is_empty()
+        && !props.threads.iter().any(|thread| props.thread_ui.shows(thread));
+    let listed = grouped_threads(props.threads, props.thread_ui).flat_map(|group| {
         let header = ThreadEntry::GroupHeader(group.state, group.members.len());
         std::iter::once(header).chain(
             group
@@ -341,6 +348,7 @@ fn thread_entries(props: &ReviewSide<'_>) -> Vec<ThreadEntry> {
     pending
         .into_iter()
         .chain(placeholder)
+        .chain(hidden.then_some(ThreadEntry::NoMatch))
         .chain(listed)
         .chain(std::iter::once(ThreadEntry::Composer))
         .collect()
@@ -374,6 +382,18 @@ impl ThreadRows {
                 empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
                     .into_any_element()
             }
+            ThreadEntry::NoMatch => layout::column(layout::NORMAL)
+                .child(muted_text(copy::REVIEW_THREADS_NO_MATCH))
+                .child(button(
+                    ButtonKind::Secondary,
+                    REVIEW_THREADS_CLEAR_ID,
+                    copy::REPO_PR_CLEAR_FILTERS,
+                    action_press(
+                        on_action,
+                        ReviewAction::ThreadList(ThreadListIntent::ClearFilters),
+                    ),
+                ))
+                .into_any_element(),
             ThreadEntry::GroupHeader(state, count) => {
                 thread_group_header(*state, *count).into_any_element()
             }
@@ -397,6 +417,42 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
         action_press(on_action, ReviewAction::OpenConversationComment),
     )
     .into_any_element()
+}
+
+fn thread_toolbar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
+    let chips = ThreadFilter::ORDERED.iter().enumerate().map(|(position, filter)| {
+        let count =
+            props.threads.iter().filter(|thread| props.thread_ui.matches(*filter, thread)).count();
+        let pressed = props.thread_ui.filtered_by(*filter);
+        let unexplained =
+            *filter == ThreadFilter::Mine && count == 0 && !props.thread_ui.viewer_known();
+        let chip = toggle_chip(
+            review_thread_filter_id(position),
+            copy::counted_filter_chip(copy::thread_filter_title(*filter), count),
+            pressed,
+            count > 0,
+            action_click(on_action, ReviewAction::ThreadList(ThreadListIntent::Filter(*filter))),
+        );
+        if unexplained { chip.hint(copy::REVIEW_THREADS_MINE_UNKNOWN) } else { chip }
+    });
+    let folds = [
+        (REVIEW_THREADS_EXPAND_ID, copy::REVIEW_EXPAND_ALL, true),
+        (REVIEW_THREADS_COLLAPSE_ID, copy::REVIEW_COLLAPSE_ALL, false),
+    ]
+    .map(|(id, label, open)| {
+        let intent = ReviewAction::ThreadList(ThreadListIntent::SetOpen(open));
+        button(ButtonKind::Ghost, id, label, action_press(on_action, intent))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .h_auto()
+        .gap_1()
+        .px_3()
+        .py_1()
+        .scroll_x(REVIEW_THREADS_TOOLBAR_ID)
+        .children(chips)
+        .children(folds)
 }
 
 fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
@@ -965,7 +1021,12 @@ pub fn review_side_pane(
     let scroller = || div().flex_1().min_h_0().scroll_y(REVIEW_SIDE_BODY_ID);
     let content = match props.tab {
         ReviewSideTab::Overview => div().flex_1().min_h_0().child(overview).into_any_element(),
-        ReviewSideTab::Threads => threads_list(props, on_action).into_any_element(),
+        ReviewSideTab::Threads => v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(thread_toolbar(props, on_action))
+            .child(threads_list(props, on_action))
+            .into_any_element(),
         ReviewSideTab::Checks => scroller().child(checks_body(props, on_action)).into_any_element(),
         ReviewSideTab::Pending => {
             scroller().child(pending_body(props, on_action)).into_any_element()

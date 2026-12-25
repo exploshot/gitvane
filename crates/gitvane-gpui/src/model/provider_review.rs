@@ -13,21 +13,21 @@ use shared_errors::{Error, Result};
 use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
-    ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
-    ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
-    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
-    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeRequest,
-    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
-    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
-    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
-    ProviderReviewState, ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread,
-    ProviderSubmitPendingRequest,
+    ProviderAccount, ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest,
+    ProviderChangedFile, ProviderCheck, ProviderCommentKind, ProviderCommentPage,
+    ProviderCommentPermissions, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
+    ProviderEditCommentRequest, ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange,
+    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderNewThreadRequest,
+    ProviderPendingReview, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
+    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnostic,
+    ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
-    TrackerIssuePreview, WorkspaceReview,
+    DiffFile, DiffFileStatus, DiffLine, DiffSide, NormalizedPullRequest, ReviewAnalysisScope,
+    SuggestionApplyRequest, TrackerIssuePreview, WorkspaceReview,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use workspace_runtime::file_hotspots::FileHotspot;
@@ -44,7 +44,9 @@ use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::{CiCounts, RowCi, checks_ci, row_ci, unsuccessful_checks};
+use crate::model::pull_requests::{
+    CiCounts, RowCi, author_picture, checks_ci, row_ci, row_detail, unsuccessful_checks,
+};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -1015,9 +1017,14 @@ impl ProviderReviewModel {
     }
 
     pub fn adjacent_unresolved(&self, forward: bool) -> Option<usize> {
-        let (unresolved, _) = self
+        let ui = self.diff.thread_ui();
+        let unresolved: Vec<(usize, &Arc<ReviewThread>)> = self
             .threads
-            .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
+            .iter()
+            .enumerate()
+            .take_while(|(_, thread)| thread.state == ReviewThreadState::Unresolved)
+            .filter(|(_, thread)| ui.shows(thread))
+            .collect();
         let order = |thread: &Arc<ReviewThread>| {
             self.thread_cursor.as_ref().map(|(path, line, id)| {
                 compare_paths(thread.path.as_deref(), Some(path))
@@ -1026,11 +1033,12 @@ impl ProviderReviewModel {
             })
         };
         let current = if forward {
-            unresolved.iter().rposition(|thread| order(thread).is_some_and(Ordering::is_le))
+            unresolved.iter().rposition(|(_, thread)| order(thread).is_some_and(Ordering::is_le))
         } else {
-            unresolved.iter().position(|thread| order(thread).is_some_and(Ordering::is_ge))
+            unresolved.iter().position(|(_, thread)| order(thread).is_some_and(Ordering::is_ge))
         };
-        wrapping_step(current, unresolved.len(), forward)
+        let step = wrapping_step(current, unresolved.len(), forward)?;
+        unresolved.get(step).map(|(index, _)| *index)
     }
 
     pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
@@ -1289,6 +1297,14 @@ impl ProviderReviewModel {
         &self.diff
     }
 
+    pub fn set_viewer(&mut self, accounts: &[ProviderAccount]) {
+        let login = accounts
+            .iter()
+            .find(|account| account.connection_id == self.target.connection_id)
+            .map(|account| account.login.clone());
+        self.diff.set_viewer(login);
+    }
+
     pub fn diff_mut(&mut self) -> &mut DiffModel {
         &mut self.diff
     }
@@ -1410,7 +1426,7 @@ impl ProviderReviewModel {
         Some(thread_rows(
             comments,
             &request.head_oid,
-            self.target.can_write == Some(true),
+            self.target.can_write != Some(false),
             &self.target.avatar_origin,
             self.target.reference_urls.as_deref(),
             &self.diff,
@@ -1869,6 +1885,23 @@ impl ProviderReviewModel {
     fn unlisted_row(&self, request: &ProviderChangeRequest) -> PullRequestRowView {
         let target = &self.target;
         let summary = target.summary.as_deref();
+        let loaded = NormalizedPullRequest {
+            id: request.id.clone(),
+            provider_repository_id: target.remote_id.clone(),
+            remote_pull_request_id: request.id.clone(),
+            number: i32::default(),
+            title: request.title.clone(),
+            state: query_state(request.state),
+            head_oid: request.head_oid.clone(),
+            fetched_at: i64::default(),
+            base_oid: request.base_oid.clone(),
+            author: Some(request.author.clone()),
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            display: request.display.clone(),
+        };
+        let shown = row_detail(&loaded, &target.avatar_origin, i64::default());
         PullRequestRowView {
             provider_kind: target.provider_kind,
             key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
@@ -1880,7 +1913,7 @@ impl ProviderReviewModel {
             reference: format!("{} #{}", target.full_path, request.number),
             pills: Vec::new(),
             author: Some(request.author.clone()),
-            author_picture: None,
+            author_picture: author_picture(&loaded, &target.avatar_origin),
             avatar_origin: target.avatar_origin.clone(),
             account: None,
             account_unavailable: false,
@@ -1897,8 +1930,10 @@ impl ProviderReviewModel {
                 created: summary.and_then(|summary| summary.created.clone()),
                 created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
                 conflicts: summary.and_then(|summary| summary.conflicts),
-                labels: summary.and_then(|summary| summary.labels.clone()),
-                reviewers: summary.and_then(|summary| summary.reviewers.clone()),
+                labels: summary.and_then(|summary| summary.labels.clone()).or(shown.labels),
+                reviewers: summary
+                    .and_then(|summary| summary.reviewers.clone())
+                    .or(shown.reviewers),
                 change: summary.and_then(|summary| summary.change),
                 stack_designation: target.stack_designation.clone(),
                 summary: target.summary.clone(),
@@ -2227,7 +2262,8 @@ fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &st
                 state: check_state_of(check),
                 workflow: check.workflow.clone().map(SharedString::from),
                 url: check.web_url.clone(),
-                outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+                outdated: check.superseded
+                    || (!check.head_oid.is_empty() && check.head_oid != head_oid),
                 duration: check_duration(check),
                 bar: None,
                 run_id: check.run_id.as_deref().map(escape_control),

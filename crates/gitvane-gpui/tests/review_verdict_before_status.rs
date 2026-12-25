@@ -1,13 +1,14 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ProviderReviewModel, ReviewTarget, ReviewThreadsStatus, ReviewVerdict, StatusEffect,
+    ThreadFilter, ThreadListIntent,
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
-    ProviderReviewStatus,
+    ProviderActorKind, ProviderChangeRequest, ProviderCheckPage, ProviderCommentKind,
+    ProviderCommentPage, ProviderFilePage, ProviderRequestState, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewState, ProviderReviewStatus,
 };
 
 const HEAD: &str = "head-0";
@@ -41,6 +42,7 @@ fn check_page() -> ProviderCheckPage {
 pub(super) fn files_stage() -> ProviderReviewDetail {
     ProviderReviewDetail {
         request: ProviderChangeRequest {
+            display: Default::default(),
             id: "id".to_owned(),
             number: NUMBER,
             title: "Feature".to_owned(),
@@ -120,6 +122,47 @@ fn comment(id: &str) -> ProviderReviewComment {
         "reactions": []
     }))
     .unwrap()
+}
+
+#[test]
+fn unknown_write_access_still_offers_to_dismiss_a_review() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    let mut summary = comment("approval");
+    summary.node_id = Some("node".to_owned());
+    summary.kind = Some(ProviderCommentKind::ReviewSummary);
+    summary.review_state = Some(ProviderReviewState::Approved);
+    summary.path = None;
+    summary.line = None;
+    let page =
+        ProviderCommentPage { items: vec![summary], pending_review: None, next_cursor: None };
+
+    model.apply_comments(generation, Ok(page)).unwrap();
+
+    assert!(model.threads()[0].comments[0].can_dismiss());
+}
+
+#[test]
+fn thread_stepping_skips_threads_hidden_by_a_filter() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    let mut bot = comment("bot");
+    bot.author.kind = Some(ProviderActorKind::Bot);
+    bot.line = Some(9);
+    let page = ProviderCommentPage {
+        items: vec![comment("person"), bot],
+        pending_review: None,
+        next_cursor: None,
+    };
+    model.apply_comments(generation, Ok(page)).unwrap();
+    assert_eq!(model.adjacent_unresolved(true), Some(0));
+
+    model.diff_mut().list_threads(ThreadListIntent::Filter(ThreadFilter::Bots));
+
+    assert_eq!(model.adjacent_unresolved(true), Some(1));
+    assert_eq!(model.adjacent_unresolved(false), Some(1));
 }
 
 #[test]

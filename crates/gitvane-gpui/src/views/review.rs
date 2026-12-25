@@ -71,7 +71,7 @@ use crate::model::{
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, PictureId,
-    ReviewAvailability, ReviewThread, ReviewThreadsStatus,
+    ReviewAvailability, ReviewThread, ReviewThreadsStatus, ThreadListIntent,
 };
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
@@ -400,6 +400,7 @@ impl ReviewView {
             view.attach_repository(repository, cx);
         }
         view.load(cx);
+        view.load_viewer(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
         view
@@ -529,6 +530,17 @@ impl ReviewView {
                     cx,
                 );
             }
+        });
+    }
+
+    fn load_viewer(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.provider_accounts();
+        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.model.set_viewer(&loaded.accounts),
+                Err(error) => view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
         });
     }
 
@@ -1185,9 +1197,20 @@ impl ReviewView {
 
     fn show_thread_in_side_pane(&mut self, index: usize) {
         self.model.set_side_tab(ReviewSideTab::Threads);
-        if let Some(slot) =
-            thread_slot(self.model.threads(), index, self.model.pending_review().is_some())
-        {
+        let hidden = self
+            .model
+            .threads()
+            .get(index)
+            .is_some_and(|thread| !self.model.diff().thread_ui().shows(thread));
+        if hidden {
+            self.model.diff_mut().list_threads(ThreadListIntent::ClearFilters);
+        }
+        if let Some(slot) = thread_slot(
+            self.model.threads(),
+            self.model.diff().thread_ui(),
+            index,
+            self.model.pending_review().is_some(),
+        ) {
             if self.side_list.item_count() <= slot {
                 resize_list(&self.side_list, slot + 1, theme::REVIEW_THREAD_MIN_HEIGHT_PX);
             }
@@ -1799,6 +1822,7 @@ impl ReviewView {
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::InsertSuggestion => self.insert_suggestion(cx),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
+            ReviewAction::ThreadList(intent) => self.model.diff_mut().list_threads(intent),
             ReviewAction::SubmitThreadCompose => self.submit_thread_compose(cx),
             ReviewAction::CancelThreadCompose => self.cancel_thread_compose(),
             ReviewAction::SelectSideTab(tab) => {

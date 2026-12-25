@@ -31,7 +31,7 @@ use crate::element_ids::{
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
     ReviewHeader, ReviewMode, ReviewRow, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewVerdict,
+    ReviewVerdict, ThreadListIntent,
 };
 use crate::molecules::{
     DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
@@ -84,6 +84,7 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
+    ThreadList(ThreadListIntent),
     OpenCheck(Box<ReviewCheck>),
     JumpToCheckError(String),
     OpenCheckUrl(Option<String>),

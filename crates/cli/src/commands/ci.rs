@@ -247,6 +247,8 @@ fn input_text(input: &CiInput) -> String {
     let kind = match &input.kind {
         CiInputKind::Text => "text".to_owned(),
         CiInputKind::Boolean => "boolean".to_owned(),
+        CiInputKind::Number => "number".to_owned(),
+        CiInputKind::Array => "array".to_owned(),
         CiInputKind::Choice(choices) => format!("one of {}", sanitize(&choices.join(", "))),
     };
     let required = if input.required { ", required" } else { "" };
@@ -286,7 +288,8 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
             Output::new(RUNS_COMMAND, &value, text)
         }
         CiCommand::Show { run } => match session(target).await?.run(&run, None, None).await? {
-            CiRunRead::Fresh { detail, plan, .. } => {
+            CiRunRead::Fresh { snapshot, plan } => {
+                let detail = snapshot.detail;
                 let mut text = detail_text(&detail);
                 if let Some(problem) = plan.problem {
                     text.push_str(&format!("{}\n", sanitize(&problem)));
@@ -311,7 +314,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
             let session = session(target).await?;
             match workflow {
                 Some(workflow) => {
-                    session.start(&workflow, &reference, &values).await?;
+                    session.start(&workflow, &reference, None, &values).await?;
                     Output::new(START_COMMAND, &reference, STARTED.to_owned())
                 }
                 None => {

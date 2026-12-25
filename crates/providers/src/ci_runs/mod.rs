@@ -2,13 +2,19 @@ mod forgejo;
 mod github;
 mod gitlab;
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
-use shared_errors::Result;
-use shared_types::ci_runs::{CI_RUN_PAGE_SIZE, CI_WORKFLOW_LIMIT, CiRunState};
+use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
+use shared_types::ci_runs::{
+    CI_RUN_PAGE_SIZE, CI_WORKFLOW_LIMIT, CiJob, CiRun, CiRunDetail, CiRunSnapshot, CiRunState,
+};
 
 use crate::contract::dto::WriteOutcome;
 use crate::contract::time::Timestamp;
-use crate::github::map_write;
+use crate::github::{borrow_path, map_write};
+use crate::transport::ApiClient;
+use crate::transport::conditional::ConditionalFetch;
 use crate::wire;
 
 const MAX_JOB_PAGES: usize = 5;
@@ -20,7 +26,134 @@ const FILE_FIELD: &str = "workflow file";
 const RUN_ID_FIELD: &str = "run_id";
 const PAGE_FIELD: &str = "page";
 const JOB_PAGE_FIELD: &str = "run jobs page limit";
-const WORKFLOW_LIMIT_FIELD: &str = "workflow count";
+const UNCHANGED_FIELD: &str = "unchanged answer to a first request";
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CiWorkflowSources {
+    pub files: BTreeMap<String, String>,
+    pub truncated: bool,
+}
+
+type Validated<T> = (T, Option<String>);
+
+async fn changed(
+    client: &ApiClient,
+    path: &[String],
+    query: &[(&str, String)],
+    validator: Option<&str>,
+) -> Result<Option<Validated<Value>>> {
+    match client.conditional_fetch(&borrow_path(path), query, validator).await? {
+        ConditionalFetch::NotModified { .. } => Ok(None),
+        ConditionalFetch::Fresh { value, validator, .. } => Ok(Some((value, validator))),
+    }
+}
+
+async fn job_pages(
+    client: &ApiClient,
+    path: &[String],
+    listed: fn(&Value) -> Result<&[Value]>,
+    validator: Option<&str>,
+) -> Result<Option<Validated<Vec<Value>>>> {
+    let query = |page: usize| {
+        [(PER_PAGE_PARAMETER, JOB_PAGE_SIZE.to_string()), (PAGE_PARAMETER, page.to_string())]
+    };
+    let Some((first, validator)) = changed(client, path, &query(1), validator).await? else {
+        return Ok(None);
+    };
+    let mut jobs = listed(&first)?.to_vec();
+    if (jobs.len() as u64) < JOB_PAGE_SIZE {
+        return Ok(Some((jobs, validator)));
+    }
+    for page in 2..=MAX_JOB_PAGES {
+        let value = client.get_with_query(&borrow_path(path), &query(page)).await?;
+        let more = listed(&value)?;
+        jobs.extend_from_slice(more);
+        if (more.len() as u64) < JOB_PAGE_SIZE {
+            return Ok(Some((jobs, None)));
+        }
+    }
+    Err(wire::rejected(JOB_PAGE_FIELD))
+}
+
+fn kept<T>(
+    fresh: Option<Validated<T>>,
+    known: Option<(T, &Option<String>)>,
+) -> Result<Validated<T>> {
+    match (fresh, known) {
+        (Some(fresh), _) => Ok(fresh),
+        (None, Some((value, validator))) => Ok((value, validator.clone())),
+        (None, None) => Err(wire::rejected(UNCHANGED_FIELD)),
+    }
+}
+
+fn known_run(known: Option<&CiRunSnapshot>) -> Option<(CiRun, &Option<String>)> {
+    known.map(|known| (known.detail.run.clone(), &known.run_validator))
+}
+
+fn known_jobs(
+    known: Option<&CiRunSnapshot>,
+    has_log: bool,
+) -> Option<(Vec<CiJob>, &Option<String>)> {
+    known.map(|known| {
+        let jobs = known.detail.jobs.iter().filter(|job| job.has_log == has_log).cloned().collect();
+        let validator = if has_log { &known.jobs_validator } else { &known.bridges_validator };
+        (jobs, validator)
+    })
+}
+
+fn snapshot(run: Validated<CiRun>, jobs: Validated<Vec<CiJob>>) -> CiRunSnapshot {
+    CiRunSnapshot {
+        detail: CiRunDetail { run: run.0, jobs: jobs.0, jobs_offered: true },
+        run_validator: run.1,
+        jobs_validator: jobs.1,
+        bridges_validator: None,
+    }
+}
+
+async fn workflow_sources(
+    client: &ApiClient,
+    base: &[String],
+    file_root: &str,
+    directory: [&str; 2],
+    revision: &str,
+) -> Result<Option<CiWorkflowSources>> {
+    let mut listing_path = base.to_vec();
+    listing_path.push("contents".into());
+    listing_path.extend(directory.map(str::to_owned));
+    let query = [("ref", revision.to_owned())];
+    let listing = match client.get_with_query(&borrow_path(&listing_path), &query).await {
+        Ok(listing) => listing,
+        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut names = listed_files(&listing)?;
+    let truncated = names.len() > CI_WORKFLOW_LIMIT;
+    names.truncate(CI_WORKFLOW_LIMIT);
+    let mut files = BTreeMap::new();
+    for name in names {
+        let mut path = base.to_vec();
+        path.push(file_root.into());
+        path.extend(directory.map(str::to_owned));
+        path.push(name.clone());
+        let bytes = client.github_file(&borrow_path(&path), revision).await?;
+        files.insert(name, file_text(bytes)?);
+    }
+    Ok((!files.is_empty()).then_some(CiWorkflowSources { files, truncated }))
+}
+
+async fn resolved_commit(
+    client: &ApiClient,
+    mut path: Vec<String>,
+    query: &[(&str, String)],
+    field: &str,
+) -> Result<String> {
+    path.push("commits".into());
+    let value = client.get_with_query(&borrow_path(&path), query).await?;
+    let first = wire::root_list(&value, "commits")?.first().ok_or_else(|| wire::rejected("ref"))?;
+    wire::commit_oid_field(first, field)
+}
 
 fn run_id(raw: &str) -> Result<String> {
     wire::positive_number_field(raw, RUN_ID_FIELD)
@@ -60,9 +193,6 @@ fn listed_files(listing: &Value) -> Result<Vec<String>> {
         {
             names.push(file_name(&name)?);
         }
-    }
-    if names.len() > CI_WORKFLOW_LIMIT {
-        return Err(wire::rejected(WORKFLOW_LIMIT_FIELD));
     }
     Ok(names)
 }

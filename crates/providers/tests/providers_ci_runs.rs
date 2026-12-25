@@ -1,5 +1,6 @@
 use super::support::{ScriptedTransport, client, cloud_scope, response};
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use providers::contract::{auth::AuthScheme, identity::*};
@@ -58,20 +59,31 @@ fn jobs(count: u64) -> Value {
     )
 }
 
+fn graph() -> Value {
+    json!({"data":{"project":{"pipeline":{
+        "stages":{"nodes":[{"name":"test"}]},
+        "jobs":{"nodes":[{"name":"unit (2)","needs":{"nodes":[{"name":"unit (1)"}]}}],
+            "pageInfo":{"hasNextPage":false}}}}}})
+}
+
 #[tokio::test]
 async fn gitlab_run_lists_a_matrix_of_sixty_jobs() {
-    let transport = ScriptedTransport::new(vec![response(pipeline()), response(jobs(60))]);
+    let transport = ScriptedTransport::new(vec![
+        response(pipeline()),
+        response(jobs(60)),
+        response(json!([])),
+        response(graph()),
+    ]);
     let adapter = GitlabAdapter::new(connected(ProviderKind::GitLab, &transport)).unwrap();
     let fetched = adapter.ci_run(&identity(ProviderKind::GitLab), "7", None).await.unwrap();
-    let ConditionalFetch::Fresh { value, .. } = fetched else {
-        panic!("expected a fresh run");
-    };
+    let value = fetched.unwrap().detail;
     assert_eq!(value.jobs.len(), 60);
     assert_eq!(value.run.state, CiRunState::Success);
     assert_eq!(value.run.actor.as_deref(), Some("author"));
     assert_eq!(value.run.duration_seconds(), Some(300));
     assert!(value.jobs.iter().all(|job| job.stage.as_deref() == Some("test")));
-    transport.assert_exhausted(2);
+    assert_eq!(value.jobs[1].needs, vec!["1".to_owned()]);
+    transport.assert_exhausted(4);
 }
 
 #[tokio::test]
@@ -93,6 +105,22 @@ async fn a_token_without_rights_cannot_cancel() {
     };
     assert!(matches!(*source, Error::ProviderPermissionDenied { .. }), "{source:?}");
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_token_without_rights_cannot_start() {
+    let transport = ScriptedTransport::new(vec![
+        response(repository("https://github.com")),
+        status(StatusCode::FORBIDDEN),
+    ]);
+    let adapter = GithubAdapter::new(connected(ProviderKind::GitHub, &transport)).unwrap();
+    let identity = identity(ProviderKind::GitHub);
+    let error = adapter.ci_start(&identity, "ci.yml", "main", &BTreeMap::new()).await.unwrap_err();
+    let Error::Dispatch { source, .. } = error else {
+        panic!("expected a dispatched refusal, got {error:?}");
+    };
+    assert!(matches!(*source, Error::ProviderPermissionDenied { .. }), "{source:?}");
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

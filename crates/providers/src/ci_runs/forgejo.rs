@@ -3,14 +3,15 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::ci_runs::{
-    CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunDetail, CiRunFilter, CiRunPage, CiRunState,
+    CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunFilter, CiRunPage, CiRunSnapshot, CiRunState, CiStep,
 };
 
 use super::{
-    counted_next, file_name, file_text, finished_at, listed_files, page_number, run_id, seconds,
-    settled,
+    CiWorkflowSources, changed, counted_next, file_name, finished_at, kept, known_jobs, known_run,
+    page_number, resolved_commit, run_id, seconds, settled, snapshot, workflow_sources,
 };
-use crate::contract::dto::WriteOutcome;
+use crate::contract::capability::{Capability, CapabilityOutcome};
+use crate::contract::dto::{JobLog, WriteOutcome};
 use crate::contract::identity::RepositoryIdentity;
 use crate::forgejo::ForgejoAdapter;
 use crate::github::borrow_path;
@@ -20,8 +21,10 @@ use crate::wire;
 const WORKFLOW_DIRECTORIES: [[&str; 2]; 3] =
     [[".forgejo", "workflows"], [".gitea", "workflows"], [".github", "workflows"]];
 const PAGE_LIMIT_PARAMETER: &str = "limit";
+const REF_PREFIX: &str = "refs/";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
-const MAX_TASK_PAGES: usize = 10;
+const TAG_REF_PREFIX: &str = "refs/tags/";
+const MATRIX_SEPARATOR: &str = " (";
 const STATE_FIELD: &str = "run state filter";
 
 fn state_of(value: &Value) -> Result<CiRunState> {
@@ -74,19 +77,61 @@ fn parse_run(value: &Value) -> Result<CiRun> {
     })
 }
 
-fn parse_task(value: &Value) -> Result<CiJob> {
+fn parse_step(value: &Value) -> Result<CiStep> {
+    Ok(CiStep {
+        name: wire::ci_name(value, "name")?,
+        state: state_of(value)?,
+        started_at: seconds(value, "started")?,
+        finished_at: seconds(value, "stopped")?,
+    })
+}
+
+fn parse_job(value: &Value) -> Result<CiJob> {
     let state = state_of(value)?;
+    let steps = match value.get("steps").filter(|steps| !steps.is_null()) {
+        Some(_) => {
+            wire::list(value, "steps")?.iter().map(parse_step).collect::<Result<Vec<_>>>()?
+        }
+        None => Vec::new(),
+    };
+    let needs = match value.get("needs").filter(|needs| !needs.is_null()) {
+        Some(_) => wire::list(value, "needs")?
+            .iter()
+            .map(|need| need.as_str().map(str::to_owned).ok_or_else(|| wire::rejected("needs")))
+            .collect::<Result<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let finished_at = steps.iter().filter_map(|step| step.finished_at).max();
     Ok(CiJob {
         id: wire::count(value, "id")?.to_string(),
         name: wire::ci_name(value, "name")?,
         stage: None,
         state,
-        started_at: seconds(value, "run_started_at")?,
-        finished_at: finished_at(value, "updated_at", state)?,
-        web_url: wire::optional_https_url(value, "url")?,
-        needs: Vec::new(),
-        steps: Vec::new(),
+        started_at: steps.iter().filter_map(|step| step.started_at).min(),
+        finished_at: finished_at.filter(|_| state.finished()),
+        web_url: wire::optional_https_url(value, "html_url")?,
+        needs,
+        steps,
+        has_log: true,
     })
+}
+
+fn needs_as_ids(jobs: &mut [CiJob]) {
+    let names: Vec<(String, String)> =
+        jobs.iter().map(|job| (job.name.clone(), job.id.clone())).collect();
+    for job in jobs {
+        job.needs = job
+            .needs
+            .iter()
+            .flat_map(|need| {
+                names.iter().filter(move |(name, _)| {
+                    name.strip_prefix(need.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(MATRIX_SEPARATOR))
+                })
+            })
+            .map(|(_, id)| id.clone())
+            .collect();
+    }
 }
 
 impl ForgejoAdapter {
@@ -97,15 +142,39 @@ impl ForgejoAdapter {
         page: u32,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<CiRunPage>> {
+        let Some(branch) = &filter.branch else {
+            return self.runs_of(repository, filter, None, page, validator).await;
+        };
+        let branch = wire::ref_name(branch, "branch")?;
+        if branch.starts_with(REF_PREFIX) {
+            return self.runs_of(repository, filter, Some(branch), page, validator).await;
+        }
+        let heads = Some(format!("{BRANCH_REF_PREFIX}{branch}"));
+        match self.runs_of(repository, filter, heads, page, validator).await? {
+            ConditionalFetch::Fresh { value, .. } if value.runs.is_empty() => {
+                let tags = Some(format!("{TAG_REF_PREFIX}{branch}"));
+                self.runs_of(repository, filter, tags, page, validator).await
+            }
+            fetched => Ok(fetched),
+        }
+    }
+
+    async fn runs_of(
+        &self,
+        repository: &RepositoryIdentity,
+        filter: &CiRunFilter,
+        reference: Option<String>,
+        page: u32,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<CiRunPage>> {
         let mut path = self.rest().repository_path(repository).await?;
         path.extend(["actions".into(), "runs".into()]);
         let mut query = vec![
             (PAGE_LIMIT_PARAMETER, CI_RUN_PAGE_SIZE.to_string()),
             ("page", page_number(page)?),
         ];
-        if let Some(branch) = &filter.branch {
-            let branch = wire::ref_name(branch, "branch")?;
-            query.push(("ref", format!("{BRANCH_REF_PREFIX}{branch}")));
+        if let Some(reference) = reference {
+            query.push(("ref", reference));
         }
         if let Some(state) = filter.state {
             query.push(("status", state_query(state)?.to_owned()));
@@ -133,97 +202,113 @@ impl ForgejoAdapter {
         &self,
         repository: &RepositoryIdentity,
         id: &str,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<CiRunDetail>> {
-        let base = self.rest().repository_path(repository).await?;
-        let mut path = base.clone();
+        known: Option<&CiRunSnapshot>,
+    ) -> Result<Option<CiRunSnapshot>> {
+        let mut path = self.rest().repository_path(repository).await?;
         path.extend(["actions".into(), "runs".into(), run_id(id)?]);
-        let fetched = self.client().conditional_fetch(&borrow_path(&path), &[], validator).await?;
-        match fetched {
-            ConditionalFetch::NotModified { server_at } => {
-                Ok(ConditionalFetch::NotModified { server_at })
+        let validator = known.and_then(|known| known.run_validator.as_deref());
+        let run = match changed(self.client(), &path, &[], validator).await? {
+            Some((value, validator)) => Some((parse_run(&value)?, validator)),
+            None => None,
+        };
+        path.push("jobs".into());
+        let validator = known.and_then(|known| known.jobs_validator.as_deref());
+        let jobs = match changed(self.client(), &path, &[], validator).await {
+            Ok(Some((value, validator))) => {
+                let mut jobs = wire::root_list(&value, "jobs")?
+                    .iter()
+                    .map(parse_job)
+                    .collect::<Result<Vec<_>>>()?;
+                needs_as_ids(&mut jobs);
+                Some((jobs, validator))
             }
-            ConditionalFetch::Fresh { value, validator, server_at } => {
-                let run = parse_run(&value)?;
-                let jobs = match run.number {
-                    Some(number) => self.run_tasks(base, number).await?,
-                    None => Vec::new(),
-                };
-                Ok(ConditionalFetch::Fresh {
-                    value: CiRunDetail { run, jobs },
-                    validator,
-                    server_at,
-                })
-            }
-        }
-    }
-
-    async fn run_tasks(&self, mut path: Vec<String>, number: u64) -> Result<Vec<CiJob>> {
-        path.extend(["actions".into(), "tasks".into()]);
-        let mut jobs = BTreeMap::new();
-        for page in 1..=MAX_TASK_PAGES {
-            let query =
-                [(PAGE_LIMIT_PARAMETER, CI_RUN_PAGE_SIZE.to_string()), ("page", page.to_string())];
-            let value = self.client().get_with_query(&borrow_path(&path), &query).await?;
-            let listed = wire::list(&value, "workflow_runs")?;
-            let mut older = listed.is_empty();
-            for task in listed {
-                let run_number = wire::count(task, "run_number")?;
-                older |= run_number < number;
-                if run_number == number {
-                    jobs.insert(wire::count(task, "id")?, parse_task(task)?);
-                }
-            }
-            if older {
-                break;
-            }
-        }
-        Ok(jobs.into_values().collect())
-    }
-
-    async fn directory_files(
-        &self,
-        base: &[String],
-        directory: [&str; 2],
-        revision: &str,
-    ) -> Result<Vec<String>> {
-        let mut path = base.to_vec();
-        path.push("contents".into());
-        path.extend(directory.map(str::to_owned));
-        let query = [("ref", revision.to_owned())];
-        match self.client().get_with_query(&borrow_path(&path), &query).await {
-            Ok(listing) => listed_files(&listing),
+            Ok(None) => None,
             Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
-                Ok(Vec::new())
+                let run = kept(run, known_run(known))?;
+                let mut snapshot = snapshot(run, (Vec::new(), None));
+                snapshot.detail.jobs_offered = false;
+                return Ok(Some(snapshot));
             }
-            Err(error) => Err(error),
+            Err(error) => return Err(error),
+        };
+        if run.is_none() && jobs.is_none() {
+            return Ok(None);
         }
+        let run = kept(run, known_run(known))?;
+        Ok(Some(snapshot(run, kept(jobs, known_jobs(known, true))?)))
+    }
+
+    pub async fn ci_job_log(
+        &self,
+        repository: &RepositoryIdentity,
+        job_id: &str,
+        search_query: Option<&str>,
+    ) -> Result<CapabilityOutcome<JobLog>> {
+        let job_id = wire::positive_number_field(job_id, "job_id")?;
+        let mut path = self.rest().repository_path(repository).await?;
+        path.extend(["actions".into(), "jobs".into(), job_id.clone(), "logs".into()]);
+        match self.client().job_log(&borrow_path(&path), Capability::JobLogs).await? {
+            CapabilityOutcome::Available(body) => {
+                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
+            }
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+        }
+    }
+
+    async fn run_command(
+        &self,
+        repository: &RepositoryIdentity,
+        id: &str,
+        verb: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let mut path = self.rest().repository_path(repository).await?;
+        path.extend(["actions".into(), "runs".into(), run_id(id)?, verb.into()]);
+        settled(self.client().post_empty(&borrow_path(&path)).await?)
+    }
+
+    pub async fn ci_rerun(
+        &self,
+        repository: &RepositoryIdentity,
+        id: &str,
+    ) -> Result<WriteOutcome<()>> {
+        self.run_command(repository, id, "rerun").await
+    }
+
+    pub async fn ci_cancel(
+        &self,
+        repository: &RepositoryIdentity,
+        id: &str,
+    ) -> Result<WriteOutcome<()>> {
+        self.run_command(repository, id, "cancel").await
+    }
+
+    pub async fn ci_resolve(
+        &self,
+        repository: &RepositoryIdentity,
+        reference: &str,
+    ) -> Result<String> {
+        let path = self.rest().repository_path(repository).await?;
+        let query =
+            [("sha", wire::ref_name(reference, "ref")?), (PAGE_LIMIT_PARAMETER, "1".to_owned())];
+        resolved_commit(self.client(), path, &query, "sha").await
     }
 
     pub async fn ci_workflow_sources(
         &self,
         repository: &RepositoryIdentity,
         revision: &str,
-    ) -> Result<BTreeMap<String, String>> {
+    ) -> Result<CiWorkflowSources> {
         let revision = wire::ref_name(revision, "ref")?;
         let base = self.rest().repository_path(repository).await?;
-        let mut sources = BTreeMap::new();
         for directory in WORKFLOW_DIRECTORIES {
-            let names = self.directory_files(&base, directory, &revision).await?;
-            if names.is_empty() {
-                continue;
+            let found = workflow_sources(self.client(), &base, "raw", directory, &revision).await?;
+            if let Some(sources) = found {
+                return Ok(sources);
             }
-            for name in names {
-                let mut path = base.clone();
-                path.push("raw".into());
-                path.extend(directory.map(str::to_owned));
-                path.push(name.clone());
-                let bytes = self.client().github_file(&borrow_path(&path), &revision).await?;
-                sources.insert(name, file_text(bytes)?);
-            }
-            break;
         }
-        Ok(sources)
+        Ok(CiWorkflowSources::default())
     }
 
     pub async fn ci_start(

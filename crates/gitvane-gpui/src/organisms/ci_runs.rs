@@ -4,19 +4,22 @@ use gitvane_core::ci_runs::ci_blocked_reason;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb};
 use shared_types::ci_runs::{CiAction, CiJob, CiRun, CiRunState, span_seconds};
+use workspace_runtime::ci_workflow::job_columns;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, muted_text,
-    press, press_if, pressable, scrolled_rows, secondary_button, section_title, text_input,
-    virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
+    muted_text, press, press_if, pressable, scrolled_rows, secondary_button, section_title,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::*;
 use crate::model::{
-    CanvasBounds, CiListPhase, CiRunsModel, CiSelection, CiViewAction, PanZoom, short_oid,
+    CanvasBounds, CiListPhase, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState,
+    short_oid,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
+use crate::organisms::review_side_pane::{check_badge, check_group};
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, framed_canvas, visible_cards,
 };
@@ -64,7 +67,7 @@ fn filter_field(
     let on_action = on_action.clone();
     div().w(px(theme::CI_FILTER_WIDTH_PX)).child(text_input(
         id,
-        &text,
+        value,
         placeholder,
         move |value, _, cx| on_action(edit(value), cx),
     ))
@@ -86,7 +89,7 @@ fn state_button(
 }
 
 fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div {
-    let blocked = model.session.as_ref().and_then(|session| session.support.start);
+    let blocked = model.session.as_ref().and_then(|session| session.support().start);
     let startable = model.session.is_some() && blocked.is_none();
     let states = std::iter::once(None)
         .chain(FILTER_STATES.map(Some))
@@ -126,8 +129,8 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
                     action_click(on_action, CiViewAction::ClearFilter),
                 ))
                 .child(secondary_button(
-                    CI_REFRESH_ID,
-                    copy::CI_REFRESH,
+                    CI_RUNS_REFRESH_ID,
+                    copy::CI_RUNS_REFRESH,
                     action_click(on_action, CiViewAction::Reload),
                 ))
                 .child(button(
@@ -188,7 +191,7 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
         let line = match model.phase {
             CiListPhase::Unlinked => copy::CI_UNLINKED,
             CiListPhase::Loading | CiListPhase::Idle => copy::CI_LOADING,
-            CiListPhase::Loaded | CiListPhase::Failed => copy::CI_NO_RUNS,
+            CiListPhase::Loaded | CiListPhase::Failed => copy::CI_RUNS_NO_MATCH,
         };
         let detail = (model.phase == CiListPhase::Unlinked).then_some(copy::CI_UNLINKED_DETAIL);
         return column.child(empty_state(line, detail, CI_EMPTY_SELECTOR));
@@ -223,28 +226,41 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
 }
 
 fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiViewAction>) -> Div {
-    let support = model.session.as_ref().map(|session| session.support);
+    let support = model.session.as_ref().map(|session| session.support());
     let finished = run.state.finished();
+    let running = (!finished).then_some(copy::CI_REASON_RUNNING);
+    let failed = matches!(run.state, CiRunState::Failure | CiRunState::Cancelled);
     let entries = [
-        (CI_RERUN_ALL_ID, copy::CI_RERUN_ALL, CiAction::RerunAll, finished),
-        (CI_RERUN_FAILED_ID, copy::CI_RERUN_FAILED, CiAction::RerunFailed, finished),
-        (CI_CANCEL_RUN_ID, copy::CI_CANCEL_RUN, CiAction::Cancel, !finished),
+        (CI_RERUN_ALL_ID, copy::CI_RERUN_ALL, CiAction::RerunAll, running),
+        (
+            CI_RERUN_FAILED_ID,
+            copy::CI_RERUN_FAILED,
+            CiAction::RerunFailed,
+            running.or((!failed).then_some(copy::CI_REASON_NOTHING_FAILED)),
+        ),
+        (
+            CI_CANCEL_RUN_ID,
+            copy::CI_CANCEL_RUN,
+            CiAction::Cancel,
+            finished.then_some(copy::CI_REASON_FINISHED),
+        ),
     ];
     let mut reasons: Vec<&'static str> = Vec::new();
     let mut buttons = Vec::new();
-    for (id, label, action, applies) in entries {
-        let blocked = support.and_then(|support| support.blocked(action));
-        if let Some(reason) = blocked.map(ci_blocked_reason)
+    for (id, label, action, state_reason) in entries {
+        let blocked = support.and_then(|support| support.blocked(action)).map(ci_blocked_reason);
+        let sending = model.sending.then_some(copy::CI_REASON_SENDING);
+        let reason = blocked.or(sending).or(state_reason);
+        if let Some(reason) = reason
             && !reasons.contains(&reason)
         {
             reasons.push(reason);
         }
-        let enabled = applies && blocked.is_none() && !model.sending;
         buttons.push(button(
             ButtonKind::Secondary,
             id,
             label,
-            press_if(enabled, action_click(on_action, CiViewAction::Ask(action))),
+            press_if(reason.is_none(), action_click(on_action, CiViewAction::Ask(action))),
         ));
     }
     let commit = secondary_button(
@@ -295,7 +311,7 @@ fn job_card(job: &CiJob, slot: usize, picked: bool, rect: crate::model::Rect, sc
 }
 
 fn job_detail(model: &CiRunsModel, job: &CiJob, on_action: &ActionHandler<CiViewAction>) -> Div {
-    let blocked = model.session.as_ref().and_then(|session| session.support.logs);
+    let blocked = model.session.as_ref().and_then(|session| session.support().logs);
     let steps = job.steps.iter().map(|step| {
         layout::row(layout::NORMAL)
             .child(badge(step.state.label(), ci_state_tone(step.state)))
@@ -313,7 +329,7 @@ fn job_detail(model: &CiRunsModel, job: &CiJob, on_action: &ActionHandler<CiView
                     CI_OPEN_LOG_ID,
                     copy::CI_OPEN_LOG,
                     press_if(
-                        blocked.is_none(),
+                        blocked.is_none() && job.has_log,
                         action_click(on_action, CiViewAction::OpenLog(job.id.clone())),
                     ),
                 ))
@@ -326,6 +342,7 @@ fn job_detail(model: &CiRunsModel, job: &CiJob, on_action: &ActionHandler<CiView
                 })),
         )
         .children(blocked.map(|blocked| muted_text(ci_blocked_reason(blocked))))
+        .children((!job.has_log).then(|| muted_text(copy::CI_REASON_NO_LOG)))
         .children(steps)
         .h_full()
         .scroll_y(CI_JOB_DETAIL_ID);
@@ -368,6 +385,40 @@ fn job_graph(
     .debug_selector(|| CI_GRAPH_SELECTOR.to_owned())
 }
 
+pub fn ci_check_state(state: CiRunState) -> ReviewCheckState {
+    match state {
+        CiRunState::Success => ReviewCheckState::Passed,
+        CiRunState::Failure | CiRunState::Unknown => ReviewCheckState::Failed,
+        CiRunState::Cancelled => ReviewCheckState::Cancelled,
+        CiRunState::Skipped => ReviewCheckState::Skipped,
+        CiRunState::Queued | CiRunState::Running | CiRunState::Waiting => ReviewCheckState::Running,
+    }
+}
+
+fn stage_groups(jobs: &[CiJob], on_action: &ActionHandler<CiViewAction>) -> Div {
+    let groups = job_columns(jobs).into_iter().map(|members| {
+        let listed: Vec<&CiJob> = members.iter().filter_map(|slot| jobs.get(*slot)).collect();
+        let title = listed.first().and_then(|job| job.stage.clone());
+        let rows = listed.iter().map(|job| {
+            let row = layout::inline(layout::NORMAL)
+                .child(check_badge(ci_check_state(job.state)))
+                .child(layout::flexible().truncate().child(job.name.clone()))
+                .children(
+                    duration_text(span_seconds(job.started_at, job.finished_at)).map(meta_text),
+                );
+            pressable(
+                row,
+                SharedString::from(format!("{CI_JOB_PREFIX}-{}", job.id)),
+                press(action_click(on_action, CiViewAction::PickJob(job.id.clone()))),
+            )
+        });
+        let title = title.map_or(copy::CI_JOBS.into(), SharedString::from);
+        check_group(title, listed.len(), rows)
+    });
+    let content = layout::column(layout::LOOSE).children(groups).h_full().scroll_y(CI_JOBS_ID);
+    div().flex_1().min_h_0().debug_selector(|| CI_GRAPH_SELECTOR.to_owned()).child(content)
+}
+
 fn run_detail(
     props: &CiPanel<'_>,
     on_action: &ActionHandler<CiViewAction>,
@@ -380,7 +431,7 @@ fn run_detail(
     if selected.gone {
         return column.child(empty_state(copy::CI_RUN_GONE, None, CI_EMPTY_SELECTOR));
     }
-    let Some(detail) = &selected.detail else {
+    let Some(detail) = selected.detail() else {
         return column.child(empty_state(copy::CI_LOADING, None, CI_EMPTY_SELECTOR));
     };
     let run = &detail.run;
@@ -393,8 +444,14 @@ fn run_detail(
     if detail.jobs.is_empty() {
         return column.child(empty_state(copy::CI_NO_JOBS, None, CI_EMPTY_SELECTOR));
     }
+    let graphed = detail.jobs.iter().any(|job| !job.needs.is_empty());
+    let jobs = if graphed {
+        job_graph(props, selected, &detail.jobs, on_canvas)
+    } else {
+        stage_groups(&detail.jobs, on_action)
+    };
     column
-        .child(job_graph(props, selected, &detail.jobs, on_canvas))
+        .child(jobs)
         .children(selected.picked_job().map(|job| job_detail(props.model, job, on_action)))
 }
 
@@ -404,7 +461,7 @@ pub fn ci_panel(
     on_canvas: &CanvasHandler,
 ) -> Div {
     layout::column(layout::NORMAL)
-        .debug_selector(|| CI_PANEL_SELECTOR.to_owned())
+        .debug_selector(|| CI_RUNS_PANEL_SELECTOR.to_owned())
         .size_full()
         .min_h_0()
         .p(px(theme::SPACE_16_PX))

@@ -4,7 +4,7 @@ use gitvane_core::ci_runs::{CiPlan, CiRunRead, CiSession, CiWorkflows, open_ci_s
 use gitvane_core::provider_commands::job_log_dto;
 use gitvane_core::repository_pull_requests::repository_branch_ci_insights;
 use providers::transport::conditional::ConditionalFetch;
-use shared_types::ci_runs::{CiAction, CiRunFilter, CiRunPage};
+use shared_types::ci_runs::{CiAction, CiRunFilter, CiRunPage, CiRunSnapshot};
 
 use super::*;
 
@@ -31,10 +31,10 @@ impl RepositoryRuntime {
         &self,
         session: Arc<CiSession>,
         id: String,
-        validator: Option<String>,
+        known: Option<Box<CiRunSnapshot>>,
         plan: Option<CiPlan>,
     ) -> RuntimeFuture<CiRunRead> {
-        run_on(&self.handle, async move { session.run(&id, validator.as_deref(), plan).await })
+        run_on(&self.handle, async move { session.run(&id, known.as_deref(), plan).await })
     }
 
     pub fn ci_job_log(
@@ -70,9 +70,12 @@ impl RepositoryRuntime {
         session: Arc<CiSession>,
         workflow: String,
         reference: String,
+        commit: Option<String>,
         values: BTreeMap<String, String>,
     ) -> RuntimeFuture<()> {
-        run_on(&self.handle, async move { session.start(&workflow, &reference, &values).await })
+        run_on(&self.handle, async move {
+            session.start(&workflow, &reference, commit.as_deref(), &values).await
+        })
     }
 
     pub fn repository_branch_ci_insights(

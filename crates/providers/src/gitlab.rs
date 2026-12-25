@@ -1687,6 +1687,17 @@ impl GitlabAdapter {
         }
     }
 
+    pub(crate) fn pipeline_path(
+        &self,
+        repository: &RepositoryIdentity,
+        id: String,
+        verb: &str,
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([GITLAB_PIPELINES_SEGMENT.into(), id, verb.into()]);
+        Ok(path)
+    }
+
     fn rerun_checks_action(
         &self,
         repository: &RepositoryIdentity,
@@ -1694,8 +1705,7 @@ impl GitlabAdapter {
         expected_head: &str,
     ) -> Result<PreparedAction> {
         let id = head_pipeline_id(current, expected_head)?;
-        let mut path = self.repository_path(repository)?;
-        path.extend([GITLAB_PIPELINES_SEGMENT.into(), id.to_string(), GITLAB_RETRY_SEGMENT.into()]);
+        let path = self.pipeline_path(repository, id.to_string(), GITLAB_RETRY_SEGMENT)?;
         Ok(PreparedAction {
             path,
             request: ActionRequest::PostEmpty,

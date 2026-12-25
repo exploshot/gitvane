@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::microvm::valid_egress_host_pattern;
 
-use crate::bounded_yaml::bounded_options;
+use crate::bounded_yaml::{YamlLimits, bounded_options};
 
 pub const AGENT_CONFIG_PATH: &str = ".gitvane/agent.yaml";
 pub const AGENT_CONFIG_BYTES: usize = 64 * 1024;
@@ -145,7 +145,7 @@ pub fn parse_agent_environment(yaml: &str) -> Result<AgentEnvironmentConfig> {
         return Err(invalid());
     }
     let config: AgentEnvironmentConfig =
-        serde_saphyr::from_str_with_options(yaml, bounded_options(AGENT_CONFIG_BYTES))
+        serde_saphyr::from_str_with_options(yaml, bounded_options(YamlLimits::strict(AGENT_CONFIG_BYTES)))
             .map_err(|_| invalid())?;
     config.validate()?;
     Ok(config)

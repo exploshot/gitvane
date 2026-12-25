@@ -1,34 +1,42 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gitvane_core::ci_runs::CiRunRead;
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, FocusHandle, ScrollHandle, Task, WeakEntity, Window,
-    point, px,
+    AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, ScrollHandle, Task, WeakEntity,
+    Window,
 };
-use shared_errors::{Error, Result};
-use shared_types::ci_runs::{CiAction, CiRunState};
-use shared_types::provider::ProviderRepository;
+use shared_errors::Result;
+use shared_types::ci_runs::{CiAction, CiRunState, span_seconds};
+use shared_types::provider::{ProviderJobLog, ProviderRepository};
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, guarded_destructive_overlay};
-use crate::atoms::{ActionHandler, SearchInput};
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::element_ids::CI_CONFIRMATION;
+use crate::jobs::BackgroundJobs;
+use crate::messages::MessageCentre;
 use crate::model::{
-    CheckDetail, CheckDuration, CheckLog, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel,
-    CiStartForm, CiViewAction, PanZoom, RepositorySubview, ReviewCheck, ReviewCheckState,
-    UNIT_SCALE, hit_test,
+    CheckLog, CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection,
+    CiStartForm, CiViewAction, LogSubject, PanZoom, RepositorySubview, UNIT_SCALE, hit_test,
+    short_oid,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CheckLogModal, CiPanel, RerunUi, ReviewAction, ReviewHandler,
-    check_log_modal, ci_panel, ci_start_dialog, discard_confirmation, pan_zoom_action,
+    check_log_modal, ci_check_state, ci_panel, ci_start_dialog, discard_confirmation,
+    pan_zoom_action,
 };
+use crate::runtime::RuntimeFuture;
 use crate::theme;
-use crate::views::{
-    apply_log_reveal, copy_log_to_clipboard, open_external, spawn_ci_insights, toggle_log_wrap,
-};
+use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
+use crate::views::{open_external, spawn_ci_insights};
 
 const FIRST_PAGE: u32 = 1;
+
+fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
+    parts.into_iter().flatten().collect::<Vec<_>>().join("  ")
+}
 
 pub(super) struct CiView {
     model: CiRunsModel,
@@ -37,13 +45,7 @@ pub(super) struct CiView {
     bounds: crate::model::CanvasBounds,
     canvas_focus: FocusHandle,
     list_scroll: ScrollHandle,
-    log: CheckDetail,
-    log_generation: u64,
-    log_scroll: ScrollHandle,
-    log_focus: FocusHandle,
-    log_focus_pending: bool,
-    find: Option<SearchInput>,
-    find_focus_pending: bool,
+    log: CheckLogPane<LogSubject>,
     dialog_focus: FocusHandle,
     dialog_focus_pending: bool,
     ticks: Option<Task<()>>,
@@ -61,13 +63,7 @@ impl CiView {
             bounds: Default::default(),
             canvas_focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
-            log: CheckDetail::default(),
-            log_generation: 0,
-            log_scroll: ScrollHandle::new(),
-            log_focus: cx.focus_handle(),
-            log_focus_pending: false,
-            find: None,
-            find_focus_pending: false,
+            log: CheckLogPane::new(cx.focus_handle()),
             dialog_focus: cx.focus_handle(),
             dialog_focus_pending: false,
             ticks: None,
@@ -80,18 +76,36 @@ impl CiView {
     pub(super) fn leave(&mut self) {
         self.ticks = None;
         self.model.dialog = None;
-        self.close_log();
+        self.log.close();
+    }
+}
+
+impl CheckLogHost for RepositoryView {
+    type Subject = LogSubject;
+
+    fn log_pane(&mut self) -> &mut CheckLogPane<LogSubject> {
+        &mut self.ci.log
     }
 
-    fn close_log(&mut self) {
-        self.log_generation += 1;
-        self.log = CheckDetail::default();
+    fn log_tracking(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn request_check_log(
+        &mut self,
+        job_id: String,
+        searched: Option<String>,
+        _: &mut Context<Self>,
+    ) -> Option<RuntimeFuture<ProviderJobLog>> {
+        let session = self.ci.model.session.clone()?;
+        Some(self.runtime.ci_job_log(session, job_id, searched))
     }
 }
 
 impl RepositoryView {
     pub(super) fn show_ci(&mut self, cx: &mut Context<Self>) {
         self.sync_ci_link();
+        self.ci.model.failing = false;
         if self.ci.model.session.is_some() {
             self.load_ci_runs(FIRST_PAGE, false, cx);
             self.load_ci_run(false, cx);
@@ -107,17 +121,20 @@ impl RepositoryView {
         self.show_subview(RepositorySubview::Ci, cx);
     }
 
-    fn sync_ci_link(&mut self) {
+    fn sync_ci_link(&mut self) -> bool {
         let linked = self
             .repository_pull_requests
             .repository()
             .map(|linked| (linked.connection_id.clone(), linked.remote_id.clone()));
-        if linked != self.ci.linked {
+        let changed = linked != self.ci.linked;
+        if changed {
             self.ci.linked = linked;
             self.ci.model.disconnect();
             self.ci.branch_insights = None;
-            self.ci.close_log();
+            self.ci.insights_generation += 1;
+            self.ci.log.close();
         }
+        changed
     }
 
     fn connect_ci(&mut self, cx: &mut Context<Self>) {
@@ -156,10 +173,12 @@ impl RepositoryView {
         let apply = move |view: &mut Self, outcome: Result<_>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(fetched) => {
-                    view.ci.model.apply_page(generation, page, fetched);
+                    view.ci.model.apply_page(generation, page, quiet, fetched);
                 }
                 Err(error) => {
-                    if view.ci.model.fail_page(generation) {
+                    let told = quiet && view.ci.model.failing;
+                    if view.ci.model.fail_page(generation) && !told {
+                        view.ci.model.failing = true;
                         view.report_operation_error(copy::CI_LOAD_FAILED, &error, cx);
                     }
                 }
@@ -181,8 +200,8 @@ impl RepositoryView {
         let generation = model.generation();
         let id = selected.id.clone();
         let planned = selected.plan.is_some();
-        let validator = selected.validator.clone().filter(|_| quiet && selected.finished());
-        let loading = self.runtime.ci_run(session, id.clone(), validator, selected.plan.clone());
+        let known = selected.snapshot.clone();
+        let loading = self.runtime.ci_run(session, id.clone(), known, selected.plan.clone());
         let apply = move |view: &mut Self, outcome: Result<CiRunRead>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(read) => {
@@ -199,11 +218,17 @@ impl RepositoryView {
                     }
                     if gone {
                         push_note(&view.messages, copy::CI_RUN_REMOVED, None, cx);
-                        view.ci.close_log();
+                        view.ci.log.close();
                         view.load_ci_runs(FIRST_PAGE, false, cx);
                     }
+                    view.settle_ci_log(cx);
                 }
-                Err(error) => view.report_operation_error(copy::CI_RUN_FAILED, &error, cx),
+                Err(error) => {
+                    if !(quiet && view.ci.model.failing) {
+                        view.ci.model.failing = true;
+                        view.report_operation_error(copy::CI_RUN_FAILED, &error, cx);
+                    }
+                }
             }
             cx.notify();
         };
@@ -230,25 +255,28 @@ impl RepositoryView {
     }
 
     fn ci_tick(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::Ci {
+            self.ci.ticks = None;
+            return;
+        }
         if !std::mem::take(&mut self.ci.seen) {
             cx.notify();
             return;
         }
         self.load_ci_runs(FIRST_PAGE, true, cx);
-        let unfinished = self
-            .ci
-            .model
-            .selected
-            .as_ref()
-            .is_some_and(|selected| !selected.gone && !selected.finished());
-        if unfinished {
+        if self.ci.model.selected.as_ref().is_some_and(CiSelection::needs_poll) {
             self.load_ci_run(true, cx);
         }
-        if self.ci.log.log_mut().is_some_and(|log| log.running()) {
-            let searched = self.ci.log.log().and_then(|log| log.searched().map(str::to_owned));
-            self.load_ci_log(searched, cx);
-        }
         cx.notify();
+    }
+
+    fn settle_ci_log(&mut self, cx: &mut Context<Self>) {
+        let job_id = self.ci.log.detail.log().map(CheckLog::job_id);
+        let selected = self.ci.model.selected.as_ref();
+        let job = selected.zip(job_id).and_then(|(selected, id)| selected.job_by_id(id));
+        if let Some(running) = job.map(|job| job.state.active()) {
+            self.settle_check_log(running, cx);
+        }
     }
 
     pub(super) fn prepare_ci(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,10 +284,10 @@ impl RepositoryView {
             return;
         }
         self.ci.seen = self.settings.tab().is_none();
-        if self.ci.model.phase == CiListPhase::Unlinked
-            && self.repository_pull_requests.repository().is_some()
-        {
-            self.sync_ci_link();
+        let relinked = self.sync_ci_link();
+        let unlinked = self.ci.model.phase == CiListPhase::Unlinked
+            && self.repository_pull_requests.repository().is_some();
+        if relinked || unlinked {
             self.connect_ci(cx);
         }
         if let Some(selected) = &self.ci.model.selected {
@@ -269,34 +297,9 @@ impl RepositoryView {
         if std::mem::take(&mut self.ci.dialog_focus_pending) {
             window.focus(&self.ci.dialog_focus, cx);
         }
-        let Some(log) = self.ci.log.log_mut() else {
-            return;
-        };
-        let find = self.ci.find.get_or_insert_with(|| {
-            SearchInput::with_enter(
-                copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
-                window,
-                cx,
-                |view: &mut Self, query, _, cx| {
-                    if let Some(log) = view.ci.log.log_mut() {
-                        log.find_mut().set_query(query);
-                    }
-                    cx.notify();
-                },
-                |view: &mut Self, forward, cx| {
-                    view.submit_ci_find(forward, cx);
-                    cx.notify();
-                },
-            )
-        });
-        find.sync(log.find().query(), window, cx);
-        if std::mem::take(&mut self.ci.log_focus_pending) {
-            window.focus(&self.ci.log_focus, cx);
+        if self.ci.log.detail.0.is_some() {
+            self.prepare_check_log(window, cx);
         }
-        if std::mem::take(&mut self.ci.find_focus_pending) {
-            find.focus(window, cx);
-        }
-        apply_log_reveal(log, &self.ci.log_scroll, window);
     }
 
     pub(super) fn ci_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -321,7 +324,7 @@ impl RepositoryView {
             if let Some(selected) = &mut self.ci.model.selected {
                 let slot = hit_test(&selected.scene.nodes, world);
                 selected.job = slot
-                    .and_then(|slot| selected.detail.as_ref()?.jobs.get(slot))
+                    .and_then(|slot| selected.detail()?.jobs.get(slot))
                     .map(|job| job.id.clone());
             }
         }
@@ -375,7 +378,7 @@ impl RepositoryView {
                 }
             }
             CiViewAction::OpenLog(id) => self.open_ci_log(&id, cx),
-            CiViewAction::Ask(action) => self.open_ci_dialog(CiDialog::Confirm(action)),
+            CiViewAction::Ask(action) => self.ask_ci(action),
             CiViewAction::Confirm => self.confirm_ci(cx),
             CiViewAction::Dismiss => {
                 self.ci.model.dialog = match self.ci.model.dialog.take() {
@@ -408,6 +411,13 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn ask_ci(&mut self, action: CiAction) {
+        let selected = self.ci.model.selected.as_ref();
+        if let Some(run) = selected.and_then(|selected| selected.detail()).map(|d| d.run.clone()) {
+            self.open_ci_dialog(CiDialog::Confirm(Box::new(CiConfirm { action, run })));
+        }
     }
 
     fn filter_ci_state(&mut self, state: Option<CiRunState>, cx: &mut Context<Self>) {
@@ -489,20 +499,18 @@ impl RepositoryView {
             return;
         };
         let (failure, sending) = match self.ci.model.dialog.take() {
-            Some(CiDialog::Confirm(action)) => {
-                let Some(selected) = &self.ci.model.selected else {
-                    return;
-                };
-                let id = selected.id.clone();
-                (copy::CI_ACTION_FAILED, self.runtime.ci_act(session, action, id))
+            Some(CiDialog::Confirm(confirm)) => {
+                let CiConfirm { action, run } = *confirm;
+                (copy::CI_ACTION_FAILED, self.runtime.ci_act(session, action, run.id))
             }
             Some(CiDialog::ConfirmStart(form)) => {
                 let Some(workflow) = form.workflow() else {
                     return;
                 };
+                let id = workflow.id.clone();
                 let values = form.start_values();
-                let sending =
-                    self.runtime.ci_start(session, workflow.id.clone(), form.reference, values);
+                let commit = form.listed.map(|listed| listed.commit);
+                let sending = self.runtime.ci_start(session, id, form.reference, commit, values);
                 (copy::CI_START_FAILED, sending)
             }
             other => {
@@ -516,6 +524,9 @@ impl RepositoryView {
             match outcome {
                 Ok(()) => {
                     push_note(&view.messages, copy::CI_REQUESTED, None, cx);
+                    if let Some(selected) = &mut view.ci.model.selected {
+                        selected.await_change();
+                    }
                     view.load_ci_runs(FIRST_PAGE, false, cx);
                     view.load_ci_run(false, cx);
                 }
@@ -525,136 +536,30 @@ impl RepositoryView {
     }
 
     fn open_ci_log(&mut self, job_id: &str, cx: &mut Context<Self>) {
-        let Some(selected) = &self.ci.model.selected else {
-            return;
-        };
-        let Some((detail, job)) = selected
-            .detail
-            .as_ref()
-            .and_then(|detail| Some((detail, detail.jobs.iter().find(|job| job.id == job_id)?)))
+        let selected = self.ci.model.selected.as_ref();
+        let Some((detail, job)) =
+            selected.and_then(|selected| selected.detail().zip(selected.job_by_id(job_id)))
         else {
             return;
         };
-        let state = match job.state {
-            CiRunState::Success => ReviewCheckState::Passed,
-            CiRunState::Failure | CiRunState::Unknown => ReviewCheckState::Failed,
-            CiRunState::Cancelled => ReviewCheckState::Cancelled,
-            CiRunState::Skipped => ReviewCheckState::Skipped,
-            CiRunState::Queued | CiRunState::Running | CiRunState::Waiting => {
-                ReviewCheckState::Running
-            }
-        };
-        let check = ReviewCheck {
+        let seconds = span_seconds(job.started_at, job.finished_at);
+        let subject = LogSubject {
             job_id: None,
             name: job.name.clone().into(),
-            state,
+            state: ci_check_state(job.state),
             workflow: Some(detail.run.name.clone().into()),
             url: job.web_url.clone(),
-            outdated: false,
-            duration: CheckDuration::Unavailable,
-            bar: None,
-            run_id: Some(detail.run.id.clone()),
-            run_number: detail.run.number,
             attempt: detail.run.attempt,
-            failure_excerpt: None,
+            duration: seconds.map(|s| copy::elapsed_label(Duration::from_secs(s)).into()),
+            excerpt: None,
+            rerunnable: false,
         };
         let log = CheckLog::new(job.id.clone(), job.state.active());
-        self.ci.close_log();
-        self.ci.log = CheckDetail(Some((check, Some(log))));
-        self.ci.log_scroll.set_offset(point(px(0.0), px(0.0)));
-        self.ci.log_focus_pending = true;
-        self.load_ci_log(None, cx);
-    }
-
-    fn load_ci_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
-        let session = self.ci.model.session.clone();
-        let Some((session, log)) = session.zip(self.ci.log.log_mut()) else {
-            return;
-        };
-        log.reload();
-        let running = log.running();
-        let fetching = self.runtime.ci_job_log(session, log.job_id().to_owned(), searched.clone());
-        self.ci.log_generation += 1;
-        let generation = self.ci.log_generation;
-        let loading = async move {
-            match fetching.await {
-                Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
-                other => other.map(Some),
-            }
-        };
-        self.spawn_loading(copy::JOB_LOADING_CHECK_LOG, loading, cx, move |view, outcome, cx| {
-            if view.ci.log_generation != generation {
-                return;
-            }
-            match (view.ci.log.log_mut(), outcome) {
-                (Some(log), Ok(Some(job_log))) => log.apply(searched, job_log),
-                (Some(log), Ok(None)) => log.pend(),
-                (Some(log), Err(error)) => {
-                    log.fail();
-                    view.report_operation_error(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-                }
-                (None, _) => {}
-            }
-        });
-    }
-
-    fn with_ci_log(&mut self, change: impl FnOnce(&mut CheckLog)) {
-        if let Some(log) = self.ci.log.log_mut() {
-            change(log);
-        }
-    }
-
-    fn submit_ci_find(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(log) = self.ci.log.log_mut() else {
-            return;
-        };
-        if !log.query_pending() {
-            log.step(forward);
-            return;
-        }
-        if let Some(reason) = log.find_refusal() {
-            let error = Error::Validation { reason: reason.to_owned() };
-            self.report_operation_error(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-            return;
-        }
-        let searched = log.search_query();
-        self.load_ci_log(searched, cx);
+        self.show_check_log(subject, Some(log), CheckJump::AtTop, cx);
     }
 
     fn ci_log_action(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
-        match action {
-            ReviewAction::CloseCheckLog => self.ci.close_log(),
-            ReviewAction::CopyCheckLog => {
-                if let Err(error) =
-                    copy_log_to_clipboard(self.ci.log.log(), &self.messages.clone(), cx)
-                {
-                    self.report_operation_error(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
-                }
-            }
-            ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, None, cx)
-            }
-            ReviewAction::OpenCheckLogFind => self.ci.find_focus_pending = true,
-            ReviewAction::CloseCheckLogFind => {
-                self.with_ci_log(CheckLog::clear_find);
-                self.ci.log_focus_pending = true;
-            }
-            ReviewAction::NextCheckLogError => self.with_ci_log(|log| log.step_error(true)),
-            ReviewAction::PreviousCheckLogError => self.with_ci_log(|log| log.step_error(false)),
-            ReviewAction::ToggleCheckLogWrap => {
-                if let Some(log) = self.ci.log.log_mut() {
-                    toggle_log_wrap(log, &self.ci.log_scroll);
-                }
-            }
-            ReviewAction::ToggleCheckLogTimestamps => self.with_ci_log(CheckLog::toggle_timestamps),
-            ReviewAction::CollapseCheckLogGroups(collapsed) => {
-                self.with_ci_log(|log| log.set_all_collapsed(collapsed))
-            }
-            ReviewAction::ToggleCheckLogGroup(group) => {
-                self.with_ci_log(|log| log.toggle_group(group))
-            }
-            _ => {}
-        }
+        self.check_log_action(action, cx);
         cx.notify();
     }
 
@@ -665,16 +570,18 @@ impl RepositoryView {
         }
         let entity = cx.entity();
         let on_action: ActionHandler<CiViewAction> = Self::bind(&entity, Self::ci_action);
-        if let Some(((check, log), find)) = self.ci.log.0.as_ref().zip(self.ci.find.as_ref()) {
+        if let Some(((subject, log), find)) =
+            self.ci.log.detail.0.as_ref().zip(self.ci.log.find_state())
+        {
             let on_log: ReviewHandler = Self::bind(&entity, Self::ci_log_action);
             overlays.push(check_log_modal(
                 &CheckLogModal {
-                    check,
+                    subject,
                     log: log.as_ref(),
                     rerun: RerunUi { in_flight: false, confirming: None },
-                    focus: &self.ci.log_focus,
-                    find: find.state(),
-                    scroll: &self.ci.log_scroll,
+                    focus: &self.ci.log.focus,
+                    find,
+                    scroll: &self.ci.log.scroll,
                 },
                 &on_log,
             ));
@@ -684,28 +591,30 @@ impl RepositoryView {
                 overlays.push(ci_start_dialog(form, &self.ci.dialog_focus, &on_action));
                 None
             }
-            Some(CiDialog::Confirm(action)) => {
+            Some(CiDialog::Confirm(confirm)) => {
+                let CiConfirm { action, run } = confirm.as_ref();
                 let (title, label) = match action {
                     CiAction::RerunAll => (copy::CI_CONFIRM_RERUN_ALL, copy::CI_RERUN_ALL),
                     CiAction::RerunFailed => (copy::CI_CONFIRM_RERUN_FAILED, copy::CI_RERUN_FAILED),
                     CiAction::Cancel => (copy::CI_CONFIRM_CANCEL, copy::CI_CANCEL_RUN),
                     CiAction::Start => (copy::CI_CONFIRM_START, copy::CI_START),
                 };
-                self.ci
-                    .model
-                    .selected
-                    .as_ref()
-                    .and_then(|selected| selected.detail.as_ref())
-                    .map(|detail| (title, detail.run.name.clone(), label))
+                let number = run.number.map(|number| format!("#{number}"));
+                let parts = [
+                    Some(run.name.clone()),
+                    number,
+                    run.ref_name.clone(),
+                    Some(short_oid(&run.head_oid)),
+                ];
+                Some((title, joined(parts), label))
             }
             Some(CiDialog::ConfirmStart(form)) => {
-                let workflow = form.workflow().map(|workflow| workflow.name.as_str());
-                let subject = [workflow, Some(form.reference.as_str())]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join("  ");
-                Some((copy::CI_CONFIRM_START, subject, copy::CI_START))
+                let parts = [
+                    form.workflow().map(|workflow| workflow.name.clone()),
+                    Some(form.reference.clone()),
+                    form.listed.as_ref().map(|listed| short_oid(&listed.commit)),
+                ];
+                Some((copy::CI_CONFIRM_START, joined(parts), copy::CI_START))
             }
             None => None,
         };
@@ -733,6 +642,9 @@ impl RepositoryView {
 
     pub(super) fn load_branch_ci(&mut self, cx: &mut Context<Self>) {
         self.sync_ci_link();
+        if self.repository_pull_requests.ci().is_some() {
+            return;
+        }
         let branch = match &self.state {
             RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
             RepositoryState::Loading

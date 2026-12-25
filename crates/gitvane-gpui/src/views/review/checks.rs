@@ -1,15 +1,6 @@
 use super::*;
-use crate::views::{apply_log_reveal, copy_log_to_clipboard, toggle_log_wrap};
 
 impl ReviewView {
-    pub(super) fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) =
-            copy_log_to_clipboard(self.check_detail.log(), &self.messages.clone(), cx)
-        {
-            self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
-        }
-    }
-
     pub(super) fn load_ci(&mut self, cx: &mut Context<Self>) {
         if self.ci.is_some() {
             return;
@@ -43,7 +34,7 @@ impl ReviewView {
     }
 
     pub(super) fn refresh_check_detail(&mut self, cx: &mut Context<Self>) {
-        let open = self.check_detail.0.as_ref();
+        let open = self.check_log.detail.0.as_ref();
         let Some(job_id) = open.and_then(|(check, _)| check.job_id.as_deref()) else {
             return;
         };
@@ -53,18 +44,16 @@ impl ReviewView {
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        if let Some((open, log)) = &mut self.check_detail.0 {
-            if check.log_job().is_none() {
-                self.check_log_generation += 1;
-                *log = None;
-            }
+        if check.log_job().is_none() {
+            self.check_log.drop_log();
+        }
+        if let Some((open, _)) = &mut self.check_log.detail.0 {
             *open = check;
         }
     }
 
     pub(super) fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id).cloned() else {
-            self.check_jump = CheckJump::AtTop;
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
@@ -81,16 +70,7 @@ impl ReviewView {
         let log = check
             .log_job()
             .map(|job_id| CheckLog::new(job_id.to_owned(), self.model.check_running(job_id)));
-        let loads = log.is_some();
-        self.check_log_generation += 1;
-        self.check_detail = CheckDetail(Some((check, log)));
-        self.check_jump = jump;
-        self.check_log_ticks = 0;
-        self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
-        self.check_log_focus_pending = true;
-        if loads {
-            self.reload_check_log(None, cx);
-        }
+        self.show_check_log(check, log, jump, cx);
     }
 
     pub(super) fn rerun_check_job(&mut self, cx: &mut Context<Self>) {
@@ -240,14 +220,9 @@ impl ReviewView {
     ) {
         self.model.refresh_snapshot_checks(checks);
         self.refresh_check_detail(cx);
-        let finished = self.check_detail.log_mut().is_some_and(|log| {
-            let running = self.model.check_running(log.job_id());
-            let finished = log.running() && !running;
-            log.set_running(running);
-            finished
-        });
-        if finished {
-            self.reload_searched_check_log(cx);
+        let running = self.check_log.detail.log().map(|log| self.model.check_running(log.job_id()));
+        if let Some(running) = running {
+            self.settle_check_log(running, cx);
         }
         cx.notify();
     }
@@ -268,108 +243,26 @@ impl ReviewView {
             }
         });
     }
+}
 
-    fn reload_searched_check_log(&mut self, cx: &mut Context<Self>) {
-        let searched = self.check_detail.log().and_then(|log| log.searched().map(str::to_owned));
-        self.reload_check_log(searched, cx);
+impl CheckLogHost for ReviewView {
+    type Subject = ReviewCheck;
+
+    fn log_pane(&mut self) -> &mut CheckLogPane<ReviewCheck> {
+        &mut self.check_log
     }
 
-    fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
-        self.check_log_generation += 1;
-        let generation = self.check_log_generation;
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
-            self.check_jump = CheckJump::AtTop;
-            self.with_check_log(CheckLog::fail);
-            return;
-        };
-        let Some(log) = self.check_detail.log_mut() else {
-            return;
-        };
-        log.reload();
-        let running = log.running();
-        let fetching =
-            self.runtime.provider_job_log(repository, log.job_id().to_owned(), searched.clone());
-        let loading = async move {
-            match fetching.await {
-                Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
-                other => other.map(Some),
-            }
-        };
-        self.spawn_tracked(copy::JOB_LOADING_CHECK_LOG, loading, cx, move |view, outcome, cx| {
-            if view.check_log_generation != generation {
-                return;
-            }
-            match (view.check_detail.log_mut(), outcome) {
-                (Some(log), Ok(Some(job_log))) => {
-                    log.apply(searched, job_log);
-                    if view.check_jump == CheckJump::FirstError {
-                        log.jump_to_first_error();
-                        view.check_jump = CheckJump::AtTop;
-                    }
-                }
-                (Some(log), Ok(None)) => log.pend(),
-                (Some(log), Err(error)) => {
-                    view.check_jump = CheckJump::AtTop;
-                    log.fail();
-                    view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
-                }
-                (None, _) => {}
-            }
-            if view.check_detail.log().is_some_and(CheckLog::running) {
-                view.schedule_check_log_tick(generation, cx);
-            }
-        });
-        cx.notify();
+    fn log_tracking(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
     }
 
-    fn schedule_check_log_tick(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let doublings = self.check_log_ticks.min(theme::CHECK_LOG_BACKOFF_MAX_DOUBLINGS);
-        let delay = theme::CHECK_LOG_REFRESH_INTERVAL * 2u32.pow(doublings);
-        self.check_log_ticks = self.check_log_ticks.saturating_add(1);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(delay).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                let live = view.check_log_generation == generation
-                    && view.check_detail.log().is_some_and(CheckLog::running);
-                if live {
-                    view.reload_searched_check_log(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn with_check_log(&mut self, change: impl FnOnce(&mut CheckLog)) {
-        if let Some(log) = self.check_detail.log_mut() {
-            change(log);
-        }
-    }
-
-    pub(super) fn toggle_check_log_wrap(&mut self) {
-        if let Some(log) = self.check_detail.log_mut() {
-            toggle_log_wrap(log, &self.check_log_scroll);
-        }
-    }
-
-    pub(super) fn apply_check_log_reveal(&mut self, window: &mut Window) {
-        if let Some(log) = self.check_detail.log_mut() {
-            apply_log_reveal(log, &self.check_log_scroll, window);
-        }
-    }
-
-    pub(super) fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let pending = self.check_detail.log().is_some_and(CheckLog::query_pending);
-        if !pending {
-            self.with_check_log(|log| log.step(forward));
-            return;
-        }
-        if let Some(reason) = self.check_detail.log().and_then(CheckLog::find_refusal) {
-            return self.report(copy::REVIEW_CHECK_LOG_FAILED, &refused(reason), cx);
-        }
-        let query = self.check_detail.log().and_then(CheckLog::search_query);
-        self.reload_check_log(query, cx);
+    fn request_check_log(
+        &mut self,
+        job_id: String,
+        searched: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<RuntimeFuture<ProviderJobLog>> {
+        let repository = self.repository(copy::REVIEW_LOAD_FAILED, cx)?;
+        Some(self.runtime.provider_job_log(repository, job_id, searched))
     }
 }

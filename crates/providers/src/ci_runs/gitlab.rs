@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use shared_errors::Result;
 use shared_types::ci_runs::{
-    CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunDetail, CiRunFilter, CiRunPage, CiRunState,
+    CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunFilter, CiRunPage, CiRunSnapshot, CiRunState,
 };
 
 use super::{
-    JOB_PAGE_FIELD, JOB_PAGE_SIZE, MAX_JOB_PAGES, PAGE_PARAMETER, PER_PAGE_PARAMETER, file_text,
-    finished_at, page_number, run_id, seconds, settled,
+    PAGE_PARAMETER, PER_PAGE_PARAMETER, changed, file_text, finished_at, job_pages, kept,
+    known_jobs, known_run, page_number, resolved_commit, run_id, seconds, settled, snapshot,
 };
 use crate::contract::dto::WriteOutcome;
 use crate::contract::identity::RepositoryIdentity;
@@ -17,7 +17,6 @@ use crate::gitlab::GitlabAdapter;
 use crate::transport::conditional::ConditionalFetch;
 use crate::wire;
 
-pub const PIPELINE_FILE: &str = ".gitlab-ci.yml";
 const STATE_FIELD: &str = "pipeline state filter";
 const UNNAMED_PIPELINE: &str = "Pipeline";
 
@@ -96,7 +95,26 @@ fn parse_pipeline_job(value: &Value) -> Result<CiJob> {
         web_url: wire::optional_https_url(value, "web_url")?,
         needs: Vec::new(),
         steps: Vec::new(),
+        has_log: true,
     })
+}
+
+fn pipeline_jobs(
+    fetched: Option<(Vec<Value>, Option<String>)>,
+    has_log: bool,
+) -> Result<Option<(Vec<CiJob>, Option<String>)>> {
+    let Some((values, validator)) = fetched else {
+        return Ok(None);
+    };
+    let jobs = values
+        .iter()
+        .map(|value| parse_pipeline_job(value).map(|job| CiJob { has_log, ..job }))
+        .collect::<Result<_>>()?;
+    Ok(Some((jobs, validator)))
+}
+
+fn listed_jobs(value: &Value) -> Result<&[Value]> {
+    wire::root_list(value, "jobs").map(Vec::as_slice)
 }
 
 impl GitlabAdapter {
@@ -142,55 +160,86 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         id: &str,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<CiRunDetail>> {
+        known: Option<&CiRunSnapshot>,
+    ) -> Result<Option<CiRunSnapshot>> {
+        let id = run_id(id)?;
         let mut path = self.repository_path(repository)?;
-        path.extend(["pipelines".into(), run_id(id)?]);
-        let fetched = self.client().conditional_fetch(&borrow_path(&path), &[], validator).await?;
-        match fetched {
-            ConditionalFetch::NotModified { server_at } => {
-                Ok(ConditionalFetch::NotModified { server_at })
-            }
-            ConditionalFetch::Fresh { value, validator, server_at } => {
-                let run = parse_run(&value)?;
-                path.push("jobs".into());
-                let jobs = self.pipeline_jobs(&path).await?;
-                Ok(ConditionalFetch::Fresh {
-                    value: CiRunDetail { run, jobs },
-                    validator,
-                    server_at,
-                })
-            }
+        path.extend(["pipelines".into(), id.clone()]);
+        let validator = known.and_then(|known| known.run_validator.as_deref());
+        let run = match changed(self.client(), &path, &[], validator).await? {
+            Some((value, validator)) => Some((parse_run(&value)?, validator)),
+            None => None,
+        };
+        path.push("jobs".into());
+        let validator = known.and_then(|known| known.jobs_validator.as_deref());
+        let jobs =
+            pipeline_jobs(job_pages(self.client(), &path, listed_jobs, validator).await?, true)?;
+        path.pop();
+        path.push("bridges".into());
+        let validator = known.and_then(|known| known.bridges_validator.as_deref());
+        let bridges =
+            pipeline_jobs(job_pages(self.client(), &path, listed_jobs, validator).await?, false)?;
+        if run.is_none() && jobs.is_none() && bridges.is_none() {
+            return Ok(None);
         }
+        let relink = jobs.is_some() || bridges.is_some();
+        let run = kept(run, known_run(known))?;
+        let (mut jobs, jobs_validator) = kept(jobs, known_jobs(known, true))?;
+        let (bridges, bridges_validator) = kept(bridges, known_jobs(known, false))?;
+        jobs.extend(bridges);
+        if relink {
+            self.link_pipeline(repository, &id, &mut jobs).await?;
+        }
+        let mut snapshot = snapshot(run, (jobs, jobs_validator));
+        snapshot.bridges_validator = bridges_validator;
+        Ok(Some(snapshot))
     }
 
-    async fn pipeline_jobs(&self, path: &[String]) -> Result<Vec<CiJob>> {
-        let mut jobs = BTreeMap::new();
-        for page in 1..=MAX_JOB_PAGES {
-            let query = [
-                (PER_PAGE_PARAMETER, JOB_PAGE_SIZE.to_string()),
-                (PAGE_PARAMETER, page.to_string()),
-            ];
-            let value = self.client().get_with_query(&borrow_path(path), &query).await?;
-            let listed = wire::root_list(&value, "jobs")?;
-            for job in listed {
-                jobs.insert(wire::count(job, "id")?, parse_pipeline_job(job)?);
-            }
-            if (listed.len() as u64) < JOB_PAGE_SIZE {
-                return Ok(jobs.into_values().collect());
+    async fn link_pipeline(
+        &self,
+        repository: &RepositoryIdentity,
+        id: &str,
+        jobs: &mut [CiJob],
+    ) -> Result<()> {
+        let graph = self
+            .client()
+            .execute_gitlab_pipeline_graph(&repository.locator().full_path(), id)
+            .await?;
+        let ids: BTreeMap<String, String> =
+            jobs.iter().map(|job| (job.name.clone(), job.id.clone())).collect();
+        for job in jobs.iter_mut() {
+            if let Some(needs) = graph.needs.get(&job.name) {
+                job.needs = needs.iter().filter_map(|name| ids.get(name).cloned()).collect();
             }
         }
-        Err(wire::rejected(JOB_PAGE_FIELD))
+        jobs.sort_by_key(|job| {
+            let stage = graph.stages.iter().position(|name| job.stage.as_ref() == Some(name));
+            (stage, job.id.len(), job.id.clone())
+        });
+        Ok(())
+    }
+
+    pub async fn ci_resolve(
+        &self,
+        repository: &RepositoryIdentity,
+        reference: &str,
+    ) -> Result<String> {
+        let mut path = self.repository_path(repository)?;
+        path.push("repository".into());
+        let query =
+            [("ref_name", wire::ref_name(reference, "ref")?), (PER_PAGE_PARAMETER, "1".to_owned())];
+        resolved_commit(self.client(), path, &query, "id").await
     }
 
     pub async fn ci_pipeline_source(
         &self,
         repository: &RepositoryIdentity,
+        pipeline_file: &str,
         revision: &str,
     ) -> Result<String> {
         let revision = wire::ref_name(revision, "ref")?;
         let mut path = self.repository_path(repository)?;
-        path.extend(["repository".into(), "files".into(), PIPELINE_FILE.into(), "raw".into()]);
+        path.extend(["repository".into(), "files".into(), pipeline_file.into(), "raw".into()]);
         file_text(self.client().github_file(&borrow_path(&path), &revision).await?)
     }
 
@@ -200,8 +249,7 @@ impl GitlabAdapter {
         id: &str,
         verb: &str,
     ) -> Result<WriteOutcome<()>> {
-        let mut path = self.repository_path(repository)?;
-        path.extend(["pipelines".into(), run_id(id)?, verb.into()]);
+        let path = self.pipeline_path(repository, run_id(id)?, verb)?;
         settled(self.client().post_empty(&borrow_path(&path)).await?)
     }
 
@@ -226,7 +274,7 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         reference: &str,
         variables: &BTreeMap<String, String>,
-        inputs: &BTreeMap<String, String>,
+        inputs: &BTreeMap<String, Value>,
     ) -> Result<WriteOutcome<()>> {
         let reference = wire::ref_name(reference, "ref")?;
         let mut path = self.repository_path(repository)?;

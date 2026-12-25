@@ -143,7 +143,7 @@ pub use bisect::{
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
-pub use ci_runs::{CiPanel, ci_panel, ci_state_tone};
+pub use ci_runs::{CiPanel, ci_check_state, ci_panel, ci_state_tone};
 pub use ci_start_dialog::ci_start_dialog;
 pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};

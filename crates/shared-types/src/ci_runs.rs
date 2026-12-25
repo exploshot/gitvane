@@ -6,6 +6,8 @@ pub const CI_INPUT_NAME_BYTES: usize = 100;
 pub const CI_INPUT_VALUE_BYTES: usize = 4_096;
 pub const CI_INPUT_CHOICE_LIMIT: usize = 64;
 pub const CI_WORKFLOW_LIMIT: usize = 40;
+pub const CI_TRUE_VALUE: &str = "true";
+pub const CI_FALSE_VALUE: &str = "false";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +110,7 @@ pub struct CiJob {
     pub web_url: Option<String>,
     pub needs: Vec<String>,
     pub steps: Vec<CiStep>,
+    pub has_log: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +126,15 @@ pub struct CiJobPlan {
 pub struct CiRunDetail {
     pub run: CiRun,
     pub jobs: Vec<CiJob>,
+    pub jobs_offered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiRunSnapshot {
+    pub detail: CiRunDetail,
+    pub run_validator: Option<String>,
+    pub jobs_validator: Option<String>,
+    pub bridges_validator: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +142,8 @@ pub struct CiRunDetail {
 pub enum CiInputKind {
     Text,
     Boolean,
+    Number,
+    Array,
     Choice(Vec<String>),
 }
 
@@ -167,6 +181,7 @@ pub enum CiBlocked {
     Provider,
     ReadOnlySignIn,
     NoWriteAccess,
+    ServerVersion,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

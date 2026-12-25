@@ -39,6 +39,7 @@ fn job(id: usize, name: String) -> CiJob {
         web_url: None,
         needs: Vec::new(),
         steps: Vec::new(),
+        has_log: true,
     }
 }
 

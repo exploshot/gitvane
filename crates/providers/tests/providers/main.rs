@@ -1,7 +1,5 @@
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
-#[path = "../providers_ci_runs.rs"]
-mod providers_ci_runs;
 #[path = "../companion_iroh_session.rs"]
 mod companion_iroh_session;
 #[path = "../contract_time.rs"]
@@ -70,6 +68,8 @@ mod provider_issue_comment;
 mod provider_issues;
 #[path = "../provider_link.rs"]
 mod provider_link;
+#[path = "../providers_ci_runs.rs"]
+mod providers_ci_runs;
 #[path = "../providers_inbox_signal.rs"]
 mod providers_inbox_signal;
 #[path = "../providers_pr_inbox_github.rs"]

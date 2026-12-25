@@ -1,6 +1,7 @@
 mod agents;
 mod app_shell;
 mod blame_host;
+mod check_log_pane;
 mod ci_insights;
 mod conversation;
 mod dashboard;

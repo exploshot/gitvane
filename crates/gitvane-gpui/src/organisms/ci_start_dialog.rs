@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
-use shared_types::ci_runs::{CiInput, CiInputKind};
+use shared_types::ci_runs::{CI_FALSE_VALUE, CI_TRUE_VALUE, CiInput, CiInputKind};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, button, muted_text, press, press_if,
@@ -8,7 +8,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::*;
-use crate::model::{CiStartForm, CiViewAction};
+use crate::model::{CiStartForm, CiViewAction, short_oid};
 use crate::molecules::content_layout as layout;
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme;
@@ -42,7 +42,7 @@ fn input_row(
         input.name.clone()
     };
     let control = match &input.kind {
-        CiInputKind::Text => {
+        CiInputKind::Text | CiInputKind::Number | CiInputKind::Array => {
             let on_action = on_action.clone();
             let name = input.name.clone();
             div().child(text_input(
@@ -53,7 +53,7 @@ fn input_row(
             ))
         }
         CiInputKind::Boolean => layout::wrap(layout::COMPACT).children(
-            [copy::CI_TRUE, copy::CI_FALSE]
+            [CI_TRUE_VALUE, CI_FALSE_VALUE]
                 .map(|option| choice(slot, &input.name, option, &value, on_action)),
         ),
         CiInputKind::Choice(options) => layout::wrap(layout::COMPACT).children(
@@ -124,6 +124,9 @@ pub fn ci_start_dialog(
                 layout::column(layout::LOOSE)
                     .p_3()
                     .h_full()
+                    .children(form.listed.as_ref().map(|listed| {
+                        muted_text(format!("{}  {}", form.reference, short_oid(&listed.commit)))
+                    }))
                     .child(layout::wrap(layout::COMPACT).children(choices))
                     .children(note.map(muted_text))
                     .children(inputs)

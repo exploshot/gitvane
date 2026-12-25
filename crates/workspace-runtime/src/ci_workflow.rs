@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::bounded_yaml::{YamlLimits, bounded_options};
 use serde::Deserialize;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::ci_runs::{
-    CI_INPUT_CHOICE_LIMIT, CI_INPUT_LIMIT, CI_INPUT_NAME_BYTES, CI_INPUT_VALUE_BYTES, CiInput,
-    CiInputKind, CiJob, CiJobPlan,
+    CI_FALSE_VALUE, CI_INPUT_CHOICE_LIMIT, CI_INPUT_LIMIT, CI_INPUT_NAME_BYTES,
+    CI_INPUT_VALUE_BYTES, CI_TRUE_VALUE, CiInput, CiInputKind, CiJob, CiJobPlan,
 };
 
 const MAX_WORKFLOW_BYTES: usize = 256 * 1024;
@@ -19,10 +20,10 @@ const DISPATCH_EVENT: &str = "workflow_dispatch";
 const EXPRESSION_OPEN: &str = "${{";
 const MATRIX_SEPARATOR: &str = " (";
 const CALL_SEPARATOR: &str = " / ";
-const TRUE_TEXT: &str = "true";
-const FALSE_TEXT: &str = "false";
 const TYPE_BOOLEAN: &str = "boolean";
 const TYPE_CHOICE: &str = "choice";
+const TYPE_NUMBER: &str = "number";
+const TYPE_ARRAY: &str = "array";
 const WORKFLOW_TOO_LARGE: &str = "workflow file is larger than the supported size";
 const WORKFLOW_UNREADABLE: &str = "workflow file could not be read";
 const INPUT_UNUSABLE: &str = "workflow file declares an input that cannot be used";
@@ -46,26 +47,19 @@ fn refused_input(reason: &str, name: &str) -> Error {
     Error::Validation { reason: format!("{reason}: {name}") }
 }
 
-fn options() -> serde_saphyr::Options {
-    serde_saphyr::options! {
-        budget: serde_saphyr::budget! {
-            max_anchors: MAX_YAML_ANCHORS,
-            max_aliases: MAX_YAML_ALIASES,
-            max_depth: MAX_YAML_DEPTH,
-            max_events: MAX_YAML_EVENTS,
-            max_nodes: MAX_YAML_NODES,
-            max_total_scalar_bytes: MAX_WORKFLOW_BYTES,
-            max_total_comment_bytes: MAX_WORKFLOW_BYTES,
-            max_reader_input_bytes: Some(MAX_WORKFLOW_BYTES),
-            max_documents: 1,
-        },
-        strict_booleans: true,
-        no_schema: true,
+fn document<T: serde::de::DeserializeOwned>(yaml: &str, anchors: bool) -> Result<T> {
+    let mut limits = YamlLimits {
+        bytes: MAX_WORKFLOW_BYTES,
+        depth: MAX_YAML_DEPTH,
+        events: MAX_YAML_EVENTS,
+        nodes: MAX_YAML_NODES,
+        ..YamlLimits::strict(MAX_WORKFLOW_BYTES)
+    };
+    if anchors {
+        limits.anchors = MAX_YAML_ANCHORS;
+        limits.aliases = MAX_YAML_ALIASES;
     }
-}
-
-fn document(yaml: &str) -> Result<Value> {
-    serde_saphyr::from_str_with_options(yaml, options())
+    serde_saphyr::from_str_with_options(yaml, bounded_options(limits))
         .map_err(|error| Error::Validation { reason: format!("{WORKFLOW_UNREADABLE}: {error}") })
 }
 
@@ -103,7 +97,7 @@ fn checked_input(input: CiInput) -> Result<CiInput> {
                 && choices.len() <= CI_INPUT_CHOICE_LIMIT
                 && choices.iter().all(|choice| bounded(choice))
         }
-        CiInputKind::Text | CiInputKind::Boolean => true,
+        CiInputKind::Text | CiInputKind::Boolean | CiInputKind::Number | CiInputKind::Array => true,
     };
     if named && described && chosen { Ok(input) } else { Err(refused(INPUT_UNUSABLE)) }
 }
@@ -123,10 +117,15 @@ fn declared_input(name: &str, declared: &Value, origin: Declared) -> Result<CiIn
     let kind = match field_text(declared, "type").as_deref() {
         Some(TYPE_BOOLEAN) => CiInputKind::Boolean,
         Some(TYPE_CHOICE) => CiInputKind::Choice(choices),
+        Some(TYPE_NUMBER) => CiInputKind::Number,
+        Some(TYPE_ARRAY) => CiInputKind::Array,
         _ if !choices.is_empty() => CiInputKind::Choice(choices),
         _ => CiInputKind::Text,
     };
-    let default = field_text(declared, "default").or_else(|| field_text(declared, "value"));
+    let listed = |value: &Value| value.is_array().then(|| value.to_string());
+    let default = field_text(declared, "default")
+        .or_else(|| declared.get("default").and_then(listed))
+        .or_else(|| field_text(declared, "value"));
     let required = match declared.get("required") {
         Some(Value::Bool(required)) => *required,
         _ => matches!(origin, Declared::PipelineInput) && default.is_none(),
@@ -175,7 +174,7 @@ pub fn parse_workflow(yaml: &str) -> Result<WorkflowFile> {
     if yaml.len() > MAX_WORKFLOW_BYTES {
         return Err(refused(WORKFLOW_TOO_LARGE));
     }
-    let root = document(yaml)?;
+    let root: Value = document(yaml, false)?;
     let jobs = match root.get("jobs") {
         Some(Value::Object(jobs)) => jobs
             .iter()
@@ -222,10 +221,7 @@ pub fn parse_pipeline_inputs(yaml: &str) -> Result<Vec<CiInput>> {
     }
     let mut inputs = Vec::new();
     for text in documents(yaml) {
-        let parsed: PipelineDocument = serde_saphyr::from_str_with_options(&text, options())
-            .map_err(|error| Error::Validation {
-                reason: format!("{WORKFLOW_UNREADABLE}: {error}"),
-            })?;
+        let parsed: PipelineDocument = document(&text, true)?;
         if let Some(Value::Object(declared)) = parsed.spec.as_ref().and_then(|s| s.get("inputs")) {
             for (name, input) in declared {
                 inputs.push(declared_input(name, input, Declared::PipelineInput)?);
@@ -240,6 +236,19 @@ pub fn parse_pipeline_inputs(yaml: &str) -> Result<Vec<CiInput>> {
         }
     }
     bounded_inputs(inputs)
+}
+
+pub fn typed_value(kind: &CiInputKind, value: &str) -> Option<Value> {
+    match kind {
+        CiInputKind::Text => Some(Value::from(value)),
+        CiInputKind::Boolean => (value == CI_TRUE_VALUE || value == CI_FALSE_VALUE)
+            .then(|| Value::Bool(value == CI_TRUE_VALUE)),
+        CiInputKind::Number => serde_json::from_str(value).ok().filter(Value::is_number),
+        CiInputKind::Array => serde_json::from_str(value).ok().filter(Value::is_array),
+        CiInputKind::Choice(choices) => {
+            choices.iter().any(|choice| choice == value).then(|| Value::from(value))
+        }
+    }
 }
 
 pub fn checked_values(
@@ -260,11 +269,7 @@ pub fn checked_values(
         };
         let accepted = value.len() <= CI_INPUT_VALUE_BYTES
             && !value.contains('\0')
-            && match &input.kind {
-                CiInputKind::Text => true,
-                CiInputKind::Boolean => value == TRUE_TEXT || value == FALSE_TEXT,
-                CiInputKind::Choice(choices) => choices.contains(value),
-            };
+            && typed_value(&input.kind, value).is_some();
         if !accepted {
             return Err(refused_input(INVALID_INPUT_VALUE, &input.name));
         }

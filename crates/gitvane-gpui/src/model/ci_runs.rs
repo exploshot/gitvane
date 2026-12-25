@@ -4,8 +4,8 @@ use std::sync::Arc;
 use gitvane_core::ci_runs::{CiPlan, CiRunRead, CiSession, CiWorkflows};
 use providers::transport::conditional::ConditionalFetch;
 use shared_types::ci_runs::{
-    CiAction, CiInput, CiInputKind, CiJob, CiRun, CiRunDetail, CiRunFilter, CiRunPage, CiRunState,
-    CiWorkflow,
+    CiAction, CiInput, CiInputKind, CiJob, CiRun, CiRunDetail, CiRunFilter, CiRunPage,
+    CiRunSnapshot, CiRunState, CiWorkflow,
 };
 use workspace_runtime::ci_workflow::job_columns;
 
@@ -52,22 +52,34 @@ pub enum CiViewAction {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CiSelection {
     pub id: String,
-    pub detail: Option<CiRunDetail>,
+    pub snapshot: Option<Box<CiRunSnapshot>>,
     pub plan: Option<CiPlan>,
-    pub validator: Option<String>,
     pub scene: Scene,
     pub job: Option<String>,
     pub gone: bool,
+    pub awaiting: Option<(CiRunState, Option<u32>)>,
 }
 
 impl CiSelection {
-    pub fn picked_job(&self) -> Option<&CiJob> {
-        let id = self.job.as_deref()?;
-        self.detail.as_ref()?.jobs.iter().find(|job| job.id == id)
+    pub fn detail(&self) -> Option<&CiRunDetail> {
+        self.snapshot.as_ref().map(|snapshot| &snapshot.detail)
     }
 
-    pub fn finished(&self) -> bool {
-        self.detail.as_ref().is_some_and(|detail| detail.run.state.finished())
+    pub fn job_by_id(&self, id: &str) -> Option<&CiJob> {
+        self.detail()?.jobs.iter().find(|job| job.id == id)
+    }
+
+    pub fn picked_job(&self) -> Option<&CiJob> {
+        self.job_by_id(self.job.as_deref()?)
+    }
+
+    pub fn needs_poll(&self) -> bool {
+        let finished = self.detail().is_some_and(|detail| detail.run.state.finished());
+        !self.gone && (!finished || self.awaiting.is_some())
+    }
+
+    pub fn await_change(&mut self) {
+        self.awaiting = self.detail().map(|detail| (detail.run.state, detail.run.attempt));
     }
 }
 
@@ -99,7 +111,10 @@ impl CiStartForm {
                 let value = self.value(input);
                 let chosen = match &input.kind {
                     CiInputKind::Choice(choices) => value.is_empty() || choices.contains(&value),
-                    CiInputKind::Text | CiInputKind::Boolean => true,
+                    CiInputKind::Text
+                    | CiInputKind::Boolean
+                    | CiInputKind::Number
+                    | CiInputKind::Array => true,
                 };
                 chosen && (!input.required || !value.is_empty())
             })
@@ -120,8 +135,14 @@ impl CiStartForm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiConfirm {
+    pub action: CiAction,
+    pub run: CiRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CiDialog {
-    Confirm(CiAction),
+    Confirm(Box<CiConfirm>),
     Start(CiStartForm),
     ConfirmStart(CiStartForm),
 }
@@ -157,6 +178,7 @@ pub struct CiRunsModel {
     pub selected: Option<CiSelection>,
     pub dialog: Option<CiDialog>,
     pub sending: bool,
+    pub failing: bool,
     generation: u64,
 }
 
@@ -189,6 +211,7 @@ impl CiRunsModel {
         self.session = None;
         self.dialog = None;
         self.sending = false;
+        self.failing = false;
         self.phase = CiListPhase::Idle;
     }
 
@@ -196,36 +219,39 @@ impl CiRunsModel {
         &mut self,
         generation: u64,
         page: u32,
+        quiet: bool,
         fetched: ConditionalFetch<CiRunPage>,
     ) -> bool {
         if generation != self.generation {
             return false;
         }
         self.phase = CiListPhase::Loaded;
+        self.failing = false;
         let ConditionalFetch::Fresh { value, validator, .. } = fetched else {
             return true;
         };
-        if page == 1 {
-            self.validator = validator;
-            let fresh: HashSet<&str> = value.runs.iter().map(|run| run.id.as_str()).collect();
-            let older: Vec<CiRun> = if self.runs.len() > value.runs.len() {
-                self.runs
-                    .iter()
-                    .skip(value.runs.len())
-                    .filter(|run| !fresh.contains(run.id.as_str()))
-                    .cloned()
-                    .collect()
-            } else {
-                self.next_page = value.next_page;
-                Vec::new()
-            };
-            self.runs = value.runs;
-            self.runs.extend(older);
-        } else {
+        if page > 1 {
             self.next_page = value.next_page;
             let known: HashSet<String> = self.runs.iter().map(|run| run.id.clone()).collect();
             self.runs.extend(value.runs.into_iter().filter(|run| !known.contains(&run.id)));
+            return true;
         }
+        self.validator = validator;
+        let oldest = value.runs.last().filter(|_| quiet && value.next_page.is_some());
+        let older: Vec<CiRun> = match oldest {
+            Some(oldest) => self
+                .runs
+                .iter()
+                .filter(|run| run_order(&run.id) < run_order(&oldest.id))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        if older.is_empty() {
+            self.next_page = value.next_page;
+        }
+        self.runs = value.runs;
+        self.runs.extend(older);
         true
     }
 
@@ -252,30 +278,38 @@ impl CiRunsModel {
             CiRunRead::Unchanged => {}
             CiRunRead::Gone => {
                 selected.gone = true;
-                selected.detail = None;
+                selected.snapshot = None;
                 selected.job = None;
+                selected.awaiting = None;
                 selected.scene = Scene::default();
                 self.runs.retain(|run| run.id != id);
                 self.validator = None;
-            }
-            CiRunRead::Fresh { detail, plan, validator } => {
-                if let Some(listed) = self.runs.iter_mut().find(|run| run.id == id) {
-                    listed.state = detail.run.state;
-                    listed.finished_at = detail.run.finished_at;
+                if matches!(&self.dialog, Some(CiDialog::Confirm(confirm)) if confirm.run.id == id)
+                {
+                    self.dialog = None;
                 }
-                selected.scene = job_scene(&detail.jobs);
-                selected.validator = validator;
+            }
+            CiRunRead::Fresh { snapshot, plan } => {
+                let run = &snapshot.detail.run;
+                if let Some(listed) = self.runs.iter_mut().find(|listed| listed.id == id) {
+                    listed.state = run.state;
+                    listed.finished_at = run.finished_at;
+                }
+                if selected.awaiting.is_some_and(|was| was != (run.state, run.attempt)) {
+                    selected.awaiting = None;
+                }
+                selected.scene = job_scene(&snapshot.detail.jobs);
                 selected.plan = Some(plan);
-                selected.detail = Some(detail);
+                selected.snapshot = Some(snapshot);
                 selected.gone = false;
             }
         }
         true
     }
+}
 
-    pub fn active(&self) -> bool {
-        self.runs.iter().any(|run| run.state.active())
-    }
+fn run_order(id: &str) -> (usize, &str) {
+    (id.len(), id)
 }
 
 pub fn job_scene(jobs: &[CiJob]) -> Scene {

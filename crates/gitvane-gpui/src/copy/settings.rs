@@ -124,6 +124,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
         SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),
         SettingId::GraphHoverLineage => setting("Graph hover highlight", "Which commits stay bright while hovering a commit in the graph.", "Layout", "history lineage dim"),
+        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "Show an icon on commits written by agent runs on this computer. A commit without a mark does not mean that a person wrote it.", "Layout", "agent run icon author"),
         SettingId::DiffLayout => setting("Diff layout", "Unified or split diff.", "Diff", "split unified side by side"),
         SettingId::DiffScope => setting("Diff view", "Show one file at a time or scroll through every changed file, in changes and in commits.", "Diff", "scrolling per file all files"),
         SettingId::AfterReviewSubmit => setting("After submitting a review", "Open the next pull request in the list, close the review, or keep it open.", "Review", "close next pull request submit keep open"),

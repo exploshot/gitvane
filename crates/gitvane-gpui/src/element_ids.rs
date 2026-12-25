@@ -636,6 +636,8 @@ const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
 const WORKTREE_OVERLAP_MARK_PREFIX: &str = "worktree-overlap-mark-";
 
 formatted_id!(worktree_overlap_mark_selector => worktree_overlap_mark_id(path: &str), "{WORKTREE_OVERLAP_MARK_PREFIX}{path}");
+pub const DETAIL_AGENT_MARK_ID: &str = "detail-agent-mark";
+prefixed_id!(commit_agent_mark_id, COMMIT_AGENT_MARK_PREFIX = "commit-agent-mark-", &str);
 formatted_id!(uncommitted_row_selector => uncommitted_row_id(path: &str), "{UNCOMMITTED_ROW_PREFIX}{path}");
 formatted_id!(uncommitted_counts_selector(path: &str) -> String, "{UNCOMMITTED_COUNTS_PREFIX}{path}");
 formatted_id!(uncommitted_count_selector(path: &str, symbol: &str) -> String, "{UNCOMMITTED_COUNT_PREFIX}{symbol}-{path}");

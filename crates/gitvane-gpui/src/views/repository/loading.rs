@@ -825,6 +825,7 @@ impl RepositoryView {
     }
 
     pub(super) fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
+        self.agent_marks.recheck();
         if let Some(reason) = event.unavailable_reason {
             self.mark_unavailable(reason, cx);
             cx.notify();

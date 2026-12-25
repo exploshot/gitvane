@@ -31,6 +31,7 @@ pub mod account_watch;
 mod agent_channels;
 mod agent_environment;
 mod agent_map;
+mod agent_marks;
 mod agent_metrics;
 mod agent_runs;
 mod agent_setup;
@@ -232,6 +233,7 @@ pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
+pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
 pub use agent_metrics::{
     MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,

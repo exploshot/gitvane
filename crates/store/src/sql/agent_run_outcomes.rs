@@ -6,10 +6,12 @@ use shared_types::AgentCli;
 use shared_types::agent_runtime::{AgentRunId, validate_repository_id};
 use shared_types::companion::without_phone_origin;
 
-use crate::agent_records::StoredAgentRunDelivery;
-use crate::engine::{AGENT_RUN_DELIVERIES, MODEL_POOL_BINDINGS, RecordKey, RecordVersion};
+use crate::agent_records::{StoredAgentRunCommits, StoredAgentRunDelivery};
+use crate::engine::{
+    AGENT_RUN_COMMITS, AGENT_RUN_DELIVERIES, MODEL_POOL_BINDINGS, RecordKey, RecordVersion,
+};
 use crate::error::{store_err, store_failure};
-use crate::sql::agent_runs::all_runs;
+use crate::sql::agent_runs::{all_runs, stage_event_clock};
 use crate::sql::subjects::AGENT_RUN_DELIVERIES_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
@@ -26,6 +28,7 @@ struct RecordedInput {
 pub struct AgentRunTool {
     pub cli: Option<AgentCli>,
     pub provider: Option<String>,
+    pub display_name: Option<String>,
 }
 
 fn delivery_key(delivery: &StoredAgentRunDelivery) -> RecordKey {
@@ -47,6 +50,40 @@ impl SqlStore {
                 return Ok(());
             }
             writes.put_if(&AGENT_RUN_DELIVERIES, &key, version, &delivery)
+        })
+        .await
+    }
+
+    pub async fn record_agent_run_commits(&self, written: StoredAgentRunCommits) -> Result<()> {
+        validate_repository_id(&written.repository_id)?;
+        self.commit_runs(payload_bytes_of(&written)?, move |snapshot, writes| {
+            let key = RecordKey::new().text(&written.repository_id).text(&written.run_id);
+            let stored = snapshot.get(&AGENT_RUN_COMMITS, &key)?;
+            let version = stored.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+            let mut merged = written.clone();
+            let known = stored.iter().flat_map(|record| record.value.commits.iter().cloned());
+            merged.commits.extend(known);
+            merged.commits.sort();
+            merged.commits.dedup();
+            if stored.is_some_and(|record| record.value.commits == merged.commits) {
+                return Ok(());
+            }
+            writes.put_if(&AGENT_RUN_COMMITS, &key, version, &merged)?;
+            stage_event_clock(snapshot, writes)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn list_agent_run_commits(
+        &self,
+        repository_id: String,
+    ) -> Result<Vec<StoredAgentRunCommits>> {
+        validate_repository_id(&repository_id)?;
+        self.read_runs(move |snapshot| {
+            let written =
+                snapshot.scan_prefix(&AGENT_RUN_COMMITS, &RecordKey::new().text(&repository_id))?;
+            Ok(written.into_iter().map(|(_, record)| record.value).collect())
         })
         .await
     }
@@ -111,6 +148,7 @@ impl SqlStore {
                         provider: vendors
                             .remove(&run.run_id)
                             .or(without_phone_origin(run.provider)),
+                        display_name: run.display_name,
                     };
                     Ok((AgentRunId::try_from(run.run_id).map_err(|_| invalid_run())?, tool))
                 })

@@ -10,9 +10,9 @@ use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectRequest, BisectState, BisectVerdict};
 
-use crate::{GitEnvironmentPolicy, open_change::OpenChange};
 use crate::validation::validated_oid;
 use crate::worktrees::WorktreePlacement;
+use crate::{GitEnvironmentPolicy, open_change::OpenChange};
 
 pub use preview::preview_bisect;
 pub use read::{BisectRangeQuery, read_bisect_states};
@@ -337,8 +337,13 @@ pub fn step_bisect(
     let end = session::step(&linked, expected, verdict, environment)?;
     tracing::debug!(commit = ?end.commit(), "bisect advanced");
     let state = read::read_one_worktree_bisect_state(
-        &linked, worktree_path, is_ours, environment, &|| Ok(()),
-    )?.ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
+        &linked,
+        worktree_path,
+        is_ours,
+        environment,
+        &|| Ok(()),
+    )?
+    .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
     change.complete();
     Ok(state)
 }

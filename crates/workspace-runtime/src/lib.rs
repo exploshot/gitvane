@@ -24,6 +24,7 @@ pub mod branch_review;
 pub mod build_window;
 pub mod changelog;
 pub mod ci_insights;
+pub mod ci_workflow;
 pub mod code_index;
 pub mod commit_diff;
 pub mod conflict_agent;

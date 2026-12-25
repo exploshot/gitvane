@@ -4,6 +4,7 @@ use std::net::IpAddr;
 pub mod advisory;
 pub mod antigravity;
 pub mod avatar;
+mod ci_runs;
 mod commit_pull_requests;
 pub mod companion_iroh;
 pub mod contract;

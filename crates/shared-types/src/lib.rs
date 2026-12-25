@@ -101,6 +101,7 @@ pub mod resource_trust;
 mod validated_string;
 
 pub mod bisect;
+pub mod ci_runs;
 pub mod endpoint;
 pub mod history_purge;
 pub mod history_reorder;

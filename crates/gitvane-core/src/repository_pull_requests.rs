@@ -25,8 +25,10 @@ use crate::provider_commands::{
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::{
-    list_cached_pull_requests_for_scope, normalize_pull_request, process_cache_snapshot,
+    cached_pull_requests, list_cached_pull_requests_for_scope, normalize_pull_request,
+    process_cache_snapshot,
 };
+use crate::remote_stacks::mark_stacks;
 use crate::repository_provider_links::{self, resolve_forward_link, resolve_remote_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
@@ -217,14 +219,16 @@ async fn list_first_page_with_open(
     let open_pull_requests: Vec<NormalizedPullRequest> =
         open.items.iter().cloned().map(normalize_pull_request).collect();
     let mut page = if state == Some(PrQueryState::Open) {
-        process_cache_snapshot(
+        let mut page = process_cache_snapshot(
             open,
             state,
             FIRST_PAGE,
             REPOSITORY_PULL_REQUEST_PAGE_SIZE,
             SystemClock.unix_seconds()?,
             scope.provider_account_id.as_str().to_owned(),
-        )?
+        )?;
+        mark_stacks(&mut page.items, &cached_pull_requests(environment.store(), scope).await?);
+        page
     } else {
         list_linked(environment, scope, state, FIRST_PAGE).await?
     };

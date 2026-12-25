@@ -32,7 +32,8 @@ use crate::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
-use crate::pull_requests::normalize_pull_request;
+use crate::pull_requests::{cached_pull_requests, normalize_pull_request};
+use crate::remote_stacks::mark_stacks;
 use crate::stack_convert::stored_provider_kind_to_dto;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
@@ -683,6 +684,24 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     })
 }
 
+async fn mark_inbox_stacks(store: &store::SqlStore, items: &mut [PrInboxRow]) -> Result<(), Error> {
+    let repositories: BTreeSet<(String, String)> = items
+        .iter()
+        .map(|item| {
+            (item.provider_account_id.clone(), item.pull_request.provider_repository_id.clone())
+        })
+        .collect();
+    for (account, repository) in repositories {
+        let scope = store::PullRequestSyncScope {
+            provider_account_id: store::RecordId::parse(&account)?,
+            provider_repository_id: store::RecordId::parse(&repository)?,
+        };
+        let all = cached_pull_requests(store, scope).await?;
+        mark_stacks(items.iter_mut().map(|item| &mut item.pull_request), &all);
+    }
+    Ok(())
+}
+
 pub async fn list_pull_request_inbox_with(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
@@ -735,6 +754,7 @@ pub async fn list_pull_request_inbox_with(
             pull_request: normalize_pull_request(row.pull_request),
         });
     }
+    mark_inbox_stacks(store, &mut items).await?;
     let accounts =
         account_statuses(store, connected, &listing.states, reconnect, clock, &HashMap::new())
             .await?;

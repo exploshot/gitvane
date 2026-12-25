@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -6,8 +6,8 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderProfile, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{
-    BranchCreateRequest, BranchFastForwardRequest, CheckoutRequest, FetchRequest, RefDeleteRequest,
-    Stack, StackListing, StackProviderBinding,
+    BranchCreateRequest, BranchFastForwardRequest, CheckoutRequest, FetchRequest, PrQueryState,
+    RefDeleteRequest, Stack, StackListing, StackProviderBinding, WorkspaceReview,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -18,10 +18,13 @@ use workspace_runtime::transport::TransportOperation;
 use git_engine::RepositoryCredentials;
 use providers::contract::auth::ApiToken;
 
+use crate::provider_service::ProviderService;
+
 use crate::guarded_pull_request::preferred_remote;
-use crate::pull_requests::normalize_pull_request;
+use crate::pull_requests::{cached_pull_requests, normalize_pull_request};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
+use crate::review_analysis::resolve_review_repository_record;
 use crate::stack_commands::{
     self, LOCAL_BRANCH_REF_PREFIX, STACK_SERVICES, StackAdoptionRequest, StackJobContext,
 };
@@ -82,24 +85,29 @@ impl RemoteStackReadout {
     }
 }
 
-pub fn pull_request_parents<'a>(
-    pull_request: &'a NormalizedPullRequest,
-    open_pull_requests: &'a [NormalizedPullRequest],
-) -> impl Iterator<Item = &'a NormalizedPullRequest> + 'a {
-    pull_request.display.base_branch.as_deref().into_iter().flat_map(move |base| {
-        open_pull_requests.iter().filter(move |parent| {
-            parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
-        })
+pub fn pull_request_parents<'a: 'b, 'b, I>(
+    pull_request: &'b NormalizedPullRequest,
+    open_pull_requests: I,
+) -> impl Iterator<Item = &'a NormalizedPullRequest> + 'b
+where
+    I: IntoIterator<Item = &'a NormalizedPullRequest>,
+    I::IntoIter: 'b,
+{
+    let base = pull_request.display.base_branch.as_deref();
+    open_pull_requests.into_iter().filter(move |parent| {
+        base.is_some()
+            && parent.id != pull_request.id
+            && parent.display.head_branch.as_deref() == base
     })
 }
 
 fn chain_ending_at<'a>(
     leaf: &'a NormalizedPullRequest,
-    open_pull_requests: &'a [NormalizedPullRequest],
+    open_pull_requests: &[&'a NormalizedPullRequest],
 ) -> Vec<&'a NormalizedPullRequest> {
     let mut chain = vec![leaf];
     let mut tip = leaf;
-    while let Some(parent) = pull_request_parents(tip, open_pull_requests)
+    while let Some(parent) = pull_request_parents(tip, open_pull_requests.iter().copied())
         .find(|parent| chain.iter().all(|seen| seen.id != parent.id))
     {
         chain.push(parent);
@@ -107,6 +115,149 @@ fn chain_ending_at<'a>(
     }
     chain.reverse();
     chain
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackMember {
+    pub number: u64,
+    pub branch: String,
+    pub title: String,
+    pub state: PrQueryState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestStack {
+    pub path: Vec<StackMember>,
+    pub others: Vec<StackMember>,
+}
+
+fn open_chains(all: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest>> {
+    let open: Vec<&NormalizedPullRequest> = all
+        .iter()
+        .filter(|pull_request| {
+            pull_request.state == PrQueryState::Open
+                && pull_request.display.head_branch.is_some()
+                && pull_request.display.base_branch.is_some()
+        })
+        .collect();
+    let parents: BTreeSet<&str> = open
+        .iter()
+        .flat_map(|pull_request| pull_request_parents(pull_request, open.iter().copied()))
+        .map(|parent| parent.id.as_str())
+        .collect();
+    open.iter()
+        .copied()
+        .filter(|pull_request| !parents.contains(pull_request.id.as_str()))
+        .map(|leaf| chain_ending_at(leaf, &open))
+        .collect()
+}
+
+fn targeting(all: &[NormalizedPullRequest], branch: Option<&str>) -> usize {
+    all.iter().filter(|other| other.display.base_branch.as_deref() == branch).count()
+}
+
+fn with_settled_layers<'a>(
+    mut chain: Vec<&'a NormalizedPullRequest>,
+    all: &'a [NormalizedPullRequest],
+) -> Vec<&'a NormalizedPullRequest> {
+    while let Some(base) = chain.first().and_then(|root| root.display.base_branch.as_deref()) {
+        let mut below =
+            all.iter().filter(|other| other.display.head_branch.as_deref() == Some(base));
+        let (Some(parent), None) = (below.next(), below.next()) else {
+            break;
+        };
+        let merges_a_trunk =
+            targeting(all, Some(base)) > targeting(all, parent.display.base_branch.as_deref());
+        if parent.state == PrQueryState::Open
+            || merges_a_trunk
+            || chain.iter().any(|seen| seen.id == parent.id)
+        {
+            break;
+        }
+        chain.insert(0, parent);
+    }
+    chain
+}
+
+fn stack_paths(all: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest>> {
+    open_chains(all)
+        .into_iter()
+        .map(|chain| with_settled_layers(chain, all))
+        .filter(|chain| chain.len() > 1)
+        .collect()
+}
+
+fn member(pull_request: &NormalizedPullRequest) -> Result<StackMember> {
+    let missing = || Error::Validation { reason: REMOTE_STACK_BRANCH_MISSING.to_owned() };
+    Ok(StackMember {
+        number: u64::try_from(pull_request.number).map_err(|_| missing())?,
+        branch: pull_request.display.head_branch.clone().ok_or_else(missing)?,
+        title: pull_request.title.clone(),
+        state: pull_request.state.clone(),
+    })
+}
+
+pub fn pull_request_stacks(
+    all: &[NormalizedPullRequest],
+    number: u64,
+) -> Result<Vec<PullRequestStack>> {
+    let paths = stack_paths(all);
+    paths
+        .iter()
+        .filter(|path| path.iter().any(|layer| u64::try_from(layer.number) == Ok(number)))
+        .map(|path| {
+            let mut listed: BTreeSet<&str> = path.iter().map(|layer| layer.id.as_str()).collect();
+            let others = paths
+                .iter()
+                .filter(|other| other.first().map(|root| &root.id) == path.first().map(|r| &r.id))
+                .flatten()
+                .filter(|layer| listed.insert(layer.id.as_str()))
+                .map(|layer| member(layer))
+                .collect::<Result<_>>()?;
+            let path = path.iter().map(|layer| member(layer)).collect::<Result<_>>()?;
+            Ok(PullRequestStack { path, others })
+        })
+        .collect()
+}
+
+pub fn mark_stacks<'a>(
+    shown: impl IntoIterator<Item = &'a mut NormalizedPullRequest>,
+    all: &[NormalizedPullRequest],
+) {
+    let mut places: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for path in stack_paths(all) {
+        for (index, layer) in path.iter().enumerate() {
+            let place = places.entry(layer.id.as_str()).or_insert((index + 1, path.len()));
+            place.1 = place.1.max(path.len());
+        }
+    }
+    for pull_request in shown {
+        let Some((position, size)) = places.get(pull_request.id.as_str()) else {
+            continue;
+        };
+        if pull_request.display.stack_position.is_none() {
+            pull_request.display.stack_position = i64::try_from(*position).ok();
+            pull_request.display.stack_size = i64::try_from(*size).ok();
+        }
+    }
+}
+
+pub async fn review_stacks(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Vec<PullRequestStack>> {
+    let (account, repository, _) =
+        match resolve_review_repository_record(review, store, provider).await {
+            Ok(found) => found,
+            Err(Error::RecordNotFound { .. }) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: account.id,
+        provider_repository_id: repository.id,
+    };
+    pull_request_stacks(&cached_pull_requests(store, scope).await?, review.number)
 }
 
 fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
@@ -128,23 +279,8 @@ fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
 }
 
 pub fn chain_remote_stacks(all_open: &[NormalizedPullRequest]) -> Result<Vec<RemoteStack>> {
-    let open_pull_requests: Vec<NormalizedPullRequest> = all_open
-        .iter()
-        .filter(|pull_request| {
-            pull_request.display.head_branch.is_some() && pull_request.display.base_branch.is_some()
-        })
-        .cloned()
-        .collect();
-    let open_pull_requests = open_pull_requests.as_slice();
-    let parents: BTreeSet<&str> = open_pull_requests
-        .iter()
-        .flat_map(|pull_request| pull_request_parents(pull_request, open_pull_requests))
-        .map(|parent| parent.id.as_str())
-        .collect();
-    open_pull_requests
-        .iter()
-        .filter(|pull_request| !parents.contains(pull_request.id.as_str()))
-        .map(|leaf| chain_ending_at(leaf, open_pull_requests))
+    open_chains(all_open)
+        .into_iter()
         .filter(|chain| chain.len() > 1)
         .map(|chain| remote_stack(&chain))
         .collect()

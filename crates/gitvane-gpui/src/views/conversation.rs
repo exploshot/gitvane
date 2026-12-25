@@ -58,13 +58,15 @@ pub fn spawn_review_stack<V: 'static>(
     let target = crate::model::ReviewTarget::from_row(row);
     let loading = async move {
         let runtime = runtime?;
-        let Some(repository) = runtime.review_repository_path(target.workspace_review()).await?
-        else {
-            return Ok(crate::model::ReviewStackNav::Unlinked);
+        let repository = runtime.review_repository_path(target.workspace_review()).await?;
+        let listing = match repository {
+            Some(repository) => Some(runtime.read_stack_listing(repository.path).await?),
+            None => None,
         };
-        let listing = runtime.read_stack_listing(repository.path).await?;
-        Ok(crate::model::ReviewStackNav::from_stacks(
-            &listing.stacks,
+        let remote = runtime.review_stacks(target.workspace_review()).await?;
+        Ok(crate::model::ReviewStackNav::from_sources(
+            listing.as_ref().map(|listing| listing.stacks.as_slice()),
+            &remote,
             &target,
             &crate::model::ReviewStackNav::Pending,
         ))

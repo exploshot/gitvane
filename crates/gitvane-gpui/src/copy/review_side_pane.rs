@@ -125,6 +125,8 @@ pub fn review_list_position(position: usize, total: usize) -> String {
 pub fn review_stack_link(position: usize, total: usize) -> String {
     format!("Part of a stack \u{b7} {position} of {total}")
 }
+pub const REVIEW_STACK_OTHER_BRANCHES: &str = "Other branches";
+pub const REVIEW_STACK_LOWER_SETTLED: &str = "Lower layers are already merged or closed";
 pub fn review_stack_designation(designation: &str) -> String {
     format!("Part of stack {designation}")
 }

@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use gitvane_core::remote_stacks::{PullRequestStack, StackMember};
 use gitvane_core::stack_panel::StackPanelData;
 use gitvane_core::stack_plan::stack_order;
 use shared_types::stack::{Stack, StackId, StackNode};
-use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
+use shared_types::{PrQueryState, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewFile};
 
 use super::provider_review::{ReviewTarget, query_state};
 use super::pull_requests::{PillView, state_pill};
@@ -151,11 +152,19 @@ impl ReviewStackRelation {
 pub struct ReviewStackLayer {
     pub branch: String,
     pub number: Option<u64>,
+    pub title: Option<String>,
     pub state: Option<PillView>,
     pub relation: Option<ReviewStackRelation>,
 }
 
 impl ReviewStackLayer {
+    pub fn name(&self) -> &str {
+        match &self.title {
+            Some(title) => title,
+            None => &self.branch,
+        }
+    }
+
     pub fn is_current(&self) -> bool {
         self.relation == Some(ReviewStackRelation::Current)
     }
@@ -166,11 +175,61 @@ pub struct ReviewStack {
     pub id: StackId,
     pub label: String,
     pub layers: Vec<ReviewStackLayer>,
+    pub others: Vec<ReviewStackLayer>,
     pub gate: Option<StackChip>,
     joins: bool,
 }
 
 impl ReviewStack {
+    fn remote(stack: &PullRequestStack, target: &ReviewTarget) -> Option<Self> {
+        let current = stack.path.iter().position(|member| member.number == target.number)?;
+        let layer = |member: &StackMember, relation| ReviewStackLayer {
+            branch: member.branch.clone(),
+            number: Some(member.number),
+            title: Some(member.title.clone()),
+            state: Some(state_pill(&member.state)),
+            relation,
+        };
+        let top = stack.path.last()?;
+        Some(Self {
+            id: StackId::new(top.number.to_string()),
+            label: top.title.clone(),
+            layers: stack
+                .path
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, member)| {
+                    let relation = if index == current {
+                        Some(ReviewStackRelation::Current)
+                    } else if index + 1 == current {
+                        Some(ReviewStackRelation::Parent)
+                    } else if index == current + 1 {
+                        Some(ReviewStackRelation::Child)
+                    } else {
+                        None
+                    };
+                    layer(member, relation)
+                })
+                .collect(),
+            others: stack.others.iter().map(|member| layer(member, None)).collect(),
+            gate: None,
+            joins: false,
+        })
+    }
+
+    pub fn lower_layers_settled(&self) -> bool {
+        self.layers
+            .iter()
+            .skip_while(|layer| !layer.is_current())
+            .skip(1)
+            .any(|layer| layer.state.as_ref() != Some(&state_pill(&PrQueryState::Open)))
+    }
+
+    pub fn entry(&self, index: usize) -> Option<&ReviewStackLayer> {
+        self.layers.iter().chain(&self.others).nth(index)
+    }
+
     fn of(stack: &Stack, target: &ReviewTarget) -> Option<Self> {
         let current = &stack.nodes.iter().find(|node| is_target(node, target))?.branch_name;
         Some(Self {
@@ -187,11 +246,13 @@ impl ReviewStack {
                     ReviewStackLayer {
                         branch: node.branch_name.clone(),
                         number: binding.map(|binding| binding.change_request_number),
+                        title: None,
                         state: binding.map(|binding| state_pill(&query_state(binding.state))),
                         relation: ReviewStackRelation::of(stack, &node.branch_name, current),
                     }
                 })
                 .collect(),
+            others: Vec::new(),
             gate: None,
             joins: is_join(stack, current),
         })
@@ -215,14 +276,40 @@ impl ReviewStackNav {
     pub fn from_stacks(stacks: &[Stack], target: &ReviewTarget, held: &Self) -> Self {
         let stacks: Vec<ReviewStack> =
             stacks.iter().filter_map(|stack| ReviewStack::of(stack, target)).collect();
-        let Some(first) = stacks.first() else {
-            return Self::Absent;
+        match Self::found(stacks, held) {
+            Some(found) => found,
+            None => Self::Absent,
+        }
+    }
+
+    pub fn from_sources(
+        local: Option<&[Stack]>,
+        remote: &[PullRequestStack],
+        target: &ReviewTarget,
+        held: &Self,
+    ) -> Self {
+        let local = match local {
+            Some(stacks) => Self::from_stacks(stacks, target, held),
+            None => Self::Unlinked,
         };
+        if let Self::Found { .. } = local {
+            return local;
+        }
+        let stacks: Vec<ReviewStack> =
+            remote.iter().filter_map(|stack| ReviewStack::remote(stack, target)).collect();
+        match Self::found(stacks, held) {
+            Some(found) => found,
+            None => local,
+        }
+    }
+
+    fn found(stacks: Vec<ReviewStack>, held: &Self) -> Option<Self> {
+        let first = stacks.first()?;
         let chosen = held
             .chosen()
             .filter(|held| stacks.iter().any(|stack| stack.id == held.id))
             .map_or_else(|| first.id.clone(), |held| held.id.clone());
-        Self::Found { stacks, chosen }
+        Some(Self::Found { stacks, chosen })
     }
 
     pub fn stacks(&self) -> &[ReviewStack] {
@@ -288,10 +375,10 @@ impl ReviewStackNav {
     }
 
     pub fn sibling(&self, index: usize, target: &ReviewTarget) -> Option<ReviewTarget> {
-        let layer = self.layers().get(index).filter(|layer| !layer.is_current())?;
+        let layer = self.chosen()?.entry(index).filter(|layer| !layer.is_current())?;
         Some(ReviewTarget {
             number: layer.number?,
-            title: layer.branch.clone(),
+            title: layer.name().to_owned(),
             state: None,
             summary: None,
             stack_designation: None,

@@ -84,7 +84,7 @@ const MESSAGE_ARG: &str = "message";
 const COMMIT_SUGGEST_ARGS: [&str; 4] =
     ["suggest", "suggest_hint", "suggest_again", "suggest_previous"];
 const COMMIT_SUGGEST_REFUSED: &str =
-    "MCP commit tool does not offer --suggest; a human confirms the suggestion (see NGG-4380)";
+    "MCP commit tool does not offer --suggest; a human confirms the suggestion";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [

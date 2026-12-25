@@ -341,7 +341,7 @@ async fn only_trailers_are_dropped_and_text_about_models_or_ai_stays() {
 
 #[tokio::test]
 async fn control_bidi_and_zero_width_characters_never_reach_the_message() {
-    let raw = "TITLE: fix: a\u{202e}b\u{200b}c\u{7}\nBODY: one\u{2066}\ntwo\u{feff}";
+    let raw = "TITLE: fix: a\u{202e}b\u{200b}c\u{7}\nBODY: one\u{2066}\u{ad}\ntwo\u{feff}\u{e0041}";
     let message = answered(raw).await.expect("parsed");
     assert_eq!(message.title, "fix: abc");
     assert_eq!(message.body.as_deref(), Some("one\ntwo"));

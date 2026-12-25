@@ -17,7 +17,7 @@ pub enum CommitSuggestionRefusal {
     StagedChangeMoved,
     #[error("the service answered with a title or body GitVane could not use")]
     AnswerMalformed,
-    #[error("commit suggestions run only against a local repository; see NGG-4380")]
+    #[error("commit suggestions work only with a repository on this computer")]
     RemoteWorkspaceUnsupported,
     #[error("--suggest-previous needs a title, a blank line, then an optional body")]
     PreviousSuggestionMalformed,

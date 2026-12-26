@@ -11,10 +11,10 @@ use shared_types::local_agent_review::{
     SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, DiffFile, DiffSide, GetLatestLocalCheckRunRequest,
-    LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
-    LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
+    AdvanceLocalPullRequestHeadRequest, AgentRunId, DiffFile, DiffSide,
+    GetLatestLocalCheckRunRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
+    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
@@ -28,7 +28,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks;
-use workspace_runtime::local_review_bridge::bridge_local_review;
+use workspace_runtime::local_review_bridge::{bridge_local_review, receiving_run};
 use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
 use super::{RepositoryRuntime, RuntimeFuture, agent_bus_unavailable, repository_text, run_on};
@@ -213,18 +213,33 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn local_review_send_target(
+        &self,
+        path: PathBuf,
+        id: String,
+    ) -> RuntimeFuture<Option<AgentRunId>> {
+        let bus = self.run_services.bus.clone();
+        let store = self.session.store();
+        run_on(&self.handle, async move {
+            let bus = bus.ok_or_else(agent_bus_unavailable)?;
+            let repository = repository_text(&path)?.to_owned();
+            receiving_run(&bus, &store, repository, &id).await
+        })
+    }
+
     pub fn send_local_review_comments(
         &self,
         path: PathBuf,
         id: String,
         message: String,
+        run: AgentRunId,
     ) -> RuntimeFuture<BusReviewBridge> {
         let bus = self.run_services.bus.clone();
         let store = self.session.store();
         run_on(&self.handle, async move {
             let bus = bus.ok_or_else(agent_bus_unavailable)?;
             let repository = repository_text(&path)?.to_owned();
-            bridge_local_review(&bus, &store, repository, &id, message).await
+            bridge_local_review(&bus, &store, repository, &id, message, Some(run)).await
         })
     }
 

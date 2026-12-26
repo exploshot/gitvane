@@ -57,6 +57,13 @@ pub const JOB_MERGING_LOCAL_REVIEW: &str = "Merging local pull request";
 pub const LOCAL_REVIEW_SEND_AGENT: &str = "Send to agent...";
 pub const LOCAL_REVIEW_SEND_AGENT_TITLE: &str = "Send your open comments to the agent";
 pub const LOCAL_REVIEW_SEND_AGENT_CONFIRM: &str = "Send";
+pub const LOCAL_REVIEW_SEND_NO_RUN: &str = "No run of this change can receive comments now";
+pub const LOCAL_REVIEW_SEND_TARGET_FAILED: &str = "Could not find the run to send the comments to";
+
+#[must_use]
+pub fn local_review_send_recipient(run: &str) -> String {
+    format!("Goes to: {run}")
+}
 pub const JOB_REPLYING_LOCAL_REVIEW: &str = "Sending review reply";
 pub const JOB_RESOLVING_LOCAL_REVIEW: &str = "Updating review thread";
 pub const LOCAL_REVIEW_CHANGED: &str = "The pull request changed. Reload it and try again.";

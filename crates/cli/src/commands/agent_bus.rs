@@ -15,7 +15,9 @@ use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusServ
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::local_review_bridge::{bridge_local_review, read_local_review_message};
+use workspace_runtime::local_review_bridge::{
+    bridge_local_review, read_local_review_message, receiving_run,
+};
 
 const INBOX_ABOUT: &str = "List recent bus conversations or continue from a sequence";
 const READ_ABOUT: &str = "Read a bus delivery addressed to the human principal";
@@ -302,7 +304,8 @@ async fn bridge_local(
     if !send {
         return Output::new(BRIDGE_LOCAL_COMMAND, &message, message.clone());
     }
-    let bridge = bridge_local_review(service, store, repository, id, message).await?;
+    let run = receiving_run(service, store, repository.clone(), id).await?;
+    let bridge = bridge_local_review(service, store, repository, id, message, run).await?;
     let text = views::review_bridge(&bridge);
     Output::new(BRIDGE_LOCAL_COMMAND, &bridge, text)
 }

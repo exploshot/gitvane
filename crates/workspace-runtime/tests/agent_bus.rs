@@ -20,7 +20,9 @@ use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
     BUS_MAX_HOPS_PER_THREAD, BUS_MAX_SENDS_PER_WINDOW, BUS_RETENTION_MS, BusService,
 };
-use workspace_runtime::local_review_bridge::{bridge_local_review, local_review_message};
+use workspace_runtime::local_review_bridge::{
+    bridge_local_review, local_review_message, receiving_run,
+};
 
 const BASE_TIME: i64 = 1_700_000_000_000;
 const SENDER: &str = "sender";
@@ -37,6 +39,7 @@ const HUMAN_KIND: &str = "human";
 const GROUP_ONE: &str = "group-one";
 const GROUP_TWO: &str = "group-two";
 const RUN_QUEUED: &str = "queued";
+const RUN_ENDED: &str = "completed";
 const ACKED_STATE: &str = "acked";
 const PENDING_STATE: &str = "pending";
 const SEEDED_AT_MS: i64 = 1;
@@ -1281,9 +1284,42 @@ async fn local_review_comments_reach_the_run_that_wrote_the_change() {
     fixture.connection.put_run(&run).expect("author run");
     let pull_request = format!("local-{id}");
     let message = "Please change this".to_owned();
-    let bridge =
-        bridge_local_review(&fixture.service, &fixture.store, repository, &pull_request, message)
+    let send = async |run| {
+        let (service, store) = (&fixture.service, &fixture.store);
+        let (repository, message) = (repository.clone(), message.clone());
+        bridge_local_review(service, store, repository, &pull_request, message, run)
             .await
-            .expect("bridge");
-    assert_eq!(bridge.receiving_run, Some(author));
+            .expect("bridge")
+    };
+    let find = async || {
+        let (service, store) = (&fixture.service, &fixture.store);
+        receiving_run(service, store, repository.clone(), &pull_request).await.expect("target")
+    };
+    assert_eq!(find().await, Some(author));
+    assert_eq!(send(Some(author)).await.receiving_run, Some(author));
+    assert!(send(Some(author)).await.duplicate);
+
+    run.state = RUN_ENDED.to_owned();
+    fixture.connection.put_run(&run).expect("ended author run");
+    let newer = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
+    let id = newer.to_hex();
+    let mut next = stored_run(&id, GROUP_ONE, RUN_QUEUED, false, None);
+    next.kind = "author".to_owned();
+    next.repository_id = run.repository_id.clone();
+    next.task_ref = run.task_ref.clone();
+    fixture.connection.put_run(&next).expect("newer run");
+
+    let resent = send(Some(newer)).await;
+    assert!(!resent.duplicate);
+    assert_eq!(resent.receiving_run, Some(newer));
+}
+
+#[test]
+fn hidden_and_direction_characters_in_a_comment_are_shown_as_codes() {
+    let body = "a\u{202e}b\u{200b}c\u{e0041}";
+    let thread = local_thread(false, &[(LocalReviewAuthor::Human, body)]);
+
+    let message = local_review_message("local-1", &[thread]).expect("message");
+
+    assert!(message.ends_with("a\\u{202e}b\\u{200b}c\\u{e0041}"), "{message}");
 }

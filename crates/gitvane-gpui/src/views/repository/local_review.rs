@@ -223,23 +223,44 @@ impl RepositoryView {
             LocalReviewAction::SettleSuggestion(id, accept) => {
                 self.settle_local_agent_suggestion(&id, accept, cx);
             }
-            LocalReviewAction::AskSend => {
-                self.local_review.ask_send();
-                if self.local_review.sending().is_some() {
-                    self.local_review_send.open();
-                }
-            }
+            LocalReviewAction::AskSend => self.ask_local_review_send(cx),
             LocalReviewAction::CancelSend => self.local_review.cancel_send(),
             LocalReviewAction::ConfirmSend => self.send_local_review_comments(cx),
         }
         cx.notify();
     }
 
-    fn send_local_review_comments(&mut self, cx: &mut Context<Self>) {
-        let Some((id, message)) = self.local_review.take_send() else {
+    fn ask_local_review_send(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.local_review.open_id().map(str::to_owned) else {
             return;
         };
-        let sending = self.runtime.send_local_review_comments(self.path.clone(), id, message);
+        let finding = self.runtime.local_review_send_target(self.path.clone(), id.clone());
+        self.spawn_tracked(None, finding, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(run)) => {
+                    view.local_review.ask_send(&id, run);
+                    if view.local_review.sending().is_some() {
+                        view.local_review_send.open();
+                    }
+                }
+                Ok(None) => view.messages.update(cx, |messages, cx| {
+                    let line = copy::LOCAL_REVIEW_SEND_NO_RUN;
+                    messages.push_severity(MessageSeverity::Info, line, None, None, cx)
+                }),
+                Err(error) => {
+                    view.report_operation_error(copy::LOCAL_REVIEW_SEND_TARGET_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn send_local_review_comments(&mut self, cx: &mut Context<Self>) {
+        let Some((id, send)) = self.local_review.take_send() else {
+            return;
+        };
+        let sending =
+            self.runtime.send_local_review_comments(self.path.clone(), id, send.message, send.run);
         self.spawn_tracked(copy::JOB_BRIDGING_REVIEW_COMMENT, sending, cx, |view, outcome, cx| {
             match outcome {
                 Ok(bridge) => {
@@ -256,9 +277,9 @@ impl RepositoryView {
     }
 
     pub(super) fn local_review_send_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let message = self.local_review.sending()?;
+        let sending = self.local_review.sending()?;
         let on_action = Self::bind(&cx.entity(), Self::local_review_action);
-        Some(review_send_dialog(message, &self.local_review_send.focus, &on_action))
+        Some(review_send_dialog(sending, &self.local_review_send.focus, &on_action))
     }
 
     fn mutate_local_review<T: 'static>(

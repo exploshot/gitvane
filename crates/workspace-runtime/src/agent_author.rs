@@ -582,7 +582,7 @@ pub async fn runs_behind_pull_request(
             match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
                 Ok((id, run))
                     if made_head == Some(run.run_id)
-                        || id.is_some_and(|id| stamp.pull_requests.contains(&id)) =>
+                        || id.as_ref().is_some_and(|id| stamp.pull_requests.contains(id)) =>
                 {
                     runs.push(run);
                 }

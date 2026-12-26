@@ -2,7 +2,8 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
-use shared_types::agent_bus::BusReviewBridge;
+use shared_types::AgentRunId;
+use shared_types::agent_bus::{BusReviewBridge, MailboxMode};
 use shared_types::{
     LocalPullRequestId, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
     LocalReviewThreadListOutcome,
@@ -12,6 +13,7 @@ use store::SqlStore;
 use crate::agent_author::{PullRequestRef, runs_behind_pull_request};
 use crate::agent_bus::BusService;
 use crate::blocking::run_blocking;
+use crate::code_notes::shown_text;
 use crate::local_review_quality::{LocalReviewSnapshotRead, read_snapshot};
 
 const MESSAGE_HEADING: &str = "Review comments on local pull request";
@@ -37,7 +39,7 @@ pub fn local_review_message(id: &str, threads: &[LocalReviewThread]) -> Option<S
                         "{:?} line {}{outdated}\n{}",
                         thread.anchor.file_path,
                         thread.anchor.line_start,
-                        comment.body.trim()
+                        shown_text(&comment.body.trim().replace("\r\n", "\n"))
                     )
                 },
             )
@@ -69,12 +71,30 @@ pub fn read_local_review_message(
     }
 }
 
+pub async fn receiving_run(
+    bus: &BusService,
+    store: &SqlStore,
+    repository: String,
+    id: &str,
+) -> Result<Option<AgentRunId>> {
+    let pull_request = PullRequestRef::Local(id.to_owned());
+    let found = runs_behind_pull_request(store, repository, pull_request, None).await?;
+    for run in found.into_iter().flat_map(|found| found.runs) {
+        let mailboxes = bus.run_mailboxes(run.run_id).await?;
+        if mailboxes.iter().any(|mailbox| mailbox.mode != MailboxMode::Refuse) {
+            return Ok(Some(run.run_id));
+        }
+    }
+    Ok(None)
+}
+
 pub async fn bridge_local_review(
     bus: &BusService,
     store: &SqlStore,
     repository: String,
     id: &str,
     message: String,
+    run: Option<AgentRunId>,
 ) -> Result<BusReviewBridge> {
     let folder = repository.clone();
     let common =
@@ -86,16 +106,14 @@ pub async fn bridge_local_review(
             reason: shared_errors::AgentRunError::RunsNotAllowed { repository_id: repository },
         });
     }
-    let pull_request = PullRequestRef::Local(id.to_owned());
-    let runs = runs_behind_pull_request(store, repository, pull_request, None)
-        .await?
-        .into_iter()
-        .flat_map(|found| found.runs)
-        .map(|run| run.run_id)
-        .collect();
     let repository_key = Sha256::digest(common.as_os_str().as_encoded_bytes());
     let review_ref = format!("{REVIEW_REFERENCE_PREFIX}:{repository_key:x}:{id}");
-    let key = format!("{:x}", Sha256::digest(message.as_bytes()));
-    let (bridge, _) = bus.bridge_review_comment(review_ref, key, message, Ok(runs)).await?;
+    let target = run.map(|run| run.to_hex());
+    let digest = Sha256::new_with_prefix(message.as_bytes())
+        .chain_update(target.into_iter().collect::<String>())
+        .finalize();
+    let runs = Ok(run.into_iter().collect());
+    let (bridge, _) =
+        bus.bridge_review_comment(review_ref, format!("{digest:x}"), message, runs).await?;
     Ok(bridge)
 }

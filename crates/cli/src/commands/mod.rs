@@ -1219,7 +1219,7 @@ async fn dispatch(
             Box::pin(preview::run_mapping(target)).await
         }
         Command::Preview { command } => Box::pin(preview::run(command, global)).await,
-        Command::Review { command } => Box::pin(review::run(command, target, global)).await,
+        Command::Review { command } => Box::pin(review::run(command, target, global, mcp)).await,
         Command::Git { command } => Box::pin(git::run(command, target, mcp)).await,
         Command::Schema => schema::run(),
         Command::Status { short } => Box::pin(status::run(target, short)).await,

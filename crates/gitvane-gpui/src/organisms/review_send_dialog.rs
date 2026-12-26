@@ -9,11 +9,11 @@ use crate::element_ids::{
     LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, LOCAL_REVIEW_SEND_AGENT_CONFIRM_ID,
     LOCAL_REVIEW_SEND_AGENT_SELECTOR,
 };
-use crate::model::LocalReviewAction;
+use crate::model::{LocalReviewAction, PendingSend};
 use gpui_base::v_flex;
 
 pub fn review_send_dialog(
-    message: &str,
+    sending: &PendingSend,
     focus: &FocusHandle,
     on_action: &LocalReviewHandler,
 ) -> AnyElement {
@@ -21,7 +21,9 @@ pub fn review_send_dialog(
         FormDialog {
             selector: LOCAL_REVIEW_SEND_AGENT_SELECTOR,
             title: copy::LOCAL_REVIEW_SEND_AGENT_TITLE,
-            body: v_flex().child(muted_text(SharedString::from(message.to_owned()))),
+            body: v_flex()
+                .child(SharedString::from(copy::local_review_send_recipient(&sending.recipient)))
+                .child(muted_text(SharedString::from(sending.message.clone()))),
             cancel: button(
                 ButtonKind::Secondary,
                 LOCAL_REVIEW_SEND_AGENT_CANCEL_ID,

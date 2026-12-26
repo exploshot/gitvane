@@ -194,3 +194,17 @@ fn local_review_create_obeys_configured_reference_transaction_hook() {
     );
     assert!(fixture.repo.find_reference("refs/local-prs/topic").is_err());
 }
+
+#[test]
+fn the_runs_of_a_head_take_a_short_id_and_refuse_an_unknown_one() {
+    let fixture = repository();
+    let head = fixture.head.to_string();
+
+    let (code, found) = review(&fixture.path, &["runs", "--head", &head[..8]]);
+    assert_eq!(code, 0, "{found}");
+    assert_eq!(found["result"]["data"]["head"], head);
+    assert!(found["result"]["data"]["runs"].as_array().unwrap().is_empty());
+
+    let (code, unknown) = review(&fixture.path, &["runs", "--head", "0123456789"]);
+    assert_ne!(code, 0, "{unknown}");
+}

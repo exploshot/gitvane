@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{LocalReviewModel, LocalReviewSnapshot};
 use shared_types::{
-    DiffSide, LocalCommitOid, LocalPullRequestId, LocalPullRequestRecord,
+    AgentRunId, DiffSide, LocalCommitOid, LocalPullRequestId, LocalPullRequestRecord,
     LocalPullRequestRevisionOid, LocalPullRequestState, LocalRepositoryIdentity,
     LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment, LocalReviewThread,
     ReviewAnchor,
@@ -53,13 +53,17 @@ fn the_message_shown_before_sending_is_the_message_that_is_sent_once() {
     let mut model = LocalReviewModel::default();
     let generation = model.open(ID.to_owned());
     assert!(model.apply(generation, snapshot("rename this")));
-    model.ask_send();
-    let shown = model.sending().expect("message").to_owned();
+    let run = AgentRunId::generate().expect("run id");
+    model.ask_send(ID, run);
+    let sending = model.sending().expect("message").clone();
+    assert_eq!((sending.run, sending.recipient.as_str()), (run, run.to_hex().as_str()));
+    let shown = sending.message.clone();
     assert!(shown.ends_with("\"src/a.rs\" line 3\nrename this"));
     let reload = model.begin_reload().expect("reload").0;
     assert!(model.apply(reload, snapshot("changed later")));
-    assert_eq!(model.take_send(), Some((ID.to_owned(), shown)));
+    assert_eq!(model.take_send(), Some((ID.to_owned(), sending)));
     assert_eq!(model.take_send(), None);
+    assert!(shown.ends_with("rename this"));
 }
 
 #[test]
@@ -67,7 +71,9 @@ fn a_cancelled_send_sends_nothing() {
     let mut model = LocalReviewModel::default();
     let generation = model.open(ID.to_owned());
     assert!(model.apply(generation, snapshot("rename this")));
-    model.ask_send();
+    model.ask_send("local-2", AgentRunId::generate().expect("run id"));
+    assert!(model.sending().is_none());
+    model.ask_send(ID, AgentRunId::generate().expect("run id"));
     model.cancel_send();
     assert_eq!(model.take_send(), None);
 }

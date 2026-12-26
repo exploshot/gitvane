@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::{
-    LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
+    AgentRunId, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
     LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
@@ -12,6 +12,13 @@ use super::rebase::short_oid;
 use super::repository::LoadGate;
 use super::review_runs::{ReviewRuns, ReviewRunsIntent};
 use crate::copy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSend {
+    pub message: String,
+    pub recipient: String,
+    pub run: AgentRunId,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalReviewSnapshot {
@@ -166,7 +173,7 @@ pub struct LocalReviewModel {
     tab: LocalReviewTab,
     failed: bool,
     pending: Option<MergeChoice>,
-    sending: Option<String>,
+    sending: Option<PendingSend>,
     busy: bool,
     agent_run: Option<ReviewCancel>,
 }
@@ -425,21 +432,33 @@ impl LocalReviewModel {
         !self.runs.entries().is_empty() && self.message().is_some()
     }
 
-    pub fn ask_send(&mut self) {
-        self.sending = self.message();
+    pub fn open_id(&self) -> Option<&str> {
+        self.id.as_deref()
     }
 
-    pub fn sending(&self) -> Option<&str> {
-        self.sending.as_deref()
+    pub fn ask_send(&mut self, id: &str, run: AgentRunId) {
+        if self.id.as_deref() != Some(id) {
+            return;
+        }
+        let listed = self.runs.entries().iter().find(|entry| entry.run_id == run);
+        let recipient = match listed {
+            Some(entry) => entry.label.to_string(),
+            None => run.to_hex(),
+        };
+        self.sending = self.message().map(|message| PendingSend { message, recipient, run });
+    }
+
+    pub fn sending(&self) -> Option<&PendingSend> {
+        self.sending.as_ref()
     }
 
     pub fn cancel_send(&mut self) {
         self.sending = None;
     }
 
-    pub fn take_send(&mut self) -> Option<(String, String)> {
-        let message = self.sending.take()?;
-        Some((self.id.clone()?, message))
+    pub fn take_send(&mut self) -> Option<(String, PendingSend)> {
+        let sending = self.sending.take()?;
+        Some((self.id.clone()?, sending))
     }
 
     pub fn record(&self) -> Option<&LocalPullRequestRecord> {

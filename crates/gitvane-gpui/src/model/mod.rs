@@ -505,7 +505,7 @@ pub use local_pull_requests::{LocalPullRequestGroup, local_pull_request_count};
 pub use local_review::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
     LocalReviewField, LocalReviewMeta, LocalReviewModel, LocalReviewSnapshot, LocalReviewTab,
-    LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
+    LocalReviewView, MergeChoice, PendingSend, ThreadCommentView, ThreadView,
 };
 pub use managed::{
     CliGate, DeliveryState, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail,

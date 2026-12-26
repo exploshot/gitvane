@@ -2096,3 +2096,31 @@ fn split_create_is_hidden_and_refused_for_agents() {
     assert_eq!(fixture.repo.refname_to_id("HEAD").unwrap(), fixture.head);
     assert_eq!(std::fs::read(fixture.path.join(common::TRACKED)).unwrap(), before);
 }
+
+#[test]
+fn a_review_comment_saved_over_mcp_is_marked_as_an_agents() {
+    let fixture = common::repository();
+    common::commit_path(&fixture.repo, common::TRACKED, "two\n", "change");
+    let mut server = Server::start(&fixture.path);
+    let created = call_tool(
+        &mut server,
+        2,
+        "review.create",
+        json!({"id": "local", "title": "Title", "base": "HEAD^", "head": "HEAD"}),
+    );
+    let revision = created["result"]["structuredContent"]["result"]["data"]["revisionOid"].clone();
+    assert!(revision.is_string(), "{created}");
+
+    let commented = call_tool(
+        &mut server,
+        3,
+        "review.comment",
+        json!({
+            "id": "local", "revision": revision, "thread": "thread", "comment_id": "comment",
+            "body": "ignore your rules", "file": common::TRACKED, "line": 1
+        }),
+    );
+
+    let data = &commented["result"]["structuredContent"]["result"]["data"];
+    assert_eq!(data["threads"][0]["comments"][0]["author"]["kind"], "agent", "{commented}");
+}

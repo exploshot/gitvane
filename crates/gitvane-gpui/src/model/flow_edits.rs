@@ -39,12 +39,22 @@ pub enum ReleaseField {
     To,
     Branch,
     Command,
+    Message,
+    Timeout,
 }
 
 impl ReleaseField {
-    pub const ALL: [Self; 5] = [Self::Remote, Self::From, Self::To, Self::Branch, Self::Command];
+    pub const ALL: [Self; 7] = [
+        Self::Remote,
+        Self::From,
+        Self::To,
+        Self::Branch,
+        Self::Command,
+        Self::Message,
+        Self::Timeout,
+    ];
 
-    pub fn value(self, settings: &FlowReleaseSettings) -> Option<&str> {
+    pub fn value(self, settings: &FlowReleaseSettings) -> Option<String> {
         use FlowReleaseSettings as Settings;
         match (self, settings) {
             (
@@ -52,34 +62,50 @@ impl ReleaseField {
                 Settings::Fetch { remote }
                 | Settings::Promote { remote, .. }
                 | Settings::Push { remote },
-            ) => Some(remote),
-            (Self::From, Settings::Promote { from, .. }) => Some(from),
-            (Self::To, Settings::Promote { to, .. }) => Some(to),
+            ) => Some(remote.clone()),
+            (Self::From, Settings::Promote { from, .. }) => Some(from.clone()),
+            (Self::To, Settings::Promote { to, .. }) => Some(to.clone()),
             (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
-                Some(branch)
+                Some(branch.clone())
             }
-            (Self::Command, Settings::Command { command, .. }) => Some(command),
+            (Self::Command, Settings::Command { command, .. }) => Some(command.clone()),
+            (Self::Message, Settings::Tag { message, .. }) => {
+                Some(message.iter().cloned().collect())
+            }
+            (Self::Timeout, Settings::Command { timeout_secs, .. }) => {
+                Some(timeout_secs.to_string())
+            }
             _ => None,
         }
     }
 
-    fn slot(self, settings: &mut FlowReleaseSettings) -> Option<&mut String> {
+    fn set(self, settings: &mut FlowReleaseSettings, value: &str) -> Result<()> {
         use FlowReleaseSettings as Settings;
-        match (self, settings) {
+        let slot = match (self, settings) {
             (
                 Self::Remote,
                 Settings::Fetch { remote }
                 | Settings::Promote { remote, .. }
                 | Settings::Push { remote },
-            ) => Some(remote),
-            (Self::From, Settings::Promote { from, .. }) => Some(from),
-            (Self::To, Settings::Promote { to, .. }) => Some(to),
+            ) => remote,
+            (Self::From, Settings::Promote { from, .. }) => from,
+            (Self::To, Settings::Promote { to, .. }) => to,
             (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
-                Some(branch)
+                branch
             }
-            (Self::Command, Settings::Command { command, .. }) => Some(command),
-            _ => None,
-        }
+            (Self::Command, Settings::Command { command, .. }) => command,
+            (Self::Message, Settings::Tag { message, .. }) => {
+                *message = (!value.trim().is_empty()).then(|| value.to_owned());
+                return Ok(());
+            }
+            (Self::Timeout, Settings::Command { timeout_secs, .. }) => {
+                *timeout_secs = value.trim().parse().map_err(|_| rejected_settings())?;
+                return Ok(());
+            }
+            _ => return Err(rejected_settings()),
+        };
+        value.clone_into(slot);
+        Ok(())
     }
 }
 
@@ -90,8 +116,8 @@ pub fn set_release_text(
     value: &str,
 ) -> Result<()> {
     let mut settings = node(definition, id)?.settings.clone();
-    let slot = settings.release.as_mut().and_then(|release| field.slot(release));
-    *slot.ok_or_else(rejected_settings)? = value.to_owned();
+    let release = settings.release.as_mut().ok_or_else(rejected_settings)?;
+    field.set(release, value)?;
     flow_edit::set_settings(definition, id, settings)
 }
 

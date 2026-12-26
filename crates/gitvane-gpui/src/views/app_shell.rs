@@ -96,10 +96,10 @@ use crate::views::{
     DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
-    RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed,
-    SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
-    TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested, RepositoryEvent,
+    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
+    SettingsClosed, SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView,
+    StatusFooter, TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -910,6 +910,10 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
             this.open_settings(SettingsDestination::Managed(event.0), cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &ReleaseFollowUp, cx| {
+            this.follow_release(event, cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
@@ -2100,6 +2104,30 @@ impl AppShell {
         }
         self.foreign_active = None;
         self.tab_changed(cx);
+    }
+
+    fn follow_release(&mut self, event: &ReleaseFollowUp, cx: &mut Context<Self>) {
+        match event {
+            ReleaseFollowUp::Conflict { path, request } => {
+                self.open_repository(path.clone(), cx);
+                if let Some(view) = self.tab_view(path) {
+                    let request = request.as_ref().clone();
+                    view.update(cx, |view, cx| view.open_release_conflict(request, cx));
+                }
+            }
+            ReleaseFollowUp::PullRequest { path, source, target } => {
+                self.open_repository(path.clone(), cx);
+                if let Some(view) = self.tab_view(path) {
+                    let (source, target) = (source.clone(), target.clone());
+                    view.update(cx, |view, cx| view.open_release_pull_request(source, target, cx));
+                }
+            }
+        }
+    }
+
+    fn tab_view(&self, path: &Path) -> Option<Entity<RepositoryView>> {
+        let index = self.tabs.index_of_path(path)?;
+        self.tabs.get(index).and_then(OpenRepository::view).cloned()
     }
 
     fn retire_tab_messages(&mut self, index: usize, cx: &mut Context<Self>) {

@@ -26,7 +26,9 @@ mod status_footer;
 mod terminal;
 mod update_recovery;
 
-pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
+pub use agents::{
+    AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView, ReleaseFollowUp,
+};
 pub use app_shell::AppShell;
 pub use app_update::{AppUpdates, report_install_outcome};
 pub(crate) use app_update::{pending_install_work, withdraw_install};

@@ -287,3 +287,57 @@ pub const FLOW_KIND_RELEASE_PROMOTE: &str = "Promote branch";
 pub const FLOW_KIND_RELEASE_TAG: &str = "Create tag";
 pub const FLOW_KIND_RELEASE_PUSH: &str = "Push";
 pub const FLOW_KIND_RELEASE_COMMAND: &str = "Run command";
+pub const FLOW_RELEASE_MESSAGE: &str = "Tag message";
+pub const FLOW_RELEASE_TIMEOUT: &str = "Timeout in seconds";
+pub const FLOW_EDIT_STEP: &str = "Edit step settings";
+pub const FLOW_STEP_SETTINGS: &str = "Step settings";
+pub const FLOW_STEP_CLOSE: &str = "Close";
+pub const RELEASE_TITLE: &str = "Release";
+pub const RELEASE_TAG_LABEL: &str = "Tag name";
+pub const RELEASE_PREVIEW: &str = "Preview";
+pub const RELEASE_APPROVE: &str = "Approve and run";
+pub const RELEASE_CONTINUE: &str = "Continue release";
+pub const RELEASE_RESOLVE: &str = "Resolve conflicts";
+pub const RELEASE_OPEN_PULL_REQUEST: &str = "Open pull request";
+pub const RELEASE_NOTHING: &str = "Nothing to promote";
+pub const RELEASE_CONFLICT: &str = "Stops with conflicts in";
+pub const RELEASE_MORE_PATHS: &str = "More files";
+pub const RELEASE_TAG_EXISTS: &str = "Tag already exists";
+pub const RELEASE_HOOK: &str = "The pre-push hook runs";
+pub const RELEASE_DIGEST: &str = "Command digest";
+pub const RELEASE_UNDECIDED: &str = "Decided after the earlier steps; approved again";
+pub const RELEASE_RESULT_OF: &str = "Result of";
+pub const RELEASE_APPROVAL_NOTE: &str =
+    "Approving covers exactly the branches, tags, pushes and commands listed here";
+pub const JOB_RELEASE_PREVIEW: &str = "Preparing the release preview";
+pub const JOB_RELEASE_RUN: &str = "Running the release";
+pub const RELEASE_PREVIEW_FAILED: &str = "The release preview failed";
+pub const RELEASE_RUN_FAILED: &str = "The release did not run";
+
+pub fn release_fetch(remote: &str, url: &str) -> String {
+    format!("Fetch {remote} ({url})")
+}
+
+pub fn release_promote(source: &str, target: &str) -> String {
+    format!("Promote {source} to {target}")
+}
+
+pub fn release_tag(name: &str, target: &str) -> String {
+    format!("Tag {name} at {target}")
+}
+
+pub fn release_push(remote: &str, url: &str) -> String {
+    format!("Push to {remote} ({url})")
+}
+
+pub fn release_pushed_ref(name: &str, target: &str) -> String {
+    format!("{name} to {target}")
+}
+
+pub fn release_command(commit: &str, timeout_secs: u64) -> String {
+    format!("Run at {commit}, at most {timeout_secs} seconds")
+}
+
+pub fn release_commits(ref_name: &str, total: u32) -> String {
+    format!("{total} commits for {ref_name}")
+}

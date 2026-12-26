@@ -1,13 +1,14 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Window, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, section_title,
-    text_action, text_input,
+    ActionHandler, ButtonKind, ScrollExt, action_click, button, edit_action, muted_text, press,
+    secondary_button, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_DELETE_STEP_ID, FLOW_LABEL_ID, FLOW_PROVIDER_ID, FLOW_ROLE_ID, FLOW_STEPPER_ATTEMPTS_KEY,
+    FLOW_DELETE_STEP_ID, FLOW_LABEL_ID, FLOW_PROVIDER_ID, FLOW_ROLE_ID, FLOW_STEP_BODY_ID,
+    FLOW_STEP_CLOSE_ID, FLOW_STEP_DIALOG_SELECTOR, FLOW_STEP_EDIT_ID, FLOW_STEPPER_ATTEMPTS_KEY,
     FLOW_STEPPER_CONCURRENCY_KEY, FLOW_STEPPER_PARALLEL_KEY, FLOW_STEPPER_STEPS_KEY,
     flow_action_id,
 };
@@ -18,7 +19,8 @@ use crate::model::{
 use crate::molecules::{
     SelectState, flow_stepper_row, inspector_field_row, labeled_input, select_row,
 };
-use crate::theme::ThemeStyle;
+use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
+use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowVersion};
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
@@ -53,6 +55,8 @@ const fn release_field(field: ReleaseField) -> (&'static str, &'static str) {
         ReleaseField::To => ("flow-release-to", copy::FLOW_RELEASE_TO),
         ReleaseField::Branch => ("flow-release-branch", copy::FLOW_RELEASE_BRANCH),
         ReleaseField::Command => ("flow-release-command", copy::FLOW_RELEASE_COMMAND),
+        ReleaseField::Message => ("flow-release-message", copy::FLOW_RELEASE_MESSAGE),
+        ReleaseField::Timeout => ("flow-release-timeout", copy::FLOW_RELEASE_TIMEOUT),
     }
 }
 
@@ -81,6 +85,41 @@ fn release_fields(
             press(action_click(on_action, FlowAction::TogglePromotionMode)),
         )
     }))
+}
+
+pub fn flow_step_dialog(
+    model: &FlowLibraryModel,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<FlowAction>,
+) -> Option<AnyElement> {
+    if !model.editing_step() {
+        return None;
+    }
+    let step = model.step()?;
+    let node = model.working()?.nodes.iter().find(|node| node.id == step)?;
+    let release = node.settings.release.as_ref()?;
+    let body = release_fields(model, release, on_action).p(px(theme::SPACE_16_PX));
+    let footer = modal_bar().child(div().flex_1()).child(secondary_button(
+        FLOW_STEP_CLOSE_ID,
+        copy::FLOW_STEP_CLOSE,
+        action_click(on_action, FlowAction::CloseStep),
+    ));
+    let shell = ModalShell {
+        selector: FLOW_STEP_DIALOG_SELECTOR,
+        width_px: theme::FORM_DIALOG_WIDTH_PX,
+        height_px: theme::RELEASE_DIALOG_HEIGHT_PX,
+        focus,
+    };
+    let sections = ModalSections {
+        header: modal_bar().child(section_title(copy::FLOW_STEP_SETTINGS)),
+        toolbar: div(),
+        body: div().flex_1().min_h_0().child(body.scroll_y_fit(FLOW_STEP_BODY_ID)),
+        footer,
+    };
+    let escape = on_action.clone();
+    let close =
+        move |_: &KeyDownEvent, _: &mut Window, cx: &mut App| escape(FlowAction::CloseStep, cx);
+    Some(modal_shell(&shell, sections, close))
 }
 
 fn stepper_rows(
@@ -204,9 +243,13 @@ pub fn flow_step_inspector(
         ))
         .children(role_field)
         .children(provider_row)
-        .children(
-            node.settings.release.as_ref().map(|release| release_fields(model, release, on_action)),
-        )
+        .children(node.settings.release.as_ref().map(|_| {
+            secondary_button(
+                FLOW_STEP_EDIT_ID,
+                copy::FLOW_EDIT_STEP,
+                action_click(on_action, FlowAction::EditStep),
+            )
+        }))
         .children(steppers)
         .children(
             node.settings

@@ -93,6 +93,7 @@ mod pull_request_nav;
 mod pull_request_preview_panel;
 mod pull_request_states;
 mod release;
+mod release_start_modal;
 mod remote_worker_panel;
 mod repository_commands;
 pub(crate) mod repository_pull_request_header;
@@ -205,6 +206,7 @@ pub use explain::{ExplainModalAction, ExplainNavigate, explain_answer_modal};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
+pub use flow_inspector::flow_step_dialog;
 pub use flow_inspector::{flow_limits_inspector, flow_step_inspector, flow_versions_inspector};
 pub use flow_palette::flow_palette;
 pub use flow_rail::flow_rail;
@@ -280,6 +282,7 @@ pub use pull_request_states::{
     repository_loading_body, skeleton_rows,
 };
 pub use release::{ReleaseHandler, release_panel};
+pub use release_start_modal::release_start_modal;
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{
     CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,

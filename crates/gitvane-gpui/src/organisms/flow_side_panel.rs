@@ -5,17 +5,19 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, badge, button, muted_text, press,
-    section_title, text_action,
+    secondary_button, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FLOW_PANEL_SELECTOR, FLOW_PANEL_TOGGLE_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_REFRESH_ID,
-    flow_action_id, flow_decision_id, flow_run_step_id,
+    RELEASE_CONTINUE_ID, RELEASE_PULL_REQUEST_ID, RELEASE_RESOLVE_ID, flow_action_id,
+    flow_decision_id, flow_run_step_id,
 };
 use crate::model::{
     DecisionRequest, FlowAction, FlowDecision, FlowDetailRow, FlowLibraryModel, FlowTab,
-    allowed_flow_decisions, execution_detail_rows, execution_output_lines, execution_run_links,
-    execution_state_label, execution_step_rows, execution_tone, flow_detail_rows,
+    ReleaseStartAction, allowed_flow_decisions, execution_detail_rows, execution_output_lines,
+    execution_run_links, execution_state_label, execution_step_rows, execution_tone,
+    flow_detail_rows, release_conflict,
 };
 use crate::molecules::{inspector_field_row, pickable_timeline_rows};
 use crate::organisms::flow_simulation_panel::flow_simulation_panel;
@@ -26,6 +28,7 @@ use crate::theme;
 use gpui_base::v_flex;
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use workspace_runtime::flow_execution::{FAILED_STEP_NOTE, resumable};
+use workspace_runtime::release_service::pull_request_offer;
 
 fn field_rows(rows: Vec<FlowDetailRow>) -> Div {
     layout::column(layout::NORMAL)
@@ -80,6 +83,36 @@ fn run_steps(
     })
 }
 
+fn release_actions(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div {
+    let stopped = execution.release.is_some() && execution.state == FlowExecutionState::Unavailable;
+    let action = |id: &'static str, label: &'static str, release: ReleaseStartAction| {
+        secondary_button(id, label, action_click(on_action, FlowAction::Release(release)))
+    };
+    let id = execution.id.clone();
+    layout::wrap(layout::NORMAL)
+        .children(stopped.then(|| {
+            action(
+                RELEASE_CONTINUE_ID,
+                copy::RELEASE_CONTINUE,
+                ReleaseStartAction::Continue(id.clone()),
+            )
+        }))
+        .children(release_conflict(execution).map(|_| {
+            action(
+                RELEASE_RESOLVE_ID,
+                copy::RELEASE_RESOLVE,
+                ReleaseStartAction::OpenConflict(id.clone()),
+            )
+        }))
+        .children(pull_request_offer(execution).map(|_| {
+            action(
+                RELEASE_PULL_REQUEST_ID,
+                copy::RELEASE_OPEN_PULL_REQUEST,
+                ReleaseStartAction::OpenPullRequest(id.clone()),
+            )
+        }))
+}
+
 fn run_body(
     execution: &FlowExecution,
     selected: Option<&str>,
@@ -115,6 +148,7 @@ fn run_body(
             (execution.state == FlowExecutionState::Unavailable && !resumable(execution))
                 .then(|| muted_text(FAILED_STEP_NOTE)),
         )
+        .child(release_actions(execution, on_action))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
         .child(layout::wrap(layout::NORMAL).items_center().children(decisions).child(text_action(

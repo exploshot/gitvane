@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use agents::microvm::session::{SHELL_PACKET_BYTES, VmShell, VmShellEvent, VmShellSize};
@@ -9,6 +10,7 @@ const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const WAIT: Duration = Duration::from_secs(5);
 const SHORT_WAIT: Duration = Duration::from_millis(50);
 const HEADER_BYTES: usize = 5;
+const PASTE_BYTES: usize = 8 * 1024 * 1024;
 
 fn packet(kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![kind];
@@ -74,7 +76,20 @@ fn an_image_without_a_shell_is_said_so_and_never_waited_on() {
     drop(guest);
     assert_eq!(attach(host, WAIT).err(), Some(TerminalError::NoGuestImageSupport));
     let (silent, _guest) = UnixStream::pair().expect("stream pair");
-    assert_eq!(attach(silent, SHORT_WAIT).err(), Some(TerminalError::NoGuestImageSupport));
+    assert_eq!(attach(silent, SHORT_WAIT).err(), Some(TerminalError::GuestShellFailed));
+}
+
+#[test]
+fn closing_frees_a_paste_the_guest_does_not_read() {
+    let (host, _guest) = guest(&[packet(1, &[])]);
+    let shell = attach(host, WAIT).expect("shell");
+    let input = Arc::new(shell.input);
+    let pasting = Arc::clone(&input);
+    let (finished, outcome) = mpsc::channel();
+    std::thread::spawn(move || finished.send(pasting.send(&vec![b'a'; PASTE_BYTES]).is_err()));
+    assert!(outcome.recv_timeout(SHORT_WAIT).is_err(), "the paste has to be blocked");
+    input.close().expect("close");
+    assert!(outcome.recv_timeout(WAIT).expect("the paste ended"));
 }
 
 #[test]

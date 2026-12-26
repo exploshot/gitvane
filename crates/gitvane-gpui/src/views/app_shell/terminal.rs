@@ -168,7 +168,11 @@ impl AppShell {
     }
 
     fn terminal_agent_notice(&self) -> Option<&'static str> {
-        let directory = self.terminal.tabs.active()?.directory();
+        let tab = self.terminal.tabs.active()?;
+        if tab.is_machine() {
+            return Some(copy::TERMINAL_VM_SHARED_NOTICE);
+        }
+        let directory = tab.directory();
         let matches_active_repository = self.terminal_host_agent.as_deref() == Some(directory);
         let matches_elsewhere =
             directory.to_str().is_some_and(|path| self.notices.host_running(path));

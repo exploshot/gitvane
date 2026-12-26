@@ -73,8 +73,12 @@ impl VmShell {
         let descriptor =
             guest_stream_fd(stream.as_ref()).ok_or_else(|| failed(MicroVmStage::Stream, id))?;
         let mut reader = DeadlineVmReader { descriptor, deadline: Instant::now() + timeout };
+        let unanswered = |error: io::Error| match error.kind() {
+            io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset => unsupported(),
+            _ => shell_refusal(TerminalError::GuestShellFailed),
+        };
         let (kind, payload) =
-            read_packet(&mut reader).map_err(|_| unsupported())?.ok_or_else(unsupported)?;
+            read_packet(&mut reader).map_err(unanswered)?.ok_or_else(invalid_packet)?;
         match (kind, payload.as_slice()) {
             (SHELL_GUEST_READY, []) => {}
             (SHELL_GUEST_REFUSED, [SHELL_REFUSED_BUSY]) => {

@@ -1,6 +1,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use shared_errors::Error;
 
@@ -59,6 +60,18 @@ pub(crate) fn forward_input(mut keys: UnixStream, input: Arc<dyn ChannelInput>) 
         };
         if let Err(error) = input.send(&buffer[..count]) {
             tracing::warn!(%error, "terminal input could not be sent");
+            return;
+        }
+    }
+}
+
+pub(crate) fn forward_sizes(sizes: Receiver<GridSize>, input: Arc<dyn ChannelInput>) {
+    while let Ok(mut size) = sizes.recv() {
+        for later in sizes.try_iter() {
+            size = later;
+        }
+        if let Err(error) = input.resize(size) {
+            tracing::warn!(%error, "a terminal size could not be sent");
             return;
         }
     }

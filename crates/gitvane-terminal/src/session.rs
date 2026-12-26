@@ -103,7 +103,7 @@ struct ChildState {
 
 enum Peer {
     Process(Pid),
-    Channel(Arc<dyn ChannelInput>),
+    Channel { input: Arc<dyn ChannelInput>, sizes: std::sync::mpsc::Sender<GridSize> },
 }
 
 struct SharedState {
@@ -221,8 +221,8 @@ fn signal_groups(
     }
     let child_pid = match &shared.peer {
         Peer::Process(child_pid) => *child_pid,
-        Peer::Channel(_) if signal == Signal::CONT => return Ok(()),
-        Peer::Channel(input) => return input.close().map_err(std::io::Error::other),
+        Peer::Channel { .. } if signal == Signal::CONT => return Ok(()),
+        Peer::Channel { input, .. } => return input.close().map_err(std::io::Error::other),
     };
     let own_group = rustix::process::getpgrp();
     let (foreground, mut first_error) = match foreground::foreground_group(controller.as_fd()) {
@@ -311,7 +311,9 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
         {
             match &shared.peer {
                 Peer::Process(_) => pty::resize_pty(controller, size),
-                Peer::Channel(input) => input.resize(size),
+                Peer::Channel { sizes, .. } => {
+                    sizes.send(size).map_err(|_| Error::Terminal { reason: TerminalError::Ended })
+                }
             }
             .map_err(std::io::Error::other)?;
             shared.screen.lock().resize(size);
@@ -575,6 +577,7 @@ impl Session {
         let keys = remote.try_clone().map_err(failed)?;
         let poller = polling::Poller::new().map_err(|error| io_error("poller", error))?;
         input.resize(size)?;
+        let (sizes, later_sizes) = std::sync::mpsc::channel();
         let controller = Arc::new(std::os::fd::OwnedFd::from(local));
         let shared = Arc::new(SharedState {
             screen: Mutex::new(Screen::new(size)),
@@ -582,7 +585,7 @@ impl Session {
             input: Mutex::new(crate::input::InputQueue::default()),
             resize: Mutex::new(None),
             poller,
-            peer: Peer::Channel(Arc::clone(&input)),
+            peer: Peer::Channel { input: Arc::clone(&input), sizes },
             child: Mutex::new(ChildState { ended: None, io_finished: false, reaped: false }),
             io_finished: parking_lot::Condvar::new(),
             notify: tokio::sync::Notify::new(),
@@ -595,6 +598,10 @@ impl Session {
         });
         let session = Self { shared: Arc::clone(&shared) };
         start_reader(&shared, &controller).map_err(failed)?;
+        let resizing = Arc::clone(&input);
+        std::thread::Builder::new()
+            .spawn(move || channel::forward_sizes(later_sizes, resizing))
+            .map_err(failed)?;
         std::thread::Builder::new()
             .spawn(move || channel::forward_input(keys, input))
             .map_err(failed)?;
@@ -605,7 +612,7 @@ impl Session {
     }
 
     pub fn runs_in_channel(&self) -> bool {
-        matches!(self.shared.peer, Peer::Channel(_))
+        matches!(self.shared.peer, Peer::Channel { .. })
     }
 
     fn ensure_running(&self) -> Result<(), Error> {
@@ -883,7 +890,7 @@ impl Session {
     pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {
         let mut links = self.shared.screen.lock().links_in_line(line);
         if self.runs_in_channel() {
-            links.retain(|link| !matches!(link.kind, TerminalLinkKind::FilePath { .. }));
+            links.retain(|link| matches!(link.kind, TerminalLinkKind::WebAddress(_)));
         }
         links
     }
@@ -916,6 +923,9 @@ impl Session {
 
     pub fn close(&self) -> ClosingSession {
         if !self.shared.closing.swap(true, Ordering::SeqCst) {
+            if let Peer::Channel { input, .. } = &self.shared.peer {
+                log_failure("channel", input.close());
+            }
             log_failure("poller", self.shared.poller.notify());
         }
         ClosingSession { shared: Arc::clone(&self.shared) }

@@ -987,6 +987,7 @@ mod crash_checks {
 
 mod channel_session {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
@@ -1090,6 +1091,54 @@ mod channel_session {
         guest.send(ChannelEvent::RunEnded).unwrap();
         until(|| session.is_reaped());
         assert_eq!(session.change().ended, Some(SessionEndReason::RunEnded));
+    }
+
+    #[derive(Default)]
+    struct Stuck {
+        writer: Mutex<()>,
+        sending: AtomicBool,
+        closed: AtomicBool,
+    }
+
+    impl ChannelInput for Stuck {
+        fn send(&self, _bytes: &[u8]) -> Result<(), Error> {
+            let _writer = self.writer.lock();
+            self.sending.store(true, Ordering::Release);
+            until(|| self.closed.load(Ordering::Acquire));
+            Err(Error::Terminal { reason: TerminalError::Ended })
+        }
+
+        fn resize(&self, _size: GridSize) -> Result<(), Error> {
+            let _writer = self.writer.lock();
+            Ok(())
+        }
+
+        fn close(&self) -> Result<(), Error> {
+            self.closed.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_blocked_paste_holds_up_neither_the_screen_nor_closing() {
+        let (guest, events) = mpsc::channel();
+        let stuck = Arc::new(Stuck::default());
+        let session = Session::attach(
+            crate::size(),
+            PathBuf::from("/worktree"),
+            Box::new(Guest(events)),
+            Arc::clone(&stuck) as Arc<dyn ChannelInput>,
+        )
+        .unwrap();
+        session.send_text("paste", false).unwrap();
+        until(|| stuck.sending.load(Ordering::Acquire));
+        session.resize(GridSize { columns: 120, ..crate::size() }).unwrap();
+        guest.send(ChannelEvent::Output(b"still-drawing".to_vec())).unwrap();
+        until(|| text(&session).contains("still-drawing"));
+        let closing = session.close();
+        assert!(stuck.closed.load(Ordering::Acquire));
+        drop(guest);
+        until(|| closing.is_finished());
     }
 
     #[test]

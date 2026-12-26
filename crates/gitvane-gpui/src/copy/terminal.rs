@@ -93,6 +93,8 @@ pub fn removal_closes_terminal(programs: &[String]) -> String {
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
 pub const TERMINAL_AGENT_RUN_NOTICE: &str =
     "An agent is working in this repository on this computer.";
+pub const TERMINAL_VM_SHARED_NOTICE: &str =
+    "The agent can read what you type here, and this shell can read its sign-in. Type no secrets.";
 
 pub const TERMINAL_QUIT_TITLE: &str = "Programs are still running in the terminal";
 pub const TERMINAL_QUIT_WARNING: &str =

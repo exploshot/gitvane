@@ -1,4 +1,5 @@
 use super::*;
+use shared_errors::TerminalError;
 
 pub(super) struct SessionInner {
     pub(super) description: SessionDescription,
@@ -793,10 +794,8 @@ impl MicroVmSession {
         let id = self.inner.description.session_id.clone();
         let stream = {
             let _traffic = self.inner.traffic_lock.lock().await;
-            if lock(&self.inner.report, &id)?.is_some()
-                || self.inner.stopping.load(Ordering::Acquire)
-            {
-                return Err(Error::Terminal { reason: shared_errors::TerminalError::RunEnded });
+            if self.run_is_over(&id)? {
+                return Err(Error::Terminal { reason: TerminalError::RunEnded });
             }
             let inner = Arc::clone(&self.inner);
             let share_id = id.clone();
@@ -811,9 +810,23 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Stream, &id))??
         };
         let peer = id.clone();
-        tokio::task::spawn_blocking(move || VmShell::attach(stream, &peer, SHELL_READY_TIMEOUT))
-            .await
-            .map_err(|_| failed(MicroVmStage::Stream, &id))?
+        let attached = tokio::task::spawn_blocking(move || {
+            VmShell::attach(stream, &peer, SHELL_READY_TIMEOUT)
+        })
+        .await
+        .map_err(|_| failed(MicroVmStage::Stream, &id))?;
+        match attached {
+            Err(Error::Terminal {
+                reason: TerminalError::NoGuestImageSupport | TerminalError::RunNotReady,
+            }) if self.run_is_over(&id)? => {
+                Err(Error::Terminal { reason: TerminalError::RunEnded })
+            }
+            other => other,
+        }
+    }
+
+    fn run_is_over(&self, id: &MicroVmSessionId) -> Result<bool> {
+        Ok(lock(&self.inner.report, id)?.is_some() || self.inner.stopping.load(Ordering::Acquire))
     }
 
     pub async fn open_host_mcp_channel(

@@ -744,6 +744,7 @@ pub struct DeferredListings {
     pub tags: Listing<Vec<String>>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
+    pub history_cut: Result<Vec<String>>,
 }
 
 async fn read_listing<T: Send + 'static>(
@@ -823,23 +824,17 @@ async fn with_configured_refspecs(
     path: &Path,
     operation: TransportOperation,
 ) -> Result<TransportOperation> {
-    match operation {
-        TransportOperation::Fetch { mut request } if request.refspecs.is_empty() => {
-            let read =
-                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
-            request.refspecs =
-                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
-            Ok(TransportOperation::Fetch { request })
-        }
-        TransportOperation::Unshallow { mut request } if request.refspecs.is_empty() => {
-            let read =
-                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
-            request.refspecs =
-                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
-            Ok(TransportOperation::Unshallow { request })
-        }
-        operation => Ok(operation),
+    let mut operation = operation;
+    if let TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } =
+        &mut operation
+        && request.refspecs.is_empty()
+    {
+        let read =
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
+        request.refspecs =
+            session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
     }
+    Ok(operation)
 }
 
 pub type CloneUpdates = mpsc::UnboundedReceiver<CloneJobUpdate>;
@@ -1918,7 +1913,7 @@ impl RepositoryRuntime {
 
     pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         self.on_session_started(move |session| async move {
-            let (tags, worktrees, submodules) = tokio::join!(
+            let (tags, worktrees, submodules, history_cut) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -1932,8 +1927,14 @@ impl RepositoryRuntime {
                     ReadOperation::Submodules {},
                     ReadResult::into_list_submodules
                 )),
+                in_background_lane(async {
+                    session
+                        .load(path.clone(), ReadOperation::HistoryCut {})
+                        .await?
+                        .into_history_cut()
+                }),
             );
-            Ok(DeferredListings { tags, worktrees, submodules })
+            Ok(DeferredListings { tags, worktrees, submodules, history_cut })
         })
     }
 

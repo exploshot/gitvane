@@ -1452,8 +1452,15 @@ fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
     let reopened = git2::Repository::open(path).unwrap();
     assert!(reopened.find_commit(tip).is_ok() && reopened.find_commit(first).is_err());
 
-    git_engine::unshallow_remote(path, &fetch_request(), &credentials, &|_| Ok(()), environment)
-        .unwrap();
+    git_engine::unshallow_remote(
+        path,
+        &fetch_request(),
+        &credentials,
+        &|| false,
+        &|_| Ok(()),
+        environment,
+    )
+    .unwrap();
 
     assert!(git_engine::history_cut(path).unwrap().is_empty());
     let reopened = git2::Repository::open(path).unwrap();

@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -76,7 +76,7 @@ pub struct CommitGraph<'a> {
     pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
     pub bisect: Option<&'a BisectMarks>,
     pub agent_marks: &'a AgentMarks,
-    pub cut: &'a HashSet<String>,
+    pub shallow: bool,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -199,7 +199,6 @@ fn commit_item(
             }),
             bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref())),
             agent: props.agent_marks.slot(&view.sha),
-            cut: props.cut.contains(view.sha.as_ref()),
         },
         props.columns,
         menu,
@@ -309,7 +308,7 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
         .children(strip)
         .child(body)
-        .children((!props.cut.is_empty()).then(|| history_cut_row(handlers.on_command)))
+        .children(props.shallow.then(|| history_cut_row(handlers.on_command)))
         .children(branch_panel(props, handlers))
 }
 

@@ -499,6 +499,11 @@ pub enum Error {
     )]
     HistoryNotHere,
     #[error(
+        "this remote does not have all of the older history: the repository is still shallow. \
+         Fetch the full history from another remote"
+    )]
+    HistoryStillCut,
+    #[error(
         "this repository was cloned without all file contents; GitVane cannot load them later yet. \
          Clone it again without a filter to have every file"
     )]

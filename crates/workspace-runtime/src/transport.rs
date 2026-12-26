@@ -416,8 +416,19 @@ fn dispatch_transport(
         )
         .map(TransportResult::Fetch),
         TransportOperation::Unshallow { request } => {
-            git_engine::unshallow_remote(path, &request, credentials, authority, environment)
-                .map(TransportResult::Fetch)
+            let cancelled = || !matches!(context.cancellation_requested(), Ok(false));
+            let outcome = git_engine::unshallow_remote(
+                path,
+                &request,
+                credentials,
+                &cancelled,
+                authority,
+                environment,
+            );
+            if context.cancellation_requested()? {
+                context.complete_transport_cancellation()?;
+            }
+            outcome.map(TransportResult::Fetch)
         }
         TransportOperation::UpdateSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(

@@ -17,7 +17,7 @@ use shared_errors::{
 };
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
-use crate::partial_history::{complete_from_local, kept_shallow_file, restore_shallow_file};
+use crate::partial_history::complete_from_local;
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -1207,12 +1207,13 @@ pub fn unshallow_remote(
     repo_path: &str,
     request: &FetchRequest,
     source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
     let history = History::Full;
     let checkpoint = Some(checkpoint);
-    fetch_remote_inner(repo_path, request, source, &|| false, checkpoint, environment, history)
+    fetch_remote_inner(repo_path, request, source, cancelled, checkpoint, environment, history)
         .map(|(outcome, _)| outcome)
 }
 
@@ -1279,10 +1280,6 @@ fn fetch_remote_inner(
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
     let local = filesystem_remote_path(&effective_url, repo.workdir())?;
-    let kept_cut = match &local {
-        Some(_) => kept_shallow_file(&repo)?,
-        None => None,
-    };
     let private = fetches_private_refs(&refspecs);
     let proxied = match &configured_remote {
         Some(_) if private => {
@@ -1339,9 +1336,6 @@ fn fetch_remote_inner(
             options.depth(UNSHALLOW_DEPTH);
         }
         let (transferred, closed) = download_and_disconnect(&mut remote, &refspecs, options);
-        if let Some(kept) = &kept_cut {
-            restore_shallow_file(&repo, kept)?;
-        }
         if let Err(err) = transferred {
             if interrupted.get() || cancelled() {
                 session.release()?;
@@ -1371,6 +1365,15 @@ fn fetch_remote_inner(
         checkpoint(phase)?;
         checkpoint(phase)?;
     }
+    if history == History::Full
+        && let Some(local) = &local
+        && repo.is_shallow()
+    {
+        complete_from_local(&repo, local, &|| match cancelled() {
+            true => Err(Error::RemoteTransport { reason: UNSHALLOW_CANCELLED }),
+            false => Ok(()),
+        })?;
+    }
     let followed_tags = match tag_policy {
         AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
         AutotagOption::None | AutotagOption::All | AutotagOption::Unspecified => Vec::new(),
@@ -1398,15 +1401,6 @@ fn fetch_remote_inner(
     if prune {
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
     }
-    if history == History::Full
-        && let Some(local) = &local
-        && repo.is_shallow()
-    {
-        complete_from_local(&repo, local, &|| match cancelled() {
-            true => Err(Error::RemoteTransport { reason: UNSHALLOW_CANCELLED }),
-            false => Ok(()),
-        })?;
-    }
     let mut recorded = updates.take();
     let zero = crate::validation::repository_zero_oid(&repo)
         .map_err(|error| git_err(OP_FETCH, error))?
@@ -1418,6 +1412,9 @@ fn fetch_remote_inner(
             old_oid: zero.clone(),
             new_oid: oid.to_string(),
         });
+    }
+    if history == History::Full && repo.is_shallow() {
+        return Err(Error::HistoryStillCut);
     }
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
 }

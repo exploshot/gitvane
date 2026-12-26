@@ -7,6 +7,7 @@
 
 #include "common.h"
 
+#include "oidarray.h"
 #include "pack-objects.h"
 #include "refs.h"
 #include "posix.h"
@@ -39,6 +40,7 @@ typedef struct {
 	git_repository *repo;
 	git_remote_connect_options connect_opts;
 	git_vector refs;
+	git_oidarray shallow_roots;
 	unsigned connected : 1,
 		have_refs : 1;
 	git_oid_t oid_type;
@@ -297,7 +299,16 @@ static int local_negotiate_fetch(
 	git_remote_head *rhead;
 	unsigned int i;
 
-	GIT_UNUSED(wants);
+	git_oidarray_dispose(&t->shallow_roots);
+	t->shallow_roots.ids = NULL;
+	t->shallow_roots.count = wants->shallow_roots_len;
+
+	if (wants->shallow_roots_len) {
+		t->shallow_roots.ids = git__calloc(wants->shallow_roots_len, sizeof(git_oid));
+		GIT_ERROR_CHECK_ALLOC(t->shallow_roots.ids);
+		memcpy(t->shallow_roots.ids, wants->shallow_roots,
+		       wants->shallow_roots_len * sizeof(git_oid));
+	}
 
 	if (wants->depth) {
 		git_error_set(GIT_ERROR_NET, "shallow fetch is not supported by the local transport");
@@ -325,8 +336,16 @@ static int local_shallow_roots(
 	git_oidarray *out,
 	git_transport *transport)
 {
-	GIT_UNUSED(out);
-	GIT_UNUSED(transport);
+	transport_local *t = (transport_local *)transport;
+
+	out->ids = NULL;
+	out->count = t->shallow_roots.count;
+
+	if (out->count) {
+		out->ids = git__calloc(out->count, sizeof(git_oid));
+		GIT_ERROR_CHECK_ALLOC(out->ids);
+		memcpy(out->ids, t->shallow_roots.ids, out->count * sizeof(git_oid));
+	}
 
 	return 0;
 }
@@ -726,6 +745,7 @@ static void local_free(git_transport *transport)
 	transport_local *t = (transport_local *)transport;
 
 	free_heads(&t->refs);
+	git_oidarray_dispose(&t->shallow_roots);
 
 	/* Close the transport, if it's still open. */
 	local_close(transport);

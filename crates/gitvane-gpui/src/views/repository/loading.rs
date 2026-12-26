@@ -323,28 +323,7 @@ impl RepositoryView {
         );
     }
 
-    fn load_history_cut(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.read_operation(
-            self.path.clone(),
-            ReadOperation::HistoryCut {},
-            ReadResult::into_history_cut,
-        );
-        self.spawn_loading(copy::JOB_LOADING_HISTORY_CUT, loading, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(cut) => {
-                    view.history_cut = cut.into_iter().collect();
-                    cx.notify();
-                }
-                Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}
-                Err(error) => {
-                    view.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx)
-                }
-            }
-        });
-    }
-
     pub(super) fn load_listings(&mut self, cx: &mut Context<Self>) {
-        self.load_history_cut(cx);
         if self.coalesced(LoadKind::Listings) {
             return;
         }
@@ -363,7 +342,12 @@ impl RepositoryView {
     }
 
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
-        let DeferredListings { tags, worktrees, submodules } = listings;
+        let DeferredListings { tags, worktrees, submodules, history_cut } = listings;
+        match history_cut {
+            Ok(cut) => self.shallow = !cut.is_empty(),
+            Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}
+            Err(error) => self.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx),
+        }
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
             let reports = [

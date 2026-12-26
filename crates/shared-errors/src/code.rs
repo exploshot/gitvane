@@ -211,6 +211,7 @@ define_error_codes! {
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
     Error::StackCandidateStale => "stack_candidate_stale", InvalidInput,
     Error::HistoryNotHere => "history_not_here", InvalidInput,
+    Error::HistoryStillCut => "history_still_cut", Unavailable,
     Error::ContentNotCloned => "content_not_cloned", InvalidInput,
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,

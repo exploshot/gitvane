@@ -1259,3 +1259,26 @@ fn a_failed_update_takes_back_only_the_link_it_wrote() {
     assert!(removed.update().is_err());
     assert!(link.is_file());
 }
+
+#[test]
+fn a_submodule_update_from_a_local_remote_keeps_the_history_cut() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH);
+    let cut = setup_bound_submodule(&fixture, source.to_str().unwrap());
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    let shallow = child.commondir().join("shallow");
+    std::fs::write(&shallow, format!("{cut}\n")).unwrap();
+    let recorded = advance_recorded_submodule_commit(&fixture, &source);
+
+    git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+
+    assert!(child.find_commit(recorded).is_ok());
+    assert_eq!(std::fs::read_to_string(shallow).unwrap(), format!("{cut}\n"));
+}

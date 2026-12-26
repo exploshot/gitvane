@@ -531,7 +531,6 @@ pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
 pub const BACK_TO_PARENT_ID: &str = "repository-back-to-parent";
 pub const REPOSITORY_OPEN_ID: &str = "repository-switcher-open";
 pub const REPOSITORY_DASHBOARD_ID: &str = "repository-switcher-dashboard";
-pub const REPOSITORY_UNSHALLOW_ID: &str = "repository-switcher-unshallow";
 pub const HISTORY_CUT_SELECTOR: &str = "history-cut";
 pub const HISTORY_CUT_UNSHALLOW_ID: &str = "history-cut-unshallow";
 pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";

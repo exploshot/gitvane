@@ -1169,7 +1169,9 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
-                let explain = |error| git_engine::explain_missing_content(path, error);
+                let explain = |error| {
+                    git_engine::explain_missing_content(path, &format!("{operation:?}"), error)
+                };
                 let dispatch = || {
                     let run = || {
                         dispatch_mutation(

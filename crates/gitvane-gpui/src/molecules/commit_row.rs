@@ -10,10 +10,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, BadgeTone, ClickHandler, CountStyle, HoverHandler, IconName,
-    IconSize, MouseDownHandler, MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, count_pill,
-    edge_bar, edit_action, icon_sized, lane_canvas, named, press, pressable, ref_chip, soft_badge,
-    text_input,
+    ActionHandler, AvatarSource, ClickHandler, CountStyle, HoverHandler, IconName, IconSize,
+    MouseDownHandler, MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, count_pill, edge_bar,
+    edit_action, icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -155,7 +154,6 @@ pub struct CommitRowState<'a> {
     pub heat: Option<u32>,
     pub bisect: Option<BisectMarkKind>,
     pub agent: Option<Option<&'a AgentMarkView>>,
-    pub cut: bool,
 }
 
 pub struct BranchNameDraft<'a> {
@@ -239,7 +237,6 @@ pub fn commit_row(
         reorder,
         found,
         agent,
-        cut,
         ..
     } = state;
     let selector = commit_row_selector(&view.sha);
@@ -306,7 +303,6 @@ pub fn commit_row(
                     ),
                     selected,
                 ))
-                .children(cut.then(|| soft_badge(copy::HISTORY_CUT_MARK, BadgeTone::Neutral)))
                 .children(agent.map(|mark| agent_slot(&view.sha, mark, handlers.open_run))),
         )
         .child(author_cell(

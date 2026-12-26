@@ -1520,8 +1520,9 @@ fn dispatch_explained_read(
     checkpoint: &(impl Fn() -> Result<(), Error> + Sync),
     progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
+    let asked = format!("{operation:?}");
     dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
-        .map_err(|error| git_engine::explain_missing_content(path, error))
+        .map_err(|error| git_engine::explain_missing_content(path, &asked, error))
 }
 
 fn dispatch_read(

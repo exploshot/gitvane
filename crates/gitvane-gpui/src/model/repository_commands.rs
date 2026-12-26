@@ -327,6 +327,11 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn cancellable(&self) -> bool {
+        self.kind == CommandKind::Pull
+            || matches!(self.operation, TransportOperation::Unshallow { .. })
+    }
+
     pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
         let shared_types::RemoteCommitLoss::Known { commits, lost_total, .. } = &report.comparison
         else {

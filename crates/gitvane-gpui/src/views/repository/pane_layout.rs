@@ -1008,7 +1008,7 @@ impl RepositoryView {
                 }),
                 bisect: self.bisect_marks(),
                 agent_marks: &self.agent_marks,
-                cut: &self.history_cut,
+                shallow: self.shallow,
             },
             &CommitGraphHandlers {
                 on_command: &on_command,

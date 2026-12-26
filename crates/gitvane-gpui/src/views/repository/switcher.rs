@@ -73,18 +73,7 @@ impl RepositoryView {
 
     fn switcher_footer(&self, menu: SwitcherMenu, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match menu {
-            SwitcherMenu::Repository => [(!self.history_cut.is_empty()).then(|| {
-                Self::footer_row(
-                    REPOSITORY_UNSHALLOW_ID,
-                    copy::COMMAND_UNSHALLOW,
-                    Self::switcher_click(cx, |view, cx| {
-                        view.command_action(CommandAction::Unshallow, cx)
-                    }),
-                )
-            })]
-            .into_iter()
-            .flatten()
-            .chain([
+            SwitcherMenu::Repository => vec![
                 Self::footer_row(
                     REPOSITORY_OPEN_ID,
                     copy::OPEN_REPOSITORY,
@@ -95,8 +84,7 @@ impl RepositoryView {
                     copy::TAB_DASHBOARD,
                     Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::Closed)),
                 ),
-            ])
-            .collect(),
+            ],
             SwitcherMenu::Branch => {
                 let note = if self.ref_mutations > 0 {
                     copy::BRANCH_SWITCHER_SWITCHING

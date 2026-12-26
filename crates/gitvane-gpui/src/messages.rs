@@ -91,7 +91,7 @@ pub fn failure_detail(error: &Error) -> String {
         Error::ReviewHeadChanged { reason } => return reason.clone(),
         Error::Validation { reason }
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED
-                || reason == copy::REVIEW_DRAFT_STALE_UNDECIDED =>
+                || reason.starts_with(copy::REVIEW_DRAFT_STALE_UNDECIDED) =>
         {
             return reason.clone();
         }

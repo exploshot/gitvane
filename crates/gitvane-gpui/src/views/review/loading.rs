@@ -140,6 +140,12 @@ impl ReviewView {
         }
     }
 
+    pub(crate) fn pull_requests_synced(&mut self, cx: &mut Context<Self>) {
+        if self.drafts.count() > 0 {
+            self.load_drafts(cx);
+        }
+    }
+
     pub(super) fn follow_draft_head(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.model.availability() != ReviewAvailability::Ready {
             return;
@@ -152,7 +158,8 @@ impl ReviewView {
             Some(HeadFollow::Refresh) => self.refresh(cx),
             Some(HeadFollow::TakeOver(binding)) => {
                 let review = self.model.target().workspace_review();
-                let placing = self.runtime.take_over_review_draft(review, binding, head);
+                let base = self.model.request().and_then(|request| request.base_oid.clone());
+                let placing = self.runtime.take_over_review_draft(review, binding, head, base);
                 self.spawn_tracked(
                     copy::JOB_PLACING_REVIEW_DRAFTS,
                     placing,

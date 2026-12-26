@@ -118,6 +118,7 @@ impl RepositoryRuntime {
         review: WorkspaceReview,
         binding: DraftBinding,
         head_oid: String,
+        base_oid: Option<String>,
     ) -> RuntimeFuture<()> {
         let providers = self.providers();
         self.on_session(move |session| async move {
@@ -141,6 +142,7 @@ impl RepositoryRuntime {
                 &repo_path,
                 &pull_request_id,
                 &head_oid,
+                base_oid.as_deref(),
             )
             .await
             .map_err(commit_missing)

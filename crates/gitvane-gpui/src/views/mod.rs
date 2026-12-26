@@ -47,7 +47,7 @@ pub use pull_request_commands::{
 pub use pull_requests::{
     AccountsRestored, AccountsSettingsRequested, ChecksRequested, IssueRequested,
     LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
-    PullRequestPanel, RepositoryActionRequested, ReviewRequested,
+    PullRequestPanel, PullRequestsSynced, RepositoryActionRequested, ReviewRequested,
 };
 pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};

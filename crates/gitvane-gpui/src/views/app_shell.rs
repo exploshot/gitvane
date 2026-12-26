@@ -86,9 +86,9 @@ use crate::views::{
     DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
-    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    SpaceSettingsRequested, SpacesView, StatusFooter,
+    PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
+    RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed,
+    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -455,6 +455,12 @@ impl AppShell {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
                 this.relink_open_repositories(cx);
                 this.reload_unavailable_reviews(cx);
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, _: &PullRequestsSynced, cx| {
+                for view in this.tabs.tabs().iter().filter_map(OpenRepository::review) {
+                    view.update(cx, |view, cx| view.pull_requests_synced(cx));
+                }
             })
             .detach();
             cx.subscribe(&panel, |this, _, _: &OfflineStateChanged, cx| {

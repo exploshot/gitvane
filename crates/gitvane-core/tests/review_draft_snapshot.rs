@@ -11,10 +11,10 @@ use gitvane_core::cli_provider::{
 };
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
-    AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
+    AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace, OnFile,
     REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider, ReviewProviderFuture,
     change_review_draft_impl, load_review_draft_impl, save_review_draft_impl,
-    submit_review_draft_impl, take_over_review_draft, with_file_notes,
+    submit_review_draft_impl, submit_review_draft_on_file, take_over_review_draft,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
@@ -515,6 +515,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     assert_eq!(kept.len(), before_comments.len());
 }
 
+const BASE_TEXT: &str = "keep\ngone\nalso\n";
+const MOVED_BASE_TEXT: &str = "top\nkeep\ngone\nalso\n";
 const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\n";
 const NEWER_TEXT: &str = "zero\none\ntwo\nthree\nFOUR\nfive\n";
 
@@ -527,14 +529,15 @@ fn committed(repo: &git2::Repository, content: &str) -> String {
 async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unasked() {
     let fixture = test_support::init_repo("draft-take-over");
     std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
-    let base = committed(&fixture.repo, "base\n");
+    let base = committed(&fixture.repo, BASE_TEXT);
     let older = committed(&fixture.repo, OLDER_TEXT);
+    let moved_base = committed(&fixture.repo, MOVED_BASE_TEXT);
     let newer = committed(&fixture.repo, NEWER_TEXT);
     let directory = tempfile::tempdir().expect("store directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let (local_repository_id, pull_request_id) =
         seed_pull_request(&sql, Path::new(fixture.path()), &older).await;
-    let add = |line: u32| {
+    let add = |side: shared_types::DiffSide, line: u32| {
         let place = DraftPlace {
             pull_request_id: pull_request_id.as_str().to_owned(),
             local_repository_id: local_repository_id.as_str().to_owned(),
@@ -543,12 +546,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
             head_oid: older.clone(),
             anchor_base: AnchorBase::Draft,
         };
-        let lines = DraftLines {
-            path: REVIEW_PATH.to_owned(),
-            side: shared_types::DiffSide::New,
-            first: line,
-            line,
-        };
+        let lines = DraftLines { path: REVIEW_PATH.to_owned(), side, first: line, line };
         change_review_draft_impl(
             &sql,
             &SystemClock,
@@ -556,8 +554,10 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
             DraftChange::Add(lines, INITIAL_COMMENT.to_owned()),
         )
     };
-    add(2).await.expect("comment on an unchanged line");
-    add(4).await.expect("comment on a line that changes");
+    let (old, new) = (shared_types::DiffSide::Old, shared_types::DiffSide::New);
+    add(old, 2).await.expect("comment on a removed line");
+    add(new, 2).await.expect("comment on an unchanged line");
+    add(new, 4).await.expect("comment on a line that changes");
     sql.advance_pull_request_head(
         pull_request_id.clone(),
         CommitOid::parse(&newer).expect("newer head"),
@@ -565,9 +565,11 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
     )
     .await
     .expect("head advanced");
-    add(5).await.expect("comment typed before the head moved");
+    add(new, 5).await.expect("comment typed before the head moved");
 
-    take_over_review_draft(&sql, &SystemClock, fixture.path(), pull_request_id.as_str(), &newer)
+    let id = pull_request_id.as_str();
+    let tip = Some(moved_base.as_str());
+    take_over_review_draft(&sql, &SystemClock, fixture.path(), id, &newer, tip)
         .await
         .expect("drafts taken over");
 
@@ -582,7 +584,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .map(|comment| (comment.line_start, comment.anchor_state == AnchorStateDto::Stale))
         .collect();
     placed.sort_unstable();
-    assert_eq!(placed, [(3, false), (4, true), (6, false)]);
+    assert_eq!(placed, [(3, false), (3, false), (4, true), (6, false)]);
 
     let provider = CapturingProvider { submission: Mutex::new(None), error: None };
     let request = SubmitReviewDraftRequest {
@@ -596,10 +598,10 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         },
         number: PULL_REQUEST_NUMBER,
     };
-    let refused = submit_review_draft_impl(&sql, &provider, &SystemClock, request).await;
+    let refused = submit_review_draft_impl(&sql, &provider, &SystemClock, request.clone()).await;
     assert!(matches!(
         refused,
-        Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_STALE_UNDECIDED
+        Err(Error::Validation { reason }) if reason.starts_with(REVIEW_DRAFT_STALE_UNDECIDED)
     ));
     assert!(provider.submission.lock().expect("submission lock").is_none());
 
@@ -609,7 +611,12 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .filter(|comment| comment.anchor_state == AnchorStateDto::Stale)
         .map(|comment| comment.id.clone())
         .collect();
-    let body = with_file_notes(fixture.path(), &draft, &stale, String::new()).expect("file note");
-    assert!(body.contains(REVIEW_PATH) && body.contains("    four"));
-    assert!(body.ends_with(INITIAL_COMMENT));
+    let on_file = OnFile { workdir: fixture.path(), comment_ids: &stale };
+    submit_review_draft_on_file(&sql, &provider, &SystemClock, request, on_file)
+        .await
+        .expect("sent with the changed comment on its file");
+    let sent = provider.submission.lock().expect("submission lock").take().expect("provider call");
+    assert_eq!(sent.comments.len(), draft.comments.len() - stale.len());
+    assert!(sent.body.contains(REVIEW_PATH) && sent.body.contains("    four"));
+    assert!(sent.body.ends_with(INITIAL_COMMENT));
 }

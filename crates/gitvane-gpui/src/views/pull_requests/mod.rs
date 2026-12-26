@@ -83,6 +83,8 @@ pub use local::LocalPullRequestRequested;
 
 pub struct AccountsRestored;
 
+pub struct PullRequestsSynced;
+
 pub struct OfflineStateChanged;
 
 fn edit_multiplan(
@@ -369,7 +371,10 @@ impl PullRequestPanel {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while changes.changed().await.is_ok() {
                 match this.upgrade() {
-                    Some(panel) => panel.update(cx, |panel, cx| panel.reload(false, cx)),
+                    Some(panel) => panel.update(cx, |panel, cx| {
+                        panel.reload(false, cx);
+                        cx.emit(PullRequestsSynced);
+                    }),
                     None => break,
                 }
             }
@@ -475,6 +480,7 @@ impl PullRequestPanel {
                 });
                 self.reload(false, cx);
                 self.poll_multiplan(cx);
+                cx.emit(PullRequestsSynced);
                 return;
             }
             PrFactRefreshOutcome::SyncFailed { error_code, reset_at, repository } => {
@@ -1519,6 +1525,7 @@ impl PullRequestPanel {
 }
 
 impl EventEmitter<AccountsRestored> for PullRequestPanel {}
+impl EventEmitter<PullRequestsSynced> for PullRequestPanel {}
 impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 
 pub struct ReviewRequested(pub ReviewTarget);

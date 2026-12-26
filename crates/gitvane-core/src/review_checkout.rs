@@ -25,7 +25,7 @@ use workspace_runtime::transport::TransportOperation;
 use crate::cli_provider::require_draft_for_checkout_impl;
 use crate::provider_service::ProviderService;
 use crate::review_drafts::{
-    review_draft_request, save_review_draft_impl, submit_review_draft_at_revision, with_file_notes,
+    OnFile, review_draft_request, save_review_draft_impl, submit_review_draft_at_revision,
 };
 use crate::stack_journal::block_on;
 use crate::stack_submission_session::session_credentials;
@@ -197,15 +197,10 @@ pub async fn submit_review_draft_for_checkout(
     admit: impl FnOnce() -> Result<()> + Send + 'static,
 ) -> Result<bool> {
     let DraftSubmission { path, draft, verdict, body, repository, number, on_file } = submission;
-    let body = match on_file.is_empty() {
-        true => body,
-        false => {
-            let workdir = path
-                .to_str()
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            with_file_notes(workdir, &draft, &on_file, body)?
-        }
-    };
+    let workdir = path
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?
+        .to_owned();
     let request = review_draft_request(draft, verdict, body, &SystemClock)?;
     let saved = save_review_draft_impl(&store, request).await?;
     let common = session.stack_identity(&path)?;
@@ -221,7 +216,7 @@ pub async fn submit_review_draft_for_checkout(
                     &SystemClock,
                     request,
                     saved.revision,
-                    &on_file,
+                    OnFile { workdir: &workdir, comment_ids: &on_file },
                 )
                 .await?;
                 Ok(receipt.confirmed)

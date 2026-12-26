@@ -235,7 +235,7 @@ fn a_stale_draft_on_pointer_line_two_reconciles_with_local_lfs_objects() {
         side: DiffSide::New,
         line_start: 2,
         line_end: 2,
-        anchor_head_oid: previous_head,
+        previous_oid: previous_head,
     }];
     let resolutions = resolve_review_draft_anchors(
         fixture.path().to_owned(),

@@ -30,7 +30,7 @@ use workspace_runtime::release_host::{
 };
 use workspace_runtime::release_local::{LocalReleaseHost, ReleaseJobs};
 use workspace_runtime::release_service::{
-    ReleasePullRequestOffer, ReleaseStart, command_digest, pull_request_offer,
+    ReleasePullRequestOffer, ReleaseStart, command_digest, pull_request_offer, settled_results,
 };
 use workspace_runtime::repository_scope::RepositoryAdmission;
 use workspace_runtime::repository_scope::{
@@ -773,6 +773,30 @@ async fn a_protected_branch_offers_a_pull_request_from_the_pushed_source() {
     assert_eq!(remote.refname_to_id("refs/heads/staging").expect("staging"), next);
     assert_eq!(remote.refname_to_id("refs/heads/main").expect("main"), before);
     assert!(remote.refname_to_id("refs/tags/v1.0.0").is_err());
+}
+
+#[tokio::test]
+async fn a_refused_push_is_not_unknown_and_its_branch_can_be_put_back() {
+    let fixture = Fixture::new().await;
+    let before = fixture.tip("refs/heads/main");
+    let stopped = refused_main(&fixture).await;
+    let release = stopped.release.as_deref().expect("release");
+    assert!(release.results.iter().any(|result| matches!(
+        &result.effect,
+        ReleaseEffect::PushUnknown { ref_name, .. } if ref_name == "refs/heads/main"
+    )));
+    assert!(
+        !settled_results(release)
+            .iter()
+            .any(|result| matches!(result.effect, ReleaseEffect::PushUnknown { .. }))
+    );
+    fixture
+        .service()
+        .close_release(stopped.id, stopped.revision, true, &fixture.host(fixture.jobs()))
+        .await
+        .expect("stop and put back");
+    assert_eq!(fixture.tip("refs/heads/main"), before);
+    assert!(fixture.repo.refname_to_id("refs/tags/v1.0.0").is_err());
 }
 
 fn server_commit(

@@ -127,14 +127,14 @@ impl AgentsView {
             copy::FLOWS_START_GROUP,
         )
         .failing(|view| {
-            view.model.close_release();
+            view.model.close_stopped_release();
             view.store_changed = true;
         });
         self.runs_job(
             job,
             work,
             |view, execution, _| {
-                view.model.close_release();
+                view.model.close_stopped_release();
                 view.model.apply_execution(execution);
             },
             cx,

@@ -342,6 +342,25 @@ pub fn release_maybe_pushed(reference: &str, remote: &str) -> String {
     format!("{reference} may have reached {remote}")
 }
 
+pub fn release_was_there(reference: &str, remote: &str) -> String {
+    format!("{reference} was already on {remote}")
+}
+
+pub fn release_merge_opened(source: &str, target: &str, base: &str) -> String {
+    format!("Opened a merge of {source} into {target}, with {target} at {base}")
+}
+
+pub fn release_was_put_back(target: &str, before: Option<String>) -> String {
+    match before {
+        Some(before) => format!("Moved {target} back to {before}"),
+        None => format!("Removed {target} again"),
+    }
+}
+
+pub fn release_was_tag_removed(name: &str) -> String {
+    format!("Removed the local tag {name}")
+}
+
 pub fn release_put_back(target: &str, before: Option<String>) -> String {
     match before {
         Some(before) => format!("Put {target} back to {before}"),

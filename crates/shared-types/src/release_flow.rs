@@ -309,6 +309,11 @@ pub enum ReleaseEffect {
         name: String,
         object: String,
     },
+    PushNotSent {
+        remote: String,
+        ref_name: String,
+        detail: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

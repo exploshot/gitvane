@@ -345,14 +345,39 @@ async fn previewed(
     Ok((preview, digest))
 }
 
+fn unknown_push_of(effect: &ReleaseEffect, reference: &str) -> bool {
+    matches!(effect, ReleaseEffect::PushUnknown { ref_name, .. } if ref_name == reference)
+}
+
+pub fn settled_results(run: &ReleaseRun) -> Vec<&ReleaseResult> {
+    let mut settled: Vec<&ReleaseResult> = Vec::with_capacity(run.results.len());
+    for result in &run.results {
+        match &result.effect {
+            ReleaseEffect::Pushed { ref_name, .. } => {
+                settled.retain(|earlier| !unknown_push_of(&earlier.effect, ref_name));
+            }
+            ReleaseEffect::PushRefused { ref_name, .. }
+            | ReleaseEffect::PushNotSent { ref_name, .. } => {
+                let attempt =
+                    settled.iter().rposition(|earlier| unknown_push_of(&earlier.effect, ref_name));
+                if let Some(attempt) = attempt {
+                    settled.remove(attempt);
+                }
+            }
+            _ => {}
+        }
+        settled.push(result);
+    }
+    settled
+}
+
 pub fn put_backs(execution: &FlowExecution) -> Result<Vec<ReleaseResult>> {
     let run = execution
         .release
         .as_deref()
         .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?;
-    let pushed: Vec<&str> = run
-        .results
-        .iter()
+    let pushed: Vec<&str> = settled_results(run)
+        .into_iter()
         .filter_map(|result| match &result.effect {
             ReleaseEffect::Pushed { ref_name, .. }
             | ReleaseEffect::PushUnknown { ref_name, .. } => Some(ref_name.as_str()),

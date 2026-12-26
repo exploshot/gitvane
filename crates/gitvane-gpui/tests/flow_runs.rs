@@ -76,6 +76,14 @@ fn released(results: Vec<ReleaseEffect>) -> FlowExecution {
     execution
 }
 
+fn attempted(reference: &str) -> ReleaseEffect {
+    ReleaseEffect::PushUnknown {
+        remote: "origin".to_owned(),
+        ref_name: reference.to_owned(),
+        after: Some("bbbbbbbbbb".to_owned()),
+    }
+}
+
 #[test]
 fn stopping_an_open_release_names_what_was_done_and_offers_the_local_part_back() {
     let mut model = selected_model(vec![released(vec![
@@ -84,6 +92,13 @@ fn stopping_an_open_release_names_what_was_done_and_offers_the_local_part_back()
             before: Some("aaaaaaaaaa".to_owned()),
             after: "bbbbbbbbbb".to_owned(),
         },
+        ReleaseEffect::Tagged {
+            name: "v1".to_owned(),
+            object: "cccccccccc".to_owned(),
+            target: "bbbbbbbbbb".to_owned(),
+            created: true,
+        },
+        attempted("refs/heads/release"),
         ReleaseEffect::Pushed {
             remote: "origin".to_owned(),
             ref_name: "refs/heads/release".to_owned(),
@@ -91,11 +106,11 @@ fn stopping_an_open_release_names_what_was_done_and_offers_the_local_part_back()
             after: "bbbbbbbbbb".to_owned(),
             found_done: false,
         },
-        ReleaseEffect::Tagged {
-            name: "v1".to_owned(),
-            object: "cccccccccc".to_owned(),
-            target: "bbbbbbbbbb".to_owned(),
-            created: true,
+        attempted("refs/tags/v1"),
+        ReleaseEffect::PushRefused {
+            remote: "origin".to_owned(),
+            ref_name: "refs/tags/v1".to_owned(),
+            detail: "protected".to_owned(),
         },
     ])]);
     model.continue_release("1");

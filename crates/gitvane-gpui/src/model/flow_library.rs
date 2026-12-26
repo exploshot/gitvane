@@ -1058,6 +1058,12 @@ impl FlowLibraryModel {
         self.focus = Some(FlowField::Search);
     }
 
+    pub fn close_stopped_release(&mut self) {
+        if self.release.stop_sent() {
+            self.close_release();
+        }
+    }
+
     pub fn release_definition(&self) -> Option<&FlowDefinition> {
         match &self.release.subject()? {
             ReleaseSubject::New { .. } => Some(&self.record()?.versions.last()?.definition),

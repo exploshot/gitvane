@@ -6,7 +6,7 @@ use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState};
 use shared_types::release_flow::{
     PromotionChange, ReleaseAction, ReleaseEffect, ReleaseObject, ReleasePreview, ReleaseTagState,
 };
-use workspace_runtime::release_service::{command_digest, put_backs};
+use workspace_runtime::release_service::{command_digest, put_backs, settled_results};
 
 use crate::copy;
 
@@ -64,6 +64,7 @@ pub struct ReleaseStartModel {
     subject: Option<ReleaseSubject>,
     path: Option<String>,
     stop: Option<ReleaseStop>,
+    stop_sent: bool,
     tag: String,
     preview: Option<(ReleasePreview, String)>,
     steps: Vec<ReleaseStepRow>,
@@ -174,7 +175,12 @@ impl ReleaseStartModel {
             put_back: restore,
         };
         self.loading = true;
+        self.stop_sent = true;
         Some(request)
+    }
+
+    pub fn stop_sent(&self) -> bool {
+        self.stop_sent
     }
 
     pub fn begin_approval(&mut self) -> Option<(ReleaseAsk, String, Vec<String>)> {
@@ -272,10 +278,11 @@ fn release_stop(execution: &FlowExecution) -> Result<ReleaseStop> {
         .release
         .as_deref()
         .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
-    let done = run.results.iter().filter_map(|result| done_line(&result.effect)).collect();
+    let results = settled_results(run);
+    let done = results.iter().filter_map(|result| done_line(&result.effect)).collect();
     let put_back =
         put_backs(execution)?.iter().filter_map(|result| put_back_line(&result.effect)).collect();
-    let pushed = run.results.iter().any(|result| {
+    let pushed = results.iter().any(|result| {
         matches!(result.effect, ReleaseEffect::Pushed { .. } | ReleaseEffect::PushUnknown { .. })
     });
     Ok(ReleaseStop { done, put_back, pushed })
@@ -289,16 +296,24 @@ fn done_line(effect: &ReleaseEffect) -> Option<String> {
         ReleaseEffect::Tagged { name, target, created: true, .. } => {
             Some(copy::release_tag(name, &short(target)))
         }
-        ReleaseEffect::Pushed { remote, ref_name, .. } => {
+        ReleaseEffect::Pushed { remote, ref_name, found_done: false, .. } => {
             Some(copy::release_was_pushed(ref_name, remote))
         }
+        ReleaseEffect::Pushed { remote, ref_name, found_done: true, .. } => {
+            Some(copy::release_was_there(ref_name, remote))
+        }
+        ReleaseEffect::ConflictOpened { session, .. } => Some(copy::release_merge_opened(
+            &session.source_ref,
+            &session.target_ref,
+            &short(&session.expected_target_oid),
+        )),
         ReleaseEffect::PushUnknown { remote, ref_name, .. } => {
             Some(copy::release_maybe_pushed(ref_name, remote))
         }
         ReleaseEffect::PutBack { target_ref, to, .. } => {
-            Some(copy::release_put_back(target_ref, to.as_deref().map(short)))
+            Some(copy::release_was_put_back(target_ref, to.as_deref().map(short)))
         }
-        ReleaseEffect::TagRemoved { name, .. } => Some(copy::release_tag_removed(name)),
+        ReleaseEffect::TagRemoved { name, .. } => Some(copy::release_was_tag_removed(name)),
         _ => None,
     }
 }

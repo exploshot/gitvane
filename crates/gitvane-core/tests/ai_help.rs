@@ -181,7 +181,7 @@ async fn consent_covers_configured_models_and_is_bound_to_address_model_account_
         let key = match function {
             AiHelpFunction::Message => serde_json::to_string(&(ADDRESS, model, Some(id))),
             AiHelpFunction::Explain | AiHelpFunction::Split => {
-                serde_json::to_string(&(ADDRESS, model, Some(id), "history"))
+                serde_json::to_string(&(ADDRESS, model, Some(id), "history", 2))
             }
         }
         .expect("key");
@@ -193,6 +193,19 @@ async fn consent_covers_configured_models_and_is_bound_to_address_model_account_
     let other_directory =
         repository(&scratch.path().join("other")).to_str().expect("directory").to_owned();
     expect_ask_refusal(&store, &other_directory, AiHelpRefusal::ConsentRequired).await;
+    for (former, refusal) in
+        [(true, AiHelpRefusal::ConsentRequired), (false, AiHelpRefusal::ConsentDeclined)]
+    {
+        let clone = repository(&scratch.path().join(format!("former-{former}")));
+        let clone = clone.to_str().expect("directory").to_owned();
+        let model = settings.models.model_for(AiHelpFunction::Explain);
+        let key = serde_json::to_string(&(ADDRESS, model, Some(id), "history")).expect("key");
+        store::set_ai_help_consent(&store, &clone, &clone_identity(&clone), &key, former, 1)
+            .expect("former answer");
+        let explain = AiHelpAskRequest { function: AiHelpFunction::Explain, ..request(&clone) };
+        let asked = ask(Arc::clone(&store), explain, never_cancelled()).await;
+        expect_refusal(asked.expect_err("refused"), refusal);
+    }
     consent(&store, &directory, false).await.expect("decline");
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentDeclined).await;
     settings.models = AiHelpModelAssignment::Shared { model: "other".to_owned() };

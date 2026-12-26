@@ -82,11 +82,11 @@ pub struct SplitFileText {
 }
 
 #[must_use]
-pub fn split_block_header(number: u32) -> String {
-    format!("[block {number}]")
+pub fn split_block_header(number: u32, mark: &str) -> String {
+    format!("[block {number} {mark}]")
 }
 
-pub fn read_split_texts(repo_path: &str) -> Result<(SplitBlocks, Vec<SplitFileText>)> {
+pub fn read_split_texts(repo_path: &str, mark: &str) -> Result<(SplitBlocks, Vec<SplitFileText>)> {
     let repo = open_repository(repo_path)?;
     let snapshot = capture(&repo, &|| Ok(()))?;
     let mut files = Vec::new();
@@ -99,7 +99,7 @@ pub fn read_split_texts(repo_path: &str) -> Result<(SplitBlocks, Vec<SplitFileTe
         };
         let mut text = String::new();
         for block in &blocks {
-            text.push_str(&split_block_header(block.number));
+            text.push_str(&split_block_header(block.number, mark));
             text.push_str(&format!(" {:?}\n", block.kind));
             match change.edits.iter().find(|edit| edit.number == block.number) {
                 Some(edit) => {

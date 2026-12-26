@@ -7,6 +7,8 @@ use shared_types::split_changes::{SplitBlock, SplitBlocks, SplitCommit, SplitPla
 
 use super::ComposerSnapshot;
 
+const PARAGRAPH: &str = "\n\n";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitBucket {
     Commit(u64),
@@ -41,7 +43,24 @@ pub struct SplitCard {
     pub blocks: BTreeSet<u32>,
 }
 
+fn written(text: &str, filled: &str) -> bool {
+    !text.trim().is_empty() && text != filled
+}
+
+fn append(description: &mut String, more: &str) {
+    if !description.trim().is_empty() {
+        description.push_str(PARAGRAPH);
+    }
+    description.push_str(more);
+}
+
 impl SplitCard {
+    fn empty(key: u64) -> Self {
+        let text = ComposerSnapshot::default();
+        let filled = ComposerSnapshot::default();
+        Self { key, text, filled, blocks: BTreeSet::new() }
+    }
+
     // A field the person wrote stays; an empty one, or one an earlier
     // suggestion filled, takes the new text.
     fn fill(&mut self, message: Option<SuggestedCommitMessage>) {
@@ -51,7 +70,7 @@ impl SplitCard {
             (&mut self.text.description, &mut self.filled.description, new.description),
         ];
         for (text, filled, new) in fields {
-            if text.trim().is_empty() || text == filled {
+            if !written(text, filled) {
                 text.clone_from(&new);
                 *filled = new;
             }
@@ -59,7 +78,98 @@ impl SplitCard {
     }
 
     fn typed(&self) -> bool {
-        !self.text.is_blank() && self.text != self.filled
+        written(&self.text.summary, &self.filled.summary)
+            || written(&self.text.description, &self.filled.description)
+    }
+
+    fn take_in(&mut self, joined: SplitCard) {
+        if written(&joined.text.summary, &joined.filled.summary) {
+            if written(&self.text.summary, &self.filled.summary) {
+                append(&mut self.text.description, &joined.text.summary);
+            } else {
+                self.text.summary = joined.text.summary;
+            }
+        }
+        if written(&joined.text.description, &joined.filled.description) {
+            append(&mut self.text.description, &joined.text.description);
+        }
+        self.blocks.extend(joined.blocks);
+    }
+}
+
+fn card(cards: &[SplitCard], key: u64) -> Option<&SplitCard> {
+    cards.iter().find(|card| card.key == key)
+}
+
+fn holder(cards: &[SplitCard], block: u32) -> Option<u64> {
+    cards.iter().find(|card| card.blocks.contains(&block)).map(|card| card.key)
+}
+
+fn card_or_new(cards: &mut Vec<SplitCard>, key: u64) -> Option<&mut SplitCard> {
+    if card(cards, key).is_none() {
+        cards.push(SplitCard::empty(key));
+    }
+    cards.iter_mut().find(|card| card.key == key)
+}
+
+fn order(cards: &[SplitCard], among: &[SplitCard]) -> Vec<u64> {
+    cards.iter().map(|held| held.key).filter(|key| card(among, *key).is_some()).collect()
+}
+
+#[derive(Debug, Clone)]
+struct Suggested {
+    before: Vec<SplitCard>,
+    applied: Vec<SplitCard>,
+}
+
+impl Suggested {
+    // The arrangement from before the suggestion, with everything the
+    // person changed since then kept.
+    fn without(&self, now: &[SplitCard], blocks: &[SplitBlock]) -> Vec<SplitCard> {
+        let mut cards = self.before.clone();
+        cards.retain(|held| {
+            card(&self.applied, held.key).is_none() || card(now, held.key).is_some()
+        });
+        for current in now {
+            let Some(base) = card(&self.applied, current.key) else {
+                if card(&cards, current.key).is_none() {
+                    cards.push(SplitCard { blocks: BTreeSet::new(), ..current.clone() });
+                }
+                continue;
+            };
+            let summary = current.text.summary != base.text.summary;
+            let description = current.text.description != base.text.description;
+            if !summary && !description {
+                continue;
+            }
+            if let Some(kept) = card_or_new(&mut cards, current.key) {
+                if summary {
+                    kept.text.summary.clone_from(&current.text.summary);
+                }
+                if description {
+                    kept.text.description.clone_from(&current.text.description);
+                }
+            }
+        }
+        for block in blocks.iter().map(|block| block.number) {
+            let held = holder(now, block);
+            if held == holder(&self.applied, block) {
+                continue;
+            }
+            for kept in &mut cards {
+                kept.blocks.remove(&block);
+            }
+            if let Some(kept) = held.and_then(|key| card_or_new(&mut cards, key)) {
+                kept.blocks.insert(block);
+            }
+        }
+        if order(now, &self.applied) != order(&self.applied, now) {
+            cards.sort_by_key(|kept| {
+                let at = now.iter().position(|current| current.key == kept.key);
+                (at.is_none(), at)
+            });
+        }
+        cards
     }
 }
 
@@ -77,7 +187,7 @@ pub struct SplitModel {
     selected: BTreeSet<u32>,
     next_key: u64,
     detailed: u64,
-    before_suggestion: Option<Vec<SplitCard>>,
+    suggested: Option<Suggested>,
 }
 
 impl SplitModel {
@@ -91,7 +201,7 @@ impl SplitModel {
             selected: BTreeSet::new(),
             next_key: 1,
             detailed: 0,
-            before_suggestion: None,
+            suggested: None,
         }
     }
 
@@ -106,20 +216,28 @@ impl SplitModel {
             first.blocks.extend(listing.blocks.iter().map(|block| block.number));
         }
         self.selected.clear();
-        self.before_suggestion = None;
+        self.suggested = None;
         self.listing = listing;
     }
 
     pub fn can_undo_suggestion(&self) -> bool {
-        self.before_suggestion.is_some()
+        self.suggested.is_some()
     }
 
-    pub fn suggest(&mut self, fingerprint: &str, suggestion: SplitSuggestion) -> Result<()> {
+    pub fn require_listing(&self, fingerprint: &str) -> Result<()> {
         if fingerprint != self.listing.fingerprint {
             let reason = CommitSuggestionRefusal::SplitChangesMoved;
             return Err(Error::CommitSuggestion { reason });
         }
-        self.before_suggestion = Some(self.commits.clone());
+        Ok(())
+    }
+
+    pub fn suggest(&mut self, fingerprint: &str, suggestion: SplitSuggestion) -> Result<()> {
+        self.require_listing(fingerprint)?;
+        let before = match &self.suggested {
+            Some(suggested) => suggested.without(&self.commits, &self.listing.blocks),
+            None => self.commits.clone(),
+        };
         let mut kept = std::mem::take(&mut self.commits).into_iter();
         for commit in suggestion.commits {
             let mut card = match kept.next() {
@@ -134,6 +252,7 @@ impl SplitModel {
             card.blocks.clear();
             card
         }));
+        self.suggested = Some(Suggested { before, applied: self.commits.clone() });
         self.selected.clear();
         Ok(())
     }
@@ -141,12 +260,7 @@ impl SplitModel {
     fn new_card(&mut self) -> SplitCard {
         let key = self.next_key;
         self.next_key += 1;
-        SplitCard {
-            key,
-            text: ComposerSnapshot::default(),
-            filled: ComposerSnapshot::default(),
-            blocks: BTreeSet::new(),
-        }
+        SplitCard::empty(key)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -237,13 +351,13 @@ impl SplitModel {
             SplitAction::Join(key) => {
                 if let Some(at) = self.position(key).filter(|at| *at > 0) {
                     let joined = self.commits.remove(at);
-                    self.commits[at - 1].blocks.extend(joined.blocks);
+                    self.commits[at - 1].take_in(joined);
                 }
             }
             SplitAction::Remove(key) => self.commits.retain(|card| card.key != key),
             SplitAction::UndoSuggestion => {
-                if let Some(commits) = self.before_suggestion.take() {
-                    self.commits = commits;
+                if let Some(suggested) = self.suggested.take() {
+                    self.commits = suggested.without(&self.commits, &self.listing.blocks);
                     self.selected.clear();
                 }
             }

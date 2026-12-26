@@ -1238,3 +1238,34 @@ fn an_address_equal_to_a_configured_remote_needs_no_further_yes() {
 
     assert!(signs.count() > 0);
 }
+
+#[test]
+fn a_subtree_pull_runs_the_filter_program_and_a_failing_one_keeps_everything() {
+    const LIBRARY: &str = "vendor/lib/library.txt";
+    for fails in [false, true] {
+        let remote = Fixture::main();
+        remote.add_root_file("library.txt", "one\n");
+        remote.commit_with_message("library one");
+        let main = vendored_lib_fixture(&remote);
+        remote.add_root_file("library.txt", "two\n");
+        remote.commit_with_message("library two");
+        test_support::configure_upper_filter(&main.repository, LIBRARY);
+        if fails {
+            test_support::break_upper_filter(&main.repository);
+        }
+        let head = main.repository.head().unwrap().target().unwrap();
+
+        let pulled = main.pull("vendor/lib", &remote.path_argument(), "HEAD", false, &|| Ok(()));
+
+        let content = std::fs::read_to_string(main.directory.path().join(LIBRARY)).unwrap();
+        if fails {
+            let failed = pulled.unwrap_err();
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!(main.repository.head().unwrap().target(), Some(head));
+            assert_eq!(content, "one\n");
+        } else {
+            pulled.unwrap();
+            assert_eq!(content, "TWO\n");
+        }
+    }
+}

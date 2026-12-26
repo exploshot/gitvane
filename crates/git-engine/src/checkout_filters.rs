@@ -146,16 +146,15 @@ pub(crate) fn guarded_checkout<'repo>(
     index: Option<&Index>,
     checkout: &CheckoutBuilder<'_>,
 ) -> Result<GuardedCheckout<'repo>, Error> {
-    let changes = match require_unfiltered_checkout(repo, object, index, checkout) {
-        Err(Error::CheckoutFilterUnavailable {
-            reason: CheckoutFilterRefusal::Libgit2Checkout,
-            ..
-        }) => Some(planned_changes(repo, object, index, checkout)?),
-        gated => {
-            gated?;
-            None
+    let changes = with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        match require_unfiltered_checkout(repo, object, index, checkout) {
+            Err(Error::CheckoutFilterUnavailable {
+                reason: CheckoutFilterRefusal::Libgit2Checkout,
+                ..
+            }) => planned_changes(repo, object, index, checkout).map(Some),
+            gated => gated.map(|_| None),
         }
-    };
+    })?;
     Ok(GuardedCheckout { repo, changes, also_written: Vec::new() })
 }
 

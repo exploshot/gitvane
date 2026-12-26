@@ -190,6 +190,7 @@ pub struct ReviewView {
     leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    submit_scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
@@ -330,6 +331,7 @@ impl ReviewView {
             leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            submit_scroll: ScrollHandle::new(),
             pending_jump: None,
             tree_scroll: ScrollHandle::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))

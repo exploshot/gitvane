@@ -25,7 +25,7 @@ pub const REVIEW_UNSENT_COMMENT: &str = "Draft comment";
 pub const REVIEW_UNSENT_WARNING: &str = "This text is not saved. It is lost if you close.";
 pub const REVIEW_UNSENT_DISCARD: &str = "Discard and close";
 pub const REVIEW_UNSENT_KEEP: &str = "Keep editing";
-pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
+pub const REVIEW_DRAFT_COMMIT_MISSING: &str = "A commit of this review is no longer available, most likely after a force-push. Reload the review and try again";
 pub const REVIEW_DRAFTS_CHANGED_UNSENT: &str =
     "The review was not sent because its draft comments changed.";
 pub const REVIEW_DRAFTS_COUNT_FAILED: &str = "The draft comments could not be counted";

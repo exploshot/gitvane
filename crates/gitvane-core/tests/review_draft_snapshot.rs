@@ -475,7 +475,31 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
 
     let persisted = sql.find_review_draft(draft_id.clone()).await.expect("draft lookup");
     let persisted_comments = sql.list_draft_comments(draft_id).await.expect("comments lookup");
-    assert_eq!(persisted, Some(draft));
+    assert_eq!(persisted.as_ref(), Some(&draft));
     assert!(persisted_comments.len() >= MIN_COMMENTS);
     assert_eq!(persisted_comments, before_comments);
+
+    let moved = CommitOid::parse(BASE_OID).expect("moved head");
+    sql.advance_pull_request_head(draft.pull_request_id.clone(), moved, NOW)
+        .await
+        .expect("sync advances the head");
+    let stale = SaveReviewDraftRequest {
+        id: draft.id.as_str().to_owned(),
+        pull_request_id: draft.pull_request_id.as_str().to_owned(),
+        local_repository_id: draft.local_repository_id.as_str().to_owned(),
+        worktree_id: None,
+        base_oid: BASE_OID.to_owned(),
+        head_oid: HEAD_OID.to_owned(),
+        verdict: ReviewDraftVerdictDto::Commented,
+        body: UPDATED_BODY.to_owned(),
+        updated_at: NOW,
+        revision: None,
+        comments: Vec::new(),
+    };
+    assert!(matches!(
+        save_review_draft_impl(&sql, stale).await,
+        Err(Error::ReviewHeadChanged { .. })
+    ));
+    let kept = sql.list_draft_comments(draft.id.clone()).await.expect("comments kept");
+    assert_eq!(kept.len(), before_comments.len());
 }

@@ -1932,6 +1932,7 @@ pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: "review-unsent-confirmation",
 };
 pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
+pub const REVIEW_SUBMIT_DRAFTS_FRAME_ID: &str = "review-submit-drafts-frame";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";

@@ -20,8 +20,7 @@ use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 use workspace_runtime::blocking::run_blocking;
 
-pub const REVIEW_DRAFT_HEAD_MOVED: &str =
-    "The pull request head moved since the pending comments were written";
+pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Reload the review, check the comments and send again";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -55,6 +54,10 @@ pub struct DraftLines {
 pub enum DraftChange {
     Add(DraftLines, String),
     Replace { id: String, body: String, revision: Option<String> },
+}
+
+fn head_moved() -> Error {
+    Error::ReviewHeadChanged { reason: REVIEW_DRAFT_HEAD_MOVED.to_owned() }
 }
 
 fn refused(reason: &'static str) -> Error {
@@ -155,7 +158,7 @@ pub async fn change_review_draft_impl(
                 return Err(refused(REVIEW_DRAFT_LOCKED));
             }
             if draft.head_oid != place.head_oid {
-                return Err(refused(REVIEW_DRAFT_HEAD_MOVED));
+                return Err(head_moved());
             }
             let (verdict, body) = (draft.verdict, draft.body.clone());
             review_draft_request(draft, verdict, body, clock)?
@@ -414,6 +417,10 @@ pub async fn save_review_draft_impl(
         body: draft.body,
         updated_at: draft.updated_at,
     };
+    let stored = store.find_review_draft(record.id.clone()).await?;
+    if stored.is_some_and(|stored| stored.head_oid != record.head_oid) {
+        return Err(head_moved());
+    }
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
         u32::try_from(comment.line_start).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;

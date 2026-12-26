@@ -88,6 +88,10 @@ pub fn failure_detail(error: &Error) -> String {
         return detail;
     }
     match error {
+        Error::ReviewHeadChanged { reason } => return reason.clone(),
+        Error::Validation { reason } if reason == copy::REVIEW_DRAFT_HEAD_MOVED => {
+            return reason.clone();
+        }
         Error::FeedbackDeliveryUncertain { detail } | Error::Git { detail, .. } => {
             return detail.clone();
         }

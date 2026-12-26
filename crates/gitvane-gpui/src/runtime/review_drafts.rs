@@ -22,6 +22,7 @@ use workspace_runtime::jobs::MutationInterruption;
 
 use super::pull_request_checkout::ensure_pull_request_head;
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
+use crate::copy;
 use crate::model::{
     DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
     DraftSnapshot, DraftSubmit, PullRequestCheckoutTarget,
@@ -39,6 +40,15 @@ fn draft_change(edit: DraftCommentEdit) -> DraftChange {
             body,
         ),
         DraftCommentEdit::Replace { id, body } => DraftChange::Replace { id, body, revision: None },
+    }
+}
+
+fn commit_missing(error: Error) -> Error {
+    match error {
+        Error::RevisionNotFound { .. } => {
+            Error::ReviewHeadChanged { reason: copy::REVIEW_DRAFT_COMMIT_MISSING.to_owned() }
+        }
+        other => other,
     }
 }
 
@@ -86,7 +96,8 @@ impl RepositoryRuntime {
                     expected_head: save.head_oid.clone(),
                 },
             )
-            .await?;
+            .await
+            .map_err(commit_missing)?;
             let DraftSave { binding, base_oid, head_oid, anchor_base, edit } = save;
             let place = DraftPlace {
                 pull_request_id: binding.pull_request_id,
@@ -98,6 +109,7 @@ impl RepositoryRuntime {
             };
             change_review_draft_impl(environment.store(), &SystemClock, place, draft_change(edit))
                 .await
+                .map_err(commit_missing)
         })
     }
 
@@ -116,7 +128,9 @@ impl RepositoryRuntime {
             let DraftSubmit { binding, draft, repository, number, verdict, body, head_oid } =
                 submit;
             if draft.head_oid != head_oid {
-                return Err(Error::Validation { reason: REVIEW_DRAFT_HEAD_MOVED.to_owned() });
+                return Err(Error::ReviewHeadChanged {
+                    reason: REVIEW_DRAFT_HEAD_MOVED.to_owned(),
+                });
             }
             let submission = DraftSubmission {
                 path: PathBuf::from(binding.repo_path),

@@ -313,6 +313,7 @@ impl Render for ReviewView {
             review_submit_dialog(
                 &props,
                 listed,
+                &self.submit_scroll,
                 &self.submit_focus,
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
                 &on_action,

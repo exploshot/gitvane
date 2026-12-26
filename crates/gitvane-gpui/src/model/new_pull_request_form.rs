@@ -61,6 +61,7 @@ impl Typed {
 pub struct NewPullRequestForm {
     open: bool,
     busy: bool,
+    creating: bool,
     offer: Option<PullRequestOffer>,
     typed: Typed,
     kept: BTreeMap<(Vec<String>, String), Typed>,
@@ -80,6 +81,10 @@ impl NewPullRequestForm {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    pub fn creating(&self) -> bool {
+        self.creating
     }
 
     pub fn title(&self) -> &str {
@@ -277,6 +282,7 @@ impl NewPullRequestForm {
 
     pub fn finish_work(&mut self) {
         self.busy = false;
+        self.creating = false;
     }
 
     pub fn discard(&mut self) {
@@ -294,6 +300,7 @@ impl NewPullRequestForm {
         let body = self.body().to_owned();
         let draft = self.typed.draft;
         Ok(self.begin_work().map(|offer| {
+            self.creating = true;
             let new = NewPullRequest {
                 source: offer.head_branch,
                 fork: offer.fork,
@@ -307,7 +314,7 @@ impl NewPullRequestForm {
     }
 
     pub fn settle(&mut self, submission: &PullRequestSubmission) {
-        self.busy = false;
+        self.finish_work();
         match submission {
             PullRequestSubmission::Opened(_) => self.close(),
             PullRequestSubmission::AlreadyOpen { number, web_url } => {

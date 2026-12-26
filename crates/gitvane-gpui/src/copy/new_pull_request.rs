@@ -29,9 +29,8 @@ pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description"
 pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";
 pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
 pub const NEW_PR_LABELS_FIELD: &str = "Labels";
-pub const NEW_PR_REQUESTS_FAILED: &str =
-    "The pull request is open, but reviewers or labels were not set";
-pub const JOB_REQUESTING_NEW_PULL_REQUEST: &str = "Setting reviewers and labels";
+pub const NEW_PR_TEMPLATE_UNREADABLE: &str =
+    "The repository's template could not be read and is left out";
 pub const NEW_PR_PUSH: &str = "Push branch first";
 pub const NEW_PR_OPEN_PUSH: &str = "Open push";
 pub const NEW_PR_REMOVE: &str = "Remove";
@@ -56,6 +55,10 @@ pub fn base_names_from(target: &str, source: &str) -> String {
 }
 
 pub fn requests_not_set(reviewers: &[String], labels: &[String]) -> String {
-    format!("Reviewers: {}; labels: {}", reviewers.join(", "), labels.join(", "))
+    format!(
+        "The pull request is open, but these were not set. Reviewers: {}; labels: {}",
+        reviewers.join(", "),
+        labels.join(", ")
+    )
 }
 pub const JOB_SEARCHING_REVIEWERS: &str = "Searching reviewers";

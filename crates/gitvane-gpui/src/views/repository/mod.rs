@@ -1018,7 +1018,10 @@ impl RepositoryView {
         });
         let text =
             self.pull_request_text.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
-        work.hold(comment.into_iter().chain(pull_request).chain(text).chain(prompts));
+        let creating =
+            self.new_pull_request.creating().then_some(copy::REVIEW_UNSENT_CREATING_PULL_REQUEST);
+        let typed = comment.into_iter().chain(pull_request).chain(text);
+        work.hold(typed.chain(creating).chain(prompts));
         work
     }
 

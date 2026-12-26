@@ -74,6 +74,7 @@ pub struct PullRequestOffer {
     pub title: String,
     pub body: String,
     pub labels: std::result::Result<Vec<String>, String>,
+    pub template_failure: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,9 +99,19 @@ pub struct HeadChoice {
 
 pub(crate) struct Text {
     title: String,
-    pub(crate) body: String,
+    body: String,
     bases: Vec<String>,
     head_state: HeadState,
+    template_failure: Option<Error>,
+}
+
+impl Text {
+    pub(crate) fn description(self) -> Result<String> {
+        match self.template_failure {
+            Some(failure) => Err(failure),
+            None => Ok(self.body),
+        }
+    }
 }
 
 struct Server<'a> {
@@ -277,6 +288,7 @@ pub async fn offer_pull_request(
         title: text.title,
         body: text.body,
         labels,
+        template_failure: text.template_failure.map(|failure| failure.to_string()),
     }))
 }
 
@@ -339,15 +351,20 @@ pub(crate) fn offered_text(
         .map(|(name, _)| (*name).to_owned())
         .collect();
     let Some(base_oid) = base.and_then(|base| tip(&bases_published, base)) else {
-        return Ok(Text { title: branch_title(head), body: String::new(), bases, head_state });
+        let title = branch_title(head);
+        let body = String::new();
+        return Ok(Text { title, body, bases, head_state, template_failure: None });
     };
     let messages = match walker.merge_base(&base_oid, &head_oid)? {
         Some(common) => commit_messages(path, &common, &head_oid)?,
         None => Vec::new(),
     };
-    let template = pull_request_template(path, &base_oid, kind)?;
+    let (template, template_failure) = match pull_request_template(path, &base_oid, kind) {
+        Ok(template) => (template, None),
+        Err(failure) => (None, Some(failure)),
+    };
     let (title, body) = pull_request_text(head, &messages, template);
-    Ok(Text { title, body, bases, head_state })
+    Ok(Text { title, body, bases, head_state, template_failure })
 }
 
 fn published_on<'a>(refs: &'a [BranchRef], remote: &str) -> Vec<(&'a str, &'a str)> {

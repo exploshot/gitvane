@@ -159,22 +159,19 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         new: NewPullRequest,
-    ) -> RuntimeFuture<PullRequestSubmission> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
-            submit_pull_request(environment.provider(), repository, &new).await
-        })
-    }
-
-    pub fn request_for_pull_request(
-        &self,
-        repository: ProviderRepository,
-        number: u64,
         requests: PullRequestRequests,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<(PullRequestSubmission, Result<()>)> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
-            request_on_provider(environment.provider(), repository, number, &requests).await
+            let provider = environment.provider();
+            let submission = submit_pull_request(provider, repository.clone(), &new).await?;
+            let asked = match &submission {
+                PullRequestSubmission::Opened(number) if !requests.is_empty() => {
+                    request_on_provider(provider, repository, *number, &requests).await
+                }
+                _ => Ok(()),
+            };
+            Ok((submission, asked))
         })
     }
 

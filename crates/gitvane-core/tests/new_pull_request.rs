@@ -1,6 +1,9 @@
 use std::path::Path;
 
 use gitvane_core::new_pull_request::{may_have_been_created, pull_request_template};
+use gitvane_core::repository_provider_links::{
+    published_snapshot, snapshot_remote_branch_review_at,
+};
 use shared_errors::{DispatchPhase, Error};
 use shared_types::provider::ProviderKind;
 
@@ -55,4 +58,18 @@ fn only_an_unanswered_request_may_have_created_a_pull_request() {
     assert!(may_have_been_created(&sent(answered(502))));
     assert!(!may_have_been_created(&sent(answered(422))));
     assert!(!may_have_been_created(&Error::ProviderAccountNotConnected));
+}
+
+#[test]
+fn a_branch_that_was_never_pushed_is_said_to_need_a_push() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = git2::Repository::init(directory.path()).expect("repository");
+    commit(&repository, &[("file", "text")]);
+    repository.remote("origin", "https://github.com/owner/name.git").expect("remote");
+    let missing = "refs/remotes/origin/feature";
+
+    let outcome = snapshot_remote_branch_review_at(repository.path(), missing.to_owned());
+    let refused = published_snapshot(outcome.expect("outcome"), missing).expect_err("refused");
+
+    assert!(refused.to_string().contains("`gv push origin feature`"), "{refused}");
 }

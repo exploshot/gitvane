@@ -7,6 +7,7 @@ use std::time::Duration;
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
+use gitvane_gpui::model::QuitAgreement;
 use gitvane_gpui::quit::{
     CacheSettler, QUIT_DRAIN_OPERATION, QuitApplication, QuitGate, QuitStep, drain, install,
     route_window_close_through_drain,
@@ -157,4 +158,16 @@ fn a_quit_waits_for_the_running_checkout_to_finish() {
     release.send(()).expect("release");
     tokio.block_on(quitting).expect("drained");
     tokio.block_on(checkout).expect("joined").expect("the checkout completed");
+}
+
+#[test]
+fn an_agreement_to_quit_is_gone_once_the_quit_did_not_happen() {
+    let mut agreement = QuitAgreement::default();
+    assert!(agreement.asks());
+    agreement.give();
+    assert!(!agreement.asks() && !agreement.ending());
+    agreement.withdraw();
+    assert!(agreement.asks());
+    agreement.end();
+    assert!(agreement.ending() && !agreement.asks());
 }

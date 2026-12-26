@@ -2433,6 +2433,31 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn mutate_all_stoppable(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) -> RuntimeFuture<Vec<MutationResult>> {
+        self.on_session(move |session| async move {
+            let mut results = Vec::with_capacity(operations.len());
+            for operation in operations {
+                let stop = Arc::clone(&stop);
+                results.push(session.mutate_stoppable(path.clone(), operation, stop).await?);
+            }
+            let (store, worktree) = (session.store(), path.to_str().map(str::to_owned));
+            if let Some(worktree) = worktree {
+                let cleared = run_blocking(PANE_LAYOUT_OPERATION, move || {
+                    store::put_commit_draft(&store, &worktree, None)
+                });
+                if let Err(error) = cleared.await {
+                    tracing::warn!(%error, "the committed message is still stored");
+                }
+            }
+            Ok(results)
+        })
+    }
+
     pub fn mutate_each(
         &self,
         path: PathBuf,

@@ -1,13 +1,16 @@
-use gpui::{AnyElement, Context};
+use std::path::Path;
+
+use gpui::{AnyElement, App, Context, WeakEntity};
 use shared_errors::{Error, UndoRejection};
 use shared_types::{UndoRequest, UndoStep};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-use super::{RepositoryState, RepositoryView};
+use super::operations::push_note;
+use super::{OpenRepositories, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::messages::MessageSeverity;
-use crate::model::{UndoConfirmation, undo_request};
+use crate::model::{Listing, UndoConfirmation, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
@@ -33,6 +36,7 @@ impl RepositoryView {
     }
 
     pub(super) fn start_undo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        self.note_undo_waits(cx);
         if !self.undo_available() || self.undo.confirmation.is_some() {
             return;
         }
@@ -51,10 +55,38 @@ impl RepositoryView {
         } else if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
         {
             Some(copy::UNDO_OPERATION_IN_PROGRESS)
+        } else if self.commit_stop.is_some() {
+            Some(copy::UNDO_WAITS_FOR_COMMIT)
         } else if self.undo.busy || self.ref_actions_pending() {
             Some(copy::UNDO_BUSY)
         } else {
             None
+        }
+    }
+
+    fn commit_running_here(&self, cx: &App) -> bool {
+        if self.commit_stop.is_some() {
+            return true;
+        }
+        let RepositoryState::Ready(data) = &self.state else {
+            return false;
+        };
+        let Listing::Listed(worktrees) = &data.worktrees else {
+            return false;
+        };
+        cx.try_global::<OpenRepositories>().is_some_and(|open| {
+            worktrees
+                .iter()
+                .map(|worktree| Path::new(&worktree.path))
+                .filter(|path| *path != self.path)
+                .filter_map(|path| open.0.get(path).and_then(WeakEntity::upgrade))
+                .any(|view| view.read(cx).commit_stop.is_some())
+        })
+    }
+
+    fn note_undo_waits(&self, cx: &mut Context<Self>) {
+        if self.commit_running_here(cx) {
+            push_note(&self.messages, copy::UNDO_WAITS_FOR_COMMIT, None, cx);
         }
     }
 
@@ -102,6 +134,7 @@ impl RepositoryView {
     }
 
     fn run_undo(&mut self, confirmation: UndoConfirmation, cx: &mut Context<Self>) {
+        self.note_undo_waits(cx);
         let redo = confirmation.redo;
         let operation = if redo {
             MutationOperation::Redo { request: confirmation.request.clone() }

@@ -13,6 +13,7 @@ use shared_types::{
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
+use crate::commit_drafts::CommitDraft;
 use crate::dependency_inventory_cache::CachedDependencyInventory;
 use crate::sql::review_analysis_records::{
     StoredReviewAnalysis, StoredReviewAnalysisChunk, StoredReviewAnalysisSection,
@@ -136,6 +137,9 @@ pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
 
 pub const AI_HELP_PAID_USE: Keyspace<String> =
     Keyspace::new("durable.ai_help_paid_use", &[0x30, 0x09], 1, DurabilityClass::Synced);
+
+pub const COMMIT_DRAFTS: Keyspace<CommitDraft> =
+    Keyspace::new("durable.commit_drafts", &[0x30, 0x0E], 1, DurabilityClass::Synced);
 
 pub const CONFLICT_CHOICES: Keyspace<String> =
     Keyspace::new("durable.conflict_choices", &[0x30, 0x0D], 1, DurabilityClass::Synced);
@@ -893,6 +897,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AI_HELP_SETTINGS.descriptor(),
         AI_HELP_CONSENT.descriptor(),
         AI_HELP_PAID_USE.descriptor(),
+        COMMIT_DRAFTS.descriptor(),
         CONFLICT_CHOICES.descriptor(),
         AUTOMATIC_REVIEW_DEFAULTS.descriptor(),
         AUTOMATIC_REVIEW_REPOSITORIES.descriptor(),
@@ -1125,6 +1130,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AI_HELP_SETTINGS.prefix(),
     AI_HELP_CONSENT.prefix(),
     AI_HELP_PAID_USE.prefix(),
+    COMMIT_DRAFTS.prefix(),
     CONFLICT_CHOICES.prefix(),
     AUTOMATIC_REVIEW_DEFAULTS.prefix(),
     AUTOMATIC_REVIEW_REPOSITORIES.prefix(),

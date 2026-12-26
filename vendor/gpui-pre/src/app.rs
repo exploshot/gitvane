@@ -2844,6 +2844,21 @@ impl App {
         self.actions.documentation()
     }
 
+    /// Register the question asked before the system ends the application.
+    /// Returning false keeps it running; only macOS asks.
+    pub fn on_should_terminate(&self, mut callback: impl FnMut(&mut App) -> bool + 'static) {
+        let this = self.this.clone();
+        self.platform.on_should_terminate(Box::new(move || {
+            let Some(app) = this.upgrade() else {
+                return true;
+            };
+            match app.try_borrow_mut() {
+                Ok(mut app) => callback(&mut app),
+                Err(_) => false,
+            }
+        }));
+    }
+
     /// Register a callback to be invoked when the application is about to quit.
     /// It is not possible to cancel the quit event at this point.
     pub fn on_app_quit<Fut>(

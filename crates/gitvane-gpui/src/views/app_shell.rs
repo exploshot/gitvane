@@ -936,6 +936,7 @@ impl AppShell {
         self.settings = Some(settings);
         self.agents = Some(agents);
         self.store = Some(store_handle);
+        Self::ask_before_termination(cx);
         cx.on_app_quit(|shell, _| {
             shell.write_session_before_quit();
             std::future::ready(())

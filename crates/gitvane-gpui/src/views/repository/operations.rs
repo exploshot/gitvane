@@ -881,7 +881,6 @@ impl RepositoryView {
                         });
                         let completed = matches!(outcome, OperationOutcome::Completed);
                         if completed
-                            && retry_path == view.path
                             && retry_operations.iter().any(|operation| {
                                 matches!(
                                     operation,
@@ -889,7 +888,7 @@ impl RepositoryView {
                                 )
                             })
                         {
-                            view.composer.reset_commit();
+                            view.forget_committed_message(&retry_path, cx);
                         }
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                         if completed {

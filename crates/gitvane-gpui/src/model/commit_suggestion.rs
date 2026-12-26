@@ -177,6 +177,18 @@ impl CommitSuggestionModel {
         Some(typed)
     }
 
+    pub fn swap_replaced(
+        &mut self,
+        incoming: Option<Vec<ComposerSnapshot>>,
+    ) -> Vec<ComposerSnapshot> {
+        let outgoing = std::mem::take(&mut self.typed);
+        self.committed();
+        if let Some(typed) = incoming {
+            self.typed = typed;
+        }
+        outgoing
+    }
+
     pub fn committed(&mut self) {
         self.flow.cancel();
         let flow = self.flow;

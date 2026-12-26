@@ -776,6 +776,7 @@ pub(crate) fn commit_index_at(
     };
     before_move(oid)?;
     move_head(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
+    let held = crate::git_environment::hold_process_stop();
     match crate::tree_merge::rerere::run(repo, policy) {
         Ok(messages) => {
             for message in messages {
@@ -787,7 +788,9 @@ pub(crate) fn commit_index_at(
     }
     crate::operation_state::clear_branch_state(repo, policy, !retains_auto_merge(request.kind))?;
     if request.hooks.post_commit {
-        hooks.run(HookName::PostCommit, Vec::new(), None, false)?;
+        crate::git_environment::with_process_stop(held.stop(), || {
+            hooks.run(HookName::PostCommit, Vec::new(), None, false)
+        })?;
     }
     if matches!(request.kind, CommitKind::Amend) {
         let old = expected.ok_or_else(|| failure("cannot amend an unborn HEAD"))?;

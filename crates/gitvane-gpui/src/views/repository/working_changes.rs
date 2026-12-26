@@ -1,5 +1,9 @@
+use crate::jobs::{JobTracking, is_user_cancelled, spawn_tracked_with};
 use gitvane_core::remote_routing::is_outcome_unknown;
+use gpui::App;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
@@ -323,63 +327,105 @@ impl RepositoryView {
         let path = self.shown_path();
         let retry_operations = operations.clone();
         let before = self.rewritten_from(&path, &operations);
-        let running = self.runtime.mutate_all(path.clone(), operations);
-        self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
-            view.load_undo_steps(cx);
-            let current = target == WorkingTarget::Current || view.inspects(&path);
-            if current {
-                view.working_model_mut(target).finish();
+        let mut tracking = JobTracking::finished();
+        let running = match action {
+            Some(_) => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.commit_stop = Some(Arc::clone(&stop));
+                if workers::remote_endpoint(&path).is_none() {
+                    let asked = Arc::clone(&stop);
+                    let cancel = move |_: u64, _: &mut App| asked.store(true, Ordering::Release);
+                    tracking.canceller = Some(Rc::new(cancel));
+                }
+                self.runtime.mutate_all_stoppable(path.clone(), operations, stop)
             }
-            match outcome {
-                Ok(results) => {
-                    view.report_stage_warnings(&results, cx);
-                    for result in &results {
-                        if let MutationResult::CreateSplitCommits(outcome) = result {
-                            view.report_split(outcome, cx);
-                            view.reload(cx);
+            None => self.runtime.mutate_all(path.clone(), operations),
+        };
+        let (drafts, committed) = (Rc::clone(&self.drafts), action.map(|_| path.clone()));
+        let sent = self.composer.stored_draft();
+        let running = async move {
+            let outcome = running.await;
+            if outcome.is_ok()
+                && let Some(committed) = committed
+            {
+                drafts.borrow_mut().note_committed(&committed, sent);
+            }
+            outcome
+        };
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        spawn_tracked_with(
+            jobs,
+            messages,
+            Some(job),
+            tracking,
+            running,
+            cx,
+            move |view, outcome, cx| {
+                let stopped = action.is_some()
+                    && view.commit_stop.take().is_some_and(|stop| stop.load(Ordering::Acquire));
+                view.load_undo_steps(cx);
+                let current = target == WorkingTarget::Current || view.inspects(&path);
+                if current {
+                    view.working_model_mut(target).finish();
+                }
+                match outcome {
+                    Ok(results) => {
+                        view.report_stage_warnings(&results, cx);
+                        for result in &results {
+                            if let MutationResult::CreateSplitCommits(outcome) = result {
+                                view.report_split(outcome, cx);
+                                view.reload(cx);
+                            }
                         }
+                        if let Some(capture) = discard_capture(&results) {
+                            view.announce_discard(
+                                discard_summary(&retry_operations).text(),
+                                &capture,
+                                path.clone(),
+                                cx,
+                            );
+                        }
+                        let mut action = action;
+                        if stopped {
+                            let line = copy::COMMIT_MADE_BEFORE_CANCEL;
+                            push_note(&view.messages, line, None, cx);
+                            action = Some(ComposerAction::Commit);
+                        }
+                        view.finish_mutation(action, path, cx);
+                        view.announce_branches_above(before, cx);
                     }
-                    if let Some(capture) = discard_capture(&results) {
-                        view.announce_discard(
-                            discard_summary(&retry_operations).text(),
-                            &capture,
+                    Err(error) if is_outcome_unknown(&error) => {
+                        let line = if action.is_some() {
+                            copy::outcome_unknown(job)
+                        } else {
+                            view.refresh_working(cx);
+                            copy::outcome_unknown_files(job)
+                        };
+                        view.warn(line, Some(error.to_string()), cx);
+                    }
+                    Err(error) if is_user_cancelled(&error) => view.refresh_working(cx),
+                    Err(error) => {
+                        let prompt = save_required_mutation(
+                            &error,
+                            job,
+                            failure,
+                            &retry_operations,
+                            follow,
                             path.clone(),
-                            cx,
                         );
-                    }
-                    view.finish_mutation(action, path, cx);
-                    view.announce_branches_above(before, cx);
-                }
-                Err(error) if is_outcome_unknown(&error) => {
-                    let line = if action.is_some() {
-                        copy::outcome_unknown(job)
-                    } else {
-                        view.refresh_working(cx);
-                        copy::outcome_unknown_files(job)
-                    };
-                    view.warn(line, Some(error.to_string()), cx);
-                }
-                Err(error) => {
-                    let prompt = save_required_mutation(
-                        &error,
-                        job,
-                        failure,
-                        &retry_operations,
-                        follow,
-                        path.clone(),
-                    );
-                    let prompt = prompt.map(|prompt| DiscardSaveRequired { action, ..prompt });
-                    match (current || action.is_some(), prompt) {
-                        (true, Some(prompt)) if view.discard_prompt.is_none() => {
-                            view.open_discard_prompt(prompt, cx)
+                        let prompt = prompt.map(|prompt| DiscardSaveRequired { action, ..prompt });
+                        match (current || action.is_some(), prompt) {
+                            (true, Some(prompt)) if view.discard_prompt.is_none() => {
+                                view.open_discard_prompt(prompt, cx)
+                            }
+                            (true, _) => view.fail_mutation(failure, action, error, cx),
+                            (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
+                            (false, None) => {}
                         }
-                        (true, _) => view.fail_mutation(failure, action, error, cx),
-                        (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
-                        (false, None) => {}
                     }
                 }
-            }
-        });
+            },
+        );
     }
 
     fn report_stage_warnings(&mut self, results: &[MutationResult], cx: &mut Context<Self>) {
@@ -414,9 +460,11 @@ impl RepositoryView {
     ) {
         match action {
             Some(action) => {
-                self.composer.reset_commit();
-                self.cancel_commit_suggestion(cx);
-                self.commit_suggestion.committed();
+                if self.shown_path() == path {
+                    self.composer.reset_commit();
+                    self.cancel_commit_suggestion(cx);
+                    self.commit_suggestion.committed();
+                }
                 self.reload(cx);
                 if self.inspects(&path) {
                     self.load_working(WorkingTarget::Inspected, cx);

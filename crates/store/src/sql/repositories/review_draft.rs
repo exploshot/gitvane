@@ -129,6 +129,7 @@ pub(crate) fn stage_follow_base(
     writes: &mut WriteSet,
     id: &RecordId,
     base_oid: &CommitOid,
+    stale_old_side: bool,
     updated_at: i64,
 ) -> Result<()> {
     let Some(stored) = find_stored(snapshot, id)? else {
@@ -138,7 +139,9 @@ pub(crate) fn stage_follow_base(
         return Ok(());
     }
     for mut comment in draft_comment::stored_for_draft(snapshot, id)? {
-        if comment.comment.side == DiffSide::Original && comment.anchor_state == AnchorState::Fresh
+        if stale_old_side
+            && comment.comment.side == DiffSide::Original
+            && comment.anchor_state == AnchorState::Fresh
         {
             comment.anchor_state = AnchorState::Stale;
             comment.comment.updated_at = updated_at;

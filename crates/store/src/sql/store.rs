@@ -71,8 +71,9 @@ use crate::sql::pull_request_sync::{
     self, PullRequestSyncScope, PullRequestSyncState, ReviewAnalysisEffect,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    CommentPlacement, DraftCommentRecord, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment,
 };
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
@@ -668,10 +669,12 @@ pub(crate) fn follow_review_draft_base(
     engine: &DurableEngine,
     id: &RecordId,
     base_oid: &CommitOid,
+    stale_old_side: bool,
     updated_at: i64,
 ) -> Result<()> {
     engine.update(|snapshot, writes| {
-        review_draft::stage_follow_base(snapshot, writes, id, base_oid, updated_at)
+        let stale = stale_old_side;
+        review_draft::stage_follow_base(snapshot, writes, id, base_oid, stale, updated_at)
     })
 }
 
@@ -679,11 +682,7 @@ pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    context_hash: &str,
-    relocated_at: i64,
+    placement: &CommentPlacement,
 ) -> Result<bool> {
     engine.update(|snapshot, writes| {
         draft_comment::stage_relocate_if_current(
@@ -691,13 +690,7 @@ pub(crate) fn relocate_draft_comment_if_current(
             writes,
             expected_draft,
             expected_comment,
-            draft_comment::CommentPlacement {
-                line_start,
-                line_end,
-                anchor_head_oid,
-                context_hash,
-                updated_at: relocated_at,
-            },
+            placement,
         )
     })
 }

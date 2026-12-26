@@ -500,6 +500,7 @@ pub async fn run(
             let connection =
                 linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let common = local.admission()?.common().to_path_buf();
+            super::review_lifecycle::fetch_base(&sql, local, &request.review_draft_id).await?;
             let sql = Arc::clone(&sql);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {

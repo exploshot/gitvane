@@ -93,6 +93,7 @@ pub fn failure_detail(error: &Error) -> String {
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED
                 || reason == copy::REVIEW_DRAFT_APPROVAL_ON_FILE
                 || reason.starts_with(copy::REVIEW_DRAFT_EDIT_GONE)
+                || reason.starts_with(copy::REVIEW_DRAFT_BASE_UNFETCHED)
                 || reason.starts_with(copy::REVIEW_DRAFT_STALE_UNDECIDED) =>
         {
             return reason.clone();

@@ -21,6 +21,7 @@ use workspace_runtime::blocking::run_blocking;
 pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Check them once they are placed on the new commits, then send again";
 pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file (gv: --on-file), or delete it";
 pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
+pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then reload the review (gv: fetch, then review draft reconcile)";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -650,8 +651,16 @@ async fn submit_held_review_draft(
 
     let approves_with_note =
         gitlab && !on_file.is_empty() && draft.verdict == store::ReviewDraftVerdict::Approved;
-    let allowed =
-        refuse_unchosen(&stored_comments, on_file).and_then(|()| match approves_with_note {
+    let allowed = base_unfetched(store, &draft, &stored_comments)
+        .await
+        .and_then(|unfetched| {
+            let undecided = match unfetched {
+                true => REVIEW_DRAFT_BASE_UNFETCHED,
+                false => REVIEW_DRAFT_STALE_UNDECIDED,
+            };
+            refuse_unchosen(&stored_comments, on_file, undecided)
+        })
+        .and_then(|()| match approves_with_note {
             true => Err(refused(REVIEW_DRAFT_APPROVAL_ON_FILE)),
             false => Ok(()),
         });
@@ -727,7 +736,11 @@ async fn return_to_drafting(
         })
 }
 
-fn refuse_unchosen(stored: &[store::StoredDraftComment], on_file: &[String]) -> Result<(), Error> {
+fn refuse_unchosen(
+    stored: &[store::StoredDraftComment],
+    on_file: &[String],
+    undecided_reason: &str,
+) -> Result<(), Error> {
     let stale =
         |comment: &&store::StoredDraftComment| comment.anchor_state == store::AnchorState::Stale;
     let chosen = |comment: &store::StoredDraftComment| {
@@ -748,7 +761,7 @@ fn refuse_unchosen(stored: &[store::StoredDraftComment], on_file: &[String]) -> 
     match undecided.is_empty() {
         true => Ok(()),
         false => Err(Error::Validation {
-            reason: format!("{REVIEW_DRAFT_STALE_UNDECIDED}: {}", undecided.join(", ")),
+            reason: format!("{undecided_reason}: {}", undecided.join(", ")),
         }),
     }
 }
@@ -762,12 +775,8 @@ async fn outgoing(
         stored.into_iter().partition(|stored| stored.anchor_state == store::AnchorState::Stale);
     let mut sections = Vec::from_iter((!draft.body.is_empty()).then(|| draft.body.clone()));
     if !filed.is_empty() {
-        let id = draft.local_repository_id.clone();
-        let repository = store.find_repository(id).await?.ok_or_else(|| {
-            missing_record(REVIEW_DRAFTS.name(), REVIEW_DRAFT_CHECKOUT_MISSING.to_owned())
-        })?;
-        let workdir = repository.canonical_git_dir.as_str();
-        sections.extend(file_notes(workdir, draft.base_oid.as_str(), &filed)?);
+        let workdir = draft_workdir(store, draft).await?;
+        sections.extend(file_notes(&workdir, draft.base_oid.as_str(), &filed)?);
     }
     Ok((sections.join("\n\n"), provider_comments(inline)?))
 }
@@ -1021,6 +1030,17 @@ impl AnchorReconciliationPlan {
             .collect()
     }
 
+    fn misses_base(&self, workdir: &str) -> Result<bool, Error> {
+        let removed = self.anchors.iter().any(|planned| {
+            matches!(planned, PlannedAnchor::Stale { request, .. }
+                if request.side == shared_types::DiffSide::Old)
+        });
+        match &self.base_tip {
+            Some(tip) if removed => Ok(!holds_commit(workdir, tip)?),
+            _ => Ok(false),
+        }
+    }
+
     fn place(&mut self, workdir: &str) -> Result<(), Error> {
         if self.stale_requests().is_empty() {
             return Ok(());
@@ -1251,15 +1271,18 @@ pub async fn apply_review_draft_anchors(
         let relocated_end =
             i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
         let anchor_head_oid = expected_draft.head_oid.clone();
+        let placement = store::CommentPlacement {
+            line_start: relocated_start,
+            line_end: relocated_end,
+            anchor_head_oid,
+            context_hash: anchor.context_hash,
+            updated_at: relocated_at,
+        };
         let updated = store
             .relocate_draft_comment_if_current(
                 expected_draft.clone(),
                 stored_comment.clone(),
-                relocated_start,
-                relocated_end,
-                anchor_head_oid,
-                anchor.context_hash,
-                relocated_at,
+                placement,
             )
             .await?;
         if !updated {
@@ -1477,13 +1500,53 @@ pub async fn follow_recorded_head(
             .advance_pull_request_head(draft.pull_request_id, record.head_oid, observed_at)
             .await?;
     }
-    match record.base_oid {
-        Some(base) if base != draft.base_oid => {
-            store.follow_review_draft_base(draft.id, base, clock.unix_seconds()?).await?;
-            Ok(Some(draft.base_oid.as_str().to_owned()))
-        }
-        _ => Ok(None),
+    let Some(base) = record.base_oid.filter(|base| *base != draft.base_oid) else {
+        return Ok(None);
+    };
+    let workdir = draft_workdir(store, &draft).await?;
+    let head = record.head_oid.as_str();
+    let moved = merge_base_moved(&workdir, draft.base_oid.as_str(), base.as_str(), head)?;
+    store.follow_review_draft_base(draft.id, base, moved, clock.unix_seconds()?).await?;
+    Ok(Some(draft.base_oid.as_str().to_owned()))
+}
+
+fn merge_base_moved(workdir: &str, before: &str, after: &str, head: &str) -> Result<bool, Error> {
+    let history =
+        git_engine::StackRepository::open(workdir, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let shared = history.merge_base(before, head)?;
+    Ok(shared.is_none() || shared != history.merge_base(after, head)?)
+}
+
+async fn draft_workdir(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+) -> Result<String, Error> {
+    let repository =
+        store.find_repository(draft.local_repository_id.clone()).await?.ok_or_else(|| {
+            missing_record(REVIEW_DRAFTS.name(), REVIEW_DRAFT_CHECKOUT_MISSING.to_owned())
+        })?;
+    Ok(repository.canonical_git_dir.as_str().to_owned())
+}
+
+fn holds_commit(workdir: &str, oid: &str) -> Result<bool, Error> {
+    Ok(git_engine::RevisionBlobSource::open(workdir)?.commit_time(oid)?.is_some())
+}
+
+fn stale_on_removed_line(stored: &store::StoredDraftComment) -> bool {
+    stored.anchor_state == store::AnchorState::Stale
+        && stored.comment.side == store::DiffSide::Original
+}
+
+async fn base_unfetched(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+    stored: &[store::StoredDraftComment],
+) -> Result<bool, Error> {
+    if !stored.iter().any(stale_on_removed_line) {
+        return Ok(false);
     }
+    let workdir = draft_workdir(store, draft).await?;
+    Ok(!holds_commit(&workdir, draft.base_oid.as_str())?)
 }
 
 pub async fn settle_review_draft(
@@ -1513,14 +1576,17 @@ pub async fn settle_review_draft(
     }
     plan.commented_on(commented_base);
     let workdir = workdir.to_owned();
-    let (plan, validated) = run_blocking(SETTLE_OPERATION, move || {
+    let (plan, validated, unfetched) = run_blocking(SETTLE_OPERATION, move || {
+        let unfetched = plan.misses_base(&workdir)?;
         let validated = resolve_planned_review_draft_anchors(&workdir, &mut plan)?;
-        Ok((plan, validated))
+        Ok((plan, validated, unfetched))
     })
     .await?;
     match apply_review_draft_anchors(store, plan, validated, clock).await {
         Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
-        applied => applied.map(drop),
+        Err(error) => Err(error),
+        Ok(_) if unfetched => Err(refused(REVIEW_DRAFT_BASE_UNFETCHED)),
+        Ok(_) => Ok(()),
     }
 }
 

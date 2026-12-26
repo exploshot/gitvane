@@ -5,6 +5,7 @@ use gitvane_core::cli_provider::{
     recover_interrupted_submission_for_checkout_impl, require_draft_comment_for_checkout_impl,
     require_draft_for_checkout_impl,
 };
+use gitvane_core::review_checkout::fetch_recorded_base;
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
@@ -17,13 +18,14 @@ use shared_errors::{Error, ErrorClass};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, ReviewDraftReconciliationStatus, SubmitReviewDraftRequest,
 };
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
 use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::{Local, REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 
 use super::review::parse_payload;
@@ -79,6 +81,17 @@ pub enum DraftLifecycleCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
     },
+}
+
+pub(super) async fn fetch_base(
+    sql: &Arc<store::SqlStore>,
+    local: &Local,
+    review_draft_id: &str,
+) -> Result<(), Failure> {
+    let session =
+        DashboardSession::open_admitted(Arc::clone(sql), local.scope(), local.mutation_gate())?;
+    let path = local.path().to_path_buf();
+    Ok(fetch_recorded_base(&session, sql, path, review_draft_id).await?)
 }
 
 pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Output, Failure> {
@@ -207,6 +220,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             if settled { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
         }
         DraftLifecycleCommand::Reconcile { review_draft_id } => {
+            fetch_base(&sql, local, &review_draft_id).await?;
             let sql = Arc::clone(&sql);
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {

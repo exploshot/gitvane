@@ -12,10 +12,10 @@ use gitvane_core::cli_provider::{
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
-    REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider, ReviewProviderFuture,
-    change_review_draft_impl, load_review_draft_impl, reconcile_review_draft_submission_impl,
-    save_review_draft_impl, settle_review_draft, submit_review_draft_impl,
-    submit_review_draft_on_file,
+    REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider,
+    ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
+    reconcile_review_draft_submission_impl, save_review_draft_impl, settle_review_draft,
+    submit_review_draft_impl, submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
@@ -531,6 +531,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
 const OTHER_PATH: &str = "src/other.rs";
 const OTHER_TEXT: &str = "same\n";
 const OTHER_CHANGED_TEXT: &str = "same\nmore\n";
+const UNFETCHED_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const REMOVED_TEXT: &str = "keep\nalso\n";
 const MERGED_TEXT: &str = "top\nkeep\nalso\n";
 const BASE_TEXT: &str = "keep\ngone\nalso\n";
@@ -723,7 +724,11 @@ async fn removed_line_comments_move_only_with_a_matching_base_and_head() {
     change_review_draft_impl(&sql, &SystemClock, place, change).await.expect("comment");
     let id = pull_request_id.as_str();
 
-    for (recorded_head, recorded_base, line) in [(&merged, &target, 3), (&merged, &base, 2)] {
+    fixture.repo.set_head_detached(git2::Oid::from_str(&target).expect("oid")).expect("target");
+    let advanced = committed(&fixture.repo, MOVED_BASE_TEXT);
+    for (recorded_head, recorded_base, line) in
+        [(&merged, &target, 3), (&merged, &advanced, 3), (&merged, &base, 2)]
+    {
         record_pair(&sql, &pull_request_id, recorded_head, recorded_base).await;
         settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&merged))
             .await
@@ -734,4 +739,10 @@ async fn removed_line_comments_move_only_with_a_matching_base_and_head() {
         let comment = &draft.comments[0];
         assert_eq!((comment.line_start, comment.anchor_state), (line, AnchorStateDto::Fresh));
     }
+    record_pair(&sql, &pull_request_id, &merged, UNFETCHED_OID).await;
+    let waiting = settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&merged)).await;
+    assert!(matches!(
+        waiting,
+        Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_BASE_UNFETCHED
+    ));
 }

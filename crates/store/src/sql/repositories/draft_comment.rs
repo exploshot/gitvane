@@ -5,7 +5,9 @@ use shared_errors::{Error, Result};
 use crate::engine::{DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS, RecordKey, Snapshot, WriteSet};
 use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::{DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT};
-use crate::sql::records::{DraftCommentRecord, ReviewDraftRecord, StoredDraftComment};
+use crate::sql::records::{
+    CommentPlacement, DraftCommentRecord, ReviewDraftRecord, StoredDraftComment,
+};
 use crate::sql::repositories::review_draft;
 use crate::sql::types::{AnchorState, CommitOid, DiffSide, RecordId};
 
@@ -173,22 +175,13 @@ pub(crate) fn stage_delete_by_id(
     Ok(true)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct CommentPlacement<'a> {
-    pub(crate) line_start: i32,
-    pub(crate) line_end: i32,
-    pub(crate) anchor_head_oid: &'a CommitOid,
-    pub(crate) context_hash: &'a str,
-    pub(crate) updated_at: i64,
-}
-
-fn relocated(stored: StoredDraftComment, placement: CommentPlacement<'_>) -> StoredDraftComment {
+fn relocated(stored: StoredDraftComment, placement: &CommentPlacement) -> StoredDraftComment {
     StoredDraftComment {
         comment: DraftCommentRecord {
             line_start: placement.line_start,
             line_end: placement.line_end,
             anchor_head_oid: placement.anchor_head_oid.clone(),
-            context_hash: placement.context_hash.to_owned(),
+            context_hash: placement.context_hash.clone(),
             updated_at: placement.updated_at,
             ..stored.comment
         },
@@ -201,7 +194,7 @@ pub(crate) fn stage_relocate_if_current(
     writes: &mut WriteSet,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
-    placement: CommentPlacement<'_>,
+    placement: &CommentPlacement,
 ) -> Result<bool> {
     review_draft::ensure_content_mutable(snapshot, &expected_draft.id)?;
     let draft_matches = review_draft::find(snapshot, &expected_draft.id)?

@@ -6,7 +6,9 @@ use gitvane_core::review_analysis::{
     admitted_linked_review_repository, resolve_review_pull_request_id,
     resolve_review_repository_record,
 };
-use gitvane_core::review_checkout::{DraftSubmission, submit_review_draft_for_checkout};
+use gitvane_core::review_checkout::{
+    DraftSubmission, fetch_recorded_base, submit_review_draft_for_checkout,
+};
 use gitvane_core::review_drafts::{
     DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_HEAD_MOVED, change_review_draft_impl,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
@@ -88,9 +90,11 @@ async fn settle_drafts(
         }
     }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;
+    let fetched = fetch_recorded_base(&session, store, PathBuf::from(repo_path), &draft.id).await;
     settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head)
         .await
         .map_err(commit_missing)?;
+    fetched?;
     load_review_draft_impl(store, pull_request_id).await
 }
 
@@ -133,7 +137,11 @@ impl RepositoryRuntime {
             let (draft, unsettled) = match settled {
                 Ok(Some(settled)) => (Some(settled), None),
                 Ok(None) => (draft, None),
-                Err(error) => (draft, Some(error)),
+                Err(error) => {
+                    let kept =
+                        load_review_draft_impl(environment.store(), &binding.pull_request_id);
+                    (kept.await?, Some(error))
+                }
             };
             Ok(DraftSnapshot { binding: Some(binding), draft, unsettled })
         })

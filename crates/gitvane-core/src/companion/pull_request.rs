@@ -29,6 +29,7 @@ use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_DIFF_LINE_CHARACTERS, Right, Work, digest, rejected,
     sendable, text, within_budget,
 };
+use crate::new_pull_request::creation_outcome_unknown;
 use crate::provider_adapter::NewPullRequest;
 use crate::provider_commands::{
     get_provider_job_log_impl, get_provider_review_status_impl,
@@ -236,15 +237,12 @@ fn creation_failure(error: Error) -> Error {
         Error::Dispatch { source, .. } => source.as_ref(),
         other => other,
     };
-    let reason = match cause {
-        Error::Authentication { .. }
-        | Error::ProviderRefused { .. }
-        | Error::ProviderPermissionDenied { .. }
-        | Error::ProviderResponse { status_code: 400..=499, .. } => {
-            CompanionRejection::ReviewActionUnavailable
-        }
-        Error::RateLimited { .. } => CompanionRejection::ProviderBusy,
-        _ => CompanionRejection::OutcomeUnknown,
+    let reason = if creation_outcome_unknown(&error) {
+        CompanionRejection::OutcomeUnknown
+    } else if matches!(cause, Error::RateLimited { .. }) {
+        CompanionRejection::ProviderBusy
+    } else {
+        CompanionRejection::ReviewActionUnavailable
     };
     tracing::warn!(code = error.code(), "a pull request was not confirmed");
     rejected(reason)

@@ -140,6 +140,7 @@ mod multiplan_approval;
 mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
+mod new_pull_request_form;
 mod node_canvas;
 mod operations;
 mod outbox_conflicts;
@@ -550,6 +551,7 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
+pub use new_pull_request_form::{NewPullRequestAction, NewPullRequestForm};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_MIN_MARK_PX, MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge,

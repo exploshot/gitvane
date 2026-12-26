@@ -32,6 +32,7 @@ use crate::shortcuts::{
 };
 use ContextCommand as C;
 
+const REMOTE_REFERENCE_ROOT: &str = "refs/remotes/";
 const REMOTE_NAME_SEPARATOR: &str = "/";
 const REMOTE_HEAD_NAME: &str = "HEAD";
 const FIRST_MAINLINE_PARENT: u32 = 1;
@@ -568,7 +569,7 @@ pub enum ContextEffect {
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     ApplyPatch,
-    StartPullRequest { remote_ref_name: String, expected_oid: String },
+    StartPullRequest { branch: String, published: Option<(String, String)> },
     OpenReview(ReviewTarget),
     OpenReviewInBrowser(ReviewTarget),
     Pin(Option<String>),
@@ -892,9 +893,6 @@ fn blocked(
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
         }
-        (ContextTarget::Branch(_, context), C::StartPullRequest) => {
-            needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM)
-        }
         (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
             needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
         }
@@ -1000,6 +998,20 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         job: copy::JOB_APPLYING_PATCH,
         failure: copy::PATCH_APPLY_FAILED,
     }
+}
+
+fn published_pull_request(
+    remote_ref_name: String,
+    expected_oid: String,
+) -> Result<ContextEffect, OperationRefusal> {
+    let (_, branch) = remote_ref_name
+        .strip_prefix(REMOTE_REFERENCE_ROOT)
+        .and_then(|name| name.split_once('/'))
+        .ok_or(OperationRefusal::ActionUnsupported)?;
+    Ok(ContextEffect::StartPullRequest {
+        branch: branch.to_owned(),
+        published: Some((remote_ref_name, expected_oid)),
+    })
 }
 
 fn stash_effect(plan: ManagementPlan) -> ContextEffect {
@@ -1264,17 +1276,18 @@ fn effect_on_mainline(
         (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
             let remote_ref_name =
                 remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
-            ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() }
+            published_pull_request(remote_ref_name, sha.clone())?
         }
+        (
+            ContextTarget::Branch(branch, BranchContext { upstream: None, .. }),
+            C::StartPullRequest,
+        ) => ContextEffect::StartPullRequest { branch: branch.name.clone(), published: None },
         (
             ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
             C::StartPullRequest,
         )
         | (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
-            ContextEffect::StartPullRequest {
-                remote_ref_name: remote.full_name.clone(),
-                expected_oid: remote.target_sha.clone(),
-            }
+            published_pull_request(remote.full_name.clone(), remote.target_sha.clone())?
         }
         (_, C::PinToLeft) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;

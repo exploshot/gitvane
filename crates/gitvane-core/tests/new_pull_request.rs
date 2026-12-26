@@ -1,0 +1,56 @@
+use std::path::Path;
+
+use gitvane_core::new_pull_request::{creation_outcome_unknown, pull_request_template};
+use shared_errors::Error;
+use shared_types::provider::ProviderKind;
+
+fn commit(repository: &git2::Repository, files: &[(&str, &str)]) -> String {
+    let root = repository.workdir().expect("workdir").to_path_buf();
+    let mut index = repository.index().expect("index");
+    for (path, text) in files {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+        std::fs::write(&file, text).expect("write");
+        index.add_path(Path::new(path)).expect("add");
+    }
+    let tree = repository.find_tree(index.write_tree().expect("tree")).expect("find tree");
+    let author = git2::Signature::now("author", "author@example.com").expect("signature");
+    repository
+        .commit(Some("HEAD"), &author, &author, "templates", &tree, &[])
+        .expect("commit")
+        .to_string()
+}
+
+#[test]
+fn the_template_is_the_one_of_the_provider_read_from_the_commit_as_plain_text() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = git2::Repository::init(directory.path()).expect("repository");
+    let base = commit(
+        &repository,
+        &[
+            (".github/pull_request_template.md", "github\u{202e} text\n"),
+            (".gitlab/merge_request_templates/Default.md", "gitlab text\n"),
+        ],
+    );
+    std::fs::write(directory.path().join(".github/pull_request_template.md"), "edited")
+        .expect("edit");
+    let path = directory.path().to_str().expect("utf8");
+
+    let template = |kind| pull_request_template(path, &base, kind).expect("template");
+
+    assert_eq!(template(ProviderKind::GitHub).as_deref(), Some("github text\n"));
+    assert_eq!(template(ProviderKind::GitLab).as_deref(), Some("gitlab text\n"));
+    assert_eq!(template(ProviderKind::Forgejo).as_deref(), Some("github text\n"));
+}
+
+#[test]
+fn only_a_clear_refusal_allows_a_second_try() {
+    let answered = |status_code| Error::ProviderResponse {
+        provider: "github".to_owned(),
+        status_code,
+        detail: String::new(),
+    };
+
+    assert!(!creation_outcome_unknown(&answered(422)));
+    assert!(creation_outcome_unknown(&answered(502)));
+}

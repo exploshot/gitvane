@@ -1,4 +1,9 @@
 use super::*;
+use gitvane_core::new_pull_request::{
+    PullRequestOffer, PullRequestSubmission, offer_pull_request, submit_pull_request,
+};
+use gitvane_core::provider_adapter::NewPullRequest;
+use shared_types::provider::ProviderRepository;
 
 impl RepositoryRuntime {
     pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
@@ -124,6 +129,37 @@ impl RepositoryRuntime {
             let repository = repository_text(&path)?;
             let configured = tracker_bindings(&session, &issues, &path).await?;
             issues.preview_sources(repository, &issue_id, configured).await
+        })
+    }
+
+    pub fn offer_pull_request(
+        &self,
+        path: PathBuf,
+        head_branch: String,
+        base_branch: Option<String>,
+    ) -> RuntimeFuture<Option<PullRequestOffer>> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            let metadata = git_engine::repository_metadata(repository_text(&path)?)?;
+            offer_pull_request(
+                environment.store(),
+                environment.provider(),
+                (path, metadata.common().to_path_buf()),
+                head_branch,
+                base_branch,
+            )
+            .await
+        })
+    }
+
+    pub fn submit_pull_request(
+        &self,
+        repository: ProviderRepository,
+        new: NewPullRequest,
+    ) -> RuntimeFuture<PullRequestSubmission> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            submit_pull_request(environment.provider(), repository, &new).await
         })
     }
 

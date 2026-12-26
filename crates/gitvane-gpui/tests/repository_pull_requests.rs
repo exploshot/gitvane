@@ -1,3 +1,4 @@
+use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
 use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
 use gitvane_gpui::copy;
@@ -9,6 +10,7 @@ use gitvane_gpui::model::{
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
     ReviewVerdict, SavedField, SavedKind, SavedPullRequests, Suggestion, qualifier_names,
 };
+use gitvane_gpui::model::{NewPullRequestAction, NewPullRequestForm};
 use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
@@ -17,6 +19,7 @@ use gpui::{
 use pull_request_support::{FULL_PATH, NOW, pull_request};
 use shared_types::StaleRemoteUrl;
 use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
+use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
     PrReviewDecision, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
     PullRequestReviewerDisplayState,
@@ -808,6 +811,35 @@ fn scrolling_at_a_fixed_bottom_renews_only_one_bounded_search_round() {
         assert!(model.begin_search_walk().is_none());
         assert!(model.begin_scroll_page().is_none());
     }
+}
+
+#[test]
+fn an_unsure_answer_never_leads_to_a_second_pull_request() {
+    let offer = PullRequestOffer {
+        repository: ProviderRepository {
+            connection_id: "connection".to_owned(),
+            remote_id: "1".to_owned(),
+            full_path: "owner/name".to_owned(),
+            web_url: "https://example.com/owner/name".to_owned(),
+            can_write: true,
+        },
+        remote_name: "origin".to_owned(),
+        head_branch: "topic".to_owned(),
+        bases: vec!["main".to_owned()],
+        base_branch: "main".to_owned(),
+        title: "Topic".to_owned(),
+        body: String::new(),
+        push_needed: false,
+    };
+    let mut form = NewPullRequestForm::default();
+    form.receive(offer.clone());
+    assert!(form.begin_create().expect("complete").is_some());
+
+    form.settle(PullRequestSubmission::Unsure);
+    form.apply(&NewPullRequestAction::Cancel);
+    form.receive(offer);
+
+    assert!(form.begin_create().expect("complete").is_none());
 }
 
 #[test]

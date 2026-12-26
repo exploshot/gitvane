@@ -1,5 +1,6 @@
 use std::{path::PathBuf, rc::Rc};
 
+use crate::model::lost_unlisted;
 use gpui::{AnyElement, App, Context, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
 use shared_errors::{Error, Result};
@@ -238,8 +239,7 @@ impl RepositoryView {
                 own = *lost_total == 0;
                 has_comparison = true;
                 default_branch = *is_default_branch;
-                needs_expand =
-                    commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total;
+                needs_expand = lost_unlisted(commits, *lost_total);
                 rows = commits
                     .iter()
                     .map(|commit| {
@@ -255,7 +255,7 @@ impl RepositoryView {
                         button(
                             ButtonKind::Ghost,
                             "rejected-push-more",
-                            copy::rejected_push_more(total - commits.len()),
+                            copy::rejected_push_more(*total, commits.len()),
                             press_if(!self.rejected_push.pulling, move |_, _, cx| {
                                 expand.update(cx, |view, cx| {
                                     view.rejected_push.list_limit =
@@ -356,11 +356,6 @@ impl RepositoryView {
             Some(reason.clone())
         } else if self.rejected_push.protection == Ok(true) {
             Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
-        } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
-            comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
-        })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        {
-            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
         } else if has_comparison && default_branch == Some(true) {
             Some(copy::rejected_push_default_branch(
                 &request.remote_name,
@@ -376,6 +371,12 @@ impl RepositoryView {
                 .as_ref()
                 .err()
                 .map(|reason| copy::rejected_push_protection_unknown(reason))
+        } else if can_overwrite
+            && matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
+                comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
+            })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+        {
+            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
         } else if !can_pull {
             Some(copy::REJECTED_PUSH_NO_TARGET.to_owned())
         } else if own {

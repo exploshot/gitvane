@@ -713,6 +713,11 @@ pub(super) async fn delete_remote_branch(
 const LOSS_UNKNOWN: &str = "It is not known which remote commits an overwrite would drop.\n";
 const PULL_FIRST: &str = "To keep them, run gv pull and then gv push.\n";
 
+fn counted(count: usize) -> String {
+    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    if count > limit { format!("more than {limit}") } else { count.to_string() }
+}
+
 async fn explain_rejected_push(
     target: &Target,
     request: &PushRefspecRequest,
@@ -742,9 +747,16 @@ async fn rejected_push_text(
         RemoteCommitLoss::Unknown => text.push_str(LOSS_UNKNOWN),
         RemoteCommitLoss::Known { commits, total, lost_total } => {
             text.push_str(&format!(
-                "{total} commits are only on the remote, an overwrite would drop {lost_total}:\n"
+                "{} commits are only on the remote, an overwrite would drop {}:\n",
+                counted(*total),
+                counted(*lost_total)
             ));
-            for commit in commits.iter().filter(|commit| commit.would_be_lost) {
+            let lost = commits.iter().filter(|commit| commit.would_be_lost);
+            let listed = lost.clone().count();
+            if listed < *lost_total {
+                text.push_str(&format!("The first {listed} of them:\n"));
+            }
+            for commit in lost {
                 text.push_str(&format!(
                     "{}\t{}\t{}\n",
                     commit.oid,

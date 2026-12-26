@@ -12,11 +12,15 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::modal_focus::ModalFocus;
 use super::working_changes::commit_moment;
 use super::*;
-use crate::model::{AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel};
+use crate::model::{
+    AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, OperationKind, SplitAction, SplitModel,
+    SplitPlans,
+};
 use crate::organisms::{SplitHandler, SplitModal, ai_help_consent_dialog, split_modal};
 
 pub(super) struct SplitDialog {
     pub(super) model: Option<SplitModel>,
+    kept: SplitPlans,
     pub(super) modal: ModalFocus,
     open: bool,
     pub(super) creating: bool,
@@ -31,6 +35,7 @@ impl SplitDialog {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             model: None,
+            kept: SplitPlans::default(),
             modal: ModalFocus::new(cx),
             open: false,
             creating: false,
@@ -52,7 +57,15 @@ impl RepositoryView {
         self.split.open && matches!(self.state, RepositoryState::Ready(_))
     }
 
-    pub(super) fn open_split(&mut self, cx: &mut Context<Self>) {
+    pub fn open_split(&mut self, cx: &mut Context<Self>) {
+        if self.composer.amend() {
+            return push_note(&self.messages, copy::SPLIT_NOT_WHILE_AMENDING, None, cx);
+        }
+        if let Some(kind) = self.unfinished_operation() {
+            let merge = kind == OperationKind::Merge;
+            let line = copy::composer_unfinished_line(kind.job_label(), merge);
+            return push_note(&self.messages, line, None, cx);
+        }
         if !self.release_source(cx) {
             return;
         }
@@ -62,8 +75,10 @@ impl RepositoryView {
         self.cancel_split_suggestion();
         self.split.open = true;
         self.split.creating = false;
-        self.split.model = None;
-        self.split.path = self.shown_path();
+        let worktree = self.shown_path();
+        self.split.kept.keep(&self.split.path, self.split.model.take());
+        self.split.model = self.split.kept.resume(&worktree);
+        self.split.path = worktree;
         self.split.sequence += 1;
         self.split.modal.open();
         self.load_split(cx);
@@ -96,7 +111,11 @@ impl RepositoryView {
             }
             match outcome {
                 Ok(listing) => match &mut view.split.model {
-                    Some(model) => model.relist(listing),
+                    Some(model) => {
+                        if model.relist(listing) {
+                            push_note(&view.messages, copy::SPLIT_PLAN_RESET, None, cx);
+                        }
+                    }
                     None => {
                         view.split.model = Some(SplitModel::new(listing, view.composer.snapshot()));
                     }
@@ -172,6 +191,9 @@ impl RepositoryView {
                 Ok(outcome) => {
                     if current {
                         view.split.open = false;
+                        view.split.model = None;
+                    } else {
+                        view.split.kept.resume(&path);
                     }
                     view.report_split(&outcome, cx);
                 }

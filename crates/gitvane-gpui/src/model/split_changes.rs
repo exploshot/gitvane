@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use gitvane_core::split_suggestion::SplitSuggestion;
 use shared_errors::{CommitSuggestionRefusal, Error, Result};
@@ -189,6 +190,7 @@ pub struct SplitModel {
     next_key: u64,
     detailed: u64,
     suggested: Option<Suggested>,
+    touched: bool,
 }
 
 impl SplitModel {
@@ -203,12 +205,13 @@ impl SplitModel {
             next_key: 1,
             detailed: 0,
             suggested: None,
+            touched: false,
         }
     }
 
-    pub fn relist(&mut self, listing: SplitBlocks) {
+    pub fn relist(&mut self, listing: SplitBlocks) -> bool {
         if listing.fingerprint == self.listing.fingerprint {
-            return;
+            return false;
         }
         for card in &mut self.commits {
             card.blocks.clear();
@@ -219,6 +222,7 @@ impl SplitModel {
         self.selected.clear();
         self.suggested = None;
         self.listing = listing;
+        self.touched
     }
 
     pub fn can_undo_suggestion(&self) -> bool {
@@ -254,6 +258,7 @@ impl SplitModel {
             card
         }));
         self.suggested = Some(Suggested { before, applied: self.commits.clone() });
+        self.touched = true;
         self.selected.clear();
         Ok(())
     }
@@ -320,6 +325,7 @@ impl SplitModel {
     }
 
     pub fn apply(&mut self, action: SplitAction) {
+        self.touched = true;
         match action {
             SplitAction::Rename(key, summary) => self.edit(key, |text| text.summary = summary),
             SplitAction::Describe(key, description) => {
@@ -397,5 +403,22 @@ impl SplitModel {
         let plan = SplitPlan { fingerprint: self.listing.fingerprint.clone(), commits };
         plan.validate()?;
         Ok(plan)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SplitPlans {
+    kept: HashMap<PathBuf, SplitModel>,
+}
+
+impl SplitPlans {
+    pub fn keep(&mut self, worktree: &Path, plan: Option<SplitModel>) {
+        if let Some(plan) = plan.filter(|plan| plan.touched) {
+            self.kept.insert(worktree.to_path_buf(), plan);
+        }
+    }
+
+    pub fn resume(&mut self, worktree: &Path) -> Option<SplitModel> {
+        self.kept.remove(worktree)
     }
 }

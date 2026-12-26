@@ -182,7 +182,7 @@ fn overwrite_requires_a_known_nondefault_unprotected_comparison() {
     assert_eq!(request.expected_local_oid.as_deref(), Some(OID));
     assert_eq!(request.expected_remote_oid.as_deref(), Some(OTHER_OID));
     for (lost_total, listed, allowed) in [
-        (git_engine::PUSH_LOSS_EXPANDED_LIMIT + 1, git_engine::PUSH_LOSS_EXPANDED_LIMIT + 1, false),
+        (git_engine::PUSH_LOSS_EXPANDED_LIMIT + 1, git_engine::PUSH_LOSS_EXPANDED_LIMIT, true),
         (git_engine::PUSH_LOSS_EXPANDED_LIMIT, git_engine::PUSH_LOSS_LIST_LIMIT, false),
         (git_engine::PUSH_LOSS_EXPANDED_LIMIT, git_engine::PUSH_LOSS_EXPANDED_LIMIT, true),
     ] {

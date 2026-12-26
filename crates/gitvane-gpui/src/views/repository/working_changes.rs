@@ -607,7 +607,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn unfinished_operation(&self) -> Option<OperationKind> {
+    pub(super) fn unfinished_operation(&self) -> Option<OperationKind> {
         match (self.working_target(), &self.state) {
             (WorkingTarget::Current, RepositoryState::Ready(data))
                 if !self.pick_already_there() =>
@@ -932,10 +932,11 @@ impl RepositoryView {
         let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
-        let split_available = unfinished.is_none()
-            && !self.composer.amend()
-            && self.shown().has_changes()
-            && !self.shown().mutating();
+        let splittable =
+            unfinished.is_none() && self.shown().has_changes() && !self.shown().mutating();
+        let split_available = splittable && !self.composer.amend();
+        let split_blocked =
+            (splittable && self.composer.amend()).then_some(copy::SPLIT_NOT_WHILE_AMENDING);
         let docked = commit_composer(
             summary,
             description,
@@ -954,6 +955,7 @@ impl RepositoryView {
                 unfinished,
                 identity_absent: self.identity_absent,
                 split_available,
+                split_blocked,
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,

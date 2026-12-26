@@ -608,7 +608,9 @@ impl Source {
         let RemoteCommitLoss::Known { commits, total, lost_total } = remote.comparison else {
             return Err(rejected(CompanionRejection::PushRefused));
         };
-        if lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT {
+        if lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
+            || total > git_engine::PUSH_LOSS_MAX_COMMITS
+        {
             return Err(rejected(CompanionRejection::PushRefused));
         }
         if remote.is_default_branch != Some(false) {

@@ -109,8 +109,8 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
 }
 
 const CONFLICTS_NEXT_STEPS: &str = ", or run `gv conflicts list` to see them all";
-const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run for a bisect \
-     started elsewhere or in the main checkout";
+const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or mark each commit of this one with gv \
+     bisect good or gv bisect bad";
 const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
 const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";

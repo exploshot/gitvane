@@ -88,7 +88,10 @@ fn reachable(
     }
     let mut commits = Vec::new();
     for oid in walk {
-        if commits.len() == PUSH_LOSS_MAX_COMMITS || started.elapsed() >= DEADLINE {
+        if commits.len() > PUSH_LOSS_MAX_COMMITS {
+            break;
+        }
+        if started.elapsed() >= DEADLINE {
             return Ok(None);
         }
         commits.push(oid?);

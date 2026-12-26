@@ -343,10 +343,8 @@ fn submodule_removal_needs_confirmation() {
     ));
 }
 
-fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Subtrees);
-    model.set_subtrees(Listing::Listed(SubtreeListing {
+fn subtree_listing(hint: Option<&str>, complete: bool) -> Listing<SubtreeListing> {
+    Listing::Listed(SubtreeListing {
         entries: vec![SubtreeEntry {
             prefix: SUBTREE_PREFIX.to_owned(),
             split_commit: None,
@@ -356,7 +354,13 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
         }],
         complete,
         malformed_count: 0,
-    }));
+    })
+}
+
+fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Subtrees);
+    model.set_subtrees(subtree_listing(hint, complete));
     model
 }
 
@@ -762,8 +766,11 @@ fn an_untouched_trailer_address_is_signed_in_to_only_after_the_question_is_answe
     let trailer = "github.com@other.example:team/lib";
     let mut model = subtree_model(Some(trailer), true);
     assert_eq!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(true));
+    model.set_subtrees(subtree_listing(Some(SUBTREE_REMOTE), true));
+    assert_eq!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(false));
     let Ok(plan) = model.subtree_pull_plan(0) else { panic!("no plan") };
     let TransportOperation::PullSubtree { request } = &plan.request else { panic!("no pull") };
+    assert_eq!(request.remote_url, trailer);
     assert!(!request.address_confirmed);
     assert!(matches!(model.request_subtree_address(plan), Ok(None)));
     let subject = model.confirmation(&[]).map(|text| text.subject).unwrap_or_default();

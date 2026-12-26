@@ -1,5 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -27,7 +27,7 @@ use crate::remotes::{
     DetachedPush, classify_remote_url, effective_remote_url, push_commit_to_url, push_url,
 };
 use crate::repository::git_err;
-use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
 use crate::subtrees::trailers::{parse_subtree_split_claim, parse_subtree_trailers};
 
@@ -1152,8 +1152,11 @@ pub(super) fn perform_fetch(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
     let &SubtreeFetch { operation, prefix, url, git_ref, configured, .. } = wanted;
-    let bounded = with_deadline(checkpoint, FETCH_TIME_BUDGET, FETCH_OPERATION);
-    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    let transfer_clock = OnceCell::new();
+    let transferring = || -> Result<(), Error> {
+        transfer_clock.get_or_init(|| deadline_only(FETCH_TIME_BUDGET, FETCH_OPERATION))()?;
+        checkpoint()
+    };
     checkpoint()?;
     let fault = |_| Error::Git { operation, detail: FETCH_FAILED.to_owned() };
     let source = sanitized_url(url)
@@ -1175,6 +1178,7 @@ pub(super) fn perform_fetch(
     let failure = Cell::new(None);
     let check = || crate::remotes::continue_transport(checkpoint, &failure);
     let cancelled = || !crate::remotes::continue_transport(checkpoint, &failure);
+    let receive = || crate::remotes::continue_transport(&transferring, &failure);
     let phase_checkpoint = |_| checkpoint();
     let context = crate::remotes::SshContext {
         cancelled: Some(&cancelled),
@@ -1196,8 +1200,8 @@ pub(super) fn perform_fetch(
         .update_fetchhead(false)
         .custom_headers(&headers)
         .map_err(fault)?;
-    callbacks.transfer_progress(|_| check());
-    callbacks.sideband_progress(|_| check());
+    callbacks.transfer_progress(|_| receive());
+    callbacks.sideband_progress(|_| receive());
     options.remote_callbacks(callbacks);
 
     let ref_name = subtree_fetch_ref_name();

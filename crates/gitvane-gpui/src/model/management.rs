@@ -264,7 +264,7 @@ pub enum SubtreeMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubtreeDraft {
     Add,
-    Existing { mode: SubtreeMode, prefix: String },
+    Existing { mode: SubtreeMode, prefix: String, prefilled: Option<String> },
 }
 
 super::enum_metadata! {
@@ -1570,7 +1570,13 @@ impl ManagementModel {
         let drafted = self.drafts[PRIMARY_FIELD].trim() == entry.prefix;
         let repository = self.drafts[SECONDARY_FIELD].trim();
         let shown = drafted && !repository.is_empty();
-        let typed = shown && entry.remote_hint.as_deref().map(str::trim) != Some(repository);
+        let prefilled = match &self.subtree_draft {
+            Some(SubtreeDraft::Existing { prefix, prefilled, .. }) if *prefix == entry.prefix => {
+                prefilled.as_deref()
+            }
+            _ => None,
+        };
+        let typed = shown && prefilled.map(str::trim) != Some(repository);
         let remote_url = if shown {
             single_word(repository).ok_or(ManagementRefusal::SubtreeSpec)?.to_owned()
         } else {
@@ -1616,13 +1622,20 @@ impl ManagementModel {
     ) -> Result<bool, ManagementRefusal> {
         let entry = self.listed_subtree(index)?;
         let prefix = entry.prefix.clone();
-        let draft = SubtreeDraft::Existing { mode, prefix: prefix.clone() };
-        if self.subtree_draft.as_ref() == Some(&draft) {
+        if matches!(
+            &self.subtree_draft,
+            Some(SubtreeDraft::Existing { mode: open, prefix: named, .. })
+                if *open == mode && *named == prefix
+        ) {
             return Ok(false);
         }
         let remote = entry.remote_hint.clone().filter(|hint| !hint.is_empty());
         self.clear_drafts();
-        self.subtree_draft = Some(draft);
+        self.subtree_draft = Some(SubtreeDraft::Existing {
+            mode,
+            prefix: prefix.clone(),
+            prefilled: remote.clone(),
+        });
         self.drafts[PRIMARY_FIELD] = prefix;
         match remote {
             Some(remote) => {
@@ -1636,7 +1649,7 @@ impl ManagementModel {
 
     pub fn submit_subtree(&self) -> Result<SubtreeSubmission, ManagementRefusal> {
         match self.subtree_draft.as_ref() {
-            Some(SubtreeDraft::Existing { mode, prefix }) => {
+            Some(SubtreeDraft::Existing { mode, prefix, .. }) => {
                 let index = self.subtree_index(prefix)?;
                 match mode {
                     SubtreeMode::Pull => {

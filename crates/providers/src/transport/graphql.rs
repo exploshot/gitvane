@@ -660,6 +660,11 @@ impl ApiClient {
                         exhausted_on: Some(ConnectionFailure::MalformedResponse),
                         refusal: None,
                     })?;
+                if value.get("errors").is_some()
+                    && let Some(demand) = self.sign_on_demand(&attempted.response.headers)
+                {
+                    return Err(demand.into());
+                }
                 validate_graphql_envelope(
                     &value,
                     operation,

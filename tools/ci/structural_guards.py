@@ -26,7 +26,7 @@ LFS_PROGRAM_LITERAL = re.compile(r'"(?:[^"\n]*/)?git[- ]lfs(?=["\s])')
 LFS_PROGRAM_CONSTANT = 'LFS_PROGRAM'
 LFS_PROGRAM_COMPARISON = 'ends_with(LFS_PROGRAM)'
 GV_TEXT_CRATES = ('shared-errors', 'gitvane-core', 'gitvane-gpui', 'git-engine')
-GV_COMMAND_TEXT = re.compile(r'\bgv [a-z]')
+GV_COMMAND_TEXT = re.compile(r'\bgv(?: [a-z]|: )')
 GV_TEXTS_LEFT = {
     'crates/git-engine/src/ref_write.rs': 1,
     'crates/git-engine/src/sequence_state.rs': 1,

@@ -897,3 +897,41 @@ fn a_stopped_integration_records_the_files_without_conflict_too() {
     let recorded = fixture.repository.revparse_single("AUTO_MERGE").unwrap().peel_to_tree();
     assert!(recorded.unwrap().get_name(OTHER).is_some());
 }
+
+#[test]
+fn a_conflicting_merge_runs_the_filter_program_and_a_failing_one_keeps_everything() {
+    const ASSET: &str = "asset.bin";
+    for fails in [false, true] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "one\n")];
+        let feature = commit(repository, FEATURE, &[fixture.feature], &feature_files, "asset");
+        let main = fixture.conflicting_main();
+        checkout(repository);
+        test_support::configure_upper_filter(repository, "*.bin");
+        if fails {
+            test_support::break_upper_filter(repository);
+        }
+        let request = BranchIntegrationRequest {
+            expected_source_oid: feature.to_string(),
+            ..fixture.request(MAIN, main, BranchIntegrationOperation::Merge)
+        };
+
+        let outcome = fixture.integrate(&request);
+
+        assert_eq!(tip(repository, MAIN), main);
+        if fails {
+            let failed = outcome.expect_err("failing filter");
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!(repository.state(), git2::RepositoryState::Clean);
+            assert!(!repository.index().expect("index").has_conflicts());
+            assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("file"), MAIN_CONTENT);
+            assert!(!fixture.path.join(ASSET).exists());
+        } else {
+            let outcome = outcome.expect("conflict outcome");
+            assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+            let asset = fs::read_to_string(fixture.path.join(ASSET)).expect("asset");
+            assert_eq!(asset, "ONE\n");
+        }
+    }
+}

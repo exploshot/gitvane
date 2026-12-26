@@ -1,13 +1,15 @@
 use crate::checkout::safe_checkout;
 use crate::checkout_filters::{
-    conflicts_are_unmodified, materialize_from, require_unfiltered_checkout,
+    conflicts_are_unmodified, guarded_checkout, materialize_from, require_unfiltered_checkout,
 };
 use crate::external_filter::{filtered_statuses, finishing};
 use crate::open_change::OpenChange;
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fs,
     io::Read,
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
 };
 
@@ -1220,20 +1222,33 @@ fn merge(
             let annotated = worktree
                 .find_annotated_commit(source)
                 .map_err(|error| git_err(OPERATION, error))?;
-            if name.is_none() {
+            let guarded = if name.is_none() {
                 let incoming = worktree
                     .find_object(source, None)
                     .map_err(|error| git_err(OPERATION, error))?;
                 let probe = merge_scoped_checkout(&worktree, source, target)?;
-                require_unfiltered_checkout(&worktree, Some(&incoming), None, &probe)?;
-            }
+                let merged_ids = index
+                    .iter()
+                    .map(|entry| (PathBuf::from(OsString::from_vec(entry.path)), entry.id))
+                    .collect();
+                let guarded = guarded_checkout(&worktree, Some(&incoming), None, &probe)?;
+                Some(guarded.also_writing(merged_ids))
+            } else {
+                None
+            };
             let mut checkout = CheckoutBuilder::new();
             checkout.safe();
             write_session(&worktree, request)?;
             marked = true;
-            worktree
-                .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
-                .map_err(|error| git_err(OPERATION, error))?;
+            let write = || {
+                worktree
+                    .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
+                    .map_err(|error| git_err(OPERATION, error))
+            };
+            match guarded {
+                Some(guarded) => guarded.run(write)?,
+                None => write()?,
+            }
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
             if let Err(error) =
                 structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)

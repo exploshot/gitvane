@@ -1,4 +1,4 @@
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use crate::open_change::IndexLock;
 use std::collections::{BTreeMap, BTreeSet};
@@ -518,7 +518,7 @@ pub fn restore_paths(
     for blocker in &blockers {
         checkout.path(*blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
-    require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?;
+    guarded_checkout(&repo, None, Some(&index), &checkout)?;
     let mut workdir_paths = BTreeSet::new();
     let mut after = Files::new();
     for path in &entries {
@@ -539,9 +539,10 @@ pub fn restore_paths(
             confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
         },
         || {
-            require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
-                .checkout_index(Some(&mut index), Some(&mut checkout))
-                .map_err(|err| staging_err("restore_paths", err))
+            guarded_checkout(&repo, None, Some(&index), &checkout)?.run(|| {
+                repo.checkout_index(Some(&mut index), Some(&mut checkout))
+                    .map_err(|err| staging_err("restore_paths", err))
+            })
         },
     )?;
     Ok(discard)

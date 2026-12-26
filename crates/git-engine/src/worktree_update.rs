@@ -448,7 +448,7 @@ fn file_failed(path: &Path, error: &io::Error) -> Error {
     Error::Repo { operation: OPERATION, path: Some(path.to_path_buf()), detail: error.to_string() }
 }
 
-fn filter_failure(error: Error) -> Error {
+pub(crate) fn filter_failure(error: Error) -> Error {
     match error {
         Error::Git { detail, .. } => Error::CheckoutFilterFailed { detail },
         error => error,

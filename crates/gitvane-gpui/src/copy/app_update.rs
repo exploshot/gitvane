@@ -1,6 +1,13 @@
 pub const UPDATE_SECTION: &str = "New versions";
 pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
 pub const UPDATE_AUTOMATIC_HELP: &str = "Asks GitHub for the public release list shortly after start and once a day, without an account or any information about you. Nothing is downloaded or installed by itself.";
+pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
+pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
+pub const UPDATE_CHANNEL_BETA: &str = "Beta";
+pub const UPDATE_CHANNEL_HELP: &str =
+    "Stable offers finished versions. Beta also offers pre-releases, always the higher version.";
+pub const UPDATE_CHANNEL_WAITS: &str = "You run a beta. The next stable version is offered when it is \
+     newer than this one.";
 pub const UPDATE_CHECK_LABEL: &str = "Release list";
 pub const UPDATE_CHECK_NOW: &str = "Check now";
 pub const UPDATE_NEVER_CHECKED: &str = "Not checked yet";
@@ -11,8 +18,6 @@ pub const UPDATE_CHECK_FAILED_LINE: &str = "The check failed; see Messages";
 pub const JOB_CHECKING_UPDATE: &str = "Checking for new versions";
 pub const UPDATE_CHECK_FAILED: &str = "Could not check for a new version";
 pub const UPDATE_STORE_FAILED: &str = "The version check settings could not be saved or read";
-pub const UPDATE_RECORD_UNREADABLE: &str =
-    "The saved version check record could not be read, so it is left unchanged";
 pub const UPDATE_TITLE: &str = "New version";
 pub const UPDATE_CLOSE: &str = "Close";
 pub const UPDATE_SKIP: &str = "Skip this version";

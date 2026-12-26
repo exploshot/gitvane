@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gitvane_core::app_update::{
-    AvailableUpdate, UpdateCheck, check_due, check_for_update, release_address,
+    AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
+    check_due, check_for_update, fits_channel, release_address, saved_update_preferences,
+    set_automatic_check, update_channel,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -11,10 +13,9 @@ use gpui::{
     div,
 };
 use shared_errors::Result;
-use shared_types::app_update::{AppUpdatePreferences, VersionCheckSettings};
-use store::{SqlStore, get_app_settings, get_app_update_preferences, put_app_update_preferences};
+use shared_types::app_update::{AppUpdatePreferences, UpdateChannel, VersionCheckSettings};
+use store::SqlStore;
 use tokio::runtime::Handle;
-use workspace_runtime::operational_settings::update_app_settings;
 
 use super::external_browser::open_external;
 use crate::atoms::ActionHandler;
@@ -39,7 +40,7 @@ pub struct AppUpdates {
     handle: Handle,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
-    preferences: Option<AppUpdatePreferences>,
+    preferences: AppUpdatePreferences,
     automatic: bool,
     last_attempt: Option<SystemTime>,
     found: Option<AvailableUpdate>,
@@ -64,7 +65,7 @@ impl AppUpdates {
             handle,
             jobs,
             messages,
-            preferences: None,
+            preferences: AppUpdatePreferences::default(),
             automatic: VersionCheckSettings::default().automatic,
             last_attempt: None,
             found: None,
@@ -73,20 +74,18 @@ impl AppUpdates {
             open: false,
             focus: DialogFocus::new(cx),
         };
-        match get_app_update_preferences(&updates.store) {
-            Ok(Some(saved)) => updates.preferences = Some(saved),
-            Ok(None) => updates.preferences = Some(AppUpdatePreferences::default()),
-            Err(error) => updates.report_store(error.to_string(), cx),
-        }
-        updates.read_automatic(cx);
+        updates.read_saved(cx);
         Self::schedule(cx);
         updates
     }
 
-    fn read_automatic(&mut self, cx: &mut Context<Self>) {
-        match get_app_settings(&self.store) {
-            Ok(Some(settings)) => self.automatic = settings.version_check.automatic,
-            Ok(None) => self.automatic = VersionCheckSettings::default().automatic,
+    fn read_saved(&mut self, cx: &mut Context<Self>) {
+        match saved_update_preferences(&self.store) {
+            Ok(saved) => self.preferences = saved,
+            Err(error) => self.report_store(error.to_string(), cx),
+        }
+        match automatic_check(&self.store) {
+            Ok(automatic) => self.automatic = automatic,
             Err(error) => {
                 self.automatic = false;
                 self.report_store(error.to_string(), cx);
@@ -102,13 +101,24 @@ impl AppUpdates {
     }
 
     fn write_automatic(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        let written = update_app_settings(&self.store, |settings| {
-            settings.version_check.automatic = automatic;
-            Ok(())
-        });
-        match written {
-            Ok(settings) => self.set_automatic(settings.version_check.automatic, cx),
+        match set_automatic_check(&self.store, automatic) {
+            Ok(written) => self.set_automatic(written, cx),
             Err(error) => self.report_store(error.to_string(), cx),
+        }
+    }
+
+    fn channel(&self) -> UpdateChannel {
+        update_channel(self.preferences.channel, self.tag)
+    }
+
+    fn choose_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        if self.channel() == channel {
+            return;
+        }
+        self.save(|preferences| preferences.channel = Some(channel), cx);
+        self.outcome = None;
+        if self.automatic && self.channel() == channel {
+            self.check(CheckTrigger::Manual, cx);
         }
     }
 
@@ -128,7 +138,7 @@ impl AppUpdates {
         if !check_due(self.last_attempt, SystemTime::now(), theme::UPDATE_CHECK_INTERVAL) {
             return;
         }
-        self.read_automatic(cx);
+        self.read_saved(cx);
         if self.automatic {
             self.check(CheckTrigger::Scheduled, cx);
         }
@@ -141,7 +151,8 @@ impl AppUpdates {
         self.checking = true;
         self.last_attempt = Some(SystemTime::now());
         let tag = self.tag;
-        let request = run_on(&self.handle, async move { check_for_update(tag).await });
+        let channel = self.channel();
+        let request = run_on(&self.handle, async move { check_for_update(tag, channel).await });
         let work = async move {
             match (request.await, trigger) {
                 (Ok(check), _) => Ok(Some(check)),
@@ -163,13 +174,25 @@ impl AppUpdates {
             tracking,
             work,
             cx,
-            |updates, checked, cx| updates.apply(checked, cx),
+            move |updates, checked, cx| updates.apply(channel, checked, cx),
         );
         cx.notify();
     }
 
-    fn apply(&mut self, checked: Result<Option<UpdateCheck>>, cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        asked: UpdateChannel,
+        checked: Result<Option<UpdateCheck>>,
+        cx: &mut Context<Self>,
+    ) {
         self.checking = false;
+        if asked != self.channel() {
+            if self.automatic {
+                self.check(CheckTrigger::Manual, cx);
+            }
+            cx.notify();
+            return;
+        }
         match checked {
             Ok(Some(check)) => {
                 let (found, outcome) = match check {
@@ -195,13 +218,8 @@ impl AppUpdates {
     }
 
     fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {
-        let Some(mut preferences) = self.preferences.clone() else {
-            self.report_store(copy::UPDATE_RECORD_UNREADABLE.to_owned(), cx);
-            return;
-        };
-        change(&mut preferences);
-        match put_app_update_preferences(&self.store, &preferences) {
-            Ok(()) => self.preferences = Some(preferences),
+        match change_update_preferences(&self.store, change) {
+            Ok(saved) => self.preferences = saved,
             Err(error) => self.report_store(error.to_string(), cx),
         }
         cx.notify();
@@ -212,9 +230,14 @@ impl AppUpdates {
             .update(cx, |messages, cx| messages.push(copy::UPDATE_STORE_FAILED, Some(detail), cx));
     }
 
+    fn fitting(&self) -> Option<&AvailableUpdate> {
+        let channel = self.channel();
+        self.found.as_ref().filter(|update| fits_channel(update, channel))
+    }
+
     fn offered(&self) -> Option<&AvailableUpdate> {
-        let skipped = self.preferences.as_ref().and_then(|saved| saved.skipped_version.as_ref());
-        self.found.as_ref().filter(|update| skipped != Some(&update.version))
+        let skipped = self.preferences.skipped_version.as_ref();
+        self.fitting().filter(|update| skipped != Some(&update.version))
     }
 
     pub fn chip_label(&self) -> Option<SharedString> {
@@ -247,9 +270,9 @@ impl AppUpdates {
         if self.checking {
             return copy::UPDATE_CHECKING.to_owned();
         }
-        let found = self.found.as_ref().map(|update| copy::update_available(&update.version));
+        let found = self.fitting().map(|update| copy::update_available(&update.version));
         let outcome = found.as_deref().or(self.outcome);
-        let last_checked = self.preferences.as_ref().and_then(|saved| saved.last_checked);
+        let last_checked = self.preferences.last_checked;
         match (last_checked, outcome) {
             (Some(stamp), outcome) => {
                 let age = relative_long(epoch_seconds(SystemTime::now()), stamp);
@@ -270,6 +293,7 @@ impl AppUpdates {
     fn run(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
         match action {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
+            UpdateAction::SetChannel(channel) => self.choose_channel(channel, cx),
             UpdateAction::CheckNow => self.check(CheckTrigger::Manual, cx),
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
@@ -283,6 +307,8 @@ impl AppUpdates {
     pub fn settings_section(&mut self, cx: &mut Context<Self>) -> Div {
         let state = UpdateSettings {
             automatic: self.automatic,
+            channel: self.channel(),
+            waits_for_stable: awaits_stable(self.channel(), self.tag) && self.fitting().is_none(),
             checking: self.checking,
             status: self.status_line().into(),
         };
@@ -292,7 +318,7 @@ impl AppUpdates {
 
 impl Render for AppUpdates {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.found.clone().filter(|_| self.open);
+        let shown = self.fitting().cloned().filter(|_| self.open);
         self.focus.follow_inside(shown.is_some(), window, cx);
         let Some(update) = shown else {
             return div().into_any_element();

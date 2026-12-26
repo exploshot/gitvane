@@ -3,9 +3,10 @@ use std::time::{Duration, SystemTime};
 
 use gitvane_core::app_update::{
     Installation, Platform, UpdateCheck, UpdateWay, check_due, choose_update, release_address,
-    tag_version,
+    tag_version, update_channel,
 };
 use providers::app_releases::{AppRelease, AppReleaseAsset};
+use shared_types::app_update::UpdateChannel;
 
 const BASE: &str = "https://github.com/exploshot/gitvane/releases";
 
@@ -29,9 +30,18 @@ fn installation(platform: Platform, executable: &str) -> Installation {
 }
 
 fn chosen(own: &str, releases: &[AppRelease]) -> Result<Option<String>, String> {
+    offered(None, own, releases)
+}
+
+fn offered(
+    saved: Option<UpdateChannel>,
+    own: &str,
+    releases: &[AppRelease],
+) -> Result<Option<String>, String> {
+    let channel = update_channel(saved, own);
     let own = tag_version(own).ok_or("own tag")?;
     let mac = installation(Platform::MacOs, "/Applications/GitVane.app/gv");
-    Ok(match choose_update(&own, releases, &mac) {
+    Ok(match choose_update(&own, channel, releases, &mac) {
         UpdateCheck::Available(update) => Some(update.version),
         UpdateCheck::UpToDate | UpdateCheck::NotPublished => None,
     })
@@ -64,6 +74,19 @@ fn a_final_version_follows_final_releases_only() -> Result<(), String> {
 }
 
 #[test]
+fn a_chosen_channel_replaces_the_build_and_never_goes_back() -> Result<(), String> {
+    let releases = [release("v0.2.0-beta.1", true, false), release("v0.1.1", false, false)];
+    let stable = Some(UpdateChannel::Stable);
+    let beta = Some(UpdateChannel::Beta);
+    assert_eq!(offered(beta, "v0.1.0", &releases)?, Some("0.2.0-beta.1".to_owned()));
+    assert_eq!(offered(stable, "v0.1.0-beta.1", &releases)?, Some("0.1.1".to_owned()));
+    assert_eq!(offered(stable, "v0.2.0-beta.1", &releases)?, None);
+    let newer_stable = [release("v0.2.0-beta.2", true, false), release("v0.2.0", false, false)];
+    assert_eq!(offered(beta, "v0.2.0-beta.1", &newer_stable)?, Some("0.2.0".to_owned()));
+    Ok(())
+}
+
+#[test]
 fn only_addresses_below_the_repository_are_accepted() {
     let accepted = format!("{BASE}/tag/v0.1.0");
     assert_eq!(release_address(&accepted), Some(accepted.clone()));
@@ -89,6 +112,7 @@ fn the_way_to_get_it_follows_the_installation() -> Result<(), String> {
     let releases = [release("v0.1.0-beta.2", true, false)];
     let way = |platform, executable: &str| match choose_update(
         &own,
+        UpdateChannel::Beta,
         &releases,
         &installation(platform, executable),
     ) {

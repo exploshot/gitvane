@@ -119,10 +119,41 @@ struct LocalReviewDetail {
     #[serde(flatten)]
     record: LocalReviewRecord,
     threads: Vec<LocalReviewThread>,
+    #[serde(flatten)]
+    runs: AgentRuns,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AgentRuns {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     agent_runs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unreadable_agent_runs: Option<usize>,
+}
+
+impl AgentRuns {
+    pub(super) async fn behind(
+        sql: &store::SqlStore,
+        repository_path: &str,
+        pull_request: PullRequestRef,
+    ) -> Result<Self, Error> {
+        let found =
+            runs_behind_pull_request(sql, repository_path.to_owned(), pull_request, None).await?;
+        Ok(match found {
+            Some(found) => Self {
+                agent_runs: found.runs.iter().map(|run| run.run_id.to_hex()).collect(),
+                unreadable_agent_runs: (found.unreadable > 0).then_some(found.unreadable),
+            },
+            None => Self::default(),
+        })
+    }
+
+    pub(super) fn lines(&self) -> impl Iterator<Item = String> {
+        let unreadable =
+            self.unreadable_agent_runs.map(|count| format!("unreadable runs skipped\t{count}"));
+        self.agent_runs.iter().map(|run_id| format!("run\t{run_id}")).chain(unreadable)
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -156,8 +187,7 @@ fn open_review(
             LocalReviewThreadListOutcome::Listed { result } => Ok(LocalReviewDetail {
                 record: (*record).into(),
                 threads: result.threads,
-                agent_runs: Vec::new(),
-                unreadable_agent_runs: None,
+                runs: AgentRuns::default(),
             }),
             LocalReviewThreadListOutcome::Refused { reason } => Err(read_refusal(&reason)),
         },
@@ -180,10 +210,7 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
         format!("head\t{}", views::sanitize(&detail.record.head_oid)),
         format!("revision\t{}", views::sanitize(&detail.record.revision_oid)),
     ];
-    lines.extend(detail.agent_runs.iter().map(|run_id| format!("run\t{run_id}")));
-    if let Some(count) = detail.unreadable_agent_runs {
-        lines.push(format!("unreadable runs skipped\t{count}"));
-    }
+    lines.extend(detail.runs.lines());
     for thread in &detail.threads {
         lines.push(format!("thread\t{}", views::sanitize(&thread.id)));
         for comment in &thread.comments {
@@ -300,7 +327,7 @@ pub async fn run_global(command: ReviewCommand, global: &GlobalArgs) -> Result<O
         ReviewCommand::Auto { command } => review_auto::run(command, global).await,
         ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
         ReviewCommand::Provider { command } if command.detached() => {
-            review_provider::run_global(command).await
+            review_provider::run_global(command, global).await
         }
         _ => Err(Error::Validation { reason: REVIEW_MISSING.to_owned() }.into()),
     }
@@ -318,7 +345,7 @@ pub async fn run(
             return review_analysis::run_global(command, global).await;
         }
         ReviewCommand::Provider { command } if command.detached() => {
-            return review_provider::run_global(command).await;
+            return review_provider::run(command, target).await;
         }
         other => other,
     };
@@ -376,17 +403,8 @@ pub async fn run(
             let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
             let path = local.repository_path()?;
             let mut detail = open_review(&sql, path, &id)?;
-            if let Some(found) = runs_behind_pull_request(
-                &sql,
-                path.to_owned(),
-                PullRequestRef::Local(id.as_str().to_owned()),
-                None,
-            )
-            .await?
-            {
-                detail.agent_runs = found.runs.iter().map(|run| run.run_id.to_hex()).collect();
-                detail.unreadable_agent_runs = (found.unreadable > 0).then_some(found.unreadable);
-            }
+            let pull_request = PullRequestRef::Local(id.as_str().to_owned());
+            detail.runs = AgentRuns::behind(&sql, path, pull_request).await?;
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }

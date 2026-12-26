@@ -23,11 +23,14 @@ use shared_types::provider::{
     ProviderReviewDetail, ProviderReviewPage, ProviderReviewSection, ProviderReviewSubmit,
 };
 
-use crate::commands::pr::{linked_account, provider_service};
+use crate::GlobalArgs;
+use crate::commands::pr::{linked_account, provider_service, unavailable_target_failure};
+use crate::commands::review::AgentRuns;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
+use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::review_inventory::local_review_files;
@@ -318,23 +321,58 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
     run_with_service(command, target, service, &sql).await
 }
 
-pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
+pub async fn run_global(
+    command: ProviderReviewCommand,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    if matches!(command, ProviderReviewCommand::Show { .. })
+        && global.remote.is_none()
+        && global.daemon.is_none()
+    {
+        match Target::open(global).await {
+            Ok(target) => {
+                let result = run(command, &target).await;
+                return Failure::settle(result, target.close().await);
+            }
+            Err(error) if unavailable_target_failure(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let service = provider_service(&sql)?;
     service.restore().await?;
-    run_read(command, &service).await
+    run_read(command, &service, None).await
+}
+
+#[derive(Serialize)]
+struct ProviderReviewShown {
+    #[serde(flatten)]
+    detail: ProviderReviewDetail,
+    #[serde(flatten)]
+    runs: AgentRuns,
 }
 
 async fn run_read(
     command: ProviderReviewCommand,
     service: &gitvane_core::provider_service::ProviderService,
+    checkout: Option<(&store::SqlStore, &str)>,
 ) -> Result<Output, Failure> {
     match command {
         ProviderReviewCommand::Show { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
             let detail = get_provider_review_impl(service, repository, number).await?;
-            let text = views::provider_review(&detail)?;
-            Output::new("review.provider.show", &detail, text)
+            let runs = match checkout {
+                Some((sql, path)) => {
+                    let head = PullRequestRef::Head(detail.request.head_oid.clone());
+                    AgentRuns::behind(sql, path, head).await?
+                }
+                None => AgentRuns::default(),
+            };
+            let text = std::iter::once(views::provider_review(&detail)?)
+                .chain(runs.lines())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::new("review.provider.show", &ProviderReviewShown { detail, runs }, text)
         }
         ProviderReviewCommand::Timeline { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
@@ -428,7 +466,11 @@ async fn run_with_service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<Output, Failure> {
     if command.detached() {
-        return run_read(command, &service).await;
+        let checkout = match target {
+            Target::Local(local) => Some((sql.as_ref(), local.repository_path()?)),
+            Target::Remote(_) => None,
+        };
+        return run_read(command, &service, checkout).await;
     }
     let local = target.local()?;
     let linked = linked_account(sql, local).await?;
@@ -471,7 +513,7 @@ async fn run_with_service(
             let path = local.admission()?.canonical().to_owned();
             list_files((local.scope(), path), &service, sql, repository, number).await
         }
-        other => run_read(other, &service).await,
+        other => run_read(other, &service, None).await,
     }
 }
 

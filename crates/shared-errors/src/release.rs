@@ -38,8 +38,16 @@ pub enum ReleaseRejection {
     CommandNotApproved { node_id: String, digest: String },
     #[error("the command did not succeed")]
     CommandFailed {},
-    #[error("{branch} now holds {found}, not the released commit {released}")]
+    #[error(
+        "{branch} on the server holds the release in another commit, {found}; your local {branch} \
+         stays on {released}, move it to the server commit before the next release"
+    )]
     TargetReplaced { branch: String, released: String, found: String },
+    #[error(
+        "{branch} on the server moved to {found}, which does not contain the released commit \
+         {released}; merge the release there first"
+    )]
+    TargetNotMerged { branch: String, released: String, found: String },
     #[error("{total} commits would leave this computer with {ref_name}; fetch or push first")]
     TooManyCommits { ref_name: String, total: u32 },
 }

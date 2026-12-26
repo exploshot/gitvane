@@ -339,6 +339,8 @@ pub fn release_pushed_ref(name: &str, before: Option<String>, after: &str, commi
     }
 }
 
+pub const RELEASE_REPLACED_KEPT_HINT: &str = "Approving finishes without pushing that branch; a tag stays \
+     on the released commit. Stop the release to end it instead.";
 pub const RELEASE_REPLACED_HINT: &str = "Approving tags the new commit where the release has a tag. Stop the release to end it instead.";
 
 pub fn release_on_server(name: &str, found: &str) -> String {

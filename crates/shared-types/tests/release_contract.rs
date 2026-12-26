@@ -73,6 +73,11 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
             released: "a".repeat(40),
             found: "b".repeat(40),
         },
+        ReleaseRejection::TargetNotMerged {
+            branch: "main".into(),
+            released: "a".repeat(40),
+            found: "b".repeat(40),
+        },
         ReleaseRejection::TooManyCommits { ref_name: "refs/heads/main".into(), total: 2_001 },
     ];
     let mut decoded_kinds = std::collections::BTreeSet::new();
@@ -95,6 +100,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
             ReleaseRejection::CommandNotApproved { .. } => "commandNotApproved",
             ReleaseRejection::CommandFailed { .. } => "commandFailed",
             ReleaseRejection::TargetReplaced { .. } => "targetReplaced",
+            ReleaseRejection::TargetNotMerged { .. } => "targetNotMerged",
             ReleaseRejection::TooManyCommits { .. } => "tooManyCommits",
         };
         let error = Error::Release { reason: reason.clone() };
@@ -111,7 +117,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
         assert_eq!(value["reason"]["kind"], expected_kind);
         decoded_kinds.insert(value["reason"]["kind"].as_str().expect("kind").to_owned());
     }
-    assert_eq!(decoded_kinds.len(), 18);
+    assert_eq!(decoded_kinds.len(), 19);
 }
 
 #[test]

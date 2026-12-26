@@ -329,6 +329,28 @@ impl Step<'_> {
             .ok_or_else(|| rejected(ReleaseRejection::PlanChanged {}))
     }
 
+    fn expected_on_server(&self, pushed: &ReleasePushRef) -> Result<Option<String>> {
+        let run = run_of(self.execution)?;
+        let earlier = run.approvals.iter().rev().find_map(|approval| {
+            let steps = &approval.plan.steps;
+            let at = steps.iter().position(|step| step.node_id == self.node_id)?;
+            Some(&steps[..at])
+        });
+        let sent = run.results.iter().rev().find_map(|result| match &result.effect {
+            ReleaseEffect::Pushed { ref_name, after, .. }
+                if *ref_name == pushed.ref_name
+                    && earlier.into_iter().flatten().any(|step| step.node_id == result.node_id) =>
+            {
+                Some(after.clone())
+            }
+            _ => None,
+        });
+        Ok(match sent {
+            Some(after) => Some(after),
+            None => pushed.before.clone(),
+        })
+    }
+
     async fn retag(&mut self, pushed: &ReleasePushRef, old: &str) -> Result<()> {
         let target = resolve(self.execution, &pushed.after)?;
         let name = pushed.ref_name.trim_start_matches(TAG_REF_PREFIX).to_owned();
@@ -365,17 +387,18 @@ impl Step<'_> {
             return Err(rejected(ReleaseRejection::AddressChanged { remote }));
         }
         for pushed in refs {
-            let done = effects(self.execution, self.node_id)?.any(|effect| {
-                matches!(effect, ReleaseEffect::Pushed { ref_name, .. } if *ref_name == pushed.ref_name)
-            });
-            if done {
-                continue;
-            }
             if let Some(old) = &pushed.replaces {
                 self.retag(&pushed, old).await?;
             }
             let after = self.pushed_object(&pushed)?;
             let state = self.state(&remote, &pushed.ref_name).await?;
+            let done = effects(self.execution, self.node_id)?.any(|effect| {
+                matches!(effect, ReleaseEffect::Pushed { ref_name, after: sent, .. }
+                    if *ref_name == pushed.ref_name && *sent == after)
+            });
+            if done && state.remote.as_ref() == Some(&after) {
+                continue;
+            }
             if let Some(found) = &pushed.found {
                 if state.remote.as_ref() != Some(found) {
                     return Err(rejected(ReleaseRejection::Moved { ref_name: pushed.ref_name }));
@@ -399,6 +422,7 @@ impl Step<'_> {
                 after: Some(after.clone()),
             })
             .await?;
+            let expected = self.expected_on_server(&pushed)?;
             let request = PushRefspecRequest {
                 expected_address_digest: Some(address.digest.clone()),
                 skip_lfs_push: false,
@@ -406,7 +430,7 @@ impl Step<'_> {
                 remote_name: remote.clone(),
                 source_branch: pushed.ref_name.clone(),
                 destination_branch: pushed.ref_name.clone(),
-                expected_remote_oid: pushed.before.clone(),
+                expected_remote_oid: expected.clone(),
                 no_verify: false,
                 lfs_allowed: Vec::new(),
             };
@@ -438,7 +462,7 @@ impl Step<'_> {
             self.record(ReleaseEffect::Pushed {
                 remote: remote.clone(),
                 ref_name: pushed.ref_name,
-                before: pushed.before,
+                before: expected,
                 after,
                 found_done,
             })

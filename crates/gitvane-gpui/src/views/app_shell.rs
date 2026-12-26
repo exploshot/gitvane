@@ -2121,18 +2121,23 @@ impl AppShell {
     fn follow_release(&mut self, event: &ReleaseFollowUp, cx: &mut Context<Self>) {
         match event {
             ReleaseFollowUp::Conflict { path, request } => {
-                self.open_repository(path.clone(), cx);
-                if let Some(view) = self.tab_view(path) {
-                    let request = request.as_ref().clone();
-                    view.update(cx, |view, cx| view.open_release_conflict(request, cx));
-                }
+                let (opened, request) = (path.clone(), request.as_ref().clone());
+                self.open_checked_repository(path.clone(), cx, move |shell, cx| {
+                    if let Some(view) = shell.tab_view(&opened) {
+                        view.update(cx, |view, cx| view.open_release_conflict(request, cx));
+                    }
+                });
             }
             ReleaseFollowUp::PullRequest { path, source, target } => {
-                self.open_repository(path.clone(), cx);
-                if let Some(view) = self.tab_view(path) {
-                    let (source, target) = (source.clone(), target.clone());
-                    view.update(cx, |view, cx| view.open_release_pull_request(source, target, cx));
-                }
+                let opened = path.clone();
+                let (source, target) = (source.clone(), target.clone());
+                self.open_checked_repository(path.clone(), cx, move |shell, cx| {
+                    if let Some(view) = shell.tab_view(&opened) {
+                        view.update(cx, |view, cx| {
+                            view.open_release_pull_request(source, target, cx)
+                        });
+                    }
+                });
             }
         }
     }

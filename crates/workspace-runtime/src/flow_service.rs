@@ -845,7 +845,8 @@ impl FlowService {
             (execution, true, lock)
         };
         let current_revision = execution.revision;
-        if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
+        let release = execution.release.is_some();
+        if !acknowledged || (!release && self.runner.cleanup_stopped(&execution).await.is_err()) {
             if execution.state == FlowExecutionState::Unavailable {
                 self.runner.settle_local_tasks(&execution).await?;
                 return Ok(execution);
@@ -855,7 +856,7 @@ impl FlowService {
             self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }
-        if execution.state == FlowExecutionState::Unavailable {
+        if execution.state == FlowExecutionState::Unavailable && !release {
             self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }

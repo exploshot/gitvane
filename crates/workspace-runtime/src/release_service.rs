@@ -248,6 +248,13 @@ fn recorded_branch<'a>(
     branches.get_mut(index)
 }
 
+fn moved(known: &mut ReleaseRecordedBranch) {
+    known.commit = None;
+    known.publish = true;
+    known.pushed = false;
+    known.refused = false;
+}
+
 fn recorded(run: &ReleaseRun, current_node_id: &str) -> ReleaseRecorded {
     let mut branches = Vec::new();
     let mut tag: Option<ReleaseRecordedTag> = None;
@@ -255,8 +262,8 @@ fn recorded(run: &ReleaseRun, current_node_id: &str) -> ReleaseRecorded {
         match &result.effect {
             ReleaseEffect::Promoted { target_ref, after, .. } => {
                 if let Some(known) = recorded_branch(&mut branches, target_ref) {
+                    moved(known);
                     known.commit = Some(after.clone());
-                    known.publish = true;
                 }
             }
             ReleaseEffect::NothingToPromote { target_ref, tip } => {
@@ -266,7 +273,7 @@ fn recorded(run: &ReleaseRun, current_node_id: &str) -> ReleaseRecorded {
             }
             ReleaseEffect::ConflictOpened { session, .. } => {
                 if let Some(known) = recorded_branch(&mut branches, &session.target_ref) {
-                    known.publish = true;
+                    moved(known);
                 }
             }
             ReleaseEffect::Tagged { object, target, created, .. } => {
@@ -308,7 +315,7 @@ fn recorded(run: &ReleaseRun, current_node_id: &str) -> ReleaseRecorded {
             _ => None,
         });
     if let Some(known) = unrecorded.and_then(|target| recorded_branch(&mut branches, target)) {
-        known.publish = true;
+        moved(known);
     }
     ReleaseRecorded { branches, tag }
 }

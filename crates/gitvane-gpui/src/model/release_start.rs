@@ -161,9 +161,21 @@ impl ReleaseStartModel {
             .map(|notice| notice.reason.to_string())
             .collect();
         if !lines.is_empty() {
-            lines.push(copy::RELEASE_REPLACED_HINT.to_owned());
+            let hint = if self.moves_tag() {
+                copy::RELEASE_REPLACED_HINT
+            } else {
+                copy::RELEASE_REPLACED_KEPT_HINT
+            };
+            lines.push(hint.to_owned());
         }
         lines
+    }
+
+    fn moves_tag(&self) -> bool {
+        self.preview.iter().flat_map(|(preview, _)| &preview.plan.steps).any(|step| {
+            matches!(&step.action, ReleaseAction::Push { refs, .. }
+                if refs.iter().any(|pushed| pushed.replaces.is_some()))
+        })
     }
 
     pub fn can_approve(&self) -> bool {

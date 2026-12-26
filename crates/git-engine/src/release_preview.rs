@@ -67,6 +67,7 @@ struct Preview<'repo> {
     tips: BTreeMap<String, Tip>,
     targets: Vec<String>,
     tag: Option<Tip>,
+    planned: BTreeMap<String, Oid>,
     steps: Vec<ReleasePlanStep>,
     blocks: Vec<ReleaseBlock>,
     notices: Vec<ReleaseBlock>,
@@ -396,6 +397,16 @@ impl Preview<'_> {
         Ok(total)
     }
 
+    fn holds(&self, server: Oid, released: Oid) -> Result<bool, Error> {
+        let ours = self.repo.find_commit(server).map_err(fail)?;
+        let theirs = self.repo.find_commit(released).map_err(fail)?;
+        let mut index = self.repo.merge_commits(&ours, &theirs, None).map_err(fail)?;
+        if index.has_conflicts() {
+            return Ok(false);
+        }
+        Ok(index.write_tree_to(self.repo).map_err(fail)? == ours.tree_id())
+    }
+
     fn push_branch(
         &mut self,
         node: &str,
@@ -404,11 +415,10 @@ impl Preview<'_> {
     ) -> Result<Option<(Oid, Oid)>, Error> {
         let all: &ReleaseRecorded = self.recorded;
         let recorded = all.branches.iter().find(|known| known.branch == branch);
-        let finished = recorded.is_some_and(|known| known.commit.is_some());
-        if recorded.is_some_and(|known| known.pushed) {
-            return Ok(None);
-        }
-        let before = self.tracked(branch)?;
+        let before = match self.planned.get(branch) {
+            Some(planned) => Some(*planned),
+            None => self.tracked(branch)?,
+        };
         let Some(tip) = self.tips.get(branch).cloned() else {
             return Ok(None);
         };
@@ -416,20 +426,24 @@ impl Preview<'_> {
         let mut found = None;
         if let (Tip::Known(oid), Some(server)) = (&tip, before) {
             let oid = *oid;
-            if finished && contains(self.repo, server, oid)? {
+            let released = recorded
+                .is_some_and(|known| known.commit.as_deref() == Some(oid.to_string().as_str()));
+            if contains(self.repo, server, oid)? {
+                if !released || recorded.is_some_and(|known| known.pushed) {
+                    return Ok(None);
+                }
                 found = Some(server.to_string());
-            } else if server == oid {
-                return Ok(None);
-            } else if finished && !contains(self.repo, oid, server)? {
-                let reason = ReleaseRejection::TargetReplaced {
-                    branch: branch.to_owned(),
-                    released: oid.to_string(),
-                    found: server.to_string(),
-                };
-                if recorded.is_some_and(|known| known.refused) {
+            } else if released && !contains(self.repo, oid, server)? {
+                let branch = branch.to_owned();
+                let (released, on_server) = (oid.to_string(), server.to_string());
+                if recorded.is_some_and(|known| known.refused) && self.holds(server, oid)? {
+                    let reason =
+                        ReleaseRejection::TargetReplaced { branch, released, found: on_server };
                     self.notices.push(ReleaseBlock { node_id: node.to_owned(), reason });
                     return Ok(Some((oid, server)));
                 }
+                let reason =
+                    ReleaseRejection::TargetNotMerged { branch, released, found: on_server };
                 self.block(node, reason);
                 return Ok(None);
             }
@@ -437,6 +451,10 @@ impl Preview<'_> {
         let commits = match found {
             Some(_) => 0,
             None => self.leaves(node, &ref_name, &tip)?,
+        };
+        match &tip {
+            Tip::Known(oid) => self.planned.insert(branch.to_owned(), *oid),
+            Tip::Produced { .. } => self.planned.remove(branch),
         };
         let before = before.map(|oid| oid.to_string());
         let after = tip.object();
@@ -552,6 +570,7 @@ pub fn release_preview(
         tips: BTreeMap::new(),
         targets: Vec::new(),
         tag: None,
+        planned: BTreeMap::new(),
         steps: Vec::new(),
         blocks: Vec::new(),
         notices: Vec::new(),

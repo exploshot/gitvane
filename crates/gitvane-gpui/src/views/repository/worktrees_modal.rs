@@ -31,11 +31,7 @@ impl WorktreesModalState {
 
     pub(super) fn open(&mut self) {
         self.model.reset();
-        self.modal.open();
-    }
-
-    pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut App) {
-        self.modal.take_focus(window, cx);
+        self.modal.rewind();
     }
 }
 
@@ -106,7 +102,7 @@ impl RepositoryView {
         match keystroke.key.as_str() {
             KEY_UP => self.step_worktree(HighlightStep::Previous, cx),
             KEY_DOWN => self.step_worktree(HighlightStep::Next, cx),
-            KEY_ENTER if self.worktrees_modal.modal.focus.is_focused(window) => {
+            KEY_ENTER if self.page_focus.trap.is_focused(window) => {
                 self.open_selected_worktree(cx);
                 true
             }

@@ -16,7 +16,7 @@ impl RepositoryView {
             form,
             self.management.drafts(),
             self.management.submodule_address_preview(),
-            &self.submodule_form_focus,
+            &self.form_focus.trap,
             &self.management_handler(cx),
             &self.draft_edit_handler(cx),
         ))

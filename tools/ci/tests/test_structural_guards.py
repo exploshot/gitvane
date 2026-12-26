@@ -146,6 +146,24 @@ class PageSurfaceTests(unittest.TestCase):
         self.assertEqual(guards.check_page_surfaces(read, listing, allowlist), [])
 
 
+class ConditionalRowTests(unittest.TestCase):
+    def test_a_conditional_row_above_the_content_fails(self):
+        files = {VIEW: 'fn v() { v_flex().children(self.bar(cx)).child(body) }'}
+        self.assertEqual(len(guards.check_conditional_rows(*fixture(files), {})), 1)
+
+    def test_a_reserved_slot_and_a_trailing_overlay_pass(self):
+        files = {VIEW: 'fn v() { d.flex_col().child(slot(a.children(b))).child(body).children(c) }'}
+        self.assertEqual(guards.check_conditional_rows(*fixture(files), {}), [])
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_conditional_rows(*fixture({}), {}))
+
+    def test_live_tree_matches_the_allowlist_exactly(self):
+        read, listing = guards.tree_reader(guards.ROOT)
+        allowlist = guards.load_allowlist(guards.CONDITIONAL_ROW_ALLOWLIST_PATH)
+        self.assertEqual(guards.check_conditional_rows(read, listing, allowlist), [])
+
+
 class LfsProgramTests(unittest.TestCase):
     FILTER = 'const LFS_PROGRAM: &str = "git-lfs"; fn f() { program.ends_with(LFS_PROGRAM) }'
 

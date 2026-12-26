@@ -1,5 +1,6 @@
 use super::{
-    ModalSections, ModalShell, discard_confirmation, modal_confirmation, modal_footer, modal_shell,
+    ModalSections, ModalShell, confirmation_card, discard_confirmation, modal_footer, modal_shell,
+    scrim_modal,
 };
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
@@ -62,8 +63,11 @@ const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 5] = [
     (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
 
-pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
-    discard_confirmation(
+pub fn sequence_abort(
+    kind: OperationKind,
+    on_action: &ActionHandler<OperationAction>,
+) -> AnyElement {
+    scrim_modal(discard_confirmation(
         SEQUENCE_ABORT_CONFIRMATION,
         copy::SEQUENCE_ABORT_TITLE,
         kind.job_label(),
@@ -71,7 +75,7 @@ pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAc
         copy::REBASE_ABORT_CONFIRM,
         Box::new(action_click(on_action, OperationAction::ConfirmAbort)),
         Box::new(action_click(on_action, OperationAction::CancelAbort)),
-    )
+    ))
 }
 
 pub fn operations_toolbar(
@@ -243,7 +247,7 @@ fn session_block(
     };
     v_flex().child(recovery_row(SharedString::from(row.label.clone()), controls)).children(
         (confirming == Some(row.index)).then(|| {
-            discard_confirmation(
+            scrim_modal(discard_confirmation(
                 SESSION_ABORT_CONFIRMATION,
                 copy::SESSION_ABORT_TITLE,
                 &row.label,
@@ -251,7 +255,7 @@ fn session_block(
                 copy::REBASE_ABORT_CONFIRM,
                 Box::new(action_click(on_action, OperationAction::ConfirmSessionAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelSessionAbort)),
-            )
+            ))
         }),
     )
 }
@@ -629,7 +633,7 @@ fn recovery_block(
         .child(recovery_row(SharedString::from(row.label.clone()), controls))
         .children(row.details.iter().map(|line| muted_row(SharedString::from(line.clone()))))
         .children((confirming == Some(row.index)).then(|| {
-            discard_confirmation(
+            scrim_modal(discard_confirmation(
                 REBASE_ABORT_CONFIRMATION,
                 copy::REBASE_ABORT_TITLE,
                 &row.label,
@@ -637,7 +641,7 @@ fn recovery_block(
                 copy::REBASE_ABORT_CONFIRM,
                 Box::new(action_click(on_action, OperationAction::ConfirmRecoverAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelRecoverAbort)),
-            )
+            ))
         }))
 }
 #[derive(Default)]
@@ -901,12 +905,12 @@ pub fn conflicts_leave_modal(
         ModalSections {
             header: div(),
             toolbar: div(),
-            body: modal_confirmation(
+            body: div().p_3().child(confirmation_card(
                 &text,
                 &ConsequenceView::none(),
                 Box::new(action_click(on_action, OperationAction::ConfirmCloseConflicts)),
                 Box::new(action_click(on_action, OperationAction::CancelCloseConflicts)),
-            ),
+            )),
             footer: div(),
         },
         {

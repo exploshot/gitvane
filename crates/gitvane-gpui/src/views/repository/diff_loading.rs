@@ -556,7 +556,6 @@ impl RepositoryView {
         let summary_for_preview = (target == WorkingTarget::Current)
             .then(|| outcome.as_ref().ok().map(open_summary_from_status))
             .flatten();
-        let toolbar_height = self.held_toolbar_height(cx);
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -597,7 +596,6 @@ impl RepositoryView {
             WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
             WorkingEffect::Stale => return,
         }
-        self.keep_rows_under_toolbar(toolbar_height, cx);
         self.sync_graph_worktrees();
         cx.notify();
     }

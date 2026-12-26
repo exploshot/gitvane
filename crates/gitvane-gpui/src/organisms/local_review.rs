@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::scrim_modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -89,7 +90,7 @@ pub fn review_thread(
         )
 }
 
-fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> Div {
+fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> AnyElement {
     let (title, warning, label) = match choice {
         MergeChoice::Merge => (
             copy::LOCAL_REVIEW_MERGE_TITLE,
@@ -102,7 +103,7 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
             copy::LOCAL_REVIEW_SQUASH,
         ),
     };
-    discard_confirmation(
+    scrim_modal(discard_confirmation(
         LOCAL_REVIEW_MERGE_CONFIRMATION,
         title,
         subject,
@@ -110,7 +111,7 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
         label,
         Box::new(action_click(on_action, LocalReviewAction::ConfirmMerge)) as ClickHandler,
         Box::new(action_click(on_action, LocalReviewAction::CancelMerge)) as ClickHandler,
-    )
+    ))
 }
 
 fn field(

@@ -134,8 +134,6 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 ))
                 .children(chips),
         )
-        .children(props.model.create().map(|_| create_row(props, on_action)))
-        .children(create_notice(props, on_action))
 }
 
 fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
@@ -209,7 +207,6 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 }
 
 fn create_notice(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Option<Div> {
-    props.model.create()?;
     let held = props.holder.as_ref();
     let line = held.map(|notice| notice.line.as_str()).or_else(|| props.model.refusal())?;
     let open = held.and_then(|notice| notice.open).map(|index| {
@@ -230,7 +227,18 @@ fn create_notice(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Op
     Some(modal_bar().child(sentence).children(open))
 }
 
+fn create_step(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(create_row(props, on_action).flex_wrap())
+        .children(create_notice(props, on_action))
+}
+
 fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
+    if props.model.create().is_some() {
+        return create_step(props, on_action);
+    }
     if props.rows.is_empty() {
         return modal_empty(props.empty_line, WORKTREES_EMPTY_SELECTOR);
     }

@@ -1609,6 +1609,7 @@ prefixed_id!(context_mainline_id, CONTEXT_MAINLINE_PREFIX = "context-mainline-",
 prefixed_id!(context_item_id, CONTEXT_ITEM_PREFIX = "context-item-", &str);
 pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
+pub const SCRIM_MODAL_FOCUS_ID: &str = "scrim-modal-focus";
 pub const PANEL_MODAL_SCROLL_ID: &str = "panel-modal-scroll";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
 pub const DEPENDENCIES_OPEN_ID: &str = "dependencies-open";

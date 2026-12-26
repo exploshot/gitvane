@@ -6,14 +6,14 @@ use gpui::{
 use gpui_base::v_flex;
 use std::rc::Rc;
 
-use super::confirmation_card;
 use crate::atoms::{
     ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, dialog_actions,
     dialog_panel, icon_button, section_title, text_input,
 };
-use crate::element_ids::FORM_DIALOG_BODY_ID;
-use crate::model::{ConsequenceView, ManagementConfirmation};
-use crate::molecules::{FocusTrap, backdrop, dismissable_overlay, empty_state, window_layer};
+use crate::element_ids::{FORM_DIALOG_BODY_ID, SCRIM_MODAL_FOCUS_ID};
+use crate::molecules::{
+    DialogFocus, FocusTrap, backdrop, dismissable_overlay, empty_state, window_layer,
+};
 use crate::theme;
 
 pub fn modal_frame(content: Div) -> Div {
@@ -21,7 +21,22 @@ pub fn modal_frame(content: Div) -> Div {
 }
 
 pub fn scrim_modal(content: Div) -> AnyElement {
-    window_layer(modal_frame(content), theme::MODAL_SHELL_PRIORITY)
+    window_layer(TrappedCard(content), theme::MODAL_SHELL_PRIORITY)
+}
+
+#[derive(IntoElement)]
+struct TrappedCard(Div);
+
+impl RenderOnce for TrappedCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state(SCRIM_MODAL_FOCUS_ID, cx, |window, cx| {
+            let mut focus = DialogFocus::new(cx);
+            focus.follow(true, window, cx);
+            cx.on_release_in(window, |focus, window, cx| focus.follow(false, window, cx)).detach();
+            focus
+        });
+        modal_frame(self.0).trap_focus(&focus.read(cx).trap)
+    }
 }
 
 pub fn trapped_modal(content: Div, focus: &FocusHandle) -> AnyElement {
@@ -64,9 +79,10 @@ pub fn modal_shell(
     )
 }
 
-pub fn page_modal(content: AnyElement) -> AnyElement {
+pub fn page_modal(content: AnyElement, focus: &FocusHandle) -> AnyElement {
     let panel = modal_panel(theme::PAGE_MODAL_HEIGHT_PX).max_h_full().child(content);
-    window_layer(modal_frame_sized(panel, theme::PAGE_MODAL_WIDTH_PX), theme::MODAL_SHELL_PRIORITY)
+    let frame = modal_frame_sized(panel, theme::PAGE_MODAL_WIDTH_PX).trap_focus(focus);
+    window_layer(frame, theme::MODAL_SHELL_PRIORITY)
 }
 
 fn modal_panel(height_px: f32) -> Div {
@@ -155,20 +171,6 @@ pub fn modal_find_bar(
         placeholder,
         on_edit,
     )))
-}
-
-pub fn modal_confirmation(
-    text: &ManagementConfirmation,
-    consequence: &ConsequenceView,
-    on_confirm: ClickHandler,
-    on_cancel: ClickHandler,
-) -> Div {
-    div().p_3().border_b_1().border_color(rgb(theme::palette().border)).child(confirmation_card(
-        text,
-        consequence,
-        on_confirm,
-        on_cancel,
-    ))
 }
 
 pub fn modal_empty(line: impl Into<SharedString>, selector: &'static str) -> Div {

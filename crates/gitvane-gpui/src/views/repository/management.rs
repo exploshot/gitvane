@@ -37,13 +37,10 @@ impl RepositoryView {
                     self.show_fetch_choices();
                 }
                 self.show_subview(RepositorySubview::History, cx);
-                let closed = self.management.tab().is_none();
                 if self.close_panels(cx) {
                     self.management.open(tab);
                     if tab == ManagementTab::Worktrees {
                         self.worktrees_modal.open();
-                    } else if closed {
-                        self.worktrees_modal.modal.open();
                     }
                     self.load_management(tab, cx);
                 }
@@ -821,14 +818,9 @@ impl RepositoryView {
         } else {
             WorktreeModalAction::Manage(ManagementAction::Close)
         };
-        Some(manage_modal(
-            tab,
-            badges,
-            page,
-            &self.worktrees_modal.modal.focus,
-            &handler,
-            move |_, _, cx| worktrees(escape.clone(), cx),
-        ))
+        Some(manage_modal(tab, badges, page, &self.page_focus.trap, &handler, move |_, _, cx| {
+            worktrees(escape.clone(), cx)
+        }))
     }
 
     fn pinned_form(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -857,7 +849,7 @@ impl RepositoryView {
         Some(management_dialog(
             self.management.dialog_title()?,
             form,
-            &self.submodule_form_focus,
+            &self.form_focus.trap,
             handler,
             &self.draft_edit_handler(cx),
         ))

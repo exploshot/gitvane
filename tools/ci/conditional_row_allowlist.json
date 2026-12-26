@@ -1,0 +1,7 @@
+{
+  "crates/gitvane-gpui/src/views/app_shell/rendering.rs": 11,
+  "crates/gitvane-gpui/src/views/app_shell/terminal.rs": 1,
+  "crates/gitvane-gpui/src/views/repository/pane_layout.rs": 4,
+  "crates/gitvane-gpui/src/views/repository/triage.rs": 1,
+  "crates/gitvane-gpui/src/views/settings.rs": 1
+}

@@ -59,13 +59,13 @@ impl Render for RepositoryView {
         };
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
+        self.follow_modal_focus(window, cx);
         let surface_open = self.surface_open();
-        if surface_open && !self.surface_was_open {
+        if surface_open && !self.surface_was_open && !self.page_open() {
             window.focus(&self.root_focus, cx);
         }
         self.surface_was_open = surface_open;
         self.preview_host.update(cx, |host, cx| host.take_focus(window, &self.root_focus, cx));
-        self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
         self.split.take_focus(window, cx);
         self.local_review_send.take_focus(window, cx);
@@ -198,8 +198,7 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .children(self.operations_toolbar(cx))
-            .children(self.bisect_bar(cx))
+            .child(self.state_slot(cx))
             .child(body)
             .children(self.panel_modal(cx))
             .children(self.bisect_preview_modal(cx))

@@ -30,7 +30,7 @@ use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
 use crate::organisms::{
     ModalSections, ModalShell, discard_confirmation, modal_bar, modal_empty, modal_footer,
-    modal_shell,
+    modal_shell, scrim_modal,
 };
 use crate::theme;
 
@@ -163,7 +163,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             press(action_click(on_action, ReviewAction::CloseCheckLog)),
         )));
     let confirmation = confirming.then(|| {
-        discard_confirmation(
+        scrim_modal(discard_confirmation(
             REVIEW_CHECK_RERUN_CONFIRMATION,
             copy::REVIEW_CHECK_RERUN_TITLE,
             &check.name,
@@ -171,7 +171,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             copy::REVIEW_CHECK_RERUN,
             Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
             Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
-        )
+        ))
     });
     v_flex().child(bar).children(confirmation)
 }

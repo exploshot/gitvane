@@ -1,5 +1,5 @@
-use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context};
+use gpui::{div, prelude::*};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
@@ -10,6 +10,7 @@ use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
 use crate::molecules::{danger_group, settings_row_frame};
 use crate::organisms::discard_confirmation;
+use crate::organisms::scrim_modal;
 
 const DANGER_ZONE_CATEGORY: SettingCategory = SettingCategory::Git;
 
@@ -32,23 +33,20 @@ impl SettingsView {
         if keys.is_empty() {
             return None;
         }
-        if self.danger_confirming {
-            return Some(
-                discard_confirmation(
-                    DANGER_RESET_CONFIRMATION,
-                    copy::SETTINGS_DANGER_CONFIRM_TITLE,
-                    &copy::overridden_settings(keys.len()),
-                    copy::SETTINGS_DANGER_WARNING,
-                    copy::SETTINGS_DANGER_CONFIRM,
-                    Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.reset_overrides(cx))),
-                    Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.danger_confirming = false;
-                        cx.notify();
-                    })),
-                )
-                .into_any_element(),
-            );
-        }
+        let confirmation = self.danger_confirming.then(|| {
+            scrim_modal(discard_confirmation(
+                DANGER_RESET_CONFIRMATION,
+                copy::SETTINGS_DANGER_CONFIRM_TITLE,
+                &copy::overridden_settings(keys.len()),
+                copy::SETTINGS_DANGER_WARNING,
+                copy::SETTINGS_DANGER_CONFIRM,
+                Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.reset_overrides(cx))),
+                Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.danger_confirming = false;
+                    cx.notify();
+                })),
+            ))
+        });
         let row = settings_row_frame(
             DANGER_ZONE_SELECTOR.to_owned(),
             [
@@ -66,10 +64,8 @@ impl SettingsView {
             )
             .into_any_element()],
         );
-        Some(
-            danger_group(copy::SETTINGS_DANGER_TITLE, None, [row.into_any_element()])
-                .into_any_element(),
-        )
+        let group = danger_group(copy::SETTINGS_DANGER_TITLE, None, [row.into_any_element()]);
+        Some(div().child(group).children(confirmation).into_any_element())
     }
 
     fn reset_overrides(&mut self, cx: &mut Context<Self>) {

@@ -128,7 +128,7 @@ use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout, TAG_REF_PREFIX};
 use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
-    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
+    DialogFocus, DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
     SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
     find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
@@ -665,7 +665,8 @@ pub struct RepositoryView {
     code_notes: code_notes::CodeNotesState,
     issue_branch: Option<(workspace_runtime::mutations::MutationOperation, FocusHandle)>,
     submodule_modal: modal_focus::ModalFocus,
-    submodule_form_focus: FocusHandle,
+    page_focus: DialogFocus,
+    form_focus: DialogFocus,
     rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
@@ -1005,7 +1006,8 @@ impl RepositoryView {
             code_notes: code_notes::CodeNotesState::new(cx),
             issue_branch: None,
             submodule_modal: modal_focus::ModalFocus::new(cx),
-            submodule_form_focus: cx.focus_handle(),
+            page_focus: DialogFocus::new(cx),
+            form_focus: DialogFocus::new(cx),
             rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
@@ -1203,7 +1205,7 @@ impl RepositoryView {
 
     fn panel_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(purge) = self.history_purge_panel(cx) {
-            return Some(page_modal(fill_overlay(purge).into_any_element()));
+            return Some(page_modal(fill_overlay(purge).into_any_element(), &self.page_focus.trap));
         }
         let panels: Vec<AnyElement> = self
             .settings_panel(cx)
@@ -1222,8 +1224,25 @@ impl RepositoryView {
                     .scroll_y(PANEL_MODAL_SCROLL_ID)
                     .children(panels)
                     .into_any_element(),
+                &self.page_focus.trap,
             )
         })
+    }
+
+    fn page_open(&self) -> bool {
+        self.management.tab().is_some()
+            || self.history_purge.is_open()
+            || self.release.is_open()
+            || self.branch_review.is_open()
+            || self.settings.tab().is_some()
+    }
+
+    fn follow_modal_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form_open =
+            self.management.dialog_input().is_some() || self.management.submodule_form().is_some();
+        self.form_focus.follow_inside(form_open, window, cx);
+        let page_open = self.page_open();
+        self.page_focus.follow_inside(page_open, window, cx);
     }
 
     fn close_topmost_surface(&mut self, cx: &mut Context<Self>) -> bool {

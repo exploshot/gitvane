@@ -17,6 +17,7 @@ use crate::molecules::{
     SelectState, label_actions_row, labeled_input, select_row, settings_row_frame,
 };
 use crate::organisms::discard_confirmation;
+use crate::organisms::scrim_modal;
 use crate::theme;
 
 fn field_row(
@@ -41,8 +42,8 @@ fn field_row(
     }
 }
 
-fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    discard_confirmation(
+fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
+    scrim_modal(discard_confirmation(
         MODEL_REMOVE_CONFIRMATION,
         copy::MODEL_REMOVE_TITLE,
         label,
@@ -50,7 +51,7 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
         copy::MODEL_REMOVE_CONFIRM,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
-    )
+    ))
 }
 
 fn concurrency_row(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {

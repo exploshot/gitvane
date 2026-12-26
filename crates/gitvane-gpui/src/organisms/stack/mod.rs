@@ -34,7 +34,7 @@ use crate::model::{
 };
 use crate::molecules::{DismissHandler, IssueHover, empty_state};
 use crate::organisms::SidebarKeyHandler;
-use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation};
+use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation, scrim_modal};
 use crate::theme;
 
 pub type StackHandler = ActionHandler<StackAction>;
@@ -172,7 +172,7 @@ pub fn stack_panel(
         })
         .children(form.map(|view| stack_form(view, on_action)))
         .children(confirmation.map(|(text, cancel_label)| {
-            labelled_confirmation(
+            scrim_modal(labelled_confirmation(
                 STACK_CONFIRMATION,
                 &text,
                 &ConsequenceView::none(),
@@ -180,7 +180,7 @@ pub fn stack_panel(
                 true,
                 Box::new(action_click(on_action, StackAction::Confirm)),
                 Box::new(action_click(on_action, StackAction::Cancel)),
-            )
+            ))
         }))
         .child(body_content(body, draft, plan, side, on_action))
 }

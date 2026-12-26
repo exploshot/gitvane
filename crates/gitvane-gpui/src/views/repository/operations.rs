@@ -1477,27 +1477,29 @@ impl RepositoryView {
             && self.working.change_counts().is_some_and(|counts| counts.conflicted == 0)
     }
 
-    pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {
-        let operating = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
-            || self.loose_conflicts();
-        let bar = theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX;
-        let bars = [operating, self.bisect_bar_view(cx).is_some()];
-        bars.into_iter().filter(|shown| *shown).map(|_| bar).sum()
+    pub(super) fn state_slot(&self, cx: &mut Context<Self>) -> Div {
+        gpui_base::h_flex()
+            .flex_none()
+            .overflow_hidden()
+            .h(gpui::px(theme::sized(theme::CONTROL_H_LG_PX)))
+            .children(self.operation_buttons(cx))
+            .children(self.bisect_bar(cx).map(|bar| bar.flex_1().min_w_0()))
     }
 
-    pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn operation_buttons(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
+        if data.operation().is_none() && !self.loose_conflicts() {
+            return None;
+        }
         let handler = self.operation_handler(cx);
-        let bar = data.operation().map(|kind| {
-            if self.operations.confirming_abort && data.abort_discards() {
-                sequence_abort(kind, &handler)
-            } else {
-                operations_toolbar(data, self.pick_already_there(), &handler)
-            }
-        });
-        bar.or_else(|| self.loose_conflicts().then(|| operations_toolbar(data, false, &handler)))
+        let confirmation = data
+            .operation()
+            .filter(|_| self.operations.confirming_abort && data.abort_discards())
+            .map(|kind| sequence_abort(kind, &handler));
+        let there = data.operation().is_some() && self.pick_already_there();
+        Some(operations_toolbar(data, there, &handler).children(confirmation))
     }
 
     fn loose_conflicts(&self) -> bool {

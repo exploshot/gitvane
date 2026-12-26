@@ -20,6 +20,11 @@ BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_x_scroll', 'overflow_scroll'
 CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist.json'
 PAGE_SURFACE_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'page_surface_allowlist.json'
 PAGE_SURFACE_CALLS = ('absolute', 'panel_frame')
+CONDITIONAL_ROW_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'conditional_row_allowlist.json'
+VIEWS_SRC = GPUI_SRC + '/views/'
+COLUMN_START = re.compile(r'(?<![A-Za-z0-9_])(?:v_flex|flex_col)\(\)')
+CHAIN_LINK = re.compile(r'\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:::<[^()]*>)?\(')
+CONDITIONAL_CHILD_CALLS = ('children', 'when', 'when_some')
 LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
 LFS_HOOK_PATH = 'crates/git-engine/src/pre_push_hook.rs'
 LFS_HOOK_SEARCH = 'hooks::hook_mentions(repo, environment, HookName::PrePush, &LFS_CALLS)'
@@ -321,6 +326,39 @@ def check_page_surfaces(read, listing, allowlist):
     return problems + ratchet(counts, allowlist, hint)
 
 
+def chain_calls(masked, position):
+    calls = []
+    while link := CHAIN_LINK.match(masked, position):
+        depth, position = 1, link.end()
+        while depth and position < len(masked):
+            depth += {'(': 1, ')': -1}.get(masked[position], 0)
+            position += 1
+        calls.append(link.group(1))
+    return calls
+
+
+def conditional_row_counts(read, listing):
+    counts, columns = {}, 0
+    for path in rust_files(listing, (VIEWS_SRC,)):
+        masked = mask(read(path))
+        found = 0
+        for start in COLUMN_START.finditer(masked):
+            columns += 1
+            calls = chain_calls(masked, start.end())
+            last = max((index for index, name in enumerate(calls) if name == 'child'), default=0)
+            found += sum(1 for name in calls[:last] if name in CONDITIONAL_CHILD_CALLS)
+        if found:
+            counts[path] = found
+    return counts, columns
+
+
+def check_conditional_rows(read, listing, allowlist):
+    counts, columns = conditional_row_counts(read, listing)
+    problems = [] if columns else ['no view column found, the scan sees nothing']
+    hint = 'conditional row above view content (reserve its place or use a modal, NGG-4446)'
+    return problems + ratchet(counts, allowlist, hint)
+
+
 def check_lfs_program(read, listing):
     paths = [path for path in rust_files(listing, ('crates/',)) if '/src/' in path]
     problems = []
@@ -428,6 +466,7 @@ def run_all(read, listing):
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
             + check_page_surfaces(read, listing, load_allowlist(PAGE_SURFACE_ALLOWLIST_PATH))
+            + check_conditional_rows(read, listing, load_allowlist(CONDITIONAL_ROW_ALLOWLIST_PATH))
             + check_lfs_program(read, listing)
             + check_git_starts(read, listing)
             + check_gv_texts(read, listing))

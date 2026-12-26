@@ -517,6 +517,26 @@ async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
 }
 
 #[tokio::test]
+async fn an_unreadable_kept_worktree_is_still_listed_with_its_reason() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+    let record = apply_transition(&fixture.store, &record, &RunTransition::Completed).await;
+    let retain = RunTransition::Cleanup(WorktreeDisposition::RetainedDirty);
+    apply_transition(&fixture.store, &record, &retain).await;
+    let repository = git2::Repository::open(&checkout).expect("worktree repository");
+    std::fs::write(repository.path().join("index"), "broken").expect("damaged index");
+
+    let kept = fixture
+        .services
+        .kept_worktrees(repository_path(&fixture).to_owned())
+        .await
+        .expect("kept worktrees");
+
+    assert_eq!(kept.len(), 1);
+    assert!(kept.iter().all(|row| row.holds.is_err()), "{kept:?}");
+}
+
+#[tokio::test]
 async fn a_kept_worktree_in_use_is_not_discarded() {
     let fixture = fixture().await;
     let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;

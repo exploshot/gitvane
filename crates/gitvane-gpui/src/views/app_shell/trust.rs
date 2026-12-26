@@ -29,15 +29,27 @@ impl FolderTrust {
 }
 
 impl AppShell {
-    pub(super) fn refuse_foreign_folder(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        let Err(error) = git_engine::discover_repository_root(path, false) else {
-            return false;
-        };
-        let Error::RepositoryForeignOwner { path: refused, owner, trust } = error else {
-            return false;
-        };
-        self.ask_trust(path, refused, owner, trust, cx);
-        true
+    pub(super) fn refuse_foreign_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let checked = path.clone();
+        let checking = cx
+            .background_executor()
+            .spawn(async move { git_engine::discover_repository_root(&checked, false) });
+        cx.spawn(async move |shell, cx| {
+            let Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) = checking.await
+            else {
+                return;
+            };
+            let asked = shell.update(cx, |shell, cx| {
+                if let Some(index) = shell.tabs.index_of_path(&path) {
+                    shell.close_tab_confirmed(index, cx);
+                }
+                shell.ask_trust(&path, refused, owner, trust, cx);
+            });
+            if let Err(error) = asked {
+                tracing::debug!(%error, "window closed before the folder check ended");
+            }
+        })
+        .detach();
     }
 
     pub(super) fn ask_trust(

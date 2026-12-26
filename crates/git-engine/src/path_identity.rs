@@ -49,13 +49,16 @@ fn visible(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn marked_name(name: &str) -> String {
-    format!("{} {NAME_NOT_UTF8}", escape_control(name))
+pub fn marked_name(identity: &str, name: &str) -> String {
+    match decode(identity) {
+        Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => escape_control(name),
+        Ok(_) | Err(_) => format!("{} {NAME_NOT_UTF8}", escape_control(name)),
+    }
 }
 
 pub fn shown_path(identity: &str) -> String {
     match readable_path(identity) {
-        Some(name) => marked_name(&name),
+        Some(name) => marked_name(identity, &name),
         None => escape_control(identity),
     }
 }

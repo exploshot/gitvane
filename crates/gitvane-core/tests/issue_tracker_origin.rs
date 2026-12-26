@@ -31,6 +31,15 @@ const UNVERIFIED_PREFIX_MESSAGE: &str = "issue prefix is not configured for this
 
 struct TrackerCredentialFixture;
 
+fn damaged_connection() -> TrackerConnection {
+    TrackerConnection {
+        connection_id: "damaged-jira".to_owned(),
+        base_url: "https://damaged.atlassian.net/".to_owned(),
+        label: "Damaged".to_owned(),
+        source: TrackerSource::Jira,
+    }
+}
+
 impl CredentialBuilderApi for TrackerCredentialFixture {
     fn build(
         &self,
@@ -59,6 +68,10 @@ impl CredentialBuilderApi for TrackerCredentialFixture {
                 "credential locked".to_owned(),
                 "credential locked".to_owned(),
             ));
+        } else if user
+            == ValidatedTrackerConnection::new(&damaged_connection()).unwrap().credential_account()
+        {
+            credential.set_secret(b"damaged")?;
         } else if user == healthy_account {
             credential.set_secret(HEALTHY_TOKEN)?;
         }
@@ -178,6 +191,29 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
     assert_eq!(verified.lookup_failures.len(), 1);
     assert_eq!(verified.lookup_failures[0].connection_id, connection.connection_id);
     assert_eq!(verified.lookup_failures[0].project_key, "PROJ");
+    assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
+}
+
+#[tokio::test]
+async fn a_damaged_jira_credential_asks_for_a_new_sign_in() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let repo_path = root.path().to_str().unwrap().to_owned();
+    let connection = damaged_connection();
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let candidate = RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        connection_id: connection.connection_id,
+        prefixes: vec!["PROJ".to_owned()],
+    };
+
+    let verified = TrackerService::new(store)
+        .verify_detected_bindings(&repo_path, vec![candidate], true)
+        .await
+        .unwrap();
+
+    assert_eq!(verified.lookup_failures.len(), 1);
     assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
 }
 

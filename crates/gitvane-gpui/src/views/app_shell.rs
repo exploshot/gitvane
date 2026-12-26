@@ -2062,9 +2062,7 @@ impl AppShell {
             Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
-        if self.refuse_foreign_folder(&path, cx) {
-            return;
-        }
+        let opened = path.clone();
         let label = SharedString::from(display.name.clone());
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);
@@ -2100,6 +2098,7 @@ impl AppShell {
         }
         self.foreign_active = None;
         self.tab_changed(cx);
+        self.refuse_foreign_folder(opened, cx);
     }
 
     fn retire_tab_messages(&mut self, index: usize, cx: &mut Context<Self>) {

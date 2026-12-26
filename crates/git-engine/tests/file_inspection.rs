@@ -206,3 +206,10 @@ fn blame_names_no_author_for_lines_from_before_a_shallow_cut() {
         blame.lines.iter().map(|line| (line.before_history, line.author.is_empty())).collect();
     assert_eq!(marked, [(true, true), (true, true), (false, false)]);
 }
+
+#[test]
+fn a_utf8_name_like_an_identity_is_not_labelled_as_broken() {
+    let identity = git_engine::literal_path_identity("git-raw-path:notes");
+
+    assert_eq!(git_engine::shown_path(&identity), "git-raw-path:notes");
+}

@@ -349,7 +349,7 @@ impl RepositoryView {
             Err(error) => self.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx),
         }
         let repository = Some(self.repository_label.clone());
-        let truncated = tags.listed().is_some_and(|tags| tags.len() == git_engine::TAG_LIST_LIMIT);
+        let truncated = tags.listed().is_some_and(|tags| tags.len() > git_engine::TAG_LIST_LIMIT);
         self.messages.update(cx, |messages, cx| {
             if truncated {
                 let key = MessageKey {

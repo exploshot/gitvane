@@ -35,7 +35,7 @@ pub fn read_object(repo_path: &str, object: &str, content: bool) -> Result<Objec
         return Err(refused(object, LARGE_FILE));
     }
     let pretty = match found.as_tree() {
-        Some(tree) => collect_entries(tree, "", false)?
+        Some(tree) => collect_entries(&repo, tree, &[], false)?
             .iter()
             .map(|entry| {
                 format!(

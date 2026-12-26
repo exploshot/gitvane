@@ -992,9 +992,14 @@ impl RunServices {
                         admin_identity: admin_identity.clone(),
                     };
                     match inspect_agent_worktree(&repository_path, &identity) {
-                        Ok(_) => {
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {}
+                        inspected => {
                             if owner.is_some() {
                                 return Err(persistence());
+                            }
+                            if let Err(error) = inspected {
+                                tracing::warn!(%error, "kept agent worktree could not be read");
+                                availability = AgentWorktreeAvailability::Unavailable;
                             }
                             owner = Some(AgentWorktreeOwner {
                                 repository_id: repository_id.clone(),
@@ -1004,8 +1009,6 @@ impl RunServices {
                                 state: record.run.state,
                             });
                         }
-                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {}
-                        Err(error) => return Err(error),
                     }
                 }
             }

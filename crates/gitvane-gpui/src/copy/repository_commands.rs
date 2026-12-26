@@ -73,10 +73,6 @@ pub fn with_hint(label: &str, hint: &str) -> String {
     format!("{label}: {hint}")
 }
 
-pub fn push_to_hint(target: &str) -> String {
-    format!("to {target}")
-}
-
 pub fn push_as(name: PushName, target: &str) -> String {
     match name {
         PushName::Upstream => format!("Push to {target}"),

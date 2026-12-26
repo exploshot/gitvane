@@ -451,16 +451,21 @@ fn a_toolbar_push_takes_the_configured_target() {
 fn a_name_mismatch_asks_and_pushes_to_the_chosen_name() {
     for (name, destination) in [(PushName::Upstream, "old"), (PushName::New, "renamed")] {
         let mut commands = model(RepositoryCommandOptions::default());
+        let mut plan = commands.run(CommandKind::Push, &remotes(), Some("renamed")).unwrap();
+        commands.finish();
+        if let TransportOperation::PushRefspec { request } = &mut plan.operation {
+            request.no_verify = true;
+        }
         let question = PushQuestion {
             remote: "origin".to_owned(),
             upstream: "old".to_owned(),
             local: "renamed".to_owned(),
             path: "/repo".into(),
-            no_verify: true,
+            plan,
         };
         commands.ask_push_name(question).unwrap();
         assert_eq!(commands.open(), Some(CommandKind::Push));
-        let (_, plan) = commands.answer_push_name(name, &remotes()).unwrap().unwrap();
+        let (_, plan) = commands.answer_push_name(name).unwrap().unwrap();
         assert_eq!(pushed_to(&plan), ("origin", destination));
         assert!(plan.skips_hooks());
         assert!(!plan.follows_target());

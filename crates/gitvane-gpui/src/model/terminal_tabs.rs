@@ -28,7 +28,6 @@ pub fn terminal_row_for_line(display_offset: usize, line: i32) -> Option<u16> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalFolder {
     pub path: PathBuf,
-    pub branch: Option<String>,
     pub programs: Vec<String>,
 }
 
@@ -65,11 +64,13 @@ impl AgentFolders {
         }
     }
 
-    pub fn access(&self, directory: &Path) -> AgentFolderAccess {
-        match self.contained.get(directory) {
-            Some(false) => AgentFolderAccess::HostRun,
-            Some(true) | None => AgentFolderAccess::Refused,
-        }
+    pub fn access(&self, directory: &Path) -> Option<AgentFolderAccess> {
+        let resolved = std::fs::canonicalize(directory);
+        let refused = !self.allows_terminal(directory)
+            || resolved.as_ref().is_ok_and(|target| !self.allows_terminal(target));
+        let host = resolved.is_ok_and(|target| self.contained.get(&target) == Some(&false));
+        let granted = if host { AgentFolderAccess::HostRun } else { AgentFolderAccess::Refused };
+        (!refused).then_some(granted)
     }
 
     pub fn is_working(&self, directory: &Path) -> bool {

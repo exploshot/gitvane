@@ -155,3 +155,23 @@ fn an_agent_folder_has_a_terminal_only_for_runs_on_this_computer() {
     assert!(folders.allows_terminal(&inside("host")));
     assert!(!folders.is_working(&inside("host")));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_run_folder_swapped_for_a_link_into_a_microvm_folder_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let (host, contained) = (root.join("host"), root.join("vm"));
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::create_dir_all(&contained).unwrap();
+    let run = |path: &Path, isolation| AgentFolder { path: path.into(), isolation, working: false };
+    let mut folders = AgentFolders::default();
+    folders.learn([run(&host, IsolationClass::Host), run(&contained, IsolationClass::MicroVm)]);
+    assert!(folders.access(&host).is_some());
+    let link = scratch.path().join("plain");
+    std::os::unix::fs::symlink(&contained, &link).unwrap();
+    assert!(folders.access(&link).is_none());
+    std::fs::remove_dir(&host).unwrap();
+    std::os::unix::fs::symlink(&contained, &host).unwrap();
+    assert!(folders.access(&host).is_none());
+}

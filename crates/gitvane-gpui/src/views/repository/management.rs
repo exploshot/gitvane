@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -209,25 +209,23 @@ impl RepositoryView {
                     cx.notify();
                     return;
                 }
-                let removed = self.management.removal_paths();
-                let batch = match self.management.confirm_selected_removal() {
-                    Some(Ok(batch)) => Some(batch),
-                    Some(Err(refusal)) => {
-                        self.refuse_management(refusal.line(), cx);
-                        None
+                if let Some(selected) = self.management.confirm_selected_removal() {
+                    match selected {
+                        Ok(batch) => self.spawn_management_batch(batch, cx),
+                        Err(refusal) => self.refuse_management(refusal.line(), cx),
                     }
-                    None => match &self.state {
-                        RepositoryState::Ready(data) => {
-                            self.management.confirm(&data.stashes).map(Into::into)
-                        }
+                } else {
+                    let removed = self.management.removal_path();
+                    let plan = match &self.state {
+                        RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
                         _ => None,
-                    },
-                };
-                if let Some(batch) = batch {
-                    for path in removed {
-                        cx.emit(RepositoryEvent::WorktreeRemoving(path));
+                    };
+                    if let Some(plan) = plan {
+                        if let Some(path) = removed {
+                            cx.emit(RepositoryEvent::WorktreeRemoving(path));
+                        }
+                        self.spawn_management_plan(plan, cx);
                     }
-                    self.spawn_management_batch(batch, cx);
                 }
             }
             ManagementAction::ToggleOption => self.management.toggle_option(),
@@ -799,18 +797,10 @@ impl RepositoryView {
     }
 
     pub fn asks_removal(&self) -> bool {
-        self.management.asks_removal()
+        self.management.removal_path().is_some()
     }
 
-    pub fn set_terminal_folders(&mut self, mut folders: Vec<TerminalFolder>, agents: AgentFolders) {
-        if let RepositoryState::Ready(data) = &self.state
-            && let Listing::Listed(worktrees) = &data.worktrees
-        {
-            for folder in &mut folders {
-                let here = worktrees.iter().find(|tree| Path::new(&tree.path) == folder.path);
-                folder.branch = here.and_then(|tree| tree.branch_name.clone());
-            }
-        }
+    pub fn set_terminal_folders(&mut self, folders: Vec<TerminalFolder>, agents: AgentFolders) {
         self.management.set_terminal_folders(folders, agents);
     }
 

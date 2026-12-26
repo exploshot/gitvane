@@ -216,7 +216,6 @@ impl AppShell {
             let folders = tabs
                 .map(|tab| TerminalFolder {
                     path: tab.directory().to_path_buf(),
-                    branch: None,
                     programs: asking
                         .then(|| tab.running_program_label())
                         .flatten()
@@ -367,7 +366,7 @@ impl AppShell {
         let existing = self.terminal.tabs.in_directory(&directory);
         let refusal = if repository.to_str().is_some_and(is_remote_endpoint) {
             Some(copy::TERMINAL_UNAVAILABLE_REMOTE)
-        } else if !self.agent_folders.allows_terminal(&directory) {
+        } else if self.agent_folders.access(&directory).is_none() {
             Some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER)
         } else {
             (existing.is_none() && self.terminal.tabs.is_full()).then_some(copy::TERMINAL_TABS_FULL)
@@ -400,13 +399,13 @@ impl AppShell {
         directory: PathBuf,
         cx: &mut Context<Self>,
     ) -> Option<TerminalTabId> {
-        if !self.agent_folders.allows_terminal(&directory) {
+        let Some(agent_folder) = self.agent_folders.access(&directory) else {
             let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return None;
-        }
+        };
         let request = TerminalOpenRequest {
-            agent_folder: self.agent_folders.access(&directory),
+            agent_folder,
             directory,
             size: GridSize {
                 columns: theme::TERMINAL_INITIAL_COLUMNS,
@@ -730,13 +729,13 @@ impl AppShell {
         let Some(tab) = self.terminal.tabs.tab(id) else {
             return;
         };
-        if !self.agent_folders.allows_terminal(tab.directory()) {
+        let Some(agent_folder) = self.agent_folders.access(tab.directory()) else {
             let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return;
-        }
+        };
         let request = TerminalOpenRequest {
-            agent_folder: self.agent_folders.access(tab.directory()),
+            agent_folder,
             directory: tab.directory().to_path_buf(),
             size: GridSize {
                 columns: theme::TERMINAL_INITIAL_COLUMNS,

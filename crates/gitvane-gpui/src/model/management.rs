@@ -1022,30 +1022,13 @@ impl ManagementModel {
         target.offering_terminal(&self.agent_folders)
     }
 
-    pub fn asks_removal(&self) -> bool {
-        matches!(self.pending, Some(Pending::RemoveBranch | Pending::RemoveSelectedBranches))
-            || self.removed_worktree().is_some()
-    }
-
-    pub fn removal_paths(&self) -> Vec<PathBuf> {
-        self.closing_terminals().iter().map(|folder| folder.path.clone()).collect()
-    }
-
     fn closing_terminals(&self) -> Vec<&TerminalFolder> {
-        let removed = self.removed_worktree();
-        let closes = |folder: &&TerminalFolder| match (self.pending, &folder.branch) {
-            (Some(Pending::RemoveBranch), Some(branch)) => {
-                self.pending_subject.as_ref() == Some(branch)
-            }
-            (Some(Pending::RemoveSelectedBranches), Some(branch)) => {
-                self.health.selected.contains(branch)
-            }
-            _ => removed.as_ref() == Some(&folder.path),
-        };
+        let removed = self.removal_path();
+        let closes = |folder: &&TerminalFolder| removed.as_ref() == Some(&folder.path);
         self.terminal_folders.iter().filter(closes).collect()
     }
 
-    fn removed_worktree(&self) -> Option<PathBuf> {
+    pub fn removal_path(&self) -> Option<PathBuf> {
         match self.pending? {
             Pending::RemoveWorktree(index)
             | Pending::ForceRemoveWorktree(index)

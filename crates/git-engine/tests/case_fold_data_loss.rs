@@ -280,3 +280,67 @@ fn switching_over_a_rename_that_changes_only_the_case_is_not_refused() {
     assert_eq!(names, ["readme.md"]);
     assert_eq!(std::fs::read_to_string(root.join("readme.md")).unwrap(), "same\n");
 }
+
+#[test]
+fn popping_a_stash_never_overwrites_an_untracked_file_that_differs_only_in_case() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    write_file(root, "tracked.txt", "base\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    git(root, &["config", "core.ignorecase", "false"]);
+    write_file(root, "notes.txt", "stashed\n");
+    git(root, &["stash", "push", "-q", "--include-untracked"]);
+    write_file(root, "Notes.txt", "mine\n");
+
+    let request = shared_types::StashPopRequest {
+        index: 0,
+        oid: git(root, &["rev-parse", "stash@{0}"]),
+        reinstate_index: false,
+    };
+    let popped = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+
+    assert_eq!(std::fs::read_to_string(root.join("Notes.txt")).unwrap(), "mine\n", "{popped:?}");
+}
+
+#[test]
+fn a_rebase_never_overwrites_an_untracked_file_that_differs_only_in_case() {
+    for (added, mine) in [("notes.txt", "Notes.txt"), ("\u{e4}rger.txt", "\u{c4}rger.txt")] {
+        let fixture = Fixture::new();
+        let root = fixture.path();
+        write_file(root, "tracked.txt", "base\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        git(root, &["checkout", "-qb", "upstream"]);
+        write_file(root, added, "from upstream\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "upstream"]);
+        git(root, &["checkout", "-q", "main"]);
+        write_file(root, "local.txt", "local\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "local"]);
+        git(root, &["config", "core.ignorecase", "false"]);
+        write_file(root, mine, "mine\n");
+
+        let path = fixture.path_argument();
+        let upstream = git(root, &["rev-parse", "upstream"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let plan = git_engine::build_rebase_plan(&path, &upstream, &head).expect("rebase plan");
+        let rebased = git_engine::execute_rebase_plan(
+            &path,
+            plan,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(root.join(mine)).unwrap(),
+            "mine\n",
+            "{mine}: {rebased:?}"
+        );
+    }
+}

@@ -962,8 +962,9 @@ async fn a_shown_review_names_agent_runs_as_not_available_for_an_unreadable_repo
     }))
     .expect("review detail");
 
-    let output =
-        shown_review(detail, Some((&sql, unreadable.path()))).await.expect("the review is shown");
+    let output = shown_review(detail, Some((&sql, unreadable.path(), false)))
+        .await
+        .expect("the review is shown");
 
     assert!(output.result["agentRunsUnavailable"].as_str().is_some_and(|why| !why.is_empty()));
     assert_eq!(output.result["request"]["number"], 7);

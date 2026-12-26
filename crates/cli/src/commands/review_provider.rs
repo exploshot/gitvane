@@ -333,8 +333,11 @@ pub async fn run_global(
         Some(repository) => repository.as_path(),
         None => Path::new(CURRENT_DIRECTORY),
     };
-    let checkout =
-        (global.remote.is_none() && global.daemon.is_none()).then_some((sql.as_ref(), start));
+    let checkout = (global.remote.is_none() && global.daemon.is_none()).then_some((
+        sql.as_ref(),
+        start,
+        global.repo.is_none(),
+    ));
     run_read(command, &service, checkout).await
 }
 
@@ -348,12 +351,12 @@ struct ProviderReviewShown {
 
 pub async fn shown_review(
     detail: ProviderReviewDetail,
-    checkout: Option<(&store::SqlStore, &Path)>,
+    checkout: Option<(&store::SqlStore, &Path, bool)>,
 ) -> Result<Output, Failure> {
     let runs = match checkout {
-        Some((sql, start)) => {
+        Some((sql, start, honor_environment)) => {
             let head = PullRequestRef::Head(detail.request.head_oid.clone());
-            AgentRuns::of_checkout(sql, start, head).await
+            AgentRuns::of_checkout(sql, start, honor_environment, head).await
         }
         None => AgentRuns::default(),
     };
@@ -368,7 +371,7 @@ pub async fn shown_review(
 async fn run_read(
     command: ProviderReviewCommand,
     service: &gitvane_core::provider_service::ProviderService,
-    checkout: Option<(&store::SqlStore, &Path)>,
+    checkout: Option<(&store::SqlStore, &Path, bool)>,
 ) -> Result<Output, Failure> {
     match command {
         ProviderReviewCommand::Show { repository, number } => {
@@ -469,7 +472,9 @@ async fn run_with_service(
 ) -> Result<Output, Failure> {
     if command.detached() {
         let checkout = match target {
-            Target::Local(local) => Some((sql.as_ref(), Path::new(local.repository_path()?))),
+            Target::Local(local) => {
+                Some((sql.as_ref(), Path::new(local.repository_path()?), false))
+            }
             Target::Remote(_) => None,
         };
         return run_read(command, &service, checkout).await;

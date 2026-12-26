@@ -2,12 +2,12 @@ use crate::branch_hygiene::landed_note;
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::open_change::OpenChange;
 use crate::ref_transaction::transaction;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, Commit, ConfigLevel, ErrorCode, Oid,
-    ReferenceType, Repository, build::CheckoutBuilder,
+    Branch, BranchType, CheckoutNotificationType, Commit, ConfigLevel, DiffOptions, ErrorCode,
+    Index, Oid, ReferenceType, Repository, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal::Libgit2Checkout, Error};
 use shared_types::{
@@ -831,32 +831,63 @@ fn require_available_worktree_branch(
     }
 }
 
+pub(crate) fn folded_names_replaced(
+    repo: &Repository,
+    object: Option<&git2::Object<'_>>,
+    index: Option<&Index>,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    if repo.workdir().is_none() {
+        return Ok(BTreeSet::new());
+    }
+    let failed = |err| git_err(CHECKOUT, err);
+    let current = repo.index().map_err(failed)?;
+    let diff = match (index, object) {
+        (Some(index), _) => repo.diff_index_to_index(&current, index, None),
+        (None, object) => {
+            let tree = match object {
+                Some(object) => match object.peel_to_tree() {
+                    Ok(tree) => tree,
+                    Err(err) => {
+                        return Err(crate::promisor::object_lookup_error(
+                            repo,
+                            object.id(),
+                            CHECKOUT,
+                            err,
+                        )?);
+                    }
+                },
+                None => match repo.head() {
+                    Ok(head) => head.peel_to_tree().map_err(failed)?,
+                    Err(err)
+                        if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) =>
+                    {
+                        return Ok(BTreeSet::new());
+                    }
+                    Err(err) => return Err(failed(err)),
+                },
+            };
+            let mut options = DiffOptions::new();
+            options.reverse(true);
+            repo.diff_tree_to_index(Some(&tree), Some(&current), Some(&mut options))
+        }
+    }
+    .map_err(failed)?;
+    replaced_by_folded_name(repo, &diff)
+}
+
 pub(crate) fn require_no_folded_names_replaced(
     repo: &Repository,
-    object: &git2::Object<'_>,
-    target: &str,
+    object: Option<&git2::Object<'_>>,
+    index: Option<&Index>,
 ) -> Result<(), Error> {
-    let failed = |err| git_err(CHECKOUT, err);
-    let head = match repo.head() {
-        Ok(head) => Some(head.peel_to_tree().map_err(failed)?),
-        Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
-        Err(err) => return Err(failed(err)),
-    };
-    let tree = match object.peel_to_tree() {
-        Ok(tree) => tree,
-        Err(err) => {
-            return Err(crate::promisor::object_lookup_error(repo, object.id(), CHECKOUT, err)?);
-        }
-    };
-    let diff = repo.diff_tree_to_tree(head.as_ref(), Some(&tree), None).map_err(failed)?;
-    let replaced = replaced_by_folded_name(repo, &diff)?;
+    let replaced = folded_names_replaced(repo, object, index)?;
     if replaced.is_empty() {
         return Ok(());
     }
     let paths: Vec<_> = replaced.iter().map(|path| String::from_utf8_lossy(path)).collect();
     Err(Error::Git {
         operation: CHECKOUT_REFUSED,
-        detail: format!("{target}: {paths:?}: {UNTRACKED_FILES_REPLACED}"),
+        detail: format!("{paths:?}: {UNTRACKED_FILES_REPLACED}"),
     })
 }
 
@@ -875,7 +906,7 @@ pub(crate) fn safe_checkout(
     };
     crate::promisor::prepare_checkout(repo, environment, &tree)?;
     let _change = OpenChange::begin(CHECKOUT)?;
-    require_no_folded_names_replaced(repo, object, target)?;
+    require_no_folded_names_replaced(repo, Some(object), None)?;
     let index = repo.index().map_err(|err| git_err(CHECKOUT, err))?;
     let sparse = crate::status::SparsePatterns::read(repo, &index)?;
     if sparse.is_configured() && !crate::checkout_filters::requires_filters(repo, object)? {

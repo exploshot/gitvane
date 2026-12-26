@@ -138,10 +138,11 @@ impl AgentRuns {
     pub(super) async fn of_checkout(
         sql: &store::SqlStore,
         start: &Path,
+        honor_environment: bool,
         pull_request: PullRequestRef,
     ) -> Self {
         let read = async {
-            let root = git_engine::discover_repository_root(start, true)?;
+            let root = git_engine::discover_repository_root(start, honor_environment)?;
             let path = root
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;

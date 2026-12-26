@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(target_os = "macos"))]
@@ -8,6 +10,7 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 #[cfg(not(target_os = "macos"))]
+use crate::checkout::folded_names_replaced;
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
 use crate::external_filter::{comparing_edits, filtered_statuses};
@@ -509,7 +512,16 @@ pub(super) fn require_clean_checkouts(
         }
         for moved in moves.iter().filter(|moved| moved.branch_name == checkout.branch_name) {
             let head = head_commit(&repository)?;
-            if let Some(path) = added_path_collision(&repository, head, &[moved.target])? {
+            let target = repository
+                .find_object(moved.target, None)
+                .map_err(|err| git_err(OPERATION, err))?;
+            let collision = match added_path_collision(&repository, head, &[moved.target])? {
+                Some(path) => Some(path),
+                None => folded_names_replaced(&repository, Some(&target), None)?
+                    .first()
+                    .map(|path| PathBuf::from(OsStr::from_bytes(path))),
+            };
+            if let Some(path) = collision {
                 return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
                     branch_name: checkout.branch_name.clone(),
                     worktree_path: checkout.worktree_path.display().to_string(),
@@ -779,6 +791,14 @@ fn refuse_untracked_target_collisions(
         .head()
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
+    let replaced = folded_names_replaced(repository, Some(head_tree.as_object()), None)?;
+    if let Some(path) = replaced.first() {
+        return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
+            branch_name: branch_name.to_string(),
+            worktree_path: worktree_path.to_string(),
+            untracked_path: String::from_utf8_lossy(path).into_owned(),
+        }));
+    }
     let mut status_options = StatusOptions::new();
     status_options
         .include_untracked(true)

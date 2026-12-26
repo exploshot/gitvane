@@ -94,7 +94,7 @@ fn write_switched_tree(
     conflicts: &[ConflictStages],
 ) -> Result<bool, Error> {
     let to = to_tree.id();
-    crate::checkout::require_no_folded_names_replaced(repo, to_tree.as_object(), &to.to_string())?;
+    crate::checkout::require_no_folded_names_replaced(repo, Some(to_tree.as_object()), None)?;
     let mut removable_occupants = BTreeSet::new();
     if let Some(from) = from {
         for leaf in crate::native_rebase::added_path_collisions(repo, from, &[to])? {

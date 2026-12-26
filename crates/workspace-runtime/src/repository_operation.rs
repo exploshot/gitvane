@@ -116,7 +116,9 @@ impl RpcOperation for RepositoryOperation {
         }
     }
     fn expected_response_bytes(&self) -> Option<usize> {
-        matches!(self, Self::IndexProgress { .. }).then_some(MIN_FRAME_BYTES)
+        let waiting =
+            matches!(self.method(), RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport);
+        (waiting || matches!(self, Self::IndexProgress { .. })).then_some(MIN_FRAME_BYTES)
     }
     fn interrupted_outcome_unknown(&self) -> bool {
         match self {

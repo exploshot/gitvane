@@ -65,7 +65,9 @@ pub fn reconnectable(error: &RemoteConnectError) -> bool {
         | RemoteConnectError::HostUnreachable { .. }
         | RemoteConnectError::LauncherExited
         | RemoteConnectError::Tunnel(_)
-        | RemoteConnectError::Protocol(Error::RemotePeerClosed) => true,
+        | RemoteConnectError::Protocol(Error::RemotePeerClosed | Error::OwnedRemoteDataBusy) => {
+            true
+        }
         _ => false,
     }
 }

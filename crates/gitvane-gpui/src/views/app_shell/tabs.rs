@@ -201,6 +201,7 @@ impl AppShell {
         self.foreign_active = None;
         if let Some(path) = closed.path() {
             self.close_terminal_tabs_for_repository(path, cx);
+            self.end_waiting_requests(path, &closed.label, cx);
         }
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);
@@ -320,6 +321,17 @@ impl AppShell {
         self.show_tabs(cx);
         self.persist_tabs(cx);
         self.abandon_closed_reconnects(cx);
+    }
+
+    fn end_waiting_requests(&self, path: &Path, label: &str, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else { return };
+        let Some(endpoint) = path.to_str() else { return };
+        let (summary, detail) = match remote.end_waiting(endpoint) {
+            Ok(true) => (copy::outcome_unknown(label), None),
+            Ok(false) => return,
+            Err(error) => (copy::outcome_unknown(label), Some(error.to_string())),
+        };
+        self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
     }
 
     pub(super) fn has_tab_on_host(&self, lost: &str) -> bool {

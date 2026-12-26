@@ -449,8 +449,8 @@ impl RepositoryView {
             self.warn(copy::PULL_LEFT_LOCAL_CHANGES, Some(error.to_string()), cx);
             return true;
         }
-        if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
-            self.warn(copy::outcome_unknown(plan.kind.job()), None, cx);
+        if let Some(error) = outcome.as_ref().err().filter(|error| is_outcome_unknown(error)) {
+            self.warn(copy::outcome_unknown(plan.kind.job()), Some(error.to_string()), cx);
             return true;
         }
         if outcome.as_ref().is_ok_and(|report| report.fetched)

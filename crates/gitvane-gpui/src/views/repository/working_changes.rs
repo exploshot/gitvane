@@ -335,7 +335,13 @@ impl RepositoryView {
                     view.finish_mutation(action, path, cx);
                 }
                 Err(error) if is_outcome_unknown(&error) => {
-                    view.warn(copy::outcome_unknown(job), None, cx);
+                    let line = if action.is_some() {
+                        copy::outcome_unknown(job)
+                    } else {
+                        view.refresh_working(cx);
+                        copy::outcome_unknown_files(job)
+                    };
+                    view.warn(line, Some(error.to_string()), cx);
                 }
                 Err(error) => {
                     let prompt = save_required_mutation(

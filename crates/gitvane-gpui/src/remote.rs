@@ -170,6 +170,10 @@ impl RemoteRuntime {
         self.reopener.session(endpoint)?.ok_or(Error::RemoteSessionUnavailable)
     }
 
+    pub fn end_waiting(&self, endpoint: &str) -> Result<bool> {
+        Ok(self.reopener.session(endpoint)?.is_some_and(|session| session.end_waiting(endpoint)))
+    }
+
     pub fn repository_display(&self, endpoint: &str) -> Result<RemoteRepositoryDisplay> {
         self.reopener.repository_display(endpoint)
     }

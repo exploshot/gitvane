@@ -681,7 +681,7 @@ impl RepositoryView {
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                     }
                     Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
-                        view.warn(copy::outcome_unknown(job), None, cx);
+                        view.warn(copy::outcome_unknown(job), Some(error.to_string()), cx);
                     }
                     Err(error) => {
                         if retry_path == view.path {

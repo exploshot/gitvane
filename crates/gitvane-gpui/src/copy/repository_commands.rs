@@ -42,8 +42,16 @@ pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_LEFT_LOCAL_CHANGES: &str = "Pulled, with your uncommitted changes set aside";
 pub fn outcome_unknown(operation: &str) -> String {
+    unanswered(operation, "history")
+}
+
+pub fn outcome_unknown_files(operation: &str) -> String {
+    unanswered(operation, "changed files")
+}
+
+fn unanswered(operation: &str, check: &str) -> String {
     format!(
-        "{operation}: no answer. It may still be running on the remote computer. Check the history \
+        "{operation}: no answer. It may still be running on the remote computer. Check the {check} \
          before you do it again."
     )
 }

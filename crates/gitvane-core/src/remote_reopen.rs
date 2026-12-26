@@ -22,7 +22,8 @@ use shared_types::remote_consent::{
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcMethod, RpcOperation, RpcResponse,
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcFailureCode, RpcMethod, RpcOperation,
+    RpcResponse,
 };
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
@@ -43,7 +44,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::remote_connections::{
     HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
-    connect_headless_staged, launch_worker_impl, list_worker_profiles_impl,
+    connect_headless_staged, launch_worker_impl, list_worker_profiles_impl, remote_code,
     start_remote_clone_impl,
 };
 use crate::remote_loss::RemoteLossLog;
@@ -85,7 +86,12 @@ pub type SessionFuture<'a, T> =
 pub type RequestFuture<'a> =
     Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
 
+const SESSION_CLOSED_MID_WRITE: &str = "the remote session was closed before the answer";
+
 pub trait RemoteSession: Send + Sync {
+    fn end_waiting(&self, _endpoint: &str) -> bool {
+        false
+    }
     fn endpoints(&self) -> Result<Vec<String>>;
     fn daemon_version(&self) -> String;
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -397,6 +403,7 @@ pub struct HeadlessSession {
     resource_bundle_status: ResourceBundleStatus,
     connection: SharedConnection,
     closing: Cancellation,
+    waiting: Mutex<HashMap<String, Arc<Cancellation>>>,
     consent: Arc<dyn DaemonDeploymentConsent>,
     consent_request: RemoteDeploymentConsentRequest,
     outputs: Arc<Mutex<OutputOwner>>,
@@ -522,6 +529,7 @@ impl HeadlessSession {
             consent_request,
             connection,
             closing: Cancellation::default(),
+            waiting: Mutex::default(),
             consent,
             outputs,
             forwarding,
@@ -609,15 +617,37 @@ impl RemoteSession for HeadlessSession {
                 .ok_or(Error::RemoteSessionUnavailable)?
                 .grant_id()
                 .clone();
-            let abandonable = operation.method() == RpcMethod::RepositoryRead;
+            let write = matches!(
+                operation.method(),
+                RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport
+            );
+            let token =
+                Arc::clone(recover_lock(&self.waiting).entry(endpoint.clone()).or_default());
+            let ended = Cancellation::clone(&token);
+            let _writing = write.then_some(token);
+            let gone = || {
+                if !write {
+                    return Error::RemotePeerClosed;
+                }
+                let (code, class) = remote_code(RpcFailureCode::OutcomeUnknown);
+                Error::RemoteCall { code, class, message: SESSION_CLOSED_MID_WRITE.to_owned() }
+            };
             let connection = self.connection.read().await;
             let live = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             tokio::select! {
                 biased;
-                () = self.closing.cancelled(), if abandonable => Err(Error::RemotePeerClosed),
+                () = self.closing.cancelled() => Err(gone()),
+                () = ended.cancelled() => Err(gone()),
                 response = live.request_grant(grant, operation, cancellation) => response,
             }
         })
+    }
+
+    fn end_waiting(&self, endpoint: &str) -> bool {
+        let Some(token) = recover_lock(&self.waiting).remove(endpoint) else { return false };
+        let writing = Arc::strong_count(&token) > 1;
+        token.request();
+        writing
     }
 
     fn ended(&self) -> bool {

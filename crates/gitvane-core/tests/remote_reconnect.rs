@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::remote_reconnect::{
-    Intents, RECONNECT_MAX_DELAY, ReconnectSupervision, ReconnectTarget, catalog_key,
+    Intents, RECONNECT_MAX_DELAY, ReconnectSupervision, ReconnectTarget, catalog_key, reconnectable,
 };
 use gitvane_core::remote_reopen::SessionFuture;
 use gitvane_core::remote_repository_events::{RepositoryEventHub, RepositoryEvents};
@@ -152,4 +152,10 @@ async fn a_refused_sign_in_says_why_and_is_not_tried_again() {
     assert!(matches!(seen[2].event(), RemoteRepositoryEventKind::ReconnectFailed { .. }));
     tokio::time::sleep(RECONNECT_MAX_DELAY * 3).await;
     assert_eq!(target.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_helper_still_holding_its_data_is_tried_again() {
+    let busy = RemoteConnectError::Protocol(shared_errors::Error::OwnedRemoteDataBusy);
+    assert!(reconnectable(&busy));
 }

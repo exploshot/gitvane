@@ -406,6 +406,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
         target_sha: sha(target),
         is_head,
         upstream: upstream.then(|| format!("origin/{name}")),
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }

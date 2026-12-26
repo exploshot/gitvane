@@ -338,6 +338,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::GraphRefsPage(_)
             | ReadResult::ConfiguredPushTarget(_)
             | ReadResult::PublishPushTarget(_)
+            | ReadResult::BranchPushTarget(_)
             | ReadResult::PushMappedRemote(_)
             | ReadResult::Discards(_)
             | ReadResult::PreviewBisect(_)

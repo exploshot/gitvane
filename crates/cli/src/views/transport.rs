@@ -72,6 +72,7 @@ fn status_word(status: PullStatus) -> &'static str {
 fn refusal_word(reason: PullRefusalReason) -> &'static str {
     match reason {
         PullRefusalReason::MissingUpstream => "missing_upstream",
+        PullRefusalReason::UpstreamGone => "upstream_gone",
         PullRefusalReason::DetachedHead => "detached_head",
         PullRefusalReason::DirtyWorktree => "dirty_worktree",
         PullRefusalReason::OperationInProgress => "operation_in_progress",

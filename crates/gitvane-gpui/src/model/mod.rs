@@ -735,8 +735,8 @@ pub use stack::{
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,
     StackInspector, StackLandDialog, StackLandLine, StackMode, StackModel, StackOutcome,
     StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, import_issues, remote_stack_notice, stack_label,
-    submission_notice,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, landing_summary, remote_stack_notice,
+    stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

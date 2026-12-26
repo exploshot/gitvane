@@ -37,8 +37,8 @@ const STACK_READS: [&str; 21] = [
     "navigation",
     "detect-merge",
 ];
-const STACK_RECOVERY_MUTATIONS: [&str; 5] =
-    ["dropped", "import", "reparent", "refresh-restore", "restore-backup"];
+const STACK_RECOVERY_MUTATIONS: [&str; 6] =
+    ["dropped", "import", "reparent", "refresh-restore", "restore-backup", "land-forget"];
 const STACK_PROVIDER_MUTATIONS: [&str; 5] =
     ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "ada";

@@ -235,6 +235,8 @@ mod sql_support;
 mod sql_types;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
+#[path = "../stack_landings.rs"]
+mod stack_landings;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
 #[path = "../team_spaces.rs"]

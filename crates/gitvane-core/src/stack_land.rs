@@ -743,14 +743,7 @@ fn queue_step(
         MergeQueueStanding::NotRequired => {
             return Err(Error::Validation { reason: QUEUE_NOT_REQUIRED.to_owned() });
         }
-        MergeQueueStanding::Removed { reason } => {
-            let number = plan.binding.change_request_number;
-            let reason = match reason {
-                Some(reason) => format!("{QUEUE_REMOVED}: {reason}"),
-                None => QUEUE_REMOVED.to_owned(),
-            };
-            return Err(rejection(StackRejection::LandQueueRemoved { detail: reason, number }));
-        }
+        MergeQueueStanding::Removed { reason } => return Err(removed(plan, reason)),
         MergeQueueStanding::ChecksPending => {
             return Err(rejection(StackRejection::LandChecksPending {
                 branch_name: plan.branch_name.clone(),
@@ -935,6 +928,7 @@ impl Eq for StackLandStop {}
 pub struct StackLandRun {
     pub receipt: StackLandReceipt,
     pub approval: StackLandApproval,
+    pub remembered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1062,6 +1056,8 @@ impl StackLandProvider for RehearsingProvider<'_> {
 
 struct ListedProvider<'a> {
     inner: &'a dyn StackLandProvider,
+    store: &'a store::SqlStore,
+    started: &'a StackLandApproval,
     remaining: Mutex<Vec<StackLandWrite>>,
     stop: &'a StackLandStop,
     queued: Option<u64>,
@@ -1084,6 +1080,7 @@ impl ListedProvider<'_> {
             .ok_or_else(|| {
                 rejection(StackRejection::LandWriteNotListed { number, write: write() })
             })?;
+        remember_landing(self.store, self.started)?;
         remaining.remove(listed);
         Ok(())
     }
@@ -1159,25 +1156,178 @@ impl StackLandProvider for ListedProvider<'_> {
 }
 
 fn run_listed(
+    store: &store::SqlStore,
     approval: StackLandApproval,
     provider: &dyn StackLandProvider,
     stop: &StackLandStop,
     run: impl FnOnce(&StackLandPreview, &dyn StackLandProvider) -> Result<StackLandReceipt>,
 ) -> Result<StackLandRun> {
+    let started = approval.clone();
     let StackLandApproval { preview, writes, queued } = approval;
-    let held = ListedProvider { inner: provider, remaining: Mutex::new(writes), stop, queued };
+    let listed = writes.len();
+    let held = ListedProvider {
+        inner: provider,
+        store,
+        started: &started,
+        remaining: Mutex::new(writes),
+        stop,
+        queued,
+    };
     let receipt = run(&preview, &held)?;
     let writes = held
         .remaining
         .into_inner()
         .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
-    let queued = receipt
+    let waiting = receipt
         .results_bottom_to_top
         .iter()
         .find(|result| result.state == StackLandState::Queued)
-        .map(|result| result.change_request_number)
-        .or(queued);
-    Ok(StackLandRun { receipt, approval: StackLandApproval { preview, writes, queued } })
+        .map(|result| result.change_request_number);
+    let under_way = waiting.is_some() || writes.len() < listed;
+    let queued = waiting.or(queued);
+    let approval = StackLandApproval { preview, writes, queued };
+    let landed = receipt.failure.is_none()
+        && receipt
+            .results_bottom_to_top
+            .iter()
+            .all(|result| matches!(result.state, StackLandState::Merged | StackLandState::Closed));
+    if landed {
+        forget_landing(store, &approval.preview)?;
+    } else if under_way && !stop.is_stopped() {
+        remember_landing(store, &approval)?;
+    }
+    let preview = &approval.preview;
+    let remembered = store::stack_landing_remembered(
+        store,
+        &preview.repository_identity,
+        preview.stack_id.as_str(),
+    )?;
+    Ok(StackLandRun { receipt, approval, remembered })
+}
+
+fn remember_landing(store: &store::SqlStore, approval: &StackLandApproval) -> Result<()> {
+    let landing = serde_json::to_string(approval)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let preview = &approval.preview;
+    store::remember_stack_landing(
+        store,
+        &preview.repository_identity,
+        preview.stack_id.as_str(),
+        &landing,
+    )
+}
+
+fn forget_landing(store: &store::SqlStore, preview: &StackLandPreview) -> Result<()> {
+    store::forget_stack_landing(store, &preview.repository_identity, preview.stack_id.as_str())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedLanding {
+    pub stack_id: StackId,
+    pub state: std::result::Result<StackLandReceipt, String>,
+}
+
+pub type StoredLanding = (StackId, std::result::Result<StackLandApproval, String>);
+
+pub fn remembered_stack_landings(
+    store: &store::SqlStore,
+    canonical: &Path,
+) -> Result<Vec<StoredLanding>> {
+    let identity = path_string(canonical)?;
+    let mut landings = Vec::new();
+    for (stack_id, landing) in store::remembered_stack_landings(store, &identity)? {
+        let stack = block_on(store.load_stack(stack_id.clone(), identity.clone()))?;
+        if stack.is_none_or(|stack| stack.nodes.is_empty()) {
+            store::forget_stack_landing(store, &identity, &stack_id)?;
+            continue;
+        }
+        let approval = landing
+            .map_err(|error| error.to_string())
+            .and_then(|landing| serde_json::from_str(&landing).map_err(|error| error.to_string()));
+        landings.push((StackId::new(stack_id), approval));
+    }
+    Ok(landings)
+}
+
+pub fn stack_landing_remembered_impl(
+    store: &store::SqlStore,
+    canonical: &Path,
+    stack_id: &str,
+) -> Result<bool> {
+    store::stack_landing_remembered(store, &path_string(canonical)?, stack_id)
+}
+
+pub fn forget_stack_landing_impl(
+    store: &store::SqlStore,
+    canonical: &Path,
+    stack_id: &str,
+) -> Result<()> {
+    store::forget_stack_landing(store, &path_string(canonical)?, stack_id)
+}
+
+pub fn recall_with_provider(
+    preview: &StackLandPreview,
+    provider: &dyn StackLandProvider,
+) -> Result<StackLandReceipt> {
+    let mut failure = None;
+    let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
+    for plan in &preview.requests_bottom_to_top {
+        let mut current = result(plan, StackLandState::NotMerged);
+        match provider.request(&plan.binding)?.state {
+            ChangeRequestState::Merged => current.state = StackLandState::Merged,
+            ChangeRequestState::Closed | ChangeRequestState::Locked => {
+                current.state = StackLandState::Closed;
+            }
+            ChangeRequestState::Open if preview.merge_queue => {
+                match provider.queue_standing(&plan.binding, &preview.trunk_branch)? {
+                    MergeQueueStanding::Queued { position } => {
+                        current.state = StackLandState::Queued;
+                        current.queue_position = Some(position);
+                    }
+                    MergeQueueStanding::Merging | MergeQueueStanding::MergedUnsettled { .. } => {
+                        current.state = StackLandState::Queued;
+                        current.settling = true;
+                    }
+                    MergeQueueStanding::Removed { reason } => {
+                        failure = Some(removed(plan, reason).to_string());
+                    }
+                    _ => {}
+                }
+            }
+            ChangeRequestState::Open => {}
+        }
+        results_bottom_to_top.push(current);
+    }
+    Ok(StackLandReceipt {
+        stack_id: preview.stack_id.clone(),
+        results_bottom_to_top,
+        recoverable: true,
+        failure,
+        cause: None,
+        restack_needed: false,
+        trunk_missing: false,
+    })
+}
+
+pub fn recall_stack_landing_impl(
+    store: &store::SqlStore,
+    provider: &dyn SubmissionProvider,
+    approval: &StackLandApproval,
+) -> Result<StackLandReceipt> {
+    let preview = &approval.preview;
+    let identity = &preview.repository_identity;
+    let stack = block_on(load_stack(store, identity, preview.stack_id.as_str()))?;
+    let repositories = block_on(bound_repositories(store, provider, &stack))?;
+    recall_with_provider(preview, &ConnectedStackLandProvider::new(repositories))
+}
+
+fn removed(plan: &StackLandRequest, reason: Option<String>) -> Error {
+    let number = plan.binding.change_request_number;
+    let detail = match reason {
+        Some(reason) => format!("{QUEUE_REMOVED}: {reason}"),
+        None => QUEUE_REMOVED.to_owned(),
+    };
+    rejection(StackRejection::LandQueueRemoved { detail, number })
 }
 
 pub fn confirm_listed_with_provider(
@@ -1187,7 +1337,7 @@ pub fn confirm_listed_with_provider(
     provider: &dyn StackLandProvider,
     stop: &StackLandStop,
 ) -> Result<StackLandRun> {
-    run_listed(approval, provider, stop, |preview, held| {
+    run_listed(store, approval, provider, stop, |preview, held| {
         confirm_with_provider(repo_path, store, preview, held)
     })
 }
@@ -1199,7 +1349,7 @@ pub fn recover_listed_with_provider(
     provider: &dyn StackLandProvider,
     stop: &StackLandStop,
 ) -> Result<StackLandRun> {
-    run_listed(approval, provider, stop, |preview, held| {
+    run_listed(store, approval, provider, stop, |preview, held| {
         recover_with_store(repo_path, store, preview, held)
     })
 }

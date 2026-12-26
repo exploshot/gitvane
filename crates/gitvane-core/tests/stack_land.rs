@@ -8,9 +8,10 @@ use gitvane_core::stack_convert::{stack_to_stored, stack_with_import_to_dto};
 use gitvane_core::stack_land::{
     StackLandAction, StackLandApproval, StackLandProvider, StackLandState, StackLandStop,
     StackLandWrite, confirm_listed_with_provider, confirm_stack_land_impl, confirm_with_provider,
-    land_with_provider, preview_stack_land_impl, preview_with_provider,
-    recover_listed_with_provider, recover_stack_land_impl, recover_with_provider,
-    recover_with_store, rehearse_with_provider, require_layer_merged_into_trunk,
+    forget_stack_landing_impl, land_with_provider, preview_stack_land_impl, preview_with_provider,
+    recall_with_provider, recover_listed_with_provider, recover_stack_land_impl,
+    recover_with_provider, recover_with_store, rehearse_with_provider, remembered_stack_landings,
+    require_layer_merged_into_trunk,
 };
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use providers::contract::dto::{
@@ -42,6 +43,7 @@ const FIRST_BASE: &str = "integration";
 const TIMESTAMP: i64 = 1_700_000_000;
 const FIRST_REQUEST_WRITE_COUNT: usize = 2;
 const COMPLETE_PARTIAL_RECOVERY_WRITE_COUNT: usize = 5;
+const UNREACHABLE: &str = "provider not reachable";
 const UNKNOWN_TIP_OID: &str = "ffffffffffffffffffffffffffffffffffffffff";
 const LINKED_WORKTREE: &str = "linked-land";
 const UNEXPECTED_CONNECTION: &str = "unbound stack requested a provider connection";
@@ -180,6 +182,7 @@ struct FakeProvider {
     store_after_write: Option<(Arc<store::SqlStore>, String, String)>,
     queue: Mutex<BTreeMap<u64, MergeQueueStanding>>,
     stop_on_retarget: Option<StackLandStop>,
+    unreachable: bool,
 }
 
 impl FakeProvider {
@@ -198,6 +201,7 @@ impl FakeProvider {
             store_after_write: None,
             queue: Mutex::new(BTreeMap::new()),
             stop_on_retarget: None,
+            unreachable: false,
         }
     }
 
@@ -208,6 +212,9 @@ impl FakeProvider {
 
 impl StackLandProvider for FakeProvider {
     fn request(&self, binding: &StackProviderBinding) -> shared_errors::Result<ChangeRequest> {
+        if self.unreachable {
+            return Err(Error::Validation { reason: UNREACHABLE.to_owned() });
+        }
         Ok(self.requests.lock().unwrap().get(&binding.change_request_number).unwrap().clone())
     }
 
@@ -1774,5 +1781,112 @@ async fn a_fresh_preview_recognises_the_layer_already_in_the_queue() {
     let approval =
         StackLandApproval { preview: plan, writes: rehearsal.writes, queued: rehearsal.queued };
     confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default()).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+fn remembered(store: &store::SqlStore, identity: &str) -> Vec<StackLandApproval> {
+    remembered_stack_landings(store, std::path::Path::new(identity))
+        .unwrap()
+        .into_iter()
+        .map(|(_, approval)| approval.unwrap())
+        .collect()
+}
+
+fn recalled_states(provider: &FakeProvider, approval: &StackLandApproval) -> Vec<StackLandState> {
+    let receipt = recall_with_provider(&approval.preview, provider).unwrap();
+    receipt.results_bottom_to_top.iter().map(|result| result.state).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_landing_merged_while_closed_is_recognised_without_a_write() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let identity = approval.preview.repository_identity.clone();
+    let [kept]: [StackLandApproval; 1] = remembered(&store, &identity).try_into().unwrap();
+    assert_eq!(kept.queued, Some(FIRST_NUMBER));
+    assert_eq!(
+        recalled_states(&provider, &kept),
+        [StackLandState::Queued, StackLandState::NotMerged, StackLandState::NotMerged]
+    );
+    for number in [FIRST_NUMBER, SECOND_NUMBER, THIRD_NUMBER] {
+        merged_by_queue(&mut provider, number);
+    }
+    assert_eq!(recalled_states(&provider, &kept), [StackLandState::Merged; 3]);
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+    forget_stack_landing_impl(
+        &store,
+        std::path::Path::new(&identity),
+        kept.preview.stack_id.as_str(),
+    )
+    .unwrap();
+    assert!(remembered(&store, &identity).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_merged_landing_continues_from_a_fresh_preview_and_is_then_forgotten() {
+    let (fixture, mut provider, store, _lost) = approved_queue_landing().await;
+    merged_by_queue(&mut provider, FIRST_NUMBER);
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let identity = plan.repository_identity.clone();
+    let [kept]: [StackLandApproval; 1] = remembered(&store, &identity).try_into().unwrap();
+    assert_eq!(
+        recalled_states(&provider, &kept),
+        [StackLandState::Merged, StackLandState::NotMerged, StackLandState::NotMerged]
+    );
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+    let writes = rehearse_with_provider(&identity, &plan, &provider).unwrap().writes;
+    let approval = StackLandApproval { preview: plan, writes, queued: None };
+    let mut run =
+        confirm_listed_with_provider(&identity, &store, approval, &provider, &Default::default())
+            .unwrap();
+    for number in [SECOND_NUMBER, THIRD_NUMBER] {
+        assert_eq!(remembered(&store, &identity).len(), 1);
+        merged_by_queue(&mut provider, number);
+        run = recover_listed_with_provider(
+            &identity,
+            &store,
+            run.approval,
+            &provider,
+            &Default::default(),
+        )
+        .unwrap();
+    }
+    assert!(!run.receipt.recoverable);
+    assert!(remembered(&store, &identity).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_layer_removed_from_the_queue_while_closed_is_reported_and_kept() {
+    let (_fixture, provider, store, approval) = approved_queue_landing().await;
+    let identity = approval.preview.repository_identity.clone();
+    provider
+        .queue
+        .lock()
+        .unwrap()
+        .insert(FIRST_NUMBER, MergeQueueStanding::Removed { reason: Some("conflict".to_owned()) });
+    let receipt = recall_with_provider(&approval.preview, &provider).unwrap();
+    assert_eq!(receipt.results_bottom_to_top[0].state, StackLandState::NotMerged);
+    assert!(receipt.failure.is_some_and(|failure| failure.contains("conflict")));
+    assert_eq!(remembered(&store, &identity).len(), 1);
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_closed_without_merge_while_closed_is_reported() {
+    let (_fixture, provider, store, approval) = approved_queue_landing().await;
+    let identity = approval.preview.repository_identity.clone();
+    provider.requests.lock().unwrap().get_mut(&FIRST_NUMBER).unwrap().state =
+        ChangeRequestState::Closed;
+    assert_eq!(recalled_states(&provider, &approval)[0], StackLandState::Closed);
+    assert_eq!(remembered(&store, &identity).len(), 1);
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_provider_leaves_the_remembered_landing() {
+    let (_fixture, mut provider, store, approval) = approved_queue_landing().await;
+    let identity = approval.preview.repository_identity.clone();
+    provider.unreachable = true;
+    assert!(recall_with_provider(&approval.preview, &provider).is_err());
+    assert_eq!(remembered(&store, &identity).len(), 1);
     assert_eq!(provider.writes(), ["enqueue:11"]);
 }

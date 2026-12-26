@@ -71,7 +71,24 @@ impl RepositoryView {
         self.load_code_notes(cx);
         self.code_notes.model.open(file, target);
         self.code_notes.modal.open();
+        self.check_code_note_store(cx);
         cx.notify();
+    }
+
+    fn check_code_note_store(&mut self, cx: &mut Context<Self>) {
+        let checking = self.runtime.code_note_store_refusal(self.shown_path());
+        self.spawn_tracked(
+            copy::JOB_CHECKING_CODE_NOTE_STORE,
+            checking,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(refusal) => {
+                    view.code_notes.model.refuse(refusal);
+                    cx.notify();
+                }
+                Err(error) => view.report_operation_error(copy::CODE_NOTES_LOAD_FAILED, &error, cx),
+            },
+        );
     }
 
     pub(super) fn add_note_on_line(&mut self, line: NoteLine, cx: &mut Context<Self>) {

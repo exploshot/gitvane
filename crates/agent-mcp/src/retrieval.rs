@@ -16,6 +16,7 @@ use workspace_runtime::tool_patch::{is_secret_path, without_secrets};
 pub const RETRIEVAL_REVISION: &str = "HEAD";
 pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
 pub const MAX_RETRIEVAL_ENTRIES: usize = 256;
+const AGENT_NOTE_PREFIX: &str = "[Written by an agent:";
 const OLDER_VERSION_NOTE: &str = "(written for an older version) ";
 const MAX_NOTED_RESULT_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - ENTRY_OVERHEAD_BYTES;
 const ENTRY_OVERHEAD_BYTES: usize = 512;
@@ -368,6 +369,9 @@ fn note_excerpt(
     let mut text = if automatic { without_secrets(&held.note.text, true) } else { held.note.text };
     if !current {
         text.insert_str(0, OLDER_VERSION_NOTE);
+    }
+    if let Some(agent) = &held.note.agent {
+        text.insert_str(0, &format!("{AGENT_NOTE_PREFIX} {agent}]\n"));
     }
     Ok(RetrievalExcerpt {
         repository: blob.repository.clone(),

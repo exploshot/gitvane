@@ -332,7 +332,7 @@ pub fn repository_pull_request_header(
     let header = pull_request_header(
         PullRequestHeader {
             title: copy::REPO_PR_OPEN,
-            count: Some(model.matched_count()),
+            count: Some(model.listed_count()),
             search: search.into_any_element(),
             sync: sync_control(
                 freshness,

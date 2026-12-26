@@ -28,6 +28,7 @@ pub const CODE_NOTES_OWN: &str = "You";
 pub const CODE_NOTES_MARKER_LABEL: &str = "Show the notes on this line";
 pub const JOB_LOADING_CODE_NOTES: &str = "Loading notes";
 pub const JOB_SAVING_CODE_NOTE: &str = "Saving note";
+pub const JOB_CHECKING_CODE_NOTE_STORE: &str = "Checking whether notes can be saved";
 pub const JOB_CHECKING_CODE_NOTE_LINE: &str = "Checking the line for a note";
 const SHOWN_DEVICE_CHARS: usize = 8;
 
@@ -41,6 +42,13 @@ pub fn code_note_device(device: &str) -> String {
 
 pub fn code_note_unknown_device(device: &str) -> String {
     format!("Unknown device {}", short_device(device))
+}
+
+pub fn code_note_agent(agent: &str, unknown_device: Option<&str>) -> String {
+    match unknown_device {
+        Some(device) => format!("Agent {agent} (unknown device {})", short_device(device)),
+        None => format!("Agent {agent}"),
+    }
 }
 
 pub fn code_note_lines(start: u32, end: u32) -> String {

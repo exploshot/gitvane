@@ -1112,8 +1112,15 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
         }
         click(window, commit_row_selector(current));
         repository_mount::wait_until(window, "source edit action missing", |window| {
-            support::bounds(window, DIFF_EDIT_ID.into()).is_some()
+            [DIFF_EDIT_ID, DIFF_MORE_ID]
+                .iter()
+                .any(|id| support::bounds(window, (*id).into()).is_some())
         });
+        support::redraw(window);
+        if support::bounds(window, DIFF_MORE_ID.into()).is_some() {
+            click(window, DIFF_MORE_ID.into());
+            support::redraw(window);
+        }
         click(window, DIFF_EDIT_ID.into());
         repository_mount::wait_until(window, "source editor never focused", |window| {
             window.update(|window, _| {

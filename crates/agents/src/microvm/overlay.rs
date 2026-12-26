@@ -9,9 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rustix::fs::{
-    AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, open, openat, unlinkat,
-};
+use crate::directory_walk::open_directory_without_links;
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, openat, unlinkat};
 #[cfg(not(target_os = "macos"))]
 use rustix::fs::{FallocateFlags, fallocate};
 use shared_errors::{
@@ -936,20 +935,7 @@ fn open_directory(path: &Path, stage: MicroVmStage) -> Result<File> {
     if !path.is_absolute() {
         return Err(failed(stage));
     }
-    let flags = DIRECTORY_FLAGS;
-    let mut directory = File::from(open("/", flags, Mode::empty()).map_err(|_| failed(stage))?);
-    for component in path.components() {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(name) => {
-                directory = File::from(
-                    openat(&directory, name, flags, Mode::empty()).map_err(|_| failed(stage))?,
-                );
-            }
-            _ => return Err(failed(stage)),
-        }
-    }
-    Ok(directory)
+    open_directory_without_links(path).ok_or_else(|| failed(stage))
 }
 
 fn owned_directory(directory: &File, session: &MicroVmSessionId) -> bool {

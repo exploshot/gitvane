@@ -31,13 +31,16 @@ impl Signals {
         std::process::exit(status)
     }
 
-    pub async fn exit_unless_completed(mut self, report: impl FnOnce()) {
+    pub async fn exit_unless_completed(mut self, report: impl FnOnce() + Send + 'static) {
         let mut status = self.received().await;
         git_engine::finish_open_changes();
         if git_engine::completed_while_ending() {
             status = self.received().await;
         }
-        report();
+        tokio::select! {
+            _ = tokio::task::spawn_blocking(report) => {}
+            again = self.received() => status = again,
+        }
         std::process::exit(status)
     }
 }

@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reach {
@@ -27,6 +28,11 @@ pub const STACK: Reach = Reach {
 };
 
 static REACHED: OnceLock<Reach> = OnceLock::new();
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+pub fn take_answer() -> bool {
+    !ANSWERED.swap(true, Ordering::SeqCst)
+}
 
 pub fn reaching(reach: Reach) {
     REACHED.get_or_init(|| reach);

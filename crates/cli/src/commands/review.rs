@@ -1,5 +1,4 @@
 use crate::interrupted;
-use crate::interrupted;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};

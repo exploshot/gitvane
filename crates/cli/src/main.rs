@@ -50,6 +50,9 @@ fn report_interrupted(json: bool) {
     let Some(reach) = interrupted::reached() else {
         return;
     };
+    if !interrupted::take_answer() {
+        return;
+    }
     let written = if json {
         json_line(&Reply::interrupted(reach))
             .and_then(|line| write_output(std::io::stdout().lock(), line))
@@ -260,6 +263,9 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     }
     let outcome = commands::run(cli.command, &cli.global).await;
     wait_if_ending().await;
+    if !interrupted::take_answer() {
+        std::future::pending::<()>().await;
+    }
     match outcome {
         Ok(output) if json => {
             write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;

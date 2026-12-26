@@ -907,6 +907,7 @@ async fn adopt_remote(
     let source = local.transport_credentials(&TransportOperation::Fetch { request }, &token)?;
     let warnings: CredentialWarningSink =
         Arc::new(|warning| eprintln!("{CREDENTIAL_WARNING_PREFIX}{warning}"));
+    interrupted::reaching(interrupted::FETCH);
     let adopted = remote_stacks::adopt_remote_stack_with(
         &session,
         path,
@@ -1467,6 +1468,7 @@ async fn submit_recover(
         (push_recovery_credentials(local, &store, &token, remote_name).await?, None)
     };
     let operation_id = uncertain.operation_id.clone();
+    interrupted::reaching(interrupted::STACK);
     let operation = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;

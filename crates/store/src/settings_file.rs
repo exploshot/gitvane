@@ -7,8 +7,11 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{FlockOperation, OFlags, flock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, NEWER_SETTINGS_REASON, Result};
+use shared_types::automatic_fetch::FetchScope;
+use shared_types::dependency_insights::DependencyNetworkMode;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
+use shared_types::{AgentNetworkPolicy, AppSettings, RepositorySettings, TeamRelay};
 use toml_edit::{DocumentMut, ImDocument, Item, Table, Value};
 
 use crate::SqlStore;
@@ -44,10 +47,9 @@ const REPOSITORY_HEAD_FILE: &str = "HEAD";
 const REPOSITORY_OBJECTS_DIRECTORY: &str = "objects";
 const NON_CANONICAL_IDENTITY: &str =
     "repository identity must be an absolute path without relative components";
-const NEWER_FILE_VERSION: &str = "settings file was written by a newer version";
 const STAGING_SUFFIX: &str = "staging";
 const ASIDE_STAMP: &str = "%Y%m%d-%H%M%S";
-const STILL_READABLE: &str = "the file can be read, so nothing was changed";
+const NOT_DAMAGED: &str = "the file is not damaged, so nothing was changed";
 const READ_OPERATION: &str = "settings_read";
 const WRITE_OPERATION: &str = "settings_write";
 const SERIALIZE_OPERATION: &str = "settings_serialize";
@@ -99,7 +101,7 @@ pub fn global_path(store: &SqlStore) -> Result<PathBuf> {
 
 pub fn configured_microvm_scratch_root_in(app_data_dir: &Path) -> Result<Option<String>> {
     let path = app_data_dir.join(SETTINGS_FILE_NAME);
-    let Some(settings) = read::<shared_types::AppSettings>(&path, SettingScope::Global)? else {
+    let Some(settings) = read::<AppSettings>(&path, SettingScope::Global)? else {
         return Ok(None);
     };
     settings.validated().map_err(|error| rejection(&path, "", None, error.to_string()))?;
@@ -157,6 +159,9 @@ fn read_text(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            Err(rejection(path, "", None, error.to_string()))
+        }
         Err(error) => Err(store_err(READ_OPERATION, SETTINGS_SUBJECT)(error)),
     }
 }
@@ -324,8 +329,21 @@ fn upgrade_document(path: &Path, text: String, scope: SettingScope) -> Result<St
     Ok(document.to_string())
 }
 
+fn written_by_newer(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .filter(|(key, _)| key.trim() == VERSION_KEY)
+        .filter_map(|(_, value)| value.split('#').next())
+        .any(|value| value.trim().parse::<i64>().is_ok_and(|found| found > SETTINGS_FILE_VERSION))
+}
+
 pub(crate) fn read<T: DeserializeOwned>(path: &Path, scope: SettingScope) -> Result<Option<T>> {
     let Some(text) = read_text(path)? else { return Ok(None) };
+    if written_by_newer(&text) {
+        return Err(rejection(path, &text, None, NEWER_SETTINGS_REASON.to_owned()));
+    }
     let text = upgrade_document(path, text, scope)?;
     let document = ImDocument::parse(text.as_str())
         .map_err(|error| rejection(path, &text, error.span(), error.message().to_owned()))?;
@@ -442,7 +460,7 @@ fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {
                 })?;
             let on_disk_version = existing.as_table().get(VERSION_KEY).and_then(Item::as_integer);
             if on_disk_version.is_some_and(|version| version > SETTINGS_FILE_VERSION) {
-                return Err(rejection(path, &text, None, NEWER_FILE_VERSION.to_owned()));
+                return Err(rejection(path, &text, None, NEWER_SETTINGS_REASON.to_owned()));
             }
             merge(existing.as_table_mut(), fresh.as_table());
             existing
@@ -457,29 +475,80 @@ pub fn aside_path(path: &Path) -> PathBuf {
     path.with_extension(format!("damaged-{stamp}.toml"))
 }
 
-pub fn start_default_settings(path: &Path, scope: SettingScope, aside: &Path) -> Result<()> {
-    let _guard = lock(path)?;
-    match scope {
-        SettingScope::Global => set_aside::<shared_types::AppSettings>(path, scope, aside),
-        SettingScope::Repository => {
-            set_aside::<shared_types::RepositorySettings>(path, scope, aside)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsCondition {
+    Usable,
+    Newer,
+    Unopenable,
+    Damaged { rejected: Option<String> },
+}
+
+pub fn settings_condition(path: &Path, scope: SettingScope) -> SettingsCondition {
+    let outcome = match scope {
+        SettingScope::Global => read::<AppSettings>(path, scope).map(|saved| {
+            saved.filter(|settings| settings.validated().is_err()).as_ref().map(rejected_value)
+        }),
+        SettingScope::Repository => read::<RepositorySettings>(path, scope).map(|_| None),
+    };
+    match outcome {
+        Ok(None) => SettingsCondition::Usable,
+        Ok(Some(rejected)) => SettingsCondition::Damaged { rejected },
+        Err(Error::SettingsFile { reason, .. }) if reason.ends_with(NEWER_SETTINGS_REASON) => {
+            SettingsCondition::Newer
         }
+        Err(Error::SettingsFile { .. }) => SettingsCondition::Damaged { rejected: None },
+        Err(_) => SettingsCondition::Unopenable,
     }
 }
 
-fn set_aside<T: Default + Serialize + DeserializeOwned>(
-    path: &Path,
-    scope: SettingScope,
-    aside: &Path,
-) -> Result<()> {
-    if read::<T>(path, scope).is_ok() {
-        return Err(rejection(path, "", None, STILL_READABLE.to_owned()));
+pub(crate) fn rejected_value(settings: &AppSettings) -> Option<String> {
+    let saved = toml::Value::try_from(settings).ok()?;
+    let sections = saved.as_table()?;
+    sections
+        .iter()
+        .filter_map(|(section, value)| value.as_table().map(|table| (section, table)))
+        .flat_map(|(section, table)| table.iter().map(move |(key, value)| (section, key, value)))
+        .find(|(section, key, _)| {
+            let mut without = sections.clone();
+            let table = without.get_mut(section.as_str()).and_then(toml::Value::as_table_mut);
+            table.and_then(|table| table.remove(key.as_str())).is_some()
+                && toml::Value::Table(without)
+                    .try_into::<AppSettings>()
+                    .is_ok_and(|settings| settings.validated().is_ok())
+        })
+        .map(|(section, key, value)| format!("{section}.{key} = {value}"))
+}
+
+pub fn start_default_settings(path: &Path, scope: SettingScope, aside: &Path) -> Result<()> {
+    let _guard = lock(path)?;
+    if !matches!(settings_condition(path, scope), SettingsCondition::Damaged { .. }) {
+        return Err(rejection(path, "", None, NOT_DAMAGED.to_owned()));
     }
+    let fresh = match scope {
+        SettingScope::Global => fresh_text(&guarded_app_defaults())?,
+        SettingScope::Repository => fresh_text(&guarded_repository_defaults())?,
+    };
     let damaged = fs::read(path).map_err(store_err(READ_OPERATION, SETTINGS_SUBJECT))?;
     let mut kept = create_private_staging_file(aside)?;
     kept.file_mut().write_all(&damaged).map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
     kept.file_mut().sync_all().map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
-    replace(path, fresh_text(&T::default())?.as_bytes())
+    replace(path, fresh.as_bytes())
+}
+
+fn guarded_app_defaults() -> AppSettings {
+    let mut settings = AppSettings::default();
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    settings.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+    settings.presence.relay = TeamRelay::Off;
+    settings.automatic_fetch.scope = FetchScope::Off;
+    settings.version_check.automatic = false;
+    settings
+}
+
+fn guarded_repository_defaults() -> RepositorySettings {
+    let mut settings = RepositorySettings::default();
+    settings.pull_requests.automatic_sync = Some(false);
+    settings
 }
 
 fn fresh_text<T: Serialize>(value: &T) -> Result<String> {

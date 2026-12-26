@@ -105,10 +105,10 @@ mod repository_command_options;
 mod repository_settings;
 mod settings_file;
 pub use settings_file::{
-    SETTINGS_FILE_NAME, SavedSettings, SettingsMigrationFailure, SettingsMigrationReport,
-    aside_path as settings_aside_path, configured_microvm_scratch_root_in,
+    SETTINGS_FILE_NAME, SavedSettings, SettingsCondition, SettingsMigrationFailure,
+    SettingsMigrationReport, aside_path as settings_aside_path, configured_microvm_scratch_root_in,
     global_path as global_settings_path, repository_path as repository_settings_path,
-    start_default_settings,
+    settings_condition, start_default_settings,
 };
 mod pull_request_issue_links;
 mod pull_request_snapshot;

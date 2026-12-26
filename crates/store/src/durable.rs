@@ -118,9 +118,13 @@ pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> 
     let Some(settings) = settings_file::read::<AppSettings>(&path, SettingScope::Global)? else {
         return settings_file::require_available(store, &path).map(|()| None);
     };
-    settings
-        .validated()
-        .map_err(|error| settings_file::rejection(&path, "", None, error.to_string()))?;
+    settings.validated().map_err(|error| {
+        let reason = match settings_file::rejected_value(&settings) {
+            Some(rejected) => format!("{rejected}: {error}"),
+            None => error.to_string(),
+        };
+        settings_file::rejection(&path, "", None, reason)
+    })?;
     Ok(Some(settings))
 }
 

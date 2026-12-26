@@ -24,7 +24,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use shared_types::{AgentSettingsStatus, TrackerConnection};
-use store::{SqlStore, get_workspace_session};
+use store::{SettingsCondition, SqlStore, get_workspace_session};
 use tokio::sync::mpsc::unbounded_channel;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
@@ -1074,7 +1074,8 @@ impl SettingsView {
             }
             SettingsEvent::Invalid { path, line, reason } => {
                 let file = copy::home_relative(&path);
-                let note = shared_errors::settings_file_sentence(&file, line);
+                let condition = store::settings_condition(&path, scope);
+                let note = copy::settings_condition_note(&condition, &file, line);
                 let detail = format!("{file}: {reason}");
                 let scope = match self.scope_of(&path) {
                     Ok(Some(scope)) => scope,
@@ -1104,7 +1105,7 @@ impl SettingsView {
                     kind: MessageKind::SettingsInvalid,
                     code: Some(path.display().to_string()),
                 };
-                let action = self.repair_actions(path, scope, cx);
+                let action = self.repair_actions(path, scope, &condition, cx);
                 self.messages.update(cx, |messages, cx| {
                     let summary = copy::SETTINGS_INVALID;
                     messages.push_keyed_noted(key, summary, &note, &detail, action, cx)
@@ -1117,10 +1118,14 @@ impl SettingsView {
         &self,
         path: PathBuf,
         scope: SettingScope,
+        condition: &SettingsCondition,
         cx: &Context<Self>,
     ) -> ToastAction {
         let shown = path.clone();
         let show = ToastAction::new(copy::SETTINGS_SHOW_FILE, move |_, cx| cx.reveal_path(&shown));
+        if !matches!(condition, SettingsCondition::Damaged { .. }) {
+            return show;
+        }
         let view = cx.weak_entity();
         let messages = self.messages.clone();
         let start = ToastAction::new(copy::SETTINGS_START_DEFAULTS, move |_, cx| {
@@ -1158,7 +1163,10 @@ impl SettingsView {
     fn repair_question(&self, repair: &SettingsRepair, cx: &mut Context<Self>) -> Div {
         let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
         confirmation_card(
-            &ManagementConfirmation::start_default_settings(copy::settings_kept_as(&repair.aside)),
+            &ManagementConfirmation::start_default_settings(
+                repair.scope,
+                copy::settings_kept_as(&repair.aside),
+            ),
             &ConsequenceView::none(),
             Box::new(move |_, _, cx| {
                 confirm_entity.update(cx, |view, cx| view.start_default_settings(cx))

@@ -57,8 +57,31 @@ pub const SETTINGS_INVALID: &str = "A settings file is invalid";
 pub const SETTINGS_SHOW_FILE: &str = "Show file";
 pub const SETTINGS_START_DEFAULTS: &str = "Start with default settings";
 pub const SETTINGS_START_DEFAULTS_TITLE: &str = "Start with default settings?";
-pub const SETTINGS_START_DEFAULTS_WARNING: &str =
-    "Every setting in this file goes back to its default.";
+pub const SETTINGS_START_DEFAULTS_WARNING: &str = "Every setting goes back to its default, except \
+     that the agent network, the team relay, automatic fetch and the version check are turned off \
+     and dependency checks stay offline.";
+pub const SETTINGS_START_REPOSITORY_DEFAULTS_WARNING: &str = "Every setting of this repository goes \
+     back to its default, except that automatic pull request sync is turned off.";
+pub fn settings_condition_note(
+    condition: &store::SettingsCondition,
+    file: &str,
+    line: Option<u32>,
+) -> String {
+    use store::SettingsCondition::{Damaged, Newer, Unopenable, Usable};
+    match condition {
+        Usable => format!("GitVane could not follow changes to {file}. The details say why."),
+        Newer => {
+            shared_errors::settings_file_sentence(file, None, shared_errors::NEWER_SETTINGS_REASON)
+        }
+        Damaged { rejected: Some(rejected) } => format!(
+            "GitVane cannot use {rejected} in {file}. Your settings stay unchanged until the file \
+             is repaired."
+        ),
+        Damaged { rejected: None } | Unopenable => {
+            shared_errors::settings_file_sentence(file, line, "")
+        }
+    }
+}
 pub fn settings_kept_as(path: &std::path::Path) -> String {
     format!("The damaged file is kept unchanged as {}.", super::home_relative(path))
 }

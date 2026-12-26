@@ -129,7 +129,19 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
-pub fn settings_file_sentence(path: impl std::fmt::Display, line: Option<u32>) -> String {
+pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
+
+pub fn settings_file_sentence(
+    path: impl std::fmt::Display,
+    line: Option<u32>,
+    reason: &str,
+) -> String {
+    if reason.ends_with(NEWER_SETTINGS_REASON) {
+        return format!(
+            "{path} was written by a newer GitVane. Your settings stay unchanged; update GitVane \
+             to use them."
+        );
+    }
     let place = match line {
         Some(line) => format!("line {line} of {path}"),
         None => path.to_string(),
@@ -1225,7 +1237,7 @@ pub enum Error {
     #[error("setting '{key}' refused: {reason}")]
     SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
-    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line))]
+    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line, reason))]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
 
     #[error("provider response field '{field_path}' is invalid")]

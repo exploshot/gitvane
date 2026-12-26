@@ -81,8 +81,9 @@ pub fn default_remote_name<'a>(
     if let Some(origin) = named(DEFAULT_REMOTE) {
         return Some(&origin.name);
     }
-    match remotes {
-        [only] => Some(&only.name),
+    let mut own = remotes.iter().filter(|remote| !remote.for_pull_request);
+    match (own.next(), own.next()) {
+        (Some(only), None) => Some(&only.name),
         _ => None,
     }
 }

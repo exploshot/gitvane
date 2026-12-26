@@ -444,6 +444,10 @@ pub async fn push_all_remotes(
     }
     let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
     expect_read!(configured, ConfiguredPushTarget(configured), PUSH_ALL_REMOTES_COMMAND);
+    let remotes: Vec<_> = remotes
+        .into_iter()
+        .filter(|remote| !remote.for_pull_request || remote.name == configured.remote_name)
+        .collect();
     let token_identity =
         if token.selected() { target.push_identity(&configured.remote_name)? } else { None };
     let no_token = TokenArgs::default();

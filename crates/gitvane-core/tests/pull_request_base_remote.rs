@@ -4,7 +4,7 @@ use shared_types::RemoteEntry;
 const BASE: &str = "https://forge.example/owner/project";
 
 fn remote(name: &str, url: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned() }
+    RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned(), for_pull_request: false }
 }
 
 #[test]

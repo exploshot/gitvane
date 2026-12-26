@@ -405,7 +405,7 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
 }
 
 fn remote(name: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://host/{name}.git") }
+    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://host/{name}.git"), for_pull_request: false }
 }
 
 fn remote_model(fields: &[&str]) -> ManagementModel {

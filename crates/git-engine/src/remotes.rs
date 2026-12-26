@@ -19,6 +19,7 @@ use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::partial_history::complete_from_local;
+use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -876,9 +877,19 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         };
         let rewritten =
             if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
-        effective
-            .push(RemoteEntry { name: name.clone(), sanitized_url: displayed_url(&rewritten) });
-        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url) });
+        let marker = format!("{REMOTE_CONFIG_PREFIX}{name}.{PULL_REQUEST_REMOTE_KEY}");
+        let for_pull_request =
+            optional_config(config.get_bool(&marker), OP_REMOTES)? == Some(true);
+        effective.push(RemoteEntry {
+            name: name.clone(),
+            sanitized_url: displayed_url(&rewritten),
+            for_pull_request,
+        });
+        configured.push(RemoteEntry {
+            name,
+            sanitized_url: displayed_url(&url),
+            for_pull_request,
+        });
     }
     Ok(RemoteUrlViews { effective, configured })
 }
@@ -2639,6 +2650,9 @@ pub fn configured_remote_credential_identity(
     intent: RemoteIntent,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<RemoteIdentity>, Error> {
+    if remote_name.contains(SCHEME_SEPARATOR) {
+        return remote_credential_identity(remote_name);
+    }
     let name = validated_remote_name(remote_name)?;
     let url = if environment == GitEnvironmentPolicy::HonourCaller {
         match intent {

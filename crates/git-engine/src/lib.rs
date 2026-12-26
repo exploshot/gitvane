@@ -15,7 +15,7 @@ mod change_token;
 mod changelog;
 mod checkout;
 mod checkout_filters;
-mod fork_tracking;
+mod pull_request_branch;
 pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
@@ -254,7 +254,7 @@ pub use external_filter::{Cancellation, with_cancellation};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use fork_tracking::track_fork_branch;
+pub use pull_request_branch::prepare_pull_request_branch;
 pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{

@@ -151,7 +151,23 @@ fn default_remote(repo: &Repository) -> Result<String, Error> {
     if remotes.iter_bytes().any(|name| name == DEFAULT_REMOTE.as_bytes()) {
         return Ok(DEFAULT_REMOTE.to_owned());
     }
-    let mut named = remotes.iter_bytes();
+    let config = repo.config().map_err(|err| git_err(PUSH, err))?;
+    let mut own = Vec::new();
+    for name in remotes.iter_bytes() {
+        let marker = [
+            REMOTE_CONFIG_PREFIX.as_bytes(),
+            name,
+            b".",
+            PULL_REQUEST_REMOTE_KEY.as_bytes(),
+        ]
+        .concat();
+        let marker = String::from_utf8(marker)
+            .map_err(|_| validation(INVALID_BRANCH_NAME.to_owned()))?;
+        if optional_config(config.get_bool(&marker), PUSH)? != Some(true) {
+            own.push(name);
+        }
+    }
+    let mut named = own.into_iter();
     match (named.next(), named.next()) {
         (Some(only), None) => std::str::from_utf8(only)
             .map(str::to_owned)

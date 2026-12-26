@@ -341,8 +341,7 @@ fn assert_push_unavailable(row: &ManagedRow) {
 fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
         name: ORIGIN.to_owned(),
-        sanitized_url: "https://example.test/repo.git".to_owned(),
-    }];
+        sanitized_url: "https://example.test/repo.git".to_owned(), for_pull_request: false }];
     let detached = RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
         common_directory: Some(std::path::PathBuf::from("/repo/.git")),

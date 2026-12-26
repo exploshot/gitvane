@@ -537,16 +537,37 @@ pub enum RefKind {
     Tag,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PullRequestHeadSource {
+    Tracked {
+        remote: String,
+        branch: String,
+    },
+    Fork {
+        base_remote: Option<String>,
+        base_path: String,
+        path: String,
+        url: String,
+        branch: String,
+    },
+    Unknown {},
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ForkTrackingRequest {
+pub struct PullRequestBranchRequest {
+    pub number: u64,
     pub branch_name: String,
-    pub base_remote: Option<String>,
-    pub base_path: String,
-    pub fork_path: String,
-    pub fork_url: String,
-    pub head_branch: String,
     pub head_oid: String,
+    pub head: PullRequestHeadSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestBranch {
+    pub branch_name: String,
+    pub local_commits: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1758,6 +1779,8 @@ impl WorktreeViewPatch {
 pub struct RemoteEntry {
     pub name: String,
     pub sanitized_url: String,
+    #[serde(default)]
+    pub for_pull_request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

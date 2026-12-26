@@ -89,8 +89,8 @@ fn data() -> RepositoryData {
         ],
         tags: Listing::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
         remotes: vec![
-            RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
-            RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
+            RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned(), for_pull_request: false },
+            RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned(), for_pull_request: false },
         ],
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
         worktrees: Listing::Listed(vec![

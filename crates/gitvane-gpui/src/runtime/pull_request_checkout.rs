@@ -9,8 +9,8 @@ use gitvane_core::review_checkout::{
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    BranchCreateRequest, BranchRef, CheckoutRequest, FetchOutcome, FetchRequest,
-    ForkTrackingRequest, RefKind, SwitchChangesChoice, SwitchWithChangesRequest,
+    CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch, PullRequestBranchRequest,
+    SwitchChangesChoice, SwitchWithChangesRequest,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
@@ -38,29 +38,14 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
         resolve_revision(&self.session, self.path.clone(), revision).await
     }
 
-    async fn local_branch(&self, branch_name: String) -> Result<Option<BranchRef>> {
-        let branches = self
-            .session
-            .read(self.path.clone(), ReadOperation::BranchRefs {})
-            .await?
-            .into_branches()?;
-        Ok(branches.into_iter().find(|branch| {
-            matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
-        }))
-    }
-
-    async fn track_fork(&self, request: ForkTrackingRequest) -> Result<String> {
+    async fn prepare_branch(
+        &self,
+        request: PullRequestBranchRequest,
+    ) -> Result<PullRequestBranch> {
         self.session
-            .mutate(self.path.clone(), MutationOperation::TrackForkBranch { request })
+            .mutate(self.path.clone(), MutationOperation::PreparePullRequestBranch { request })
             .await?
-            .into_track_fork_branch()
-    }
-
-    async fn create_branch(&self, request: BranchCreateRequest) -> Result<()> {
-        self.session
-            .mutate(self.path.clone(), MutationOperation::CreateBranch { request })
-            .await?
-            .into_create_branch()
+            .into_prepare_pull_request_branch()
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<()> {

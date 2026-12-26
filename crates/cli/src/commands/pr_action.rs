@@ -13,8 +13,8 @@ use shared_types::provider::{
     ProviderRepository,
 };
 use shared_types::{
-    BranchCreateRequest, BranchRef, CheckoutRefusalReason, CheckoutRequest, FetchOutcome,
-    FetchRequest, ForkTrackingRequest, RefKind,
+    CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch,
+    PullRequestBranchRequest,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
@@ -255,21 +255,12 @@ impl PullRequestCheckoutHost for CliCheckoutHost<'_> {
         Ok(result.into_resolve_revision()?)
     }
 
-    async fn local_branch(&self, branch_name: String) -> Result<Option<BranchRef>, Failure> {
-        let branches = self.target.read(ReadOperation::BranchRefs {}).await?.into_branches()?;
-        Ok(branches.into_iter().find(|branch| {
-            matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
-        }))
-    }
-
-    async fn track_fork(&self, request: ForkTrackingRequest) -> Result<String, Failure> {
-        let result = self.target.mutate(MutationOperation::TrackForkBranch { request }).await?;
-        Ok(result.into_track_fork_branch()?)
-    }
-
-    async fn create_branch(&self, request: BranchCreateRequest) -> Result<(), Failure> {
-        let result = self.target.mutate(MutationOperation::CreateBranch { request }).await?;
-        Ok(result.into_create_branch()?)
+    async fn prepare_branch(
+        &self,
+        request: PullRequestBranchRequest,
+    ) -> Result<PullRequestBranch, Failure> {
+        let operation = MutationOperation::PreparePullRequestBranch { request };
+        Ok(self.target.mutate(operation).await?.into_prepare_pull_request_branch()?)
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<(), Failure> {

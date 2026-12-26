@@ -1135,9 +1135,7 @@ where
     let pins = if moves_head { Some(submodule::listing(&target).await) } else { None };
     let output = dispatch(command, &target, global, placement, mcp).await;
     let output = match (output, pins) {
-        (Ok(output), Some(pins)) => {
-            Ok(submodule::note_left_behind(output, pins, &target).await)
-        }
+        (Ok(output), Some(pins)) => Ok(submodule::note_left_behind(output, pins, &target).await),
         (output, _) => output,
     };
     if output.is_ok() && target.has_changed_remote() {

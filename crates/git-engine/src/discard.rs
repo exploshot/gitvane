@@ -236,7 +236,7 @@ pub(crate) fn replaced_by_folded_name(
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
             if !INDEX_STAGES.iter().any(|&stage| index.get_path(relative, stage).is_some())
-                && !is_listed_exactly(repo, relative, &mut listings)?
+                && !(path.is_ascii() && is_listed_exactly(repo, relative, &mut listings)?)
                 && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {

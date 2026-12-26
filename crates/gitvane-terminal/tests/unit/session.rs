@@ -1,7 +1,7 @@
 fn process_of(session: &Session) -> Pid {
     match &session.shared.peer {
         Peer::Process(child_pid) => *child_pid,
-        Peer::Channel(_) => panic!("the terminal has no local process"),
+        Peer::Channel { .. } => panic!("the terminal has no local process"),
     }
 }
 

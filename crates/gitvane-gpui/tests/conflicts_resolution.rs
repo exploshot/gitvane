@@ -6,8 +6,8 @@ use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
-    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, conflict_hunk_line_id,
-    conflict_pick_lines_selector, operation_button_id,
+    STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
+    conflict_hunk_line_id, conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
@@ -206,6 +206,10 @@ fn stop_a_merge_on_a_conflict(root: &Path, branch: &str, ours_line: &str, theirs
 }
 
 fn choose_ours(window: &mut VisualTestContext) {
+    repository_mount::wait_until(window, "the stopped merge never rendered", |window| {
+        support::bounds(window, STATE_MENU_ID.to_owned()).is_some()
+    });
+    click_support::click(window, STATE_MENU_ID.to_owned());
     let open_conflicts = operation_button_id(OPERATION_CONFLICTS_SLUG).to_string();
     repository_mount::wait_until(window, "the conflicts button never rendered", |window| {
         support::bounds(window, open_conflicts.clone()).is_some()

@@ -2345,6 +2345,12 @@ impl AppShell {
                 }
                 self.select_page(ShellPage::Agents, cx);
             }
+            PaletteAction::Operation(action) => {
+                if let Some(view) = self.repository_view() {
+                    view.update(cx, |view, cx| view.operation_action(action, cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
             PaletteAction::Surface(surface) => {
                 if let Some(view) = self.repository_view() {
                     view.update(cx, |view, cx| view.open_surface(surface, cx));

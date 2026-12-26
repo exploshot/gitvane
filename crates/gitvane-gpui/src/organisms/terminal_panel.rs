@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gitvane_terminal::{PastePreview, PastePreviewLine};
 use gpui::prelude::*;
 use gpui::{
@@ -28,7 +29,7 @@ use crate::model::{
     TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell, trapped_modal,
+    ModalSections, ModalShell, labelled_confirmation, modal_shell, trapped_modal,
     unsent_confirmation,
 };
 use crate::theme;
@@ -123,10 +124,11 @@ pub fn terminal_tab_bar(
     tabs: &TerminalTabs,
     bell_tabs: &[TerminalTabId],
     renaming: Option<&(TerminalTabId, String)>,
-    search_open: bool,
+    search: Option<AnyElement>,
     agent_notice: Option<&str>,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
+    let searching = search.is_some();
     div()
         .id("terminal-tab-bar")
         .debug_selector(|| TERMINAL_TAB_BAR_SELECTOR.to_owned())
@@ -162,18 +164,16 @@ pub fn terminal_tab_bar(
             IconButtonKind::Compact,
             action_press_if(!tabs.is_full(), on_action, TerminalPanelAction::NewTab),
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .px(px(theme::SPACE_8_PX))
-                .children(agent_notice.map(|notice| div().truncate().child(muted_text(notice)))),
-        )
+        .child(div().flex_1().min_w_0().px(px(theme::SPACE_8_PX)).children(search.or_else(|| {
+            agent_notice.map(|notice| {
+                div().truncate().child(muted_text(notice.to_owned())).into_any_element()
+            })
+        })))
         .child(icon_button(
             TERMINAL_SEARCH_TOGGLE_ID,
             IconName::Search,
             copy::TERMINAL_SEARCH_PLACEHOLDER,
-            IconButtonKind::Toggle { pressed: search_open },
+            IconButtonKind::Toggle { pressed: searching },
             action_press(on_action, TerminalPanelAction::ToggleSearch),
         ))
 }
@@ -193,14 +193,13 @@ pub fn terminal_search_bar(
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
     let close_on_escape = on_action.clone();
-    modal_bar()
+    layout::inline(layout::NORMAL)
         .debug_selector(|| TERMINAL_SEARCH_BAR_SELECTOR.to_owned())
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ESCAPE {
                 close_on_escape(TerminalPanelAction::CloseSearch, cx);
             }
         })
-        .h(px(theme::TERMINAL_SEARCH_BAR_HEIGHT_PX))
         .child(
             div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(
                 text_input(

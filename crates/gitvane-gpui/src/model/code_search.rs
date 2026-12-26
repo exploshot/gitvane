@@ -211,14 +211,6 @@ impl CodeSearchModel {
         self.scope != FindScope::Commits
     }
 
-    pub fn has_output(&self) -> bool {
-        self.is_scoped()
-            && (self.line().is_some()
-                || !self.hits.is_empty()
-                || !self.files.is_empty()
-                || !self.chips.is_empty())
-    }
-
     pub fn line(&self) -> Option<&'static str> {
         if self.scope != FindScope::Files {
             return self.status.line();

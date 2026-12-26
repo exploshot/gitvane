@@ -6,7 +6,7 @@ use gpui::Focusable;
 impl RepositoryView {
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
-        self.views_menu_open = false;
+        self.open_row_menu = None;
         self.management.close_branch_form();
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);

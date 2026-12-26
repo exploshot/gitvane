@@ -11,6 +11,7 @@ impl RepositoryView {
             RepositoryState::Ready(data) => Some(PaletteRepository::Ready {
                 remote: !data.remotes.is_empty(),
                 branch: data.current_branch().is_some(),
+                offered: self.offered_operations(),
             }),
             RepositoryState::Remote
             | RepositoryState::Unavailable(_)

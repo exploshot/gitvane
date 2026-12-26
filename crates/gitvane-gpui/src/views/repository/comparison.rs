@@ -1,4 +1,5 @@
 use super::*;
+use crate::organisms::trapped_modal;
 
 impl RepositoryView {
     pub(super) fn compare_selected(&mut self, cx: &mut Context<Self>) {
@@ -19,12 +20,32 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn compare_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.compare_form.is_open() {
+            return None;
+        }
+        let entity = cx.entity();
+        let run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
+        let close: CompareRun = Self::view_action(&entity, Self::open_compare_form);
+        let panel = compare_form_panel(
+            self.compare_input(CompareField::Old, cx),
+            self.compare_input(CompareField::New, cx),
+            self.compare_input(CompareField::Path, cx),
+            &self.compare_form,
+            &run,
+            &close,
+        )
+        .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.open_compare_form(cx)));
+        Some(trapped_modal(panel, &self.form_focus.trap))
+    }
+
     pub(super) fn run_compare_form(&mut self, cx: &mut Context<Self>) {
         let Some((old, new)) = self.compare_form.request() else {
             push_note(&self.messages, copy::COMPARE_NEEDS_REVISIONS, None, cx);
             return;
         };
         let path = self.compare_form.path_limit();
+        self.compare_form.close();
         let subject = copy::compare_subject(&old, &new, path.as_deref());
         let basis = self.default_basis(&old, &new);
         self.open_compare(subject, old, new, path, basis, cx);

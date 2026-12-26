@@ -313,3 +313,11 @@ pub fn amend_note_fetched(relative: &str) -> String {
 
 pub const REBASE_EDITED_ESCAPE_HINT: &str =
     "Plan has edits. Use Cancel to discard them; Escape keeps the editor open.";
+pub const CONFLICTS_UNRESOLVED: &str = "Unresolved conflicts";
+pub const STATE_MENU: &str = "More actions";
+pub const STATE_DETAIL_SEPARATOR: &str = " \u{b7} ";
+pub const PALETTE_ACTION_CONTINUE: &str = "Continue the stopped operation";
+pub const PALETTE_ACTION_SKIP: &str = "Skip the stopped step";
+pub const PALETTE_ACTION_ABORT: &str = "Abort the stopped operation";
+pub const PALETTE_ACTION_FORGET: &str = "Forget the stopped sequence";
+pub const PALETTE_ACTION_CONFLICTS: &str = "Resolve conflicts";

@@ -6,7 +6,8 @@ use gitvane_gpui::element_ids::{
     BISECT_RUN_COMMAND_INPUT_ID, BISECT_RUN_CONFIRM_ID, BISECT_RUN_RUN_ID, BISECT_START_ID,
     BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, CONTEXT_MENU_SELECTOR, CONTEXT_SLUG_BISECT,
     GRAPH_LIST_SELECTOR, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID,
-    commit_bisect_mark_selector, commit_row_selector, context_item_id, palette_row_selector,
+    STATE_MENU_ID, commit_bisect_mark_selector, commit_row_selector, context_item_id,
+    palette_row_selector,
 };
 use gitvane_gpui::model::{
     BisectRunLocation, BisectRunModel, BisectRunStage, CommitPullRequestsOutcome,
@@ -189,6 +190,8 @@ fn bisect_bar_appearing_and_disappearing_keeps_the_graph_in_place() {
     repository_mount::wait_until(window, "bisect bar never appeared", |window| {
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
+    click_support::click(window, STATE_MENU_ID.to_owned());
+    assert!(support::bounds(window, BISECT_STOP_BUTTON_ID.to_owned()).is_some());
     assert!(
         support::bounds(window, BISECT_AUTOMATIC_BUTTON_ID.to_owned()).is_none(),
         "a bisect started outside GitVane cannot run automatically"
@@ -269,6 +272,7 @@ fn stopping_a_bisect_with_a_dirty_worktree_asks_for_confirmation_before_removing
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
 
+    click_support::click(window, STATE_MENU_ID.to_owned());
     click_support::click(window, BISECT_STOP_BUTTON_ID.to_owned());
     repository_mount::wait_until(window, "stop confirmation never appeared", |window| {
         support::bounds(window, BISECT_STOP_CONFIRMATION.selector.to_owned()).is_some()
@@ -310,6 +314,7 @@ fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
         support::bounds(window, BISECT_BAR_SELECTOR.to_owned()).is_some()
     });
 
+    click_support::click(window, STATE_MENU_ID.to_owned());
     click_support::click(window, BISECT_AUTOMATIC_BUTTON_ID.to_owned());
     repository_mount::wait_until(window, "the access choice was never offered", |window| {
         support::bounds(window, BISECT_RUN_ACCESS_HOST_ID.to_owned()).is_some()

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
 
-use super::{ModalSections, ModalShell, modal_footer, modal_shell};
+use super::{ModalSections, ModalShell, StateAction, modal_footer, modal_shell};
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, action_press, action_press_if, button,
     muted_text, press, scrollbar_frame, scrolled_rows, secondary_button, section_title,
@@ -12,8 +12,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BISECT_AUTOMATIC_BUTTON_ID, BISECT_BAD_BUTTON_ID, BISECT_BAD_INPUT_ID, BISECT_BAR_COMMIT_ID,
-    BISECT_BAR_SELECTOR, BISECT_CANCEL_ID, BISECT_FIRST_PARENT_TOGGLE_ID, BISECT_GOOD_BUTTON_ID,
-    BISECT_GOOD_INPUT_ID, BISECT_NEXT_BUTTON_ID, BISECT_OPEN_BUTTON_ID, BISECT_PATHS_INPUT_ID,
+    BISECT_CANCEL_ID, BISECT_FIRST_PARENT_TOGGLE_ID, BISECT_GOOD_BUTTON_ID, BISECT_GOOD_INPUT_ID,
+    BISECT_NEXT_BUTTON_ID, BISECT_OPEN_BUTTON_ID, BISECT_PATHS_INPUT_ID,
     BISECT_PREVIEW_INFO_SCROLL_ID, BISECT_PREVIEW_SELECTOR, BISECT_RESULT_CANDIDATE_LIST_ID,
     BISECT_RESULT_CLOSE_ID, BISECT_RESULT_COPY_ID, BISECT_RESULT_OPEN_ID,
     BISECT_RESULT_PR_RETRY_ID, BISECT_RESULT_REVERT_ID, BISECT_RESULT_SELECTOR,
@@ -46,43 +46,37 @@ const BAR_BUTTONS: [(BisectBarAction, &str, &str); 9] = [
     (BisectBarAction::Stop, BISECT_STOP_BUTTON_ID, copy::BISECT_STOP),
 ];
 
-fn bisect_bar_commit(
-    current: Option<BisectCommitRef>,
+pub fn bisect_state_actions(
+    view: &BisectBarView,
     on_action: &ActionHandler<BisectBarAction>,
-) -> Option<impl IntoElement> {
-    let commit = current?;
-    Some(text_action(
-        BISECT_BAR_COMMIT_ID,
-        copy::bisect_bar_commit_line(&short_oid(commit.oid), commit.subject),
-        press(action_click(on_action, BisectBarAction::Reveal)),
-    ))
-}
-
-pub fn bisect_bar(view: &BisectBarView, on_action: &ActionHandler<BisectBarAction>) -> Div {
-    layout::inline(layout::NORMAL)
-        .debug_selector(|| BISECT_BAR_SELECTOR.to_owned())
-        .px_3()
-        .child(
-            layout::inline(layout::NORMAL)
-                .flex_1()
-                .min_w_0()
-                .child(muted_text(SharedString::from(view.line.clone())).truncate())
-                .children(bisect_bar_commit(view.current, on_action))
-                .children(view.steps_left.clone().map(muted_text))
-                .children(view.more.clone().map(muted_text)),
-        )
-        .child(layout::inline(layout::NORMAL).flex_shrink_0().children(
-            BAR_BUTTONS.into_iter().filter(|(action, _, _)| view.offers.contains(action)).map(
-                |(action, id, label)| {
-                    button(
-                        ButtonKind::Secondary,
-                        id,
-                        label,
-                        action_press_if(!view.busy, on_action, action),
-                    )
-                },
+) -> (SharedString, Vec<StateAction>) {
+    let line = [Some(view.line.clone()), view.steps_left.clone(), view.more.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(copy::STATE_DETAIL_SEPARATOR);
+    let commit = view.current.map(|commit| StateAction {
+        id: BISECT_BAR_COMMIT_ID.into(),
+        label: copy::bisect_bar_commit_line(&short_oid(commit.oid), commit.subject).into(),
+        on_click: action_press(on_action, BisectBarAction::Reveal),
+        primary: false,
+    });
+    let offered = BAR_BUTTONS
+        .into_iter()
+        .filter(|(action, _, _)| view.offers.contains(action))
+        .map(|(action, id, label)| StateAction {
+            id: id.into(),
+            label: label.into(),
+            on_click: action_press_if(!view.busy, on_action, action),
+            primary: matches!(
+                action,
+                BisectBarAction::Good
+                    | BisectBarAction::Bad
+                    | BisectBarAction::Next
+                    | BisectBarAction::ViewResult
             ),
-        ))
+        });
+    (line.into(), offered.chain(commit).collect())
 }
 
 fn preview_field(

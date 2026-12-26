@@ -1,4 +1,8 @@
 use super::ManagementTab;
+use crate::element_ids::{
+    OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG,
+    OPERATION_SKIP_SLUG,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -214,6 +218,20 @@ impl HeadChip {
             Some(count) => copy::change_count(count),
         }
     }
+}
+
+pub const STOPPED_ACTIONS: [(&str, &str, OperationAction); 5] = [
+    (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
+    (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
+    (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
+    (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
+    (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
+];
+
+pub type OfferedOperations = [bool; STOPPED_ACTIONS.len()];
+
+pub fn is_offered(offered: OfferedOperations, wanted: OperationAction) -> bool {
+    STOPPED_ACTIONS.iter().zip(offered).any(|((_, _, action), on)| on && *action == wanted)
 }
 
 super::enum_metadata! {
@@ -457,6 +475,19 @@ impl RepositoryData {
             OperationAction::Abort => sequence != Some(OpenSequence::StartMissing),
             _ => true,
         }
+    }
+
+    pub fn offered_operations(
+        &self,
+        change_there: bool,
+        loose_conflicts: bool,
+    ) -> OfferedOperations {
+        STOPPED_ACTIONS.map(|(_, _, action)| match self.operation() {
+            None => loose_conflicts && action == OperationAction::Conflicts,
+            Some(_) => {
+                self.offers(action) && !(change_there && action == OperationAction::Continue)
+            }
+        })
     }
 
     pub fn job_actions(&self) -> impl Iterator<Item = (&'static str, OperationAction)> + '_ {

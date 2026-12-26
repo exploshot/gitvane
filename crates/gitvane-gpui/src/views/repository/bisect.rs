@@ -6,7 +6,7 @@ use crate::element_ids::BISECT_STOP_CONFIRMATION;
 use crate::model::{
     BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal, PossibleBisectQuery,
 };
-use crate::organisms::discard_confirmation;
+use crate::organisms::{StateAction, bisect_state_actions, discard_confirmation};
 use crate::runtime::bisect::BisectRunEvent;
 use crate::runtime::is_remote_path;
 
@@ -140,10 +140,13 @@ impl RepositoryView {
         Self::bind(&cx.entity(), Self::bisect_bar_action)
     }
 
-    pub(super) fn bisect_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let view = self.bisect_bar_view(cx)?;
+    pub(super) fn bisect_item(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Vec<StateAction>)> {
         let handler = self.bisect_bar_handler(cx);
-        Some(crate::organisms::bisect_bar(&view, &handler))
+        let view = self.bisect_bar_view(cx)?;
+        Some(bisect_state_actions(&view, &handler))
     }
 
     fn bisect_bar_action(&mut self, action: BisectBarAction, cx: &mut Context<Self>) {

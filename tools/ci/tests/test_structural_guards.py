@@ -158,6 +158,11 @@ class ConditionalRowTests(unittest.TestCase):
     def test_empty_tree_fails(self):
         self.assertTrue(guards.check_conditional_rows(*fixture({}), {}))
 
+    def test_the_allowlist_may_only_shrink(self):
+        allowlist = guards.load_allowlist(guards.CONDITIONAL_ROW_ALLOWLIST_PATH)
+        self.assertGreater(len(allowlist), 0)
+        self.assertLessEqual(sum(allowlist.values()), 16)
+
     def test_live_tree_matches_the_allowlist_exactly(self):
         read, listing = guards.tree_reader(guards.ROOT)
         allowlist = guards.load_allowlist(guards.CONDITIONAL_ROW_ALLOWLIST_PATH)

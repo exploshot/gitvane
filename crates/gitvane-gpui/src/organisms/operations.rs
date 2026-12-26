@@ -12,10 +12,10 @@ use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
-    TooltipExt, action_click, badge, button, edit_action, hinted_icon_button, icon_button,
-    muted_text, press, press_if, pressable, scrollbar_frame, scrolled_rows, secondary_button,
-    section_title, text_action, text_input, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, ScrollRegion,
+    TextInput, TooltipExt, action_click, badge, button, edit_action, hinted_icon_button,
+    icon_button, muted_text, press, press_if, pressable, scrollbar_frame, scrolled_rows,
+    secondary_button, section_title, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -28,24 +28,22 @@ use crate::element_ids::{
     CONFLICT_UNDO_ID, CONFLICT_WHOLE_OURS_ID, CONFLICT_WHOLE_THEIRS_ID, CONFLICTS_CLOSE_ID,
     CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, INTEGRATION_BODY_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID,
-    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
-    OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
-    REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
-    REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
-    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
-    SEQUENCE_ABORT_CONFIRMATION, SESSION_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR,
-    conflict_file_id, conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id,
-    conflict_pane_id, conflict_pick_lines_selector, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_close_id, recovery_continue_id, session_abort_id,
-    session_resume_id,
+    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID,
+    REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID, REBASE_CANCEL_ID, REBASE_HEAD_ID,
+    REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR, REBASE_PREVIEW_SELECTOR,
+    REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR, REBASE_UPSTREAM_ID,
+    RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX, SEQUENCE_ABORT_CONFIRMATION,
+    SESSION_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, STATE_LABEL_ID, conflict_file_id,
+    conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
+    conflict_pick_lines_selector, integration_choice_id, recovery_abort_id, recovery_close_id,
+    recovery_continue_id, session_abort_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
     HunkPick, HunkState, IntegrationDialog, LineSelection, ManagementConfirmation, OperationAction,
-    OperationKind, PageMove, RebaseDraft, RebaseTyped, RecoveryRow, RepositoryData, ResultEditor,
-    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug,
-    middle_ellipsis, short_oid,
+    OperationKind, PageMove, RebaseDraft, RebaseTyped, RecoveryRow, ResultEditor, SessionRow,
+    StepMove, integration_commits_line, integration_label, integration_slug, middle_ellipsis,
+    short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
@@ -54,14 +52,6 @@ use crate::molecules::{
 };
 use crate::theme;
 use gpui_base::v_flex;
-
-const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 5] = [
-    (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
-    (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
-    (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
-    (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
-    (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
-];
 
 pub fn sequence_abort(
     kind: OperationKind,
@@ -78,35 +68,43 @@ pub fn sequence_abort(
     ))
 }
 
-pub fn operations_toolbar(
-    data: &RepositoryData,
-    change_there: bool,
-    on_action: &ActionHandler<OperationAction>,
+pub struct StateAction {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub on_click: Option<ClickHandler>,
+    pub primary: bool,
+}
+
+pub fn stopped_item(
+    selector: &'static str,
+    line: SharedString,
+    buttons: Vec<StateAction>,
+    menu: Option<Div>,
 ) -> Div {
-    div()
-        .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(
-            ACTIVE_BUTTONS
-                .into_iter()
-                .filter(|(_, _, action)| match data.operation() {
-                    None => *action == OperationAction::Conflicts,
-                    Some(_) => {
-                        data.offers(*action)
-                            && !(change_there && *action == OperationAction::Continue)
-                    }
-                })
-                .map(|(slug, label, action)| {
-                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
-                        secondary_button(
-                            operation_button_id(slug),
-                            label,
-                            action_click(on_action, action),
-                        ),
-                    )
-                }),
+    layout::inline(layout::COMPACT)
+        .debug_selector(move || selector.to_owned())
+        .min_w_0()
+        .child(
+            div()
+                .id(STATE_LABEL_ID)
+                .min_w_0()
+                .max_w(px(theme::STATE_LABEL_MAX_WIDTH_PX))
+                .child(muted_text(line.clone()).truncate())
+                .hint(line),
+        )
+        .child(
+            layout::inline(layout::COMPACT)
+                .flex_shrink_0()
+                .children(buttons.into_iter().map(|action| {
+                    let selector = action.id.to_string();
+                    div().debug_selector(move || selector).child(button(
+                        ButtonKind::Secondary,
+                        action.id,
+                        action.label,
+                        action.on_click,
+                    ))
+                }))
+                .children(menu),
         )
 }
 

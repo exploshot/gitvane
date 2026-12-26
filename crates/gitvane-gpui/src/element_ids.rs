@@ -1003,6 +1003,8 @@ formatted_id!(menu_options_slug(kind_slug: &str) -> String, "{MENU_OPTIONS_PREFI
 prefixed_id!(toolbar_menu_item_id, TOOLBAR_MENU_ITEM_PREFIX = "repository-toolbar-menu-", &str);
 
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
+pub const STATE_LABEL_ID: &str = "stopped-label";
+pub const STATE_MENU_ID: &str = "stopped-menu";
 pub const INTEGRATION_BODY_ID: &str = "integration-body";
 pub const INTEGRATION_DIALOG_SELECTOR: &str = "integration-dialog";
 pub const INTEGRATION_CONFIRM_ID: &str = "integration-confirm";

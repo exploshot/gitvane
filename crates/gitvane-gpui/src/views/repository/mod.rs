@@ -479,7 +479,7 @@ pub struct RepositoryView {
     graph_hover_target: Option<String>,
     subview: RepositorySubview,
     history_menu_open: bool,
-    views_menu_open: bool,
+    open_row_menu: Option<&'static str>,
     context: ContextHost,
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
@@ -821,7 +821,7 @@ impl RepositoryView {
             graph_hover_target: None,
             subview: RepositorySubview::default(),
             history_menu_open: false,
-            views_menu_open: false,
+            open_row_menu: None,
             context: ContextHost::new(cx.focus_handle()),
             toolbar_menu: None,
             switcher_menu: None,
@@ -1167,7 +1167,7 @@ impl RepositoryView {
         self.stack_pr_card.dismiss();
         self.dismiss_issue_card();
         self.toolbar_menu = None;
-        self.views_menu_open = false;
+        self.open_row_menu = None;
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
@@ -1238,8 +1238,9 @@ impl RepositoryView {
     }
 
     fn follow_modal_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form_open =
-            self.management.dialog_input().is_some() || self.management.submodule_form().is_some();
+        let form_open = self.management.dialog_input().is_some()
+            || self.management.submodule_form().is_some()
+            || self.compare_form.is_open();
         self.form_focus.follow_inside(form_open, window, cx);
         let page_open = self.page_open();
         self.page_focus.follow_inside(page_open, window, cx);
@@ -1257,8 +1258,8 @@ impl RepositoryView {
             self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() || self.management.branch_form_open() {
             self.menu_action(MenuAction::Dismiss, cx);
-        } else if self.views_menu_open {
-            self.dismiss_views_menu(cx);
+        } else if self.open_row_menu.is_some() {
+            self.dismiss_row_menu(cx);
         } else if self.switcher_menu.is_some() {
             self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
@@ -1308,7 +1309,7 @@ impl RepositoryView {
             || self.toolbar_menu.is_some()
             || self.management.branch_form_open()
             || self.switcher_menu.is_some()
-            || self.views_menu_open
+            || self.open_row_menu.is_some()
             || self.commands.open().is_some()
             || self.management.tab().is_some()
             || self.release.is_open()
@@ -1579,7 +1580,7 @@ impl RepositoryView {
         match action {
             MenuAction::Toggle(menu) => {
                 self.switcher_menu = None;
-                self.views_menu_open = false;
+                self.open_row_menu = None;
                 self.commands.close();
                 self.management.close_branch_form();
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)

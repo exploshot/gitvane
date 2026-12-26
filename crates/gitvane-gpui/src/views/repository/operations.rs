@@ -16,8 +16,12 @@ use shared_types::{
 };
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
+use crate::atoms::action_press;
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
+use crate::element_ids::{
+    BISECT_BAR_SELECTOR, OPERATIONS_BAR_SELECTOR, STATE_MENU_ID, operation_button_id,
+};
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
@@ -30,9 +34,11 @@ use crate::model::{
     mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
     session_abort_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
 };
+use crate::model::{OfferedOperations, STOPPED_ACTIONS};
+use crate::molecules::OverflowItem;
 use crate::organisms::{
-    conflicts_leave_modal, conflicts_panel, integration_dialog, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions, sequence_abort,
+    StateAction, conflicts_leave_modal, conflicts_panel, integration_dialog, paused_rebases,
+    rebase_panel, recovered_sessions, sequence_abort, stopped_item,
 };
 use crate::theme;
 
@@ -99,7 +105,7 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn operation_action(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+    pub fn operation_action(&mut self, action: OperationAction, cx: &mut Context<Self>) {
         match action {
             OperationAction::Integrate
             | OperationAction::Merge
@@ -1477,29 +1483,69 @@ impl RepositoryView {
             && self.working.change_counts().is_some_and(|counts| counts.conflicted == 0)
     }
 
-    pub(super) fn state_slot(&self, cx: &mut Context<Self>) -> Div {
-        gpui_base::h_flex()
-            .flex_none()
-            .overflow_hidden()
-            .h(gpui::px(theme::sized(theme::CONTROL_H_LG_PX)))
-            .children(self.operation_buttons(cx))
-            .children(self.bisect_bar(cx).map(|bar| bar.flex_1().min_w_0()))
+    pub(super) fn offered_operations(&self) -> OfferedOperations {
+        match &self.state {
+            RepositoryState::Ready(data) => {
+                data.offered_operations(self.pick_already_there(), self.loose_conflicts())
+            }
+            _ => OfferedOperations::default(),
+        }
     }
 
-    fn operation_buttons(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn state_item(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        if data.operation().is_none() && !self.loose_conflicts() {
-            return None;
-        }
         let handler = self.operation_handler(cx);
+        let bisect = self.bisect_item(cx);
+        let loose = data.operation().is_none() && bisect.is_none();
+        let operation = STOPPED_ACTIONS
+            .into_iter()
+            .zip(self.offered_operations())
+            .filter(|(_, offered)| *offered)
+            .map(|((slug, label, action), _)| StateAction {
+                id: operation_button_id(slug).into(),
+                label: label.into(),
+                on_click: action_press(&handler, action),
+                primary: action == OperationAction::Continue || loose,
+            });
+        let (selector, line, actions) = match bisect {
+            Some((line, actions)) => {
+                (BISECT_BAR_SELECTOR, line, actions.into_iter().chain(operation).collect())
+            }
+            None => {
+                let actions: Vec<StateAction> = operation.collect();
+                if actions.is_empty() {
+                    return None;
+                }
+                let line =
+                    data.operation().map_or(copy::CONFLICTS_UNRESOLVED, OperationKind::job_label);
+                (OPERATIONS_BAR_SELECTOR, line.into(), actions)
+            }
+        };
         let confirmation = data
             .operation()
             .filter(|_| self.operations.confirming_abort && data.abort_discards())
             .map(|kind| sequence_abort(kind, &handler));
-        let there = data.operation().is_some() && self.pick_already_there();
-        Some(operations_toolbar(data, there, &handler).children(confirmation))
+        let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|a| a.primary);
+        let view = cx.entity();
+        let items = rest
+            .into_iter()
+            .filter_map(|StateAction { id, label, on_click, .. }| {
+                let (run, view) = (on_click?, view.clone());
+                Some(OverflowItem {
+                    id,
+                    label,
+                    selected: None,
+                    on_click: Box::new(move |event, window, cx| {
+                        view.update(cx, |view, cx| view.dismiss_row_menu(cx));
+                        run(event, window, cx)
+                    }),
+                })
+            })
+            .collect();
+        let menu = self.row_menu(STATE_MENU_ID, copy::STATE_MENU, items, cx);
+        Some(stopped_item(selector, line, primary, menu).children(confirmation))
     }
 
     fn loose_conflicts(&self) -> bool {

@@ -44,6 +44,7 @@ pub fn code_search_panel(
     layout::column(layout::COMPACT)
         .debug_selector(|| CODE_SEARCH_PANEL_SELECTOR.to_owned())
         .flex_none()
+        .h(px(theme::CODE_SEARCH_PANEL_HEIGHT_PX))
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -61,7 +62,8 @@ pub fn code_search_panel(
                 scroll,
                 gpui_base::v_flex().id(CODE_SEARCH_HITS_ID).children(hits).children(lines),
             )
-            .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
+            .flex_1()
+            .min_h_0()
             .flex_none(),
         )
 }

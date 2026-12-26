@@ -132,9 +132,11 @@ fn commands_that_cannot_run_say_why() {
     assert_eq!(reason(None), Some(Some(copy::PALETTE_REASON_NO_REPOSITORY)));
     let loading = Some(PaletteRepository::Loading);
     assert_eq!(reason(loading), Some(Some(copy::PALETTE_REASON_LOADING)));
-    let local = PaletteRepository::Ready { remote: false, branch: true };
+    let local =
+        PaletteRepository::Ready { remote: false, branch: true, offered: Default::default() };
     assert_eq!(reason(Some(local)), Some(Some(copy::PALETTE_REASON_NO_REMOTE)));
-    let remote = PaletteRepository::Ready { remote: true, branch: true };
+    let remote =
+        PaletteRepository::Ready { remote: true, branch: true, offered: Default::default() };
     assert_eq!(reason(Some(remote)), Some(None));
 }
 
@@ -249,7 +251,11 @@ fn the_start_list_leads_with_the_most_used_entries() {
                 files: &[],
                 commits: &[],
                 uses: &uses,
-                repository: Some(PaletteRepository::Ready { remote: true, branch: true }),
+                repository: Some(PaletteRepository::Ready {
+                    remote: true,
+                    branch: true,
+                    offered: Default::default(),
+                }),
             },
             "",
         )

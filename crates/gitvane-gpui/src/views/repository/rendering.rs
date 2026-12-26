@@ -15,6 +15,7 @@ impl Render for RepositoryView {
             self.switch_dialog_focus_pending = false;
             window.focus(&self.switch_dialog_focus, cx);
         }
+        self.follow_modal_focus(window, cx);
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
@@ -35,7 +36,7 @@ impl Render for RepositoryView {
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
-        self.views_menu_open &= compact;
+        self.open_row_menu = self.open_row_menu.filter(|id| compact || *id != VIEW_MENU_ID);
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
             RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
@@ -59,7 +60,6 @@ impl Render for RepositoryView {
         };
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
-        self.follow_modal_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open && !self.page_open() {
             window.focus(&self.root_focus, cx);
@@ -198,9 +198,9 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .child(self.state_slot(cx))
             .child(body)
             .children(self.panel_modal(cx))
+            .children(self.compare_modal(cx))
             .children(self.bisect_preview_modal(cx))
             .children(self.bisect_result_modal(cx))
             .children(self.bisect_stop_modal(cx))

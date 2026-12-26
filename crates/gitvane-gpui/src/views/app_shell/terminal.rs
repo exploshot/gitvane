@@ -941,7 +941,7 @@ impl AppShell {
                     &self.terminal.tabs,
                     &self.terminal.bell,
                     self.terminal.renaming.as_ref(),
-                    self.terminal.search_open,
+                    search_bar,
                     self.terminal_agent_notice(),
                     &on_action,
                 ))
@@ -951,7 +951,6 @@ impl AppShell {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .children(search_bar)
                         .child(div().flex_1().min_h_0().child(body))
                         .children(active_tab_end_message),
                 )

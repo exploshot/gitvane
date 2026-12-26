@@ -668,6 +668,7 @@ pub use repository::{
     unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
     with_worktree_readouts,
 };
+pub use repository::{OfferedOperations, STOPPED_ACTIONS, is_offered};
 pub use repository::{TAG_REF_PREFIX, TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

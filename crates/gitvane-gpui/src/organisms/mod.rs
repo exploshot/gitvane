@@ -156,7 +156,8 @@ pub use app_update::{UpdateAction, UpdateSettings, update_dialog, update_setting
 pub use automatic_review_settings::automatic_review_settings_group;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use bisect::{
-    BisectResultProps, bisect_bar, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
+    BisectResultProps, bisect_preview_modal, bisect_result_modal, bisect_run_modal,
+    bisect_state_actions,
 };
 pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
@@ -253,9 +254,9 @@ pub use node_canvas::{
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
-    ConflictScrolls, conflicts_leave_modal, conflicts_panel, git_undo_modal, integration_dialog,
-    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
-    undo_controls,
+    ConflictScrolls, StateAction, conflicts_leave_modal, conflicts_panel, git_undo_modal,
+    integration_dialog, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
+    stopped_item, undo_controls,
 };
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;

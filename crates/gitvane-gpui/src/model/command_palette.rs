@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, HighlightStep, ManagementTab, Needle, PaletteMatch, PullRequestRowView, Ranked,
-    RefRowView, RepositorySurface, RowView,
+    AgentsMode, HighlightStep, ManagementTab, Needle, OfferedOperations, OperationAction,
+    PaletteMatch, PullRequestRowView, Ranked, RefRowView, RepositorySurface, RowView, is_offered,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -256,6 +256,7 @@ pub enum PaletteAction {
     SplitChanges,
     Agents(AgentsMode),
     Surface(RepositorySurface),
+    Operation(OperationAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,18 +265,19 @@ pub enum PaletteNeed {
     Repository,
     Remote,
     Branch,
+    Operation(OperationAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteRepository {
     Loading,
-    Ready { remote: bool, branch: bool },
+    Ready { remote: bool, branch: bool, offered: OfferedOperations },
 }
 
 impl PaletteNeed {
     fn unmet(self, repository: Option<PaletteRepository>) -> Option<&'static str> {
         match (self, repository) {
-            (Self::Nothing, _) => None,
+            (Self::Nothing | Self::Operation(_), _) => None,
             (_, None) => Some(copy::PALETTE_REASON_NO_REPOSITORY),
             (_, Some(PaletteRepository::Loading)) => Some(copy::PALETTE_REASON_LOADING),
             (Self::Remote | Self::Branch, Some(PaletteRepository::Ready { remote: false, .. })) => {
@@ -305,7 +307,16 @@ const fn action(
     ActionSpec { action, key, label, need }
 }
 
-const ACTIONS: [ActionSpec; 21] = [
+const fn operation(stopped: OperationAction, key: &'static str, label: &'static str) -> ActionSpec {
+    action(PaletteAction::Operation(stopped), key, label, PaletteNeed::Operation(stopped))
+}
+
+const ACTIONS: [ActionSpec; 26] = [
+    operation(OperationAction::Continue, "action-continue", copy::PALETTE_ACTION_CONTINUE),
+    operation(OperationAction::Skip, "action-skip", copy::PALETTE_ACTION_SKIP),
+    operation(OperationAction::Abort, "action-abort", copy::PALETTE_ACTION_ABORT),
+    operation(OperationAction::Forget, "action-forget", copy::PALETTE_ACTION_FORGET),
+    operation(OperationAction::Conflicts, "action-conflicts", copy::PALETTE_ACTION_CONFLICTS),
     action(
         PaletteAction::SplitChanges,
         "action-split-changes",
@@ -557,7 +568,15 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
         tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
         need: command_need(command.id, command.group, command.context),
     });
-    let actions = ACTIONS.iter().map(|spec| CommandRow {
+    let offered = match sources.repository {
+        Some(PaletteRepository::Ready { offered, .. }) => offered,
+        _ => OfferedOperations::default(),
+    };
+    let shown = ACTIONS.iter().filter(|spec| match spec.need {
+        PaletteNeed::Operation(stopped) => is_offered(offered, stopped),
+        _ => true,
+    });
+    let actions = shown.map(|spec| CommandRow {
         key: spec.key.to_owned(),
         label: spec.label.to_owned(),
         group: None,

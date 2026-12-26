@@ -352,11 +352,11 @@ impl RepositoryView {
             _ => {
                 let listed =
                     self.range_files().is_some() || self.diff.status() == DiffStatus::Ready;
-                let files = (history && self.comparing() && listed).then(|| {
-                    self.diff_file_list(cx)
+                let files = (history && self.comparing()).then(|| {
+                    v_flex()
                         .flex_none()
-                        .h_auto()
-                        .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+                        .h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+                        .children(listed.then(|| self.diff_file_list(cx).flex_1().min_h_0()))
                 });
                 let detail_pane = self.dependency_detail_pane(cx);
                 if files.is_none() && detail_pane.is_none() {
@@ -403,7 +403,7 @@ impl RepositoryView {
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
-        self.views_menu_open = false;
+        self.open_row_menu = None;
         if subview == RepositorySubview::History && self.shown_stash.is_some() {
             self.leave_stash();
             cx.notify();
@@ -518,18 +518,42 @@ impl RepositoryView {
         ]
     }
 
-    fn toggle_views_menu(&mut self, cx: &mut Context<Self>) {
+    fn toggle_row_menu(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.switcher_menu = None;
         self.toolbar_menu = None;
         self.commands.close();
         self.management.close_branch_form();
-        self.views_menu_open = !self.views_menu_open;
+        self.open_row_menu = (self.open_row_menu != Some(id)).then_some(id);
         cx.notify();
     }
 
-    pub(super) fn dismiss_views_menu(&mut self, cx: &mut Context<Self>) {
-        self.views_menu_open = false;
+    pub(super) fn dismiss_row_menu(&mut self, cx: &mut Context<Self>) {
+        self.open_row_menu = None;
         cx.notify();
+    }
+
+    pub(super) fn row_menu(
+        &self,
+        trigger_id: &'static str,
+        tooltip: &'static str,
+        items: Vec<OverflowItem>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        overflow_menu(
+            OverflowMenu {
+                trigger_id,
+                tooltip,
+                items,
+                open: self.open_row_menu == Some(trigger_id),
+                focus: Some(self.toolbar_focus.handle(&trigger_id.into(), cx)),
+            },
+            Box::new(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_row_menu(trigger_id, cx)
+                }),
+            ),
+            cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_row_menu(cx)),
+        )
     }
 
     fn view_tabs(&self, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -549,17 +573,7 @@ impl RepositoryView {
                 })
             })
             .collect();
-        let menu = overflow_menu(
-            OverflowMenu {
-                trigger_id: VIEW_MENU_ID,
-                tooltip: copy::VIEW_MENU,
-                items,
-                open: self.views_menu_open,
-                focus: Some(self.toolbar_focus.handle(&VIEW_MENU_ID.into(), cx)),
-            },
-            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_views_menu(cx))),
-            cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_views_menu(cx)),
-        );
+        let menu = self.row_menu(VIEW_MENU_ID, copy::VIEW_MENU, items, cx);
         layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
@@ -667,7 +681,8 @@ impl RepositoryView {
                 &self.undo,
                 self.undo_unavailable_reason(),
                 &self.operation_handler(cx),
-            ));
+            ))
+            .children(self.state_item(cx));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
@@ -809,33 +824,15 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_file_match(position, cx))
             })
         };
-        let code_panel = self.code_search.has_output().then(|| {
+        let code_panel = self.code_search.is_scoped().then(|| {
             code_search_panel(&self.code_search, &code_reveal, &code_open, &self.file_hits_scroll)
         });
-        let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
-        let compare_close: CompareRun = Self::view_action(&entity, Self::open_compare_form);
-        let compare_panel = self.compare_form.is_open().then(|| {
-            compare_form_panel(
-                self.compare_input(CompareField::Old, cx),
-                self.compare_input(CompareField::New, cx),
-                self.compare_input(CompareField::Path, cx),
-                &self.compare_form,
-                &compare_run,
-                &compare_close,
-            )
-        });
-        let body = v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .children(code_panel)
-            .children(compare_panel)
-            .child(
-                self.history_scopes
-                    .rows
-                    .clone()
-                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
-            );
+        let body = v_flex().flex_1().min_w_0().min_h_0().children(code_panel).child(
+            self.history_scopes
+                .rows
+                .clone()
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+        );
         let bar = self.centre_bar(find_panel, cx);
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));

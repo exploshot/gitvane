@@ -55,6 +55,10 @@ impl UnsavedWork {
         }
     }
 
+    pub fn into_lost(self) -> Vec<&'static str> {
+        self.lost
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.saveable && self.lost.is_empty()
     }

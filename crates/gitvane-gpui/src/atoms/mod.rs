@@ -33,6 +33,7 @@ mod status_icon;
 mod stepper;
 mod surface;
 mod tab_pill;
+mod terminal_canvas;
 mod text_field;
 mod toggle;
 mod tooltip;
@@ -107,6 +108,9 @@ pub use surface::{
     surface, surface_style, toolbar_divider, vertical_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab, underline_tab};
+pub use terminal_canvas::{
+    GlyphRun, TerminalCanvasStyle, TerminalLinkHover, cell_bounds, glyph_runs, terminal_canvas,
+};
 pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

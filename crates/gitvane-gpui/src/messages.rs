@@ -230,6 +230,7 @@ pub enum MessageKind {
     OwnershipUnavailable,
     StackRemoteNotice,
     LfsDownloadFailed,
+    TerminalInputRejected,
     KeychainUnavailable,
 }
 

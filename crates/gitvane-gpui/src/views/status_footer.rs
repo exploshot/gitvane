@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Task, WeakEntity, Window,
+    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Task, WeakEntity, Window, div,
+    px,
 };
 use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
@@ -12,9 +13,15 @@ use shared_types::profile_writer::ProfileWriterState;
 use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
-use crate::atoms::{BadgeTone, SearchInput, badge, named, press, pressable};
+use crate::atoms::{
+    BadgeTone, ClickHandler, IconName, IconSize, SearchInput, TooltipExt, badge, icon_sized, named,
+    press, pressable,
+};
 use crate::copy;
-use crate::element_ids::{FOOTER_UPDATE_ID, JOBS_PANEL_SELECTOR, KEY_ESCAPE};
+use crate::element_ids::{
+    FOOTER_UPDATE_ID, JOBS_PANEL_SELECTOR, KEY_ESCAPE, TERMINAL_FOOTER_TOGGLE_ID,
+    terminal_footer_tab_count_id,
+};
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
@@ -26,7 +33,7 @@ use crate::organisms::{
     repository_label, status_bar,
 };
 use crate::runtime::run_on;
-use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry};
+use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry, ToggleTerminalPanel};
 use crate::theme;
 use crate::views::{AppUpdates, DashboardView};
 use gpui_base::v_flex;
@@ -34,6 +41,12 @@ use gpui_base::v_flex;
 const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
 const PROFILE_WRITER_REFRESH_GROUP: &str = "profile-writer-refresh";
 const ENGINE_METRICS_REFRESH_GROUP: &str = "engine-metrics-refresh";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalFooterSummary {
+    pub tab_count: usize,
+    pub disabled_reason: Option<&'static str>,
+}
 
 struct Popover {
     open: bool,
@@ -97,6 +110,7 @@ pub struct StatusFooter {
     seen_below: u64,
     shortcuts_focus: FocusHandle,
     shortcuts_return_focus: Option<FocusHandle>,
+    terminal: Option<TerminalFooterSummary>,
 }
 
 impl StatusFooter {
@@ -129,6 +143,7 @@ impl StatusFooter {
             seen_below: 0,
             shortcuts_focus: cx.focus_handle(),
             shortcuts_return_focus: None,
+            terminal: None,
         }
     }
 
@@ -245,6 +260,51 @@ impl StatusFooter {
             self.repository = repository;
             cx.notify();
         }
+    }
+
+    pub fn set_terminal_summary(
+        &mut self,
+        summary: Option<TerminalFooterSummary>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal != summary {
+            self.terminal = summary;
+            cx.notify();
+        }
+    }
+
+    fn terminal_toggle_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let summary = self.terminal?;
+        let label = match summary.tab_count {
+            0 => SharedString::from(copy::TERMINAL_FOOTER_LABEL),
+            count => SharedString::from(format!("{} ({count})", copy::TERMINAL_FOOTER_LABEL)),
+        };
+        let tab_count = summary.tab_count;
+        let body = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_4_PX))
+            .w(px(theme::TERMINAL_FOOTER_BUTTON_WIDTH_PX))
+            .child(icon_sized(IconName::Terminal, IconSize::Status, theme::palette().text_muted))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(move || terminal_footer_tab_count_id(tab_count))
+                    .child(label),
+            );
+        let on_click: Option<ClickHandler> = summary.disabled_reason.is_none().then(|| {
+            Box::new(cx.listener(|_, _: &ClickEvent, window, cx| {
+                window.dispatch_action(Box::new(ToggleTerminalPanel), cx)
+            })) as ClickHandler
+        });
+        let button = pressable(body, TERMINAL_FOOTER_TOGGLE_ID, on_click)
+            .font_family(theme::MONO_FONT_FAMILY)
+            .debug_selector(move || TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+        Some(match summary.disabled_reason {
+            Some(reason) => button.hint(reason),
+            None => button,
+        })
     }
 
     pub fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -493,6 +553,7 @@ impl Render for StatusFooter {
         let open_job: JobOpener = Rc::new(move |path, cx: &mut App| {
             dashboard_entity.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
         });
+        let terminal_toggle = self.terminal_toggle_button(cx);
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {
             let panel = jobs_panel(jobs, &cancel_job, &open_job).id(JOBS_PANEL_SELECTOR);
@@ -511,6 +572,7 @@ impl Render for StatusFooter {
             ),
             profile_writer: self.profile_writer.and_then(profile_writer_badge),
             engine_metrics: self.engine_metrics.as_ref().map(engine_metrics_badge),
+            terminal_toggle,
             update: self.update_chip(cx),
             shortcuts_label: cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID),
             open_shortcuts: Box::new(

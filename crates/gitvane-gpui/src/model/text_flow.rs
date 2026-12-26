@@ -4,7 +4,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::theme;
+
+const TAB_DISPLAY_COLUMNS: usize = 8;
 
 #[derive(Debug, Clone, Default)]
 pub struct HOffset(Arc<AtomicU32>);
@@ -48,6 +52,33 @@ pub fn line_rows(chars: usize, columns: Option<usize>) -> usize {
         Some(columns) if columns > 0 => chars.div_ceil(columns).max(1),
         _ => 1,
     }
+}
+
+fn terminal_char_width(character: char) -> usize {
+    if character == '\t' {
+        return TAB_DISPLAY_COLUMNS;
+    }
+    UnicodeWidthStr::width(character.encode_utf8(&mut [0; 4]) as &str)
+}
+
+pub fn wrapped_rows(source: &str, columns: Option<usize>) -> Vec<&str> {
+    let Some(columns) = columns.filter(|columns| *columns > 0) else {
+        return vec![source];
+    };
+    let mut rows = Vec::new();
+    let mut start = 0_usize;
+    let mut used = 0_usize;
+    for (position, character) in source.char_indices() {
+        let width = terminal_char_width(character);
+        if used > 0 && used + width > columns {
+            rows.push(&source[start..position]);
+            start = position;
+            used = 0;
+        }
+        used += width;
+    }
+    rows.push(&source[start..]);
+    rows
 }
 
 pub fn char_count(text: &str) -> usize {

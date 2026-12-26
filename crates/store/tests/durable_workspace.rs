@@ -72,7 +72,10 @@ fn old_app_settings_document_decodes_with_new_defaults() {
 fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let root = tempfile::tempdir().unwrap();
     let settings = AppSettings {
-        general: shared_types::GeneralSettings { restore_session_on_launch: true },
+        general: shared_types::GeneralSettings {
+            restore_session_on_launch: true,
+            ..shared_types::GeneralSettings::default()
+        },
         appearance: shared_types::AppearanceSettings {
             density: SurfaceDensity::Compact,
             theme: shared_types::AppearanceTheme::System,

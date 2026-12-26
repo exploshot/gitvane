@@ -75,6 +75,10 @@ impl NoticeState {
         self.window_in_front = in_front;
     }
 
+    pub(super) fn host_running(&self, repository: &str) -> bool {
+        self.agent_runs.host_running(repository)
+    }
+
     fn forget_sources(&mut self, settings: &NotificationSettings, cx: &mut App) {
         if !settings.any_enabled() {
             self.queue = NotificationQueue::default();

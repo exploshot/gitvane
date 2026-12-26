@@ -94,7 +94,6 @@ pub struct AgentsView {
     poll_in_flight: bool,
     store_changed: bool,
     rerun_pending: bool,
-    flow_started: bool,
     reload: ReloadState,
     epoch: u64,
     messages: Entity<MessageCentre>,
@@ -151,7 +150,6 @@ impl AgentsView {
             poll_in_flight: false,
             store_changed: false,
             rerun_pending: false,
-            flow_started: false,
             reload: ReloadState::default(),
             epoch: 0,
             messages,
@@ -178,6 +176,10 @@ impl AgentsView {
     pub fn running_agents(&self) -> Option<(PathBuf, usize)> {
         let running = self.runs.running_count();
         self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
+    }
+
+    pub fn host_run_active(&self) -> Option<PathBuf> {
+        self.repository.clone().filter(|_| self.runs.host_running())
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
@@ -217,7 +219,6 @@ impl AgentsView {
             self.calls_in_flight = false;
             self.poll_in_flight = false;
             self.rerun_pending = false;
-            self.flow_started = false;
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_repository(self.repository.as_deref());
@@ -698,10 +699,6 @@ impl AgentsView {
         }
         if !self.runs.loaded() {
             self.reload_runs(cx);
-            return;
-        }
-        let idle = !self.flow_started && self.runs.active_count() == 0;
-        if idle && (!self.shown || !self.runs.mode().needs_runs()) {
             return;
         }
         self.poll_in_flight = true;
@@ -1201,7 +1198,6 @@ impl AgentsView {
             |view, execution, cx| {
                 view.model.discard_run();
                 let flow_id = execution.flow_id.clone();
-                view.flow_started = true;
                 view.model.show_started(execution);
                 view.load_runs(flow_id, cx);
             },

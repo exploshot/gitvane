@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -80,7 +81,13 @@ fn main() {
     if let Err(error) = gitvane_core::feedback_log::initialize() {
         fail(STAGE_LOGGING, error);
     }
-    let descriptor_failure = raise_descriptor_limit().err();
+    let (descriptor_limit_previous, descriptor_failure) = match raise_descriptor_limit() {
+        Ok(limit) => {
+            tracing::debug!(previous = ?limit.previous, "file descriptor limit prepared");
+            (limit.previous, None)
+        }
+        Err(error) => (None, Some(error)),
+    };
     let tokio_runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),
@@ -212,6 +219,8 @@ fn main() {
     let qa_data_dir = data_dir.clone();
     let gate = Rc::new(QuitGate::default());
     let lifecycle_gate = Rc::clone(&gate);
+    let terminal_sessions: Rc<RefCell<Vec<gitvane_terminal::Session>>> =
+        Rc::new(RefCell::new(Vec::new()));
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
@@ -219,6 +228,7 @@ fn main() {
         let (fallback_handle, fallback_scheduler) = (handle.clone(), scheduler.clone());
         let fallback_previews = repository_runtime.clone();
         let account_watch = managed_backend.clone();
+        let fallback_terminal_sessions = Rc::clone(&terminal_sessions);
         cx.on_app_quit(move |_| {
             let previews =
                 (!fallback_gate.settled()).then(|| quit::stop_previews(&fallback_previews));
@@ -227,6 +237,16 @@ fn main() {
                 let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
                 if let Err(error) = fallback_handle.block_on(bounded) {
                     tracing::warn!(%error, "running changes did not finish before the quit");
+                }
+            }
+            let closing_sessions = fallback_terminal_sessions.borrow().clone();
+            if !closing_sessions.is_empty() {
+                let closing = quit::bounded(quit::QUIT_DRAIN_BUDGET, async {
+                    quit::close_terminal_sessions(closing_sessions).await;
+                    Ok(())
+                });
+                if let Err(error) = fallback_handle.block_on(closing) {
+                    tracing::warn!(%error, "terminal sessions did not close before the quit");
                 }
             }
             quit::exit_if_still_running_after(quit::LAST_RESORT_EXIT_BUDGET);
@@ -389,6 +409,7 @@ fn main() {
             let (due_builds, quit_previews) =
                 (repository_runtime.clone(), repository_runtime.clone());
             let quit_gate = Rc::clone(&gate);
+            let quit_terminal_sessions = Rc::clone(&terminal_sessions);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
                     .with_pull_requests(panel, cx)
@@ -407,12 +428,14 @@ fn main() {
             );
             let drain = move || {
                 let previews = quit::stop_previews(&quit_previews);
+                let sessions = quit_terminal_sessions.borrow().clone();
                 let drained = quit::drain(
                     &quit_remote,
                     &quit_runtime,
                     scheduler.clone(),
                     settler.clone(),
                     quit::QUIT_DRAIN_BUDGET,
+                    sessions,
                 );
                 Box::pin(async move {
                     previews.await?;
@@ -438,7 +461,12 @@ fn main() {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)
                     .with_notifications(night_builds, &data_dir)
                     .with_repository(repository_runtime, cx)
-                    .with_settings(settings_store, managed_backend.clone(), cx);
+                    .with_settings(settings_store, managed_backend.clone(), cx)
+                    .with_terminal_descriptor_limit(descriptor_limit_previous)
+                    .with_terminal_sessions_tracker(Rc::clone(&terminal_sessions))
+                    .with_terminal_ask_before_multiline_paste(
+                        settings.general.ask_before_multiline_paste,
+                    );
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);

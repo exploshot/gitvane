@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, PackageId, RunControl,
-    StashRowAction,
+    StashRowAction, TerminalTabId,
 };
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
@@ -2794,6 +2794,7 @@ pub const PR_PREVIEW_COMPARISON_SCROLL_ID: &str = "pr-preview-comparison-scroll"
 pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
 pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
 pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
+
 pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";
 
 pub const CI_OPEN_ID: &str = "ci-open";
@@ -2833,4 +2834,54 @@ pub const CI_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "ci-confirm",
     cancel_id: "ci-confirm-cancel",
     selector: "ci-confirmation",
+};
+
+pub const TERMINAL_KEY_CONTEXT: &str = "Terminal TextField TabOwner";
+pub const TERMINAL_TAB_BAR_SELECTOR: &str = "terminal-tab-bar";
+pub const TERMINAL_NEW_TAB_ID: &str = "terminal-new-tab";
+pub const TERMINAL_SEARCH_TOGGLE_ID: &str = "terminal-search-toggle";
+pub const TERMINAL_SEARCH_BAR_SELECTOR: &str = "terminal-search-bar";
+pub const TERMINAL_SEARCH_INPUT_ID: &str = "terminal-search-input";
+pub const TERMINAL_SEARCH_NEXT_ID: &str = "terminal-search-next";
+pub const TERMINAL_SEARCH_PREVIOUS_ID: &str = "terminal-search-previous";
+pub const TERMINAL_SEARCH_CLOSE_ID: &str = "terminal-search-close";
+
+pub const TERMINAL_CLOSE_TAB_CONFIRM_ID: &str = "terminal-close-tab-confirm";
+pub const TERMINAL_CLOSE_TAB_CANCEL_ID: &str = "terminal-close-tab-cancel";
+pub const TERMINAL_CLOSE_TAB_SELECTOR: &str = "terminal-close-tab";
+pub const TERMINAL_CLOSE_TAB_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: TERMINAL_CLOSE_TAB_CONFIRM_ID,
+    cancel_id: TERMINAL_CLOSE_TAB_CANCEL_ID,
+    selector: TERMINAL_CLOSE_TAB_SELECTOR,
+};
+
+pub const TERMINAL_PASTE_CONFIRM_ID: &str = "terminal-paste-confirm";
+pub const TERMINAL_PASTE_CANCEL_ID: &str = "terminal-paste-cancel";
+pub const TERMINAL_PASTE_SELECTOR: &str = "terminal-paste-confirm-modal";
+pub const TERMINAL_PASTE_KEYS_ID: &str = "terminal-paste-keys";
+pub const TERMINAL_PASTE_LIST_ID: &str = "terminal-paste-list";
+
+formatted_id!(terminal_footer_tab_count_id(count: usize) -> String, "terminal-footer-tab-count-{count}");
+formatted_id!(terminal_tab_id(tab: TerminalTabId) -> SharedString, "terminal-tab-{tab}");
+formatted_id!(terminal_tab_close_id(tab: TerminalTabId) -> SharedString, "terminal-tab-close-{tab}");
+formatted_id!(terminal_tab_rename_input_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-{tab}");
+formatted_id!(terminal_tab_rename_button_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-button-{tab}");
+formatted_id!(terminal_tab_rename_commit_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-commit-{tab}");
+formatted_id!(terminal_tab_rename_cancel_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-cancel-{tab}");
+formatted_id!(terminal_surface_id(tab: TerminalTabId) -> SharedString, "terminal-surface-{tab}");
+formatted_id!(terminal_surface_content_id(tab: TerminalTabId) -> SharedString, "terminal-surface-content-{tab}");
+formatted_id!(terminal_restart_id(tab: TerminalTabId) -> SharedString, "terminal-restart-{tab}");
+
+pub const TERMINAL_PANEL_SELECTOR: &str = "terminal-panel";
+pub const TERMINAL_FOOTER_TOGGLE_ID: &str = "terminal-footer-toggle";
+pub const TERMINAL_RESIZE_HANDLE_ID: &str = "terminal-resize-handle";
+
+pub const TERMINAL_TAB_LIST_ID: &str = "terminal-tab-list";
+pub const TERMINAL_QUIT_CONFIRM_ID: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CANCEL_ID: &str = "terminal-quit-cancel";
+pub const TERMINAL_QUIT_SELECTOR: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: TERMINAL_QUIT_CONFIRM_ID,
+    cancel_id: TERMINAL_QUIT_CANCEL_ID,
+    selector: TERMINAL_QUIT_SELECTOR,
 };

@@ -22,6 +22,7 @@ mod secret_save;
 mod settings;
 mod spaces;
 mod status_footer;
+mod terminal;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
@@ -56,7 +57,8 @@ pub use settings::{
     SettingsApplied, SettingsClosed, SettingsView,
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
-pub use status_footer::StatusFooter;
+pub use status_footer::{StatusFooter, TerminalFooterSummary};
+pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX

@@ -25,7 +25,7 @@ fn fixture() -> Fixture {
 
 fn restoring() -> AppSettings {
     AppSettings {
-        general: GeneralSettings { restore_session_on_launch: true },
+        general: GeneralSettings { restore_session_on_launch: true, ..GeneralSettings::default() },
         ..AppSettings::default()
     }
 }

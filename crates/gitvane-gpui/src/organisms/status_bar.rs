@@ -25,6 +25,7 @@ pub struct FooterWidgets {
     pub jobs: Option<Div>,
     pub profile_writer: Option<Stateful<Div>>,
     pub engine_metrics: Option<Stateful<Div>>,
+    pub terminal_toggle: Option<Stateful<Div>>,
     pub update: Option<Stateful<Div>>,
     pub shortcuts_label: Option<SharedString>,
     pub open_shortcuts: ClickHandler,
@@ -105,6 +106,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .child(state.messages)
         .children(widgets.profile_writer)
         .children(widgets.engine_metrics)
+        .children(widgets.terminal_toggle)
         .children(widgets.update)
         .child(layout::flexible())
         .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))

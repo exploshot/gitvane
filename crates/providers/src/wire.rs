@@ -16,7 +16,8 @@ pub const MAX_PATH_SEGMENTS: usize = 64;
 pub const MAX_REF_NAME_BYTES: usize = 512;
 pub const MAX_TIMESTAMP_BYTES: usize = 64;
 
-const REVIEW_HEAD_CHANGED: &str = "provider response field 'review head changed' is invalid";
+pub(crate) const REVIEW_HEAD_CHANGED: &str =
+    "The pull request has new commits. Refresh it, check what you wrote and try again";
 const SHORT_OID_LENGTH: usize = 40;
 const LONG_OID_LENGTH: usize = 64;
 const PARENT_SEGMENT: &str = "..";

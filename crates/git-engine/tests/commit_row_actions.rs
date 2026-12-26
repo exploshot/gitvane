@@ -249,7 +249,7 @@ fn failed_worktree_checkout_removes_directory_registration_and_branch() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checkout must reject an overlong filename");
-    assert!(matches!(error, Error::Git { .. }));
+    assert!(matches!(error, Error::WorktreeAddRefused { .. }));
     assert!(!target.exists());
     assert!(!fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
     assert_eq!(
@@ -293,7 +293,7 @@ fn preexisting_worktree_target_is_preserved() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("existing target must be refused");
-    assert!(matches!(error, Error::Worktree { .. }));
+    assert!(matches!(error, Error::WorktreeAddRefused { .. }));
     assert_eq!(
         std::fs::read_to_string(target.join(PREEXISTING_FILE)).expect("preserved file"),
         INITIAL

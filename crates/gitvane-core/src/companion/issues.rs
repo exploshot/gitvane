@@ -153,6 +153,7 @@ fn refusal(error: &Error) -> Option<CompanionRejection> {
         Error::Authentication { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderSignOnRequired { .. }
         | Error::ProviderResponse { status_code: 400..=499, .. } => {
             Some(CompanionRejection::IssueChangeRefused)
         }

@@ -1116,11 +1116,13 @@ pub async fn load_provider_review_comments_impl(
     .await?;
     let mut items = Vec::new();
     let mut pending_review = None;
+    let mut unread_reviews = 0;
     for page in pages {
+        unread_reviews += page.unread_reviews;
         items.extend(page.items);
         pending_review = page.pending_review.or(pending_review);
     }
-    Ok(ProviderCommentPage { items, pending_review, next_cursor: None })
+    Ok(ProviderCommentPage { items, pending_review, next_cursor: None, unread_reviews })
 }
 
 pub async fn load_provider_review_events_impl(
@@ -1213,7 +1215,12 @@ pub(crate) fn empty_check_page() -> ProviderCheckPage {
 }
 
 fn empty_comment_page() -> ProviderCommentPage {
-    ProviderCommentPage { items: Vec::new(), pending_review: None, next_cursor: None }
+    ProviderCommentPage {
+        items: Vec::new(),
+        pending_review: None,
+        next_cursor: None,
+        unread_reviews: 0,
+    }
 }
 
 fn page_or_diagnostic<T>(

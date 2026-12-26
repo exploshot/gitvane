@@ -701,12 +701,14 @@ pub fn classify_action_error(error: Error, action: &StackSubmissionAction) -> Ac
     }
 }
 
-fn definite_post_send_refusal(error: &Error) -> bool {
+pub(crate) fn definite_post_send_refusal(error: &Error) -> bool {
     match error {
         Error::PushRejected { .. }
         | Error::PushNonFastForward { .. }
         | Error::RateLimited { .. } => true,
-        Error::ProviderRefused { .. } | Error::ProviderPermissionDenied { .. } => true,
+        Error::ProviderRefused { .. }
+        | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderSignOnRequired { .. } => true,
         Error::ProviderResponse { status_code, .. } => {
             (PROVIDER_CLIENT_ERROR_MIN..=PROVIDER_CLIENT_ERROR_MAX).contains(status_code)
                 && *status_code != PROVIDER_REQUEST_TIMEOUT

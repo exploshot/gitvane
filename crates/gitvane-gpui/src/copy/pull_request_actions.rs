@@ -1,3 +1,12 @@
+use std::sync::OnceLock;
+
+use shared_errors::PullRequestStartRejection;
+use shared_types::provider::ProviderKind;
+
+use super::{
+    REPO_SETTINGS_PROVIDER_FORGEJO, REPO_SETTINGS_PROVIDER_GITHUB, REPO_SETTINGS_PROVIDER_GITLAB,
+};
+
 pub const PR_ACTION_MERGE: &str = "Merge";
 pub const PR_ACTION_CLOSE: &str = "Close";
 pub const PR_ACTION_REOPEN: &str = "Reopen";
@@ -39,7 +48,8 @@ pub const PR_ACTION_BUSY: &str = "Another pull request action is running";
 pub const PR_ACTION_ACCOUNT_UNAVAILABLE: &str = "The account for this pull request is unavailable";
 pub const PR_ACTION_NO_HEAD: &str = "The head commit of this pull request is not known yet";
 pub const PR_ACTION_NOT_OPEN: &str = "The pull request is not open";
-pub const PR_ACTION_OWN_PULL_REQUEST: &str = "You cannot review your own pull request";
+pub const PR_ACTION_OWN_PULL_REQUEST: &str =
+    "You cannot approve or request changes on your own pull request";
 pub const PR_ACTION_NOT_CLOSED: &str = "The pull request is not closed";
 pub const PR_ACTION_NOT_DRAFT: &str = "The pull request is not a draft";
 pub const PR_ACTION_ALREADY_DRAFT: &str = "The pull request is already a draft";
@@ -103,11 +113,81 @@ pub fn pr_action_subject(reference: &str, title: &str) -> String {
 
 pub const PR_ACTION_FAILED_TO_START: &str = "Pull request action could not start";
 
-pub const PR_MERGE_OPTIONS_FAILED: &str = "Could not load GitHub merge options";
+const PR_MERGE_OPTIONS_FAILED: &str = "Could not load merge options";
 pub const PR_MERGE_CHECKING: &str = "Checking merge options…";
-pub const PR_MERGE_UNAVAILABLE: &str =
-    "Could not verify merge options. Refresh or open the pull request on GitHub.";
-pub const PR_MERGE_BLOCKED: &str = "GitHub has no available merge action for this pull request";
+const PR_MERGE_UNAVAILABLE: &str =
+    "Could not verify merge options. Refresh or open the pull request in the browser.";
+const PR_MERGE_BLOCKED: &str = "No merge action is available for this pull request";
+
+pub fn provider_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitHub => REPO_SETTINGS_PROVIDER_GITHUB,
+        ProviderKind::GitLab => REPO_SETTINGS_PROVIDER_GITLAB,
+        ProviderKind::Forgejo => REPO_SETTINGS_PROVIDER_FORGEJO,
+    }
+}
+
+type ProviderTexts = [OnceLock<String>; 3];
+
+fn provider_text(
+    texts: &'static ProviderTexts,
+    kind: ProviderKind,
+    text: fn(&str) -> String,
+) -> &'static str {
+    let [github, gitlab, forgejo] = texts;
+    let slot = match kind {
+        ProviderKind::GitHub => github,
+        ProviderKind::GitLab => gitlab,
+        ProviderKind::Forgejo => forgejo,
+    };
+    slot.get_or_init(|| text(provider_label(kind)))
+}
+
+pub fn pr_merge_options_failed(kind: Option<ProviderKind>) -> &'static str {
+    static TEXTS: ProviderTexts = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    match kind {
+        Some(kind) => provider_text(&TEXTS, kind, |provider| {
+            format!("Could not load {provider} merge options")
+        }),
+        None => PR_MERGE_OPTIONS_FAILED,
+    }
+}
+
+pub fn pr_merge_unavailable(kind: Option<ProviderKind>) -> &'static str {
+    static TEXTS: ProviderTexts = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    match kind {
+        Some(kind) => provider_text(&TEXTS, kind, |provider| {
+            format!(
+                "Could not verify merge options. Refresh or open the pull request on {provider}."
+            )
+        }),
+        None => PR_MERGE_UNAVAILABLE,
+    }
+}
+
+pub fn pr_merge_blocked(kind: Option<ProviderKind>) -> &'static str {
+    static TEXTS: ProviderTexts = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    match kind {
+        Some(kind) => provider_text(&TEXTS, kind, |provider| {
+            format!("{provider} has no available merge action for this pull request")
+        }),
+        None => PR_MERGE_BLOCKED,
+    }
+}
+
+pub const PR_START_NOT_LINKED: &str = "This repository has no remote linked to a connected GitHub, GitLab or Forgejo account, cloud or self-hosted";
+
+pub fn pr_start_refusal(reason: PullRequestStartRejection) -> String {
+    match reason {
+        PullRequestStartRejection::DisconnectedAccount => "Connect a GitHub, GitLab or Codeberg (Forgejo) account in Settings. Pull requests cannot be started from here on self-hosted servers yet".to_owned(),
+        PullRequestStartRejection::RemoteNotLinked => "The selected remote is not linked to a repository of a connected GitHub, GitLab or Forgejo account, cloud or self-hosted".to_owned(),
+        PullRequestStartRejection::UnsupportedHost => "Starting a pull request works on github.com, gitlab.com and codeberg.org. On self-hosted GitHub, GitLab or Forgejo servers, start it on the server's website".to_owned(),
+        PullRequestStartRejection::RemoteAmbiguous
+        | PullRequestStartRejection::MissingDefaultBranch
+        | PullRequestStartRejection::DefaultBranch
+        | PullRequestStartRejection::StaleRemoteBranch => reason.to_string(),
+    }
+}
 pub const PR_AUTO_QUEUE: &str = "Enable auto-merge via queue";
 pub const PR_AUTO_QUEUE_WARNING: &str = "GitHub will add this pull request to the merge queue when it meets the requirements. The queue chooses the merge method.";
 pub const PR_AUTO_MERGE: &str = "Enable auto-merge (merge commit)";

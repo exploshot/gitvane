@@ -21,7 +21,7 @@ fn listed_row() -> PullRequestRowView {
 fn posted(bar: &mut PullRequestBarState, row: &PullRequestRowView) -> ProviderIssueCommentRequest {
     bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), row, true);
     let effect = bar.apply(PullRequestBarAction::PostComment, row, true);
-    let PullRequestBarEffect::Run(PullRequestCommand::Comment(request)) = effect else {
+    let PullRequestBarEffect::Run(PullRequestCommand::Comment { request, .. }) = effect else {
         panic!("posting a comment runs a comment command");
     };
     request
@@ -32,7 +32,7 @@ fn an_unconfirmed_post_keeps_the_draft() {
     let row = listed_row();
     let mut bar = PullRequestBarState::default();
     posted(&mut bar, &row);
-    assert!(!bar.finish(false));
+    assert!(!bar.finish(false, Some(&row.key)));
     assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
 }
 
@@ -49,4 +49,20 @@ fn the_draft_belongs_to_one_pull_request() {
         PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY
     ));
     assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
+}
+
+#[test]
+fn a_draft_survives_switching_and_a_post_clears_only_its_own() {
+    let row = listed_row();
+    let other =
+        PullRequestRowView { key: "other".to_owned(), number: row.number + 1, ..row.clone() };
+    let mut bar = PullRequestBarState::default();
+    posted(&mut bar, &row);
+    bar.reset();
+    bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), &other, true);
+    bar.reset();
+    assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
+    assert!(bar.finish(true, Some(&row.key)));
+    assert!(bar.view_for(&row, true).comment_draft.is_empty());
+    assert_eq!(bar.view_for(&other, true).comment_draft, DRAFT);
 }

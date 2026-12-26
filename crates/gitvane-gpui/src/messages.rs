@@ -74,7 +74,19 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
     cx.defer(move |cx| messages.update(cx, |messages, cx| messages.push(notice, None, cx)));
 }
 
+fn pull_request_start_detail(error: &Error) -> Option<String> {
+    match error {
+        Error::Dispatch { source, .. } => pull_request_start_detail(source),
+        Error::PullRequestStart { reason } => Some(copy::pr_start_refusal(*reason)),
+        Error::RepositoryProviderNotLinked => Some(copy::PR_START_NOT_LINKED.to_owned()),
+        _ => None,
+    }
+}
+
 pub fn failure_detail(error: &Error) -> String {
+    if let Some(detail) = pull_request_start_detail(error) {
+        return detail;
+    }
     match error {
         Error::FeedbackDeliveryUncertain { detail } | Error::Git { detail, .. } => {
             return detail.clone();

@@ -1,5 +1,6 @@
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
+use crate::interrupted;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
 use crate::reply::{Failure, Output, stack_next_steps};
 use crate::target::Local;
@@ -1412,6 +1413,7 @@ async fn submit(
     let provider = submission_provider(local, &store, &token).await?;
     let job = stack_job_id();
     let submission = ConfirmedSubmission { preview, lfs_allowed: lfs.allowances(), draft: false };
+    interrupted::reaching(interrupted::STACK);
     let receipt = local
         .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
             gitvane_core::stack_submission::confirm_stack_submission_impl(
@@ -1637,6 +1639,7 @@ async fn land(
     } else {
         gitvane_core::stack_land::confirm_stack_land_impl
     };
+    interrupted::reaching(interrupted::STACK);
     let run = local
         .stack_mutation(interruption, move |canonical, context| {
             context.checkpoint()?;

@@ -31,12 +31,13 @@ impl Signals {
         std::process::exit(status)
     }
 
-    pub async fn exit_unless_completed(mut self) {
+    pub async fn exit_unless_completed(mut self, report: impl FnOnce()) {
         let mut status = self.received().await;
         git_engine::finish_open_changes();
         if git_engine::completed_while_ending() {
             status = self.received().await;
         }
+        report();
         std::process::exit(status)
     }
 }

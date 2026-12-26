@@ -1455,10 +1455,11 @@ fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) ->
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
     let (skeleton, result, warning) = match reply {
-        Reply::Success { schema_version, command, result, warning } => (
+        Reply::Success { schema_version, command, result, exit_code, warning } => (
             Reply::Success {
                 schema_version: *schema_version,
                 command,
+                exit_code: *exit_code,
                 result: Value::Null,
                 warning: None,
             },
@@ -1496,8 +1497,17 @@ fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Err
 
 fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
     let (skeleton, message, warning, mut result) = match reply {
-        Reply::Failure { schema_version, code, class, message, micro_vm_refusal, warning } => (
+        Reply::Failure {
+            schema_version,
+            code,
+            class,
+            message,
+            micro_vm_refusal,
+            git_exit_code,
+            warning,
+        } => (
             Reply::Failure {
+                git_exit_code: *git_exit_code,
                 schema_version: *schema_version,
                 code: code.clone(),
                 class,
@@ -1515,11 +1525,13 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
             class,
             message,
             micro_vm_refusal,
+            git_exit_code,
             command,
             result,
             warning,
         } => (
             Reply::PartialFailure {
+                git_exit_code: *git_exit_code,
                 schema_version: *schema_version,
                 code: code.clone(),
                 class,

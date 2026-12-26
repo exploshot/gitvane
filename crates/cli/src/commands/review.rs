@@ -1,3 +1,5 @@
+use crate::interrupted;
+use crate::interrupted;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -503,6 +505,7 @@ pub async fn run(
             let draft = &request.review_draft_id;
             super::review_lifecycle::fetch_base(&sql, local, draft, &on_file).await?;
             let sql = Arc::clone(&sql);
+            interrupted::reaching(interrupted::PROVIDER);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;

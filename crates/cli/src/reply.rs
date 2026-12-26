@@ -1,3 +1,4 @@
+use crate::interrupted::Reach;
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
@@ -412,7 +413,7 @@ impl Failure {
             {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
-            Self::GitProcess { exit_code, .. } => *exit_code,
+            Self::GitProcess { error, .. } => exit_code(error.class()),
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
@@ -437,6 +438,17 @@ impl Failure {
             Self::PartialActions { source, .. } => source.warning(),
             Self::MicroVmRefused { source, .. } => source.warning(),
             Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
+        }
+    }
+
+    pub fn git_exit_code(&self) -> Option<u8> {
+        match self {
+            Self::GitProcess { exit_code, .. } => Some(*exit_code),
+            Self::Settlement { primary, .. } => primary.git_exit_code(),
+            Self::PushUpstream { source } => source.git_exit_code(),
+            Self::PartialActions { source, .. } => source.git_exit_code(),
+            Self::MicroVmRefused { source, .. } => source.git_exit_code(),
+            _ => None,
         }
     }
 
@@ -728,6 +740,8 @@ pub enum Reply {
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
@@ -749,6 +763,8 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         micro_vm_refusal: Option<MicroVmRefusal>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        git_exit_code: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
@@ -759,6 +775,8 @@ pub enum Reply {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         micro_vm_refusal: Option<MicroVmRefusal>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        git_exit_code: Option<u8>,
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -775,6 +793,7 @@ impl Reply {
                 class: failure.class().as_str(),
                 message: failure.message(),
                 micro_vm_refusal: failure.micro_vm_refusal(),
+                git_exit_code: failure.git_exit_code(),
                 command: output.command,
                 result: output.result.clone(),
                 warning: output.warning.clone(),
@@ -794,6 +813,7 @@ impl Reply {
                 schema_version: SCHEMA_VERSION,
                 command: output.command,
                 result: output.result.clone(),
+                exit_code: output.exit_status.filter(|status| *status != EXIT_SUCCESS),
                 warning: output.warning.clone(),
             },
         }
@@ -806,7 +826,20 @@ impl Reply {
             class: failure.class().as_str(),
             message: failure.message(),
             micro_vm_refusal: failure.micro_vm_refusal(),
+            git_exit_code: failure.git_exit_code(),
             warning: failure.warning().map(str::to_owned),
+        }
+    }
+
+    pub fn interrupted(reach: Reach) -> Self {
+        Self::Incomplete {
+            schema_version: SCHEMA_VERSION,
+            code: INCOMPLETE_CODE,
+            class: ErrorClass::Transport.as_str(),
+            message: reach.message,
+            command: reach.command,
+            result: serde_json::Value::Null,
+            warning: None,
         }
     }
 

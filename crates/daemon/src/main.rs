@@ -293,18 +293,26 @@ fn serve(path: PathBuf, mode: ServeMode) -> owned_runtime::Result<()> {
             .enable_all()
             .build()
             .map_err(|error| owned_runtime::io("server_executor", error))?;
-        let stop = {
+        let (stop, finish) = {
             let _entered = executor.enter();
-            owner_channel::Stop::open(input)?
+            let finish = signal(SignalKind::from_raw(FINISH_SIGNAL))
+                .map_err(|error| owned_runtime::io("signal", error))?;
+            (owner_channel::Stop::open(input)?, finish)
         };
-        Ok((credentials, workers, executor, stop))
+        Ok((credentials, workers, executor, stop, finish))
     })();
-    let (credentials, workers, executor, mut stop) = match startup {
+    let (credentials, workers, executor, mut stop, finish) = match startup {
         Ok(startup) => startup,
         Err(error) => return runtime.finish(Err(error)),
     };
-    let outcome =
-        executor.block_on(serve_claimed(&mut runtime, &mut stop, mode, workers, credentials));
+    let outcome = executor.block_on(serve_claimed(
+        &mut runtime,
+        &mut stop,
+        finish,
+        mode,
+        workers,
+        credentials,
+    ));
     drop(stop);
     finish_serving(runtime, executor, outcome)
 }
@@ -319,6 +327,7 @@ fn finish_serving(
 async fn serve_claimed(
     runtime: &mut owned_runtime::Runtime,
     stop: &mut owner_channel::Stop,
+    finish: Signal,
     mode: ServeMode,
     workers: WorkerHost,
     credentials: Arc<dyn git_engine::CredentialSource>,
@@ -446,7 +455,7 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let build_window_task = tokio::spawn(build_window_tick::run(binding.clone()));
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop, mode).await;
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop, finish, mode).await;
     build_window_task.abort();
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
@@ -573,6 +582,7 @@ async fn serve_listener(
     binding: &DaemonReadBinding,
     connections: &mut JoinSet<Result<()>>,
     stop: &mut owner_channel::Stop,
+    finish: Signal,
     mode: ServeMode,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
@@ -590,8 +600,6 @@ async fn serve_listener(
         .map_err(owned_runtime::lifecycle)?,
     );
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
-    let finish = signal(SignalKind::from_raw(FINISH_SIGNAL))
-        .map_err(|error| owned_runtime::io("signal", error))?;
     let socket = runtime.config.path.join(config::SOCKET_NAME);
     let listener =
         UnixListener::bind(&socket).map_err(|error| owned_runtime::io("bind_socket", error))?;

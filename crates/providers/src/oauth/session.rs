@@ -50,6 +50,7 @@ struct ActiveSession {
 enum SessionState {
     Active(ActiveSession),
     Disconnected,
+    Removed,
 }
 
 pub struct OAuthSessionParts {
@@ -145,7 +146,7 @@ impl OAuthSession {
         if let SessionState::Active(active) = &mut *state {
             self.repair(active).await?;
         }
-        *state = SessionState::Disconnected;
+        *state = SessionState::Removed;
         Ok(())
     }
 
@@ -157,7 +158,7 @@ impl OAuthSession {
         };
         let mut state = self.state.lock().await;
         self.parts.credentials.disconnect(&self.parts.scope)?;
-        *state = SessionState::Disconnected;
+        *state = SessionState::Removed;
         Ok(())
     }
 
@@ -184,6 +185,7 @@ impl OAuthSession {
         match state {
             SessionState::Active(active) => Ok(active),
             SessionState::Disconnected => Err(reconnect_required(&self.parts.scope)),
+            SessionState::Removed => Err(Error::ProviderAccountDisconnected),
         }
     }
 

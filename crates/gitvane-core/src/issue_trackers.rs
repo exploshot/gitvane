@@ -1118,9 +1118,10 @@ fn jira_list_failure(error: &Error) -> Result<TrackerIssueListFailure, Error> {
             retry_after_seconds: providers::transport::tracker::rate_limit_seconds(error)?
                 .ok_or_else(|| invalid("Jira rate limit was not classified"))?,
         },
-        Error::Validation { .. } | Error::ProviderResponseField { .. } => {
-            TrackerIssueListFailure::InvalidResponse
+        Error::Validation { reason } => {
+            TrackerIssueListFailure::InvalidSetting { reason: reason.clone() }
         }
+        Error::ProviderResponseField { .. } => TrackerIssueListFailure::InvalidResponse,
         _ => TrackerIssueListFailure::ConnectionUnavailable,
     })
 }

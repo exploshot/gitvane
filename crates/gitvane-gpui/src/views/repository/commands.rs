@@ -17,7 +17,9 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
 };
-use crate::messages::{MessageCentre, MessageSeverity, command_failure, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task,
+};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
     repository_name,
@@ -272,13 +274,22 @@ impl RepositoryView {
         }
         if !is_superseded(error) {
             let failure = command_failure(summary, remote, error);
+            let view = cx.entity().downgrade();
+            let reconnect = failure.sign_in_refused.then(|| {
+                ToastAction::new(copy::REMOTE_RECONNECT, move |_, cx| {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAccountSettings));
+                    }
+                })
+            });
             if failure.next_step {
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_next_step(failure.summary, failure.detail, None, cx)
+                    messages.push_next_step(failure.summary, failure.detail, reconnect, cx)
                 });
             } else {
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_noted(failure.summary, &failure.note, &failure.detail, None, cx)
+                    let (note, detail) = (&failure.note, &failure.detail);
+                    messages.push_noted(failure.summary, note, detail, reconnect, cx)
                 });
             }
         }

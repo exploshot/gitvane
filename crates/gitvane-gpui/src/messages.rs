@@ -216,11 +216,17 @@ pub struct CommandFailure {
     pub note: String,
     pub detail: String,
     pub next_step: bool,
+    pub sign_in_refused: bool,
 }
 
 pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> CommandFailure {
     let cause = root_cause(error);
-    let reason = failure_detail(cause);
+    let reason = match cause {
+        Error::Authentication { host, username } => {
+            copy::sign_in_refused(host, username.as_deref())
+        }
+        other => failure_detail(other),
+    };
     let reason = match remote {
         Some(remote) => copy::remote_failure_detail(remote, &reason),
         None => reason,
@@ -231,7 +237,15 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
         Some(short) => copy::failed_because(summary, short),
         None => summary.to_owned(),
     };
-    CommandFailure { summary, note: failure_note(cause), detail: reason, next_step }
+    let sign_in_refused =
+        matches!(cause, Error::Authentication { .. } | Error::AccountRefused { .. });
+    CommandFailure {
+        summary,
+        note: failure_note(cause),
+        detail: reason,
+        next_step,
+        sign_in_refused,
+    }
 }
 
 pub fn deliver_from_task(

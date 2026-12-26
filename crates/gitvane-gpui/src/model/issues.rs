@@ -575,6 +575,9 @@ fn failure_line(failure: &TrackerIssueListFailure) -> String {
         TrackerIssueListFailure::RateLimited { retry_after_seconds } => {
             return copy::issues_failure_rate_limited(*retry_after_seconds);
         }
+        TrackerIssueListFailure::InvalidSetting { reason } => {
+            return copy::issues_failure_setting(reason);
+        }
         TrackerIssueListFailure::InvalidResponse => copy::ISSUES_FAILURE_INVALID_RESPONSE,
         TrackerIssueListFailure::InvalidResponseField { field_path } => {
             return copy::issues_failure_field(field_path);

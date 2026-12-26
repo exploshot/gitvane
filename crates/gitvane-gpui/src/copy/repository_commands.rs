@@ -121,6 +121,11 @@ pub const REASON_UNREACHABLE: &str = "the host could not be reached";
 pub const REASON_SSH_KEY: &str = "the SSH key was not accepted";
 pub const REASON_SIGN_IN: &str = "sign-in was refused";
 
+pub fn sign_in_refused(host: &str, account: Option<&str>) -> String {
+    let account = account.map(|name| format!(" as {name}")).into_iter().collect::<String>();
+    format!("{host} refused the sign-in{account}. Reconnect the account or check its access.")
+}
+
 pub fn failed_because(summary: &str, reason: &str) -> String {
     format!("{summary}: {reason}")
 }

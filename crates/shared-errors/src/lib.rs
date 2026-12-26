@@ -481,6 +481,8 @@ pub enum Error {
     ReviewHeadChanged { reason: String },
     #[error("{ACCOUNT_NOT_CONNECTED_REASON}")]
     ProviderAccountNotConnected,
+    #[error("the account was disconnected while this request ran")]
+    ProviderAccountDisconnected,
     #[error("{CALLBACK_UNMATCHED_REASON}")]
     OAuthCallbackUnmatched,
     #[error("{PAGE_REPEATED_REASON}")]
@@ -1091,7 +1093,10 @@ pub enum Error {
     )]
     ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
 
-    #[error("the provider cannot serve this job log")]
+    #[error(
+        "the provider has no log for this job: it may have been deleted, or this account \
+         may not see it; run the job again to get a new one"
+    )]
     ProviderJobLogUnavailable,
 
     #[error(

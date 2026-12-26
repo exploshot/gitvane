@@ -585,6 +585,10 @@ pub(super) fn transport_error(error: &reqwest::Error) -> Error {
     provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
 }
 
+pub(super) fn log_absent(status: StatusCode) -> bool {
+    status == StatusCode::GONE || endpoint_absent(status)
+}
+
 pub(super) fn endpoint_absent(status: StatusCode) -> bool {
     matches!(
         status,

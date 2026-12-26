@@ -203,6 +203,7 @@ define_error_codes! {
     Error::FeedbackDeliveryUncertain { .. } => "feedback_delivery_uncertain", Transport,
     Error::ReviewHeadChanged { .. } => "review_head_changed", InvalidInput,
     Error::ProviderAccountNotConnected => "provider_account_not_connected", InvalidInput,
+    Error::ProviderAccountDisconnected => "provider_account_disconnected", Refused,
     Error::OAuthCallbackUnmatched => "oauth_callback_unmatched", InvalidInput,
     Error::ProviderPageRepeated => "provider_page_repeated", InvalidInput,
     Error::ProviderResponseOversized { .. } => "provider_response_oversized", InvalidInput,

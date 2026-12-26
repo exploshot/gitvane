@@ -74,6 +74,8 @@ use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 pub use crate::stack_convert::provider_kind_to_stored as stored_provider_kind;
 
+const CHECK_LOG_NOT_OFFERED: &str =
+    "job logs of a check are not offered here; open the check in the browser";
 const CHECK_VALIDATOR_MALFORMED: &str = "check validator is not a runs and statuses pair";
 const UNCONDITIONAL_NOT_MODIFIED: &str = "unconditional request answered not modified";
 const CHECK_VALIDATOR_DELIMITER: char = '\n';
@@ -929,7 +931,9 @@ impl Adapter {
         let outcome = match self {
             Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
             Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
-            Self::Forgejo(_) => return Err(Error::ProviderJobLogUnavailable),
+            Self::Forgejo(_) => {
+                return Err(refusal(identity::ProviderKind::Forgejo, CHECK_LOG_NOT_OFFERED));
+            }
         };
         match outcome {
             CapabilityOutcome::Available(log) => Ok(log),
@@ -939,11 +943,12 @@ impl Adapter {
 }
 
 fn unsupported(kind: identity::ProviderKind) -> Error {
-    Error::Provider {
-        provider: kind.label().to_string(),
-        detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
-    }
-    .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
+    refusal(kind, providers::contract::capability::UNSUPPORTED_CAPABILITY)
+}
+
+fn refusal(kind: identity::ProviderKind, detail: &str) -> Error {
+    Error::Provider { provider: kind.label().to_string(), detail: detail.to_string() }
+        .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
 }
 
 fn diff_status(kind: domain::FileChangeKind) -> shared_types::DiffFileStatus {

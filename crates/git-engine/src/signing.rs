@@ -1,13 +1,25 @@
-use git2::{Config, ConfigLevel, ErrorCode};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::process::Command;
+
+use git2::{Commit, Config, ConfigLevel, ErrorCode, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{
     EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
 };
 
 use crate::GitEnvironmentPolicy;
+use crate::git_environment::output_within_limit;
 use crate::repository::git_err;
 
 const OPERATION: &str = "signing_configuration";
+const SIGN_COMMIT: &str = "sign_commit";
+const X509_PROGRAM_KEY: &str = "gpg.x509.program";
+const SIGNATURE_HEADER: &str = "gpgsig";
+const SIGNATURE_ARMOR: &str = "-----BEGIN";
+const SSH_LITERAL_PREFIX: &str = "key::";
+const SSH_PUBLIC_KEY_PREFIX: &str = "ssh-";
+const REF_GLOBS: [&str; 3] = ["refs/heads/*", "refs/remotes/*", "refs/tags/*"];
 pub const FORMAT_KEY: &str = "gpg.format";
 pub const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
@@ -101,6 +113,177 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
     let mut value = sourced(config, key)?;
     value.value = Some(if enabled(config, key)? { TRUE } else { FALSE }.to_owned());
     Ok(value)
+}
+
+fn failed(error: git2::Error) -> Error {
+    git_err(SIGN_COMMIT, error)
+}
+
+fn unsignable(error: std::io::Error) -> Error {
+    invalid(&format!("the commit could not be signed: {error}"))
+}
+
+pub(crate) fn commit(
+    repository: &Repository,
+    author: &git2::Signature<'_>,
+    committer: &git2::Signature<'_>,
+    message: &str,
+    tree: &Tree<'_>,
+    parents: &[&Commit<'_>],
+) -> Result<Oid, Error> {
+    let config = repository.config().map_err(failed)?;
+    if !enabled(&config, COMMIT_KEY)? {
+        return repository.commit(None, author, committer, message, tree, parents).map_err(failed);
+    }
+    let buffer = repository
+        .commit_create_buffer(author, committer, message, tree, parents)
+        .map_err(failed)?;
+    let content =
+        std::str::from_utf8(&buffer).map_err(|_| invalid("a commit to sign must be UTF-8"))?;
+    let signature = signature(repository, &config, content)?;
+    repository.commit_signed(content, &signature, None).map_err(failed)
+}
+
+pub(crate) fn amend(
+    repository: &Repository,
+    head: &Commit<'_>,
+    message: &str,
+    tree: &Tree<'_>,
+) -> Result<Oid, Error> {
+    let parents = head.parents().collect::<Vec<_>>();
+    let parents = parents.iter().collect::<Vec<_>>();
+    commit(repository, &head.author(), &head.committer(), message, tree, &parents)
+}
+
+fn signature(repository: &Repository, config: &Config, content: &str) -> Result<String, Error> {
+    let format = format(config)?;
+    let (program_key, fallback) = match format {
+        SigningFormat::Openpgp => (PROGRAM_KEY, "gpg"),
+        SigningFormat::Ssh => (SSH_PROGRAM_KEY, "ssh-keygen"),
+        SigningFormat::X509 => (X509_PROGRAM_KEY, "gpgsm"),
+    };
+    let program = match optional(config, program_key)? {
+        Some(program) => program,
+        None => fallback.to_owned(),
+    };
+    if !valid_program(&program) {
+        return Err(invalid("the configured signing program path is not allowed"));
+    }
+    let key = optional(config, KEY_KEY)?.filter(|key| !key.is_empty());
+    let directory = tempfile::tempdir().map_err(unsignable)?;
+    let payload = directory.path().join("commit");
+    fs::write(&payload, content).map_err(unsignable)?;
+    let mut command = Command::new(&program);
+    if format == SigningFormat::Ssh {
+        let key = key.ok_or_else(|| invalid("user.signingkey is not set for SSH signing"))?;
+        command.args(["-Y", "sign", "-n", "git", "-f"]);
+        let literal = match key.strip_prefix(SSH_LITERAL_PREFIX) {
+            Some(literal) => Some(literal),
+            None => key.starts_with(SSH_PUBLIC_KEY_PREFIX).then_some(key.as_str()),
+        };
+        match literal {
+            Some(literal) => {
+                let file = directory.path().join("key");
+                fs::write(&file, format!("{literal}\n")).map_err(unsignable)?;
+                command.arg(file).arg("-U");
+            }
+            None => {
+                command.arg(config.get_path(KEY_KEY).map_err(failed)?);
+            }
+        }
+        command.arg(&payload);
+    } else {
+        let key = match key {
+            Some(key) => key,
+            None => {
+                let identity = repository.signature().map_err(failed)?;
+                let name = identity.name().map_err(failed)?;
+                format!("{name} <{}>", identity.email().map_err(failed)?)
+            }
+        };
+        command.args(["--status-fd=2", "-bsau", &key]);
+        command.stdin(File::open(&payload).map_err(unsignable)?);
+    }
+    let output = output_within_limit(&mut command, SIGN_COMMIT)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(invalid(&format!("{program} could not sign: {}", detail.trim())));
+    }
+    let signed = match format {
+        SigningFormat::Ssh => fs::read(payload.with_extension("sig")).map_err(unsignable)?,
+        SigningFormat::Openpgp | SigningFormat::X509 => output.stdout,
+    };
+    match std::str::from_utf8(&signed) {
+        Ok(signed) if signed.starts_with(SIGNATURE_ARMOR) => Ok(signed.trim_end().to_owned()),
+        _ => Err(invalid(&format!("{program} returned no signature"))),
+    }
+}
+
+fn is_signed(commit: &Commit<'_>) -> Result<bool, Error> {
+    match commit.header_field_bytes(SIGNATURE_HEADER) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+pub(crate) fn sign_new(repository: &Repository, tips: &mut [&mut Oid]) -> Result<(), Error> {
+    if tips.is_empty() || !enabled(&repository.config().map_err(failed)?, COMMIT_KEY)? {
+        return Ok(());
+    }
+    let mut walk = repository.revwalk().map_err(failed)?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(failed)?;
+    for tip in tips.iter() {
+        walk.push(**tip).map_err(failed)?;
+    }
+    for glob in REF_GLOBS {
+        walk.hide_glob(glob).map_err(failed)?;
+    }
+    let mut signed = HashMap::<Oid, Oid>::new();
+    for oid in walk {
+        let original = repository.find_commit(oid.map_err(failed)?).map_err(failed)?;
+        let remapped = original
+            .parent_ids()
+            .any(|parent| signed.get(&parent).is_some_and(|new| *new != parent));
+        if !remapped && is_signed(&original)? {
+            continue;
+        }
+        let parents = original
+            .parent_ids()
+            .map(|parent| repository.find_commit(*signed.entry(parent).or_insert(parent)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)?;
+        let replaced = commit(
+            repository,
+            &original.author(),
+            &original.committer(),
+            original.message_raw().map_err(failed)?,
+            &original.tree().map_err(failed)?,
+            &parents.iter().collect::<Vec<_>>(),
+        )?;
+        signed.insert(original.id(), replaced);
+    }
+    for tip in tips {
+        if let Some(replaced) = signed.get(&**tip) {
+            **tip = *replaced;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn lost_signatures(
+    repository: &Repository,
+    rewritten: impl Iterator<Item = Result<Oid, git2::Error>>,
+) -> Result<usize, Error> {
+    if enabled(&repository.config().map_err(failed)?, COMMIT_KEY)? {
+        return Ok(0);
+    }
+    let mut signed = 0;
+    for oid in rewritten {
+        let commit = repository.find_commit(oid.map_err(failed)?).map_err(failed)?;
+        signed += usize::from(is_signed(&commit)?);
+    }
+    Ok(signed)
 }
 
 pub fn get_signing_settings(

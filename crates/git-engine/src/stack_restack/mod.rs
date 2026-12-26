@@ -372,7 +372,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     validate_operation_id(operation_id)?;
     let repository = RestackRepository::open(context.repo_path, context.environment)?;
     let lines = restack_lines(&repository, validated, &verified_tips(&repository, validated)?)?;
-    let (Driven { outcomes, stops, suspended }, collapses) = drive_from_trunk(
+    let (Driven { mut outcomes, stops, suspended }, collapses) = drive_from_trunk(
         &repository,
         context.repo_path,
         context.synthetic_anchor_max_commits,
@@ -404,6 +404,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
             stack_id: validated.stack().id.as_str().to_string(),
         }));
     }
+    sign_outcomes(&repository, &mut outcomes)?;
     let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
     let reservation = lock_common(repository.commondir())?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
@@ -1172,7 +1173,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             .flat_map(|pause| pause.blocked_descendants.iter().cloned())
             .collect();
         let seeds = self.seed_lines(target_line, &target, &previous_pauses, &blocked)?;
-        let Driven { outcomes, stops, .. } = drive_seeded_from_trunk(
+        let Driven { mut outcomes, stops, .. } = drive_seeded_from_trunk(
             &self.repository,
             self.context.repo_path,
             self.context.synthetic_anchor_max_commits,
@@ -1181,6 +1182,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             seeds,
             self.context.structural_policy,
         )?;
+        sign_outcomes(&self.repository, &mut outcomes)?;
         let mut moves = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
         let staged = provisional_targets(&self.repository, &self.operation.id)?;
         if stops.is_empty() {
@@ -2213,6 +2215,19 @@ fn rewritten_moves(
         });
     }
     Ok(moves)
+}
+
+fn sign_outcomes(repository: &Repository, outcomes: &mut [LineOutcome<'_>]) -> Result<(), Error> {
+    let mut tips: Vec<&mut Oid> = outcomes
+        .iter_mut()
+        .filter_map(|entry| match &mut entry.outcome {
+            Outcome::Rewritten { tip, .. } => Some(tip),
+            Outcome::Carried(carry) => Some(&mut carry.tip),
+            Outcome::Halted(halt) => Some(&mut halt.base),
+            _ => None,
+        })
+        .collect();
+    crate::signing::sign_new(repository, &mut tips)
 }
 
 fn halted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, Halt)> {

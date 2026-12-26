@@ -2338,6 +2338,8 @@ pub struct OperationConsequence {
     pub branches_above: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<String>,
+    #[serde(default)]
+    pub signatures_lost: usize,
 }
 
 pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
@@ -2365,7 +2367,17 @@ impl OperationConsequence {
             loss: None,
             branches_above: Vec::new(),
             landed: Vec::new(),
+            signatures_lost: 0,
         }
+    }
+
+    pub fn signature_sentence(&self) -> Option<String> {
+        (self.signatures_lost > 0).then(|| {
+            format!(
+                "{} signed commit(s) lose their signature, because commit.gpgSign is off.",
+                self.signatures_lost
+            )
+        })
     }
 
     pub fn loss_sentences(&self) -> Vec<String> {

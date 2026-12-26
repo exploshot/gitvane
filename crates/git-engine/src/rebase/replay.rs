@@ -259,8 +259,12 @@ pub(super) fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
     let tree =
         crate::commit::staged_tree(repository, |err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
-    head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
+    let message = head.message_raw().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let amended = crate::signing::amend(repository, &head, message, &tree)?;
+    repository
+        .set_head_detached(amended)
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    Ok(amended)
 }
 
 pub(super) fn encode_rebase_session(session: &RebaseSession) -> Result<Vec<u8>, Error> {
@@ -485,9 +489,8 @@ fn commit_cherry_pick(
     let committer = source
         .committer_from_env()
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    repository
-        .commit(None, &source_commit.author(), &committer, message, &tree, &[&parent])
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))
+    let author = source_commit.author();
+    crate::signing::commit(repository, &author, &committer, message, &tree, &[&parent])
 }
 
 fn amend_cherry_pick(
@@ -509,8 +512,7 @@ fn amend_cherry_pick(
             return Err(rebase_error(REBASE_AMEND_STEP, SQUASH_POSITION_DETAIL));
         }
     };
-    head.amend(None, None, None, None, Some(&message), Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
+    crate::signing::amend(repository, &head, &message, &tree)
 }
 
 fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {

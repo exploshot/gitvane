@@ -19,7 +19,7 @@ pub fn issues_filtered_detail(total: usize) -> String {
 }
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";
-pub const ISSUES_PLACEHOLDER: &str = "Search issues";
+pub const ISSUES_PLACEHOLDER: &str = "Search loaded issues";
 pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example PROJ";
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";

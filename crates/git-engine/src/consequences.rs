@@ -81,6 +81,11 @@ pub fn preview_destructive_operation(
         _ => None,
     };
     if let Some((head, base)) = range {
+        let rewritten = crate::branch_containment::range_walk(&repo, head, &base, &[], PREVIEW)?;
+        if !matches!(operation, DestructiveOperation::ResetHard { .. }) {
+            let rewritten = rewritten.take(MAX_CONSEQUENCE_ENTRIES);
+            preview.signatures_lost = crate::signing::lost_signatures(&repo, rewritten)?;
+        }
         let checked_out = repo.head().map_err(git_error)?;
         let branch = checked_out.name().map_err(git_error)?;
         let (remote, above) = remote_rewrite(repo_path, &repo, (branch, head), &base, checkpoint)?;

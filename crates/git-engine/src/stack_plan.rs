@@ -147,7 +147,9 @@ fn pick_onto(
     if tree == onto_commit.tree_id() {
         return Err(refusal(branch_name, format!("commit {} is already applied", picked.id())));
     }
-    commit_like(repository, picked, tree, &onto_commit)
+    let mut tip = commit_like(repository, picked, tree, &onto_commit)?;
+    crate::signing::sign_new(repository, &mut [&mut tip])?;
+    Ok(tip)
 }
 
 fn create_missing_branches(

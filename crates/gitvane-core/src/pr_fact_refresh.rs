@@ -58,7 +58,9 @@ pub fn sync_error_code(error: &Error) -> &'static str {
     match error {
         Error::ProviderResponse { status_code: UNAUTHORIZED_STATUS, .. } => SIGN_IN_REJECTED_CODE,
         Error::ProviderResponse { status_code: FORBIDDEN_STATUS, .. } => ACCESS_DENIED_CODE,
-        Error::ProviderSignOnRequired { .. } => ACCESS_DENIED_CODE,
+        Error::ProviderSignOnRequired { .. } | Error::ProviderAppBlocked { .. } => {
+            ACCESS_DENIED_CODE
+        }
         _ => error.code(),
     }
 }

@@ -233,9 +233,9 @@ impl SendOutcome {
         match error {
             Error::ReviewHeadChanged { .. } => Ok(Self::HeadChanged),
             Error::ProviderRefused { .. } => Ok(Self::Invalid),
-            Error::ProviderPermissionDenied { .. } | Error::ProviderSignOnRequired { .. } => {
-                Ok(Self::Rejected)
-            }
+            Error::ProviderPermissionDenied { .. }
+            | Error::ProviderAppBlocked { .. }
+            | Error::ProviderSignOnRequired { .. } => Ok(Self::Rejected),
             _ => outcome,
         }
     }

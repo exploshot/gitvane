@@ -690,6 +690,34 @@ async fn foreign_account_repository_is_rejected_before_transport_is_called() {
 }
 
 #[tokio::test]
+async fn gitlab_offers_to_go_past_the_train_only_where_the_project_allows_it() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let cases = [
+        ("allow_all", 40, true),
+        ("enforce_with_owner_override", 40, false),
+        ("enforce_with_owner_override", 50, true),
+        ("enforce_for_all_users", 50, false),
+    ];
+    for (enforcement, level, allowed) in cases {
+        let mut merge = same_project_gitlab_merge(scope.instance());
+        merge["detailed_merge_status"] = json!("mergeable");
+        let project = json!({"merge_trains_enabled": true, "merge_trains_skip_train_allowed": true,
+            "merge_train_enforcement": enforcement,
+            "permissions": {"project_access": {"access_level": level}}});
+        let transport = ScriptedTransport::new(vec![
+            response(json!({"scopes": ["api"]})),
+            response(project),
+            response(merge),
+        ]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
+
+        let options = adapter.merge_options(&identity(&scope), 7, HEAD).await.unwrap();
+
+        assert_eq!(options.past_train, allowed, "{enforcement} {level}");
+    }
+}
+
+#[tokio::test]
 async fn github_review_head_changes_prevent_submission() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![

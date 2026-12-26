@@ -438,8 +438,9 @@ pub fn required_field_prompt(
         .map(shown)
         .collect();
     let name = shown(name);
+    let quoted = name.replace('\'', "'\\''");
     let mut prompt = format!(
-        "{TRACKER_NAME} requires the field '{name}' for this issue; add {option} '{name}=VALUE'"
+        "{TRACKER_NAME} requires the field '{name}' for this issue; add {option} '{quoted}=VALUE'"
     );
     if !values.is_empty() {
         prompt.push_str(" with one of: ");

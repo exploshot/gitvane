@@ -282,7 +282,9 @@ pub fn candidate_not_visible(error: &Error) -> bool {
         Error::ProviderResponse { status_code, .. } => {
             CANDIDATE_NOT_VISIBLE_STATUS_CODES.contains(status_code)
         }
-        Error::ProviderPermissionDenied { .. } | Error::ProviderSignOnRequired { .. } => true,
+        Error::ProviderPermissionDenied { .. }
+        | Error::ProviderAppBlocked { .. }
+        | Error::ProviderSignOnRequired { .. } => true,
         _ => false,
     }
 }

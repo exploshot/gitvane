@@ -533,7 +533,7 @@ impl RevisionBlobReader<'_> {
         Ok(RevisionTreeListing { paths: matched_paths, truncation, entries_walked: visited })
     }
 
-    pub fn blob_names_in(&self, directory: &str) -> Result<Vec<String>, Error> {
+    pub fn blob_names_in(&self, directory: &str, suffix: &str) -> Result<Vec<String>, Error> {
         if !self.directory_exists(directory)? {
             return Ok(Vec::new());
         }
@@ -546,7 +546,7 @@ impl RevisionBlobReader<'_> {
             .map_err(|error| git_err("anchor_source_directory_object", error))?;
         let mut names = Vec::new();
         for entry in object.as_tree().into_iter().flat_map(Tree::iter) {
-            if is_blob_mode(entry.filemode()) {
+            if is_blob_mode(entry.filemode()) && entry.name_bytes().ends_with(suffix.as_bytes()) {
                 let name = entry.name().map_err(|_| Error::Validation {
                     reason: MANIFEST_PATH_NOT_UTF8.to_string(),
                 })?;

@@ -171,6 +171,7 @@ const GITLAB_TRAINS_FIELD: &str = "merge_trains_enabled";
 const GITLAB_TRAIN_SKIP_FIELD: &str = "merge_trains_skip_train_allowed";
 const GITLAB_TRAIN_ENFORCEMENT_FIELD: &str = "merge_train_enforcement";
 const GITLAB_TRAIN_ENFORCED_FOR_ALL: &str = "enforce_for_all_users";
+const GITLAB_TRAIN_OWNERS_ONLY: &str = "enforce_with_owner_override";
 const GITLAB_ACTIVE_PIPELINE: [&str; 6] =
     ["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"];
 const GITLAB_CHILD_PIPELINE_SOURCE: &str = "parent_pipeline";
@@ -193,6 +194,7 @@ const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
 const DEVELOPER_ACCESS: u64 = 30;
 const MAINTAINER_ACCESS: u64 = 40;
+const OWNER_ACCESS: u64 = 50;
 
 pub struct GitlabAdapter {
     client: ApiClient,
@@ -2242,8 +2244,28 @@ fn offered_merge_methods(project: &Value, current: &Value) -> Result<Vec<Provide
 
 fn may_skip_train(project: &Value) -> Result<bool> {
     let enforcement = project.get(GITLAB_TRAIN_ENFORCEMENT_FIELD).and_then(Value::as_str);
-    Ok(flag_on(project, GITLAB_TRAIN_SKIP_FIELD)?
-        && enforcement != Some(GITLAB_TRAIN_ENFORCED_FOR_ALL))
+    if !flag_on(project, GITLAB_TRAIN_SKIP_FIELD)? {
+        return Ok(false);
+    }
+    Ok(match enforcement {
+        Some(GITLAB_TRAIN_ENFORCED_FOR_ALL) => false,
+        Some(GITLAB_TRAIN_OWNERS_ONLY) => {
+            access_level(project)?.is_some_and(|level| level >= OWNER_ACCESS)
+        }
+        _ => true,
+    })
+}
+
+fn access_level(project: &Value) -> Result<Option<u64>> {
+    let Some(permissions) = wire::optional_object(project, "permissions")? else {
+        return Ok(None);
+    };
+    let level = |field: &'static str| -> Result<Option<u64>> {
+        wire::optional_object(permissions, field)?
+            .map(|value| wire::count(value, "access_level"))
+            .transpose()
+    };
+    Ok(level("project_access")?.into_iter().chain(level("group_access")?).max())
 }
 
 fn flag_on(value: &Value, field: &str) -> Result<bool> {
@@ -2479,23 +2501,12 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
     if let Some(path) = &upstream_full_path {
         RepositoryLocator::parse(path)?;
     }
-    let permissions = match wire::optional_object(value, "permissions")? {
-        None => RepositoryPermissions::default(),
-        Some(permissions) => {
-            let project = wire::optional_object(permissions, "project_access")?
-                .map(|value| wire::count(value, "access_level"))
-                .transpose()?;
-            let group = wire::optional_object(permissions, "group_access")?
-                .map(|value| wire::count(value, "access_level"))
-                .transpose()?;
-            let level = project.into_iter().chain(group).max();
-            RepositoryPermissions {
-                read: level.is_some_and(|level| level >= GUEST_ACCESS),
-                write: level.is_some_and(|level| level >= DEVELOPER_ACCESS),
-                review: level.is_some_and(|level| level >= REPORTER_ACCESS),
-                administer: level.is_some_and(|level| level >= MAINTAINER_ACCESS),
-            }
-        }
+    let level = access_level(value)?;
+    let permissions = RepositoryPermissions {
+        read: level.is_some_and(|level| level >= GUEST_ACCESS),
+        write: level.is_some_and(|level| level >= DEVELOPER_ACCESS),
+        review: level.is_some_and(|level| level >= REPORTER_ACCESS),
+        administer: level.is_some_and(|level| level >= MAINTAINER_ACCESS),
     };
     Ok(RepositorySummary {
         remote_id: RemoteRepositoryId::from_number(wire::count(value, "id")?),

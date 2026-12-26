@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use gitvane_core::new_pull_request::{
-    HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+    HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission, PullRequestTemplate,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
 use shared_errors::{Error, Result};
@@ -111,15 +111,19 @@ impl NewPullRequestForm {
         let Some(offer) = &self.offer else {
             return "";
         };
-        let picked = offer.templates.iter().find(|found| Some(&found.name) == self.template());
-        match picked {
+        match self.picked_template() {
             Some(found) => &found.body,
             None => &offer.body,
         }
     }
 
+    fn picked_template(&self) -> Option<&PullRequestTemplate> {
+        let name = self.typed.template.as_ref()?;
+        self.offer.as_ref()?.templates.iter().find(|found| &found.name == name)
+    }
+
     pub fn template(&self) -> Option<&String> {
-        self.typed.template.as_ref()
+        self.picked_template().map(|found| &found.name)
     }
 
     pub fn template_menu(&self) -> bool {

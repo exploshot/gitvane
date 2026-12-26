@@ -26,8 +26,6 @@ const GITHUB_SSO_HEADER: &str = "x-github-sso";
 const GITHUB_SSO_REQUIRED: &str = "required;";
 const GITHUB_SSO_ADDRESS: &str = "url=";
 const GITHUB_APP_BLOCK_MARKER: &str = "OAuth App access restrictions";
-const GITHUB_APP_BLOCKED: &str = "this organisation blocks OAuth apps; ask one of its owners to \
-     approve GitVane under third-party access, or connect with a personal access token";
 const GITHUB_HOST: &str = "github.com";
 const SECURE_SCHEME: &str = "https";
 
@@ -446,13 +444,8 @@ impl ApiClient {
 
     fn app_block(&self, message: &str) -> Option<Error> {
         let instance = self.scope().instance();
-        (instance.kind() == ProviderKind::GitHub && message.contains(GITHUB_APP_BLOCK_MARKER)).then(
-            || Error::ProviderResponse {
-                provider: instance.kind().label().to_owned(),
-                status_code: StatusCode::FORBIDDEN.as_u16(),
-                detail: GITHUB_APP_BLOCKED.to_owned(),
-            },
-        )
+        (instance.kind() == ProviderKind::GitHub && message.contains(GITHUB_APP_BLOCK_MARKER))
+            .then(|| Error::ProviderAppBlocked { provider: instance.kind().label().to_owned() })
     }
 
     pub(super) fn sign_on_demand(&self, headers: &HeaderMap) -> Option<Error> {

@@ -1275,6 +1275,7 @@ pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
         | Error::ProviderResponse { .. }
         | Error::ProviderResponseField { .. }
         | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderAppBlocked { .. }
         | Error::FeedbackDeliveryUncertain { .. } => {
             Some(sync_reason(sync_error_code(error), None, now))
         }

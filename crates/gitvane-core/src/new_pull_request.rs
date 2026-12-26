@@ -123,6 +123,7 @@ pub(crate) struct Text {
     head_state: HeadState,
     template_failure: Option<Error>,
     templates: Vec<PullRequestTemplate>,
+    choices_failure: Option<Error>,
 }
 
 impl Text {
@@ -134,7 +135,7 @@ impl Text {
     }
 
     pub(crate) fn named_description(self, name: &str) -> Result<String> {
-        if let Some(failure) = self.template_failure {
+        if let Some(failure) = self.choices_failure {
             return Err(failure);
         }
         let known: Vec<&str> = self.templates.iter().map(|found| found.name.as_str()).collect();
@@ -319,7 +320,10 @@ pub async fn offer_pull_request(
         title: text.title,
         body: text.body,
         labels,
-        template_failure: text.template_failure.map(|failure| failure.to_string()),
+        template_failure: text
+            .template_failure
+            .or(text.choices_failure)
+            .map(|failure| failure.to_string()),
         templates: text.templates,
     }))
 }
@@ -385,21 +389,30 @@ pub(crate) fn offered_text(
     let Some(base_oid) = base.and_then(|base| tip(&bases_published, base)) else {
         let title = branch_title(head);
         let body = String::new();
-        let templates = Vec::new();
-        return Ok(Text { title, body, bases, head_state, template_failure: None, templates });
+        return Ok(Text {
+            title,
+            body,
+            bases,
+            head_state,
+            template_failure: None,
+            templates: Vec::new(),
+            choices_failure: None,
+        });
     };
     let messages = match walker.merge_base(&base_oid, &head_oid)? {
         Some(common) => commit_messages(path, &common, &head_oid)?,
         None => Vec::new(),
     };
-    let read = pull_request_template(path, &base_oid, kind)
-        .and_then(|template| Ok((template, pull_request_template_choices(path, &base_oid, kind)?)));
-    let (template, templates, template_failure) = match read {
-        Ok((template, templates)) => (template, templates, None),
-        Err(failure) => (None, Vec::new(), Some(failure)),
+    let (template, template_failure) = match pull_request_template(path, &base_oid, kind) {
+        Ok(template) => (template, None),
+        Err(failure) => (None, Some(failure)),
+    };
+    let (templates, choices_failure) = match pull_request_template_choices(path, &base_oid, kind) {
+        Ok(templates) => (templates, None),
+        Err(failure) => (Vec::new(), Some(failure)),
     };
     let (title, body) = pull_request_text(head, &messages, template);
-    Ok(Text { title, body, bases, head_state, template_failure, templates })
+    Ok(Text { title, body, bases, head_state, template_failure, templates, choices_failure })
 }
 
 fn published_on<'a>(refs: &'a [BranchRef], remote: &str) -> Vec<(&'a str, &'a str)> {
@@ -464,7 +477,7 @@ pub fn pull_request_template_choices(
     let commit = source.revision(base_oid)?;
     let mut choices: Vec<PullRequestTemplate> = Vec::new();
     for directory in directories {
-        for file in commit.blob_names_in(directory)? {
+        for file in commit.blob_names_in(directory, TEMPLATE_EXTENSION)? {
             let Some(name) = file.strip_suffix(TEMPLATE_EXTENSION).map(plain_text) else {
                 continue;
             };
@@ -558,6 +571,7 @@ pub fn creation_outcome_unknown(error: &Error) -> bool {
         Error::Authentication { .. }
             | Error::ProviderRefused { .. }
             | Error::ProviderPermissionDenied { .. }
+            | Error::ProviderAppBlocked { .. }
             | Error::ProviderSignOnRequired { .. }
             | Error::ProviderResponse { status_code: 400..=499, .. }
             | Error::RateLimited { .. }

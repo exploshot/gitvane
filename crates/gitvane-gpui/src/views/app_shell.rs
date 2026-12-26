@@ -46,9 +46,9 @@ use crate::messages::{
     deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
-    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
-    RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    AgentFolders, ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
+    HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind,
+    PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
@@ -308,6 +308,7 @@ pub struct AppShell {
     tab_agents: Option<(PathBuf, usize)>,
     run_states: Vec<(AgentRunId, &'static str)>,
     terminal_host_agent: Option<PathBuf>,
+    agent_folders: AgentFolders,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -423,6 +424,7 @@ impl AppShell {
             tab_agents: None,
             run_states: Vec::new(),
             terminal_host_agent: None,
+            agent_folders: AgentFolders::default(),
             store: None,
             backend: None,
             account_watch: None,
@@ -836,6 +838,12 @@ impl AppShell {
             let host_agent = agents.read(cx).host_run_active();
             if this.terminal_host_agent != host_agent {
                 this.terminal_host_agent = host_agent;
+                cx.notify();
+            }
+            let mut folders = this.agent_folders.clone();
+            folders.learn(agents.read(cx).run_folders());
+            if this.agent_folders != folders {
+                this.agent_folders = folders;
                 cx.notify();
             }
             let runs = agents.read(cx).run_rows();

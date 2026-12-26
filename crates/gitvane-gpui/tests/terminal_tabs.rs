@@ -1,8 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs, take_whole_lines};
+use gitvane_gpui::model::{
+    AgentFolder, AgentFolders, TerminalOpenRequest, TerminalTabStatus, TerminalTabs,
+    take_whole_lines,
+};
 use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
+use shared_types::IsolationClass;
 
 const POLL_BUDGET: Duration = Duration::from_secs(5);
 
@@ -129,4 +133,24 @@ fn small_scroll_deltas_add_up_to_whole_lines_and_keep_the_rest() {
     }
     assert_eq!((total, remainder), (2, 0.0));
     assert_eq!(take_whole_lines(0.5, -2.0), (-1, -0.5));
+}
+
+#[test]
+fn an_agent_folder_has_a_terminal_only_for_runs_on_this_computer() {
+    let inside = |name: &str| Path::new(git_engine::AGENT_WORKTREE_DIRECTORY).join(name);
+    let run = |name: &str, isolation| AgentFolder { path: inside(name), isolation, working: true };
+    let mut folders = AgentFolders::default();
+    assert!(!folders.allows_terminal(&inside("host")));
+    assert!(folders.allows_terminal(Path::new("/work/linked")));
+    folders.learn([
+        run("host", IsolationClass::Host),
+        run("vm", IsolationClass::MicroVm),
+        run("vm", IsolationClass::Host),
+    ]);
+    assert!(folders.allows_terminal(&inside("host")));
+    assert!(!folders.allows_terminal(&inside("vm")));
+    assert!(folders.is_working(&inside("host")));
+    folders.learn([]);
+    assert!(folders.allows_terminal(&inside("host")));
+    assert!(!folders.is_working(&inside("host")));
 }

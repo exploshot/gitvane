@@ -29,6 +29,7 @@ use super::{
 };
 use crate::copy;
 use crate::element_ids as ids;
+use crate::model::AgentFolders;
 use crate::model::NoteLine;
 use crate::shortcuts::{
     MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
@@ -191,7 +192,15 @@ impl ContextTarget {
             locked: worktree.locked,
             current: worktree.is_current,
             available,
+            terminal: true,
         })
+    }
+
+    pub fn offering_terminal(mut self, folders: &AgentFolders) -> Self {
+        if let Self::Worktree { path, terminal, .. } = &mut self {
+            *terminal = folders.allows_terminal(Path::new(path));
+        }
+        self
     }
 
     fn ref_context(&self) -> Option<(&BranchRef, &BranchContext)> {
@@ -283,6 +292,7 @@ pub enum ContextTarget {
         locked: bool,
         current: bool,
         available: bool,
+        terminal: bool,
     },
     Sections(SidebarLayout),
     Saved(SavedKind, SavedRow),
@@ -855,7 +865,8 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
-        (ContextTarget::Tag(_, None), C::PushTag) => true,
+        (ContextTarget::Tag(_, None), C::PushTag)
+        | (ContextTarget::Worktree { terminal: false, .. }, C::OpenWorktreeTerminal) => true,
         (ContextTarget::Worktree { available: false, .. }, command) => {
             !matches!(command, C::UnlockWorktree)
         }

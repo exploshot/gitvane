@@ -33,6 +33,7 @@ use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_starte
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
+use crate::model::AgentFolder;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
 pub const DETAIL_TAB_OVERVIEW: &str = "overview";
@@ -912,6 +913,16 @@ impl AgentRunsModel {
         &self.runs
     }
 
+    pub fn folders(&self) -> impl Iterator<Item = AgentFolder> {
+        self.runs.iter().filter_map(|run| {
+            Some(AgentFolder {
+                path: PathBuf::from(run.worktree_path.as_deref()?),
+                isolation: run.required_isolation,
+                working: RunGroup::of(run.state) == RunGroup::Active,
+            })
+        })
+    }
+
     pub fn last_sequence(&self) -> u64 {
         self.last_sequence
     }
@@ -1183,7 +1194,9 @@ impl AgentRunsModel {
     }
 
     pub fn terminal_place(&self) -> Option<(PathBuf, String)> {
-        Some((self.openable_worktree()?, run_title(&self.selected_detail()?.run)))
+        let run = &self.selected_detail()?.run;
+        let host = run.required_isolation == IsolationClass::Host;
+        host.then(|| self.openable_worktree()).flatten().map(|folder| (folder, run_title(run)))
     }
 
     pub fn user_layer_line(&self) -> Option<String> {

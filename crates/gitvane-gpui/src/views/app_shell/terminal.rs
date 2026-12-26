@@ -163,7 +163,8 @@ impl AppShell {
         if path.to_str().is_some_and(is_remote_endpoint) {
             return Some(copy::TERMINAL_UNAVAILABLE_REMOTE);
         }
-        None
+        (!self.agent_folders.allows_terminal(path))
+            .then_some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER)
     }
 
     fn terminal_agent_notice(&self) -> Option<&'static str> {
@@ -174,10 +175,13 @@ impl AppShell {
         if matches_active_repository || matches_elsewhere {
             return Some(copy::TERMINAL_AGENT_RUN_NOTICE);
         }
-        directory
-            .components()
-            .any(|component| component.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY)
-            .then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE)
+        self.agent_folders.is_working(directory).then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE)
+    }
+
+    fn refuses_terminal(&self, directory: &Path) -> bool {
+        !self.agent_folders.allows_terminal(directory)
+            || std::fs::canonicalize(directory)
+                .is_ok_and(|resolved| !self.agent_folders.allows_terminal(&resolved))
     }
 
     pub(super) fn terminal_panel_open(&self) -> bool {
@@ -215,7 +219,8 @@ impl AppShell {
         if let Some(view) = self.repository_view() {
             let tabs = self.terminal.tabs.iter();
             let folders = tabs.map(|tab| tab.directory().to_path_buf()).collect();
-            view.update(cx, |view, _| view.set_terminal_folders(folders));
+            let agents = self.agent_folders.clone();
+            view.update(cx, |view, _| view.set_terminal_folders(folders, agents));
         }
         let has_tabs = !self.terminal.tabs.is_empty();
         let unavailable = self.terminal_unavailable_reason();
@@ -357,6 +362,8 @@ impl AppShell {
         let existing = self.terminal.tabs.in_directory(&directory);
         let refusal = if repository.to_str().is_some_and(is_remote_endpoint) {
             Some(copy::TERMINAL_UNAVAILABLE_REMOTE)
+        } else if self.refuses_terminal(&directory) {
+            Some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER)
         } else {
             (existing.is_none() && self.terminal.tabs.is_full()).then_some(copy::TERMINAL_TABS_FULL)
         };
@@ -388,6 +395,11 @@ impl AppShell {
         directory: PathBuf,
         cx: &mut Context<Self>,
     ) -> Option<TerminalTabId> {
+        if self.refuses_terminal(&directory) {
+            let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
+            self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
+            return None;
+        }
         let request = TerminalOpenRequest {
             directory,
             size: GridSize {
@@ -602,23 +614,21 @@ impl AppShell {
                 else {
                     return;
                 };
-                let Some(index) = self.tabs.index_of_path(&repository) else {
-                    self.report(
-                        copy::TERMINAL_LINK_REPOSITORY_CLOSED,
-                        Error::Validation {
-                            reason: copy::TERMINAL_LINK_REPOSITORY_CLOSED.to_owned(),
-                        },
-                        cx,
-                    );
-                    return;
-                };
-                self.select_tab(index, cx);
-                let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned()
-                else {
-                    return;
-                };
                 let shell_directory = shell_directory.to_path_buf();
-                view.update(cx, |view, cx| view.open_terminal_link(other, &shell_directory, cx));
+                let follow = move |shell: &mut Self, cx: &mut Context<Self>| {
+                    if let Some(view) = shell.repository_view().cloned() {
+                        view.update(cx, |view, cx| {
+                            view.open_terminal_link(other, &shell_directory, cx)
+                        });
+                    }
+                };
+                match self.tabs.index_of_path(&repository) {
+                    Some(index) => {
+                        self.select_tab(index, cx);
+                        follow(self, cx);
+                    }
+                    None => self.open_checked_repository(repository, cx, follow),
+                }
             }
         }
     }
@@ -712,6 +722,11 @@ impl AppShell {
         let Some(tab) = self.terminal.tabs.tab(id) else {
             return;
         };
+        if self.refuses_terminal(tab.directory()) {
+            let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
+            self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
+            return;
+        }
         let request = TerminalOpenRequest {
             directory: tab.directory().to_path_buf(),
             size: GridSize {

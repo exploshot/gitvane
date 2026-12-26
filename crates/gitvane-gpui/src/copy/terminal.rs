@@ -77,10 +77,11 @@ pub const TERMINAL_UNAVAILABLE_NO_REPOSITORY: &str = "Open a repository to use t
 pub const TERMINAL_UNAVAILABLE_REMOTE: &str =
     "The terminal is not available on a remote repository";
 pub const TERMINAL_AGENT_FOLDER_NOTICE: &str =
-    "Runs on this computer in the agent run's folder, not in a microVM.";
+    "An agent is working in this folder on this computer.";
+pub const TERMINAL_UNAVAILABLE_AGENT_FOLDER: &str =
+    "An agent folder has a terminal only for a run on this computer, not for a microVM run";
 pub const TERMINAL_TABS_FULL: &str = "No more terminal tabs can be opened. Close one first.";
-pub const REMOVE_WORKTREE_CLOSES_TERMINAL: &str =
-    "The terminal tab open in this folder is closed and any program running in it ends.";
+pub const REMOVE_WORKTREE_CLOSES_TERMINAL: &str = "The terminal tab in this folder is closed first and its programs end, even if the removal then fails.";
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
 pub const TERMINAL_AGENT_RUN_NOTICE: &str =
     "An agent is working in this repository on this computer.";
@@ -92,8 +93,6 @@ pub const TERMINAL_QUIT_CONFIRM: &str = "Close all";
 pub const TERMINAL_QUIT_AND_DISCARD_WARNING: &str =
     "Quitting ends every program listed here and discards the unsent text named above.";
 
-pub const TERMINAL_LINK_REPOSITORY_CLOSED: &str =
-    "That repository tab is closed, so the link could not be opened";
 pub const TERMINAL_LINK_PATH_REFUSED: &str =
     "That path is outside the repository, so the link could not be opened";
 

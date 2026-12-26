@@ -29,6 +29,7 @@ use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
+use crate::model::AgentFolders;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
@@ -485,6 +486,7 @@ enum Pending {
 #[derive(Debug, Default)]
 pub struct ManagementModel {
     terminal_folders: Vec<PathBuf>,
+    agent_folders: AgentFolders,
     rebind: Option<RebindPlan>,
     subtree_address: Option<(SubtreeFetchPlan, String)>,
     tab: Option<ManagementTab>,
@@ -1006,8 +1008,13 @@ impl ManagementModel {
         view
     }
 
-    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>) {
+    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>, agents: AgentFolders) {
         self.terminal_folders = folders;
+        self.agent_folders = agents;
+    }
+
+    pub fn limit_terminal(&self, target: ContextTarget) -> ContextTarget {
+        target.offering_terminal(&self.agent_folders)
     }
 
     pub fn removal_path(&self) -> Option<PathBuf> {
@@ -1778,6 +1785,7 @@ impl ManagementModel {
 
     pub fn worktree_target(&self, index: usize) -> Option<ContextTarget> {
         ContextTarget::worktree(index, self.worktrees.as_ref()?.listed()?.get(index)?)
+            .map(|target| self.limit_terminal(target))
     }
 
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {

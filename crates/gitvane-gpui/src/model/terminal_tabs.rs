@@ -1,9 +1,11 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
+use shared_types::IsolationClass;
 
 use crate::{copy, theme};
 
@@ -19,6 +21,44 @@ pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
 
 pub fn terminal_row_for_line(display_offset: usize, line: i32) -> Option<u16> {
     u16::try_from(line + display_offset as i32).ok()
+}
+
+pub struct AgentFolder {
+    pub path: PathBuf,
+    pub isolation: IsolationClass,
+    pub working: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentFolders {
+    contained: BTreeMap<PathBuf, bool>,
+    working: BTreeSet<PathBuf>,
+}
+
+impl AgentFolders {
+    pub fn learn(&mut self, folders: impl IntoIterator<Item = AgentFolder>) {
+        self.working.clear();
+        for folder in folders {
+            if folder.working && folder.isolation == IsolationClass::Host {
+                self.working.insert(folder.path.clone());
+            }
+            *self.contained.entry(folder.path).or_insert(false) |=
+                folder.isolation == IsolationClass::MicroVm;
+        }
+    }
+
+    pub fn allows_terminal(&self, directory: &Path) -> bool {
+        match self.contained.get(directory) {
+            Some(contained) => !contained,
+            None => !directory
+                .components()
+                .any(|part| part.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY),
+        }
+    }
+
+    pub fn is_working(&self, directory: &Path) -> bool {
+        self.working.contains(directory)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -146,7 +146,7 @@ fn removing_a_worktree_with_an_open_terminal_says_that_the_terminal_closes() {
     model.request_removal(0);
     assert!(model.consequence_view().lines.is_empty());
 
-    model.set_terminal_folders(vec!["/work/a".into()]);
+    model.set_terminal_folders(vec!["/work/a".into()], Default::default());
 
     assert_eq!(model.consequence_view().lines, [copy::REMOVE_WORKTREE_CLOSES_TERMINAL]);
     assert_eq!(model.removal_path(), Some("/work/a".into()));

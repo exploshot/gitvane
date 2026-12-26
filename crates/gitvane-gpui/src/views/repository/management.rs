@@ -16,11 +16,11 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
-    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
-    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
-    push_warning_lines,
+    AgentFolders, BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing,
+    ManagementAction, ManagementBatch, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan,
+    SubtreeMode, SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
+    branch_busy_blocker, push_warning_lines,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -796,8 +796,8 @@ impl RepositoryView {
         }
     }
 
-    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>) {
-        self.management.set_terminal_folders(folders);
+    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>, agents: AgentFolders) {
+        self.management.set_terminal_folders(folders, agents);
     }
 
     pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {

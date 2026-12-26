@@ -67,7 +67,7 @@ impl RepositoryView {
             RepositoryState::Ready(data) if data.names_worktree(id) => {
                 match data.worktree_entry(id) {
                     Some((index, worktree)) => match ContextTarget::worktree(index, worktree) {
-                        Some(target) => Some(target),
+                        Some(target) => Some(self.management.limit_terminal(target)),
                         None => return,
                     },
                     None => None,

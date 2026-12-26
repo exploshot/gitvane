@@ -150,7 +150,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                     action_click(on_action, AgentRunAction::OpenWorktree),
                 )
             });
-            let terminal = model.openable_worktree().map(|_| {
+            let terminal = model.terminal_place().map(|_| {
                 secondary_button(
                     AGENT_RUN_OPEN_TERMINAL_ID,
                     copy::AGENT_RUNS_OPEN_TERMINAL,

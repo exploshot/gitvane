@@ -260,6 +260,9 @@ impl RepositoryView {
             self.load_branch_protection(cx);
             self.load_divergence(cx);
         }
+        if let Some((link, directory)) = self.pending_terminal_link.take() {
+            self.open_terminal_link(link, &directory, cx);
+        }
         cx.notify();
     }
 

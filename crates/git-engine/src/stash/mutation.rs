@@ -21,8 +21,9 @@ use crate::{
     GitEnvironmentPolicy,
     checkout_filters::restoring_on_failure,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    discard::replaced_by_folded_name,
-    discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    discard::{
+        changed_from, has_content, index_entry, marked_changes, replaced_by_folded_name, standing,
+    },
     external_filter::{FilterUse, filtered_statuses, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,

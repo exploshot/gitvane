@@ -67,6 +67,12 @@ fn a_moved_head_keeps_a_commit_that_is_still_listed_and_reports_one_that_is_gone
     assert!(!commits.settle(MOVED, Some(vec![commit("one", "base"), commit("two", "one")])));
     assert!(commits.shown().is_some());
     assert!(commits.settle(MOVED, Some(vec![commit("other", "base")])));
+    commits.show_all();
+    let request = ask(&mut commits, 0);
+    assert!(!commits.settle(HEAD, None));
+    assert!(commits.settle(HEAD, Some(vec![commit("one", "base")])));
+    commits.abandon(&request);
+    assert!(commits.idle());
 }
 
 #[test]

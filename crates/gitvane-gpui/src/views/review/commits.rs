@@ -14,6 +14,12 @@ pub(super) struct ReviewPlace {
     tree: Point<Pixels>,
 }
 
+impl ReviewPlace {
+    pub(super) fn forget_diff_offset(&mut self) {
+        self.diff = point(px(0.0), px(0.0));
+    }
+}
+
 pub(super) struct Listing<'a> {
     pub(super) rows: &'a [ReviewRow],
     pub(super) file_count: usize,
@@ -147,7 +153,6 @@ impl ReviewView {
         self.keep_draft_composer(cx);
         let from = self.mode;
         self.set_mode(ReviewMode::Files, cx);
-        let generation = self.model.generation();
         let review = self.model.target().workspace_review();
         let preparing = self.runtime.review_comparison(review, base, head);
         let runtime = self.runtime.clone();
@@ -156,9 +161,8 @@ impl ReviewView {
             preparing.await?;
             runtime.review_files(path, parent, sha).await
         };
-        self.spawn_model_tracked(
+        self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_FILES,
-            generation,
             loading,
             cx,
             move |view, outcome, cx| {
@@ -167,6 +171,7 @@ impl ReviewView {
                     diff: view.scroll.offset(),
                     tree: view.tree_scroll.offset(),
                 });
+                let asked = request.clone();
                 match outcome.and_then(|files| view.commits.show(request, files)) {
                     Ok(true) => {
                         view.before_commit = place.or_else(|| view.before_commit.take());
@@ -176,7 +181,13 @@ impl ReviewView {
                         view.select_commit_file(0, cx);
                     }
                     Ok(false) => {}
-                    Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    Err(error) => {
+                        view.commits.abandon(&asked);
+                        view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                    }
+                }
+                if view.commits.idle() && view.mode == ReviewMode::Files {
+                    view.set_mode(from, cx);
                 }
                 cx.notify();
             },

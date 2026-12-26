@@ -37,6 +37,7 @@ pub fn review_commits(props: &CommitList<'_>, on_action: &ReviewHandler) -> Div 
         .flex_1()
         .min_h_0()
         .track_focus(props.focus)
+        .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             let action = match event.keystroke.key.as_str() {
                 KEY_UP => ReviewAction::MoveCommitCursor(-1),

@@ -115,16 +115,13 @@ impl PrCommits {
         if self.head.as_deref() != Some(head) {
             self.head = Some(head.to_owned());
             self.listed = None;
-            self.opening = None;
             self.cursor = None;
         }
         let Some(listed) = listed else {
             return false;
         };
-        let gone = self
-            .shown
-            .as_ref()
-            .is_some_and(|shown| !listed.iter().any(|commit| commit.sha == shown.request.sha));
+        let gone =
+            self.current().is_some_and(|read| !listed.iter().any(|commit| commit.sha == read.sha));
         self.listed = Some(listed);
         gone
     }
@@ -165,9 +162,22 @@ impl PrCommits {
         self.cursor
     }
 
+    pub fn abandon(&mut self, request: &CommitRequest) {
+        if self.opening.as_ref() == Some(request) {
+            self.opening = None;
+        }
+    }
+
+    pub fn idle(&self) -> bool {
+        self.current().is_none()
+    }
+
+    fn current(&self) -> Option<&CommitRequest> {
+        self.opening.as_ref().or_else(|| self.shown.as_ref().map(|shown| &shown.request))
+    }
+
     fn position(&self) -> Option<usize> {
-        let asked = self.opening.as_ref();
-        let sha = &asked.or_else(|| self.shown.as_ref().map(|shown| &shown.request))?.sha;
+        let sha = &self.current()?.sha;
         self.listed.as_ref()?.iter().position(|commit| &commit.sha == sha)
     }
 

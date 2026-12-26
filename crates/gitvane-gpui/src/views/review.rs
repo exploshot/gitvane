@@ -1125,6 +1125,8 @@ impl ReviewView {
         self.pending_jump = None;
         if self.commits.shown().is_none() {
             self.scroll.set_offset(point(px(0.0), px(0.0)));
+        } else if let Some(place) = self.before_commit.as_mut() {
+            place.forget_diff_offset();
         }
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),

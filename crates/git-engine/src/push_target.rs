@@ -166,33 +166,103 @@ pub fn configured_push_target(
 ) -> Result<PushRefspecRequest, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PUSH, error))?;
-    let (branch_ref, branch) = current_branch(&repo)?;
-    let (branch_ref, branch) = (branch_ref.as_str(), branch.as_str());
-    let Some((upstream_remote, merge_ref)) = branch_upstream_config(&config, branch)? else {
-        return Err(Error::PushUpstreamMissing { branch: branch.to_owned() });
+    let (_, branch) = current_branch(&repo)?;
+    let Some(upstream) = branch_upstream_config(&config, &branch)? else {
+        return Err(validation(format!("branch {branch} has no configured upstream")));
     };
-    let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
-    let remote_name = push_remote(&config, branch, Some(upstream_remote.clone()))?
-        .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))?;
+    tracked_target(&config, &branch, upstream)
+}
+
+pub fn branch_push_target(
+    repo_path: &str,
+    branch: Option<&str>,
+    remembered: Option<&str>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushRefspecRequest, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(PUSH, error))?;
+    let branch = match branch {
+        Some(branch) => branch.to_owned(),
+        None => current_branch(&repo)?.1,
+    };
+    if let Some(upstream) = branch_upstream_config(&config, &branch)? {
+        return tracked_target(&config, &branch, upstream);
+    }
+    let remote_name = match push_remote(&config, &branch, None)? {
+        Some(remote) => remote,
+        None => {
+            let remotes = repo.remotes().map_err(|err| git_err(PUSH, err))?;
+            let kept =
+                remembered.filter(|held| remotes.iter_bytes().any(|name| name == held.as_bytes()));
+            match kept {
+                Some(remote) => remote.to_owned(),
+                None => default_remote(&repo)?,
+            }
+        }
+    };
     reject_mapped_push(&config, &remote_name)?;
     let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
-    let destination_branch = destination_branch(
-        push_default.as_deref(),
-        branch,
-        &remote_name,
-        Some((&upstream_remote, upstream_branch)),
-        false,
+    let destination =
+        destination_branch(push_default.as_deref(), &branch, &remote_name, None, true)?;
+    Ok(request(&branch, remote_name, &destination))
+}
+
+fn tracked_target(
+    config: &Config,
+    branch: &str,
+    (upstream_remote, merge_ref): (String, String),
+) -> Result<PushRefspecRequest, Error> {
+    let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
+    let remote_name = push_remote(config, branch, Some(upstream_remote.clone()))?
+        .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))?;
+    reject_mapped_push(config, &remote_name)?;
+    let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
+    let pinned = optional_config(
+        config.get_string(&format!("{BRANCH_CONFIG_PREFIX}{branch}{PUSH_REMOTE_CONFIG_SUFFIX}")),
+        PUSH,
     )?;
-    Ok(PushRefspecRequest {
+    let destination = if matches!(push_default.as_deref(), None | Some(SIMPLE))
+        && pinned.as_deref() == Some(upstream_remote.as_str())
+        && remote_name == upstream_remote
+        && is_numbered_checkout(branch, upstream_branch)
+    {
+        upstream_branch.to_owned()
+    } else {
+        destination_branch(
+            push_default.as_deref(),
+            branch,
+            &remote_name,
+            Some((&upstream_remote, upstream_branch)),
+            false,
+        )?
+    };
+    Ok(request(branch, remote_name, &destination))
+}
+
+fn is_numbered_checkout(branch: &str, upstream_branch: &str) -> bool {
+    branch.split_once('-').is_some_and(|(number, rest)| {
+        !number.is_empty()
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+            && rest.strip_prefix(upstream_branch).is_some_and(|tail| {
+                tail.is_empty()
+                    || tail.strip_prefix('-').is_some_and(|head| {
+                        !head.is_empty() && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+            })
+    })
+}
+
+fn request(branch: &str, remote_name: String, destination: &str) -> PushRefspecRequest {
+    PushRefspecRequest {
         expected_local_oid: None,
         remote_name,
-        source_branch: branch_ref.to_owned(),
-        destination_branch: branch_push_ref(&destination_branch),
+        source_branch: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
+        destination_branch: branch_push_ref(destination),
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
         lfs_allowed: Vec::new(),
-    })
+    }
 }
 
 pub fn reject_push_mapped_remote(

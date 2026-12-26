@@ -6,7 +6,10 @@ use std::time::{Duration, SystemTime};
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result, StackRejection};
-use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
+use shared_types::{
+    FetchRequest, JobId, PullStatus, PushRefspecRequest, RefKind, RemoteEntry,
+    RepositoryCommandOptions,
+};
 use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
@@ -166,18 +169,37 @@ impl RepositoryView {
         });
     }
 
-    fn push_question(&self) -> Option<PushQuestion> {
+    fn show_changed_target(
+        &mut self,
+        plan: &CommandPlan,
+        target: PushRefspecRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.commands.set_push_target(Ok(target));
+        if let Err(refusal) = self.commands.reopen_push(plan.skips_hooks()) {
+            self.refuse_command(refusal, cx);
+        }
+        self.warn(copy::PUSH_TARGET_CHANGED, None, cx);
+        cx.notify();
+    }
+
+    fn push_question(&self, path: &Path, plan: &CommandPlan) -> Option<PushQuestion> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        let head = data.head_branch()?;
-        let tracked = head.upstream.as_deref().or(head.upstream_gone.as_deref())?;
+        let local = data.branches.iter().find(|branch| {
+            matches!(branch.kind, RefKind::LocalBranch)
+                && Some(branch.name.as_str()) == plan.branch()
+        })?;
+        let tracked = local.upstream.as_deref().or(local.upstream_gone.as_deref())?;
         data.remotes.iter().find_map(|remote| {
             let upstream = tracked.strip_prefix(&remote.name)?.strip_prefix('/')?;
             Some(PushQuestion {
                 remote: remote.name.clone(),
                 upstream: upstream.to_owned(),
-                local: head.name.clone(),
+                local: local.name.clone(),
+                path: path.to_path_buf(),
+                no_verify: plan.skips_hooks(),
             })
         })
     }
@@ -223,7 +245,7 @@ impl RepositoryView {
             CommandAction::ToggleTags => self.commands.toggle_tags(),
             CommandAction::ToggleNoVerify => self.commands.toggle_no_verify(),
             CommandAction::PushAs(name) => match self.commands.answer_push_name(name, &remotes) {
-                Some(Ok(plan)) => self.spawn_command(vec![plan], None, cx),
+                Some(Ok((path, plan))) => self.spawn_command_at(path, vec![plan], None, cx),
                 Some(Err(refusal)) => self.refuse_command(refusal, cx),
                 None => {}
             },
@@ -397,7 +419,13 @@ impl RepositoryView {
                     scheduler_job: scheduler_job.as_ref(),
                 };
                 let (outcome, warning) = match step.aim(&mut plan).await {
-                    Ok(()) => step.run(&plan, &jobs, &messages, cx).await,
+                    Ok(None) => step.run(&plan, &jobs, &messages, cx).await,
+                    Ok(Some(target)) => {
+                        if let Some(view) = this.upgrade() {
+                            view.update(cx, |view, cx| view.show_changed_target(&plan, target, cx));
+                        }
+                        break;
+                    }
                     Err(error) => (Err(error), None),
                 };
                 rebased |= matches!(&outcome, Ok(TransportResult::Pull(pull))
@@ -558,9 +586,8 @@ impl RepositoryView {
                     self.explain_rejected_push(path.to_path_buf(), plan.clone(), cx);
                     return false;
                 }
-                if path == self.path
-                    && error.code() == PUSH_NAME_MISMATCH_CODE
-                    && let Some(question) = self.push_question()
+                if error.code() == PUSH_NAME_MISMATCH_CODE
+                    && let Some(question) = self.push_question(path, plan)
                 {
                     if let Err(refusal) = self.commands.ask_push_name(question) {
                         self.refuse_command(refusal, cx);
@@ -603,11 +630,13 @@ struct TransportStep<'a> {
 }
 
 impl TransportStep<'_> {
-    async fn aim(&self, plan: &mut CommandPlan) -> Result<()> {
-        if plan.follows_target() {
-            plan.aim(self.runtime.push_target(self.path.to_path_buf()).await?);
+    async fn aim(&self, plan: &mut CommandPlan) -> Result<Option<PushRefspecRequest>> {
+        if !plan.follows_target() {
+            return Ok(None);
         }
-        Ok(())
+        let branch = plan.branch().map(str::to_owned);
+        let target = self.runtime.push_target(self.path.to_path_buf(), branch).await?;
+        Ok((!plan.aim(target.clone())).then_some(target))
     }
 
     async fn run(

@@ -16,6 +16,8 @@ mod branch_fast_forward;
 mod branch_hygiene;
 #[path = "../branch_integration.rs"]
 mod branch_integration;
+#[path = "../branch_push_target.rs"]
+mod branch_push_target;
 #[path = "../branch_removal.rs"]
 mod branch_removal;
 #[path = "../branch_rename.rs"]

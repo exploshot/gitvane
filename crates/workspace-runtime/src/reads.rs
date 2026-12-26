@@ -223,6 +223,10 @@ pub enum ReadOperation {
     PublishPushTarget {
         remote_name: Option<String>,
     },
+    BranchPushTarget {
+        branch: Option<String>,
+        remembered: Option<String>,
+    },
     PushMappedRemote {
         remote_name: String,
     },
@@ -557,6 +561,7 @@ pub enum ReadResult {
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     ConfiguredPushTarget(shared_types::PushRefspecRequest),
     PublishPushTarget(shared_types::PushRefspecRequest),
+    BranchPushTarget(shared_types::PushRefspecRequest),
     PushMappedRemote(()),
     BuildRebase(RebasePlan),
     HistoryReorderPreflight(shared_types::history_reorder::HistoryReorderPreflight),
@@ -683,6 +688,7 @@ impl ReadOperation {
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::ConfiguredPushTarget { .. } => "configured_push_target",
             Self::PublishPushTarget { .. } => "publish_push_target",
+            Self::BranchPushTarget { .. } => "branch_push_target",
             Self::PushMappedRemote { .. } => "push_mapped_remote",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
@@ -812,6 +818,7 @@ impl ReadOperation {
             | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
+            | Self::BranchPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::HistoryReorderPreflight { .. } => GitOperationKind::Read,
@@ -944,8 +951,7 @@ impl ReadResult {
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
-        into_configured_push_target => ConfiguredPushTarget: shared_types::PushRefspecRequest,
-        into_publish_push_target => PublishPushTarget: shared_types::PushRefspecRequest,
+        into_branch_push_target => BranchPushTarget: shared_types::PushRefspecRequest,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,
@@ -1088,6 +1094,7 @@ impl ReadResult {
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
+                | (Self::BranchPushTarget(_), ReadOperation::BranchPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::HistoryReorderPreflight(_), ReadOperation::HistoryReorderPreflight { .. })
@@ -1815,6 +1822,13 @@ fn dispatch_read(
             git_engine::publish_push_target(path, remote_name.as_deref(), environment)
                 .map(ReadResult::PublishPushTarget)
         }
+        ReadOperation::BranchPushTarget { branch, remembered } => git_engine::branch_push_target(
+            path,
+            branch.as_deref(),
+            remembered.as_deref(),
+            environment,
+        )
+        .map(ReadResult::BranchPushTarget),
         ReadOperation::PushMappedRemote { remote_name } => {
             git_engine::reject_push_mapped_remote(path, &remote_name, environment)
                 .map(ReadResult::PushMappedRemote)

@@ -18,7 +18,6 @@ pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 pub const JOB_CANCELLED_CODE: &str = "job_cancelled";
 pub const PUSH_REJECTED_CODE: &str = "push_rejected";
 pub const PUSH_NAME_MISMATCH_CODE: &str = "push_name_mismatch";
-pub const PUSH_UPSTREAM_MISSING_CODE: &str = "push_upstream_missing";
 pub const JOB_SUPERSEDED_CODE: &str = "job_superseded";
 pub const REMOTE_PROTOCOL_VERSION_MISMATCH_CODE: &str = "remote_protocol_version_mismatch";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
@@ -814,7 +813,6 @@ define_error_codes! {
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
     Error::PushOverwriteRefused { .. } => "push_overwrite_refused", Conflict,
     Error::PushRejected { .. } => PUSH_REJECTED_CODE, Conflict,
-    Error::PushUpstreamMissing { .. } => PUSH_UPSTREAM_MISSING_CODE, InvalidInput,
     Error::PushNameMismatch { .. } => PUSH_NAME_MISMATCH_CODE, InvalidInput,
     Error::PushHookRejected { .. } => "push_hook_rejected", Refused,
     Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,

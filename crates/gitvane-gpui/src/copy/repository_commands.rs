@@ -119,7 +119,8 @@ pub fn pull_target(oid: &str) -> String {
 }
 pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
-pub const REFUSAL_UPSTREAM_GONE: &str = "the upstream branch was deleted on the remote";
+pub const REFUSAL_UPSTREAM_GONE: &str = "the upstream branch is not on the remote";
+pub const PUSH_TARGET_CHANGED: &str = "The push target changed. Check it and push again.";
 pub const REFUSAL_DETACHED_HEAD: &str = "HEAD is detached";
 pub const REFUSAL_DIRTY_WORKTREE: &str = "the working tree has uncommitted changes";
 pub const REFUSAL_OPERATION_IN_PROGRESS: &str = "another operation is in progress";

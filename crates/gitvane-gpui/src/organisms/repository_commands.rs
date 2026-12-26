@@ -313,7 +313,10 @@ fn command_panel(
         CommandKind::Push => draft.push_remote.as_deref(),
         CommandKind::Pull => None,
     };
-    let chosen = default_remote_name(&panel.repository.remotes, remembered);
+    let chosen = match panel.push_target.filter(|_| kind == CommandKind::Push) {
+        Some((remote, _)) => Some(remote),
+        None => default_remote_name(&panel.repository.remotes, remembered),
+    };
     let groups: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
             remote_group(panel, chosen, state, handlers),
@@ -438,11 +441,15 @@ fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
 }
 
 fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
-    let branch = panel.repository.current_branch()?;
+    let branch = match panel.push_question {
+        Some(question) => question.local.as_str(),
+        None => panel.repository.current_branch()?,
+    };
     let color = |name: &str| Some(panel.repository.branch_color(name));
     let target = match panel.kind {
         CommandKind::Fetch => None,
         CommandKind::Pull => panel.repository.current_upstream().map(str::to_owned),
+        CommandKind::Push if panel.push_question.is_some() => None,
         CommandKind::Push => match panel.push_target {
             Some((remote, destination)) => Some(copy::remote_ref(remote, destination)),
             None => chosen.map(|remote| copy::remote_ref(remote, branch)),

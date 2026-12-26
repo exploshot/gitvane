@@ -426,18 +426,25 @@ fn a_toolbar_push_takes_the_configured_target() {
     let mut commands = model(RepositoryCommandOptions::default());
     let mut plan = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
     assert!(plan.follows_target());
-    plan.aim(PushRefspecRequest {
+    let target = |source: &str| PushRefspecRequest {
         expected_local_oid: None,
         remote_name: "upstream".to_owned(),
-        source_branch: BRANCH.to_owned(),
+        source_branch: format!("refs/heads/{source}"),
         destination_branch: "other".to_owned(),
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
         lfs_allowed: Vec::new(),
-    });
+    };
+    assert!(!plan.aim(target("feature")));
+    assert_eq!(pushed_to(&plan), ("origin", BRANCH));
+    assert!(plan.aim(target(BRANCH)));
     assert_eq!(pushed_to(&plan), ("upstream", "other"));
     assert!(!plan.follows_target());
+    let mut outcome = push_outcome(Vec::new());
+    outcome.remote_name = "upstream".to_owned();
+    outcome.branch_name = "other".to_owned();
+    assert!(plan.report(TransportResult::PushRefspec(outcome)).is_ok());
 }
 
 #[test]
@@ -448,11 +455,14 @@ fn a_name_mismatch_asks_and_pushes_to_the_chosen_name() {
             remote: "origin".to_owned(),
             upstream: "old".to_owned(),
             local: "renamed".to_owned(),
+            path: "/repo".into(),
+            no_verify: true,
         };
         commands.ask_push_name(question).unwrap();
         assert_eq!(commands.open(), Some(CommandKind::Push));
-        let plan = commands.answer_push_name(name, &remotes()).unwrap().unwrap();
+        let (_, plan) = commands.answer_push_name(name, &remotes()).unwrap().unwrap();
         assert_eq!(pushed_to(&plan), ("origin", destination));
+        assert!(plan.skips_hooks());
         assert!(!plan.follows_target());
         assert!(commands.push_question().is_none());
     }

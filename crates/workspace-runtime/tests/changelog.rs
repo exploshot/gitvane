@@ -30,15 +30,18 @@ fn conventional_and_mixed_commits_group_by_type_and_scope_with_breaking_tickets(
     assert!(population > 0);
     let report = group_commits("v1", "v2", commits);
 
-    assert_eq!(report.groups.iter().map(|group| group.commits.len()).sum::<usize>(), population);
-    assert_eq!(report.groups.len(), 4);
+    assert_eq!(
+        report.groups.iter().map(|group| group.commits.len()).sum::<usize>(),
+        population - 1
+    );
+    assert_eq!(report.groups.len(), 3);
     assert_eq!(report.breaking_changes.len(), 1);
     assert_eq!(report.breaking_changes[0].breaking_note.as_deref(), Some("old layout removed"));
     let fixes = report.groups.iter().find(|group| group.kind == "fix").unwrap();
     assert_eq!(fixes.scope.as_deref(), Some("ui"));
     assert_eq!(fixes.commits[0].ticket_keys, ["PROJ-1702", "ABC-42"]);
     assert!(report.markdown.contains("## Breaking changes"));
-    assert!(report.markdown.contains("## merge"));
+    assert!(!report.markdown.contains("## merge"));
     assert!(report.markdown.contains("## other"));
 }
 
@@ -70,4 +73,22 @@ fn exported_markdown_escapes_terminal_controls_in_commit_text() {
     assert!(report.markdown.contains("old\\rview"));
     assert!(!report.markdown.contains('\u{1b}'));
     assert!(!report.markdown.contains('\r'));
+}
+
+#[test]
+fn merges_are_left_out_unless_alone_and_pull_request_numbers_stay() {
+    let commit = |message: &str, is_merge: bool| ChangelogCommit {
+        oid: message.to_owned(),
+        message: message.to_owned(),
+        is_merge,
+    };
+    let mixed = group_commits(
+        "v1",
+        "v2",
+        vec![commit("fix: tidy (#123)", false), commit("Merge branch side", true)],
+    );
+    assert!(mixed.markdown.contains("- tidy (#123)\n"));
+    assert!(!mixed.markdown.contains("Merge branch side"));
+    let merged = group_commits("v1", "v2", vec![commit("Merge branch side", true)]);
+    assert_eq!(merged.groups.len(), 1);
 }

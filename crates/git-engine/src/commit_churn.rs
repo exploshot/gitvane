@@ -43,9 +43,10 @@ where
                 git_err(OPERATION, error)
             }
         })?;
-        let diff = repository
+        let mut diff = repository
             .diff_tree_to_tree(previous.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
+        crate::diff::detect_tree_renames(&mut diff)?;
         let stats = diff.stats().map_err(|error| git_err(OPERATION, error))?;
         let additions = u64::try_from(stats.insertions())
             .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_owned() })?;

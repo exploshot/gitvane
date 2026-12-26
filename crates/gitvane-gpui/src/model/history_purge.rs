@@ -5,7 +5,9 @@ use shared_types::JobId;
 use shared_types::history_purge::{
     PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern,
 };
-use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeReport};
+use shared_types::repository_insights::{
+    HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable,
+};
 use workspace_runtime::jobs::issue_job_sequence;
 
 use crate::copy;
@@ -83,7 +85,7 @@ pub enum SizeAudit {
     Idle,
     Loading,
     Ready(HistorySizeReport),
-    Unavailable,
+    Unavailable(HistorySizeUnavailable),
 }
 
 #[derive(Debug)]
@@ -378,7 +380,7 @@ impl HistoryPurgeModel {
     pub fn set_size(&mut self, outcome: HistorySizeOutcome) {
         self.size = match outcome {
             HistorySizeOutcome::Ready(report) => SizeAudit::Ready(report),
-            HistorySizeOutcome::Unavailable { .. } => SizeAudit::Unavailable,
+            HistorySizeOutcome::Unavailable { reason } => SizeAudit::Unavailable(reason),
         };
     }
 

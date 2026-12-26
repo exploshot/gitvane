@@ -24,6 +24,7 @@ const MARKDOWN_TICKETS_OPEN: &str = " [";
 const MARKDOWN_TICKETS_CLOSE: &str = "]";
 const MARKDOWN_LINE_END: &str = "\n";
 const MARKDOWN_PARAGRAPH_END: &str = "\n\n";
+const PULL_REQUEST_OPEN: &str = " (#";
 const MARKDOWN_ESCAPE: char = '\\';
 
 pub fn group_commits(
@@ -33,7 +34,8 @@ pub fn group_commits(
 ) -> ChangelogReport {
     let mut grouped = BTreeMap::<(String, Option<String>), Vec<ChangelogEntry>>::new();
     let mut breaking_changes = Vec::new();
-    for commit in commits {
+    let only_merges = commits.iter().all(|commit| commit.is_merge);
+    for commit in commits.into_iter().filter(|commit| only_merges || !commit.is_merge) {
         let subject = match commit.message.lines().next() {
             Some(line) => line.trim(),
             None => "",
@@ -152,7 +154,7 @@ fn render_markdown(
         markdown.push_str(MARKDOWN_BREAKING_HEADING);
         for entry in breaking_changes {
             markdown.push_str(MARKDOWN_ENTRY_PREFIX);
-            push_markdown_text(&mut markdown, &entry.subject);
+            push_subject(&mut markdown, &entry.subject);
             if let Some(note) = &entry.breaking_note {
                 markdown.push_str(MARKDOWN_SCOPE_OPEN);
                 push_markdown_text(&mut markdown, note);
@@ -173,7 +175,7 @@ fn render_markdown(
         markdown.push_str(MARKDOWN_PARAGRAPH_END);
         for entry in &group.commits {
             markdown.push_str(MARKDOWN_ENTRY_PREFIX);
-            push_markdown_text(&mut markdown, &entry.subject);
+            push_subject(&mut markdown, &entry.subject);
             if !entry.ticket_keys.is_empty() {
                 markdown.push_str(MARKDOWN_TICKETS_OPEN);
                 markdown.push_str(&entry.ticket_keys.join(", "));
@@ -184,6 +186,20 @@ fn render_markdown(
         markdown.push_str(MARKDOWN_LINE_END);
     }
     markdown
+}
+
+fn push_subject(markdown: &mut String, subject: &str) {
+    let numbered = subject.rfind(PULL_REQUEST_OPEN).filter(|open| {
+        subject[open + PULL_REQUEST_OPEN.len()..].strip_suffix(')').is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    });
+    let (text, number) = subject.split_at(match numbered {
+        Some(open) => open,
+        None => subject.len(),
+    });
+    push_markdown_text(markdown, text);
+    markdown.push_str(number);
 }
 
 fn push_markdown_text(markdown: &mut String, value: &str) {

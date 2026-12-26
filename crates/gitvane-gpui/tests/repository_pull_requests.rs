@@ -844,7 +844,7 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
     let mut form = NewPullRequestForm::default();
     form.receive(offer("first"));
     form.apply(&NewPullRequestAction::Title("mine".to_owned()));
-    form.apply(&NewPullRequestAction::Escape);
+    form.apply(&NewPullRequestAction::Cancel);
 
     form.receive(offer("second"));
     assert_eq!(form.title(), "second");

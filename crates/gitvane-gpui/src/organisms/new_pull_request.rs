@@ -18,7 +18,7 @@ use crate::element_ids::{
     NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
     new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
-use gitvane_core::new_pull_request::HeadState;
+use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 
 use crate::model::{
     NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
@@ -96,26 +96,23 @@ pub fn new_pull_request_modal(
             NewPullRequestAction::TogglePreview,
             on_action,
         ))
-        .children(offer.repository.can_write.then(|| reviewers(form, on_action)))
-        .children(
-            (offer.repository.can_write && offer.labels.is_ok()).then(|| labels(form, on_action)),
-        )
-        .child(
-            layout::inline(layout::NORMAL)
-                .child(toggle(
-                    NEW_PR_DRAFT_ID,
-                    form.draft(),
-                    press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
-                ))
-                .child(muted_text(copy::NEW_PR_DRAFT)),
-        );
+        .child(people(offer, form, on_action));
     let publish = match offer.head_state {
         HeadState::Published => None,
         HeadState::Ahead => Some(copy::NEW_PR_PUSH),
         HeadState::Diverged => Some(copy::NEW_PR_OPEN_PUSH),
     };
+    let draft = layout::inline(layout::NORMAL)
+        .mr_auto()
+        .child(toggle(
+            NEW_PR_DRAFT_ID,
+            form.draft(),
+            press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
+        ))
+        .child(muted_text(copy::NEW_PR_DRAFT));
     let footer = modal_bar()
         .justify_end()
+        .child(draft)
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
@@ -144,10 +141,35 @@ pub fn new_pull_request_modal(
                 press_if(form.can_create(), action_click(on_action, NewPullRequestAction::Create)),
             ),
         });
+    let source = match &offer.fork {
+        Some(fork) => format!("{}:{}", fork.full_path, offer.head_branch),
+        None => offer.head_branch.clone(),
+    };
+    let header = modal_bar()
+        .child(section_title(copy::NEW_PR_TITLE))
+        .child(layout::flexible().truncate().child(muted_text(copy::pull_request_source(&source))));
     let escape = Rc::clone(on_action);
-    Some(form_modal((focus, scroll), copy::NEW_PR_TITLE, fields, footer, move |cx| {
+    Some(form_modal((focus, scroll), header, fields, footer, move |cx| {
         escape(NewPullRequestAction::Escape, cx)
     }))
+}
+
+fn people(
+    offer: &PullRequestOffer,
+    form: &NewPullRequestForm,
+    on_action: &ActionHandler<NewPullRequestAction>,
+) -> Div {
+    if !offer.repository.can_write {
+        return muted_text(copy::pull_request_people_need_write(&offer.repository.full_path));
+    }
+    let labels = match &offer.labels {
+        Ok(_) => labels(form, on_action),
+        Err(_) => muted_text(copy::NEW_PR_LABELS_UNAVAILABLE),
+    };
+    layout::row(layout::NORMAL)
+        .items_start()
+        .child(layout::flexible().child(reviewers(form, on_action)))
+        .child(layout::flexible().child(labels))
 }
 
 fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAction>) -> Div {
@@ -284,14 +306,18 @@ pub fn pull_request_text_modal(
             press_if(idle, action_click(on_action, PullRequestTextAction::Save)),
         ));
     let escape = Rc::clone(on_action);
-    Some(form_modal((focus, scroll), copy::PR_TEXT_EDIT, fields, footer, move |cx| {
-        escape(PullRequestTextAction::Escape, cx)
-    }))
+    Some(form_modal(
+        (focus, scroll),
+        modal_bar().child(section_title(copy::PR_TEXT_EDIT)),
+        fields,
+        footer,
+        move |cx| escape(PullRequestTextAction::Escape, cx),
+    ))
 }
 
 fn form_modal(
     (focus, scroll): (&FocusHandle, &ScrollHandle),
-    title: &'static str,
+    header: Div,
     fields: Div,
     footer: Div,
     escape: impl Fn(&mut App) + 'static,
@@ -304,7 +330,7 @@ fn form_modal(
             focus,
         },
         ModalSections {
-            header: modal_bar().child(section_title(title)),
+            header,
             toolbar: div(),
             body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
                 NEW_PR_SCROLL_ID,

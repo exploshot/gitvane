@@ -811,7 +811,11 @@ fn complete_hunks(change: &Change, selected: &BTreeSet<u32>, current: &[u8]) -> 
 
 fn listed_paths(repo: &Repository, base: &git2::Tree<'_>) -> Result<BTreeSet<PathBuf>> {
     let mut options = DiffOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_typechange(true);
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_typechange(true)
+        .update_index(false);
     let diff = with_filters(
         repo,
         GitEnvironmentPolicy::ScrubInherited,

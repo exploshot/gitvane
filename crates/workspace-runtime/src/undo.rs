@@ -101,7 +101,8 @@ pub(crate) fn report_missing_step(
                 (
                     slot,
                     branch.clone(),
-                    ["git", "branch", branch.as_str(), tip.as_str()].map(str::to_owned),
+                    ["gv", "branch", "create", branch.as_str(), "--start", tip.as_str()]
+                        .map(str::to_owned),
                 )
             })
         }

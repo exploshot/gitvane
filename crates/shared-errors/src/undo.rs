@@ -41,7 +41,7 @@ pub enum UndoRejection {
     #[error("the branch was kept because undo could not record its deletion: {detail}")]
     DeletionNotRecordable { detail: String },
     #[error(
-        "branch {branch} was deleted, but its undo step is incomplete; restore it with: git branch {branch} {tip}"
+        "branch {branch} was deleted, but its undo step is incomplete; restore it by creating branch {branch} at {tip}"
     )]
     DeletedWithoutUndo { branch: String, tip: String },
 }

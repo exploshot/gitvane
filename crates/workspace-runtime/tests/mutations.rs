@@ -746,7 +746,7 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
     };
     assert_eq!(
         recovery.recovery_command,
-        ["git", "branch", "unfinished-worktree", &head.id().to_string()]
+        ["gv", "branch", "create", "unfinished-worktree", "--start", &head.id().to_string()]
     );
 }
 

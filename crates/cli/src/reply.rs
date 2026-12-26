@@ -8,6 +8,7 @@ use shared_errors::{
     AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
     CONFLICT_MARKERS_CODE, CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass,
     MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
+    UndoRejection,
 };
 use shared_types::ipc_refusal::{
     IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
@@ -185,6 +186,9 @@ fn with_error_hint(error: &Error, message: String) -> String {
         }
         Error::DiscardInterrupted { id, .. } => {
             format!("{message}; `gv discard restore {id}` brings it back")
+        }
+        Error::Undo { reason: UndoRejection::DeletedWithoutUndo { branch, tip } } => {
+            format!("{message}; `gv branch create {branch} --start {tip}` restores it")
         }
         Error::Discard { reason: DiscardRejection::ForeignClone { id } } => {
             format!("{message}; `gv discard delete {id}` removes it")

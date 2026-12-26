@@ -128,7 +128,13 @@ fn write_switched_tree(
     if touched.is_empty() && conflicts.is_empty() {
         return Ok(false);
     }
-    with_locked_index(repo, |index| {
+    let restore_files = |(included, _): &(Vec<Vec<u8>>, bool)| match from_tree.as_ref() {
+        Some(from) => {
+            run_safe_checkout(repo, Some(to_tree), from, included, false, IgnoredFiles::Keep)
+        }
+        None => Ok(()),
+    };
+    let written = |index: &mut Index| {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         index_of_present_files(repo)?;
         refuse_dirty_sparse_exclusions(repo, policy, &sparse, &touched)?;
@@ -141,8 +147,9 @@ fn write_switched_tree(
             exclude_sparse_entries(repo, index, &excluded, &tracked)?;
             stage_conflicts(index, conflicts)
         })?;
-        Ok(!excluded.is_empty())
-    })
+        Ok((included, !excluded.is_empty()))
+    };
+    with_restoring_locked_index(repo, written, restore_files).map(|(_, skipped)| skipped)
 }
 
 // Every occupant under the path the target tree turns into a file must be
@@ -198,7 +205,15 @@ fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
 // worktree and the index as they were. See NGG-4248.
 fn with_locked_index<T>(
     repo: &Repository,
+    run: impl FnMut(&mut Index) -> Result<T, Error>,
+) -> Result<T, Error> {
+    with_restoring_locked_index(repo, run, |_| Ok(()))
+}
+
+fn with_restoring_locked_index<T>(
+    repo: &Repository,
     mut run: impl FnMut(&mut Index) -> Result<T, Error>,
+    restore: impl Fn(&T) -> Result<(), Error>,
 ) -> Result<T, Error> {
     let repo_path = workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
@@ -206,7 +221,13 @@ fn with_locked_index<T>(
             return Ok(IndexAttempt::Locked);
         };
         let value = run(&mut index)?;
-        lock.commit().map_err(|error| git_err(OPERATION, error))?;
+        if let Err(error) = lock.commit() {
+            let undone = index
+                .read(true)
+                .map_err(|error| git_err(OPERATION, error))
+                .and_then(|()| restore(&value));
+            return Err(crate::worktrees::with_rollback(git_err(OPERATION, error), undone));
+        }
         Ok(IndexAttempt::Complete(value))
     })
 }
@@ -1138,7 +1159,10 @@ fn present(path: &Path) -> Result<Option<std::fs::Metadata>, Error> {
     }
 }
 
-pub(crate) fn restore_sparse_flags(index: &mut Index, sparse: &SparsePatterns) -> Result<(), Error> {
+pub(crate) fn restore_sparse_flags(
+    index: &mut Index,
+    sparse: &SparsePatterns,
+) -> Result<(), Error> {
     let entries: Vec<_> = index.iter().collect();
     for mut entry in entries {
         let skip = !sparse.contains(&entry.path);

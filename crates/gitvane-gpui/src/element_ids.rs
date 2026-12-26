@@ -107,6 +107,8 @@ pub const UPDATE_SKIP_ID: &str = "update-skip";
 pub const UPDATE_PRIMARY_ID: &str = "update-primary";
 pub const UPDATE_CLOSE_ID: &str = "update-close";
 pub const UPDATE_COPY_PROFILE_ID: &str = "update-copy-profile";
+pub const UPDATE_TRY_AGAIN_ID: &str = "update-try-again";
+pub const UPDATE_GO_BACK_ID: &str = "update-go-back";
 pub const UPDATE_CHANNEL_ROW_SELECTOR: &str = "update-channel-row";
 formatted_id!(update_channel_id(index: usize) -> String, "update-channel-{index}");
 pub const UPDATE_AUTOMATIC_ID: &str = "settings-update-automatic";

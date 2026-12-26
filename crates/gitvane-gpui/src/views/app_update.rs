@@ -250,6 +250,7 @@ impl AppUpdates {
         let window = cx.active_window();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancelled);
+        let stopped = Arc::clone(&cancelled);
         let canceller: JobCanceller = Rc::new(move |_, _| stop.store(true, Ordering::SeqCst));
         let staging = run_on(&self.handle, async move {
             download_update(&ReleaseSource::github(), &request, &cancelled).await?;
@@ -262,8 +263,16 @@ impl AppUpdates {
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             staging,
             cx,
-            move |updates, staged, cx| updates.restart_into(staged, window, cx),
+            move |updates, staged, cx| match stopped.load(Ordering::SeqCst) {
+                true => updates.stop_install(cx),
+                false => updates.restart_into(staged, window, cx),
+            },
         );
+        cx.notify();
+    }
+
+    fn stop_install(&mut self, cx: &mut Context<Self>) {
+        self.installing = false;
         cx.notify();
     }
 
@@ -425,7 +434,7 @@ pub fn finish_install(data_dir: &Path, cx: &App) {
     let Some(PendingInstall(update)) = cx.try_global::<PendingInstall>() else {
         return;
     };
-    if let Err(error) = swap_update(data_dir, update, std::process::id()) {
+    if let Err(error) = swap_update(&MacTools, data_dir, update, std::process::id()) {
         let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
         if let Err(lost) = keep_notice(data_dir, &notice) {
             tracing::error!(%error, %lost, "the failed update could not be recorded");

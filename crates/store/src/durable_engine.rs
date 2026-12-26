@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
@@ -17,20 +17,42 @@ use crate::sql::subjects::STORE_SUBJECT;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
 pub const DURABLE_FORMAT: u32 = ENGINE_FORMAT;
-const REPLACED_SUFFIX: &str = ".after-failed-update";
+const RESTORING_SUFFIX: &str = ".restoring";
+const NOT_RESTORED: &str = "store copy not restored";
 
-pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()> {
-    registry_open(&app_data_dir.join(DURABLE_ENGINE_FILE_NAME))?.copy_to(destination)
+fn durable_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(DURABLE_ENGINE_FILE_NAME)
 }
 
-pub fn restore_durable_store(app_data_dir: &Path, copy: &Path) -> Result<()> {
-    let current = app_data_dir.join(DURABLE_ENGINE_FILE_NAME);
-    let mut replaced = current.clone().into_os_string();
-    replaced.push(REPLACED_SUFFIX);
-    let failed = |_| store_failure("restore", STORE_SUBJECT, "store copy not restored");
-    fs::rename(&current, replaced).map_err(failed)?;
-    fs::remove_file(format_marker_path(&current)).map_err(failed)?;
-    fs::rename(copy, &current).map_err(failed)
+pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()> {
+    registry_open(&durable_path(app_data_dir))?.copy_to(destination)
+}
+
+pub fn durable_store_is_newer(app_data_dir: &Path) -> Result<bool> {
+    let stored = stored_engine_format(&durable_path(app_data_dir))?;
+    Ok(stored.is_some_and(|format| format > ENGINE_FORMAT))
+}
+
+pub fn durable_store_holders(app_data_dir: &Path) -> Result<Vec<u32>> {
+    let peers = PeerDirectory::beside(&durable_path(app_data_dir)).read()?;
+    Ok(peers.into_iter().map(|peer| peer.process_id).collect())
+}
+
+pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) -> Result<()> {
+    let failed = |_| store_failure("restore", STORE_SUBJECT, NOT_RESTORED);
+    let current = durable_path(app_data_dir);
+    let marker = format_marker_path(&current);
+    let mut staging = current.clone().into_os_string();
+    staging.push(RESTORING_SUFFIX);
+    fs::copy(copy, &staging).map_err(failed)?;
+    File::open(&staging).and_then(|file| file.sync_all()).map_err(failed)?;
+    fs::create_dir_all(backup).map_err(failed)?;
+    fs::hard_link(&current, durable_path(backup)).map_err(failed)?;
+    if marker.try_exists().map_err(failed)? {
+        fs::rename(&marker, format_marker_path(&durable_path(backup))).map_err(failed)?;
+    }
+    fs::rename(&staging, &current).map_err(failed)?;
+    File::open(app_data_dir).and_then(|folder| folder.sync_all()).map_err(failed)
 }
 
 type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;

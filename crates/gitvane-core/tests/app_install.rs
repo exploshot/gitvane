@@ -1,16 +1,18 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use gitvane_core::app_install::{
-    APP_IDENTIFIER, BundleInfo, BundleTools, Starting, Startup, UpdateRequest, download_update,
-    recover_update, stage_update,
+    BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
+    go_back_to_copy, recover_update, stage_update, start_failed, take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
+use store::APP_IDENTIFIER;
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 
 const IMAGE: &[u8] = b"image";
 
@@ -64,6 +66,10 @@ impl BundleTools for FakeTools {
     fn launch(&self, _: &Path) -> Result<()> {
         Ok(())
     }
+
+    fn process_name(&self, _: u32) -> Result<String> {
+        Ok("gv".to_owned())
+    }
 }
 
 fn request(folder: &Path, installed_tag: &str) -> std::io::Result<UpdateRequest> {
@@ -99,27 +105,130 @@ fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn a_start_after_a_crash_finishes_the_swap_then_restores_the_old_app()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let folder = tempfile::tempdir()?;
-    let app = folder.path().join("GitVane.app");
-    let staged = folder.path().join(".GitVane.update.app");
-    for (bundle, content) in [(&app, "new"), (&staged, "old")] {
-        fs::create_dir_all(bundle)?;
-        fs::write(bundle.join("content"), content)?;
+type Outcome = std::result::Result<(), Box<dyn std::error::Error>>;
+
+struct Installed {
+    folder: tempfile::TempDir,
+    app: PathBuf,
+}
+
+impl Installed {
+    fn new(app_content: &str, staged_content: &str) -> std::io::Result<Self> {
+        let folder = tempfile::tempdir()?;
+        let app = folder.path().join("GitVane.app");
+        let staged = folder.path().join(".GitVane.update.app");
+        for (bundle, content) in [(&app, app_content), (&staged, staged_content)] {
+            fs::create_dir_all(bundle)?;
+            fs::write(bundle.join("content"), content)?;
+        }
+        let work = folder.path().join("updates");
+        fs::create_dir_all(&work)?;
+        let record =
+            serde_json::json!({ "app": app, "version": "0.2.0", "process": 0, "starts": 0 });
+        fs::write(work.join("record.json"), record.to_string())?;
+        Ok(Self { folder, app })
     }
-    let work = folder.path().join("updates");
-    fs::create_dir_all(&work)?;
-    let record = serde_json::json!({
-        "app": app, "version": "0.2.0", "store_format": u32::MAX, "waits_for": 0, "launching": null
-    });
-    fs::write(work.join("record.json"), record.to_string())?;
-    let start = |process| Starting { data: folder.path(), app: &app, tag: "v0.2.0", process };
-    assert_eq!(recover_update(&start(u32::MAX))?, Startup::Continue);
-    assert!(folder.path().join(".GitVane.previous.app").exists() && !staged.exists());
-    assert_eq!(recover_update(&start(1))?, Startup::Restored(app.clone()));
-    assert_eq!(fs::read_to_string(app.join("content"))?, "old");
+
+    fn start<'a>(&'a self, tag: &'a str) -> Starting<'a> {
+        Starting { data: self.folder.path(), app: &self.app, tag, process: u32::MAX }
+    }
+
+    fn content(&self) -> std::io::Result<String> {
+        fs::read_to_string(self.app.join("content"))
+    }
+
+    fn recorded(&self) -> bool {
+        self.folder.path().join("updates/record.json").exists()
+    }
+
+    fn write_store(&self, format: u32) -> std::io::Result<()> {
+        let data = self.folder.path();
+        fs::write(data.join("durable.engine.redb"), "new store")?;
+        fs::write(data.join("durable.engine.redb.format"), format.to_string())?;
+        fs::write(data.join("updates/store-before-update.redb"), "old store")
+    }
+}
+
+#[test]
+fn a_crash_before_the_exchange_leaves_the_old_app_and_no_record() -> Outcome {
+    let installed = Installed::new("old", "new")?;
+    assert_eq!(recover_update(&installed.start("v0.1.0"))?, Startup::Continue);
+    assert_eq!(installed.content()?, "old");
+    assert!(!installed.recorded() && !installed.folder.path().join(".GitVane.update.app").exists());
+    assert_eq!(take_notice(installed.folder.path())?, None);
+    Ok(())
+}
+
+#[test]
+fn the_old_app_comes_back_only_after_two_starts_without_a_window() -> Outcome {
+    let installed = Installed::new("new", "old")?;
+    let new = installed.start("v0.2.0");
+    assert_eq!(recover_update(&new)?, Startup::Continue);
+    assert!(installed.folder.path().join(".GitVane.previous.app").exists());
+    assert_eq!(recover_update(&new)?, Startup::Continue);
+    assert_eq!(recover_update(&new)?, Startup::Restored(installed.app.clone()));
+    assert_eq!(installed.content()?, "old");
+    assert_eq!(recover_update(&installed.start("v0.1.0"))?, Startup::Continue);
+    assert!(!installed.recorded());
+    let notice = UpdateNotice::DidNotStart { version: "0.2.0".to_owned() };
+    assert_eq!(take_notice(installed.folder.path())?, Some(notice));
+    Ok(())
+}
+
+#[test]
+fn a_busy_store_does_not_count_and_a_start_error_puts_back_at_once() -> Outcome {
+    let installed = Installed::new("new", "old")?;
+    let new = installed.start("v0.2.0");
+    let busy = Error::StoreBusy { operation: "open", table: "engine".to_owned() };
+    for _ in 0..3 {
+        assert_eq!(recover_update(&new)?, Startup::Continue);
+        assert_eq!(start_failed(&new, &busy)?, Startup::Continue);
+    }
+    assert_eq!(installed.content()?, "new");
+    let broken = Error::Validation { reason: "broken".to_owned() };
+    assert_eq!(start_failed(&new, &broken)?, Startup::Restored(installed.app.clone()));
+    assert_eq!(installed.content()?, "old");
+    Ok(())
+}
+
+#[test]
+fn a_raised_format_waits_for_a_choice_and_keeps_both_stores() -> Outcome {
+    let installed = Installed::new("old", "new")?;
+    fs::rename(
+        installed.folder.path().join(".GitVane.update.app"),
+        installed.folder.path().join(".GitVane.previous.app"),
+    )?;
+    installed.write_store(u32::MAX)?;
+    let old = installed.start("v0.1.0");
+    assert!(matches!(recover_update(&old)?, Startup::Blocked { .. }));
+    try_update_again(&old)?;
+    assert_eq!(installed.content()?, "new");
+    try_update_again(&old)?;
+    let tools = FakeTools { identifier: APP_IDENTIFIER, full_disk: false };
+    go_back_to_copy(&tools, &old)?;
+    let data = installed.folder.path();
+    assert_eq!(fs::read_to_string(data.join("durable.engine.redb"))?, "old store");
+    let kept = fs::read_dir(data)?
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path().join("durable.engine.redb"))
+        .find(|path| path.exists())
+        .ok_or("no backup folder")?;
+    assert_eq!(fs::read_to_string(kept)?, "new store");
+    assert!(!installed.recorded());
+    Ok(())
+}
+
+#[test]
+fn a_store_held_by_another_process_stops_going_back() -> Outcome {
+    let installed = Installed::new("old", "new")?;
+    let data = installed.folder.path();
+    let held = Engine::open(&data.join("durable.engine.redb"), DEFAULT_COMMIT_LIMITS)?;
+    fs::write(data.join("updates/store-before-update.redb"), "old store")?;
+    let tools = FakeTools { identifier: APP_IDENTIFIER, full_disk: false };
+    let refused = go_back_to_copy(&tools, &installed.start("v0.1.0"));
+    assert!(refused.is_err_and(|error| error.to_string().contains("gv (")));
+    assert!(installed.recorded());
+    drop(held);
     Ok(())
 }
 
@@ -129,8 +238,8 @@ async fn a_cut_download_leaves_no_file() -> std::result::Result<(), Box<dyn std:
     let address = listener.local_addr()?;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut stream, _) = listener.accept()?;
-        let mut asked = [0_u8; 1024];
-        stream.read(&mut asked)?;
+        let mut asked = [0_u8; 16];
+        stream.read_exact(&mut asked)?;
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\ncut")
     });
     let source = ReleaseSource {

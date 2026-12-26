@@ -18,6 +18,7 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
 use crate::shortcuts::Platform;
+use crate::views::withdraw_install;
 
 actions!(gitvane, [QuitApplication]);
 
@@ -279,6 +280,7 @@ where
             match outcome {
                 Ok(()) => cx.update(|cx| terminate(cx)),
                 Err(error) => {
+                    cx.update(withdraw_install);
                     let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {
                         gate.force();
                         terminate(cx)

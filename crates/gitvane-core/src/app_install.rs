@@ -4,21 +4,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use providers::app_releases::{ReleaseSource, download_release_file};
-use rustix::fs::{Access, CWD, RenameFlags, StatVfsMountFlags, access, renameat_with, statvfs};
-use rustix::process::{Pid, test_kill_process};
+use rustix::fs::{
+    Access, CWD, FlockOperation, RenameFlags, StatVfsMountFlags, access, flock, renameat_with,
+    statvfs,
+};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::child_environment::command;
-use store::{DURABLE_FORMAT, copy_durable_store, restore_durable_store};
+use store::{
+    APP_IDENTIFIER, copy_durable_store, durable_store_holders, durable_store_is_newer,
+    restore_durable_store,
+};
 
 use crate::app_update::tag_version;
 
-pub const APP_IDENTIFIER: &str = "dev.gitvane.app";
 pub const UPDATES_DIRECTORY: &str = "updates";
 const DISK_IMAGE: &str = "GitVane.dmg";
 const CHECKSUMS: &str = "SHA256SUMS";
@@ -29,6 +34,10 @@ const MOUNT_DIRECTORY: &str = "mount";
 const STORE_COPY: &str = "store-before-update.redb";
 const RECORD_FILE: &str = "record.json";
 const RECORD_STAGING: &str = "record.json.new";
+const BACKUP_PREFIX: &str = "store-before-going-back-";
+const LOCK_FILE: &str = ".GitVane.update.lock";
+const DAEMON_NAME: &str = "gitvane-daemon";
+const FAILED_STARTS: u32 = 2;
 const NOTICE_FILE: &str = "notice.json";
 const MAX_IMAGE_BYTES: u64 = 600 * 1024 * 1024;
 const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
@@ -46,6 +55,7 @@ const CODESIGN: &str = "/usr/bin/codesign";
 const PLUTIL: &str = "/usr/bin/plutil";
 const DITTO: &str = "/usr/bin/ditto";
 const OPEN: &str = "/usr/bin/open";
+const PS: &str = "/bin/ps";
 
 const NOT_NEWER: &str = "the update is not newer than this version";
 const NO_CHECKSUM: &str = "SHA256SUMS does not list the disk image";
@@ -56,6 +66,9 @@ const WRONG_PROCESSOR: &str = "the downloaded app is not made for this processor
 const TOOL_FAILED: &str = "a macOS tool failed";
 const FILES_FAILED: &str = "the update files could not be changed";
 const RECORD_UNREADABLE: &str = "the update record could not be read";
+const ALREADY_INSTALLING: &str = "another GitVane is installing an update";
+const STORE_IN_USE: &str = "close these first, they use your GitVane data";
+const NOTHING_TO_GO_BACK: &str = "there is no update to go back from";
 
 fn refused(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -107,6 +120,7 @@ pub trait BundleTools: Send + Sync {
     fn verify_signature(&self, app: &Path) -> Result<()>;
     fn copy(&self, from: &Path, to: &Path) -> Result<()>;
     fn launch(&self, app: &Path) -> Result<()>;
+    fn process_name(&self, process: u32) -> Result<String>;
 }
 
 pub struct MacTools;
@@ -155,6 +169,11 @@ impl BundleTools for MacTools {
     fn launch(&self, app: &Path) -> Result<()> {
         run(command(OPEN).arg("-n").arg(app)).map(drop)
     }
+
+    fn process_name(&self, process: u32) -> Result<String> {
+        let path = run(command(PS).args(["-o", "comm=", "-p", &process.to_string()]))?;
+        Ok(path.rsplit('/').take(1).collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +217,61 @@ fn remove_if_present(path: &Path) -> Result<()> {
     match removed {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(files(error)),
         _ => Ok(()),
+    }
+}
+
+fn lock_install(app: &Path) -> Result<File> {
+    let lock = File::create(sibling(app, LOCK_FILE)?).map_err(files)?;
+    flock(&lock, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|_| refused(ALREADY_INSTALLING))?;
+    Ok(lock)
+}
+
+fn signal(process: u32) -> Option<Pid> {
+    i32::try_from(process).ok().and_then(Pid::from_raw)
+}
+
+fn alive(process: u32) -> bool {
+    signal(process).is_some_and(|process| test_kill_process(process).is_ok())
+}
+
+fn wait_for_exit(process: u32) {
+    for _ in 0..PREVIOUS_EXIT_POLLS {
+        if !alive(process) {
+            break;
+        }
+        thread::sleep(PREVIOUS_EXIT_POLL);
+    }
+}
+
+fn other_holders(data: &Path, process: u32) -> Result<Vec<u32>> {
+    let mut holders = durable_store_holders(data)?;
+    holders.retain(|holder| *holder != process);
+    Ok(holders)
+}
+
+fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<()> {
+    let holders = other_holders(data, process)?;
+    if holders.is_empty() {
+        return Ok(());
+    }
+    let mut names = Vec::new();
+    for holder in holders {
+        let name = tools.process_name(holder)?;
+        match signal(holder) {
+            Some(daemon) if name == DAEMON_NAME => {
+                kill_process(daemon, Signal::USR1).map_err(|error| files(error.into()))?;
+                wait_for_exit(holder);
+            }
+            Some(_) | None => {}
+        }
+        if other_holders(data, process)?.contains(&holder) {
+            names.push(format!("{name} ({holder})"));
+        }
+    }
+    match names.is_empty() {
+        true => Ok(()),
+        false => Err(refused(&format!("{STORE_IN_USE}: {}", names.join(", ")))),
     }
 }
 
@@ -278,8 +352,12 @@ fn require_bundle(tools: &dyn BundleTools, app: &Path, request: &UpdateRequest) 
 pub fn stage_update(tools: &dyn BundleTools, request: UpdateRequest) -> Result<StagedUpdate> {
     request.require_newer()?;
     require_checksum(&request.work)?;
+    let _alone = lock_install(&request.app)?;
     let staged = sibling(&request.app, STAGED_APP)?;
     let mount = request.work.join(MOUNT_DIRECTORY);
+    if mount.join(IMAGE_APP).try_exists().map_err(files)? {
+        tools.detach(&mount)?;
+    }
     fs::create_dir_all(&mount).map_err(files)?;
     tools.attach(&request.work.join(DISK_IMAGE), &mount)?;
     let image_app = mount.join(IMAGE_APP);
@@ -301,9 +379,8 @@ pub fn stage_update(tools: &dyn BundleTools, request: UpdateRequest) -> Result<S
 struct UpdateRecord {
     app: PathBuf,
     version: String,
-    store_format: u32,
-    waits_for: u32,
-    launching: Option<u32>,
+    process: u32,
+    starts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,40 +412,39 @@ fn exchange(one: &Path, other: &Path) -> Result<()> {
     renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).map_err(|error| files(error.into()))
 }
 
-pub fn swap_update(data: &Path, update: &StagedUpdate, process: u32) -> Result<()> {
+pub fn swap_update(
+    tools: &dyn BundleTools,
+    data: &Path,
+    update: &StagedUpdate,
+    process: u32,
+) -> Result<()> {
     let UpdateRequest { work, app, version, .. } = &update.request;
+    let _alone = lock_install(app)?;
     update.request.require_newer()?;
+    require_bundle(tools, &update.staged, &update.request)?;
+    require_store_free(tools, data, process)?;
     let previous = sibling(app, PREVIOUS_APP)?;
     let store_copy = work.join(STORE_COPY);
     remove_if_present(&store_copy)?;
     copy_durable_store(data, &store_copy)?;
     remove_if_present(&previous)?;
-    let record = UpdateRecord {
-        app: app.clone(),
-        version: version.clone(),
-        store_format: DURABLE_FORMAT,
-        waits_for: process,
-        launching: None,
-    };
+    let record = UpdateRecord { app: app.clone(), version: version.clone(), process, starts: 0 };
     write_json(work, RECORD_FILE, &record)?;
     if let Err(error) = exchange(&update.staged, app) {
         remove_if_present(&work.join(RECORD_FILE))?;
         return Err(error);
     }
-    fs::rename(&update.staged, previous).map_err(files)
-}
-
-fn alive(process: u32) -> bool {
-    i32::try_from(process)
-        .ok()
-        .and_then(Pid::from_raw)
-        .is_some_and(|process| test_kill_process(process).is_ok())
+    if let Err(error) = fs::rename(&update.staged, previous) {
+        tracing::warn!(%error, "the next start moves the previous app aside");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Startup {
     Continue,
     Restored(PathBuf),
+    Blocked { copied: SystemTime },
 }
 
 pub struct Starting<'a> {
@@ -378,49 +454,105 @@ pub struct Starting<'a> {
     pub process: u32,
 }
 
+impl Starting<'_> {
+    fn work(&self) -> PathBuf {
+        self.data.join(UPDATES_DIRECTORY)
+    }
+
+    fn record(&self) -> Result<Option<UpdateRecord>> {
+        let record = read_json::<UpdateRecord>(&self.work(), RECORD_FILE)?;
+        Ok(record.filter(|record| record.app == self.app))
+    }
+
+    fn runs(&self, record: &UpdateRecord) -> bool {
+        self.tag == format!("v{}", record.version)
+    }
+
+    fn save(&self, record: &UpdateRecord) -> Result<()> {
+        write_json(&self.work(), RECORD_FILE, record)
+    }
+
+    fn forget(&self) -> Result<()> {
+        remove_if_present(&self.work().join(RECORD_FILE))
+    }
+
+    fn put_back(&self) -> Result<Startup> {
+        exchange(&sibling(self.app, PREVIOUS_APP)?, self.app)?;
+        Ok(Startup::Restored(self.app.to_path_buf()))
+    }
+
+    fn resume_previous(&self, record: UpdateRecord) -> Result<Startup> {
+        if durable_store_is_newer(self.data)? {
+            let copy = self.work().join(STORE_COPY);
+            let copied = fs::metadata(copy).and_then(|found| found.modified()).map_err(files)?;
+            return Ok(Startup::Blocked { copied });
+        }
+        remove_if_present(&sibling(self.app, STAGED_APP)?)?;
+        if record.starts > 0 {
+            let notice = UpdateNotice::DidNotStart { version: record.version };
+            write_json(&self.work(), NOTICE_FILE, &notice)?;
+        }
+        self.forget()?;
+        Ok(Startup::Continue)
+    }
+}
+
 pub fn recover_update(start: &Starting<'_>) -> Result<Startup> {
-    let work = start.data.join(UPDATES_DIRECTORY);
-    let Some(mut record) = read_json::<UpdateRecord>(&work, RECORD_FILE)? else {
+    let Some(mut record) = start.record()? else {
         return Ok(Startup::Continue);
     };
-    if record.app != start.app {
-        return Ok(Startup::Continue);
+    if !start.runs(&record) {
+        return start.resume_previous(record);
     }
     let staged = sibling(start.app, STAGED_APP)?;
     let previous = sibling(start.app, PREVIOUS_APP)?;
-    if start.tag != format!("v{}", record.version) {
-        remove_if_present(&staged)?;
-        remove_if_present(&work.join(RECORD_FILE))?;
-        return Ok(Startup::Continue);
-    }
-    if staged.exists() && !previous.exists() {
+    if staged.try_exists().map_err(files)? && !previous.try_exists().map_err(files)? {
         fs::rename(&staged, &previous).map_err(files)?;
     }
-    match record.launching {
-        Some(process) if alive(process) => Ok(Startup::Continue),
-        Some(_) => {
-            exchange(&previous, start.app)?;
-            remove_if_present(&previous)?;
-            if record.store_format < DURABLE_FORMAT {
-                restore_durable_store(start.data, &work.join(STORE_COPY))?;
-            }
-            let notice = UpdateNotice::DidNotStart { version: record.version };
-            write_json(&work, NOTICE_FILE, &notice)?;
-            remove_if_present(&work.join(RECORD_FILE))?;
-            Ok(Startup::Restored(start.app.to_path_buf()))
-        }
-        None => {
-            for _ in 0..PREVIOUS_EXIT_POLLS {
-                if !alive(record.waits_for) {
-                    break;
-                }
-                thread::sleep(PREVIOUS_EXIT_POLL);
-            }
-            record.launching = Some(start.process);
-            write_json(&work, RECORD_FILE, &record)?;
-            Ok(Startup::Continue)
-        }
+    if record.starts == 0 {
+        wait_for_exit(record.process);
+    } else if alive(record.process) {
+        return Ok(Startup::Continue);
     }
+    if record.starts >= FAILED_STARTS {
+        return start.put_back();
+    }
+    record.starts += 1;
+    record.process = start.process;
+    start.save(&record)?;
+    Ok(Startup::Continue)
+}
+
+pub fn start_failed(start: &Starting<'_>, error: &Error) -> Result<Startup> {
+    let Some(mut record) = start.record()?.filter(|record| start.runs(record)) else {
+        return Ok(Startup::Continue);
+    };
+    if matches!(error, Error::StoreBusy { .. }) {
+        record.starts = record.starts.saturating_sub(1);
+        start.save(&record)?;
+        return Ok(Startup::Continue);
+    }
+    record.starts = FAILED_STARTS;
+    start.save(&record)?;
+    start.put_back()
+}
+
+pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
+    let mut record = start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    let previous = sibling(start.app, PREVIOUS_APP)?;
+    record.starts = 0;
+    record.process = start.process;
+    start.save(&record)?;
+    exchange(&previous, start.app)
+}
+
+pub fn go_back_to_copy(tools: &dyn BundleTools, start: &Starting<'_>) -> Result<()> {
+    start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    require_store_free(tools, start.data, start.process)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused(FILES_FAILED))?;
+    let backup = start.data.join(format!("{BACKUP_PREFIX}{}", now.as_secs()));
+    restore_durable_store(start.data, &start.work().join(STORE_COPY), &backup)?;
+    start.forget()
 }
 
 pub fn confirm_update(data: &Path, tag: &str) -> Result<()> {

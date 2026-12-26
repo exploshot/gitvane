@@ -47,7 +47,7 @@ pub fn update_last_checked(age: &str, outcome: Option<&str>) -> String {
 }
 pub const UPDATE_INSTALL: &str = "Install and restart";
 pub const UPDATE_HOW_INSTALL: &str = "GitVane downloads the new version, checks it against SHA256SUMS, \
-     replaces the app and starts it again. Your saved data is copied first.";
+     replaces the app and starts it again. Your GitVane settings and records are copied first.";
 pub const UPDATE_UNSIGNED_NOTE: &str = "Releases are not signed by a developer yet: macOS does not \
      check the update itself, and it asks for keychain access again afterwards.";
 pub const UPDATE_BLOCKED_NOT_BUNDLE: &str = "This copy is not an app bundle, so it cannot replace \
@@ -62,3 +62,11 @@ pub const JOB_DOWNLOADING_UPDATE: &str = "Downloading the new version";
 pub const UPDATE_INSTALL_FAILED: &str = "The new version could not be installed";
 pub const UPDATE_DID_NOT_START: &str =
     "The update did not start. The previous version was restored.";
+pub const UPDATE_BLOCKED_TITLE: &str = "The update did not start";
+pub const UPDATE_BLOCKED_TEXT: &str = "The new version changed your saved GitVane data, so this \
+     version cannot read it. Your repositories are not affected.";
+pub const UPDATE_TRY_AGAIN: &str = "Try the new version again";
+
+pub fn update_go_back(copied: &str) -> String {
+    format!("Go back to the copy from {copied}")
+}

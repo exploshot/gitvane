@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use gitvane_core::app_install::{
-    APP_IDENTIFIER, BundleTools, MacTools, Starting, Startup, confirm_update, install_place,
-    recover_update,
+    BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
+    start_failed,
 };
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
@@ -40,14 +41,14 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::views::{finish_install, report_install_outcome};
+use gitvane_gpui::views::{UpdateRecovery, finish_install, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use store::open_app_sql_store;
+use store::{APP_IDENTIFIER, open_app_sql_store};
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
@@ -84,21 +85,61 @@ fn fail(stage: &str, error: impl Display) -> ! {
     std::process::exit(EXIT_STARTUP_FAILURE)
 }
 
-fn recover_started_update(data_dir: &Path) -> Result<Startup> {
+fn started_bundle() -> Result<Option<(PathBuf, &'static str)>> {
     let Some(tag) = RELEASE_TAG else {
-        return Ok(Startup::Continue);
+        return Ok(None);
     };
     let executable =
         std::env::current_exe().map_err(|error| Error::Validation { reason: error.to_string() })?;
-    match install_place(&executable) {
-        Ok(app) => recover_update(&Starting {
-            data: data_dir,
-            app: &app,
-            tag,
-            process: std::process::id(),
-        }),
-        Err(_) => Ok(Startup::Continue),
+    Ok(install_place(&executable).ok().map(|app| (app, tag)))
+}
+
+fn update_startup(
+    data_dir: &Path,
+    step: impl FnOnce(&Starting<'_>) -> Result<Startup>,
+) -> Result<Startup> {
+    match started_bundle()? {
+        Some((app, tag)) => {
+            step(&Starting { data: data_dir, app: &app, tag, process: std::process::id() })
+        }
+        None => Ok(Startup::Continue),
     }
+}
+
+fn fail_start(data_dir: &Path, stage: &str, error: Error) -> ! {
+    let recovered = update_startup(data_dir, |start| start_failed(start, &error));
+    let relaunched = recovered.and_then(|startup| match startup {
+        Startup::Restored(app) => MacTools.launch(&app),
+        Startup::Continue | Startup::Blocked { .. } => Ok(()),
+    });
+    if let Err(lost) = relaunched {
+        tracing::error!(%lost, "the previous version could not be restored");
+    }
+    fail(stage, error)
+}
+
+fn offer_update_recovery(data_dir: PathBuf, copied: SystemTime) {
+    let bundle = match started_bundle() {
+        Ok(Some(bundle)) => bundle,
+        Ok(None) => return,
+        Err(error) => fail(STAGE_WINDOW, error),
+    };
+    application().with_assets(IconAssets).run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        theme::apply(&Default::default(), cx);
+        let (app, tag) = bundle;
+        let opened = cx.open_window(WindowOptions::default(), |window, cx| {
+            window.on_window_should_close(cx, |_, cx| {
+                cx.quit();
+                true
+            });
+            cx.new(|_| UpdateRecovery::new(data_dir, app, tag, copied))
+        });
+        match opened {
+            Ok(_window) => cx.activate(true),
+            Err(error) => fail(STAGE_WINDOW, error),
+        }
+    });
 }
 
 fn main() {
@@ -132,18 +173,19 @@ fn main() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),
     };
-    let update_failure = match recover_started_update(&data_dir) {
+    let update_failure = match update_startup(&data_dir, recover_update) {
         Ok(Startup::Continue) => None,
         Ok(Startup::Restored(app)) => match MacTools.launch(&app) {
             Ok(()) => return,
             Err(error) => fail(STAGE_WINDOW, error),
         },
+        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, copied),
         Err(error) => Some(error),
     };
     let update_data_dir = data_dir.clone();
     let store = match open_app_sql_store(&data_dir) {
         Ok(store) => Arc::new(store),
-        Err(error) => fail(STAGE_STORE, error),
+        Err(error) => fail_start(&data_dir, STAGE_STORE, error),
     };
     let (left_pointers, mut left_pointer_inbox) = tokio::sync::mpsc::unbounded_channel();
     let lfs_accounts = Arc::clone(&store);

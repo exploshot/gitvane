@@ -1649,6 +1649,8 @@ pub fn parse_issue_preview(
         priority,
         assignees,
         labels,
+        more_assignees: false,
+        more_labels: false,
         due_date_millis: jira_due_date(fields)?,
         resolved_at_millis: optional_timestamp(fields, "resolutiondate")?,
         description_excerpt: description

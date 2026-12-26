@@ -245,6 +245,8 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             priority: None,
             assignees: vec![],
             labels: vec![],
+            more_assignees: false,
+            more_labels: false,
             due_date_millis: None,
             resolved_at_millis: None,
             description_excerpt: None,

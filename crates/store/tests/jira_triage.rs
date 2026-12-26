@@ -51,6 +51,8 @@ fn issue() -> TrackerIssuePreview {
         priority: None,
         assignees: vec![],
         labels: vec![],
+        more_assignees: false,
+        more_labels: false,
         due_date_millis: None,
         resolved_at_millis: None,
         description_excerpt: Some("Cached body".into()),

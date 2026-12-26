@@ -484,7 +484,7 @@ fn seen_at(repo: &Repository, path: &Path) -> Result<Seen, Error> {
     Ok(Some((is_link, is_executable, id)))
 }
 
-fn move_aside(path: &Path, copy: &Path) -> std::io::Result<()> {
+pub(crate) fn move_aside(path: &Path, copy: &Path) -> std::io::Result<()> {
     match fs::rename(path, copy) {
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
             copy_entry(path, copy)?;
@@ -651,7 +651,7 @@ fn remove_written(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn replace_entry(saved: &Path, path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_entry(saved: &Path, path: &Path) -> std::io::Result<()> {
     let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     match fs::symlink_metadata(path) {

@@ -54,6 +54,7 @@ const LABEL_PREFIX: &str = "refs/rewritten/";
 const HEAD_BEFORE: &str = "gitvane-head-before";
 const APPLY_ORIGIN: &str = "gitvane-apply-origin";
 const FINISHED_MARKER: &str = "gitvane-finished";
+const ALREADY_FINISHED: &str = "the rebase is already finished; continue to close it";
 const UPDATED_REF_SUBJECT: &str = "rewritten during rebase";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const DEFAULT_TODO_COMMENT: &str = "#";
@@ -197,10 +198,10 @@ pub(crate) fn start(
     if let Err(error) =
         tree_switch::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)
     {
-        if files.read("autostash")?.is_none() {
-            return Err(crate::worktrees::with_rollback(error, files.remove_all()));
-        }
-        return Err(error);
+        return Err(crate::worktrees::with_rollback(
+            error,
+            finish_cleanup(repo, policy, DIRECTORY, AutostashFile::Rebase),
+        ));
     }
     let action = request.action.to_owned();
     let session = Session { repo, policy, files, action };
@@ -237,7 +238,7 @@ pub(crate) fn resume(
         // NGG-4248 / NGG-4423: finish() already ran before an earlier crash;
         // redo only the autostash-and-remove tail below, not the stop
         // checks meant for a step still in progress.
-        finish_cleanup(repo, policy)?;
+        finish_cleanup(repo, policy, DIRECTORY, AutostashFile::Rebase)?;
         change.complete();
         return Ok(());
     }
@@ -266,6 +267,14 @@ pub(crate) fn abort(
     let files = StateDirectory::open(repo, directory);
     let original = read_oid(&files, "orig-head")?;
     let name = read_text(&files, "head-name")?;
+    let from =
+        if directory == DIRECTORY { AutostashFile::Rebase } else { AutostashFile::ApplyRebase };
+    if files.read(FINISHED_MARKER)?.is_some() {
+        if head(repo)? != original {
+            return Err(failure(ALREADY_FINISHED));
+        }
+        return end_abort(repo, policy, directory, from);
+    }
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
         // NGG-4248 review C L5: a failed exec can dirty the tree before any
         // commit moves HEAD; discard it the same way the general abort path
@@ -297,15 +306,21 @@ pub(crate) fn abort(
     )?;
     session.cleanup_labels()?;
     remove_worktree_ref(repo, policy, WorktreeRef::RebaseHead)?;
+    session.files.write(FINISHED_MARKER, b"")?;
     drop(session);
-    let from =
-        if directory == DIRECTORY { AutostashFile::Rebase } else { AutostashFile::ApplyRebase };
-    let result = apply_autostash(repo, policy, from)?;
-    StateDirectory::open(repo, directory).remove_all()?;
-    remove_branch_state(repo, policy)?;
-    report_autostash(result)?;
+    end_abort(repo, policy, directory, from)?;
     change.complete();
     Ok(())
+}
+
+fn end_abort(
+    repo: &mut Repository,
+    policy: GitEnvironmentPolicy,
+    directory: &str,
+    from: AutostashFile,
+) -> Result<(), Error> {
+    remove_branch_state(repo, policy)?;
+    finish_cleanup(repo, policy, directory, from)
 }
 
 fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
@@ -420,7 +435,7 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
         };
         if session.files.read(FINISHED_MARKER)?.is_some() {
             drop(session);
-            return finish_cleanup(repo, policy);
+            return finish_cleanup(repo, policy, DIRECTORY, AutostashFile::Rebase);
         }
         let bytes = required(&session.files, TODO)?;
         let lines = todo::parse(&bytes, &todo_comment(session.repo, &bytes)?)?;
@@ -429,7 +444,7 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             let unmoved = session.finish()?;
             session.files.write(FINISHED_MARKER, b"")?;
             drop(session);
-            finish_cleanup(repo, policy)?;
+            finish_cleanup(repo, policy, DIRECTORY, AutostashFile::Rebase)?;
             change.complete();
             if !unmoved.is_empty() {
                 return Err(failure(&format!("{UNMOVED_REFS}: {}", unmoved.join(", "))));
@@ -1524,9 +1539,14 @@ fn commit_change(repo: &Repository, oid: Oid) -> Result<Option<ChangeId>, Error>
 // NGG-4248 / NGG-4423: shared tail for a normal finish and for resuming
 // after a crash between writing FINISHED_MARKER and this call running;
 // apply_autostash no-ops once its own state file is gone, never twice.
-fn finish_cleanup(repo: &mut Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
-    let result = apply_autostash(repo, policy, AutostashFile::Rebase)?;
-    StateDirectory::open(repo, DIRECTORY).remove_all()?;
+fn finish_cleanup(
+    repo: &mut Repository,
+    policy: GitEnvironmentPolicy,
+    directory: &str,
+    from: AutostashFile,
+) -> Result<(), Error> {
+    let result = apply_autostash(repo, policy, from)?;
+    StateDirectory::open(repo, directory).remove_all()?;
     report_autostash(result)
 }
 
@@ -1607,10 +1627,7 @@ fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<(Oid, Oid)>, Error> {
         let target = parse_oid(target.as_bytes())?;
         let matched = match by_source.get(&source) {
             Some(&index) => vec![index],
-            None => match by_target.remove(&source) {
-                Some(indexes) => indexes,
-                None => Vec::new(),
-            },
+            None => by_target.remove(&source).into_iter().flatten().collect(),
         };
         if matched.is_empty() {
             let index = entries.len();

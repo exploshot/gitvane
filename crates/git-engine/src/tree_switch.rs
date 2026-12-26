@@ -132,17 +132,15 @@ fn write_switched_tree(
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         index_of_present_files(repo)?;
         refuse_dirty_sparse_exclusions(repo, policy, &sparse, &touched)?;
-        // Deletion happens under the lock, after the last refusal and with
-        // the LFS/attribute state this closure already reads; a refusal
-        // that surfaces here must never find the occupant already gone.
-        // NGG-4248 (F4b).
-        remove_occupant_files(repo, &removable_occupants)?;
+        let tracked = tracked_paths(index, &touched);
         let mut force_included = conflicted_index_paths(index);
         force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
         let (included, excluded) = sparse_split(&sparse, to_tree, &touched, &force_included)?;
-        run_safe_checkout(repo, from_tree.as_ref(), to_tree, &included, false, ignored)?;
-        exclude_sparse_entries(repo, index, &excluded)?;
-        stage_conflicts(index, conflicts)?;
+        crate::worktree_update::with_occupants_removed(repo, &removable_occupants, || {
+            run_safe_checkout(repo, from_tree.as_ref(), to_tree, &included, false, ignored)?;
+            exclude_sparse_entries(repo, index, &excluded, &tracked)?;
+            stage_conflicts(index, conflicts)
+        })?;
         Ok(!excluded.is_empty())
     })
 }
@@ -194,28 +192,6 @@ fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
         };
         current = parent.to_path_buf();
     }
-}
-
-pub(crate) fn remove_occupant_files(
-    repo: &Repository,
-    paths: &BTreeSet<Vec<u8>>,
-) -> Result<(), Error> {
-    let Some(workdir) = repo.workdir() else { return Ok(()) };
-    for path in paths {
-        let on_disk = workdir.join(OsStr::from_bytes(path));
-        match std::fs::remove_file(&on_disk) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: OPERATION,
-                    path: Some(on_disk),
-                    detail: error.to_string(),
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 // Files change only under the index lock, so a held lock leaves both the
@@ -379,9 +355,10 @@ pub(crate) fn reset_worktree_to(
         }
         require_valid_paths(repo, touched.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
+        let tracked = tracked_paths(index, &touched);
         let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
         run_forced_checkout(repo, &target_tree, &included)?;
-        exclude_sparse_entries(repo, index, &excluded)?;
+        exclude_sparse_entries(repo, index, &excluded, &tracked)?;
         Ok(!excluded.is_empty())
     };
     let skip_worktree_changed = with_exact_names(repo, || with_locked_index(repo, reset))?;
@@ -442,6 +419,7 @@ fn write_merge_reset(
             repo, policy, target, index, &touched, &conflicts, fetches,
         );
     }
+    let tracked = tracked_paths(index, &touched);
     run_forced_checkout(repo, target, &included)?;
     for path in &touched {
         remove_every_stage(index, path)?;
@@ -452,7 +430,7 @@ fn write_merge_reset(
             index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
         }
     }
-    exclude_sparse_entries(repo, index, &excluded)?;
+    exclude_sparse_entries(repo, index, &excluded, &tracked)?;
     Ok(!excluded.is_empty())
 }
 
@@ -988,21 +966,31 @@ pub(crate) fn apply_sparse_entries(
         return Ok(false);
     }
     require_valid_paths(repo, excluded.iter().map(|(path, _, _)| path))?;
-    with_locked_index(repo, |index| exclude_sparse_entries(repo, index, excluded))?;
+    let paths = excluded.iter().map(|(path, _, _)| path.clone()).collect();
+    with_locked_index(repo, |index| {
+        let tracked = tracked_paths(index, &paths);
+        exclude_sparse_entries(repo, index, excluded, &tracked)
+    })?;
     Ok(true)
+}
+
+fn tracked_paths(index: &Index, paths: &BTreeSet<Vec<u8>>) -> BTreeSet<Vec<u8>> {
+    index.iter().map(|entry| entry.path).filter(|path| paths.contains(path)).collect()
 }
 
 fn exclude_sparse_entries(
     repo: &Repository,
     index: &mut Index,
     excluded: &[SparseEntry],
+    tracked: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
     let repo_path = workdir_path(repo)?;
     let workdir = Path::new(&repo_path);
     for (path, id, mode) in excluded {
         let native = Path::new(OsStr::from_bytes(path));
         let on_disk = workdir.join(native);
-        if !is_below_symlink(workdir, native)?
+        if tracked.contains(path)
+            && !is_below_symlink(workdir, native)?
             && present(&on_disk)?.is_some_and(|metadata| !metadata.is_dir())
         {
             match std::fs::remove_file(&on_disk) {

@@ -120,7 +120,13 @@ fn fast_forward_clears_occupants_under_every_directory_that_becomes_a_file() {
 // it, not already removed. NGG-4248 (F4b).
 #[test]
 fn a_refused_fast_forward_never_deletes_an_ignored_occupant_first() {
-    let twin = TwinRepos::init("ff-directory-to-file-refused-keeps-occupant");
+    for staged in [true, false] {
+        refused_fast_forward_keeps_an_ignored_occupant(staged);
+    }
+}
+
+fn refused_fast_forward_keeps_an_ignored_occupant(staged: bool) {
+    let twin = TwinRepos::init(&format!("ff-directory-to-file-refused-{staged}"));
     let path = &twin.gitvane_path;
     prepare_repository(path);
     fs::create_dir_all(path.join("thing")).expect("make thing dir");
@@ -143,7 +149,9 @@ fn a_refused_fast_forward_never_deletes_an_ignored_occupant_first() {
     // touch: refuse_index_divergence refuses this switch after the
     // occupant scan has already run.
     fs::write(path.join("shared.txt"), "diverged\n").expect("write diverged shared content");
-    real_git(path, &["add", "shared.txt"]);
+    if staged {
+        real_git(path, &["add", "shared.txt"]);
+    }
 
     let outcome = start_merge(
         path.to_str().expect("utf8 path"),

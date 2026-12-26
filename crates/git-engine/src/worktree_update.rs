@@ -14,7 +14,9 @@ use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout::CHECKOUT_REFUSED;
-use crate::checkout_filters::{recovery_path, restoring_on_failure, write_filtered};
+use crate::checkout_filters::{
+    move_aside, recovery_path, replace_entry, restoring_on_failure, write_filtered,
+};
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
 use crate::external_filter::{FilterUse, commit_index, with_filter_session};
 use crate::git_environment::optional_config;
@@ -83,13 +85,13 @@ pub(crate) fn update_worktree(
     // write itself then fails. NGG-4248 (F4b).
     with_occupants_removed(repo, occupants, || {
         restoring_on_failure(repo, &changes, environment, &[], || {
-            update.apply(&mut index, environment, fetches, &forced, conflicts)
+            update.apply(&mut index, environment, fetches, &forced, conflicts)?;
+            commit_index(repo, environment, lock)
         })
-    })?;
-    commit_index(repo, environment, lock)
+    })
 }
 
-fn with_occupants_removed<T>(
+pub(crate) fn with_occupants_removed<T>(
     repo: &Repository,
     occupants: &BTreeSet<Vec<u8>>,
     write: impl FnOnce() -> Result<T, Error>,
@@ -117,10 +119,14 @@ fn set_occupants_aside(
     for (position, path) in occupants.iter().enumerate() {
         let native = workdir.join(OsStr::from_bytes(path));
         let kept = backup.join(position.to_string());
-        match fs::rename(&native, &kept) {
-            Ok(()) => saved.push((native, kept)),
-            Err(error) if is_absent(&error) => {}
+        match move_aside(&native, &kept) {
+            Ok(()) => saved.push((native.clone(), kept)),
+            Err(error) if is_absent(&error) => continue,
             Err(error) => return Err(file_failed(&native, &error)),
+        }
+        match fs::remove_file(&native) {
+            Err(error) if !is_absent(&error) => return Err(file_failed(&native, &error)),
+            _ => {}
         }
     }
     Ok(())
@@ -133,12 +139,7 @@ fn restore_occupants(
 ) -> Error {
     let mut all_restored = true;
     for (native, kept) in saved {
-        let restored = match native.parent() {
-            Some(parent) => fs::create_dir_all(parent),
-            None => Ok(()),
-        }
-        .and_then(|()| fs::rename(&kept, &native));
-        if let Err(cause) = restored {
+        if let Err(cause) = replace_entry(&kept, &native) {
             all_restored = false;
             error = error.with_cleanup(file_failed(&kept, &cause));
         }
@@ -250,7 +251,11 @@ fn remove_stray_sparse_files(
     }
     let root = worktree(repo)?;
     for (path, change) in changes {
-        if change.new.is_none() || sparse.contains(path) || forced.contains(path) {
+        if change.old.is_none()
+            || change.new.is_none()
+            || sparse.contains(path)
+            || forced.contains(path)
+        {
             continue;
         }
         let relative = bytes_path(path);

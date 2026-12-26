@@ -582,6 +582,43 @@ fn a_hard_reset_keeps_a_file_below_a_symlink_outside_the_sparse_cone() {
     assert_worktree_matches(&twin);
 }
 
+// see NGG-4248
+#[test]
+fn aborting_a_merge_keeps_an_own_file_outside_the_sparse_cone() {
+    if !as_child("aborting_a_merge_keeps_an_own_file_outside_the_sparse_cone") {
+        return;
+    }
+    for filtered in [false, true] {
+        let twin = TwinRepos::init(&format!("merge-review-own-file-{filtered}"));
+        let attributes = if filtered {
+            "git config filter.x.clean cat; git config filter.x.smudge cat; echo '* filter=x' > .gitattributes"
+        } else {
+            ":"
+        };
+        build(
+            &twin,
+            &format!(
+                "{attributes}; mkdir in d; echo k > in/i; echo z > d/z; topic; git rm -q d/z; echo t > in/i; main
+                 echo m > in/i; commit main; git sparse-checkout set --cone in"
+            ),
+        );
+        assert!(!real_git_output(&twin.git_path, &["merge", "topic"]).status.success());
+        let outcome = merge_topic(&twin.gitvane_path).expect("GitVane merge");
+        assert!(matches!(outcome.status, MergeStatus::Conflicted), "{outcome:?}");
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            std::fs::create_dir_all(path.join("d")).expect("own folder");
+            std::fs::write(path.join("d/z"), "own\n").expect("own file");
+        }
+        real_git(&twin.git_path, &["merge", "--abort"]);
+        let ours = twin.gitvane_path.to_str().expect("UTF-8 repository");
+        abort_merge(ours, GitEnvironmentPolicy::HonourCaller).expect("GitVane abort");
+        let own = std::fs::read(twin.gitvane_path.join("d/z")).expect("own file after the abort");
+        assert_eq!(own, b"own\n");
+        assert_index_matches(&twin);
+        assert_worktree_matches(&twin);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn aborting_a_merged_case_only_rename_works_where_the_disk_folds_case() {

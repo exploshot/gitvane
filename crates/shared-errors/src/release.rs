@@ -34,8 +34,8 @@ pub enum ReleaseRejection {
     PushRefused { ref_name: String, detail: String },
     #[error("the pre-push hook refused {ref_name}: {detail}")]
     HookRefused { ref_name: String, detail: String },
-    #[error("commit {commit} needs a confirmation before a command runs on this computer")]
-    ConfirmationRequired { commit: String },
+    #[error("the command of step {node_id} is not approved in its current wording")]
+    CommandNotApproved { node_id: String, digest: String },
     #[error("the command did not succeed")]
     CommandFailed {},
 }

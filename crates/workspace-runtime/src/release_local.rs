@@ -1,8 +1,9 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agents::ContainedWorkerBackend;
 use git_engine::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::local_checks::{LocalCheckDefinition, LocalCheckResult, RunLocalChecksOutcome};
 use shared_types::release_flow::{
@@ -14,30 +15,55 @@ use shared_types::{
 
 use crate::blocking::run_blocking;
 use crate::flow_execution::FlowProgress;
+use crate::flow_live::ScopedFlowCheckGate;
+use crate::jobs::GitScheduler;
 use crate::local_checks::{
-    LocalCheckGuest, resolve_local_check_programs, run_flow_check_suite_contained,
+    repository_check_guest_at, resolve_local_check_programs, run_flow_check_suite_contained,
+};
+use crate::mutations::{
+    GuardedMutationSettings, MutationAdmission, MutationOperation, MutationResult,
+    execute_guarded_mutation,
 };
 use crate::release_host::{ReleaseCommandRequest, ReleaseFuture, ReleaseHost, ReleaseRefState};
+use crate::repository_scope::RepositoryScope;
+use crate::transport::{
+    TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
+};
 
 const OPERATION: &str = "release_step";
 const COMMAND_SHELL: &str = "sh";
 const COMMAND_SHELL_FLAG: &str = "-c";
 const COMMAND_NAME: &str = "release";
 
+pub type ReleaseMicroVm = fn() -> Result<Option<Arc<dyn ContainedWorkerBackend>>>;
+
+#[derive(Clone)]
+pub struct ReleaseJobs {
+    pub scope: Arc<RepositoryScope>,
+    pub scheduler: Arc<GitScheduler>,
+    pub gate: Arc<dyn MutationAdmission>,
+    pub vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
+    pub data_dir: PathBuf,
+}
+
 #[derive(Clone)]
 pub struct LocalReleaseHost {
     path: String,
     credentials: Arc<dyn CredentialSource>,
-    guest: Option<Arc<dyn LocalCheckGuest>>,
+    store: Arc<store::SqlStore>,
+    micro_vm: ReleaseMicroVm,
+    jobs: ReleaseJobs,
 }
 
 impl LocalReleaseHost {
     pub fn new(
         path: String,
         credentials: Arc<dyn CredentialSource>,
-        guest: Option<Arc<dyn LocalCheckGuest>>,
+        store: Arc<store::SqlStore>,
+        micro_vm: ReleaseMicroVm,
+        jobs: ReleaseJobs,
     ) -> Self {
-        Self { path, credentials, guest }
+        Self { path, credentials, store, micro_vm, jobs }
     }
 
     fn blocking<T: Send + 'static>(
@@ -46,6 +72,40 @@ impl LocalReleaseHost {
     ) -> ReleaseFuture<'_, T> {
         let host = self.clone();
         Box::pin(run_blocking(OPERATION, move || task(host)))
+    }
+
+    async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult> {
+        execute_guarded_mutation(
+            Arc::clone(&self.jobs.scope),
+            &self.jobs.scheduler,
+            PathBuf::from(&self.path),
+            operation,
+            None,
+            Arc::clone(&self.jobs.gate),
+            GuardedMutationSettings {
+                environment: ENVIRONMENT,
+                data_dir: self.jobs.data_dir.clone(),
+            },
+        )
+        .await
+    }
+
+    async fn transport(&self, operation: TransportOperation) -> Result<TransportResult> {
+        execute_guarded_transport(
+            Arc::clone(&self.jobs.scope),
+            &self.jobs.scheduler,
+            Arc::clone(&self.credentials),
+            Arc::clone(&self.jobs.vault),
+            Arc::clone(&self.jobs.gate),
+            TransportRequest {
+                path: PathBuf::from(&self.path),
+                operation,
+                job: None,
+                environment: ENVIRONMENT,
+                data_dir: self.jobs.data_dir.clone(),
+            },
+        )
+        .await
     }
 }
 
@@ -65,30 +125,36 @@ impl ReleaseHost for LocalReleaseHost {
     }
 
     fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32> {
-        self.blocking(move |host| {
-            let refspecs = git_engine::configured_fetch_refspecs(&host.path, &remote, ENVIRONMENT)?;
-            if !git_engine::fetch_preserves_local_branches(&refspecs)? {
-                return Err(Error::Release { reason: ReleaseRejection::UnsafeFetch { remote } });
-            }
+        Box::pin(async move {
+            let name = remote.clone();
+            self.blocking(move |host| {
+                let refspecs =
+                    git_engine::configured_fetch_refspecs(&host.path, &name, ENVIRONMENT)?;
+                if git_engine::fetch_preserves_local_branches(&refspecs)? {
+                    return Ok(());
+                }
+                let reason = ReleaseRejection::UnsafeFetch { remote: name };
+                Err(Error::Release { reason })
+            })
+            .await?;
             let request = FetchRequest {
                 remote_name: remote,
                 refspecs: Vec::new(),
                 prune: false,
                 download_tags: true,
             };
-            let outcome = git_engine::fetch_remote(
-                &host.path,
-                &request,
-                host.credentials.as_ref(),
-                ENVIRONMENT,
-            )?;
+            let outcome =
+                self.transport(TransportOperation::Fetch { request }).await?.into_fetch_remote()?;
             u32::try_from(outcome.updates.len())
                 .map_err(|_| Error::Flow { reason: FlowRejection::SimulationLimit })
         })
     }
 
     fn promote(&self, request: PromoteBranchRequest) -> ReleaseFuture<'_, PromoteBranchOutcome> {
-        self.blocking(move |host| git_engine::promote_branch(&host.path, &request, ENVIRONMENT))
+        Box::pin(async move {
+            let outcome = self.mutate(MutationOperation::PromoteBranch { request }).await?;
+            outcome.into_promote_branch().map(|outcome| *outcome)
+        })
     }
 
     fn finish_conflict(
@@ -113,29 +179,26 @@ impl ReleaseHost for LocalReleaseHost {
     }
 
     fn tag(&self, request: TagCreateRequest) -> ReleaseFuture<'_, TagCreateOutcome> {
-        self.blocking(move |host| git_engine::create_tag(&host.path, &request, ENVIRONMENT))
+        Box::pin(async move {
+            self.mutate(MutationOperation::CreateTag { request }).await?.into_create_tag()
+        })
     }
 
     fn remove_tag(&self, name: String, object: String) -> ReleaseFuture<'_, ()> {
-        self.blocking(move |host| {
-            if git_engine::tag_object(&host.path, &name)? != object {
-                return Err(Error::Release {
-                    reason: ReleaseRejection::TagExists { tag: name, object },
-                });
+        Box::pin(async move {
+            let tag = name.clone();
+            let found = self.blocking(move |host| git_engine::tag_object(&host.path, &tag)).await?;
+            if found != object {
+                let reason = ReleaseRejection::TagExists { tag: name, object };
+                return Err(Error::Release { reason });
             }
-            git_engine::delete_tag(&host.path, &name, ENVIRONMENT).map(|_| ())
+            self.mutate(MutationOperation::DeleteTag { name }).await.map(|_| ())
         })
     }
 
     fn push(&self, request: PushRefspecRequest) -> ReleaseFuture<'_, PushOutcome> {
-        self.blocking(move |host| {
-            git_engine::push_refspec_with_checkpoint(
-                &host.path,
-                &request,
-                host.credentials.as_ref(),
-                &|_| Ok(()),
-                ENVIRONMENT,
-            )
+        Box::pin(async move {
+            self.transport(TransportOperation::PushRefspec { request }).await?.into_push_refspec()
         })
     }
 
@@ -145,10 +208,16 @@ impl ReleaseHost for LocalReleaseHost {
         progress: &'a dyn FlowProgress,
     ) -> ReleaseFuture<'a, LocalCheckResult> {
         Box::pin(async move {
-            if request.isolation != IsolationClass::MicroVm {
-                return Err(Error::Flow { reason: FlowRejection::ReleaseNotAvailableHere });
-            }
-            let guest = self.guest.as_deref();
+            let admission = self.jobs.scope.admit(Path::new(&self.path))?;
+            let micro_vm = self.micro_vm;
+            let guest = repository_check_guest_at(
+                &self.store,
+                admission.common(),
+                request.isolation,
+                micro_vm,
+            )?;
+            let guest = guest.as_deref();
+            let gate = ScopedFlowCheckGate::new(Arc::clone(&self.jobs.scope), self.path.clone());
             let checks = resolve_local_check_programs(
                 vec![LocalCheckDefinition {
                     name: COMMAND_NAME.to_owned(),
@@ -165,7 +234,7 @@ impl ReleaseHost for LocalReleaseHost {
                 checks,
                 guest,
                 progress,
-                None,
+                Some(&gate),
             )
             .await?;
             match outcome {
@@ -173,10 +242,10 @@ impl ReleaseHost for LocalReleaseHost {
                     .checks
                     .into_iter()
                     .next()
-                    .ok_or(Error::Release { reason: ReleaseRejection::CommandFailed }),
-                RunLocalChecksOutcome::Refused { .. } => {
-                    Err(Error::Release { reason: ReleaseRejection::CommandFailed })
-                }
+                    .ok_or(Error::Release { reason: ReleaseRejection::CommandFailed {} }),
+                RunLocalChecksOutcome::Refused { reason } => Err(Error::Validation {
+                    reason: format!("the command cannot run here: {reason:?}"),
+                }),
             }
         })
     }

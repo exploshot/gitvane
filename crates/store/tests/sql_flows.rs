@@ -666,6 +666,7 @@ async fn release_approvals_and_effects_are_append_only_and_tag_is_immutable() {
             },
             digest: "d".repeat(64),
             approved_at_ms: 1,
+            commands: Vec::new(),
         }],
         results: vec![ReleaseResult {
             node_id: "worker".into(),

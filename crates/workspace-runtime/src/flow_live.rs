@@ -410,13 +410,17 @@ where
     }
 }
 
-struct ScopedFlowCheckGate {
+pub(crate) struct ScopedFlowCheckGate {
     scope: Arc<RepositoryScope>,
     repository_path: String,
     admission: Option<Arc<RepositoryAdmission>>,
 }
 
 impl ScopedFlowCheckGate {
+    pub(crate) fn new(scope: Arc<RepositoryScope>, repository_path: String) -> Self {
+        Self { scope, repository_path, admission: None }
+    }
+
     fn with_repository<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         let path = Path::new(&self.repository_path);
         let admission = match &self.admission {

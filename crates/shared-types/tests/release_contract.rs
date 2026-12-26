@@ -69,7 +69,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
             detail: "protected".into(),
         },
         ReleaseRejection::HookRefused { ref_name: "refs/heads/main".into(), detail: "hook".into() },
-        ReleaseRejection::ConfirmationRequired { commit: "a".repeat(40) },
+        ReleaseRejection::CommandNotApproved { node_id: "check".into(), digest: "d".repeat(64) },
         ReleaseRejection::CommandFailed {},
     ];
     let mut decoded_kinds = std::collections::BTreeSet::new();
@@ -89,7 +89,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
             ReleaseRejection::UnsafeFetch { .. } => "unsafeFetch",
             ReleaseRejection::PushRefused { .. } => "pushRefused",
             ReleaseRejection::HookRefused { .. } => "hookRefused",
-            ReleaseRejection::ConfirmationRequired { .. } => "confirmationRequired",
+            ReleaseRejection::CommandNotApproved { .. } => "commandNotApproved",
             ReleaseRejection::CommandFailed { .. } => "commandFailed",
         };
         let error = Error::Release { reason: reason.clone() };
@@ -220,6 +220,11 @@ fn release_plan_and_effect_contracts_round_trip() {
             after: "a".repeat(40),
             found_done: true,
         },
+        ReleaseEffect::PushRefused {
+            remote: "origin".into(),
+            ref_name: "refs/heads/main".into(),
+            detail: "protected".into(),
+        },
         ReleaseEffect::PushUnknown {
             remote: "origin".into(),
             ref_name: "refs/heads/main".into(),
@@ -239,7 +244,12 @@ fn release_plan_and_effect_contracts_round_trip() {
     ];
     let run = round_trip(ReleaseRun {
         tag_name: Some("v1.0.0".into()),
-        approvals: vec![ReleaseApproval { plan, digest: "d".repeat(64), approved_at_ms: 1 }],
+        approvals: vec![ReleaseApproval {
+            plan,
+            digest: "d".repeat(64),
+            approved_at_ms: 1,
+            commands: vec!["e".repeat(64)],
+        }],
         results: effects
             .into_iter()
             .enumerate()
@@ -250,7 +260,7 @@ fn release_plan_and_effect_contracts_round_trip() {
             })
             .collect(),
     });
-    assert_eq!(run.results.len(), 10);
+    assert_eq!(run.results.len(), 11);
     for change in [
         PromoteBranchChange::FastForward { to: "a".repeat(40) },
         PromoteBranchChange::Merge { base: "a".repeat(40), source: "b".repeat(40), tree: None },

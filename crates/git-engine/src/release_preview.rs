@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use git2::{ErrorCode, Index, MergeOptions, Oid, Repository};
 use shared_errors::{Error, ReleaseRejection};
@@ -51,7 +51,7 @@ struct Preview<'repo> {
     remote: String,
     tag_name: String,
     tips: BTreeMap<String, Tip>,
-    targets: BTreeSet<String>,
+    targets: Vec<String>,
     tag: Option<Tip>,
     steps: Vec<ReleasePlanStep>,
     blocks: Vec<ReleaseBlock>,
@@ -109,6 +109,12 @@ fn next_tag(repo: &Repository) -> Result<String, Error> {
 impl Preview<'_> {
     fn block(&mut self, node: &str, reason: ReleaseRejection) {
         self.blocks.push(ReleaseBlock { node_id: node.to_owned(), reason });
+    }
+
+    fn target(&mut self, branch: &str) {
+        if !self.targets.iter().any(|known| known == branch) {
+            self.targets.push(branch.to_owned());
+        }
     }
 
     fn step(&mut self, node: &str, action: ReleaseAction) {
@@ -246,7 +252,7 @@ impl Preview<'_> {
         };
         let (Tip::Known(source_oid), Tip::Known(base_oid)) = (&source, &base) else {
             self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
-            self.targets.insert(to.to_owned());
+            self.target(to);
             self.step(node, ReleaseAction::Undecided {});
             return Ok(());
         };
@@ -282,11 +288,11 @@ impl Preview<'_> {
             PromotionChange::Nothing {} => {}
             PromotionChange::FastForward { .. } => {
                 self.tips.insert(to.to_owned(), source.clone());
-                self.targets.insert(to.to_owned());
+                self.target(to);
             }
             PromotionChange::Merge { .. } | PromotionChange::Conflict { .. } => {
                 self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
-                self.targets.insert(to.to_owned());
+                self.target(to);
             }
         }
         let local_before = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{to}"))?
@@ -410,7 +416,7 @@ pub fn release_preview(
         remote: release_remote(request)?,
         tag_name,
         tips: BTreeMap::new(),
-        targets: BTreeSet::new(),
+        targets: Vec::new(),
         tag: None,
         steps: Vec::new(),
         blocks: Vec::new(),
@@ -420,7 +426,7 @@ pub fn release_preview(
         match &step.settings {
             FlowReleaseSettings::Promote { to, .. } => {
                 if preview.tip(&step.node_id, to)?.is_some() {
-                    preview.targets.insert(to.clone());
+                    preview.target(to);
                 }
             }
             FlowReleaseSettings::Tag { branch, .. } => {

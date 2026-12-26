@@ -214,6 +214,8 @@ pub struct ReleaseApproval {
     pub plan: ReleasePlan,
     pub digest: String,
     pub approved_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,6 +257,11 @@ pub enum ReleaseEffect {
         before: Option<String>,
         after: String,
         found_done: bool,
+    },
+    PushRefused {
+        remote: String,
+        ref_name: String,
+        detail: String,
     },
     PushUnknown {
         remote: String,

@@ -14,6 +14,7 @@ use shared_types::{PushRefspecRequest, TagAnnotation, TagCreateRequest};
 
 use crate::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_COMPLETED};
 use crate::release_host::{ReleaseCommandRequest, ReleaseHost, ReleaseRefState};
+use crate::release_service::command_digest;
 
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -37,7 +38,7 @@ fn mixed() -> Error {
 }
 
 fn run_of(execution: &FlowExecution) -> Result<&ReleaseRun> {
-    execution.release.as_deref().ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))
+    execution.release.as_deref().ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded {}))
 }
 
 fn approved(execution: &FlowExecution, node_id: &str) -> Result<ReleaseAction> {
@@ -48,7 +49,7 @@ fn approved(execution: &FlowExecution, node_id: &str) -> Result<ReleaseAction> {
         .find_map(|approval| approval.plan.steps.iter().find(|step| step.node_id == node_id))
         .map(|step| step.action.clone())
         .filter(|action| !matches!(action, ReleaseAction::Undecided {}))
-        .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))
+        .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded {}))
 }
 
 fn effects<'a>(
@@ -74,7 +75,7 @@ fn resolve(execution: &FlowExecution, object: &ReleaseObject) -> Result<String> 
             ReleaseEffect::NothingToPromote { tip, .. } => Some(tip.clone()),
             _ => None,
         })
-        .ok_or_else(|| rejected(ReleaseRejection::PlanChanged))
+        .ok_or_else(|| rejected(ReleaseRejection::PlanChanged {}))
 }
 
 fn finished(effect: &ReleaseEffect) -> bool {
@@ -115,7 +116,7 @@ impl Step<'_> {
         self.execution
             .release
             .as_deref_mut()
-            .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))?
+            .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded {}))?
             .results
             .push(ReleaseResult { node_id, at_ms, effect });
         self.execution.revision = self
@@ -146,7 +147,7 @@ impl Step<'_> {
         let ReleaseAction::Promote { source_ref, source, target_ref, local_before, base, change } =
             action
         else {
-            return Err(rejected(ReleaseRejection::PlanChanged));
+            return Err(rejected(ReleaseRejection::PlanChanged {}));
         };
         let source = resolve(self.execution, &source)?;
         let base = resolve(self.execution, &base)?;
@@ -239,7 +240,7 @@ impl Step<'_> {
 
     async fn tag(&mut self, action: ReleaseAction) -> Result<()> {
         let ReleaseAction::Tag { name, target, message, state } = action else {
-            return Err(rejected(ReleaseRejection::PlanChanged));
+            return Err(rejected(ReleaseRejection::PlanChanged {}));
         };
         let target = resolve(self.execution, &target)?;
         let existing = self.state("", &format!("{TAG_REF_PREFIX}{name}")).await?;
@@ -292,12 +293,12 @@ impl Step<'_> {
                 }
                 _ => None,
             })
-            .ok_or_else(|| rejected(ReleaseRejection::PlanChanged))
+            .ok_or_else(|| rejected(ReleaseRejection::PlanChanged {}))
     }
 
     async fn push(&mut self, action: ReleaseAction) -> Result<()> {
         let ReleaseAction::Push { address, refs, hook } = action else {
-            return Err(rejected(ReleaseRejection::PlanChanged));
+            return Err(rejected(ReleaseRejection::PlanChanged {}));
         };
         let remote = address.remote.clone();
         if self.host.push_hook(remote.clone()).await? != hook {
@@ -342,6 +343,12 @@ impl Step<'_> {
                 Err(error @ Error::PushRejected { .. }) => {
                     let ref_name = pushed.ref_name;
                     let detail = error.to_string();
+                    self.record(ReleaseEffect::PushRefused {
+                        remote: remote.clone(),
+                        ref_name: ref_name.clone(),
+                        detail: detail.clone(),
+                    })
+                    .await?;
                     return Err(rejected(ReleaseRejection::PushRefused { ref_name, detail }));
                 }
                 Err(error) => return Err(error),
@@ -360,8 +367,19 @@ impl Step<'_> {
 
     async fn command(&mut self, action: ReleaseAction) -> Result<()> {
         let ReleaseAction::Command { command, commit, isolation, timeout_secs } = action else {
-            return Err(rejected(ReleaseRejection::PlanChanged));
+            return Err(rejected(ReleaseRejection::PlanChanged {}));
         };
+        let digest = command_digest(&command);
+        let approved = run_of(self.execution)?
+            .approvals
+            .iter()
+            .rev()
+            .find(|approval| approval.plan.steps.iter().any(|step| step.node_id == self.node_id))
+            .is_some_and(|approval| approval.commands.contains(&digest));
+        if !approved {
+            let node_id = self.node_id.to_owned();
+            return Err(rejected(ReleaseRejection::CommandNotApproved { node_id, digest }));
+        }
         let commit = resolve(self.execution, &commit)?;
         let request =
             ReleaseCommandRequest { commit: commit.clone(), command, isolation, timeout_secs };
@@ -370,7 +388,7 @@ impl Step<'_> {
         let passed = matches!(status, LocalCheckStatus::Passed);
         let output = excerpt(result.output_excerpt);
         self.record(ReleaseEffect::CommandRan { commit, status, output }).await?;
-        if passed { Ok(()) } else { Err(rejected(ReleaseRejection::CommandFailed)) }
+        if passed { Ok(()) } else { Err(rejected(ReleaseRejection::CommandFailed {})) }
     }
 
     async fn run(&mut self, node: &FlowNode) -> Result<()> {
@@ -392,7 +410,7 @@ impl Step<'_> {
             (FlowNodeType::ReleaseTag, _, action) => self.tag(action).await,
             (FlowNodeType::ReleasePush, _, action) => self.push(action).await,
             (FlowNodeType::ReleaseCommand, _, action) => self.command(action).await,
-            _ => Err(rejected(ReleaseRejection::PlanChanged)),
+            _ => Err(rejected(ReleaseRejection::PlanChanged {})),
         }
     }
 }

@@ -4,7 +4,7 @@ pub enum FlowRejection {
     Version,
     #[error("release steps and agent steps cannot be in one flow")]
     ReleaseMixed,
-    #[error("release flows require an approved list on this computer")]
+    #[error("releases run only for a repository on this computer, from an approved list")]
     ReleaseNotAvailableHere,
     #[error("flow id or name is invalid")]
     Identity,

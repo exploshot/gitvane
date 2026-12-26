@@ -2056,8 +2056,9 @@ fn dispatch_mutation(
             git_engine::prepare_pull_request_branch(path, &request)
                 .map(MutationResult::PreparePullRequestBranch)
         }
-        MutationOperation::PromoteBranch { .. } => {
-            Err(Error::Flow { reason: shared_errors::FlowRejection::ReleaseNotAvailableHere })
+        MutationOperation::PromoteBranch { request } => {
+            git_engine::promote_branch(path, &request, environment)
+                .map(|outcome| MutationResult::PromoteBranch(Box::new(outcome)))
         }
         MutationOperation::FastForwardBranch { request } => {
             git_engine::fast_forward_branch(path, &request).map(MutationResult::FastForwardBranch)

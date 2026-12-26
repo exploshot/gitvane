@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::sync::watch;
+use workspace_runtime::release_local::ReleaseJobs;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
@@ -1480,6 +1481,16 @@ impl Local {
         };
         let canonical = canonicalize_argument_path(&absolute)?;
         owned_path_string(&canonical)
+    }
+
+    pub(crate) fn release_jobs(&self) -> shared_errors::Result<ReleaseJobs> {
+        Ok(ReleaseJobs {
+            scope: self.scope(),
+            scheduler: Arc::new(self.scheduler.clone()),
+            gate: Arc::clone(&self.gate),
+            vault: Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
+            data_dir: workspace_runtime::app_data::app_data_dir()?,
+        })
     }
 
     pub fn scope(&self) -> Arc<RepositoryScope> {

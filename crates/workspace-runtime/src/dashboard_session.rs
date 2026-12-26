@@ -47,6 +47,7 @@ use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
 use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
+use crate::release_local::ReleaseJobs;
 use crate::repository_command_options;
 use crate::repository_scope::RestoredGrant;
 use crate::repository_scope::{
@@ -357,6 +358,19 @@ impl DashboardSession {
     pub fn with_explain_answers(mut self, answers: ExplainAnswers) -> Self {
         self.explain_answers = Some(answers);
         self
+    }
+
+    pub fn release_jobs(
+        &self,
+        vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
+    ) -> Result<ReleaseJobs> {
+        Ok(ReleaseJobs {
+            scope: Arc::clone(&self.scope),
+            scheduler: Arc::clone(&self.scheduler),
+            gate: Arc::clone(&self.gate),
+            vault,
+            data_dir: crate::app_data::app_data_dir()?,
+        })
     }
 
     pub fn read_services(&self) -> ReadServices {

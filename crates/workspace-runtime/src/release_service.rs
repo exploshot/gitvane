@@ -1,19 +1,26 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
-use shared_types::agent_runtime::AgentRunId;
+use std::path::Path;
+use std::sync::Arc;
+
+use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowNodeType, FlowPackage};
 use shared_types::release_flow::{
     FlowReleaseSettings, PromoteBranchChange, PromoteBranchRequest, ReleaseAction, ReleaseApproval,
-    ReleaseEffect, ReleasePlanRequest, ReleasePreview, ReleaseResult, ReleaseRun, ReleaseStep,
+    ReleaseEffect, ReleasePlan, ReleasePlanRequest, ReleasePreview, ReleaseResult, ReleaseRun,
+    ReleaseStep,
 };
 
+use crate::agent_runs::resolve_repository_choice;
 use crate::blocking::run_blocking;
 use crate::flow_execution::{self, now_ms};
 use crate::flow_service::FlowService;
 use crate::flows;
 use crate::release_host::ReleaseHost;
+use crate::repository_scope::RepositoryScope;
 
 const PREVIEW_OPERATION: &str = "release_preview";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 impl FlowService {
     pub async fn preview_release(
@@ -32,10 +39,7 @@ impl FlowService {
             .find(|saved| saved.number == version)
             .ok_or(Error::Flow { reason: FlowRejection::NotFound })?
             .definition;
-        run_blocking(PREVIEW_OPERATION, move || {
-            preview_definition(&definition, &repository_path, tag_name, None)
-        })
-        .await
+        self.previewed(definition, repository_path, tag_name, None).await
     }
 
     pub async fn start_release(
@@ -45,26 +49,23 @@ impl FlowService {
         repository_path: String,
         tag_name: Option<String>,
         digest: String,
+        commands: Vec<String>,
     ) -> Result<FlowExecution> {
         let definition = self.saved_release(flow_id, version).await?;
         let (preview, current) =
             self.previewed(definition.clone(), repository_path.clone(), tag_name, None).await?;
         if current != digest {
-            return Err(Error::Release { reason: ReleaseRejection::PlanChanged });
+            return Err(Error::Release { reason: ReleaseRejection::PlanChanged {} });
         }
         if let Some(block) = preview.blocks.into_iter().next() {
             return Err(Error::Release { reason: block.reason });
         }
-        let tag_name = preview
-            .plan
-            .steps
-            .iter()
-            .find_map(|step| match &step.action {
+        approved_commands(&preview.plan, &commands)?;
+        let tag_name: Option<String> =
+            preview.plan.steps.iter().find_map(|step| match &step.action {
                 ReleaseAction::Tag { name, .. } => Some(name.clone()),
                 _ => None,
-            })
-            .or(preview.suggested_tag)
-            .ok_or(Error::Release { reason: ReleaseRejection::PlanChanged })?;
+            });
         let target_branch = release_steps(&definition)
             .into_iter()
             .rev()
@@ -75,7 +76,10 @@ impl FlowService {
                 FlowReleaseSettings::Fetch { .. } | FlowReleaseSettings::Push { .. } => None,
             })
             .ok_or(Error::Flow { reason: FlowRejection::Settings })?;
-        let title = format!("{} {tag_name}", definition.name);
+        let title = match &tag_name {
+            Some(tag) => format!("{} {tag}", definition.name),
+            None => definition.name.clone(),
+        };
         let package = FlowPackage {
             repository_path,
             brief: title.clone(),
@@ -100,12 +104,13 @@ impl FlowService {
         let tag_name = execution
             .release
             .as_deref()
-            .map(|run| run.tag_name.clone())
-            .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded })?;
+            .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?
+            .tag_name
+            .clone();
         self.previewed(
             execution.definition,
             execution.package.repository_path,
-            Some(tag_name),
+            tag_name,
             Some(execution.current_node_id),
         )
         .await
@@ -116,17 +121,19 @@ impl FlowService {
         id: String,
         expected_revision: u64,
         digest: Option<String>,
+        commands: Vec<String>,
     ) -> Result<FlowExecution> {
         let Some(digest) = digest else {
             return self.resume(id, expected_revision).await;
         };
         let (preview, current) = self.preview_remaining(id.clone()).await?;
         if current != digest {
-            return Err(Error::Release { reason: ReleaseRejection::PlanChanged });
+            return Err(Error::Release { reason: ReleaseRejection::PlanChanged {} });
         }
         if let Some(block) = preview.blocks.into_iter().next() {
             return Err(Error::Release { reason: block.reason });
         }
+        approved_commands(&preview.plan, &commands)?;
         let mut execution = self.store.get_flow_execution(id.clone()).await?;
         if execution.revision != expected_revision {
             return Err(Error::Flow { reason: FlowRejection::ExecutionChanged });
@@ -135,9 +142,9 @@ impl FlowService {
         execution
             .release
             .as_deref_mut()
-            .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded })?
+            .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?
             .approvals
-            .push(ReleaseApproval { plan: preview.plan, digest, approved_at_ms });
+            .push(ReleaseApproval { plan: preview.plan, digest, approved_at_ms, commands });
         execution.revision = expected_revision
             .checked_add(1)
             .ok_or(Error::Flow { reason: FlowRejection::SimulationLimit })?;
@@ -166,7 +173,7 @@ impl FlowService {
             let run = execution
                 .release
                 .as_deref_mut()
-                .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded })?;
+                .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?;
             for result in put_back_results(run, host).await? {
                 run.results.push(ReleaseResult { at_ms, ..result });
             }
@@ -196,8 +203,18 @@ impl FlowService {
         tag_name: Option<String>,
         first_node_id: Option<String>,
     ) -> Result<(ReleasePreview, String)> {
+        let store = Arc::clone(&self.store);
         run_blocking(PREVIEW_OPERATION, move || {
-            preview_definition(&definition, &repository_path, tag_name, first_node_id)
+            let commands =
+                definition.nodes.iter().any(|node| node.kind == FlowNodeType::ReleaseCommand);
+            let isolation = if commands {
+                let admission = RepositoryScope::default().admit(Path::new(&repository_path))?;
+                Some(resolve_repository_choice(store.as_ref(), admission.common())?)
+            } else {
+                None
+            };
+            let request = ReleaseRequest { tag_name, first_node_id, isolation };
+            preview_definition(&definition, &repository_path, request)
         })
         .await
     }
@@ -268,14 +285,20 @@ fn release_steps(definition: &FlowDefinition) -> Vec<ReleaseStep> {
     steps
 }
 
+pub struct ReleaseRequest {
+    pub tag_name: Option<String>,
+    pub first_node_id: Option<String>,
+    pub isolation: Option<IsolationClass>,
+}
+
 pub fn preview_definition(
     definition: &FlowDefinition,
     repository_path: &str,
-    tag_name: Option<String>,
-    first_node_id: Option<String>,
+    options: ReleaseRequest,
 ) -> Result<(ReleasePreview, String)> {
     flows::validate(definition)?;
     let steps = release_steps(definition);
+    let ReleaseRequest { tag_name, first_node_id, isolation } = options;
     let first_node_id = match first_node_id {
         Some(node) => node,
         None => steps
@@ -283,7 +306,7 @@ pub fn preview_definition(
             .map(|step| step.node_id.clone())
             .ok_or(Error::Flow { reason: FlowRejection::Settings })?,
     };
-    let request = ReleasePlanRequest { steps, first_node_id, tag_name, isolation: None };
+    let request = ReleasePlanRequest { steps, first_node_id, tag_name, isolation };
     let preview = git_engine::release_preview(
         repository_path,
         &request,
@@ -293,4 +316,49 @@ pub fn preview_definition(
         .map_err(|_| Error::Flow { reason: FlowRejection::Settings })?;
     let digest = Sha256::digest(plan).iter().map(|byte| format!("{byte:02x}")).collect();
     Ok((preview, digest))
+}
+
+pub fn command_digest(command: &str) -> String {
+    Sha256::digest(command.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn approved_commands(plan: &ReleasePlan, commands: &[String]) -> Result<()> {
+    for step in &plan.steps {
+        let ReleaseAction::Command { command, .. } = &step.action else {
+            continue;
+        };
+        let digest = command_digest(command);
+        if !commands.contains(&digest) {
+            let node_id = step.node_id.clone();
+            return Err(Error::Release {
+                reason: ReleaseRejection::CommandNotApproved { node_id, digest },
+            });
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasePullRequestOffer {
+    pub remote: String,
+    pub source_branch: String,
+    pub target_branch: String,
+}
+
+pub fn pull_request_offer(execution: &FlowExecution) -> Option<ReleasePullRequestOffer> {
+    let run = execution.release.as_deref()?;
+    let ReleaseEffect::PushRefused { remote, ref_name, .. } = &run.results.last()?.effect else {
+        return None;
+    };
+    let target_branch = ref_name.strip_prefix(LOCAL_BRANCH_PREFIX)?.to_owned();
+    let source_branch =
+        run.approvals.iter().rev().flat_map(|approval| &approval.plan.steps).find_map(|step| {
+            match &step.action {
+                ReleaseAction::Promote { source_ref, target_ref, .. } if target_ref == ref_name => {
+                    source_ref.strip_prefix(LOCAL_BRANCH_PREFIX).map(str::to_owned)
+                }
+                _ => None,
+            }
+        })?;
+    Some(ReleasePullRequestOffer { remote: remote.clone(), source_branch, target_branch })
 }

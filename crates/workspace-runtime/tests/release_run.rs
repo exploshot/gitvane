@@ -1,17 +1,50 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use agents::{ContainedWorkerBackend, LeaseService, SystemLeaseClock};
 use git_engine::{CredentialRequest, CredentialSource, GitCredential, StructuralPolicy};
 use git_fixtures::{commit_blob_tree, signature};
 use shared_errors::{Error, ReleaseRejection};
+use shared_types::RepositoryAgentChoice;
+use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeType};
-use shared_types::release_flow::{FlowReleaseSettings, PromotionMode, ReleaseEffect};
+use shared_types::local_checks::LocalCheckResult;
+use shared_types::release_flow::{
+    FlowReleaseSettings, PromoteBranchOutcome, PromoteBranchRequest, PromotionMode, ReleaseEffect,
+    ReleasePlanRequest, ReleasePreview, ReleasePushHook,
+};
+use shared_types::{PushOutcome, PushRefspecRequest, TagCreateOutcome, TagCreateRequest};
+use workspace_runtime::agent_runs::set_repository_choice;
+use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{self, RELEASE_FLOW_ID};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::{MutationAdmission, MutationGuard, MutationOperation};
 use workspace_runtime::release_execution::ReleaseFlowRunner;
-use workspace_runtime::release_local::LocalReleaseHost;
+use workspace_runtime::release_host::{
+    ReleaseCommandRequest, ReleaseFuture, ReleaseHost, ReleaseRefState,
+};
+use workspace_runtime::release_local::{LocalReleaseHost, ReleaseJobs};
+use workspace_runtime::release_service::{
+    ReleasePullRequestOffer, command_digest, pull_request_offer,
+};
+use workspace_runtime::repository_scope::RepositoryAdmission;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+use workspace_runtime::transport::TransportOperation;
+
+use crate::memory_key_vault::memory_vault;
 
 const TAG: &str = "v1.0.0";
+
+const LEASES: usize = 8;
+const TRANSPORT: &str = "transport";
+
+fn no_micro_vm() -> Result<Option<Arc<dyn ContainedWorkerBackend>>, Error> {
+    Ok(None)
+}
 
 struct NoCredentials;
 
@@ -81,15 +114,52 @@ impl Fixture {
     }
 
     fn service(&self) -> FlowService {
-        let host = LocalReleaseHost::new(self.path(), Arc::new(NoCredentials), None);
-        FlowService::new(Arc::clone(&self.store), Arc::new(ReleaseFlowRunner::new(Arc::new(host))))
+        self.service_with(Arc::new(self.host(self.jobs())))
+    }
+
+    fn host(&self, jobs: ReleaseJobs) -> LocalReleaseHost {
+        LocalReleaseHost::new(
+            self.path(),
+            Arc::new(NoCredentials),
+            Arc::clone(&self.store),
+            no_micro_vm,
+            jobs,
+        )
+    }
+
+    fn jobs(&self) -> ReleaseJobs {
+        let scope = Arc::new(RepositoryScope::default());
+        let path = PathBuf::from(self.path());
+        let identity = repository_identity_from_directory(&path).expect("identity");
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).expect("grant");
+        let leases = LeaseService::new(LEASES, Arc::new(SystemLeaseClock)).expect("leases");
+        ReleaseJobs {
+            gate: Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases))),
+            scope,
+            scheduler: Arc::new(GitScheduler::new(Default::default()).expect("scheduler")),
+            vault: memory_vault(),
+            data_dir: self.root.path().join("data"),
+        }
+    }
+
+    fn service_with(&self, host: Arc<dyn ReleaseHost>) -> FlowService {
+        FlowService::new(Arc::clone(&self.store), Arc::new(ReleaseFlowRunner::new(host)))
     }
 
     async fn start(&self, flow: &str) -> Result<FlowExecution, Error> {
         let service = self.service();
         let (_, digest) =
             service.preview_release(flow.to_owned(), 1, self.path(), Some(TAG.to_owned())).await?;
-        service.start_release(flow.to_owned(), 1, self.path(), Some(TAG.to_owned()), digest).await
+        service
+            .start_release(
+                flow.to_owned(),
+                1,
+                self.path(),
+                Some(TAG.to_owned()),
+                digest,
+                Vec::new(),
+            )
+            .await
     }
 }
 
@@ -138,7 +208,7 @@ async fn release_promotes_tags_and_pushes_the_tag_object() {
     assert!(preview.commits.is_empty());
     let again = fixture
         .service()
-        .start_release(RELEASE_FLOW_ID.to_owned(), 1, fixture.path(), None, digest)
+        .start_release(RELEASE_FLOW_ID.to_owned(), 1, fixture.path(), None, digest, Vec::new())
         .await
         .expect("nothing to promote");
     assert_eq!(again.state, FlowExecutionState::Completed);
@@ -166,7 +236,8 @@ async fn a_target_that_moved_after_the_preview_stops_the_release() {
                 1,
                 fixture.path(),
                 Some(TAG.to_owned()),
-                digest
+                digest,
+                Vec::new()
             )
             .await,
         Err(Error::Release { reason: ReleaseRejection::PlanChanged })
@@ -208,7 +279,14 @@ async fn a_new_service_repeats_the_failed_step_only() {
         .expect("preview");
     std::fs::rename(fixture.remote_path(), &away).expect("hide remote");
     let failed = service
-        .start_release(definition.id.clone(), 1, fixture.path(), Some(TAG.to_owned()), digest)
+        .start_release(
+            definition.id.clone(),
+            1,
+            fixture.path(),
+            Some(TAG.to_owned()),
+            digest,
+            Vec::new(),
+        )
         .await
         .expect("stopped release");
     assert_eq!(failed.state, FlowExecutionState::Unavailable);
@@ -216,7 +294,7 @@ async fn a_new_service_repeats_the_failed_step_only() {
     drop(service);
     let finished = fixture
         .service()
-        .resume_release(failed.id.clone(), failed.revision, None)
+        .resume_release(failed.id.clone(), failed.revision, None, Vec::new())
         .await
         .expect("resume");
     assert_eq!(finished.state, FlowExecutionState::Completed);
@@ -286,7 +364,7 @@ async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving(
 
     let waiting = fixture
         .service()
-        .resume_release(stopped.id.clone(), stopped.revision, None)
+        .resume_release(stopped.id.clone(), stopped.revision, None, Vec::new())
         .await
         .expect("continue release");
     assert_eq!(waiting.state, FlowExecutionState::Unavailable);
@@ -294,7 +372,7 @@ async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving(
     let service = fixture.service();
     let (_, digest) = service.preview_remaining(waiting.id.clone()).await.expect("rest");
     let finished = service
-        .resume_release(waiting.id.clone(), waiting.revision, Some(digest))
+        .resume_release(waiting.id.clone(), waiting.revision, Some(digest), Vec::new())
         .await
         .expect("finish release");
     assert_eq!(finished.state, FlowExecutionState::Completed);
@@ -305,4 +383,255 @@ async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving(
     for name in ["refs/heads/qa", "refs/heads/staging", "refs/heads/main"] {
         assert_eq!(remote.refname_to_id(name).expect("pushed"), fixture.tip(name), "{name}");
     }
+}
+
+struct RecordingGate {
+    inner: Arc<dyn MutationAdmission>,
+    refused: Option<&'static str>,
+    held: Mutex<Vec<&'static str>>,
+}
+
+impl RecordingGate {
+    fn note(&self, name: &'static str) -> Result<(), Error> {
+        self.held.lock().expect("held").push(name);
+        if self.refused == Some(name) {
+            return Err(Error::Validation { reason: "held by another job".to_owned() });
+        }
+        Ok(())
+    }
+
+    fn count(&self, name: &str) -> usize {
+        self.held.lock().expect("held").iter().filter(|held| **held == name).count()
+    }
+}
+
+impl MutationAdmission for RecordingGate {
+    fn try_acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.inner.try_acquire(admission)
+    }
+
+    fn try_acquire_shared(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.inner.try_acquire_shared(admission)
+    }
+
+    fn acquire(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.inner.acquire(admission)
+    }
+
+    fn acquire_for_transport(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        operation: &TransportOperation,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.note(TRANSPORT)?;
+        self.inner.acquire_for_transport(admission, operation)
+    }
+
+    fn acquire_for_operation(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        operation: &MutationOperation,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.note(operation.command_name())?;
+        self.inner.acquire_for_operation(admission, operation)
+    }
+}
+
+impl Fixture {
+    fn gated(&self, refused: Option<&'static str>) -> (FlowService, Arc<RecordingGate>) {
+        let mut jobs = self.jobs();
+        let gate = Arc::new(RecordingGate {
+            inner: Arc::clone(&jobs.gate),
+            refused,
+            held: Mutex::new(Vec::new()),
+        });
+        jobs.gate = gate.clone();
+        (self.service_with(Arc::new(self.host(jobs))), gate)
+    }
+}
+
+async fn run(service: &FlowService, fixture: &Fixture, flow: &str) -> FlowExecution {
+    let tag = Some(TAG.to_owned());
+    let (_, digest) = service
+        .preview_release(flow.to_owned(), 1, fixture.path(), tag.clone())
+        .await
+        .expect("preview");
+    service
+        .start_release(flow.to_owned(), 1, fixture.path(), tag, digest, Vec::new())
+        .await
+        .expect("release")
+}
+
+#[tokio::test]
+async fn every_release_change_goes_through_the_mutation_gate() {
+    let fixture = Fixture::new().await;
+    let (service, gate) = fixture.gated(None);
+    let execution = run(&service, &fixture, RELEASE_FLOW_ID).await;
+    assert_eq!(execution.state, FlowExecutionState::Completed);
+    assert_eq!(gate.count("promote_branch"), 2);
+    assert_eq!(gate.count("create_tag"), 1);
+    assert_eq!(gate.count(TRANSPORT), 4);
+}
+
+#[tokio::test]
+async fn a_held_gate_stops_the_release_before_a_branch_moves() {
+    let fixture = Fixture::new().await;
+    let before = fixture.tip("refs/heads/staging");
+    let (service, gate) = fixture.gated(Some("promote_branch"));
+    let execution = run(&service, &fixture, RELEASE_FLOW_ID).await;
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(gate.count("promote_branch"), 1);
+    assert_eq!(fixture.tip("refs/heads/staging"), before);
+    assert_eq!(fixture.tip("refs/heads/main"), before);
+}
+
+struct ProtectedMain(LocalReleaseHost);
+
+impl ReleaseHost for ProtectedMain {
+    fn preview(&self, request: ReleasePlanRequest) -> ReleaseFuture<'_, ReleasePreview> {
+        self.0.preview(request)
+    }
+
+    fn refs(&self, remote: String, names: Vec<String>) -> ReleaseFuture<'_, Vec<ReleaseRefState>> {
+        self.0.refs(remote, names)
+    }
+
+    fn push_hook(&self, remote: String) -> ReleaseFuture<'_, Option<ReleasePushHook>> {
+        self.0.push_hook(remote)
+    }
+
+    fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32> {
+        self.0.fetch(remote)
+    }
+
+    fn promote(&self, request: PromoteBranchRequest) -> ReleaseFuture<'_, PromoteBranchOutcome> {
+        self.0.promote(request)
+    }
+
+    fn finish_conflict(
+        &self,
+        session: BranchIntegrationRequest,
+        worktree_path: String,
+    ) -> ReleaseFuture<'_, Option<String>> {
+        self.0.finish_conflict(session, worktree_path)
+    }
+
+    fn tag(&self, request: TagCreateRequest) -> ReleaseFuture<'_, TagCreateOutcome> {
+        self.0.tag(request)
+    }
+
+    fn remove_tag(&self, name: String, object: String) -> ReleaseFuture<'_, ()> {
+        self.0.remove_tag(name, object)
+    }
+
+    fn push(&self, request: PushRefspecRequest) -> ReleaseFuture<'_, PushOutcome> {
+        if request.destination_branch == "refs/heads/main" {
+            let remote_name = request.remote_name;
+            return Box::pin(async {
+                Err(Error::PushRejected { remote_name, rejections: Vec::new() })
+            });
+        }
+        self.0.push(request)
+    }
+
+    fn run_command<'a>(
+        &'a self,
+        request: ReleaseCommandRequest,
+        progress: &'a dyn FlowProgress,
+    ) -> ReleaseFuture<'a, LocalCheckResult> {
+        self.0.run_command(request, progress)
+    }
+}
+
+#[tokio::test]
+async fn a_protected_branch_offers_a_pull_request_from_the_pushed_source() {
+    let fixture = Fixture::new().await;
+    let next = fixture.tip("refs/heads/dev");
+    let before = fixture.remote().refname_to_id("refs/heads/main").expect("main");
+    let service = fixture.service_with(Arc::new(ProtectedMain(fixture.host(fixture.jobs()))));
+    let execution = run(&service, &fixture, RELEASE_FLOW_ID).await;
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        pull_request_offer(&execution),
+        Some(ReleasePullRequestOffer {
+            remote: "origin".to_owned(),
+            source_branch: "staging".to_owned(),
+            target_branch: "main".to_owned(),
+        })
+    );
+    let remote = fixture.remote();
+    assert_eq!(remote.refname_to_id("refs/heads/staging").expect("staging"), next);
+    assert_eq!(remote.refname_to_id("refs/heads/main").expect("main"), before);
+    assert!(remote.refname_to_id("refs/tags/v1.0.0").is_err());
+}
+
+fn checked_release(command: &str) -> FlowDefinition {
+    let mut definition = flows::release_definition();
+    definition.id = "checked".to_owned();
+    let node = definition.nodes.iter_mut().find(|node| node.id == "tag").expect("tag node");
+    node.kind = FlowNodeType::ReleaseCommand;
+    node.settings.release = Some(FlowReleaseSettings::Command {
+        branch: "main".to_owned(),
+        command: command.to_owned(),
+        timeout_secs: 60,
+    });
+    definition
+}
+
+#[tokio::test]
+async fn a_command_runs_only_with_the_digest_of_its_current_text() {
+    let fixture = Fixture::new().await;
+    let common = fixture.repo.commondir().canonicalize().expect("common");
+    set_repository_choice(&fixture.store, &common, RepositoryAgentChoice::InMicroVm)
+        .expect("choice");
+    let definition = checked_release("make check");
+    save(&fixture, &definition).await;
+    let service = fixture.service();
+    let tag = Some(TAG.to_owned());
+    let (_, digest) = service
+        .preview_release(definition.id.clone(), 1, fixture.path(), tag.clone())
+        .await
+        .expect("preview");
+    let before = fixture.tip("refs/heads/staging");
+    for commands in [Vec::new(), vec![command_digest("make release")]] {
+        assert!(matches!(
+            service
+                .start_release(
+                    definition.id.clone(),
+                    1,
+                    fixture.path(),
+                    tag.clone(),
+                    digest.clone(),
+                    commands,
+                )
+                .await,
+            Err(Error::Release { reason: ReleaseRejection::CommandNotApproved { .. } })
+        ));
+    }
+    assert_eq!(fixture.tip("refs/heads/staging"), before);
+    let stopped = service
+        .start_release(
+            definition.id.clone(),
+            1,
+            fixture.path(),
+            tag,
+            digest,
+            vec![command_digest("make check")],
+        )
+        .await
+        .expect("release without a microVM");
+    assert_eq!(stopped.state, FlowExecutionState::Unavailable);
+    assert!(effects(&stopped).iter().all(|(_, effect)| !matches!(
+        effect,
+        ReleaseEffect::CommandRan { .. } | ReleaseEffect::Pushed { .. }
+    )));
 }

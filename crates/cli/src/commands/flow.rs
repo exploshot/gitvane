@@ -13,7 +13,7 @@ use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
     FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition, FlowRecord,
 };
-use shared_types::release_flow::ReleasePreview;
+use shared_types::release_flow::{ReleaseAction, ReleasePreview};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
 use workspace_runtime::flow_execution::{
@@ -26,6 +26,7 @@ use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
 use workspace_runtime::release_execution::ReleaseFlowRunner;
 use workspace_runtime::release_local::LocalReleaseHost;
+use workspace_runtime::release_service::{command_digest, pull_request_offer};
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
@@ -62,6 +63,7 @@ const FLOW_RUN_REJECT: &str = "flow.run.reject";
 const FLOW_RUN_RESUME: &str = "flow.run.resume";
 const FLOW_RUN_STOP: &str = "flow.run.stop";
 const FLOW_RUN_RELEASE: &str = "flow.run.release";
+const RELEASE_PULL_REQUEST_HINT: &str = "The branch is protected; open a pull request";
 const PACKAGE_INVALID: &str = "flow execution package is invalid";
 const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -112,6 +114,13 @@ pub struct FlowReleaseArgs {
     pub(crate) preview: bool,
     #[arg(long, value_name = "DIGEST", conflicts_with = "preview", help = "Run the approved list")]
     approve: Option<String>,
+    #[arg(
+        long = "allow-command",
+        value_name = "DIGEST",
+        requires = "approve",
+        help = "Approve one command by the digest of its text"
+    )]
+    allow_commands: Vec<String>,
     #[arg(long, value_name = "ID", help = "Release execution to continue or close")]
     execution: Option<String>,
     #[arg(long, requires = "execution", conflicts_with_all = ["preview", "approve"], help = "Close the release execution")]
@@ -604,15 +613,23 @@ async fn release(
             if args.close {
                 service.close_release(id, revision, args.put_back, host.as_ref()).await?
             } else {
-                service.resume_release(id, revision, approve).await?
+                service.resume_release(id, revision, approve, args.allow_commands).await?
             }
         }
         (None, Some(digest)) => {
             let version = release_version(&store, &args.flow, args.version).await?;
-            service.start_release(args.flow, version, path, args.tag, digest).await?
+            service
+                .start_release(args.flow, version, path, args.tag, digest, args.allow_commands)
+                .await?
         }
         (None, None) => return Err(flow_error(FlowRejection::Checkpoint).into()),
     };
+    if let Some(offer) = pull_request_offer(&execution) {
+        eprintln!(
+            "{RELEASE_PULL_REQUEST_HINT}: {} -> {}",
+            offer.source_branch, offer.target_branch
+        );
+    }
     execution_output(FLOW_RUN_RELEASE, &execution)
 }
 
@@ -624,9 +641,13 @@ async fn release_host(
     let target = Target::open(&global).await?;
     let host = async {
         let local = target.local()?;
-        let runs = review_local::services(local, store, None)?;
-        let guest = gitvane_core::flow_start::installed_check_guest(runs.as_ref(), path)?;
-        let host = LocalReleaseHost::new(path.to_owned(), local.default_credentials(), guest);
+        let host = LocalReleaseHost::new(
+            path.to_owned(),
+            local.default_credentials(),
+            store,
+            gitvane_core::flow_start::installed_worker_backend,
+            local.release_jobs()?,
+        );
         Ok::<_, Failure>(Arc::new(host))
     }
     .await;
@@ -670,6 +691,12 @@ async fn preview_release(
     for list in &preview.commits {
         for commit in &list.commits {
             text.push_str(&format!("{}\t{}\t{}\n", list.node_id, commit.oid, commit.summary));
+        }
+    }
+    for step in &preview.plan.steps {
+        if let ReleaseAction::Command { command, .. } = &step.action {
+            let allow = command_digest(command);
+            text.push_str(&format!("{}\t--allow-command {allow}\n{command}\n", step.node_id));
         }
     }
     for block in &preview.blocks {

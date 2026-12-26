@@ -9,6 +9,7 @@ use crate::common::git_twin::{
     TwinRepos, assert_head_matches, assert_index_matches, assert_refs_match,
     assert_worktree_matches, real_git,
 };
+use crate::rebase_twin::commit_file;
 
 fn prepare_repository(path: &Path) {
     real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);

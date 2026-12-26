@@ -3,7 +3,7 @@
 use std::fs;
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy, reset_branch, start_merge};
-use git2::{FileMode, Repository, Signature};
+use git2::{FileMode, Signature};
 use shared_types::{ResetMode, ResetRequest};
 
 use crate::common::git_twin::real_git;

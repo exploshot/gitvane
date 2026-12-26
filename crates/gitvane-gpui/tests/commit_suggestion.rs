@@ -263,6 +263,7 @@ fn the_consent_question_names_the_repository_and_the_models_it_allows() {
         assert!(shown.contains(named), "{named} missing: {shown}");
     }
     details.function = AiHelpFunction::Message;
+    details.model = "model-a".to_owned();
     let shown = copy::ai_help_consent_request_lines(&details).join("\n");
     assert!(shown.contains("model-a"), "{shown}");
     assert!(!shown.contains("model-b") && !shown.contains("model-c"), "{shown}");

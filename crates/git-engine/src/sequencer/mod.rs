@@ -5,7 +5,9 @@ mod plan;
 pub(crate) mod rebase;
 pub(crate) mod todo;
 
-pub(crate) use messages::{pick_todo_line, replay_author, revert_message, short_oid};
+pub(crate) use messages::{
+    commit_label, parent_label, pick_todo_line, replay_author, revert_message,
+};
 pub(crate) use pick::{SequencerOptions, read_sequencer_options, run_step};
 
 use git2::{Commit, Oid, Repository};

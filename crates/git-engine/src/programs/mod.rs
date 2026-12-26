@@ -59,6 +59,7 @@ pub(crate) struct Program<'a> {
     pub(crate) input: Option<&'a [u8]>,
     pub(crate) limits: ProgramLimits,
     pub(crate) force_index_file: bool,
+    pub(crate) merge_stdout_into_stderr: bool,
 }
 
 thread_local! {
@@ -191,6 +192,7 @@ pub(crate) fn run(
         input,
         limits,
         force_index_file,
+        merge_stdout_into_stderr,
     } = program;
     let deadline_limit = limits.time.or_else(|| PROCESS_LIMIT.get());
     let isolate = checkpoint.is_some() || deadline_limit.is_some();
@@ -212,7 +214,7 @@ pub(crate) fn run(
         isolate,
         stdout_limit: limits.stdout,
         stderr_limit: limits.stderr,
-        merge_stdout_into_stderr: matches!(role, ProgramRole::Hook),
+        merge_stdout_into_stderr,
     };
     let mut command = shared_types::child_environment::command(&executable);
     command.args(&words);

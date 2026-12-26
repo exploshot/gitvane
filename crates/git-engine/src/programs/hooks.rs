@@ -78,6 +78,12 @@ impl HookName {
         )
     }
 
+    // see NGG-4248: PrePush/ReferenceTransaction bound stdout and stderr
+    // separately (pre_push_hook::run_hook), so merging would hide one tail.
+    fn merges_stdout_into_stderr(self) -> bool {
+        !matches!(self, Self::PrePush | Self::ReferenceTransaction)
+    }
+
     fn sees_the_index(self) -> bool {
         matches!(
             self,
@@ -414,6 +420,7 @@ fn start_hook(
                 time: None,
             },
             force_index_file: sees_the_index,
+            merge_stdout_into_stderr: call.name.merges_stdout_into_stderr(),
         },
         checkpoint,
     )

@@ -160,6 +160,7 @@ pub(crate) fn run_driver(
             time: None,
         },
         force_index_file: false,
+        merge_stdout_into_stderr: false,
     };
     let failed = |detail: String| Error::MergeDriverFailed {
         driver: name.to_owned(),

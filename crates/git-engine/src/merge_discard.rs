@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, ObjectType, Repository, RepositoryState};
+use git2::{DiffOptions, ErrorCode, ObjectType, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{
     DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus, SwitchReturnOutcome,
@@ -129,7 +129,11 @@ fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
             }
         }
     }
-    let edited = diff_paths(&repo.diff_index_to_workdir(Some(&index), None).map_err(git_error)?);
+    let mut no_write = DiffOptions::new();
+    no_write.update_index(false);
+    let edited = diff_paths(
+        &repo.diff_index_to_workdir(Some(&index), Some(&mut no_write)).map_err(git_error)?,
+    );
     let resized = resized_paths(repo, &index)?;
     let marked = marked_changes(repo, &index)?;
     merged.retain(|path| ![&edited, &resized, &marked].iter().any(|paths| paths.contains(path)));

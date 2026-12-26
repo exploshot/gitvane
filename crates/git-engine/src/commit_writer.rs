@@ -206,8 +206,8 @@ pub(crate) fn write_commit_object(
             String::from_utf8_lossy(&draft.committer.name),
             String::from_utf8_lossy(&draft.committer.email)
         );
-        let signature =
-            Signer::configured(&config, &committer)?.sign(repo, policy, &payload, checkpoint)?;
+        let signer = Signer::configured(&config, &committer).map_err(signing_failure)?;
+        let signature = signer.sign(repo, policy, &payload, checkpoint).map_err(signing_failure)?;
         let header = if repo.object_format() == git2::ObjectFormat::Sha256 {
             "gpgsig-sha256"
         } else {
@@ -896,6 +896,13 @@ fn extra_headers(commit: &git2::Commit<'_>) -> Result<Vec<(String, Vec<u8>)>, Er
         )
     });
     Ok(headers)
+}
+
+fn signing_failure(error: Error) -> Error {
+    match error {
+        Error::ProgramMissing { .. } | Error::SigningFailed { .. } => failure(&error.to_string()),
+        error => error,
+    }
 }
 
 fn failure(detail: &str) -> Error {

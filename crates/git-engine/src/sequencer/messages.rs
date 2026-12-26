@@ -9,14 +9,9 @@ const REAPPLY_OPEN: &str = "Reapply \"";
 const QUOTE_CLOSE: &str = "\"";
 const REVERTS_PREFIX: &str = "This reverts commit ";
 const REVERSING_PREFIX: &str = ", reversing\nchanges made to ";
-const SHORT_LEN: usize = 7;
 const UNDECLARED_ENCODING: &str = "latin1";
 const ENCODING_KEY: &str = "i18n.commitEncoding";
 const ENCODING_MISMATCH: &str = "commit message does not fit i18n.commitEncoding";
-
-pub(crate) fn short_oid(oid: git2::Oid) -> String {
-    oid.to_string().chars().take(SHORT_LEN).collect()
-}
 
 pub(super) fn abbreviated(commit: &Commit<'_>) -> Result<String, Error> {
     let short = commit.as_object().short_id().map_err(|error| git_err(OPERATION, error))?;
@@ -28,12 +23,12 @@ pub(super) fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(&decoded)).into_owned())
 }
 
-pub(super) fn commit_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
+pub(crate) fn commit_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
     let label = format!("{} ({})", abbreviated(commit)?, subject_line(commit)?);
     encode_for_commit(repo, label.into_bytes())
 }
 
-pub(super) fn parent_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
+pub(crate) fn parent_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
     Ok([b"parent of ".as_slice(), commit_label(repo, commit)?.as_slice()].concat())
 }
 

@@ -552,10 +552,8 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
                 let header_end = remote_section_header_end(block)?;
                 let escaped = new.replace('\\', "\\\\").replace('"', "\\\"");
                 result.extend_from_slice(format!("[remote \"{escaped}\"]").as_bytes());
-                let mut body = block[header_end..].to_owned();
-                for (old_value, new_value) in &fetch_destination_updates {
-                    body = body.replace(old_value.as_str(), new_value.as_str());
-                }
+                let body = block[header_end..].to_owned();
+                let body = relocate_fetch_updates(&body, &fetch_destination_updates);
                 result.extend_from_slice(body.as_bytes());
             }
             copied = *end;
@@ -583,6 +581,41 @@ fn remote_section_name(line: &str) -> Result<String, Error> {
     key.strip_suffix(".gitvanesectionmarker")
         .map(str::to_owned)
         .ok_or_else(|| remote_mutation_error("invalid remote configuration section"))
+}
+
+const FETCH_CONFIG_KEY: &str = "fetch";
+
+// git moves a rewritten `fetch` value to the end of the section, past
+// keys like `pushurl` it leaves untouched; match that on rename, rather
+// than replacing the value in place. See NGG-4248.
+fn relocate_fetch_updates(body: &str, updates: &[(String, String)]) -> String {
+    if updates.is_empty() {
+        return body.to_owned();
+    }
+    let mut kept = String::with_capacity(body.len());
+    let mut appended = Vec::new();
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let matched = trimmed
+            .strip_prefix(FETCH_CONFIG_KEY)
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
+            .and_then(|rest| {
+                let value = rest.trim_end_matches('\n').trim();
+                updates.iter().find(|(old_value, _)| value == old_value.as_str())
+            });
+        match matched {
+            Some((_, new_value)) => {
+                let indent = &line[..line.len() - trimmed.len()];
+                appended.push(format!("{indent}{FETCH_CONFIG_KEY} = {new_value}\n"));
+            }
+            None => kept.push_str(line),
+        }
+    }
+    for line in &appended {
+        kept.push_str(line);
+    }
+    kept
 }
 
 fn remote_section_header_end(text: &str) -> Result<usize, Error> {

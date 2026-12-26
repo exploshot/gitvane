@@ -184,6 +184,7 @@ impl Signer {
                             time: None,
                         },
                         force_index_file: false,
+                        merge_stdout_into_stderr: false,
                     },
                     checkpoint,
                 )?;
@@ -235,6 +236,7 @@ impl Signer {
                     time: None,
                 },
                 force_index_file: false,
+                merge_stdout_into_stderr: false,
             },
             checkpoint,
         )?;
@@ -311,6 +313,7 @@ impl Signer {
                     time: None,
                 },
                 force_index_file: false,
+                merge_stdout_into_stderr: false,
             },
             checkpoint,
         )?;

@@ -34,6 +34,7 @@ const UNRELATED_HISTORIES: &str = "refusing to merge unrelated histories";
 const COMMENT_CHAR: &str = "#";
 const NO_FF_MODE: &str = "no-ff";
 const HEAD_SHORTHAND_OPERATION: &str = "merge_head_shorthand";
+const DETACHED_HEAD_NO_TARGET: &str = "detached HEAD has no direct target";
 const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MAX_STRUCTURAL_MERGE_RECORD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
@@ -381,6 +382,7 @@ fn true_merge(
         let paths = merged.staged_conflict_paths();
         let mut with_comment = full_message.clone();
         with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
+        with_comment.extend(merge_continue_advice(repo, COMMENT_CHAR)?);
         write_merge_msg(repo, &with_comment)?;
     }
     crate::tree_merge::reuse_recorded_resolutions(repo, environment, &merged)?;
@@ -979,6 +981,44 @@ fn current_branch_shorthand(repo: &Repository) -> Result<Option<String>, Error> 
         Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(None),
         Err(error) => Err(git_err(HEAD_SHORTHAND_OPERATION, error)),
     }
+}
+
+// MERGE_MSG advice git writes before an interactive commit of a
+// still-conflicted merge; `strip` cleanup removes every comment
+// line here regardless of wording. See NGG-4248.
+fn merge_continue_advice(repo: &Repository, comment: &str) -> Result<Vec<u8>, Error> {
+    let mut text = format!(
+        "{comment}\n\
+{comment} It looks like you may be committing a merge.\n\
+{comment} If this is not correct, please run\n\
+{comment}\tgit update-ref -d MERGE_HEAD\n\
+{comment} and try again.\n\
+\n\
+{comment} Please enter the commit message for your changes. Lines starting\n\
+{comment} with '{comment}' will be kept; you may remove them yourself if you want to.\n\
+{comment} An empty message aborts the commit.\n\
+{comment}\n"
+    );
+    text.push_str(&branch_state_comment(repo, comment)?);
+    text.push_str(&format!(
+        "{comment} All conflicts fixed but you are still merging.\n{comment}\n"
+    ));
+    Ok(text.into_bytes())
+}
+
+fn branch_state_comment(repo: &Repository, comment: &str) -> Result<String, Error> {
+    if let Some(branch) = current_branch_shorthand(repo)? {
+        return Ok(format!("{comment} On branch {branch}\n"));
+    }
+    let head = repo.head().map_err(|error| git_err(HEAD_SHORTHAND_OPERATION, error))?;
+    let target = head
+        .target()
+        .ok_or_else(|| Error::Validation { reason: DETACHED_HEAD_NO_TARGET.to_owned() })?;
+    let object =
+        repo.find_object(target, None).map_err(|error| git_err(HEAD_SHORTHAND_OPERATION, error))?;
+    let short = object.short_id().map_err(|error| git_err(HEAD_SHORTHAND_OPERATION, error))?;
+    let short = short.as_str().map_err(|error| git_err(HEAD_SHORTHAND_OPERATION, error))?;
+    Ok(format!("{comment} HEAD detached at {short}\n"))
 }
 
 fn suppressed_destination(repo: &Repository, branch: &str) -> Result<bool, Error> {

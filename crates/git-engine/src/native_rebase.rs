@@ -227,7 +227,7 @@ fn run_native_rebase_with_autostash(
     };
     match run_with_policy(&mut repo, &arguments, mode, environment, policy) {
         Err(error) if native_rebase_state(&repo) => {
-            return Err(error);
+            return Err(translated_step_error(error));
         }
         Err(error) => {
             if let Some(staged) = staged
@@ -235,7 +235,7 @@ fn run_native_rebase_with_autostash(
             {
                 restore_staged_entries(&repo, staged, environment)?;
             }
-            return Err(error);
+            return Err(translated_step_error(error));
         }
         Ok(()) => {}
     }
@@ -687,4 +687,13 @@ fn head_oid(repo: &Repository) -> Result<String, Error> {
 
 fn rebase_error(detail: String) -> Error {
     Error::Rebase { step: OPERATION.to_owned(), detail, cause: RebaseCause::Other }
+}
+
+fn translated_step_error(error: Error) -> Error {
+    match error {
+        Error::Commit { .. } | Error::ProgramMissing { .. } | Error::SigningFailed { .. } => {
+            rebase_error(error.to_string())
+        }
+        error => error,
+    }
 }

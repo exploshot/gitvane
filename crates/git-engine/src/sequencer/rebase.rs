@@ -1050,6 +1050,7 @@ impl Session<'_> {
                 input: None,
                 limits: ProgramLimits { stdout: OUTPUT_LIMIT, stderr: OUTPUT_LIMIT, time: None },
                 force_index_file: false,
+                merge_stdout_into_stderr: false,
             },
             None,
         )?;

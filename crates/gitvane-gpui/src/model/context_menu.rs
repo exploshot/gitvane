@@ -181,7 +181,7 @@ impl ContextTarget {
         (available || worktree.locked).then(|| Self::Worktree {
             index,
             path: worktree.path.clone(),
-            branch: worktree.branch_name.clone(),
+            branch: worktree.branch_name.clone().filter(|_| worktree.head_oid.is_some()),
             locked: worktree.locked,
             current: worktree.is_current,
             available,

@@ -11,7 +11,7 @@ use crate::element_ids::{
     toast_details_selector, toast_dismiss_id, toast_dismiss_selector,
 };
 use crate::molecules::{
-    MessageCardProps, message_card, message_detail, message_dismiss, repeat_badge,
+    MessageCardProps, message_card, message_detail, message_dismiss, message_text, repeat_badge,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -33,6 +33,7 @@ pub struct ToastCardProps {
     pub summary: SharedString,
     pub details: Option<SharedString>,
     pub details_open: bool,
+    pub detail_in_body: bool,
     pub details_max_height_px: f32,
     pub count: usize,
     pub actions: Vec<Stateful<Div>>,
@@ -77,7 +78,15 @@ pub fn toast_card(
     let body = props
         .details
         .clone()
-        .map(|text| technical_details(&props, text, on_toggle_details))
+        .map(|text| {
+            if props.detail_in_body {
+                message_text(text)
+                    .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
+                    .into_any_element()
+            } else {
+                technical_details(&props, text, on_toggle_details)
+            }
+        })
         .into_iter()
         .collect();
     let header_extra = (props.count > 1)

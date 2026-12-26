@@ -271,8 +271,14 @@ impl RepositoryView {
             self.mark_unavailable(reason, cx);
         }
         if !is_superseded(error) {
-            let (summary, detail) = command_failure(summary, remote, error);
-            push_note(&self.messages, summary, detail, cx);
+            let failure = command_failure(summary, remote, error);
+            if failure.next_step {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_next_step(failure.summary, failure.detail, None, cx)
+                });
+            } else {
+                push_note(&self.messages, failure.summary, Some(failure.detail), cx);
+            }
         }
         cx.notify();
     }

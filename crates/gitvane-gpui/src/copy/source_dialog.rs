@@ -107,20 +107,6 @@ pub const CLONE_CHECKOUT_FAILED: &str = "The repository was cloned, but its file
 pub const CLONE_SSH_KEY_REJECTED: &str = "The SSH key is missing, or the host does not accept \
     it. Add your key to the SSH agent and to your account on the host, then try again.";
 
-pub fn clone_failure_message(
-    failure: CloneFailure,
-    transport: CloneTransport,
-    detail: Option<String>,
-) -> (String, Option<String>) {
-    let sentence = clone_failure(failure, transport);
-    match detail {
-        Some(advice) if failure == CloneFailure::HostKeyUntrusted => {
-            (format!("{sentence} {advice}"), None)
-        }
-        detail => (sentence.to_owned(), detail),
-    }
-}
-
 pub fn clone_failure(failure: CloneFailure, transport: CloneTransport) -> &'static str {
     match failure {
         CloneFailure::AuthenticationRejected if transport == CloneTransport::Ssh => {
@@ -136,7 +122,8 @@ pub fn clone_failure(failure: CloneFailure, transport: CloneTransport) -> &'stat
             "The repository could not be reached during the clone. macOS may be blocking GitVane, \
              see System Settings > Privacy & Security > Local Network."
         }
-        CloneFailure::GitFailed | CloneFailure::HostKeyUntrusted => "The clone did not finish.",
+        CloneFailure::GitFailed => "The clone did not finish.",
+        CloneFailure::HostKeyUntrusted => "The clone did not finish: the host key is not trusted.",
         CloneFailure::DaemonRefused => "The local clone request was refused.",
     }
 }

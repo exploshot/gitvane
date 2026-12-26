@@ -139,10 +139,10 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../network_startup.rs"]
 mod network_startup;
-#[path = "../../../store/tests/support/record_seed.rs"]
-mod record_seed;
 #[path = "../no_git_binary.rs"]
 mod no_git_binary;
+#[path = "../../../store/tests/support/record_seed.rs"]
+mod record_seed;
 #[path = "../review_auto.rs"]
 mod review_auto;
 #[cfg(unix)]

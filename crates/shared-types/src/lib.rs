@@ -1177,7 +1177,7 @@ pub enum ConflictSidesOnly {
     Unreadable { reason: String },
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ConflictResolutionChoice {
     Ours,

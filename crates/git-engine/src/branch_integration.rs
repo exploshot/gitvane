@@ -1225,7 +1225,11 @@ fn merge(
                 .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))?;
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
-            structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)?;
+            if let Err(error) =
+                structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)
+            {
+                tracing::warn!(%error, "the files of the stopped integration were not recorded");
+            }
             if worktree_index.has_conflicts() && mode.policy.is_enabled() {
                 let resolved =
                     structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;

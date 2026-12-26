@@ -33,7 +33,7 @@ pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub submitting: bool,
     pub blocked: Option<&'static str>,
     pub note: Option<&'static str>,
-    pub take_back: Option<DraftEditorExtra<A>>,
+    pub extra: Option<DraftEditorExtra<A>>,
 }
 
 pub fn review_submit_panel<A: Clone + 'static>(
@@ -53,13 +53,13 @@ pub fn review_submit_panel<A: Clone + 'static>(
             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
             blocked: dialog.blocked,
             busy: dialog.submitting,
-            readonly: dialog.submitting || dialog.take_back.is_some(),
+            readonly: dialog.submitting,
             autofocus: true,
             type_text: dialog.type_text,
             save: dialog.confirm.clone(),
             cancel: dialog.cancel.clone(),
             dismiss: Some(dialog.dismiss.clone()),
-            extra: dialog.take_back.clone(),
+            extra: dialog.extra.clone(),
         },
         on_action,
     ))

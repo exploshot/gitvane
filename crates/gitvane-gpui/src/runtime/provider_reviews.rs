@@ -712,31 +712,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn deliver_queued_review(
-        &self,
-        repository: ProviderRepository,
-        queued: QueuedReview,
-        number: u64,
-    ) -> RuntimeFuture<DeliveredReview> {
-        self.on_providers(move |providers| async move {
-            let providers = providers?;
-            let environment = &providers.environment;
-            let (id, key) = (queued.pull_request_id, queued.key);
-            deliver_review_submission(environment, repository, &id, number, &key).await
-        })
-    }
-
-    pub fn withdraw_queued_review(
-        &self,
-        queued: QueuedReview,
-    ) -> RuntimeFuture<Option<OutboxEntry>> {
-        self.on_providers(move |providers| async move {
-            let providers = providers?;
-            let environment = &providers.environment;
-            withdraw_review_submission(environment, &queued.pull_request_id, &queued.key).await
-        })
-    }
-
     pub fn replay_pull_request_outbox(
         &self,
         repository: ProviderRepository,

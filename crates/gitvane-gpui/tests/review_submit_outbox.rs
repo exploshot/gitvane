@@ -1,4 +1,4 @@
-use gitvane_gpui::model::{QueuedReview, ReviewForm, ReviewVerdict};
+use gitvane_gpui::model::{ReviewForm, ReviewVerdict};
 
 #[test]
 fn submitting_a_review_closes_the_form_at_once() {
@@ -14,29 +14,12 @@ fn submitting_a_review_closes_the_form_at_once() {
 }
 
 #[test]
-fn a_restored_review_never_takes_a_newer_verdict_or_approves_a_newer_head() {
+fn a_second_review_is_asked_about_once_and_one_submit_sends_one() {
     let mut form = ReviewForm::default();
-    form.open(ReviewVerdict::Comment);
-    form.set_body("typed meanwhile".to_owned());
-    form.give_back(ReviewVerdict::RequestChanges, "old".into(), "first".into(), false);
-    assert_eq!(form.verdict(), None);
-    assert_eq!(form.body(), "first\n\ntyped meanwhile");
-
-    let mut form = ReviewForm::default();
-    form.give_back(ReviewVerdict::Approve, "old".into(), "first".into(), true);
-    assert_eq!(form.verdict(), None);
-    assert!(form.written_for_other(Some("new")));
-}
-
-#[test]
-fn a_waiting_review_leaves_the_form_empty_and_blocked() {
-    let mut form = ReviewForm::default();
-    form.wait(QueuedReview {
-        pull_request_id: "pr".into(),
-        key: "key".into(),
-        verdict: ReviewVerdict::Approve,
-    });
-    form.set_body("second copy".to_owned());
-    assert_eq!(form.body(), "");
+    form.open(ReviewVerdict::Approve);
+    form.set_waiting(true);
+    assert!(form.hold_second());
+    assert!(!form.hold_second());
+    assert!(form.begin_submit().is_ok());
     assert!(form.begin_submit().is_err());
 }

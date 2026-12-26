@@ -27,9 +27,9 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet, PreviewAction,
-    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    EscapeStep, HighlightStep, LinkedIssueKeys, OutboxIntent, OutboxKey, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
     ReviewVerdict, ReviewerPool, escape_step, local_listing_error, near_end, sync_outcome,
 };
@@ -1097,9 +1097,10 @@ impl RepositoryView {
 
     pub(super) fn load_outbox(&mut self, cx: &mut Context<Self>) {
         let model = &self.repository_pull_requests;
-        let Some(row) = model.selected_row().filter(|row| {
-            model.offline().get(&row.number).is_some_and(|mark| mark.has_conflicts())
-        }) else {
+        let Some(row) = model
+            .selected_row()
+            .filter(|row| model.offline().get(&row.number).is_some_and(|mark| mark.has_outbox()))
+        else {
             self.outbox.clear();
             return;
         };
@@ -1118,6 +1119,17 @@ impl RepositoryView {
                 Err(error) => view.report_operation_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
             }
         });
+    }
+
+    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
+        let (operation, copied) = self.outbox.apply(intent);
+        if let Some(text) = copied {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if let Some(operation) = operation {
+            self.resolve_outbox(operation, cx);
+        }
+        cx.notify();
     }
 
     fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
@@ -1430,10 +1442,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
-            Rc::new(move |operation, cx| {
-                entity.update(cx, |view, cx| view.resolve_outbox(operation, cx))
-            });
+        let on_outbox: ActionHandler<OutboxIntent> =
+            Rc::new(move |intent, cx| entity.update(cx, |view, cx| view.outbox_intent(intent, cx)));
         let model = &self.repository_pull_requests;
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));

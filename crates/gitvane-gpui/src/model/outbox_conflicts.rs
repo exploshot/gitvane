@@ -1,6 +1,7 @@
 use shared_types::outbox::{
     OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
 };
+use shared_types::provider::ProviderReviewAction;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 use crate::copy;
@@ -11,7 +12,15 @@ pub struct OutboxConflictView {
     pub idempotency_key: String,
     pub summary: String,
     pub reason: &'static str,
-    pub actions: Vec<(PullRequestSnapshotOperation, &'static str)>,
+    pub actions: Vec<(OutboxIntent, &'static str)>,
+}
+
+#[derive(Debug, Clone)]
+pub enum OutboxIntent {
+    Run(PullRequestSnapshotOperation),
+    Copy(String),
+    AskDiscard(String),
+    KeepEntry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +43,8 @@ impl OutboxKey {
 #[derive(Debug, Default)]
 pub struct OutboxList {
     key: Option<OutboxKey>,
+    entries: Vec<OutboxEntry>,
+    asking: Option<String>,
     views: Vec<OutboxConflictView>,
     generation: u64,
 }
@@ -41,7 +52,7 @@ pub struct OutboxList {
 impl OutboxList {
     pub fn begin(&mut self, key: OutboxKey) -> u64 {
         if self.key.as_ref() != Some(&key) {
-            self.views.clear();
+            self.clear();
         }
         self.key = Some(key);
         self.generation += 1;
@@ -50,6 +61,8 @@ impl OutboxList {
 
     pub fn clear(&mut self) {
         self.key = None;
+        self.entries.clear();
+        self.asking = None;
         self.views.clear();
     }
 
@@ -62,7 +75,36 @@ impl OutboxList {
     }
 
     pub fn set(&mut self, entries: &[OutboxEntry]) {
-        self.views = outbox_conflict_views(entries);
+        self.entries = entries.to_vec();
+        self.show();
+    }
+
+    pub fn apply(
+        &mut self,
+        intent: OutboxIntent,
+    ) -> (Option<PullRequestSnapshotOperation>, Option<String>) {
+        let operation = match intent {
+            OutboxIntent::Copy(text) => return (None, Some(text)),
+            OutboxIntent::Run(operation) => {
+                self.asking = None;
+                Some(operation)
+            }
+            OutboxIntent::AskDiscard(key) => {
+                self.asking = Some(key);
+                None
+            }
+            OutboxIntent::KeepEntry => {
+                self.asking = None;
+                None
+            }
+        };
+        self.show();
+        (operation, None)
+    }
+
+    fn show(&mut self) {
+        let asking = self.asking.as_deref();
+        self.views = self.entries.iter().filter_map(|entry| entry_view(entry, asking)).collect();
     }
 
     pub fn views(&self) -> &[OutboxConflictView] {
@@ -82,75 +124,94 @@ fn reason_label(reason: OutboxConflictReason) -> &'static str {
     }
 }
 
-fn summary(operation: &OutboxOperation) -> String {
-    match operation {
-        OutboxOperation::Comment(request) => request.body.clone(),
-        OutboxOperation::Reply(request) => request.body.clone(),
-        OutboxOperation::ResolveThread(_) => copy::OUTBOX_KIND_RESOLVE_THREAD.to_owned(),
-        OutboxOperation::Review(_) => copy::OUTBOX_KIND_REVIEW.to_owned(),
-        OutboxOperation::PullRequestAction(_) => copy::OUTBOX_KIND_PULL_REQUEST_ACTION.to_owned(),
-        OutboxOperation::ReviewDraft { .. } => copy::OUTBOX_KIND_REVIEW_DRAFT.to_owned(),
-    }
+pub fn review_waits(entries: &[OutboxEntry]) -> bool {
+    entries.iter().any(|entry| matches!(entry.operation, OutboxOperation::Review(_)))
 }
 
-fn actions(entry: &OutboxEntry) -> Vec<(PullRequestSnapshotOperation, &'static str)> {
+fn text(operation: &OutboxOperation) -> Option<&str> {
+    let body = match operation {
+        OutboxOperation::Comment(request) => &request.body,
+        OutboxOperation::Reply(request) => &request.body,
+        OutboxOperation::Review(request) => &request.body,
+        OutboxOperation::ResolveThread(_)
+        | OutboxOperation::PullRequestAction(_)
+        | OutboxOperation::ReviewDraft { .. } => return None,
+    };
+    (!body.is_empty()).then_some(body.as_str())
+}
+
+fn summary(operation: &OutboxOperation) -> String {
+    let kind = match operation {
+        OutboxOperation::Comment(_) | OutboxOperation::Reply(_) => None,
+        OutboxOperation::ResolveThread(_) => Some(copy::OUTBOX_KIND_RESOLVE_THREAD),
+        OutboxOperation::Review(request) => Some(match request.action {
+            ProviderReviewAction::Comment => copy::OUTBOX_KIND_REVIEW,
+            ProviderReviewAction::Approve => copy::OUTBOX_KIND_APPROVAL,
+            ProviderReviewAction::RequestChanges => copy::OUTBOX_KIND_CHANGE_REQUEST,
+        }),
+        OutboxOperation::PullRequestAction(_) => Some(copy::OUTBOX_KIND_PULL_REQUEST_ACTION),
+        OutboxOperation::ReviewDraft { .. } => Some(copy::OUTBOX_KIND_REVIEW_DRAFT),
+    };
+    kind.into_iter().chain(text(operation)).collect::<Vec<_>>().join("\n")
+}
+
+fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str)> {
     let pull_request_id = &entry.pull_request_id;
     let idempotency_key = &entry.idempotency_key;
-    let resolve = |resolution, label| {
-        (
-            PullRequestSnapshotOperation::OutboxResolve {
-                pull_request_id: pull_request_id.clone(),
-                idempotency_key: idempotency_key.clone(),
-                resolution,
-            },
-            label,
-        )
+    let discard = PullRequestSnapshotOperation::OutboxDiscard {
+        pull_request_id: pull_request_id.clone(),
+        idempotency_key: idempotency_key.clone(),
     };
-    let anchored = entry.operation.is_anchored().then(|| {
-        [
-            resolve(OutboxAnchorResolution::ReAnchor, copy::OUTBOX_RE_ANCHOR),
-            resolve(OutboxAnchorResolution::SendAsGeneral, copy::OUTBOX_SEND_AS_GENERAL),
-        ]
-    });
-    anchored
-        .into_iter()
-        .flatten()
-        .chain([
-            (
-                PullRequestSnapshotOperation::OutboxRetry {
+    if asking {
+        return vec![
+            (OutboxIntent::Run(discard), copy::OUTBOX_DISCARD),
+            (OutboxIntent::KeepEntry, copy::OUTBOX_KEEP),
+        ];
+    }
+    let copied = text(&entry.operation)
+        .map(|body| (OutboxIntent::Copy(body.to_owned()), copy::OUTBOX_COPY_TEXT));
+    let mut actions: Vec<_> = copied.into_iter().collect();
+    if matches!(entry.state, OutboxState::Conflict(_)) {
+        if entry.operation.is_anchored() {
+            for (resolution, label) in [
+                (OutboxAnchorResolution::ReAnchor, copy::OUTBOX_RE_ANCHOR),
+                (OutboxAnchorResolution::SendAsGeneral, copy::OUTBOX_SEND_AS_GENERAL),
+            ] {
+                let resolve = PullRequestSnapshotOperation::OutboxResolve {
                     pull_request_id: pull_request_id.clone(),
                     idempotency_key: idempotency_key.clone(),
-                },
-                copy::OUTBOX_RETRY,
-            ),
-            (
-                PullRequestSnapshotOperation::OutboxDiscard {
-                    pull_request_id: pull_request_id.clone(),
-                    idempotency_key: idempotency_key.clone(),
-                },
-                copy::OUTBOX_DISCARD,
-            ),
-        ])
-        .collect()
+                    resolution,
+                };
+                actions.push((OutboxIntent::Run(resolve), label));
+            }
+        }
+        let retry = PullRequestSnapshotOperation::OutboxRetry {
+            pull_request_id: pull_request_id.clone(),
+            idempotency_key: idempotency_key.clone(),
+        };
+        actions.push((OutboxIntent::Run(retry), copy::OUTBOX_RETRY));
+    }
+    actions.push((OutboxIntent::AskDiscard(idempotency_key.clone()), copy::OUTBOX_DISCARD));
+    actions
 }
 
-fn outbox_conflict_views(entries: &[OutboxEntry]) -> Vec<OutboxConflictView> {
-    entries
-        .iter()
-        .filter_map(|entry| match entry.state {
-            OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
-                Some(OutboxConflictView {
-                    idempotency_key: entry.idempotency_key.clone(),
-                    summary: summary(&entry.operation),
-                    reason: reason_label(reason),
-                    actions: actions(entry),
-                })
-            }
-            OutboxState::Queued
-            | OutboxState::Sending
-            | OutboxState::Uncertain
-            | OutboxState::Conflict(_)
-            | OutboxState::Sent => None,
-        })
-        .collect()
+fn entry_view(entry: &OutboxEntry, asking: Option<&str>) -> Option<OutboxConflictView> {
+    let reason = match entry.state {
+        OutboxState::Sent | OutboxState::Conflict(OutboxConflictReason::Discarded) => return None,
+        OutboxState::Queued | OutboxState::Sending
+            if matches!(entry.operation, OutboxOperation::ReviewDraft { .. }) =>
+        {
+            return None;
+        }
+        OutboxState::Queued => copy::OUTBOX_WAITING,
+        OutboxState::Sending | OutboxState::Uncertain => copy::OUTBOX_UNKNOWN,
+        OutboxState::Conflict(reason) => reason_label(reason),
+    };
+    let asking = asking == Some(entry.idempotency_key.as_str());
+    Some(OutboxConflictView {
+        idempotency_key: entry.idempotency_key.clone(),
+        summary: summary(&entry.operation),
+        reason: if asking { copy::OUTBOX_DISCARD_QUESTION } else { reason },
+        actions: actions(entry, asking),
+    })
 }

@@ -92,16 +92,15 @@ pub struct ReviewForm {
     summary_optional: bool,
     approval_without_body: bool,
     sent_drafts: Vec<PendingRow>,
-    written_for: Option<String>,
-    waiting: Option<QueuedReview>,
-    sending: bool,
+    queued: QueuedBefore,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueuedReview {
-    pub pull_request_id: String,
-    pub key: String,
-    pub verdict: ReviewVerdict,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum QueuedBefore {
+    #[default]
+    Nothing,
+    Waiting,
+    SecondConfirmed,
 }
 
 pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
@@ -118,54 +117,28 @@ impl ReviewForm {
         self.sent_drafts.clear();
     }
 
-    pub fn give_back(
-        &mut self,
-        verdict: ReviewVerdict,
-        written_for: String,
-        body: String,
-        head_moved: bool,
-    ) {
-        let typed = std::mem::replace(&mut self.body, body);
-        let newer = !typed.trim().is_empty() && typed != self.body;
-        if newer {
-            self.body.push_str("\n\n");
-            self.body.push_str(&typed);
+    pub fn set_waiting(&mut self, waiting: bool) {
+        self.queued = match (waiting, self.queued) {
+            (false, _) => QueuedBefore::Nothing,
+            (true, QueuedBefore::SecondConfirmed) => QueuedBefore::SecondConfirmed,
+            (true, _) => QueuedBefore::Waiting,
+        };
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.queued != QueuedBefore::Nothing
+    }
+
+    pub fn second_confirmed(&self) -> bool {
+        self.queued == QueuedBefore::SecondConfirmed
+    }
+
+    pub fn hold_second(&mut self) -> bool {
+        let held = self.queued == QueuedBefore::Waiting;
+        if held {
+            self.queued = QueuedBefore::SecondConfirmed;
         }
-        let same = self.verdict.map_or(!newer, |chosen| chosen == verdict);
-        let preselected = same && !(head_moved && verdict == ReviewVerdict::Approve);
-        self.verdict = preselected.then_some(verdict);
-        self.sent_drafts.clear();
-        self.written_for = Some(written_for);
-        self.release();
-    }
-
-    pub fn written_for_other(&self, head: Option<&str>) -> bool {
-        self.written_for.as_deref().is_some_and(|written| head != Some(written))
-    }
-
-    pub fn wait(&mut self, queued: QueuedReview) {
-        self.verdict.get_or_insert(queued.verdict);
-        self.waiting = Some(queued);
-        self.sending = false;
-    }
-
-    pub fn waiting(&self) -> Option<&QueuedReview> {
-        self.waiting.as_ref()
-    }
-
-    pub fn start_sending(&mut self) -> Option<QueuedReview> {
-        let queued = self.waiting.clone().filter(|_| !self.sending)?;
-        self.sending = true;
-        Some(queued)
-    }
-
-    pub fn sending(&self) -> bool {
-        self.sending
-    }
-
-    pub fn release(&mut self) {
-        self.waiting = None;
-        self.sending = false;
+        held
     }
 
     pub fn sent_drafts(&self) -> &[PendingRow] {
@@ -179,7 +152,6 @@ impl ReviewForm {
     pub fn close(&mut self) {
         self.dismiss();
         self.body.clear();
-        self.written_for = None;
     }
 
     pub fn dismiss(&mut self) {
@@ -195,9 +167,7 @@ impl ReviewForm {
     }
 
     pub fn set_body(&mut self, body: String) {
-        if self.waiting.is_none() {
-            self.body = body;
-        }
+        self.body = body;
     }
 
     pub fn set_summary_optional(&mut self, optional: bool) {
@@ -210,9 +180,6 @@ impl ReviewForm {
 
     pub fn block(&self) -> Option<&'static str> {
         let verdict = self.verdict?;
-        if self.waiting.is_some() {
-            return Some(copy::REVIEW_WAITING);
-        }
         if self.approval_without_body
             && verdict == ReviewVerdict::Approve
             && !self.body.trim().is_empty()
@@ -232,9 +199,9 @@ impl ReviewForm {
         if let Some(reason) = self.block() {
             return Err(refused(reason));
         }
+        self.set_waiting(false);
         let body = std::mem::take(&mut self.body);
         self.verdict = None;
-        self.written_for = None;
         Ok(body)
     }
 }

@@ -80,13 +80,13 @@ pub const REVIEW_PATCH_NO_TEXT: &str =
     "No text patch: the provider counts no changed lines (binary, empty or too large)";
 pub const REVIEW_PATCH_OVER_LIMIT: &str =
     "This diff is larger than GitVane reads, so no patch is shown";
-pub const REVIEW_WAITING: &str = "Your review is waiting in the outbox";
-pub const REVIEW_SEND_AGAIN: &str = "Send again";
-pub const REVIEW_TAKE_BACK: &str = "Take back into the form";
-pub const REVIEW_MAY_HAVE_ARRIVED: &str = "The review may already have reached the provider. Check the pull request before you submit it again.";
-pub const REVIEW_ALREADY_SENT: &str = "The review has already been sent";
-pub const REVIEW_OLDER_HEAD: &str =
-    "This text was written for an earlier commit of this pull request";
+pub const REVIEW_WAITING: &str =
+    "A review of this pull request is waiting in the outbox. Submit another one?";
+pub const REVIEW_SUBMIT_SECOND: &str = "Submit a second review";
+pub const REVIEW_SHOW_OUTBOX: &str = "Show in outbox";
+pub const REVIEW_KEPT: &str = "The review was not sent and stays in the outbox";
+pub const REVIEW_GONE: &str = "The review is no longer in the outbox";
+pub const REVIEW_OUTBOX_UNLISTED: &str = "The pull request is not in the current list";
 pub const REVIEW_PATH_CHANGE_SEPARATOR: &str = " \u{2192} ";
 pub const REVIEW_NOTICE_SEPARATOR: &str = "  ";
 pub const REVIEW_MODE_LABEL: &str = "mode ";

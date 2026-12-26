@@ -64,10 +64,8 @@ use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
 use gitvane_core::outbox_provider::{
-    deliver_review_submission, queue_review_submission, replay_pull_request_outbox,
-    replay_repository_outbox, withdraw_review_submission,
+    queue_review_submission, replay_pull_request_outbox, replay_repository_outbox,
 };
-use gitvane_core::outbox_replay::DeliveredReview;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     ReferenceUrls, change_request_browser_url_impl, get_provider_issue_impl,
@@ -247,7 +245,7 @@ use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
-    PullRequestCheckoutTarget, QueuedReview, RangeSummary, RepositoryData, RepositoryOfflineMarks,
+    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
     ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
     StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };

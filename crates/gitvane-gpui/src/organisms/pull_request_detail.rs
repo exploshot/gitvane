@@ -20,9 +20,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
-    OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
-    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
+    OutboxConflictView, OutboxIntent, PreviewPanelView, PreviewSide, PullRequestBarAction,
+    PullRequestBarView, PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction,
+    ReviewTarget, ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
     DetailColumns, DetailHeader, DraftEditor, IssueOpen, PickerChoice, PickerField, assignee_stack,
@@ -37,11 +37,10 @@ use crate::organisms::{
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 pub struct OutboxConflicts<'a> {
     pub views: &'a [OutboxConflictView],
-    pub on_action: &'a ActionHandler<PullRequestSnapshotOperation>,
+    pub on_action: &'a ActionHandler<OutboxIntent>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -519,7 +518,7 @@ fn verdict_dialog(
             confirm: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
             note: None,
-            take_back: None,
+            extra: None,
             dismiss: RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissVerdict),
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))

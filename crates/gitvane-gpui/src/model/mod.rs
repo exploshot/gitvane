@@ -575,7 +575,7 @@ pub use operations::{
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan,
 };
-pub use outbox_conflicts::{OutboxConflictView, OutboxKey, OutboxList};
+pub use outbox_conflicts::{OutboxConflictView, OutboxIntent, OutboxKey, OutboxList, review_waits};
 pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
@@ -627,7 +627,7 @@ pub use pull_requests::{
     PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
     RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, StackKey, StackLeads,
     ViewerSignals, ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
-    open_offline_synced_at, provider_failure_detail, pull_request_notices, row_has_conflicts,
+    open_offline_synced_at, provider_failure_detail, pull_request_notices, row_has_outbox,
     row_offline_texts, row_review_pending, stack_lead_of, state_pill, sync_failure_detail,
     sync_failure_reason, updated_ago,
 };
@@ -666,8 +666,9 @@ pub use repository_commands::{
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
     PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts,
-    SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewDelivery, SEARCH_WALK_MAX_PAGES,
+    StateCounts, SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held,
+    sync_outcome, unsent_delivery,
 };
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
@@ -676,7 +677,7 @@ pub use repository_settings::{
     RepositorySettingsTab, RevokeRefusal, agent_choice_label,
 };
 pub(crate) use review_actions::refused;
-pub use review_actions::{QueuedReview, ReviewForm, ReviewVerdict, body_block, verdict_block};
+pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
     ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
     DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,

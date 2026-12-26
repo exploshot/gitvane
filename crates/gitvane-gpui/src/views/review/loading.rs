@@ -159,7 +159,25 @@ impl ReviewView {
         }
     }
 
+    pub(super) fn load_waiting(&mut self, cx: &mut Context<Self>) {
+        let target = self.model.target();
+        let listing = self.runtime.outbox_entries(
+            target.connection_id.clone(),
+            target.remote_id.clone(),
+            target.number,
+        );
+        self.spawn_tracked(None, listing, cx, |view, outcome, cx| match outcome {
+            Ok(entries) => {
+                view.model.form_mut().set_waiting(review_waits(&entries));
+                cx.notify();
+            }
+            Err(Error::RecordNotFound { .. }) => {}
+            Err(error) => view.report(copy::OUTBOX_LOAD_FAILED, &error, cx),
+        });
+    }
+
     pub(super) fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        self.load_waiting(cx);
         let Some(generation) = self.drafts.begin_load() else {
             return;
         };

@@ -44,15 +44,15 @@ use crate::model::TextTarget;
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
     DeferPrompt, Deferrals, EscapeStep, LinkedIssueKeys, LocalPullRequestGroup, MergeShortcutKind,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
-    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
-    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
-    StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
-    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    stack_lead_of, sync_failure_detail, unix_millis,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxIntent, OutboxKey,
+    OutboxList, PrFacet, PrListSort, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys,
+    PullRequestNotice, PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState,
+    QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
+    RepositoryPullRequestsAction, ReviewTarget, ReviewVerdict, ReviewerPool, SavedPullRequests,
+    SourceState, SplitDrag, SplitLayout, SplitSide, StackKey, check_items, cursor_target,
+    escape_step, filter_chips, has_review_targets, local_pull_request_count, pull_request_notices,
+    review_targets, row_has_outbox, stack_lead_of, sync_failure_detail, unix_millis,
 };
 use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
@@ -786,8 +786,7 @@ impl PullRequestPanel {
     }
 
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.selected_row().filter(|row| row_has_conflicts(&self.offline, row))
-        else {
+        let Some(row) = self.selected_row().filter(|row| row_has_outbox(&self.offline, row)) else {
             self.outbox.clear();
             return;
         };
@@ -806,6 +805,17 @@ impl PullRequestPanel {
                 Err(error) => panel.report_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
             }
         });
+    }
+
+    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
+        let (operation, copied) = self.outbox.apply(intent);
+        if let Some(text) = copied {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if let Some(operation) = operation {
+            self.resolve_outbox(operation, cx);
+        }
+        cx.notify();
     }
 
     fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
@@ -982,6 +992,17 @@ impl PullRequestPanel {
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
         self.request_review(ReviewTarget::from_row(row), cx);
+    }
+
+    pub fn show_outbox(&mut self, outbox: &OutboxKey, cx: &mut Context<Self>) {
+        let row = self.row_refs().find(|row| OutboxKey::of(row) == *outbox);
+        match row.map(|row| row.key.clone()) {
+            Some(key) => self.select_row(&key, cx),
+            None => {
+                let reason = copy::REVIEW_OUTBOX_UNLISTED.to_owned();
+                self.report_error(copy::OUTBOX_LOAD_FAILED, &Error::Validation { reason }, cx);
+            }
+        }
     }
 
     fn open_checks(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1671,8 +1692,7 @@ impl PullRequestPanel {
         let (preview, comparison) = self.preview_host.as_ref().map_or((None, None), |host| {
             host.read(cx).panels(self.selected_row().map(|row| row.number))
         });
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
-            forward(cx.entity(), Self::resolve_outbox);
+        let on_outbox: ActionHandler<OutboxIntent> = forward(cx.entity(), Self::outbox_intent);
         let selected = self.selected_row();
         let on_issue =
             selected.as_ref().map(|row| Self::issue_open(cx.entity(), ReviewTarget::from_row(row)));

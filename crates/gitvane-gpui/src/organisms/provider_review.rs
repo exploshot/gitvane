@@ -21,12 +21,12 @@ use crate::element_ids::{
     REVIEW_HEADER_SELECTOR, REVIEW_ISSUE_ROW_PREFIX, REVIEW_LINK_REPOSITORY_ID,
     REVIEW_LIST_NEXT_ID, REVIEW_LIST_POSITION_ID, REVIEW_LIST_PREVIOUS_ID, REVIEW_LOADING_SELECTOR,
     REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_OPEN_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID,
-    REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR,
-    REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_SIGN_IN_RETRY_ID, REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID,
-    REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR,
-    REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
+    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID,
+    REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
@@ -75,8 +75,7 @@ pub enum ReviewAction {
     StepThread { forward: bool },
     OpenSubmit(ReviewVerdict),
     CommentNow,
-    SendQueuedReview,
-    TakeBackReview,
+    ShowOutbox,
     OpenConversationComment,
     EditProviderPending,
     SubmitProviderPending(ProviderReviewAction),
@@ -703,7 +702,7 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
     })
 }
 
-fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
+fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
     let column =
         surface(SurfaceVariant::Island).flex_1().min_w(px(theme::PANE_CENTRE_MIN_PX)).min_h_0();
     if props.file_count == 0 {
@@ -715,18 +714,7 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> 
         (None, _) => column
             .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
         (Some(_), Some(line)) => {
-            let open = props.header.is_some_and(|header| !header.web_url.is_empty()).then(|| {
-                let button = control_button(
-                    REVIEW_NOTICE_OPEN_ID,
-                    IconName::ExternalLink,
-                    Some(copy::REPO_PR_OPEN_BROWSER.into()),
-                    copy::REPO_PR_OPEN_BROWSER.into(),
-                    action_press(on_action, ReviewAction::OpenProvider),
-                );
-                action_group([button.into_any_element()])
-            });
-            let notice = empty_state(line.clone(), None, REVIEW_NOTICE_SELECTOR).p_3();
-            column.child(notice.children(open)).child(diff)
+            column.child(empty_state(line.clone(), None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
         }
         (Some(_), None) => column.child(diff),
     }
@@ -745,7 +733,7 @@ fn panes(
         Some(_) => body
             .child(tree(props, on_action))
             .child(gutters.tree)
-            .child(centre(props, diff, on_action))
+            .child(centre(props, diff))
             .children(preview)
             .child(gutters.side)
             .child(review_side_pane(props.side_width, &props.side, overview, on_action)),

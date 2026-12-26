@@ -1,4 +1,4 @@
-pub const OUTBOX_SECTION: &str = "Outbox conflicts";
+pub const OUTBOX_SECTION: &str = "Outbox";
 pub const OUTBOX_RE_ANCHOR: &str = "Re-anchor";
 pub const OUTBOX_SEND_AS_GENERAL: &str = "Send as general";
 pub const OUTBOX_RETRY: &str = "Retry";
@@ -19,3 +19,10 @@ pub const OUTBOX_KIND_RESOLVE_THREAD: &str = "Resolve thread";
 pub const OUTBOX_KIND_REVIEW: &str = "Review";
 pub const OUTBOX_KIND_PULL_REQUEST_ACTION: &str = "Pull request action";
 pub const OUTBOX_KIND_REVIEW_DRAFT: &str = "Review draft";
+pub const OUTBOX_KIND_APPROVAL: &str = "Review: approval";
+pub const OUTBOX_KIND_CHANGE_REQUEST: &str = "Review: request changes";
+pub const OUTBOX_WAITING: &str = "Waiting to be sent";
+pub const OUTBOX_UNKNOWN: &str = "Not known whether the provider received it";
+pub const OUTBOX_COPY_TEXT: &str = "Copy text";
+pub const OUTBOX_KEEP: &str = "Keep";
+pub const OUTBOX_DISCARD_QUESTION: &str = "Discard this? What was written is lost.";

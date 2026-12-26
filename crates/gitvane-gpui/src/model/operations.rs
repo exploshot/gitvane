@@ -546,7 +546,9 @@ pub fn session_abort_plan(
 impl OperationPlan {
     pub fn with_merge_message(mut self, written: Option<String>) -> Self {
         for operation in &mut self.operations {
-            if let MutationOperation::ContinueMerge { message, .. } = operation {
+            if let MutationOperation::ContinueMerge { message, .. }
+            | MutationOperation::ContinueNativeRebase { message } = operation
+            {
                 message.clone_from(&written);
             }
         }
@@ -599,7 +601,7 @@ pub fn finish_plan(
             copy::ABORT_FAILED,
         ),
         (OperationKind::Rebase, OperationAction::Continue) => (
-            MutationOperation::ContinueNativeRebase {},
+            MutationOperation::ContinueNativeRebase { message: None },
             copy::JOB_CONTINUING,
             copy::CONTINUE_FAILED,
         ),

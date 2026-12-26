@@ -16,6 +16,9 @@ const AVAILABILITY_ABOUT: &str =
     "Report whether the commits above an upstream can be rebased interactively";
 const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
+const CONTINUE_MESSAGE_HELP: &str =
+    "New commit message for a step that rewrites one (reword, fixup -c, merge -c)";
+const MESSAGE_NOT_TAKEN: &str = "this paused rebase takes no commit message";
 const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
@@ -63,7 +66,10 @@ pub enum RebaseCommand {
         yes: bool,
     },
     #[command(about = CONTINUE_ABOUT)]
-    Continue,
+    Continue {
+        #[arg(short, long, help = CONTINUE_MESSAGE_HELP, value_parser = crate::parse_text)]
+        message: Option<String>,
+    },
     #[command(about = SKIP_ABOUT)]
     Skip,
     #[command(about = ABORT_ABOUT)]
@@ -84,7 +90,7 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
         RebaseCommand::Run { upstream, onto, yes } => {
             run_rebase(target, &upstream, onto.as_deref(), yes).await
         }
-        RebaseCommand::Continue => continue_rebase(target).await,
+        RebaseCommand::Continue { message } => continue_rebase(target, message).await,
         RebaseCommand::Skip => skip_rebase(target).await,
         RebaseCommand::Abort { keep_changes, confirm_without_backup } => {
             abort_rebase(target, keep_changes, confirm_without_backup).await
@@ -174,13 +180,17 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
     }
 }
 
-async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
+async fn continue_rebase(target: &Target, message: Option<String>) -> Result<Output, Failure> {
     let Some(pause) = paused(target, CONTINUE_COMMAND).await? else {
-        let result = target.mutate(MutationOperation::ContinueNativeRebase {}).await?;
+        let result = target.mutate(MutationOperation::ContinueNativeRebase { message }).await?;
         expect_mutation!(&result, ContinueNativeRebase(outcome), CONTINUE_COMMAND);
         let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
         return Output::new(CONTINUE_COMMAND, &result, text);
     };
+    if message.is_some() {
+        let reason = MESSAGE_NOT_TAKEN.to_owned();
+        return Err(Error::Validation { reason }.into());
+    }
     let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
     expect_mutation!(&result, ContinueRebase(execution), CONTINUE_COMMAND);
     let text = views::rebase_execution(execution);

@@ -4,8 +4,9 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Co
 
 use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
-    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase, revert_commit,
-    revert_no_commit, run_native_rebase, skip_native_rebase, start_merge,
+    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase,
+    continue_native_rebase_with_message, revert_commit, revert_no_commit, run_native_rebase,
+    skip_native_rebase, start_merge,
 };
 use shared_errors::Error;
 use shared_types::RevertRequest;
@@ -48,6 +49,8 @@ const CASES: &[Case] = &[
     ("hook-refuses-merge", |twin| hook_refuses(twin, "Merge", false)),
     ("stale-fixup-messages", stale_fixup_messages),
     ("signoff", signoff_is_applied),
+    ("reword-next", |twin| reworded(twin, "main~2", "break\nreword main~1\npick main\n", false)),
+    ("reword-stopped", |twin| reworded(twin, "upstream", "reword main~1\npick main\n", true)),
     ("committer-date", committer_date_follows_author_date),
     ("ignore-date", author_date_is_the_present),
     ("empty-kept", empty_commit_is_kept),
@@ -181,6 +184,34 @@ fn start_interactive(path: &Path, base: &str, todo: &str) -> bool {
     apply_fixed_environment(&mut command);
     command.env("GIT_SEQUENCE_EDITOR", &editor).env("GITVANE_TEST_TODO", todo);
     command.output().expect("git rebase -i").status.success()
+}
+
+fn reworded(twin: &TwinRepos, base: &str, todo: &str, conflicts: bool) {
+    both(twin, |path| {
+        conflicting_history(path);
+        assert_eq!(start_interactive(path, base, todo), !conflicts);
+        if conflicts {
+            resolve(path, "file");
+        }
+    });
+    let gitvane = twin.gitvane_path.to_str().expect("utf-8 path");
+    let environment = GitEnvironmentPolicy::HonourCaller;
+    assert!(resume(&twin.gitvane_path).is_err());
+    continue_native_rebase_with_message(
+        gitvane,
+        environment,
+        StructuralPolicy::Disabled,
+        Some("reworded\n"),
+    )
+    .expect("continue with the new message");
+    let editor = twin.git_path.join(".git/message-editor");
+    write_executable(&editor, "#!/bin/sh\nprintf 'reworded\\n' > \"$1\"\n");
+    let mut command = Command::new("git");
+    command.arg("-C").arg(&twin.git_path).args(["rebase", "--continue"]);
+    apply_fixed_environment(&mut command);
+    command.env("GIT_EDITOR", &editor);
+    assert!(command.output().expect("git rebase --continue").status.success());
+    assert_results_match(twin);
 }
 
 fn changed_on_both_sides(twin: &TwinRepos, ours: &[u8], theirs: &[u8], attributes: Option<&str>) {

@@ -926,7 +926,7 @@ impl RepositoryView {
         let unfinished = self.unfinished_operation().map(|kind| {
             SharedString::from(copy::composer_unfinished_line(
                 kind.job_label(),
-                kind == OperationKind::Merge,
+                matches!(kind, OperationKind::Merge | OperationKind::Rebase),
             ))
         });
         let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());

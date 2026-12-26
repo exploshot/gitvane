@@ -145,7 +145,9 @@ pub enum MutationOperation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_other_branches: bool,
     },
-    ContinueNativeRebase {},
+    ContinueNativeRebase {
+        message: Option<String>,
+    },
     SkipNativeRebase {},
     AbortNativeRebase {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -627,7 +629,7 @@ impl MutationOperation {
                 | Self::ContinueMerge { .. }
                 | Self::ContinueCherryPick {}
                 | Self::ContinueRevert {}
-                | Self::ContinueNativeRebase {}
+                | Self::ContinueNativeRebase { .. }
                 | Self::ContinueRebase { .. }
                 | Self::ContinueBranchIntegrationMerge { .. }
                 | Self::ContinueBranchIntegrationRebase { .. }
@@ -1402,7 +1404,7 @@ fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<
         MutationOperation::ContinueMerge { .. }
         | MutationOperation::ContinueCherryPick {}
         | MutationOperation::ContinueRevert {}
-        | MutationOperation::ContinueNativeRebase {} => {
+        | MutationOperation::ContinueNativeRebase { .. } => {
             git_engine::refuse_staged_markers(path, true)
         }
         MutationOperation::ContinueRebase { pause } => {
@@ -1561,12 +1563,14 @@ fn dispatch_mutation(
             };
             result.map(MutationResult::RunNativeRebase)
         }
-        MutationOperation::ContinueNativeRebase {} => git_engine::continue_native_rebase(
-            path,
-            environment,
-            crate::repository_settings::policy_at(data_dir, path)?,
-        )
-        .map(MutationResult::ContinueNativeRebase),
+        MutationOperation::ContinueNativeRebase { message } => {
+            git_engine::continue_native_rebase_with_message(
+                path,
+                environment,
+                crate::repository_settings::policy_at(data_dir, path)?,
+            )
+            .map(MutationResult::ContinueNativeRebase)
+        }
         MutationOperation::SkipNativeRebase {} => git_engine::skip_native_rebase(
             path,
             environment,

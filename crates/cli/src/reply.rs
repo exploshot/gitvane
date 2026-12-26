@@ -7,8 +7,8 @@ use serde::Serialize;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
     CONFLICT_MARKERS_CODE, CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass,
-    MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
-    UndoRejection,
+    IndexMark, MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, StackRejection,
+    StashMutationRefusal, SwitchMutationRefusal, UndoRejection,
 };
 use shared_types::ipc_refusal::{
     IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
@@ -108,6 +108,8 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
     }
 }
 
+const REWORD_NEXT_STEPS: &str = "; run `gv rebase continue --message <text>`";
+const UNMARK_NEXT_STEPS: &str = "; `gv stash unmark <file>...` clears the mark";
 const CONFLICTS_NEXT_STEPS: &str = ", or run `gv conflicts list` to see them all";
 const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run for a bisect \
      started elsewhere or in the main checkout";
@@ -181,6 +183,13 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::RebaseConflict { .. } | Error::MergeConflict { .. } => {
             format!("{message}{CONFLICTS_NEXT_STEPS}")
         }
+        Error::Git { detail, .. } if detail == git_engine::REBASE_MESSAGE_REQUIRED => {
+            format!("{message}{REWORD_NEXT_STEPS}")
+        }
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::MarkedFilesChanged { mark, .. },
+            ..
+        } if *mark != IndexMark::SparseCheckout => format!("{message}{UNMARK_NEXT_STEPS}"),
         Error::RepositoryIdentityChanged { path } => {
             format!("{message}; run `gv repo grant regrant {}` to grant access", path.display())
         }

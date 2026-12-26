@@ -24,6 +24,8 @@ use crate::{
     validation::validated_oid,
 };
 
+pub const REBASE_MESSAGE_REQUIRED: &str =
+    "this step writes a new commit message: write the message, then continue";
 const OPERATION: &str = "native_rebase";
 const ONTO_FLAG: &str = "--onto";
 const NOT_KEPT: &str = "the changes were not kept";
@@ -526,6 +528,23 @@ pub fn skip_native_rebase(
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
     run_native_rebase_step(repo_path, SKIP_FLAG, environment, policy)
+}
+
+pub fn continue_native_rebase_with_message(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+    message: Option<&str>,
+) -> Result<CommitOutcome, Error> {
+    let Some(message) = message else {
+        return continue_native_rebase(repo_path, environment, policy);
+    };
+    let repo = caller_config::open(repo_path, environment)?;
+    require_native_rebase(&repo)?;
+    native_sequencer::hold_message(&repo, message)?;
+    let outcome = continue_native_rebase(repo_path, environment, policy);
+    native_sequencer::release_message(&repo)?;
+    outcome
 }
 
 fn run_native_rebase_step(

@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap},
     ffi::OsString,
     path::PathBuf,
@@ -22,7 +23,7 @@ use crate::{
     external_filter::worktree_differs,
     git_environment::GIT_REFLOG_ACTION_ENV,
     merge_options::MergeOptions,
-    native_rebase::refuse_untracked_in_the_way,
+    native_rebase::{REBASE_MESSAGE_REQUIRED, refuse_untracked_in_the_way},
     notes_rewrite::{NotesRewrite, rewrite_notes},
     open_change::OpenChange,
     operation_state::{
@@ -81,8 +82,9 @@ const APPLY_OPTIONS: &str = "apply-opt";
 const APPLY_SIGN: &str = "sign";
 const UNSUPPORTED: &str =
     "this rebase was started by git with an option GitVane cannot apply; finish it with git";
-const NEEDS_EDITOR: &str =
-    "the next step edits a commit message; continue this rebase with git to write it";
+const NO_MESSAGE_WANTED: &str = "no step of this rebase takes a new commit message";
+const EMPTY_MESSAGE: &str = "the commit message is empty";
+const HELD_MESSAGE: &str = "gitvane-message";
 const BECAME_EMPTY: &str = "has no changes left here; continue the rebase to leave it out";
 const UNMOVED_REFS: &str =
     "the rebase is complete, but these branches changed meanwhile and were not moved";
@@ -105,6 +107,30 @@ struct Session<'a> {
     policy: GitEnvironmentPolicy,
     files: StateDirectory,
     action: String,
+    written: RefCell<Option<Vec<u8>>>,
+}
+
+pub(crate) fn hold_message(repo: &Repository, message: &str) -> Result<(), Error> {
+    if message.trim().is_empty() {
+        return Err(failure(EMPTY_MESSAGE));
+    }
+    let files = StateDirectory::open(repo, DIRECTORY);
+    if !files.exists() {
+        return Err(failure(NO_MESSAGE_WANTED));
+    }
+    if files.read("stopped-sha")?.is_none() {
+        let bytes = required(&files, TODO)?;
+        let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
+        if !lines.iter().any(|line| matches!(line.command, Some(Command::Edited(_)))) {
+            return Err(failure(NO_MESSAGE_WANTED));
+        }
+    }
+    let message = messages::encode_for_commit(repo, message.as_bytes().to_vec())?;
+    files.write(HELD_MESSAGE, &message)
+}
+
+pub(crate) fn release_message(repo: &Repository) -> Result<(), Error> {
+    StateDirectory::open(repo, DIRECTORY).remove_file(HELD_MESSAGE)
 }
 
 pub(crate) fn start(
@@ -213,7 +239,7 @@ pub(crate) fn start(
         ));
     }
     let action = request.action.to_owned();
-    let session = Session { repo, policy, files, action };
+    let session = Session { repo, policy, files, action, written: RefCell::default() };
     session
         .detach(request.onto, &format!("{} (start): checkout {}", request.action, request.onto))?;
     hook(
@@ -253,7 +279,8 @@ pub(crate) fn resume(
         return Err(failure("no paused rebase"));
     }
     {
-        let session = Session { repo, policy, files, action: action.to_owned() };
+        let session =
+            Session { repo, policy, files, action: action.to_owned(), written: RefCell::default() };
         session.recover_checkout()?;
         if skip {
             reset_hard(repo, policy, head(repo)?, tree_switch::AssumedUnchanged::Restore)?;
@@ -306,7 +333,8 @@ pub(crate) fn abort(
     }
     let change = OpenChange::begin(OPERATION)?;
     reset_hard(repo, policy, original, tree_switch::AssumedUnchanged::Restore)?;
-    let session = Session { repo, policy, files, action: action.to_owned() };
+    let session =
+        Session { repo, policy, files, action: action.to_owned(), written: RefCell::default() };
     session.restore_head(
         original,
         &name,
@@ -434,6 +462,7 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             policy,
             files: StateDirectory::open(repo, DIRECTORY),
             action: action.to_owned(),
+            written: RefCell::default(),
         };
         if session.files.read(FINISHED_MARKER)?.is_some() {
             drop(session);
@@ -534,7 +563,25 @@ impl Session<'_> {
         Ok(self.files.read(name)?.is_some())
     }
 
+    fn take_message(&self) -> Result<Option<Vec<u8>>, Error> {
+        let message = self.files.read(HELD_MESSAGE)?;
+        if message.is_some() {
+            self.files.remove_file(HELD_MESSAGE)?;
+        }
+        Ok(message)
+    }
+
+    fn stopped_on_edited_step(&self) -> Result<bool, Error> {
+        let Some(bytes) = self.files.read(DONE)? else { return Ok(false) };
+        let lines = todo::parse(&bytes, &todo_comment(self.repo, &bytes)?)?;
+        let last = lines.iter().rev().find_map(|line| line.command.as_ref());
+        Ok(matches!(last, Some(Command::Edited(_))))
+    }
+
     fn rewrites_every_commit(&self) -> Result<bool, Error> {
+        if self.written.borrow().is_some() {
+            return Ok(true);
+        }
         for name in FORCING_OPTIONS {
             if self.has_option(name)? {
                 return Ok(true);
@@ -572,7 +619,13 @@ impl Session<'_> {
     }
 
     fn execute(&self, line: &Line) -> Result<bool, Error> {
-        let Some(command) = &line.command else { return Ok(false) };
+        match &line.command {
+            Some(command) => self.perform(command),
+            None => Ok(false),
+        }
+    }
+
+    fn perform(&self, command: &Command) -> Result<bool, Error> {
         match command {
             Command::Pick(revision) | Command::Edit(revision) => {
                 let oid = resolve(self.repo, revision)?;
@@ -588,7 +641,13 @@ impl Session<'_> {
                 self.fold(resolve(self.repo, revision)?, false, *replace_message)?
             }
             Command::Drop | Command::Noop => {}
-            Command::NeedsEditor => return Err(failure(NEEDS_EDITOR)),
+            Command::Edited(step) => {
+                let Some(message) = self.take_message()? else {
+                    return Err(failure(REBASE_MESSAGE_REQUIRED));
+                };
+                *self.written.borrow_mut() = Some(message);
+                return self.perform(step);
+            }
             Command::Exec(script) => {
                 if let Err(error) = self.exec(script) {
                     if self.files.read("reschedule-failed-exec")?.is_none() {
@@ -870,6 +929,11 @@ impl Session<'_> {
             return Err(failure(STAGED_AFTER_OWN_COMMIT));
         }
         let new = if changed {
+            let written = self.take_message()?;
+            if written.is_none() && self.stopped_on_edited_step()? {
+                return Err(failure(REBASE_MESSAGE_REQUIRED));
+            }
+            *self.written.borrow_mut() = written;
             let message = required(&self.files, "message")?;
             let author = self.saved_author(original)?;
             let parents = if amend == Some(current) {
@@ -1045,6 +1109,12 @@ impl Session<'_> {
         step: &str,
         clean_up: CleanUp,
     ) -> Result<Oid, Error> {
+        let written = self.written.borrow().clone();
+        let verify_message = written.is_some();
+        let (message, clean_up) = match written {
+            Some(written) => (written, CleanUp::Whitespace),
+            None => (message, clean_up),
+        };
         let mut reflog = format!("{} ({step}): ", self.action).into_bytes();
         reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
         let ignore_date = self.has_option(IGNORE_DATE)?;
@@ -1078,7 +1148,7 @@ impl Session<'_> {
                 hooks: HookPolicy {
                     pre: None,
                     prepare: Some(PrepareSource::Message),
-                    commit_msg: false,
+                    commit_msg: verify_message,
                     post_commit: true,
                 },
                 allow_empty: true,

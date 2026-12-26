@@ -233,7 +233,7 @@ fn in_progress_actions_map_to_the_matching_operation() {
             (
                 OperationKind::Rebase,
                 OperationAction::Continue,
-                MutationOperation::ContinueNativeRebase {},
+                MutationOperation::ContinueNativeRebase { message: None },
             ) | (
                 OperationKind::Rebase,
                 OperationAction::Skip,
@@ -853,7 +853,7 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
     assert!(!ends_conflicts(&merge, repository, repository, &scope));
     assert!(ends_conflicts(&merge, repository, repository, &ConflictScope::Repository));
     assert!(!ends_conflicts(&merge, repository, worktree, &ConflictScope::Repository));
-    let native = MutationOperation::ContinueNativeRebase {};
+    let native = MutationOperation::ContinueNativeRebase { message: None };
     let scope = ConflictScope::Worktree(worktree.to_owned());
     assert!(!ends_conflicts(&native, repository, repository, &scope));
     assert!(ends_conflicts(&native, repository, worktree, &scope));

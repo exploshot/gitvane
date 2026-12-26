@@ -604,7 +604,11 @@ impl RepositoryView {
                         Err(OperationRefusal::NoMergeSession) => {
                             self.spawn_merge_finish(action, None, cx)
                         }
-                        plan => self.run_plan(Some(plan), cx),
+                        plan => {
+                            let written = self.composer.written_message();
+                            let plan = plan.map(|plan| plan.with_merge_message(written));
+                            self.run_plan(Some(plan), cx)
+                        }
                     }
                 }
             }

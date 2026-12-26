@@ -17,7 +17,7 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
 };
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
+use crate::messages::{MessageCentre, MessageSeverity, command_failure, deliver_from_task};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
     repository_name,
@@ -271,11 +271,8 @@ impl RepositoryView {
             self.mark_unavailable(reason, cx);
         }
         if !is_superseded(error) {
-            let detail = match remote {
-                Some(remote) => copy::remote_failure_detail(remote, &failure_detail(error)),
-                None => failure_detail(error),
-            };
-            push_note(&self.messages, summary, Some(detail), cx);
+            let (summary, detail) = command_failure(summary, remote, error);
+            push_note(&self.messages, summary, detail, cx);
         }
         cx.notify();
     }

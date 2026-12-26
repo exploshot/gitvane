@@ -14,7 +14,7 @@ use gpui::{
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
     AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
-    PreviewSourceUnavailableReason, StderrTail,
+    PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
@@ -98,9 +98,9 @@ pub fn failure_detail(error: &Error) -> String {
             return copy::git_exit_reason(*exit_code, &StderrTail::from_stderr(stderr.as_bytes()));
         }
         Error::PreviewSourceUnavailable {
+            path,
             reason: PreviewSourceUnavailableReason::PermissionDenied,
-            ..
-        } => return copy::PERMISSION_DENIED.to_owned(),
+        } => return copy::permission_denied_at(&path.display()),
         _ => {}
     }
     if let Some(detail) = crate::model::provider_failure_detail(
@@ -124,6 +124,39 @@ pub fn failure_detail(error: &Error) -> String {
         copy::switch_refusal_detail(reason)
     } else {
         error.to_string()
+    }
+}
+
+fn root_cause(error: &Error) -> &Error {
+    match error {
+        Error::Dispatch { source, .. } => root_cause(source),
+        other => other,
+    }
+}
+
+fn names_next_step(error: &Error) -> bool {
+    match error {
+        Error::Git { operation, .. } => *operation == SSH_HOST_KEY_OPERATION,
+        Error::Transport { .. } | Error::Authentication { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn command_failure(
+    summary: &str,
+    remote: Option<&str>,
+    error: &Error,
+) -> (String, Option<String>) {
+    let cause = root_cause(error);
+    let reason = failure_detail(cause);
+    let reason = match remote {
+        Some(remote) => copy::remote_failure_detail(remote, &reason),
+        None => reason,
+    };
+    if names_next_step(cause) {
+        (copy::failed_because(summary, &reason), None)
+    } else {
+        (summary.to_owned(), Some(reason))
     }
 }
 

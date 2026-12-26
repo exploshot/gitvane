@@ -429,6 +429,8 @@ pub const REVISION_INVALID_REASON: &str = "revision is invalid";
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 
+pub const SSH_HOST_KEY_OPERATION: &str = "ssh_host_key";
+
 #[cfg(target_os = "macos")]
 const CONFIGURATION_ACCESS_STEP: &str =
     "allow GitVane to read it in System Settings > Privacy & Security, then try again";

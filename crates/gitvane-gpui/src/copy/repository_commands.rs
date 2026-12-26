@@ -104,6 +104,10 @@ pub fn git_exit_reason(exit_code: u8, reason: &impl std::fmt::Display) -> String
     }
 }
 
+pub fn failed_because(summary: &str, reason: &str) -> String {
+    format!("{summary}. {reason}")
+}
+
 pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> String {
     format!("{remote}: {error}")
 }

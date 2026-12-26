@@ -835,6 +835,17 @@ fn without_an_account_the_queue_footer_offers_to_connect_one() {
 }
 
 #[test]
+fn an_unknown_host_key_is_explained_in_the_visible_clone_message() {
+    let (summary, detail) = copy::clone_failure_message(
+        CloneFailure::HostKeyUntrusted,
+        CloneTransport::Ssh,
+        Some("Connect once in a terminal.".to_owned()),
+    );
+    assert_eq!(summary, "The clone did not finish. Connect once in a terminal.");
+    assert_eq!(detail, None);
+}
+
+#[test]
 fn a_rejected_ssh_key_offers_no_accounts() {
     let rejected = CloneFailure::AuthenticationRejected;
     assert!(clone_offers_accounts(rejected, CloneTransport::Https));

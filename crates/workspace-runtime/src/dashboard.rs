@@ -243,6 +243,7 @@ pub enum Tracking {
 pub struct RepositorySummary {
     pub head: Option<String>,
     pub detached: bool,
+    pub unborn: bool,
     pub changed: usize,
     pub conflicts: usize,
     pub dirty: usize,
@@ -302,6 +303,7 @@ pub fn summarize(
     RepositorySummary {
         head: status.head.clone(),
         detached: status.detached,
+        unborn: !status.detached && status.head_sha.is_none(),
         changed: changed.len(),
         conflicts: conflicts.len(),
         dirty: changed.len() + conflicts.len(),

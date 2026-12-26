@@ -143,6 +143,10 @@ pub fn find_counter(position: Option<usize>, total: usize) -> String {
     }
 }
 pub const HISTORY_EMPTY: &str = "No commits yet";
+
+pub fn unborn_branch_label(branch: &str) -> String {
+    format!("{branch} ({HISTORY_EMPTY})")
+}
 pub const HISTORY_SEARCH_LOADED_ONLY: &str =
     "Searches the loaded history. Commits outside this history are not included.";
 pub const WORKTREE_PATH_UNAVAILABLE: &str = "The worktree is no longer listed";

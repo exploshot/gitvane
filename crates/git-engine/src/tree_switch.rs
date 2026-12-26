@@ -315,7 +315,8 @@ pub(crate) fn reset_index_to(
         require_valid_paths(repo, changed.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
         index.read_tree(&target_tree).map_err(|error| git_err(OPERATION, error))?;
-        restore_sparse_flags(index, &sparse)
+        restore_sparse_flags(index, &sparse)?;
+        index_of_present_files(repo).map(drop)
     })?;
     notify_index_changed(repo, policy, false, false)?;
     change.complete();
@@ -952,6 +953,25 @@ fn exclude_sparse_entries(
         index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(())
+}
+
+pub(crate) fn write_outside_cone(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let (from_tree, target) = (find_tree(repo, from)?, find_tree(repo, to)?);
+    let touched = tree_diff_paths(repo, Some(&from_tree), &target)?;
+    let (_, excluded) = sparse_split(&sparse, &target, &touched, &BTreeSet::new())?;
+    let workdir = workdir_path(repo)?;
+    let mut paths = Vec::new();
+    let mut occupied = Vec::new();
+    for (path, _, _) in excluded {
+        match present(&Path::new(&workdir).join(OsStr::from_bytes(&path)))? {
+            Some(_) => occupied.push(path),
+            None => paths.push(path),
+        }
+    }
+    refuse_if_any(occupied)?;
+    run_forced_checkout(repo, &target, &paths)
 }
 
 fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {

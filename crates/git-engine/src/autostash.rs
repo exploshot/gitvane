@@ -174,7 +174,14 @@ pub(crate) fn apply_autostash(
             return end_kept_in_stash(repo, policy, from, stash, change);
         }
     };
-    if let Err(error) = apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep) {
+    let applied =
+        apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep).and_then(|()| {
+            if merged.conflicts.is_empty() {
+                tree_switch::write_outside_cone(repo, head.tree_id(), merged.tree)?;
+            }
+            Ok(())
+        });
+    if let Err(error) = applied {
         tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
         return end_kept_in_stash(repo, policy, from, stash, change);
     }

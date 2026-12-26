@@ -160,6 +160,7 @@ fn change_request() -> ChangeRequest {
         source: anchor("feature"),
         target: anchor("main"),
         from_fork: false,
+        maintainers_can_edit: None,
         head_oid: HEAD_OID.to_owned(),
         base_oid: None,
         changed_files: None,

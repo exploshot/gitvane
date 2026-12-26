@@ -1,19 +1,21 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_checkout::{
-    self, fetch_pull_request, plan_pull_request_fetch, resolve_revision,
+    self, PullRequestToCheckOut, fetch_pull_request, plan_pull_request_for_checkout,
+    resolve_revision,
 };
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    BranchCreateRequest, CheckoutRequest, FetchOutcome, FetchRequest, RefKind, SwitchChangesChoice,
-    SwitchWithChangesRequest,
+    BranchCreateRequest, BranchRef, CheckoutRequest, FetchOutcome, FetchRequest,
+    ForkTrackingRequest, RefKind, SwitchChangesChoice, SwitchWithChangesRequest,
 };
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
-    PullRequestCheckoutHost, run_pull_request_checkout,
+    PullRequestCheckedOut, PullRequestCheckoutHost, run_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
 
@@ -36,18 +38,22 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
         resolve_revision(&self.session, self.path.clone(), revision).await
     }
 
-    async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>> {
+    async fn local_branch(&self, branch_name: String) -> Result<Option<BranchRef>> {
         let branches = self
             .session
             .read(self.path.clone(), ReadOperation::BranchRefs {})
             .await?
             .into_branches()?;
-        Ok(branches
-            .into_iter()
-            .find(|branch| {
-                matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
-            })
-            .map(|branch| branch.target_sha))
+        Ok(branches.into_iter().find(|branch| {
+            matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
+        }))
+    }
+
+    async fn track_fork(&self, request: ForkTrackingRequest) -> Result<String> {
+        self.session
+            .mutate(self.path.clone(), MutationOperation::TrackForkBranch { request })
+            .await?
+            .into_track_fork_branch()
     }
 
     async fn create_branch(&self, request: BranchCreateRequest) -> Result<()> {
@@ -84,36 +90,32 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
 
 pub(super) async fn check_out_pull_request(
     session: Arc<DashboardSession>,
+    provider: Arc<ProviderService>,
     path: PathBuf,
     target: PullRequestCheckoutTarget,
-) -> Result<()> {
-    let provider = provider_kind(&session, &target.connection_id).await?;
-    let plan = plan_pull_request_fetch(
-        &session,
-        &path,
-        provider,
-        target.number,
-        target.head_branch,
-        target.expected_head,
-    )
-    .await?;
+) -> Result<PullRequestCheckedOut> {
+    let remotes =
+        session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    let checkout = PullRequestToCheckOut {
+        provider: provider_kind(&session, &target.repository.connection_id).await?,
+        repository: target.repository,
+        number: target.number,
+        expected_head: target.expected_head,
+        remote_name: None,
+    };
+    let plan = plan_pull_request_for_checkout(provider.as_ref(), &remotes, checkout).await?;
     run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
 }
 
 pub(super) async fn ensure_pull_request_head(
     session: Arc<DashboardSession>,
     path: PathBuf,
-    target: PullRequestCheckoutTarget,
+    connection_id: &str,
+    number: u64,
+    head: String,
 ) -> Result<()> {
-    let provider = provider_kind(&session, &target.connection_id);
-    review_checkout::ensure_pull_request_head(
-        &session,
-        path,
-        target.number,
-        target.expected_head,
-        provider,
-    )
-    .await
+    let provider = provider_kind(&session, connection_id);
+    review_checkout::ensure_pull_request_head(&session, path, number, head, provider).await
 }
 
 pub(super) async fn provider_kind(

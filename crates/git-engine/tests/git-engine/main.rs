@@ -110,6 +110,8 @@ mod discard;
 mod file_inspection;
 #[path = "../first_parent_history.rs"]
 mod first_parent_history;
+#[path = "../fork_tracking.rs"]
+mod fork_tracking;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]

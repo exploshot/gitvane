@@ -775,9 +775,11 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         target: PullRequestCheckoutTarget,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<PullRequestCheckedOut> {
+        let providers = self.providers();
         self.on_session(move |session| async move {
-            pull_request_checkout::check_out_pull_request(session, path, target).await
+            let provider = Arc::clone(providers?.environment.provider());
+            pull_request_checkout::check_out_pull_request(session, provider, path, target).await
         })
     }
 

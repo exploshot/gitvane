@@ -151,6 +151,7 @@ fn request(number: u64, branch: &str, oid: &str, base: &str) -> ChangeRequest {
             commit_oid: None,
         },
         from_fork: false,
+        maintainers_can_edit: None,
         head_oid: oid.to_owned(),
         base_oid: None,
         changed_files: None,

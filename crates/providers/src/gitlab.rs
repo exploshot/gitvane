@@ -2143,6 +2143,7 @@ pub fn parse_change_request(
             || wire::optional_flag(value, "work_in_progress")? == Some(true),
         author: author_or_ghost(value)?,
         from_fork: source_id.as_ref() != Some(&target_id),
+        maintainers_can_edit: wire::optional_flag(value, "allow_collaboration")?,
         source: BranchAnchor {
             repository_id: source_id,
             full_path: None,

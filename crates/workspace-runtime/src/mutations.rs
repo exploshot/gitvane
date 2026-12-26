@@ -393,6 +393,9 @@ pub enum MutationOperation {
     SetBranchUpstream {
         request: BranchUpstreamRequest,
     },
+    TrackForkBranch {
+        request: shared_types::ForkTrackingRequest,
+    },
     FastForwardBranch {
         request: BranchFastForwardRequest,
     },
@@ -542,6 +545,7 @@ pub enum MutationResult {
     DeleteBranch(()),
     RenameBranch(()),
     SetBranchUpstream(()),
+    TrackForkBranch(String),
     FastForwardBranch(BranchFastForwardOutcome),
     AddRemote(git_engine::RemoteMutationOutcome),
     RemoveRemote(git_engine::RemoteMutationOutcome),
@@ -737,6 +741,7 @@ impl MutationOperation {
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
             Self::SetBranchUpstream { .. } => "set_branch_upstream",
+            Self::TrackForkBranch { .. } => "track_fork_branch",
             Self::FastForwardBranch { .. } => "fast_forward_branch",
             Self::AddRemote { .. } => "add_remote",
             Self::RemoveRemote { .. } => "remove_remote",
@@ -859,6 +864,7 @@ impl MutationResult {
         into_create_branch => CreateBranch: (),
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
+        into_track_fork_branch => TrackForkBranch: String,
         into_fast_forward_branch => FastForwardBranch: BranchFastForwardOutcome,
         into_rename_branch => RenameBranch: (),
         into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
@@ -994,6 +1000,7 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
+                | (Self::TrackForkBranch(_), MutationOperation::TrackForkBranch { .. })
                 | (Self::FastForwardBranch(_), MutationOperation::FastForwardBranch { .. })
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
@@ -2008,6 +2015,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SetBranchUpstream { request } => {
             git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
+        }
+        MutationOperation::TrackForkBranch { request } => {
+            git_engine::track_fork_branch(path, &request).map(MutationResult::TrackForkBranch)
         }
         MutationOperation::FastForwardBranch { request } => {
             git_engine::fast_forward_branch(path, &request).map(MutationResult::FastForwardBranch)

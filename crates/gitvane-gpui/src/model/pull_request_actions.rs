@@ -129,11 +129,10 @@ pub struct PullRequestBarView {
     pub verdict: ReviewForm,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PullRequestCheckoutTarget {
-    pub connection_id: String,
+    pub repository: ProviderRepository,
     pub number: u64,
-    pub head_branch: Option<String>,
     pub expected_head: String,
 }
 
@@ -242,6 +241,7 @@ impl PullRequestCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestCommandOutcome {
     Done,
+    Noted(String),
     Uncertain(String),
     DraftsChanged(Vec<PendingRow>),
 }
@@ -464,9 +464,8 @@ fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
         .as_ref()
         .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
     Ok(PullRequestCommand::Checkout(PullRequestCheckoutTarget {
-        connection_id: row.connection_id.clone(),
+        repository: ReviewTarget::from_row(row).repository()?,
         number: row.number,
-        head_branch: head.branch.clone(),
         expected_head: head.oid.clone(),
     }))
 }

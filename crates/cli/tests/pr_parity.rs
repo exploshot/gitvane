@@ -114,6 +114,7 @@ impl ProviderCommandConnection for BrowseConnection {
                 source: branch.clone(),
                 target: branch,
                 from_fork: false,
+                maintainers_can_edit: None,
                 head_oid: START_OID.to_owned(),
                 base_oid: None,
                 changed_files: None,

@@ -538,6 +538,18 @@ pub enum RefKind {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForkTrackingRequest {
+    pub branch_name: String,
+    pub base_remote: Option<String>,
+    pub base_path: String,
+    pub fork_path: String,
+    pub fork_url: String,
+    pub head_branch: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchRef {
     pub name: String,

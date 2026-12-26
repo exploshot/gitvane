@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, Result};
+use shared_types::forge_repository::normalized_remote_identity;
 use shared_types::provider::{ProviderKind, ProviderRepository};
+use shared_types::remote_clone::{CloneTransport, CloneUrl};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
 };
-use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest};
+use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest, RemoteEntry};
 use store::engine::REVIEW_DRAFTS;
 use store::{
     DiffSide, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE, RecordId,
@@ -20,13 +22,16 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
-    PullRequestCheckoutInput, PullRequestCheckoutPlan, plan_pull_request_checkout,
+    ForkHead, PullRequestCheckoutInput, PullRequestCheckoutPlan, plan_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
 pub use workspace_runtime::reads::default_remote_name;
 use workspace_runtime::transport::TransportOperation;
 
 use crate::cli_provider::require_draft_for_checkout_impl;
+use crate::provider_commands::{
+    ProviderCommandSource, repository_identity, resolve_current_provider_repository,
+};
 use crate::provider_service::ProviderService;
 use crate::review_drafts::{
     review_draft_request, save_review_draft_impl, submit_review_draft_at_revision,
@@ -36,6 +41,10 @@ use crate::stack_submission_session::session_credentials;
 
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
+const PR_CHECKOUT_ADDRESS: &str =
+    "The provider reports no address GitVane can fetch this pull request from";
+const GIT_SUFFIX: &str = ".git";
+const WEB_SCHEME_PREFIX: &str = "http";
 const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
 const REVIEW_BRANCHES: &str = "review branches";
 const PR_NUMBER_UNREPRESENTABLE: &str =
@@ -87,7 +96,90 @@ pub async fn plan_pull_request_fetch(
         number,
         head_branch,
         expected_head,
+        fork: None,
     })
+}
+
+pub struct PullRequestToCheckOut {
+    pub provider: ProviderKind,
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub expected_head: String,
+    pub remote_name: Option<String>,
+}
+
+pub async fn plan_pull_request_for_checkout(
+    source: &impl ProviderCommandSource,
+    remotes: &[RemoteEntry],
+    target: PullRequestToCheckOut,
+) -> Result<PullRequestCheckoutPlan> {
+    let PullRequestToCheckOut { provider, repository, number, expected_head, remote_name } = target;
+    let (connection, repository) = resolve_current_provider_repository(source, &repository).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let request = connection.request(&identity, number).await?;
+    let branch = request.source.branch_name().map(str::to_owned);
+    let base = base_remote(remotes, &repository.web_url).map(str::to_owned);
+    let (head_branch, fork) = match (request.from_fork, request.source.full_path, branch) {
+        (false, _, branch) => (branch, None),
+        (true, Some(path), Some(branch)) => {
+            let fork = ForkHead {
+                base_remote: base.clone(),
+                base_path: repository.full_path.clone(),
+                url: fork_web_url(&repository.web_url, &repository.full_path, &path)?,
+                path,
+                branch: branch.clone(),
+                maintainers_can_edit: request.maintainers_can_edit,
+            };
+            (Some(branch), Some(fork))
+        }
+        (true, ..) => (None, None),
+    };
+    let remote_name = match remote_name.or(base) {
+        Some(name) => name,
+        None => web_clone_url(&repository.web_url)?,
+    };
+    plan_pull_request_checkout(PullRequestCheckoutInput {
+        provider,
+        remote_name,
+        number,
+        head_branch,
+        expected_head,
+        fork,
+    })
+}
+
+pub fn base_remote<'a>(remotes: &'a [RemoteEntry], web_url: &str) -> Option<&'a str> {
+    let wanted = normalized_remote_identity(web_url)?;
+    let (_, wanted_path) = wanted.split_once('/')?;
+    let identity = |remote: &RemoteEntry| normalized_remote_identity(&remote.sanitized_url);
+    let exact = remotes.iter().find(|remote| identity(remote).as_ref() == Some(&wanted));
+    let aliased = || {
+        remotes.iter().find(|remote| {
+            !remote.sanitized_url.starts_with(WEB_SCHEME_PREFIX)
+                && identity(remote).is_some_and(|held| {
+                    held.split_once('/').is_some_and(|(_, path)| path == wanted_path)
+                })
+        })
+    };
+    exact.or_else(aliased).map(|remote| remote.name.as_str())
+}
+
+fn web_clone_url(web_url: &str) -> Result<String> {
+    let url = CloneUrl::try_from(format!("{web_url}{GIT_SUFFIX}"))?;
+    if url.transport() != CloneTransport::Https {
+        return Err(Error::Validation { reason: PR_CHECKOUT_ADDRESS.to_owned() });
+    }
+    Ok(url.into())
+}
+
+fn fork_web_url(base_web_url: &str, base_path: &str, fork_path: &str) -> Result<String> {
+    let (root, _) = base_web_url
+        .len()
+        .checked_sub(base_path.len())
+        .and_then(|start| base_web_url.split_at_checked(start))
+        .filter(|(_, path)| path.eq_ignore_ascii_case(base_path))
+        .ok_or_else(|| Error::Validation { reason: PR_CHECKOUT_ADDRESS.to_owned() })?;
+    web_clone_url(&format!("{root}{fork_path}"))
 }
 
 pub async fn ensure_pull_request_head(

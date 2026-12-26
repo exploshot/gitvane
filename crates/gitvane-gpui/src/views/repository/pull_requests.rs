@@ -50,6 +50,7 @@ use crate::views::{
     spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
 };
 use providers::avatar::AvatarOrigin;
+use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 impl RepositoryView {
@@ -1390,6 +1391,9 @@ impl RepositoryView {
                 (self.jobs.clone(), self.messages.clone()),
                 |view: &mut Self| view.repository_pull_requests.bar_mut(),
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
+                    if is_checkout && head_moved(error) {
+                        view.reload_repository_pull_requests(cx);
+                    }
                     is_checkout && view.switch_blocked(None, error, cx)
                 },
                 move |view: &mut Self, delivered, cx| {
@@ -1472,4 +1476,8 @@ impl RepositoryView {
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
         Self::bind(&cx.entity(), Self::pull_requests_action)
     }
+}
+
+fn head_moved(error: &Error) -> bool {
+    matches!(error, Error::Validation { reason } if reason == PULL_REQUEST_HEAD_MOVED)
 }

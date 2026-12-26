@@ -361,6 +361,7 @@ impl FakeConnection {
                 commit_oid: None,
             },
             from_fork: false,
+            maintainers_can_edit: None,
             head_oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
             base_oid: None,
             changed_files: None,

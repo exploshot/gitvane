@@ -202,6 +202,7 @@ mod worktree_status;
 use context_menu::ContextReturn;
 mod branch_review;
 mod ci;
+pub(super) mod conflict_choices;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -223,7 +224,7 @@ mod local_review;
 mod management;
 pub(crate) mod modal_focus;
 mod new_pull_request;
-pub(super) mod operations;
+mod operations;
 mod ownership;
 mod palette;
 mod pin;
@@ -588,6 +589,7 @@ pub struct RepositoryView {
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
+    conflict_choices: conflict_choices::ChoiceWrites,
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
     local_pull_request_modal: modal_focus::ModalFocus,
@@ -905,6 +907,7 @@ impl RepositoryView {
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
+            conflict_choices: Default::default(),
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
@@ -1052,7 +1055,8 @@ impl RepositoryView {
         clear
     }
 
-    pub fn close_given_up_conflicts(&mut self) {
+    pub fn close_given_up_conflicts(&mut self, cx: &mut Context<Self>) {
+        self.forget_conflict_choices(cx);
         self.operations.close_conflicts();
     }
 

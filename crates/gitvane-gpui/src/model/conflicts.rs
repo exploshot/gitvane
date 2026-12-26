@@ -14,6 +14,9 @@ use crate::copy;
 use crate::theme::CONFLICT_HISTORY_LIMIT;
 
 const LINE_BREAK: char = '\n';
+pub const KEPT_FOR_REPOSITORY: &str = "repository";
+pub const KEPT_FOR_STASH: &str = "stash";
+const KEPT_FOR_SESSION: &str = "session";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictSide {
@@ -46,6 +49,26 @@ pub enum ConflictScope {
     Stash(String),
     Worktree(PathBuf),
     Session(Box<BranchIntegrationSession>),
+}
+
+impl ConflictScope {
+    pub fn kept_as(&self) -> &'static str {
+        match self {
+            Self::Repository | Self::Worktree(_) => KEPT_FOR_REPOSITORY,
+            Self::Stash(_) => KEPT_FOR_STASH,
+            Self::Session(_) => KEPT_FOR_SESSION,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+struct SideStamp {
+    oid: String,
+    mode: u32,
+}
+
+fn stamp(blob: &Option<ConflictBlob>) -> Option<SideStamp> {
+    blob.as_ref().map(|blob| SideStamp { oid: blob.oid.clone(), mode: blob.mode })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +104,7 @@ pub struct ConflictFile {
     pub case: ConflictCase,
     pub ancestor_present: bool,
     workdir_oid: Option<String>,
+    sides: [Option<SideStamp>; 3],
     titles: [String; 2],
     hunk: usize,
     hunk_panes: Vec<HunkPanes>,
@@ -181,6 +205,19 @@ fn shared_length<'a>(
 }
 
 impl HandEdit {
+    fn fits(&self, blocks: usize) -> bool {
+        self.places.len() == blocks
+            && self
+                .places
+                .iter()
+                .flatten()
+                .try_fold(0, |end, place| {
+                    (place.start >= end && self.text.get(place.clone()).is_some())
+                        .then_some(place.end)
+                })
+                .is_some()
+    }
+
     fn retype(&mut self, text: String) {
         let start =
             shared_length(self.text.split_inclusive(LINE_BREAK), text.split_inclusive(LINE_BREAK));
@@ -343,6 +380,19 @@ impl ResultEditor {
             Some(Some(HunkChoice::Lines(selection))) => Some(selection),
             _ => None,
         }
+    }
+
+    fn accepts(&self, picks: &[Option<HunkChoice>], edited: Option<&HandEdit>) -> bool {
+        picks.len() == self.picks.len()
+            && picks.iter().enumerate().all(|(hunk, pick)| match pick {
+                Some(HunkChoice::Lines(selection)) => {
+                    self.lines(hunk).is_some_and(|(ours, theirs)| {
+                        selection.ours.len() == ours.len() && selection.theirs.len() == theirs.len()
+                    })
+                }
+                _ => true,
+            })
+            && edited.is_none_or(|edit| edit.fits(self.ranges.len()))
     }
 
     fn composed(&self) -> HandEdit {
@@ -625,6 +675,17 @@ impl ConflictFile {
         }
     }
 
+    fn fits(&self, snapshot: &FileChoiceSnapshot) -> bool {
+        match (&self.editor, &snapshot.picks) {
+            (Some(editor), Some(picks)) => {
+                snapshot.hunk < editor.hunks().max(1)
+                    && editor.accepts(picks, snapshot.edited.as_ref())
+            }
+            (None, None) => snapshot.hunk == 0 && snapshot.edited.is_none(),
+            _ => false,
+        }
+    }
+
     fn restore_choice(&mut self, snapshot: &FileChoiceSnapshot) {
         self.choice = snapshot.choice;
         self.hunk = snapshot.hunk;
@@ -641,6 +702,7 @@ impl ConflictFile {
 struct KeptChoice {
     path: String,
     workdir_oid: Option<String>,
+    sides: [Option<SideStamp>; 3],
     choice: FileChoiceSnapshot,
 }
 
@@ -779,6 +841,7 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         case: ConflictCase::of(conflict),
         ancestor_present: conflict.ancestor.is_some(),
         workdir_oid: conflict.workdir_oid.clone(),
+        sides: [stamp(&conflict.ancestor), stamp(&conflict.ours), stamp(&conflict.theirs)],
         titles: titles_of(conflict),
         hunk: 0,
     }
@@ -871,7 +934,7 @@ impl ConflictsModel {
         self.files.iter().any(ConflictFile::has_choice)
     }
 
-    pub fn kept_choices(&self) -> Result<String, Error> {
+    pub fn kept_choices(&self) -> Result<Option<String>, Error> {
         let kept: Vec<KeptChoice> = self
             .files
             .iter()
@@ -879,21 +942,26 @@ impl ConflictsModel {
             .map(|file| KeptChoice {
                 path: file.path.clone(),
                 workdir_oid: file.workdir_oid.clone(),
+                sides: file.sides.clone(),
                 choice: file.choice_snapshot(),
             })
             .collect();
-        serde_json::to_string(&kept)
+        (!kept.is_empty())
+            .then(|| serde_json::to_string(&kept))
+            .transpose()
             .map_err(|error| Error::Validation { reason: error.to_string() })
     }
 
     pub fn restore_choices(&mut self, kept: &str) -> Result<(), Error> {
         let kept: Vec<KeptChoice> = serde_json::from_str(kept)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        for file in &mut self.files {
-            if let Some(saved) = kept
-                .iter()
-                .find(|saved| saved.path == file.path && saved.workdir_oid == file.workdir_oid)
-            {
+        for file in self.files.iter_mut().filter(|file| !file.has_choice()) {
+            if let Some(saved) = kept.iter().find(|saved| {
+                saved.path == file.path
+                    && saved.workdir_oid == file.workdir_oid
+                    && saved.sides == file.sides
+                    && file.fits(&saved.choice)
+            }) {
                 file.restore_choice(&saved.choice);
             }
         }

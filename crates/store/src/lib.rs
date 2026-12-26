@@ -133,7 +133,7 @@ pub use automatic_review::{
     mark_review_finding_not_useful, put_default_review_settings, put_repository_review_settings,
     reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
 };
-pub use conflict_choices::{get_conflict_choices, put_conflict_choices};
+pub use conflict_choices::{delete_conflict_choices, get_conflict_choices, put_conflict_choices};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::{
     DURABLE_ENGINE_FILE_NAME, copy_durable_store, durable_store_holders, restore_durable_store,

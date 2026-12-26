@@ -229,12 +229,13 @@ impl RepositoryView {
             }
             OperationAction::CloseConflicts => {
                 if self.guard_conflicts_choices(cx) {
+                    self.forget_conflict_choices(cx);
                     self.operations.close_conflicts();
                 }
             }
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
-                self.write_conflict_choices(Ok("[]".to_owned()), cx);
+                self.forget_conflict_choices(cx);
                 if std::mem::take(&mut self.conflicts_leave_resumes) {
                     cx.emit(RepositoryEvent::Discarded);
                 } else {
@@ -264,46 +265,6 @@ impl RepositoryView {
             self.keep_conflict_choices(cx);
         }
         cx.notify();
-    }
-
-    fn keep_conflict_choices(&mut self, cx: &mut Context<Self>) {
-        if let Some(conflicts) = &self.operations.conflicts {
-            let kept = conflicts.kept_choices();
-            self.write_conflict_choices(kept, cx);
-        }
-    }
-
-    fn write_conflict_choices(&mut self, kept: Result<String, Error>, cx: &mut Context<Self>) {
-        match kept {
-            Ok(kept) => {
-                let writing = self.runtime.keep_conflict_choices(self.conflict_target(), kept);
-                self.spawn_restore(writing, cx, |view, outcome, cx| {
-                    if let Err(error) = outcome {
-                        view.report_operation_error(copy::CONFLICT_CHOICES_UNSAVED, &error, cx);
-                    }
-                });
-            }
-            Err(error) => self.report_operation_error(copy::CONFLICT_CHOICES_UNSAVED, &error, cx),
-        }
-    }
-
-    fn restore_conflict_choices(&mut self, cx: &mut Context<Self>) {
-        if self.operations.conflicts.as_ref().is_none_or(ConflictsModel::has_choices) {
-            return;
-        }
-        let reading = self.runtime.conflict_choices(self.conflict_target());
-        self.spawn_restore(reading, cx, |view, outcome, cx| {
-            let restored = outcome.and_then(|kept| match (&mut view.operations.conflicts, kept) {
-                (Some(conflicts), Some(kept)) if !conflicts.has_choices() => {
-                    conflicts.restore_choices(&kept)
-                }
-                _ => Ok(()),
-            });
-            if let Err(error) = restored {
-                view.report_operation_error(copy::CONFLICT_CHOICES_UNSAVED, &error, cx);
-            }
-            cx.notify();
-        });
     }
 
     fn with_rebase<T>(&mut self, apply: impl FnOnce(&mut RebaseDraft) -> T) {
@@ -660,7 +621,7 @@ impl RepositoryView {
         }
     }
 
-    fn conflict_target(&self) -> PathBuf {
+    pub(super) fn conflict_target(&self) -> PathBuf {
         match self.operations.conflicts.as_ref().map(ConflictsModel::scope) {
             Some(ConflictScope::Worktree(path)) => path.clone(),
             _ => self.path.clone(),
@@ -978,6 +939,9 @@ impl RepositoryView {
     }
 
     fn close_finished(&mut self, ends_conflicts: bool, cx: &mut Context<Self>) {
+        if ends_conflicts {
+            self.forget_conflict_choices(cx);
+        }
         self.operations.close_finished(ends_conflicts);
         if !ends_conflicts {
             self.reread_conflicts(cx);
@@ -1201,10 +1165,14 @@ impl RepositoryView {
     }
 
     pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {
-        let active = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
-            || self.loose_conflicts()
-            || self.bisect_bar_view(cx).is_some();
-        if active { theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX } else { 0.0 }
+        let operating = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
+            || self.loose_conflicts();
+        let bars = [operating, self.bisect_bar_view(cx).is_some()];
+        let shown = bars
+            .into_iter()
+            .filter(|shown| *shown)
+            .map(|_| theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX);
+        shown.sum()
     }
 
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {

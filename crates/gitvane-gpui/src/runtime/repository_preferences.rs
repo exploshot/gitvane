@@ -21,21 +21,31 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { store::put_terminal_panel_height(&store, height) })
     }
 
-    pub fn conflict_choices(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+    pub fn conflict_choices(
+        &self,
+        path: PathBuf,
+        scope: &'static str,
+    ) -> RuntimeFuture<Option<String>> {
         self.on_session(move |session| async move {
             let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
             run_blocking(PANE_LAYOUT_OPERATION, move || {
-                store::get_conflict_choices(&store, &worktree)
+                store::get_conflict_choices(&store, &worktree, scope)
             })
             .await
         })
     }
 
-    pub fn keep_conflict_choices(&self, path: PathBuf, kept: String) -> RuntimeFuture<()> {
+    pub fn keep_conflict_choices(
+        &self,
+        path: PathBuf,
+        scope: &'static str,
+        kept: Option<String>,
+    ) -> RuntimeFuture<()> {
         self.on_session(move |session| async move {
             let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
-            run_blocking(PANE_LAYOUT_OPERATION, move || {
-                store::put_conflict_choices(&store, &worktree, kept)
+            run_blocking(PANE_LAYOUT_OPERATION, move || match kept {
+                Some(kept) => store::put_conflict_choices(&store, &worktree, scope, kept),
+                None => store::delete_conflict_choices(&store, &worktree, scope),
             })
             .await
         })

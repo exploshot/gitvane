@@ -66,6 +66,12 @@ const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';
 const RANGE_SEPARATOR: &str = "..";
 const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
+const UNREAD_PREFIX: &str = "commits not searched: ";
+const UNREAD_MIDDLE: &str = " (this partial clone lacks their contents; \
+    `gv fetch --missing HEAD --history` fetches the files of up to ";
+const UNREAD_SUFFIX: &str = " commits, then search again)\n";
+const OLDER_ABSENT: &str = "older commits are not here: this repository is shallow; \
+    run `gv fetch --unshallow`, then search again\n";
 const RANGE_DEFAULT_REVISION: &str = "HEAD";
 const RANGE_SIDE_HIDDEN: &str = "range sides must be plain revisions, not ^revision";
 const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
@@ -148,6 +154,16 @@ pub async fn search(
         .collect::<String>();
     if outcome.truncated {
         text.push_str(SEARCH_TRUNCATED);
+    }
+    if outcome.unread > 0 {
+        text.push_str(&format!(
+            "{UNREAD_PREFIX}{}{UNREAD_MIDDLE}{}{UNREAD_SUFFIX}",
+            outcome.unread,
+            git_engine::MAX_HISTORY_SEARCH_COMMITS
+        ));
+    }
+    if outcome.older_absent {
+        text.push_str(OLDER_ABSENT);
     }
     Output::new(COMMAND, &result, text)
 }

@@ -172,7 +172,8 @@ class GitStartTests(unittest.TestCase):
         self.assertEqual(len(self.check(script, 'command -v git >/dev/null\n')), 1)
         self.assertEqual(self.check(script, '[ -e "$entry/.git" ]\n'), [])
         for line in ('if git -C "$entry" rev-parse; then :; fi\n', 'while ! git fetch; do :; done\n',
-                     'then /usr/bin/git pull\n'):
+                     'then /usr/bin/git pull\n', 'env git fetch\n', '/usr/bin/env -i A=1 git-lfs pull\n',
+                     'env -u GIT_DIR git pull\n'):
             self.assertEqual(len(self.check(script, line)), 1, line)
 
     def test_an_absolute_or_joined_git_path_fails(self):

@@ -40,7 +40,8 @@ GV_TEXTS_LEFT = {
 GIT_NAME = r'(?:[^"\n]*/)?git(?:-lfs)?'
 GIT_STARTERS = r'(?:\bcommand\(|\bCommand(?:Builder)?::new\(|\bprogram:)\s*(?:OsStr::new\(\s*)?'
 GIT_LITERAL_START = re.compile(GIT_STARTERS + '"(' + GIT_NAME + ')[" ]')
-GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(!]|\bcommand -v\b|\b(?:exec|if|elif|while|then|else|do)\b)'
+GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(!]|\bcommand -v\b|\b(?:exec|if|elif|while|then|else|do)\b'
+                              r'|\benv\b(?:[ \t]+(?:-[uCS][ \t]+\S+|-\S+|\w+=\S*))*)'
                               r'[ \t]*(?:/usr/(?:local/)?bin/)?git(?:-lfs)?[ \t]+\S')
 GIT_PATH_VALUE = re.compile(r'(?:/|\{[^}]*\}/)(?:[^"\s]*/)?git(?:-lfs)?')
 GIT_FILE_VALUE = re.compile(r'(?:[^\s]*/)?git(?:-lfs)?')

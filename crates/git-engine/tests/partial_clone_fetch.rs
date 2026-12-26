@@ -11,8 +11,9 @@ use git_engine::{
 };
 use shared_errors::Error;
 use shared_types::{
-    BundleCreateRequest, CheckoutRequest, DiffTarget, MissingContents, PushRequest, ResetMode,
-    ResetRequest, StackSubmissionAction, StackSubmissionLayer, StackSubmissionRemoteTip,
+    BundleCreateRequest, CheckoutRequest, DiffTarget, HistorySearchMode, HistorySearchRequest,
+    MissingContents, PushRequest, ResetMode, ResetRequest, StackSubmissionAction,
+    StackSubmissionLayer, StackSubmissionRemoteTip,
 };
 use test_support::{git, git_command};
 
@@ -369,8 +370,10 @@ fn every_version_of_a_file_is_fetched_for_blame_and_history() {
     for filter in FILTERS {
         let fixture = Fixture::new();
         let clone = fixture.partial(filter);
-        let contents =
-            MissingContents::History { revision: "main".to_owned(), path: "shared.txt".to_owned() };
+        let contents = MissingContents::History {
+            revision: "main".to_owned(),
+            path: Some("shared.txt".to_owned()),
+        };
         assert!(fetch_contents(&clone, &contents).unwrap() > 0, "{filter}");
         fixture.disconnect();
         let history =
@@ -540,6 +543,34 @@ fn a_treeless_clone_scans_a_stack_layer_it_never_read() {
         git_engine::upload_submission_content(text(&clone), "target", &[action], &[]).unwrap();
     assert!(unchecked.is_none());
     assert!(!missing(&clone).contains(&unread));
+}
+
+#[test]
+fn a_history_search_counts_what_it_could_not_read_and_reads_it_after_a_fetch() {
+    let request = HistorySearchRequest {
+        mode: HistorySearchMode::Occurrences,
+        pattern: "ONE".to_owned(),
+        path: None,
+    };
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        git(&clone, &["switch", "-q", "feature"]);
+        git(&clone, &["switch", "-q", "main"]);
+        let before = git_engine::search_history(text(&clone), &request, |_, _| Ok(())).unwrap();
+        assert!(before.unread > 0, "{filter}");
+        let contents = MissingContents::History { revision: "HEAD".to_owned(), path: None };
+        git_engine::fetch_missing_contents(
+            text(&clone),
+            &contents,
+            &UserConfigSsh,
+            &|| false,
+            POLICY,
+        )
+        .unwrap();
+        let after = git_engine::search_history(text(&clone), &request, |_, _| Ok(())).unwrap();
+        assert_eq!(after.unread, 0, "{filter}");
+    }
 }
 
 struct UserConfigSsh;

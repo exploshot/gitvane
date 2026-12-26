@@ -201,7 +201,7 @@ fn differs_from(repository: &Repository, tree: &Tree<'_>, path: &str) -> Result<
         return Ok(true);
     }
     let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true);
+    options.disable_pathspec_match(true).update_index(false);
     options.pathspec(path).map_err(|error| git_err(OPERATION, error))?;
     let changes = repository
         .diff_tree_to_workdir(Some(tree), Some(&mut options))

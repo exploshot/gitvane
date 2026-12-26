@@ -1,6 +1,7 @@
 use git2::Sort;
 use shared_errors::Error;
 
+use crate::purge_repack::shallow_boundaries;
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "read_changelog_commits";
@@ -40,6 +41,7 @@ pub fn read_changelog_commits(
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(|error| git_err(OPERATION, error))?;
     walk.push(to_oid).map_err(|error| git_err(OPERATION, error))?;
     walk.hide(from_oid).map_err(|error| git_err(OPERATION, error))?;
+    let cut = shallow_boundaries(&repository)?;
     let mut commits = Vec::new();
     let mut total_message_bytes = 0usize;
     for oid in walk {
@@ -47,6 +49,9 @@ pub fn read_changelog_commits(
             return Err(Error::OutputLimitExceeded { operation: OPERATION, limit: MAX_COMMITS });
         }
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
+        if cut.contains(&oid) {
+            return Err(Error::HistoryNotHere);
+        }
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         let message_bytes = commit.message_bytes();
         if message_bytes.len() > MAX_MESSAGE_BYTES {

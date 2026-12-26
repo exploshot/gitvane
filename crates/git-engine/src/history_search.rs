@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
@@ -5,6 +7,8 @@ use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
 };
 
+use crate::promisor::promisor_remote;
+use crate::purge_repack::shallow_boundaries;
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::validated_diff_path;
 
@@ -46,7 +50,13 @@ pub fn search_history(
     {
         hits.push(search_hit(&commit)?);
         if request.pattern.len() == commit.id().to_string().len() {
-            return Ok(HistorySearchOutcome { hits, examined: 1, truncated: false });
+            return Ok(HistorySearchOutcome {
+                hits,
+                examined: 1,
+                unread: 0,
+                older_absent: false,
+                truncated: false,
+            });
         }
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
@@ -55,11 +65,22 @@ pub fn search_history(
     match walk.push_head() {
         Ok(()) => (),
         Err(error) if error.code() == ErrorCode::UnbornBranch => {
-            return Ok(HistorySearchOutcome { hits, examined: 0, truncated: false });
+            return Ok(HistorySearchOutcome {
+                hits,
+                examined: 0,
+                unread: 0,
+                older_absent: false,
+                truncated: false,
+            });
         }
         Err(error) => return Err(git_err(OPERATION, error)),
     }
+    let partial = promisor_remote(&repo)?.is_some();
+    let absent = |error: &git2::Error| partial && error.code() == ErrorCode::NotFound;
     let mut examined = 0;
+    let mut unread = 0;
+    let cut = shallow_boundaries(&repo)?;
+    let mut older_absent = false;
     let mut truncated = false;
     for next in walk {
         if examined == MAX_HISTORY_SEARCH_COMMITS || hits.len() == MAX_HISTORY_SEARCH_HITS {
@@ -70,39 +91,48 @@ pub fn search_history(
         let oid = next.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         examined += 1;
+        older_absent |= cut.contains(&oid);
         if commit.parent_count() > 1 || hits.first().is_some_and(|hit| hit.sha == oid.to_string()) {
             continue;
         }
-        let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
-        let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
-            FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
-                git_err(OPERATION, error)
+        let mut diff = match first_parent_diff(&repo, &commit, path.as_deref()) {
+            Ok(diff) => diff,
+            Err(error) if absent(&error) => {
+                unread += 1;
+                continue;
             }
-        })?;
-        let mut options = DiffOptions::new();
-        if let Some(path) = path.as_ref() {
-            options.pathspec(path.as_path()).map_err(|error| git_err(OPERATION, error))?;
-            options.disable_pathspec_match(true);
-        }
-        let mut diff = repo
-            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
-            .map_err(|error| git_err(OPERATION, error))?;
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
         if diff.deltas().count() > MAX_DELTAS {
             truncated = true;
             continue;
         }
         progress(examined, &hits)?;
         let checkpoint = || progress(examined, &hits);
-        let (matched, incomplete) =
-            commit_matches(&repo, &diff, request, pattern.as_ref(), &checkpoint)?;
+        let Some((matched, incomplete)) =
+            commit_matches(&repo, &diff, request, pattern.as_ref(), partial, &checkpoint)?
+        else {
+            unread += 1;
+            continue;
+        };
         truncated |= incomplete;
         if matched || incomplete {
             let mut find_options = DiffFindOptions::new();
             find_options.renames(true);
-            diff.find_similar(Some(&mut find_options))
-                .map_err(|error| git_err(OPERATION, error))?;
-            let (matched, incomplete) =
-                commit_matches(&repo, &diff, request, pattern.as_ref(), &checkpoint)?;
+            match diff.find_similar(Some(&mut find_options)) {
+                Ok(()) => (),
+                Err(error) if absent(&error) => {
+                    unread += 1;
+                    continue;
+                }
+                Err(error) => return Err(git_err(OPERATION, error)),
+            }
+            let Some((matched, incomplete)) =
+                commit_matches(&repo, &diff, request, pattern.as_ref(), partial, &checkpoint)?
+            else {
+                unread += 1;
+                continue;
+            };
             truncated |= incomplete;
             if matched {
                 hits.push(search_hit(&commit)?);
@@ -110,7 +140,24 @@ pub fn search_history(
         }
     }
     progress(examined, &hits)?;
-    Ok(HistorySearchOutcome { hits, examined, truncated })
+    Ok(HistorySearchOutcome { hits, examined, unread, older_absent, truncated })
+}
+
+fn first_parent_diff<'repo>(
+    repo: &'repo git2::Repository,
+    commit: &git2::Commit<'repo>,
+    path: Option<&Path>,
+) -> Result<Diff<'repo>, git2::Error> {
+    let tree = commit.tree()?;
+    let parent_tree = first_parent_tree(commit).map_err(|error| match error {
+        FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => error,
+    })?;
+    let mut options = DiffOptions::new();
+    if let Some(path) = path {
+        options.pathspec(path)?;
+        options.disable_pathspec_match(true);
+    }
+    repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
 }
 
 fn search_hit(commit: &git2::Commit<'_>) -> Result<HistorySearchHit, Error> {
@@ -154,8 +201,9 @@ fn commit_matches(
     diff: &Diff<'_>,
     request: &HistorySearchRequest,
     pattern: Option<&Regex>,
+    partial: bool,
     checkpoint: &impl Fn() -> Result<(), Error>,
-) -> Result<(bool, bool), Error> {
+) -> Result<Option<(bool, bool)>, Error> {
     let mut incomplete = false;
     for (index, delta) in diff.deltas().enumerate() {
         checkpoint()?;
@@ -164,18 +212,22 @@ fn commit_matches(
         {
             continue;
         }
-        let (Some(old), Some(new)) =
-            (blob_bytes(repo, delta.old_file().id())?, blob_bytes(repo, delta.new_file().id())?)
-        else {
-            incomplete = true;
-            continue;
+        let old = blob_bytes(repo, delta.old_file().id(), partial)?;
+        let new = blob_bytes(repo, delta.new_file().id(), partial)?;
+        let (old, new) = match (old, new) {
+            (SearchedBlob::Read(old), SearchedBlob::Read(new)) => (old, new),
+            (SearchedBlob::NotCloned, _) | (_, SearchedBlob::NotCloned) => return Ok(None),
+            (SearchedBlob::TooLarge, _) | (_, SearchedBlob::TooLarge) => {
+                incomplete = true;
+                continue;
+            }
         };
         match request.mode {
             HistorySearchMode::Occurrences => {
                 if count_occurrences(&old, request.pattern.as_bytes())
                     != count_occurrences(&new, request.pattern.as_bytes())
                 {
-                    return Ok((true, incomplete));
+                    return Ok(Some((true, incomplete)));
                 }
             }
             HistorySearchMode::ChangedLines => {
@@ -198,22 +250,37 @@ fn commit_matches(
                             .line_in_hunk(hunk, line_index)
                             .map_err(|error| git_err(OPERATION, error))?;
                         if matches!(line.origin(), '+' | '-') && regex.is_match(line.content()) {
-                            return Ok((true, incomplete));
+                            return Ok(Some((true, incomplete)));
                         }
                     }
                 }
             }
         }
     }
-    Ok((false, incomplete))
+    Ok(Some((false, incomplete)))
 }
 
-fn blob_bytes(repo: &git2::Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
+enum SearchedBlob {
+    Read(Vec<u8>),
+    TooLarge,
+    NotCloned,
+}
+
+fn blob_bytes(repo: &git2::Repository, oid: Oid, partial: bool) -> Result<SearchedBlob, Error> {
     if oid.is_zero() {
-        return Ok(Some(Vec::new()));
+        return Ok(SearchedBlob::Read(Vec::new()));
     }
-    let blob = repo.find_blob(oid).map_err(|error| git_err(OPERATION, error))?;
-    Ok((blob.size() <= MAX_BLOB_BYTES).then(|| blob.content().to_vec()))
+    let blob = match repo.find_blob(oid) {
+        Ok(blob) => blob,
+        Err(error) if partial && error.code() == ErrorCode::NotFound => {
+            return Ok(SearchedBlob::NotCloned);
+        }
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    Ok(match blob.size() <= MAX_BLOB_BYTES {
+        true => SearchedBlob::Read(blob.content().to_vec()),
+        false => SearchedBlob::TooLarge,
+    })
 }
 
 fn count_occurrences(content: &[u8], pattern: &[u8]) -> usize {

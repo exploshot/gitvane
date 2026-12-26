@@ -312,3 +312,31 @@ macro_rules! recover_nothing {
         }
     };
 }
+
+pub fn shallow_merge_clone() -> (tempfile::TempDir, std::path::PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    for (key, value) in
+        [("user.name", "Test"), ("user.email", "test@example.test"), ("commit.gpgsign", "false")]
+    {
+        git(&source, &["config", key, value]);
+    }
+    let commit = |subject: &str| git(&source, &["commit", "-q", "--allow-empty", "-m", subject]);
+    commit("A");
+    commit("B");
+    git(&source, &["switch", "-qc", "feature"]);
+    commit("F1");
+    git(&source, &["switch", "-q", "main"]);
+    commit("C");
+    git(&source, &["switch", "-q", "feature"]);
+    git(&source, &["merge", "-q", "--no-ff", "-m", "M", "main"]);
+    git(&source, &["switch", "-q", "main"]);
+    let url = format!("file://{}", source.display());
+    let checkout = root.path().join("shallow");
+    let target = checkout.to_str().unwrap();
+    git(root.path(), &["clone", "-q", "--depth=2", "--no-single-branch", &url, target]);
+    assert_eq!(git(&checkout, &["rev-parse", "--is-shallow-repository"]), "true");
+    (root, checkout)
+}

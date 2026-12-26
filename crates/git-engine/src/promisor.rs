@@ -51,6 +51,15 @@ pub(crate) struct Demand<'a> {
     pub(crate) cancelled: &'a dyn Fn() -> bool,
 }
 
+impl Demand<'_> {
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        if (self.cancelled)() {
+            return Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() });
+        }
+        Ok(())
+    }
+}
+
 static CREDENTIALS: OnceLock<Arc<dyn RepositoryCredentials>> = OnceLock::new();
 
 thread_local! {
@@ -437,10 +446,7 @@ impl Promisor {
             return Ok(());
         };
         let check = || match demand {
-            Some(demand) if (demand.cancelled)() => {
-                Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() })
-            }
-            Some(_) => Ok(()),
+            Some(demand) => demand.check(),
             None => cancellation(),
         };
         check()?;

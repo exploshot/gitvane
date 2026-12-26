@@ -61,3 +61,12 @@ fn changelog_range_rejects_reversed_and_unrelated_tags() {
     assert!(matches!(unrelated, shared_errors::Error::Validation { .. }));
     std::fs::remove_dir_all(&fixture).unwrap();
 }
+
+#[test]
+fn changelog_range_that_reaches_a_shallow_cut_is_refused() {
+    let (_root, checkout) = test_support::shallow_merge_clone();
+    let refused =
+        read_changelog_commits(checkout.to_str().unwrap(), "origin/main", "origin/feature")
+            .unwrap_err();
+    assert!(matches!(refused, shared_errors::Error::HistoryNotHere), "{refused}");
+}

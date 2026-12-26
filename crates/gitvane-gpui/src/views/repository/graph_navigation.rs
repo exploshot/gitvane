@@ -1,6 +1,9 @@
 use gitvane_terminal::TerminalLinkKind;
 
 use super::*;
+use crate::messages::ToastAction;
+
+const HEAD_REVISION: &str = "HEAD";
 
 impl RepositoryView {
     pub fn open_terminal_link(
@@ -188,7 +191,7 @@ impl RepositoryView {
                         view.refresh_code_index(cx);
                     }
                 }
-                CodeSearchEffect::Stale => {}
+                CodeSearchEffect::Unsearched { .. } | CodeSearchEffect::Stale => {}
             },
         );
         cx.notify();
@@ -549,9 +552,21 @@ impl RepositoryView {
                     CodeSearchEffect::Failed(detail) => {
                         push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
                     }
-                    CodeSearchEffect::Applied => {
-                        if let Some(sha) = view.code_search.oid_hit(&pattern).map(str::to_owned) {
-                            view.reveal_commit(&sha, cx);
+                    CodeSearchEffect::Applied => view.reveal_oid_hit(&pattern, cx),
+                    CodeSearchEffect::Unsearched { unread, older_absent } => {
+                        view.reveal_oid_hit(&pattern, cx);
+                        if unread > 0 {
+                            view.report_missing_files(
+                                copy::code_search_unsearched(unread),
+                                MissingContents::History {
+                                    revision: HEAD_REVISION.to_owned(),
+                                    path: None,
+                                },
+                                cx,
+                            );
+                        }
+                        if older_absent {
+                            view.report_cut_history(cx);
                         }
                     }
                     CodeSearchEffect::Stale => {}
@@ -559,6 +574,27 @@ impl RepositoryView {
             },
         );
         cx.notify();
+    }
+
+    fn reveal_oid_hit(&mut self, pattern: &str, cx: &mut Context<Self>) {
+        if let Some(sha) = self.code_search.oid_hit(pattern).map(str::to_owned) {
+            self.reveal_commit(&sha, cx);
+        }
+    }
+
+    fn report_cut_history(&mut self, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        let action = ToastAction::new(copy::COMMAND_UNSHALLOW, move |_, cx| {
+            let fetched =
+                view.update(cx, |view, cx| view.command_action(CommandAction::Unshallow, cx));
+            if fetched.is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
+            }
+        });
+        let cut = Error::HistoryNotHere;
+        self.report_operation_error_with_action(copy::HISTORY_CUT_ROW, &cut, Some(action), cx);
     }
 
     pub(super) fn run_filtered_history(&mut self, cx: &mut Context<Self>) {

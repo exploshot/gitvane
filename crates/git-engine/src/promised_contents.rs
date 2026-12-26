@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
-use git2::{Delta, Diff, DiffFile, FileMode, ObjectType, Oid, Repository, Sort, Tree};
+use git2::{Delta, Diff, DiffFile, DiffOptions, FileMode, ObjectType, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{DiffTarget, MissingContents};
 
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{CredentialSource, RemoteIntent};
+use crate::history_search::MAX_HISTORY_SEARCH_COMMITS;
 use crate::promisor::{Demand, Promisor, configured, promisor_remote};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
@@ -36,7 +37,9 @@ pub fn fetch_missing_contents(
     let fetched = match contents {
         MissingContents::Commit { revision } => request.commit(revision)?,
         MissingContents::Diff { target } => request.diff(target)?,
-        MissingContents::History { revision, path } => request.history(revision, path)?,
+        MissingContents::History { revision, path } => {
+            request.history(revision, path.as_deref())?
+        }
     };
     u32::try_from(fetched)
         .map_err(|error| Error::Validation { reason: format!("{OPERATION}: {error}") })
@@ -101,17 +104,21 @@ impl<'a> Request<'a> {
         };
         let trees = self.trees(old.into_iter().chain(new))?;
         let (old, new) = (self.tree(old)?, self.tree(new)?);
+        let mut read_only = DiffOptions::new();
+        read_only.update_index(false);
         let diff = match target {
             DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. } => {
                 self.repo.diff_tree_to_tree(old.as_ref(), new.as_ref(), None)
             }
             DiffTarget::TreeToWorkdir { .. } => {
-                self.repo.diff_tree_to_workdir_with_index(old.as_ref(), None)
+                self.repo.diff_tree_to_workdir_with_index(old.as_ref(), Some(&mut read_only))
             }
             DiffTarget::TreeToIndex { .. } | DiffTarget::IndexToHead => {
                 self.repo.diff_tree_to_index(old.as_ref(), None, None)
             }
-            DiffTarget::WorkdirToIndex => self.repo.diff_index_to_workdir(None, None),
+            DiffTarget::WorkdirToIndex => {
+                self.repo.diff_index_to_workdir(None, Some(&mut read_only))
+            }
         }
         .map_err(failed)?;
         let new_is_workdir =
@@ -126,23 +133,35 @@ impl<'a> Request<'a> {
         Ok(trees + self.fetch(wanted)?)
     }
 
-    fn history(&self, revision: &str, path: &str) -> Result<usize, Error> {
+    fn history(&self, revision: &str, path: Option<&str>) -> Result<usize, Error> {
         let mut walk = self.repo.revwalk().map_err(failed)?;
-        walk.set_sorting(Sort::TOPOLOGICAL).map_err(failed)?;
+        let searched = path.is_none();
+        walk.set_sorting(if searched { Sort::TOPOLOGICAL | Sort::TIME } else { Sort::TOPOLOGICAL })
+            .map_err(failed)?;
         let tip = self.repo.revparse_single(revision).map_err(failed)?;
         walk.push(tip.peel_to_commit().map_err(failed)?.id()).map_err(failed)?;
         let mut commits = Vec::new();
-        for oid in walk {
-            commits.push(self.repo.find_commit(oid.map_err(failed)?).map_err(failed)?);
-        }
-        let trees = self.fetch(commits.iter().map(git2::Commit::tree_id).collect())?;
-        let mut tracked =
-            BTreeSet::from([validated_diff_path(path)?.as_os_str().as_encoded_bytes().to_vec()]);
-        let mut wanted = BTreeSet::new();
-        for commit in &commits {
-            if (self.demand.cancelled)() {
+        for (position, oid) in (0u32..).zip(walk) {
+            self.demand.check()?;
+            if searched && position == MAX_HISTORY_SEARCH_COMMITS {
                 break;
             }
+            let commit = self.repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+            if searched && commit.parent_count() > 1 {
+                continue;
+            }
+            commits.push(commit);
+        }
+        let trees = self.trees(commits.iter().flat_map(|commit| {
+            std::iter::once(commit.tree_id()).chain(commit.parents().map(|parent| parent.tree_id()))
+        }))?;
+        let mut tracked = path
+            .map(validated_diff_path)
+            .transpose()?
+            .map(|path| BTreeSet::from([path.as_os_str().as_encoded_bytes().to_vec()]));
+        let mut wanted = BTreeSet::new();
+        for commit in &commits {
+            self.demand.check()?;
             let current = self.tree(Some(commit.tree_id()))?;
             let mut parents =
                 commit.parents().map(|parent| Some(parent.tree_id())).collect::<Vec<_>>();
@@ -155,7 +174,13 @@ impl<'a> Request<'a> {
                     .repo
                     .diff_tree_to_tree(parent.as_ref(), current.as_ref(), None)
                     .map_err(failed)?;
-                follow(&diff, &mut tracked, &mut wanted)?;
+                match tracked.as_mut() {
+                    Some(tracked) => follow(&diff, tracked, &mut wanted)?,
+                    None => diff.deltas().for_each(|delta| {
+                        collect(&mut wanted, &delta.old_file());
+                        collect(&mut wanted, &delta.new_file());
+                    }),
+                }
             }
         }
         Ok(trees + self.fetch(wanted)?)

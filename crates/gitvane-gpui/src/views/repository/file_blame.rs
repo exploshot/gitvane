@@ -14,7 +14,10 @@ use crate::organisms::DetailIntent;
 use crate::views::{BlameCardParts, BlameHost, drive_scoped_hover_card, report_inspection};
 
 fn missing_history(request: &InspectionRequest) -> MissingContents {
-    MissingContents::History { revision: request.revision.clone(), path: request.path.clone() }
+    MissingContents::History {
+        revision: request.revision.clone(),
+        path: Some(request.path.clone()),
+    }
 }
 
 impl RepositoryView {

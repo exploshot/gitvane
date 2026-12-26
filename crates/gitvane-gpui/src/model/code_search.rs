@@ -27,6 +27,8 @@ super::enum_metadata! {
         Empty => (Some(copy::CODE_SEARCH_EMPTY),),
         Found => (Some(copy::CODE_SEARCH_FOUND),),
         Truncated => (Some(copy::CODE_SEARCH_TRUNCATED),),
+        Unsearched => (Some(copy::CODE_SEARCH_UNSEARCHED),),
+        TruncatedUnsearched => (Some(copy::CODE_SEARCH_TRUNCATED_UNSEARCHED),),
         Failed => (None,),
     }
     line: Option<&'static str> = 0;
@@ -53,6 +55,7 @@ pub struct CodeFileMatch {
 pub enum CodeSearchEffect {
     Stale,
     Applied,
+    Unsearched { unread: u32, older_absent: bool },
     Failed(String),
 }
 
@@ -229,6 +232,8 @@ impl CodeSearchModel {
             CodeSearchStatus::Empty => Some(copy::CODE_SEARCH_NO_LINES),
             CodeSearchStatus::Truncated => Some(copy::CODE_SEARCH_FILES_TRUNCATED),
             CodeSearchStatus::Found
+            | CodeSearchStatus::Unsearched
+            | CodeSearchStatus::TruncatedUnsearched
             | CodeSearchStatus::Idle
             | CodeSearchStatus::Searching
             | CodeSearchStatus::Failed => None,
@@ -432,15 +437,22 @@ impl CodeSearchModel {
         }
         match outcome {
             Ok(found) => {
-                self.status = if found.hits.is_empty() {
-                    CodeSearchStatus::Empty
-                } else if found.truncated {
-                    CodeSearchStatus::Truncated
-                } else {
-                    CodeSearchStatus::Found
+                let incomplete = found.unread > 0 || found.older_absent;
+                self.status = match (incomplete, found.truncated) {
+                    (true, true) => CodeSearchStatus::TruncatedUnsearched,
+                    (true, false) => CodeSearchStatus::Unsearched,
+                    (false, _) if found.hits.is_empty() => CodeSearchStatus::Empty,
+                    (false, true) => CodeSearchStatus::Truncated,
+                    (false, false) => CodeSearchStatus::Found,
                 };
                 self.hits = found.hits;
-                CodeSearchEffect::Applied
+                match incomplete {
+                    true => CodeSearchEffect::Unsearched {
+                        unread: found.unread,
+                        older_absent: found.older_absent,
+                    },
+                    false => CodeSearchEffect::Applied,
+                }
             }
             Err(error) => {
                 self.status = CodeSearchStatus::Failed;

@@ -7,6 +7,8 @@ const MAX_IN_FLIGHT: usize = 2;
 const MAX_BACKOFF_SHIFT: u32 = 6;
 pub const MAX_BACKOFF_SECONDS: i64 = 3_600;
 const HOST_KEY_ERROR: &str = "transport_host_key";
+const UNREACHED_ERRORS: [&str; 3] =
+    ["transport_dns", "transport_unreachable", "transport_connection_refused"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkMetering {
@@ -117,6 +119,8 @@ pub struct RemoteFetchState {
     pub blocked: bool,
     pub running: bool,
     pub refused: Option<AutomaticFetchRefusal>,
+    pub asked: Option<String>,
+    pub consented: bool,
 }
 
 impl RemoteFetchState {
@@ -139,10 +143,15 @@ impl RemoteFetchState {
                 if let Error::AutomaticFetchRefused { reason, .. } = error {
                     return self.refused.replace(*reason) != Some(*reason);
                 }
+                if let Error::AutomaticFetchAsks { question, .. } = error {
+                    let asked = self.asked.replace(question.digest.clone());
+                    return asked.as_ref() != Some(&question.digest);
+                }
                 if error.class() != ErrorClass::Busy {
                     self.failures = self.failures.saturating_add(1);
-                    self.blocked |=
-                        error.class() == ErrorClass::Credential || error.code() == HOST_KEY_ERROR;
+                    self.blocked |= error.class() == ErrorClass::Credential
+                        || error.code() == HOST_KEY_ERROR
+                        || (self.consented && !UNREACHED_ERRORS.contains(&error.code()));
                 }
             }
         }

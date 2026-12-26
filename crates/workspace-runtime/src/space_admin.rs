@@ -297,9 +297,8 @@ pub async fn notices(replica: &mut SpaceReplica) -> Result<Notices> {
     replica
         .run(|open| {
             let seen = RecordId::from_bytes(stored(open)?.seen);
-            let changes = open.keys.changes_since(seen);
             Ok(Notices {
-                changes,
+                changes: open.keys.changes_since(seen),
                 replace_recovery_code: open.keys.recovery_spent(),
                 share_programmes: store::programmes_undecided(&open.store, open.space.as_bytes())?,
             })
@@ -396,14 +395,30 @@ async fn commit(
 }
 
 async fn append_pending(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<()> {
+    let mut made_here = None;
     for _ in 0..MAX_RECORD_ROUNDS {
         drain(replica, log).await?;
+        if let Some(record) = made_here.take() {
+            replica.run(move |open| mark_made_here(open, record)).await?;
+        }
         let Some(record) = replica.run(|open| Ok(next_record(open))).await?? else {
             return Ok(());
         };
         append_record(replica.space(), log, &record, QuotaClaim::OwnerReserve).await?;
+        made_here = Some(RecordId::of(&record));
     }
     Err(refuse(RelaySpaceError::Interrupted))
+}
+
+fn mark_made_here(open: &OpenSpace, record: RecordId) -> Result<()> {
+    let seen = RecordId::from_bytes(stored(open)?.seen);
+    let next = open.keys.changes_since(seen).first().map(|change| change.record);
+    if next == Some(record) {
+        store::update_space(&open.store, open.space.as_bytes(), |space| {
+            space.seen = *record.as_bytes();
+        })?;
+    }
+    Ok(())
 }
 
 async fn adopt(

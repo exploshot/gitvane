@@ -1,12 +1,15 @@
 use crate::commands::remote_worker::WorkerCommand;
 use crate::commands::transport::TokenArgs;
+use crate::data_dir;
 use crate::reply::{
     Failure, Output, expect_mutation, expect_read, expect_variant, result_mismatch,
 };
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_errors::Error;
+use serde::Serialize;
+use shared_errors::{AutomaticFetchQuestion, Error};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -32,6 +35,12 @@ const ADD_OPERATION: &str = "remote_add";
 const REMOVE_OPERATION: &str = "remote_remove";
 const RENAME_OPERATION: &str = "remote_rename";
 const SET_URL_OPERATION: &str = "remote_set_url";
+const AUTO_FETCH_ABOUT: &str = "Show or change whether a remote is fetched automatically";
+const AUTO_FETCH_COMMAND: &str = "remote.auto-fetch";
+const DIGEST_VALUE: &str = "DIGEST";
+const ANSWER_GROUP: &str = "answer";
+const ALLOW_MISMATCH: &str =
+    "what this remote would run is not what that digest was shown for; look at it again";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RemoteCommand {
@@ -77,6 +86,17 @@ pub enum RemoteCommand {
         #[arg(help = "New URL of the remote", value_parser = crate::parse_text)]
         url: String,
     },
+    #[command(about = AUTO_FETCH_ABOUT)]
+    AutoFetch {
+        #[arg(help = "Remote to look at or change", value_parser = crate::parse_text)]
+        name: String,
+        #[arg(help = "Fetch automatically, as shown with this digest", long, value_name = DIGEST_VALUE, group = ANSWER_GROUP)]
+        allow: Option<String>,
+        #[arg(help = "Only ever fetch this remote by hand", long, group = ANSWER_GROUP)]
+        by_hand: bool,
+        #[arg(help = "Forget the answer and ask again when needed", long, group = ANSWER_GROUP)]
+        ask: bool,
+    },
     #[command(about = WORKER_ABOUT)]
     Worker {
         #[command(subcommand)]
@@ -112,8 +132,88 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
             expect_mutation!(&result, SetRemoteUrl(outcome), SET_URL_COMMAND);
             mutation_output(SET_URL_COMMAND, SET_URL_OPERATION, &result, outcome)
         }
+        RemoteCommand::AutoFetch { name, allow, by_hand, ask } => {
+            auto_fetch(target, name, allow, by_hand, ask)
+        }
         RemoteCommand::Worker { .. } => Err(result_mismatch(WORKER_COMMAND)),
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoFetchReport {
+    remote: String,
+    choice: Option<AutomaticFetchChoice>,
+    question: Option<Box<AutomaticFetchQuestion>>,
+}
+
+fn auto_fetch(
+    target: &Target,
+    remote: String,
+    allow: Option<String>,
+    by_hand: bool,
+    ask: bool,
+) -> Result<Output, Failure> {
+    let local = target.local()?;
+    let common = local.common_directory();
+    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    let question = if by_hand || ask {
+        None
+    } else {
+        git_engine::automatic_fetch_question(
+            local.repository_path()?,
+            &remote,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )?
+    };
+    if let Some(digest) = &allow
+        && question.as_ref().is_none_or(|question| question.digest != *digest)
+    {
+        return Err(Error::Validation { reason: ALLOW_MISMATCH.to_owned() }.into());
+    }
+    if by_hand || ask || allow.is_some() {
+        let choice = match allow {
+            Some(digest) => Some(AutomaticFetchChoice::Allowed { digest }),
+            None => by_hand.then_some(AutomaticFetchChoice::ByHand),
+        };
+        store::set_automatic_fetch_choice(&store, common, &remote, choice)?;
+    }
+    let choice = store::automatic_fetch_choices(&store, common)?.remove(&remote);
+    let report = AutoFetchReport { remote, choice, question };
+    let text = auto_fetch_text(&report);
+    Output::new(AUTO_FETCH_COMMAND, &report, text)
+}
+
+fn auto_fetch_text(report: &AutoFetchReport) -> String {
+    let mut lines = vec![match (&report.choice, &report.question) {
+        (Some(AutomaticFetchChoice::ByHand), _) => "Only by hand".to_owned(),
+        (Some(AutomaticFetchChoice::Allowed { digest }), Some(question))
+            if *digest == question.digest =>
+        {
+            "Fetched automatically, as allowed".to_owned()
+        }
+        (Some(AutomaticFetchChoice::Allowed { .. }), Some(_)) => {
+            "Asks again: what it would run has changed".to_owned()
+        }
+        (Some(AutomaticFetchChoice::Allowed { .. }), None) => "Fetched automatically".to_owned(),
+        (None, Some(_)) => "Waits for your answer".to_owned(),
+        (None, None) => "Fetched automatically when automatic fetch is on".to_owned(),
+    }];
+    if let Some(question) = &report.question {
+        lines.push(format!("Address: {}", question.address));
+        let parts = [
+            ("Own command", &question.command),
+            ("Route", &question.route),
+            ("Agent", &question.agent),
+        ];
+        for (label, value) in parts {
+            if let Some(value) = value {
+                lines.push(format!("{label}: {}", views::sanitize(value)));
+            }
+        }
+        lines.push(format!("Digest: {}", question.digest));
+    }
+    format!("{}\n", lines.join("\n"))
 }
 
 fn mutation_output(

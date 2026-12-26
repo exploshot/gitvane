@@ -18,6 +18,7 @@ use git_engine::{
     SshTransport, fetch_remote,
 };
 use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
 use crate::common;
@@ -1777,6 +1778,16 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
                         assert!(arguments.contains("PKCS11Provider=none\n"));
                         assert!(arguments.contains("ControlPath=none\n"));
                         assert!(!arguments.contains("-*sk-*"));
+                    } else if agent == "/agent/1password.sock" {
+                        assert!(
+                            matches!(
+                                &result,
+                                Err(Error::AutomaticFetchAsks { question, .. })
+                                    if question.agent.as_deref() == Some(agent)
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(!arguments.contains("git-upload-pack"), "{arguments}");
                     } else {
                         assert!(
                             matches!(
@@ -1806,6 +1817,70 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
     let arguments = std::fs::read_to_string(&log).unwrap();
     assert!(arguments.contains("-G\n"));
     assert!(!arguments.contains("git-upload-pack"));
+}
+
+struct Answered(Option<AutomaticFetchChoice>);
+
+impl CredentialSource for Answered {
+    fn unattended(&self) -> bool {
+        true
+    }
+    fn automatic_fetch_choice(&self, _: &str) -> Option<AutomaticFetchChoice> {
+        self.0.clone()
+    }
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unattended SSH requested a credential")
+    }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn a_remote_with_its_own_command_asks_and_runs_only_what_was_allowed() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ran = temp.path().join("ssh-ran");
+    let command = script(
+        &temp.path().join("own ssh"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes' 'pubkeyacceptedalgorithms ssh-ed25519'; exit 0 ;; esac\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n",
+            ran.display()
+        ),
+    );
+    std::fs::write(
+        isolated_global_config(temp.path()),
+        format!("[core]\n sshCommand = \"'{}'\"\n", command.display()),
+    )
+    .unwrap();
+    repo.config().unwrap().set_str("remote.origin.uploadpack", "/opt/first upload-pack").unwrap();
+    let attempt = |choice| {
+        fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &Answered(choice),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+
+    let asked = match attempt(None) {
+        Err(Error::AutomaticFetchAsks { question, .. }) => question,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(asked.command.as_deref(), Some("/opt/first upload-pack"));
+    assert!(!ran.try_exists().unwrap());
+
+    let allowed = Some(AutomaticFetchChoice::Allowed { digest: asked.digest.clone() });
+    assert!(attempt(allowed.clone()).is_err());
+    assert!(std::fs::read_to_string(&ran).unwrap().contains("/opt/first upload-pack"));
+
+    std::fs::remove_file(&ran).unwrap();
+    repo.config().unwrap().set_str("remote.origin.uploadpack", "/opt/other upload-pack").unwrap();
+    assert!(matches!(attempt(allowed), Err(Error::AutomaticFetchAsks { .. })));
+    assert!(!ran.try_exists().unwrap());
 }
 
 #[test]
@@ -1850,13 +1925,24 @@ fn unattended_ssh_refuses_overridden_security_key_filter() {
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         );
 
-        assert!(
-            matches!(
-                result,
-                Err(Error::AutomaticFetchRefused { reason: AutomaticFetchRefusal::SshMayAsk, .. })
-            ),
-            "{result:?}"
-        );
+        if settings.contains("sk-") {
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::AutomaticFetchRefused {
+                        reason: AutomaticFetchRefusal::SshMayAsk,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(Error::AutomaticFetchAsks { question, .. })
+                    if question.route.is_some()),
+                "{result:?}"
+            );
+        }
         let arguments = std::fs::read_to_string(&log).unwrap();
         assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
         assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);

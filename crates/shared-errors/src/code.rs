@@ -877,6 +877,7 @@ define_error_codes! {
     Error::AutomaticReview { reason: AutomaticReviewRejection::NotStored } => "automatic_review_not_stored", NotFound,
     Error::AutomaticReview { reason: AutomaticReviewRejection::WaitedTooLong } => "automatic_review_waited_too_long", Unavailable,
     Error::AutomaticFetchRefused { .. } => "automatic_fetch_refused", Refused,
+    Error::AutomaticFetchAsks { .. } => "automatic_fetch_asks", Refused,
     Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::HistoryScopeDetached => "history_scope_detached", Internal,
     Error::CredentialFile { .. } => "credential_file", Refused,

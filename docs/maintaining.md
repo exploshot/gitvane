@@ -112,3 +112,5 @@ Try it on the real runner before it serves the public repository, and again afte
 6. Delete the branch and close the pull request.
 
 Any other result means the runner stays detached from the public repository.
+
+A runner without docker fails the `container` job with `docker: command not found` before the guard runs. That stops the job, but says nothing about the guard. Repeat the trial before docker is added to the runner.

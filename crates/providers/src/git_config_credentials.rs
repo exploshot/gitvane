@@ -1,5 +1,6 @@
 use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
-use std::collections::{HashMap, VecDeque};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -232,6 +233,7 @@ pub struct GitConfigCredentialSource {
     warning: Mutex<Option<String>>,
     interactive: bool,
     unattended: bool,
+    fetch_choices: BTreeMap<String, AutomaticFetchChoice>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -292,12 +294,16 @@ impl GitConfigCredentialSource {
             warning: Mutex::new(None),
             interactive,
             unattended: false,
+            fetch_choices: BTreeMap::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    pub fn unattended(repository: PathBuf) -> Self {
-        Self { unattended: true, ..Self::with_interaction(repository, false) }
+    pub fn unattended(
+        repository: PathBuf,
+        fetch_choices: BTreeMap<String, AutomaticFetchChoice>,
+    ) -> Self {
+        Self { unattended: true, fetch_choices, ..Self::with_interaction(repository, false) }
     }
 
     pub fn operation_guard(&self) -> CredentialOperationGuard {
@@ -614,6 +620,10 @@ impl RepositoryCredentials for GitConfigCredentials {
 impl CredentialSource for GitConfigCredentialSource {
     fn unattended(&self) -> bool {
         self.unattended
+    }
+
+    fn automatic_fetch_choice(&self, remote_name: &str) -> Option<AutomaticFetchChoice> {
+        self.fetch_choices.get(remote_name).cloned()
     }
 
     fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {

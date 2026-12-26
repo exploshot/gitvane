@@ -34,6 +34,7 @@ impl RepositoryView {
             ManagementAction::Open(tab) => {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
+                    self.show_fetch_choices();
                 }
                 self.show_subview(RepositorySubview::History, cx);
                 let closed = self.management.tab().is_none();
@@ -79,6 +80,11 @@ impl RepositoryView {
                 }
             }
             ManagementAction::RemoveRemote(index) => self.management.request_remote_removal(index),
+            ManagementAction::ToggleFetchByHand(index) => {
+                if let Some(remote) = self.management.remote_name(index) {
+                    self.toggle_fetch_by_hand(&remote, cx)
+                }
+            }
             ManagementAction::SaveStash => {
                 let plan = self.management.save_stash();
                 self.spawn_management_plan(plan, cx);

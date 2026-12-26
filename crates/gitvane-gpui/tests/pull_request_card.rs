@@ -41,6 +41,7 @@ fn group(
             connection_id: CONNECTION.to_owned(),
             login: Some(LOGIN.to_owned()),
             notice: DashboardPullRequestNotice::Reconnect,
+            cause: None,
         }],
     }
 }
@@ -176,6 +177,7 @@ fn a_single_failure_cause_produces_one_notice_not_two() {
         connection_id: CONNECTION.to_owned(),
         login: Some(LOGIN.to_owned()),
         notice: failure,
+        cause: None,
     }];
     let source = DashboardPullRequests {
         counts: DashboardPullRequestCounts::default(),

@@ -10,6 +10,7 @@ use shared_errors::Error;
 use super::{
     agent_records_migration::upgrade_agent_records,
     agent_run_choice_migration::introduce_agent_run_choices,
+    automatic_fetch_choice_migration::introduce_automatic_fetch_choices,
     automatic_review_migration::introduce_automatic_reviews,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
@@ -41,7 +42,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 30;
+pub const ENGINE_FORMAT: u32 = 31;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -87,6 +88,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     introduce_automatic_reviews,
     introduce_confirmed_lfs_addresses,
     introduce_preview_places,
+    introduce_automatic_fetch_choices,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

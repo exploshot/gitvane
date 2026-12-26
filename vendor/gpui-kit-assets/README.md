@@ -66,7 +66,7 @@ On native platforms, this embeds only the original component icons listed in
 `AssetSource` behavior remain available. Applications can embed additional SVGs
 with their own asset source and fall back to `Assets` for component paths, as
 before. See [Icons & Assets](https://gpui-kit.com/docs/assets) and
-[the extra-assets example](examples/extra_assets.rs) for source composition.
+the extra-assets example for source composition.
 
 For selecting bundled extras without copying SVG files, the optional macro
 creates a separate source:

@@ -4,7 +4,7 @@
   <strong>GPUI Kit</strong>
 </p>
 
-[English](./README.md) | [简体中文](./README.zh-CN.md)
+[English](./README.md) | 简体中文
 
 [![Build Status](https://github.com/longbridge/gpui-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/longbridge/gpui-kit/actions/workflows/ci.yml) [![Docs](https://docs.rs/gpui-kit/badge.svg)](https://docs.rs/gpui-kit/) [![Crates.io](https://img.shields.io/crates/v/gpui-kit.svg)](https://crates.io/crates/gpui-kit)
 
@@ -29,7 +29,7 @@ gpui-kit             The one crate applications depend on
 and assets, so a Rust application lists a single dependency. JavaScript extension
 hosts add `gpui-shell` separately; its default `components` feature supplies the styled catalog.
 
-See the [executable application recipe and AI-assisted development acceptance checks](examples/ai_recipes/README.md) for a tested starting point and verification commands.
+See the executable application recipe and AI-assisted development acceptance checks for a tested starting point and verification commands.
 
 ## Features
 
@@ -100,10 +100,10 @@ The layering follows the same separation that makes the
 | GPUI Kit ecosystem                   | Web ecosystem                   |
 | ------------------------------------ | ------------------------------- |
 | GPUI                                 | HTML + Tailwind CSS             |
-| [`gpui-base`](crates/base/README.md) | [Base UI](https://base-ui.com)  |
+| `gpui-base` | [Base UI](https://base-ui.com)  |
 | `gpui-component`                     | shadcn's styled component layer |
 
-[Explore the architecture →](docs/ARCHITECTURE.md)
+Explore the architecture →
 
 ## Showcase
 
@@ -247,7 +247,7 @@ cargo run -p system_monitor
 cargo run -p window_title
 ```
 
-Check out [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
+Check out CONTRIBUTING.md for more details.
 
 ## Compare to others
 
@@ -261,7 +261,7 @@ See the [comparison with Iced, egui and Qt 6](https://gpui-kit.com/docs/comparis
 
 Software source and documentation code examples: [Apache-2.0](LICENSE-APACHE).
 
-Documentation prose and original illustrations in the Docs, Base, Component, and Shell sections (including Chinese translations) for which GPUI Kit holds licensing rights are also offered under [CC BY 4.0](LICENSE-DOCS.md). When copying or adapting that material, credit **GPUI Kit**, link to the source page and [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/), and indicate changes. Existing Apache-2.0 permissions remain; earlier revisions retain their prior terms, and third-party contributions keep their own licenses unless separately authorized. Using facts or ideas without copying protected expression does not require attribution under CC BY 4.0.
+Documentation prose and original illustrations in the Docs, Base, Component, and Shell sections (including Chinese translations) for which GPUI Kit holds licensing rights are also offered under CC BY 4.0. When copying or adapting that material, credit **GPUI Kit**, link to the source page and [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/), and indicate changes. Existing Apache-2.0 permissions remain; earlier revisions retain their prior terms, and third-party contributions keep their own licenses unless separately authorized. Using facts or ideas without copying protected expression does not require attribution under CC BY 4.0.
 
 - Built on [GPUI](https://github.com/zed-industries/zed), the UI framework from Zed Industries, also Apache-2.0. The `gpui-pre-*` crates are snapshots of it, published with Zed's license and notices intact.
 - UI design based on [shadcn/ui](https://ui.shadcn.com), some from [Reui](https://reui.io).

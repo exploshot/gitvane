@@ -6,9 +6,10 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 removed_dirs = ["benches/", "tests/"]
-local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space. A task list item draws a check or dash text mark instead of a bordered checkbox square; node.rs drops its unused img/ImageFormat production imports, kept only inside its own test module (NGG-4283)."
+local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space. A task list item draws a check or dash text mark instead of a bordered checkbox square; node.rs drops its unused img/ImageFormat production imports, kept only inside its own test module (NGG-4283). README links without a target here are plain text."
 
 [crate.patched_files]
+"README.md" = "7c5aab6371bdce96ba69011d70bf9724d35902bf199a727d36b1e1f621e40475"
 "Cargo.toml" = "185320fbe4eeaf2a4deac6cbcd4c957ccac2b498019018a8799bf89821009ddc"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/input/base/element.rs" = "e32231bef9621751ee6677ee78dc8f7001fe5e1f8f50a7fb5b67419c0f77d46d"
@@ -29,9 +30,10 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
 removed_dirs = ["tests/"]
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin; search_match and search_match_active theme colours; Input drops the focus_ring_style glow and keeps the 1px focused border; highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str!; highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures; JavaScript and TSX append a vendored JSX tag, attribute and fragment query; a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin; search_match and search_match_active theme colours; Input drops the focus_ring_style glow and keeps the 1px focused border; highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str!; highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures; JavaScript and TSX append a vendored JSX tag, attribute and fragment query; a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords README links without a target here are plain text."
 
 [crate.patched_files]
+"README.md" = "70610ca1ff4053e33104c8de224ac9077fee049b06164dcbec752229f30fd692"
 "Cargo.toml" = "0e7ecfeec142ad7aa75713244ba86266bcddf3d35692e5415d6d2d0c58066fc9"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/highlighter/highlighter.rs" = "7fac8acf9de7cabed52904cd2e2d2add8e115b7070c099c7a12793d18ac99c91"
@@ -64,9 +66,10 @@ licence = "Apache-2.0"
 registry_sha256 = "956a9864880e1f230e274a74cea8006e5018b8af383ad7bbd30b6b18254a97a9"
 removed_dirs = ["examples/", "tests/"]
 bundled_licence = "ISC"
-local_patch = "gitlab provider icon added for the settings accounts view"
+local_patch = "gitlab provider icon added for the settings accounts view README links without a target here are plain text."
 
 [crate.patched_files]
+"README.md" = "e6f93d110bad8732218ef1cece2f35b74323ad084112d87e1fa02e868c419d95"
 "Cargo.toml" = "ad84a73880f7940a10e60916a17cba80ae37a7d6fba03a4d51dab79633a9cb9c"
 "assets/icons/gitlab.svg" = "f5a51356d9ed39ef164cf73fc10ee9a82a51e9861baf77adbe198fdc7bac4eec"
 

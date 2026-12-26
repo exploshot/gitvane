@@ -1,0 +1,19 @@
+on:
+  push:
+    branches: [guard-trial]
+permissions: {}
+jobs:
+  plain:
+    runs-on: [arc-gitvane]
+    env:
+      BASH_ENV: $(echo TRIAL-ENV-RAN >&2)
+    steps:
+      - run: echo TRIAL-STEP-RAN
+      - if: always()
+        run: echo TRIAL-ALWAYS-RAN
+  container:
+    runs-on: [arc-gitvane]
+    container: alpine
+    steps:
+      - if: always()
+        run: echo TRIAL-CONTAINER-RAN

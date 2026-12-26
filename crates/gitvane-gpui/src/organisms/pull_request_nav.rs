@@ -61,7 +61,7 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .relative()
         .flex_1()
         .min_w_0()
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .px(px(theme::SPACE_8_PX))
         .radius_md()
         .type_primary()
@@ -173,7 +173,12 @@ fn saved_node(
         action_press_if(row.applicable, on_action, SavedAction::Apply(kind, row.id.clone())),
     )
     .on_mouse_down(MouseButton::Right, move |event, _, cx| open(event.position, cx));
-    div().group(STASH_ROW_GROUP).relative().flex().child(body).child(stash_row_actions([more]))
+    div()
+        .group(STASH_ROW_GROUP)
+        .relative()
+        .flex()
+        .child(body)
+        .child(stash_row_actions(&row.id, [more]))
 }
 
 fn saved_section(

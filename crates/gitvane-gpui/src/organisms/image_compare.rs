@@ -234,7 +234,7 @@ impl RenderOnce for ImageCompare {
         };
         let block = layout::column(layout::COMPACT)
             .w_full()
-            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
+            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::sized(theme::ROW_H_DENSE_PX)))
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))

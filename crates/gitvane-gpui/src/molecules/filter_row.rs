@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, Role, SharedString, Stateful};
 
-use crate::atoms::{ActionHandler, action_click, count_badge, named, press, pressable, tab_pill};
+use crate::atoms::{ActionHandler, action_click, control, count_badge, press, tab_pill};
 use crate::theme::ThemeStyle;
 
 pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> + 'a>(
@@ -20,20 +20,18 @@ pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> +
         let id = id(index);
         let selector = id.clone();
         let label: SharedString = label(option).into();
-        named(
-            pressable(
-                tab_pill(
-                    layout::row(layout::COMPACT)
-                        .type_secondary()
-                        .child(label.clone())
-                        .children(count.map(count_badge)),
-                    is_selected(option),
-                ),
-                id,
-                press(click),
+        control(
+            tab_pill(
+                layout::row(layout::COMPACT)
+                    .type_secondary()
+                    .child(label.clone())
+                    .children(count.map(count_badge)),
+                is_selected(option),
             ),
+            id,
             Role::Button,
             label,
+            press(click),
         )
         .debug_selector(move || selector.to_string())
     })

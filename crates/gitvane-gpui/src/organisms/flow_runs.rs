@@ -58,7 +58,7 @@ pub fn flow_runs(
     } else if visible.is_empty() {
         empty(model, has_version)
     } else {
-        let window = scrolled_rows(scroll, visible.len(), theme::ROW_H_PX);
+        let window = scrolled_rows(scroll, visible.len(), theme::sized(theme::ROW_H_PX));
         let rows = visible[window.clone()]
             .iter()
             .map(|execution| {
@@ -72,7 +72,7 @@ pub fn flow_runs(
             scroll,
             visible.len(),
             window,
-            theme::ROW_H_PX,
+            theme::sized(theme::ROW_H_PX),
             rows,
         ))
     };

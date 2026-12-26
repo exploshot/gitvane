@@ -105,7 +105,7 @@ fn body(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> Div {
 
 fn grid_row() -> Div {
     layout::inline(px(theme::SPACE_12_PX))
-        .h(px(theme::DISCARDS_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::DISCARDS_ROW_HEIGHT_PX)))
         .px(px(theme::SPACE_12_PX))
         .type_secondary()
 }
@@ -129,7 +129,7 @@ fn list(
     on_action: &DiscardsModalHandler,
 ) -> Stateful<Div> {
     let total = rows.len();
-    let window = scrolled_rows(props.scroll, total, theme::DISCARDS_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.scroll, total, theme::sized(theme::DISCARDS_ROW_HEIGHT_PX));
     let elements = window
         .clone()
         .filter_map(|position| rows.get(position).map(|row| row_view(row, on_action)))
@@ -139,7 +139,7 @@ fn list(
         props.scroll,
         total,
         window,
-        theme::DISCARDS_ROW_HEIGHT_PX,
+        theme::sized(theme::DISCARDS_ROW_HEIGHT_PX),
         elements,
     )
     .flex_1()

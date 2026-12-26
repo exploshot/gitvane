@@ -100,6 +100,7 @@ fn repository_list(
                 selected == Some(row.key.as_str()) || marked.contains(&row.number),
                 row_click(on_action, row.number),
             )
+            .when(selected == Some(row.key.as_str()), |row| row.aria_active_descendant())
             .into_any_element()
         })
         .collect();

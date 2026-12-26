@@ -674,7 +674,7 @@ impl RepositoryView {
             .justify_between()
             .gap(px(theme::SPACE_8_PX))
             .px(px(theme::SPACE_8_PX))
-            .min_h(px(theme::CONTROL_H_LG_PX))
+            .min_h(px(theme::sized(theme::CONTROL_H_LG_PX)))
             .child(start)
             .child(self.toolbar_actions(compact, cx))
     }
@@ -1056,9 +1056,9 @@ impl RepositoryView {
         let window = scrolled_rows(
             &self.graph_scroll,
             self.graph.display_len(),
-            theme::COMMIT_ROW_HEIGHT_PX,
+            theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
         );
-        let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let viewport = viewport_rows(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let settled = self.revealing.is_none();
         if self.graph.wants_more(window.end, viewport, self.find.query(), settled) {
             self.load_page(cx);

@@ -99,7 +99,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .border_t_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().panel_background))
-        .text_size(px(theme::TEXT_DETAIL_PX))
+        .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
         .text_color(rgb(theme::palette().text_muted))
         .child(location)
         .children(widgets.jobs)

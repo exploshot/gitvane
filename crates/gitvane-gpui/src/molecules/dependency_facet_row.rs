@@ -60,12 +60,12 @@ pub fn dependency_facet_chip(
         theme::tint(palette.accent, theme::DEPENDENCY_FACET_SELECTED_BACKGROUND_PERCENT).rgba();
     let body = layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
-        .h(px(theme::DEPENDENCY_FACET_CHIP_HEIGHT_PX))
+        .h(px(theme::sized(theme::DEPENDENCY_FACET_CHIP_HEIGHT_PX)))
         .px(px(theme::SPACE_10_PX))
         .rounded_full()
         .border_1()
         .border_color(border)
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(text))
         .map(|chip| {
             if row.selected {
@@ -77,7 +77,7 @@ pub fn dependency_facet_chip(
         .child(SharedString::from(label))
         .child(
             div()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .text_color(rgb(count))
                 .font_features(theme::tabular_figures())
                 .child(row.count.to_string()),

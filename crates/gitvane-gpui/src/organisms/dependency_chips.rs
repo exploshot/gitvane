@@ -19,7 +19,7 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
         .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
         .ml_auto()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(theme::TEXT_DETAIL_PX))
+        .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
         .text_color(rgb(palette.text_secondary))
         .children(
             summary
@@ -45,7 +45,7 @@ pub fn dependency_chips(
 ) -> Div {
     layout::inline(layout::COMPACT)
         .debug_selector(|| DEPENDENCIES_CHIPS_SELECTOR.to_owned())
-        .min_h(px(theme::BUTTON_H_PX))
+        .min_h(px(theme::sized(theme::BUTTON_H_PX)))
         .flex_wrap()
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {
             let row =

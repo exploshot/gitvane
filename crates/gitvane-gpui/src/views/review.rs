@@ -73,8 +73,8 @@ use crate::model::{
 };
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
-    DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen, TicketLinks,
-    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    DialogFocus, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
+    TicketLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
@@ -230,6 +230,7 @@ pub struct ReviewView {
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
     stack_open: bool,
+    stack_focus: DialogFocus,
     agent_runs: ReviewRuns,
     ownership: OwnershipGapsModel,
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
@@ -388,6 +389,7 @@ impl ReviewView {
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
             stack_open: false,
+            stack_focus: DialogFocus::new(cx),
             agent_runs: ReviewRuns::default(),
             ownership: OwnershipGapsModel::default(),
             ownership_subscription: None,
@@ -486,7 +488,11 @@ impl ReviewView {
     }
 
     fn visible_files(&self) -> Vec<String> {
-        let window = scrolled_rows(&self.tree_scroll, self.model.rows().len(), theme::ROW_H_PX);
+        let window = scrolled_rows(
+            &self.tree_scroll,
+            self.model.rows().len(),
+            theme::sized(theme::ROW_H_PX),
+        );
         self.model.visible_paths(window)
     }
 

@@ -60,7 +60,7 @@ pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static s
         .items_start()
         .px(px(theme::SPACE_14_PX))
         .py(px(theme::SPACE_12_PX))
-        .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
         .text_color(rgb(palette.text_secondary))
         .child(icon_sized(name, IconSize::Row, palette.text_muted))
         .child(layout::flexible().child(SharedString::from(line)))

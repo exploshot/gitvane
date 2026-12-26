@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, div,
-    px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Role,
+    ScrollHandle, SharedString, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -14,8 +14,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
-    SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX, remote_menu_selector,
+    REPOSITORY_SIDEBAR_CURSOR_ID, REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR,
+    SIDEBAR_EMPTY_SELECTOR, SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
+    remote_menu_selector,
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
@@ -92,15 +93,18 @@ fn leaf_row(
         subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
     });
     let stash_buttons = stash.map(|index| {
-        stash_row_actions(StashRowAction::ALL.into_iter().map(|action| {
-            let section = Rc::clone(&actions.section_action);
-            let ask = Rc::clone(&actions.stash_drop);
-            let target = row.id.clone();
-            stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
-                Some(step) => section(step, cx),
-                None => ask(StashDropStep::Ask, &target, cx),
-            })
-        }))
+        stash_row_actions(
+            &row.id,
+            StashRowAction::ALL.into_iter().map(|action| {
+                let section = Rc::clone(&actions.section_action);
+                let ask = Rc::clone(&actions.stash_drop);
+                let target = row.id.clone();
+                stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
+                    Some(step) => section(step, cx),
+                    None => ask(StashDropStep::Ask, &target, cx),
+                })
+            }),
+        )
     });
     container.child(layout::flexible().child(ref_row)).children(pull).children(stash_buttons)
 }
@@ -155,12 +159,12 @@ fn entry_row(
                 move |_, _, cx| toggle(&key, cx),
                 move |event, _, cx| context(&context_key, event.position, cx),
             );
-            focus_marked(row, target, frame)
+            focus_marked(row, target, folder.name.clone(), frame)
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash.filter(|prompt| prompt.row == row.id);
             let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
-            focus_marked(leaf, SidebarTarget::Row(row.id.clone()), frame)
+            focus_marked(leaf, SidebarTarget::Row(row.id.clone()), row.label.clone(), frame)
         }
     }
 }
@@ -192,7 +196,13 @@ fn sidebar_row(
     })
 }
 
-fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
+fn focus_marked(
+    element: impl IntoElement,
+    target: SidebarTarget,
+    name: impl Into<SharedString>,
+    frame: &SidebarFrame,
+) -> Div {
+    let name = name.into();
     let focused = frame.cursor() == Some(&target);
     let place = frame.navigation.as_ref().map(|navigation| Rc::clone(&navigation.on_cursor));
     div()
@@ -204,6 +214,10 @@ fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &Sideba
         .when(focused, |wrapper| {
             wrapper.child(
                 div()
+                    .id(REPOSITORY_SIDEBAR_CURSOR_ID)
+                    .role(Role::ListItem)
+                    .aria_label(name)
+                    .aria_active_descendant()
                     .absolute()
                     .top_0()
                     .left_0()
@@ -241,7 +255,8 @@ fn header(
         on_move: Rc::clone(&actions.move_section),
         on_menu: Rc::clone(&actions.open_section_menu),
     };
-    focus_marked(arrangeable_section(row, arrange), SidebarTarget::Section(kind), frame)
+    let target = SidebarTarget::Section(kind);
+    focus_marked(arrangeable_section(row, arrange), target, kind.title(), frame)
 }
 
 fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, ManagementAction)> {
@@ -285,9 +300,9 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
         .collect::<Vec<_>>();
     let tops = headers
         .iter()
-        .map(|(position, ..)| *position as f32 * theme::ROW_H_PX + scrolled)
+        .map(|(position, ..)| *position as f32 * theme::sized(theme::ROW_H_PX) + scrolled)
         .collect::<Vec<f32>>();
-    let sticky = sticky_section(&tops, 0.0, theme::TABLE_HEADER_H_PX)?;
+    let sticky = sticky_section(&tops, 0.0, theme::sized(theme::TABLE_HEADER_H_PX))?;
     let (_, index, entry) = headers.get(sticky.index)?;
     let expanded = entry.expanded(frame.section_states);
     Some(
@@ -296,7 +311,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
             .top(px(sticky.offset_px))
             .left_0()
             .right_0()
-            .h(px(theme::TABLE_HEADER_H_PX))
+            .h(px(theme::sized(theme::TABLE_HEADER_H_PX)))
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
@@ -370,7 +385,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         return shell.child(rail(frame, actions));
     }
     let rows = frame.rows;
-    let window = scrolled_rows(frame.scroll, rows.len(), theme::ROW_H_PX);
+    let window = scrolled_rows(frame.scroll, rows.len(), theme::sized(theme::ROW_H_PX));
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
             .px(px(theme::SPACE_16_PX))
@@ -396,7 +411,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     frame.scroll,
                     rows.len(),
                     window.clone(),
-                    theme::ROW_H_PX,
+                    theme::sized(theme::ROW_H_PX),
                     rows.get(window)
                         .into_iter()
                         .flatten()

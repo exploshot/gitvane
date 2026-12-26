@@ -392,6 +392,10 @@ pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
 }
 
+pub fn sized(standard_px: f32) -> f32 {
+    standard_px * (palette().font_size_px / f32::from(DEFAULT_UI_FONT_SIZE_PX))
+}
+
 #[derive(Clone, Copy)]
 struct SyntaxTone {
     dark: u32,
@@ -1499,11 +1503,11 @@ pub const AGENT_METRICS_THROUGHPUT_DAYS: usize = 14;
 
 pub trait ThemeStyle: Styled + Sized {
     fn type_primary(self) -> Self {
-        self.text_size(px(TYPE_ROW_PRIMARY_PX))
+        self.text_size(px(sized(TYPE_ROW_PRIMARY_PX)))
     }
 
     fn type_secondary(self) -> Self {
-        self.text_size(px(TYPE_ROW_SECONDARY_PX))
+        self.text_size(px(sized(TYPE_ROW_SECONDARY_PX)))
     }
 
     fn radius_sm(self) -> Self {

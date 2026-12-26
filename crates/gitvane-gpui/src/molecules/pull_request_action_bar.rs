@@ -208,7 +208,7 @@ fn merge_split<A: Clone + 'static>(
         div()
             .flex()
             .items_center()
-            .h(px(theme::CONTROL_H_PX))
+            .h(px(theme::sized(theme::CONTROL_H_PX)))
             .px(px(theme::SPACE_12_PX))
             .bg(palette.accent_bg.rgba())
             .type_primary()
@@ -241,7 +241,7 @@ fn merge_split<A: Clone + 'static>(
             .items_center()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
-            .h(px(theme::CONTROL_H_PX))
+            .h(px(theme::sized(theme::CONTROL_H_PX)))
             .bg(palette.accent_bg.rgba())
             .child(icon(IconName::ChevronDown, palette.accent)),
         REPO_PR_MERGE_METHODS_ID,

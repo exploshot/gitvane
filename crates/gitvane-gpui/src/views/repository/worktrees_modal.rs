@@ -124,7 +124,7 @@ impl RepositoryView {
         let rows = self.worktree_rows(&entries);
         if let Some(position) = self.worktrees_modal.model.step(step, &rows, &entries) {
             let scroll = &self.worktrees_modal.modal.scroll;
-            reveal_row(scroll, position, theme::WORKTREES_ROW_HEIGHT_PX);
+            reveal_row(scroll, position, theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
         }
         cx.notify();
         true
@@ -164,7 +164,7 @@ impl RepositoryView {
             return false;
         };
         let scroll = &self.worktrees_modal.modal.scroll;
-        let below = px((position + 1) as f32 * theme::WORKTREES_ROW_HEIGHT_PX);
+        let below = px((position + 1) as f32 * theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
         let at = point(
             scroll.bounds().left() + px(theme::SPACE_12_PX),
             scroll.bounds().top() + scroll.offset().y + below,

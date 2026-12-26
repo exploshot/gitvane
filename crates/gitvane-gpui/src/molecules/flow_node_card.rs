@@ -74,7 +74,7 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
     let row = |height: f32, text: f32| {
         div().flex_none().flex().items_center().h(px(height * scale)).text_size(px(text * scale))
     };
-    let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::TYPE_CAPTION_PX)
+    let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::sized(theme::TYPE_CAPTION_PX))
         .justify_between()
         .child(
             div()
@@ -83,27 +83,26 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .child(SharedString::from(props.kind.to_owned())),
         )
         .children(props.state.map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)));
-    let label_row =
-        row(theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32, theme::TYPE_TITLE_PX)
-            .child(
-                div()
-                    .id(flow_node_label_id(&props.selector))
-                    .w_full()
-                    .when(props.label_lines > 1, |label| {
-                        label.line_clamp(props.label_lines).text_ellipsis()
-                    })
-                    .when(props.label_lines <= 1, |label| label.truncate())
-                    .child(SharedString::from(props.label.to_owned()))
-                    .hint(props.label.to_owned()),
-            )
-            .children(props.state.filter(|_| props.compact).map(|(tone, state)| {
-                status_dot(tone.color())
-                    .id(props.selector.clone())
-                    .flex_none()
-                    .hint(state.to_owned())
-            }));
+    let label_row = row(
+        theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32,
+        theme::sized(theme::TYPE_TITLE_PX),
+    )
+    .child(
+        div()
+            .id(flow_node_label_id(&props.selector))
+            .w_full()
+            .when(props.label_lines > 1, |label| {
+                label.line_clamp(props.label_lines).text_ellipsis()
+            })
+            .when(props.label_lines <= 1, |label| label.truncate())
+            .child(SharedString::from(props.label.to_owned()))
+            .hint(props.label.to_owned()),
+    )
+    .children(props.state.filter(|_| props.compact).map(|(tone, state)| {
+        status_dot(tone.color()).id(props.selector.clone()).flex_none().hint(state.to_owned())
+    }));
     let meta_row = (!props.meta.is_empty()).then(|| {
-        row(theme::FLOW_NODE_META_ROW_PX, theme::TEXT_10_PX).child(
+        row(theme::FLOW_NODE_META_ROW_PX, theme::sized(theme::TEXT_10_PX)).child(
             div()
                 .truncate()
                 .text_color(rgb(palette.text_muted))

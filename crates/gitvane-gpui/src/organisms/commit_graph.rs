@@ -255,7 +255,7 @@ fn wip_item(
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.display_len();
-    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.scroll, total, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
     let graph_rows = props.model.rows(window.clone());
     let rows = graph_rows
         .into_iter()
@@ -273,10 +273,17 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
             }
         })
         .collect();
-    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
-        .role(Role::ListBox)
-        .aria_label(copy::COMMIT_LIST_LABEL)
-        .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
+    virtual_list(
+        GRAPH_LIST_ID,
+        props.scroll,
+        total,
+        window,
+        theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
+        rows,
+    )
+    .role(Role::ListBox)
+    .aria_label(copy::COMMIT_LIST_LABEL)
+    .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
 }
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {

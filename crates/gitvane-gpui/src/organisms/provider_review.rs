@@ -209,7 +209,7 @@ pub(super) fn action_button(
 ) -> AnyElement {
     let selector = id.to_string();
     control_button(id, glyph, Some(label.into()), tooltip.into(), press_if(enabled, on_click))
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::sized(theme::CONTROL_H_PX)))
         .debug_selector(move || selector.clone())
         .into_any_element()
 }
@@ -304,7 +304,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         copy::REVIEW_MORE.into(),
         action_press_if(ready(props), on_action, ReviewAction::SetOverflow(!props.overflow_open)),
     )
-    .h(px(theme::CONTROL_H_PX))
+    .h(px(theme::sized(theme::CONTROL_H_PX)))
     .debug_selector(|| REVIEW_MORE_ID.to_owned())
     .when(ready(props), |trigger| {
         let opener = action_click(on_action, ReviewAction::SetOverflow(true));
@@ -352,7 +352,7 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             ReviewAction::SetVerdictMenu(!props.verdict_menu_open),
         ),
     )
-    .h(px(theme::CONTROL_H_PX))
+    .h(px(theme::sized(theme::CONTROL_H_PX)))
     .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned())
     .when(ready(props), |trigger| {
         let opener = action_click(on_action, ReviewAction::SetVerdictMenu(true));
@@ -647,7 +647,7 @@ fn tree_header(
         .border_color(rgb(theme::palette().border))
         .child(
             div()
-                .text_size(px(theme::TREE_TITLE_TEXT_PX))
+                .text_size(px(theme::sized(theme::TREE_TITLE_TEXT_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
@@ -675,7 +675,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     if props.tree_collapsed {
         return frame.child(untitled_panel_header().child(toggle));
     }
-    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX);
+    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::sized(theme::ROW_H_PX));
     let rows = props
         .rows
         .iter()
@@ -688,7 +688,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         props.tree_scroll,
         props.rows.len(),
         window,
-        theme::ROW_H_PX,
+        theme::sized(theme::ROW_H_PX),
         rows,
     ))
 }

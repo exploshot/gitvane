@@ -144,6 +144,7 @@ pub fn dropdown_host(
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
     let slot = Rc::clone(&focus);
+    let picker = Rc::clone(&focus);
     let trigger =
         TriggerFocus { key: key.clone(), open, slot, trigger: trigger.into_any_element() };
     div()
@@ -155,6 +156,17 @@ pub fn dropdown_host(
                     dismiss(event, window, cx);
                 }
             })
+            .capture_key_down(move |event, window, cx| {
+                let pressed = event.keystroke.key.as_str();
+                if (pressed == KEY_ENTER || pressed == KEY_SPACE && !typing(window))
+                    && context_is_active(window, PANEL_KEY_CONTEXT)
+                {
+                    let picking = window.focused(cx);
+                    picker.borrow().iter().for_each(|state| {
+                        state.update(cx, |state, _| state.picking = picking.clone())
+                    });
+                }
+            })
             .on_key_down(move |event, window, cx| {
                 let pressed = event.keystroke.key.as_str();
                 if pressed == KEY_ESCAPE {
@@ -164,10 +176,6 @@ pub fn dropdown_host(
                 } else if (pressed == KEY_ENTER || pressed == KEY_SPACE && !typing(window))
                     && context_is_active(window, PANEL_KEY_CONTEXT)
                 {
-                    let picking = window.focused(cx);
-                    focus.borrow().iter().for_each(|state| {
-                        state.update(cx, |state, _| state.picking = picking.clone())
-                    });
                     if !typing(window) {
                         cx.stop_propagation();
                     }

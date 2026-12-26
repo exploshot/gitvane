@@ -251,7 +251,7 @@ pub fn reword_modal(
         consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
     );
     let actions = prompt_actions(on_action)
-        .h(px(theme::BUTTON_H_PX))
+        .h(px(theme::sized(theme::BUTTON_H_PX)))
         .items_center()
         .child(div().flex_1())
         .children(consequence.prefer_revert.then(|| revert_action(on_action)));

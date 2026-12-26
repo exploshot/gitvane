@@ -51,7 +51,7 @@ fn preview(language: SyntaxLanguage, sample: &'static str) -> Div {
         .radius_md()
         .bg(rgb(theme::palette().background))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .child(StyledText::new(sample).with_highlights(highlights))
 }
 

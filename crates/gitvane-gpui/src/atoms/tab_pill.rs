@@ -8,7 +8,7 @@ pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
     let element = element
         .flex()
         .items_center()
-        .min_h(px(theme::CONTROL_H_PX))
+        .min_h(px(theme::sized(theme::CONTROL_H_PX)))
         .px_3()
         .radius_md()
         .border_1()
@@ -26,7 +26,7 @@ fn tab_frame<E: Styled>(element: E, text_px: f32) -> E {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_4_PX))
-        .h(px(theme::CENTRE_TAB_HEIGHT_PX))
+        .h(px(theme::sized(theme::CENTRE_TAB_HEIGHT_PX)))
         .px(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_MD_PX))
         .text_size(px(text_px))
@@ -43,7 +43,7 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
     } else {
         (gpui::transparent_black(), palette.text_muted)
     };
-    tab_frame(element, theme::TYPE_ROW_PRIMARY_PX)
+    tab_frame(element, theme::sized(theme::TYPE_ROW_PRIMARY_PX))
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
         .bg(background)
@@ -56,7 +56,7 @@ pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
     } else {
         (rgb(palette.background), palette.text_secondary)
     };
-    tab_frame(element, theme::TYPE_CAPTION_PX)
+    tab_frame(element, theme::sized(theme::TYPE_CAPTION_PX))
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
         .bg(background)
@@ -78,7 +78,7 @@ pub fn underline_tab<E: Styled>(element: E, selected: bool) -> E {
         .py(px(theme::SPACE_8_PX))
         .border_b_2()
         .border_color(underline)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
 }

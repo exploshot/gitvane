@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
+    Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString,
     Stateful, div, px, rgb,
 };
 use shared_types::{IssueTransition, TrackerIssuePreview};
@@ -11,8 +11,8 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TextInput, action_click, button,
-    icon_button, muted_text, press, press_if, refresh_button, scrollbar_frame, scrolled_rows,
-    secondary_button, section_title, text_action, virtual_list,
+    icon_button, muted_text, named, press, press_if, refresh_button, scrollbar_frame,
+    scrolled_rows, secondary_button, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -124,7 +124,7 @@ fn issue_table(
 ) -> Div {
     let IssueTable { rows, previews, style, selected, status_menu, card } = table;
     let total = rows.len().min(previews.len());
-    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let start = window.start;
     let shown = rows[window.clone()]
         .iter()
@@ -143,7 +143,11 @@ fn issue_table(
             let row =
                 issue_row(index, issue, entry.source, &row_style, options, on_action, on_context)
                     .id(SharedString::from(issue_row_id(index)))
-                    .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
+                    .when(entry.cursor, |row| {
+                        named(row, Role::ListItem, issue.summary.clone())
+                            .aria_active_descendant()
+                            .bg(theme::palette().accent_bg.rgba())
+                    })
                     .when(!entry.cursor, |row| {
                         row.hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
                     })
@@ -172,7 +176,14 @@ fn issue_table(
         .flex_1()
         .min_h_0()
         .child(issue_headings(style.show_source))
-        .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ROW_H_PX, shown))
+        .child(virtual_list(
+            ISSUES_ROWS_ID,
+            scroll,
+            total,
+            window,
+            theme::sized(theme::ROW_H_PX),
+            shown,
+        ))
 }
 
 pub fn issue_comment_box(field: TextInput, ready: bool, on_action: &IssuesHandler) -> Div {

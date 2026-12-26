@@ -299,8 +299,8 @@ impl PrDensity {
 
     pub fn row_height_px(self) -> f32 {
         match self {
-            Self::Comfortable => theme::ROW_H_THREE_PX,
-            Self::Compact => theme::ROW_H_PX,
+            Self::Comfortable => theme::sized(theme::ROW_H_THREE_PX),
+            Self::Compact => theme::sized(theme::ROW_H_PX),
         }
     }
 }

@@ -279,7 +279,7 @@ fn release_plan_read_refuses_remote_serialization() {
             steps,
             tag_name: None,
             isolation: None,
-            promoted: Vec::new(),
+            recorded: Default::default(),
         },
     };
     assert_eq!(operation.command_name(), "release_plan");

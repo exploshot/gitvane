@@ -4,8 +4,9 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowNodeType, FlowPackage};
 use shared_types::release_flow::{
     FlowReleaseSettings, PromoteBranchChange, PromoteBranchRequest, PromotionChange, ReleaseAction,
-    ReleaseApproval, ReleaseEffect, ReleasePlan, ReleasePlanRequest, ReleasePreview, ReleaseResult,
-    ReleaseRun, ReleaseStep,
+    ReleaseApproval, ReleaseEffect, ReleasePlan, ReleasePlanRequest, ReleasePreview,
+    ReleaseRecorded, ReleaseRecordedBranch, ReleaseRecordedTag, ReleaseResult, ReleaseRun,
+    ReleaseStep,
 };
 
 use crate::flow_execution::{self, now_ms};
@@ -14,6 +15,16 @@ use crate::flows;
 use crate::release_host::ReleaseHost;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const TAG_PREFIX: &str = "refs/tags/";
+
+pub struct ReleaseStart {
+    pub flow_id: String,
+    pub version: u32,
+    pub repository_path: String,
+    pub tag_name: Option<String>,
+    pub digest: String,
+    pub commands: Vec<String>,
+}
 
 impl FlowService {
     pub async fn preview_release(
@@ -30,13 +41,10 @@ impl FlowService {
     pub async fn start_release(
         &self,
         host: &dyn ReleaseHost,
-        flow_id: String,
-        version: u32,
-        repository_path: String,
-        tag_name: Option<String>,
-        digest: String,
-        commands: Vec<String>,
+        request: ReleaseStart,
     ) -> Result<FlowExecution> {
+        let ReleaseStart { flow_id, version, repository_path, tag_name, digest, commands } =
+            request;
         let definition = self.saved_release(flow_id, version).await?;
         let start = PreviewStart { tag_name, ..PreviewStart::default() };
         let (preview, current) = previewed(host, &definition, start).await?;
@@ -100,11 +108,14 @@ impl FlowService {
             .release
             .as_deref()
             .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?;
-        let promoted = promoted_branches(run, &execution.current_node_id);
+        if let Some(remote) = release_remote(&execution.definition) {
+            host.fetch(remote).await?;
+        }
+        let recorded = recorded(run, &execution.current_node_id);
         let start = PreviewStart {
             tag_name: run.tag_name.clone(),
             first_node_id: Some(execution.current_node_id),
-            promoted,
+            recorded,
         };
         previewed(host, &execution.definition, start).await
     }
@@ -204,15 +215,86 @@ impl FlowService {
 struct PreviewStart {
     tag_name: Option<String>,
     first_node_id: Option<String>,
-    promoted: Vec<String>,
+    recorded: ReleaseRecorded,
 }
 
-fn promoted_branches(run: &ReleaseRun, current_node_id: &str) -> Vec<String> {
-    let recorded = run.results.iter().filter_map(|result| match &result.effect {
-        ReleaseEffect::Promoted { target_ref, .. } => Some(target_ref.as_str()),
-        ReleaseEffect::ConflictOpened { session, .. } => Some(session.target_ref.as_str()),
-        _ => None,
-    });
+fn release_remote(definition: &FlowDefinition) -> Option<String> {
+    release_steps(definition).into_iter().find_map(|step| match step.settings {
+        FlowReleaseSettings::Fetch { remote }
+        | FlowReleaseSettings::Promote { remote, .. }
+        | FlowReleaseSettings::Push { remote } => Some(remote),
+        FlowReleaseSettings::Tag { .. } | FlowReleaseSettings::Command { .. } => None,
+    })
+}
+
+fn recorded_branch<'a>(
+    branches: &'a mut Vec<ReleaseRecordedBranch>,
+    reference: &str,
+) -> Option<&'a mut ReleaseRecordedBranch> {
+    let branch = reference.strip_prefix(LOCAL_BRANCH_PREFIX)?;
+    let index = match branches.iter().position(|known| known.branch == branch) {
+        Some(index) => index,
+        None => {
+            branches.push(ReleaseRecordedBranch {
+                branch: branch.to_owned(),
+                commit: None,
+                publish: false,
+                pushed: false,
+                refused: false,
+            });
+            branches.len() - 1
+        }
+    };
+    branches.get_mut(index)
+}
+
+fn recorded(run: &ReleaseRun, current_node_id: &str) -> ReleaseRecorded {
+    let mut branches = Vec::new();
+    let mut tag: Option<ReleaseRecordedTag> = None;
+    for result in &run.results {
+        match &result.effect {
+            ReleaseEffect::Promoted { target_ref, after, .. } => {
+                if let Some(known) = recorded_branch(&mut branches, target_ref) {
+                    known.commit = Some(after.clone());
+                    known.publish = true;
+                }
+            }
+            ReleaseEffect::NothingToPromote { target_ref, tip } => {
+                if let Some(known) = recorded_branch(&mut branches, target_ref) {
+                    known.commit = Some(tip.clone());
+                }
+            }
+            ReleaseEffect::ConflictOpened { session, .. } => {
+                if let Some(known) = recorded_branch(&mut branches, &session.target_ref) {
+                    known.publish = true;
+                }
+            }
+            ReleaseEffect::Tagged { object, target, created, .. } => {
+                tag = Some(ReleaseRecordedTag {
+                    commit: target.clone(),
+                    object: object.clone(),
+                    created: *created,
+                    pushed: false,
+                });
+            }
+            ReleaseEffect::Pushed { ref_name, .. } if ref_name.starts_with(TAG_PREFIX) => {
+                if let Some(tag) = &mut tag {
+                    tag.pushed = true;
+                }
+            }
+            ReleaseEffect::Pushed { ref_name, .. } => {
+                if let Some(known) = recorded_branch(&mut branches, ref_name) {
+                    known.pushed = true;
+                }
+            }
+            ReleaseEffect::PushRefused { ref_name, .. } => {
+                if let Some(known) = recorded_branch(&mut branches, ref_name) {
+                    known.refused = true;
+                }
+            }
+            _ => {}
+        }
+    }
     let unrecorded = run
         .approvals
         .iter()
@@ -222,14 +304,13 @@ fn promoted_branches(run: &ReleaseRun, current_node_id: &str) -> Vec<String> {
         })
         .and_then(|step| match &step.action {
             ReleaseAction::Promote { change: PromotionChange::Nothing {}, .. } => None,
-            ReleaseAction::Promote { target_ref, .. } => Some(target_ref.as_str()),
+            ReleaseAction::Promote { target_ref, .. } => Some(target_ref),
             _ => None,
         });
-    recorded
-        .chain(unrecorded)
-        .filter_map(|reference| reference.strip_prefix(LOCAL_BRANCH_PREFIX))
-        .map(str::to_owned)
-        .collect()
+    if let Some(known) = unrecorded.and_then(|target| recorded_branch(&mut branches, target)) {
+        known.publish = true;
+    }
+    ReleaseRecorded { branches, tag }
 }
 
 async fn previewed(
@@ -239,7 +320,7 @@ async fn previewed(
 ) -> Result<(ReleasePreview, String)> {
     flows::validate(definition)?;
     let steps = release_steps(definition);
-    let PreviewStart { tag_name, first_node_id, promoted } = start;
+    let PreviewStart { tag_name, first_node_id, recorded } = start;
     let first_node_id = match first_node_id {
         Some(node) => node,
         None => steps
@@ -249,7 +330,7 @@ async fn previewed(
     };
     let commands = definition.nodes.iter().any(|node| node.kind == FlowNodeType::ReleaseCommand);
     let isolation = if commands { Some(host.isolation().await?) } else { None };
-    let request = ReleasePlanRequest { steps, first_node_id, tag_name, isolation, promoted };
+    let request = ReleasePlanRequest { steps, first_node_id, tag_name, isolation, recorded };
     let preview = host.preview(request).await?;
     let plan = serde_json::to_vec(&preview.plan)
         .map_err(|_| Error::Flow { reason: FlowRejection::Settings })?;

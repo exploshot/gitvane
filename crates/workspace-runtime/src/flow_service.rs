@@ -308,14 +308,6 @@ impl FlowService {
             runner: Arc::clone(&self.runner),
             admission: Some(Arc::clone(&admission)),
         };
-        if let FlowOperation::Approve { id, .. }
-        | FlowOperation::Reject { id, .. }
-        | FlowOperation::Resume { id, .. }
-        | FlowOperation::Stop { id, .. } = &operation
-            && self.store.get_flow_execution(id.clone()).await?.release.is_some()
-        {
-            return Err(rejected(FlowRejection::ReleaseNotAvailableHere));
-        }
         tokio::spawn(async move {
             let result = match operation {
                 FlowOperation::Start { flow_id, version, package, definition } => {

@@ -153,6 +153,19 @@ impl ReleaseStartModel {
             .collect()
     }
 
+    pub fn notices(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .preview
+            .iter()
+            .flat_map(|(preview, _)| &preview.notices)
+            .map(|notice| notice.reason.to_string())
+            .collect();
+        if !lines.is_empty() {
+            lines.push(copy::RELEASE_REPLACED_HINT.to_owned());
+        }
+        lines
+    }
+
     pub fn can_approve(&self) -> bool {
         !self.loading && self.preview.as_ref().is_some_and(|(preview, _)| preview.blocks.is_empty())
     }
@@ -223,11 +236,19 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
         }
         ReleaseAction::Push { address, refs, hook } => {
             let mut lines = vec![copy::release_push(&address.remote, &address.shown_url)];
-            lines.extend(refs.iter().map(|pushed| {
+            for pushed in refs {
                 let before = pushed.before.as_deref().map(short);
                 let after = object(&pushed.after);
-                copy::release_pushed_ref(&pushed.ref_name, before, &after, pushed.commits)
-            }));
+                lines.push(match &pushed.found {
+                    Some(found) => copy::release_on_server(&pushed.ref_name, &short(found)),
+                    None => {
+                        copy::release_pushed_ref(&pushed.ref_name, before, &after, pushed.commits)
+                    }
+                });
+                if let Some(old) = &pushed.replaces {
+                    lines.push(copy::release_replaces_tag(&short(old)));
+                }
+            }
             if hook.is_some() {
                 lines.push(copy::RELEASE_HOOK.to_owned());
             }

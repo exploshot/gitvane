@@ -29,7 +29,7 @@ use workspace_runtime::release_host::{
 };
 use workspace_runtime::release_local::{LocalReleaseHost, ReleaseJobs};
 use workspace_runtime::release_service::{
-    ReleasePullRequestOffer, command_digest, pull_request_offer,
+    ReleasePullRequestOffer, ReleaseStart, command_digest, pull_request_offer,
 };
 use workspace_runtime::repository_scope::RepositoryAdmission;
 use workspace_runtime::repository_scope::{
@@ -156,12 +156,14 @@ impl Fixture {
         service
             .start_release(
                 &self.host(self.jobs()),
-                flow.to_owned(),
-                1,
-                self.path(),
-                Some(TAG.to_owned()),
-                digest,
-                Vec::new(),
+                ReleaseStart {
+                    flow_id: flow.to_owned(),
+                    version: 1,
+                    repository_path: self.path(),
+                    tag_name: Some(TAG.to_owned()),
+                    digest,
+                    commands: Vec::new(),
+                },
             )
             .await
     }
@@ -214,12 +216,14 @@ async fn release_promotes_tags_and_pushes_the_tag_object() {
         .service()
         .start_release(
             &fixture.host(fixture.jobs()),
-            RELEASE_FLOW_ID.to_owned(),
-            1,
-            fixture.path(),
-            None,
-            digest,
-            Vec::new(),
+            ReleaseStart {
+                flow_id: RELEASE_FLOW_ID.to_owned(),
+                version: 1,
+                repository_path: fixture.path(),
+                tag_name: None,
+                digest,
+                commands: Vec::new(),
+            },
         )
         .await
         .expect("nothing to promote");
@@ -250,12 +254,14 @@ async fn a_target_that_moved_after_the_preview_stops_the_release() {
         service
             .start_release(
                 &fixture.host(fixture.jobs()),
-                RELEASE_FLOW_ID.to_owned(),
-                1,
-                fixture.path(),
-                Some(TAG.to_owned()),
-                digest,
-                Vec::new()
+                ReleaseStart {
+                    flow_id: RELEASE_FLOW_ID.to_owned(),
+                    version: 1,
+                    repository_path: fixture.path(),
+                    tag_name: Some(TAG.to_owned()),
+                    digest,
+                    commands: Vec::new()
+                }
             )
             .await,
         Err(Error::Release { reason: ReleaseRejection::PlanChanged {} })
@@ -304,12 +310,14 @@ async fn a_new_service_repeats_the_failed_step_only() {
     let failed = service
         .start_release(
             &fixture.host(fixture.jobs()),
-            definition.id.clone(),
-            1,
-            fixture.path(),
-            Some(TAG.to_owned()),
-            digest,
-            Vec::new(),
+            ReleaseStart {
+                flow_id: definition.id.clone(),
+                version: 1,
+                repository_path: fixture.path(),
+                tag_name: Some(TAG.to_owned()),
+                digest,
+                commands: Vec::new(),
+            },
         )
         .await
         .expect("stopped release");
@@ -443,7 +451,6 @@ async fn a_conflict_opens_while_the_source_branch_is_checked_out() {
 #[tokio::test]
 async fn a_restart_after_the_upload_is_interrupted_and_continues() {
     let fixture = Fixture::new().await;
-    let before = fixture.tip("refs/heads/staging");
     let next = fixture.tip("refs/heads/dev");
     let uploaded = Arc::new(Notify::new());
     let host = Arc::new(ChangedPush {
@@ -456,10 +463,6 @@ async fn a_restart_after_the_upload_is_interrupted_and_continues() {
         () = uploaded.notified() => {}
     }
     assert_eq!(fixture.remote().refname_to_id("refs/heads/staging").expect("staging"), next);
-    fixture
-        .repo
-        .reference("refs/remotes/origin/staging", before, true, "fixture")
-        .expect("unrecorded upload");
     let service = fixture.service();
     let stored = service.list(RELEASE_FLOW_ID.to_owned()).await.expect("executions");
     let interrupted = service.get(stored[0].id.clone()).await.expect("interrupted");
@@ -625,12 +628,14 @@ async fn run(service: &FlowService, fixture: &Fixture, flow: &str) -> FlowExecut
     service
         .start_release(
             &fixture.host(fixture.jobs()),
-            flow.to_owned(),
-            1,
-            fixture.path(),
-            tag,
-            digest,
-            Vec::new(),
+            ReleaseStart {
+                flow_id: flow.to_owned(),
+                version: 1,
+                repository_path: fixture.path(),
+                tag_name: tag,
+                digest,
+                commands: Vec::new(),
+            },
         )
         .await
         .expect("release")
@@ -763,6 +768,68 @@ async fn a_protected_branch_offers_a_pull_request_from_the_pushed_source() {
     assert!(remote.refname_to_id("refs/tags/v1.0.0").is_err());
 }
 
+enum ServerMerge {
+    MergeCommit,
+    Squash,
+}
+
+async fn continue_after_the_server_merged(merge: ServerMerge) {
+    let fixture = Fixture::new().await;
+    let released = fixture.tip("refs/heads/dev");
+    let service = fixture.service_with(Arc::new(ChangedPush {
+        inner: fixture.host(fixture.jobs()),
+        push: PushChange::RefuseMain,
+    }));
+    let stopped = run(&service, &fixture, RELEASE_FLOW_ID).await;
+    assert_eq!(stopped.state, FlowExecutionState::Unavailable);
+    let remote = fixture.remote();
+    let main = remote.refname_to_id("refs/heads/main").expect("main");
+    let parents = match merge {
+        ServerMerge::MergeCommit => vec![main, released],
+        ServerMerge::Squash => vec![main],
+    };
+    let merged = commit(&remote, "refs/heads/main", &parents, "file.txt", "merged\n");
+    let service = fixture.service();
+    let (preview, digest) = service
+        .preview_remaining(&fixture.host(fixture.jobs()), stopped.id.clone())
+        .await
+        .expect("rest");
+    assert!(preview.blocks.is_empty());
+    let replaced = preview
+        .notices
+        .iter()
+        .filter(|notice| matches!(notice.reason, ReleaseRejection::TargetReplaced { .. }))
+        .count();
+    let finished = service
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            stopped.id,
+            stopped.revision,
+            Some(digest),
+            Vec::new(),
+        )
+        .await
+        .expect("finish release");
+    assert_eq!(finished.state, FlowExecutionState::Completed);
+    assert_eq!(remote.refname_to_id("refs/heads/main").expect("main"), merged);
+    let tag = remote.refname_to_id("refs/tags/v1.0.0").expect("tag");
+    let tagged = remote.find_tag(tag).expect("tag object").target_id();
+    match merge {
+        ServerMerge::MergeCommit => assert_eq!((replaced, tagged), (0, released)),
+        ServerMerge::Squash => assert_eq!((replaced, tagged), (1, merged)),
+    }
+}
+
+#[tokio::test]
+async fn a_merged_pull_request_finishes_the_release_with_the_recorded_tag() {
+    continue_after_the_server_merged(ServerMerge::MergeCommit).await;
+}
+
+#[tokio::test]
+async fn a_squashed_pull_request_tags_the_new_commit_after_a_new_approval() {
+    continue_after_the_server_merged(ServerMerge::Squash).await;
+}
+
 fn checked_release(command: &str) -> FlowDefinition {
     let mut definition = flows::release_definition();
     definition.id = "checked".to_owned();
@@ -800,12 +867,14 @@ async fn a_command_runs_only_with_the_digest_of_its_current_text() {
             service
                 .start_release(
                     &fixture.host(fixture.jobs()),
-                    definition.id.clone(),
-                    1,
-                    fixture.path(),
-                    tag.clone(),
-                    digest.clone(),
-                    commands,
+                    ReleaseStart {
+                        flow_id: definition.id.clone(),
+                        version: 1,
+                        repository_path: fixture.path(),
+                        tag_name: tag.clone(),
+                        digest: digest.clone(),
+                        commands
+                    }
                 )
                 .await,
             Err(Error::Release { reason: ReleaseRejection::CommandNotApproved { .. } })
@@ -815,12 +884,14 @@ async fn a_command_runs_only_with_the_digest_of_its_current_text() {
     let stopped = service
         .start_release(
             &fixture.host(fixture.jobs()),
-            definition.id.clone(),
-            1,
-            fixture.path(),
-            tag,
-            digest,
-            vec![command_digest("make check")],
+            ReleaseStart {
+                flow_id: definition.id.clone(),
+                version: 1,
+                repository_path: fixture.path(),
+                tag_name: tag,
+                digest,
+                commands: vec![command_digest("make check")],
+            },
         )
         .await
         .expect("release without a microVM");

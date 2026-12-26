@@ -236,6 +236,7 @@ use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinato
 use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};
 use workspace_runtime::release_execution::ReleaseFlowRunner;
 use workspace_runtime::release_local::LocalReleaseHost;
+use workspace_runtime::release_service::ReleaseStart;
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
@@ -1573,7 +1574,17 @@ impl RepositoryRuntime {
             match subject {
                 ReleaseSubject::New { flow_id, version } => {
                     service
-                        .start_release(&host, flow_id, version, path, tag_name, digest, commands)
+                        .start_release(
+                            &host,
+                            ReleaseStart {
+                                flow_id,
+                                version,
+                                repository_path: path,
+                                tag_name,
+                                digest,
+                                commands,
+                            },
+                        )
                         .await
                 }
                 ReleaseSubject::Continue { id, revision } => {

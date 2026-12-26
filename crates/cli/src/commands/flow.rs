@@ -26,7 +26,7 @@ use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
 use workspace_runtime::release_execution::ReleaseFlowRunner;
 use workspace_runtime::release_local::LocalReleaseHost;
-use workspace_runtime::release_service::{command_digest, pull_request_offer};
+use workspace_runtime::release_service::{ReleaseStart, command_digest, pull_request_offer};
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
@@ -623,12 +623,14 @@ async fn release(
             service
                 .start_release(
                     host.as_ref(),
-                    args.flow,
-                    version,
-                    path,
-                    args.tag,
-                    digest,
-                    args.allow_commands,
+                    ReleaseStart {
+                        flow_id: args.flow,
+                        version,
+                        repository_path: path,
+                        tag_name: args.tag,
+                        digest,
+                        commands: args.allow_commands,
+                    },
                 )
                 .await?
         }
@@ -714,6 +716,13 @@ async fn preview_release(
                 text.push_str(&format!("| {line}\n"));
             }
         }
+    }
+    for notice in &preview.notices {
+        text.push_str(&format!(
+            "{}	{}
+",
+            notice.node_id, notice.reason
+        ));
     }
     for block in &preview.blocks {
         text.push_str(&format!("{}\t{}\n", block.node_id, block.reason));

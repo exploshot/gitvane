@@ -339,6 +339,16 @@ pub fn release_pushed_ref(name: &str, before: Option<String>, after: &str, commi
     }
 }
 
+pub const RELEASE_REPLACED_HINT: &str = "Approving tags the new commit where the release has a tag. Stop the release to end it instead.";
+
+pub fn release_on_server(name: &str, found: &str) -> String {
+    format!("{name}: already on the server at {found}")
+}
+
+pub fn release_replaces_tag(old: &str) -> String {
+    format!("Replaces the local tag {old}")
+}
+
 pub fn release_source_move(name: &str, from: Option<String>) -> String {
     match from {
         Some(from) => format!("Moves {name} here from {from}"),

@@ -329,6 +329,33 @@ impl Step<'_> {
             .ok_or_else(|| rejected(ReleaseRejection::PlanChanged {}))
     }
 
+    async fn retag(&mut self, pushed: &ReleasePushRef, old: &str) -> Result<()> {
+        let target = resolve(self.execution, &pushed.after)?;
+        let name = pushed.ref_name.trim_start_matches(TAG_REF_PREFIX).to_owned();
+        if self.pushed_object(pushed).is_ok() {
+            return Ok(());
+        }
+        let existing = self.state("", &pushed.ref_name).await?;
+        if existing.local.as_deref() == Some(old) {
+            self.host.remove_tag(name.clone(), old.to_owned()).await?;
+            let object = old.to_owned();
+            self.record(ReleaseEffect::TagRemoved { name: name.clone(), object }).await?;
+        }
+        let message = run_of(self.execution)?
+            .approvals
+            .iter()
+            .rev()
+            .flat_map(|approval| &approval.plan.steps)
+            .find_map(|step| match &step.action {
+                ReleaseAction::Tag { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .flatten();
+        let target = ReleaseObject::Known(target);
+        let state = ReleaseTagState::Create {};
+        self.tag(ReleaseAction::Tag { name, target, message, state }).await
+    }
+
     async fn push(&mut self, action: ReleaseAction) -> Result<()> {
         let ReleaseAction::Push { address, refs, hook } = action else {
             return Err(rejected(ReleaseRejection::PlanChanged {}));
@@ -344,8 +371,25 @@ impl Step<'_> {
             if done {
                 continue;
             }
+            if let Some(old) = &pushed.replaces {
+                self.retag(&pushed, old).await?;
+            }
             let after = self.pushed_object(&pushed)?;
             let state = self.state(&remote, &pushed.ref_name).await?;
+            if let Some(found) = &pushed.found {
+                if state.remote.as_ref() != Some(found) {
+                    return Err(rejected(ReleaseRejection::Moved { ref_name: pushed.ref_name }));
+                }
+                self.record(ReleaseEffect::Pushed {
+                    remote: remote.clone(),
+                    ref_name: pushed.ref_name,
+                    before: pushed.before,
+                    after,
+                    found_done: true,
+                })
+                .await?;
+                continue;
+            }
             if state.local.as_ref() != Some(&after) {
                 return Err(rejected(ReleaseRejection::Moved { ref_name: pushed.ref_name }));
             }

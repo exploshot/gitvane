@@ -68,6 +68,12 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
         ReleaseRejection::HookRefused { ref_name: "refs/heads/main".into(), detail: "hook".into() },
         ReleaseRejection::CommandNotApproved { node_id: "check".into(), digest: "d".repeat(64) },
         ReleaseRejection::CommandFailed {},
+        ReleaseRejection::TargetReplaced {
+            branch: "main".into(),
+            released: "a".repeat(40),
+            found: "b".repeat(40),
+        },
+        ReleaseRejection::TooManyCommits { ref_name: "refs/heads/main".into(), total: 2_001 },
     ];
     let mut decoded_kinds = std::collections::BTreeSet::new();
     for reason in reasons {
@@ -88,6 +94,8 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
             ReleaseRejection::HookRefused { .. } => "hookRefused",
             ReleaseRejection::CommandNotApproved { .. } => "commandNotApproved",
             ReleaseRejection::CommandFailed { .. } => "commandFailed",
+            ReleaseRejection::TargetReplaced { .. } => "targetReplaced",
+            ReleaseRejection::TooManyCommits { .. } => "tooManyCommits",
         };
         let error = Error::Release { reason: reason.clone() };
         assert_eq!(error.code(), "release_refused");
@@ -103,7 +111,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
         assert_eq!(value["reason"]["kind"], expected_kind);
         decoded_kinds.insert(value["reason"]["kind"].as_str().expect("kind").to_owned());
     }
-    assert_eq!(decoded_kinds.len(), 16);
+    assert_eq!(decoded_kinds.len(), 18);
 }
 
 #[test]
@@ -151,6 +159,8 @@ fn release_plan_and_effect_contracts_round_trip() {
             before: None,
             after: ReleaseObject::ProducedBy("tag".into()),
             commits: 1,
+            found: None,
+            replaces: Some("c".repeat(40)),
         }],
         hook: Some(ReleasePushHook {}),
     });
@@ -172,6 +182,14 @@ fn release_plan_and_effect_contracts_round_trip() {
         blocks: vec![ReleaseBlock {
             node_id: "blocked".into(),
             reason: ReleaseRejection::ApprovalNeeded {},
+        }],
+        notices: vec![ReleaseBlock {
+            node_id: "push".into(),
+            reason: ReleaseRejection::TargetReplaced {
+                branch: "main".into(),
+                released: "a".repeat(40),
+                found: "b".repeat(40),
+            },
         }],
         commits: vec![ReleaseCommitList {
             node_id: "promote".into(),
@@ -259,7 +277,7 @@ fn release_plan_and_effect_contracts_round_trip() {
             base: "a".repeat(40),
             source: "b".repeat(40),
             tree: None,
-            source_move: None,
+            source_move: Some(ReleaseSourceMove { before: None }),
         },
         PromoteBranchChange::PutBack { to: None },
     ] {
@@ -268,7 +286,6 @@ fn release_plan_and_effect_contracts_round_trip() {
             expected_oid: None,
             source_ref: "refs/heads/develop".into(),
             change,
-            source_move: Some(ReleaseSourceMove { before: None }),
         });
     }
     round_trip(PromoteBranchOutcome::Moved { before: None, after: Some("a".repeat(40)) });
@@ -286,6 +303,20 @@ fn release_plan_and_effect_contracts_round_trip() {
         first_node_id: "fetch".into(),
         tag_name: None,
         isolation: Some(IsolationClass::Host),
-        promoted: vec!["main".into()],
+        recorded: ReleaseRecorded {
+            branches: vec![ReleaseRecordedBranch {
+                branch: "main".into(),
+                commit: Some("a".repeat(40)),
+                publish: true,
+                pushed: false,
+                refused: true,
+            }],
+            tag: Some(ReleaseRecordedTag {
+                commit: "a".repeat(40),
+                object: "b".repeat(40),
+                created: true,
+                pushed: false,
+            }),
+        },
     });
 }

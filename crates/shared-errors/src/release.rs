@@ -38,4 +38,8 @@ pub enum ReleaseRejection {
     CommandNotApproved { node_id: String, digest: String },
     #[error("the command did not succeed")]
     CommandFailed {},
+    #[error("{branch} now holds {found}, not the released commit {released}")]
+    TargetReplaced { branch: String, released: String, found: String },
+    #[error("{total} commits would leave this computer with {ref_name}; fetch or push first")]
+    TooManyCommits { ref_name: String, total: u32 },
 }

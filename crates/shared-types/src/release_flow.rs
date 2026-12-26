@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::ReleaseRejection;
 
 pub const MAX_RELEASE_STEPS: usize = 20;
+pub const MAX_RELEASE_LEAVING_COMMITS: usize = 2_000;
 pub const MAX_RELEASE_PREVIEW_COMMITS: usize = 50;
 pub const MAX_RELEASE_CONFLICT_PATHS: usize = 100;
 pub const MAX_RELEASE_OUTPUT_BYTES: usize = 4_096;
@@ -57,7 +58,33 @@ pub struct ReleasePlanRequest {
     pub first_node_id: String,
     pub tag_name: Option<String>,
     pub isolation: Option<IsolationClass>,
-    pub promoted: Vec<String>,
+    pub recorded: ReleaseRecorded,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseRecorded {
+    pub branches: Vec<ReleaseRecordedBranch>,
+    pub tag: Option<ReleaseRecordedTag>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseRecordedBranch {
+    pub branch: String,
+    pub commit: Option<String>,
+    pub publish: bool,
+    pub pushed: bool,
+    pub refused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseRecordedTag {
+    pub commit: String,
+    pub object: String,
+    pub created: bool,
+    pub pushed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +135,8 @@ pub struct ReleasePushRef {
     pub before: Option<String>,
     pub after: ReleaseObject,
     pub commits: u32,
+    pub found: Option<String>,
+    pub replaces: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +230,7 @@ pub struct ReleaseBlock {
 pub struct ReleasePreview {
     pub plan: ReleasePlan,
     pub blocks: Vec<ReleaseBlock>,
+    pub notices: Vec<ReleaseBlock>,
     pub commits: Vec<ReleaseCommitList>,
     pub suggested_tag: Option<String>,
 }

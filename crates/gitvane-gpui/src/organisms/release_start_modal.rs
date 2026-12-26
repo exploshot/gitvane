@@ -52,6 +52,9 @@ pub fn release_start_modal(
         .children(tag)
         .children(release.steps().iter().map(step_card))
         .children(
+            release.notices().into_iter().map(|notice| mono_text(notice, theme::palette().warning)),
+        )
+        .children(
             release.blocks().into_iter().map(|block| mono_text(block, theme::palette().danger)),
         )
         .child(muted_text(copy::RELEASE_APPROVAL_NOTE));

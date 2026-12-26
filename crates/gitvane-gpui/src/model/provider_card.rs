@@ -52,6 +52,11 @@ fn plain(lines: impl IntoIterator<Item = String>) -> Vec<CardValue> {
     lines.into_iter().map(CardValue::from).collect()
 }
 
+fn and_more(mut values: Vec<CardValue>, more: bool) -> Vec<CardValue> {
+    values.extend(more.then(|| CardValue::from(copy::ISSUE_MORE_NOT_SHOWN.to_owned())));
+    values
+}
+
 fn chips(labels: impl IntoIterator<Item = String>) -> Vec<CardValue> {
     labels.into_iter().map(|label| CardValue { chip: true, ..CardValue::from(label) }).collect()
 }
@@ -145,8 +150,11 @@ impl CardView {
                 named(copy::ISSUE_FIELD_STATE, &issue.state),
                 named(copy::ISSUES_COLUMN_PRIORITY, &issue.priority),
                 (copy::ISSUE_FIELD_REPORTER, people(issue.reporter.as_slice())),
-                (copy::ISSUE_FIELD_ASSIGNEES, people(&issue.assignees)),
-                (copy::ISSUE_LABELS, chips(issue.labels.clone())),
+                (
+                    copy::ISSUE_FIELD_ASSIGNEES,
+                    and_more(people(&issue.assignees), issue.more_assignees),
+                ),
+                (copy::ISSUE_LABELS, and_more(chips(issue.labels.clone()), issue.more_labels)),
                 (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES,
@@ -237,8 +245,11 @@ impl CardView {
                 (source, BadgeTone::Neutral),
             ],
             sections: [
-                (copy::ISSUE_FIELD_ASSIGNEES, plain(issue.assignees.clone())),
-                (copy::ISSUE_LABELS, chips(issue.labels.clone())),
+                (
+                    copy::ISSUE_FIELD_ASSIGNEES,
+                    and_more(plain(issue.assignees.clone()), issue.more_assignees),
+                ),
+                (copy::ISSUE_LABELS, and_more(chips(issue.labels.clone()), issue.more_labels)),
             ]
             .into(),
         }

@@ -13,6 +13,7 @@ use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
     FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition, FlowRecord,
 };
+use shared_types::release_flow::{ReleaseAction, ReleasePreview};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
 use workspace_runtime::flow_execution::{
@@ -23,6 +24,9 @@ use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
+use workspace_runtime::release_execution::ReleaseFlowRunner;
+use workspace_runtime::release_local::LocalReleaseHost;
+use workspace_runtime::release_service::{ReleaseStart, command_digest, pull_request_offer};
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
@@ -58,6 +62,8 @@ const FLOW_RUN_APPROVE: &str = "flow.run.approve";
 const FLOW_RUN_REJECT: &str = "flow.run.reject";
 const FLOW_RUN_RESUME: &str = "flow.run.resume";
 const FLOW_RUN_STOP: &str = "flow.run.stop";
+const FLOW_RUN_RELEASE: &str = "flow.run.release";
+const RELEASE_PULL_REQUEST_HINT: &str = "The branch is protected; open a pull request";
 const PACKAGE_INVALID: &str = "flow execution package is invalid";
 const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -100,6 +106,33 @@ pub struct FlowStartArgs {
     pub(crate) version: u32,
     #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
     package: String,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FlowReleaseArgs {
+    #[arg(long, help = "Show what every step would do and change nothing")]
+    pub(crate) preview: bool,
+    #[arg(long, value_name = "DIGEST", conflicts_with = "preview", help = "Run the approved list")]
+    approve: Option<String>,
+    #[arg(
+        long = "allow-command",
+        value_name = "DIGEST",
+        requires = "approve",
+        help = "Approve one command by the digest of its text"
+    )]
+    allow_commands: Vec<String>,
+    #[arg(long, value_name = "ID", help = "Release execution to continue or close")]
+    execution: Option<String>,
+    #[arg(long, requires = "execution", conflicts_with_all = ["preview", "approve"], help = "Close the release execution")]
+    close: bool,
+    #[arg(long, requires = "close", help = "Undo the promotions and the tag that were not pushed")]
+    put_back: bool,
+    #[arg(long, default_value = flows::RELEASE_FLOW_ID, help = "Flow identifier")]
+    flow: String,
+    #[arg(long, help = "Saved flow version")]
+    version: Option<u32>,
+    #[arg(long, value_parser = crate::parse_text, help = "Tag to create")]
+    tag: Option<String>,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -261,6 +294,8 @@ pub enum FlowEditCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowRunCommand {
+    #[command(about = "Run the release flow of a repository")]
+    Release(FlowReleaseArgs),
     #[command(about = "List executions for a flow")]
     List {
         #[arg(help = "Flow identifier")]
@@ -388,7 +423,14 @@ fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Resu
         } => flow_edit::set_settings(
             definition,
             &node,
-            FlowNodeSettings { role, provider, concurrency, workspace, max_attempts },
+            FlowNodeSettings {
+                role,
+                provider,
+                concurrency,
+                workspace,
+                max_attempts,
+                release: None,
+            },
         ),
         FlowEditCommand::Limits { max_parallel_agents, max_steps } => {
             flow_edit::set_limits(definition, FlowLimits { max_parallel_agents, max_steps })
@@ -526,8 +568,12 @@ async fn service_for_execution(
     id: &str,
 ) -> Result<FlowService, Failure> {
     let execution = store.get_flow_execution(id.to_owned()).await?;
-    let runner =
-        runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path).await?;
+    let path = &execution.package.repository_path;
+    let runner: Arc<dyn FlowNodeRunner> = if execution.release.is_some() {
+        Arc::new(ReleaseFlowRunner::new(release_host(Arc::clone(&store), path).await?))
+    } else {
+        runner_for_execution_path(Arc::clone(&store), path).await?
+    };
     Ok(FlowService::new(store, runner))
 }
 
@@ -541,11 +587,164 @@ fn execution_list_output(executions: Vec<FlowExecution>) -> Result<Output, Failu
     Output::new(FLOW_RUN_LIST, &executions, text)
 }
 
+async fn release(
+    args: FlowReleaseArgs,
+    store: Arc<store::SqlStore>,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    flows::ensure_builtin(&store).await?;
+    let path = match &args.execution {
+        Some(id) => store.get_flow_execution(id.clone()).await?.package.repository_path,
+        None => {
+            let target = Target::open(global).await?;
+            let path = target.local().and_then(|local| local.repository_path().map(str::to_owned));
+            Failure::settle(path, target.close().await)?
+        }
+    };
+    let host = release_host(Arc::clone(&store), &path).await?;
+    let runner = Arc::new(ReleaseFlowRunner::new(host.clone()));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    if args.preview {
+        return preview_release(&service, host.as_ref(), &store, args).await;
+    }
+    let execution = match (args.execution, args.approve) {
+        (Some(id), approve) => {
+            let revision = service.get(id.clone()).await?.revision;
+            if args.close {
+                service.close_release(id, revision, args.put_back, host.as_ref()).await?
+            } else {
+                service
+                    .resume_release(host.as_ref(), id, revision, approve, args.allow_commands)
+                    .await?
+            }
+        }
+        (None, Some(digest)) => {
+            let version = release_version(&store, &args.flow, args.version).await?;
+            service
+                .start_release(
+                    host.as_ref(),
+                    ReleaseStart {
+                        flow_id: args.flow,
+                        version,
+                        repository_path: path,
+                        tag_name: args.tag,
+                        digest,
+                        commands: args.allow_commands,
+                    },
+                )
+                .await?
+        }
+        (None, None) => return Err(flow_error(FlowRejection::Checkpoint).into()),
+    };
+    if let Some(offer) = pull_request_offer(&execution) {
+        eprintln!(
+            "{RELEASE_PULL_REQUEST_HINT}: {} -> {}",
+            offer.source_branch, offer.target_branch
+        );
+    }
+    execution_output(FLOW_RUN_RELEASE, &execution)
+}
+
+async fn release_host(
+    store: Arc<store::SqlStore>,
+    path: &str,
+) -> Result<Arc<LocalReleaseHost>, Failure> {
+    let global = GlobalArgs { repo: Some(PathBuf::from(path)), ..GlobalArgs::default() };
+    let target = Target::open(&global).await?;
+    let host = async {
+        let local = target.local()?;
+        let host = LocalReleaseHost::new(
+            path.to_owned(),
+            local.default_credentials(),
+            store,
+            gitvane_core::flow_start::installed_worker_backend,
+            local.release_jobs()?,
+        );
+        Ok::<_, Failure>(Arc::new(host))
+    }
+    .await;
+    Failure::settle(host, target.close().await)
+}
+
+async fn release_version(
+    store: &store::SqlStore,
+    flow: &str,
+    version: Option<u32>,
+) -> Result<u32, Failure> {
+    if let Some(version) = version {
+        return Ok(version);
+    }
+    let record = store.get_flow(flow.to_owned()).await?;
+    record
+        .versions
+        .iter()
+        .map(|saved| saved.number)
+        .max()
+        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound).into())
+}
+
+async fn preview_release(
+    service: &FlowService,
+    host: &LocalReleaseHost,
+    store: &store::SqlStore,
+    args: FlowReleaseArgs,
+) -> Result<Output, Failure> {
+    let (preview, digest) = match args.execution {
+        Some(id) => service.preview_remaining(host, id).await?,
+        None => {
+            let version = release_version(store, &args.flow, args.version).await?;
+            service.preview_release(host, args.flow, version, args.tag).await?
+        }
+    };
+    let mut text = String::new();
+    for step in &preview.plan.steps {
+        text.push_str(&format!("{}\t{:?}\n", step.node_id, step.action));
+    }
+    for list in &preview.commits {
+        for commit in &list.commits {
+            text.push_str(&format!(
+                "{}\t{}\t{}\t{}\n",
+                list.node_id, list.ref_name, commit.oid, commit.summary
+            ));
+        }
+    }
+    for step in &preview.plan.steps {
+        if let ReleaseAction::Command { command, isolation, .. } = &step.action {
+            let allow = command_digest(command);
+            text.push_str(&format!("{}\t{isolation}\t--allow-command {allow}\n", step.node_id));
+            for line in command.lines() {
+                text.push_str(&format!("| {line}\n"));
+            }
+        }
+    }
+    for notice in &preview.notices {
+        text.push_str(&format!(
+            "{}	{}
+",
+            notice.node_id, notice.reason
+        ));
+    }
+    for block in &preview.blocks {
+        text.push_str(&format!("{}\t{}\n", block.node_id, block.reason));
+    }
+    text.push_str(&format!("{digest}\n"));
+    Output::new(FLOW_RUN_RELEASE, &ReleasePreviewReport { digest, preview }, text)
+}
+
+#[derive(Serialize)]
+struct ReleasePreviewReport {
+    digest: String,
+    preview: ReleasePreview,
+}
+
 async fn run_execution(
     command: FlowRunCommand,
     store: Arc<store::SqlStore>,
 ) -> Result<Output, Failure> {
     match command {
+        FlowRunCommand::Release(_) => {
+            Err(flow_error(FlowRejection::ReleaseNotAvailableHere).into())
+        }
         FlowRunCommand::List { flow_id } => {
             let executions =
                 workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await?;
@@ -612,6 +811,9 @@ async fn run_remote_execution(
     let target = Target::open(global).await?;
     let result = async {
         let (operation, name) = match command {
+            FlowRunCommand::Release(_) => {
+                return Err(flow_error(FlowRejection::ReleaseNotAvailableHere).into());
+            }
             FlowRunCommand::List { flow_id } => {
                 let executions = remote_list_executions(&target, flow_id).await?;
                 return execution_list_output(executions);
@@ -721,7 +923,7 @@ fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDef
 
 pub(crate) async fn saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
-    if id == flows::BUILTIN_FLOW_ID {
+    if id == flows::BUILTIN_FLOW_ID || id == flows::RELEASE_FLOW_ID {
         flows::ensure_builtin(&store).await?;
     }
     let record = store.get_flow(id.to_owned()).await?;
@@ -867,6 +1069,9 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             let definition = record_definition(sql.get_flow(id).await?, version)?;
             let yaml = flows::export_yaml(&definition)?;
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
+        }
+        FlowCommand::Run { command: FlowRunCommand::Release(args) } => {
+            release(args, sql, global).await
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,
         FlowCommand::Start(args) => run_execution(FlowRunCommand::Start(args), sql).await,

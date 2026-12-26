@@ -1,6 +1,6 @@
 use crate::interrupted;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -23,11 +23,14 @@ use shared_types::provider::{
     ProviderReviewDetail, ProviderReviewPage, ProviderReviewSection, ProviderReviewSubmit,
 };
 
+use crate::GlobalArgs;
 use crate::commands::pr::{linked_account, provider_service};
+use crate::commands::review::AgentRuns;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
+use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::review_inventory::local_review_files;
@@ -35,6 +38,7 @@ use workspace_runtime::review_inventory::local_review_files;
 use super::review::parse_payload;
 use super::review_provider_comment::{self, CommentWriteCommand};
 
+const CURRENT_DIRECTORY: &str = ".";
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const INVALID_SUBMISSION: &str = "provider review submission is invalid";
 const INVALID_JOB_LOG: &str = "provider review job log request is invalid";
@@ -318,23 +322,62 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
     run_with_service(command, target, service, &sql).await
 }
 
-pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
+pub async fn run_global(
+    command: ProviderReviewCommand,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let service = provider_service(&sql)?;
     service.restore().await?;
-    run_read(command, &service).await
+    let start = match &global.repo {
+        Some(repository) => repository.as_path(),
+        None => Path::new(CURRENT_DIRECTORY),
+    };
+    let checkout = (global.remote.is_none() && global.daemon.is_none()).then_some((
+        sql.as_ref(),
+        start,
+        global.repo.is_none(),
+    ));
+    run_read(command, &service, checkout).await
+}
+
+#[derive(Serialize)]
+struct ProviderReviewShown {
+    #[serde(flatten)]
+    detail: ProviderReviewDetail,
+    #[serde(flatten)]
+    runs: AgentRuns,
+}
+
+pub async fn shown_review(
+    detail: ProviderReviewDetail,
+    checkout: Option<(&store::SqlStore, &Path, bool)>,
+) -> Result<Output, Failure> {
+    let runs = match checkout {
+        Some((sql, start, honor_environment)) => {
+            let head = PullRequestRef::Head(detail.request.head_oid.clone());
+            AgentRuns::of_checkout(sql, start, honor_environment, head).await
+        }
+        None => AgentRuns::default(),
+    };
+    let mut text = views::provider_review(&detail)?;
+    for line in runs.lines() {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Output::new("review.provider.show", &ProviderReviewShown { detail, runs }, text)
 }
 
 async fn run_read(
     command: ProviderReviewCommand,
     service: &gitvane_core::provider_service::ProviderService,
+    checkout: Option<(&store::SqlStore, &Path, bool)>,
 ) -> Result<Output, Failure> {
     match command {
         ProviderReviewCommand::Show { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
             let detail = get_provider_review_impl(service, repository, number).await?;
-            let text = views::provider_review(&detail)?;
-            Output::new("review.provider.show", &detail, text)
+            shown_review(detail, checkout).await
         }
         ProviderReviewCommand::Timeline { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
@@ -428,7 +471,13 @@ async fn run_with_service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<Output, Failure> {
     if command.detached() {
-        return run_read(command, &service).await;
+        let checkout = match target {
+            Target::Local(local) => {
+                Some((sql.as_ref(), Path::new(local.repository_path()?), false))
+            }
+            Target::Remote(_) => None,
+        };
+        return run_read(command, &service, checkout).await;
     }
     let local = target.local()?;
     let linked = linked_account(sql, local).await?;
@@ -471,7 +520,7 @@ async fn run_with_service(
             let path = local.admission()?.canonical().to_owned();
             list_files((local.scope(), path), &service, sql, repository, number).await
         }
-        other => run_read(other, &service).await,
+        other => run_read(other, &service, None).await,
     }
 }
 

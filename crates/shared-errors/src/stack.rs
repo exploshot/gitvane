@@ -26,7 +26,10 @@ pub enum StackRejection {
         expected_base: String,
         observed_base: String,
     },
-    #[error("provider '{provider}' cannot remove a pull request from a native stack")]
+    #[error(
+        "stacks are linked and landed through GitHub only, not through {provider}; \
+         merge the requests one at a time, bottom first"
+    )]
     LandProviderUnsupported { provider: String },
     #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]
     LandPreviewStale { stack_id: String },

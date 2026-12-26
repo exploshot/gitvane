@@ -60,6 +60,7 @@ pub fn require_unfiltered_checkout<'repo>(
     index: Option<&Index>,
     checkout: &CheckoutBuilder<'_>,
 ) -> Result<&'repo Repository, Error> {
+    crate::checkout::require_no_folded_names_replaced(repo, object, index, Some(checkout))?;
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     if !has_filter_commands(repo)? {
         return Ok(repo);
@@ -207,6 +208,7 @@ pub(crate) fn materialize_from(
     conflicts: &[crate::tree_merge::ConflictStages],
     occupants: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
+    crate::checkout::require_no_folded_names_replaced(repo, Some(tree.as_object()), None, None)?;
     update_worktree(repo, previous, tree, environment, conflicts, occupants)
 }
 

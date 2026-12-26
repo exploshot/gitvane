@@ -3,8 +3,8 @@ use std::net::SocketAddr;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
     COMPANION_PROTOCOL, CompanionCapability, CompanionPullRequest, CompanionReply,
-    CompanionRequest, CompanionReviewSummary, MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES,
-    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionRequest, CompanionReviewSummary, CompanionRewrite, MAX_DEVICE_ADDRESSES,
+    MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::text_safety::revealed;
 
@@ -90,6 +90,15 @@ fn a_device_answer_and_request_with_an_unknown_right_are_still_read() {
     assert_eq!(asked(r#"{"type":"device"}"#), []);
     let newer = r#"{"type":"device","knows":["writeReviews","flyKites"]}"#;
     assert_eq!(asked(newer), [CompanionCapability::WriteReviews]);
+}
+
+#[test]
+fn overwriting_the_remote_needs_a_right_of_its_own() {
+    let own = CompanionCapability::OverwriteRemote;
+    assert_eq!(CompanionRewrite::LeasePush.capability(), own);
+    assert_eq!(CompanionRewrite::Restack.capability(), CompanionCapability::RewriteRepository);
+    assert!(CompanionCapability::ALL.contains(&own));
+    assert!(!CompanionCapability::UNANNOUNCED.contains(&own));
 }
 
 #[test]

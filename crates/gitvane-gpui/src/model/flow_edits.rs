@@ -2,6 +2,7 @@ use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeType, FlowPosition,
 };
+use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 use workspace_runtime::flow_edit;
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
@@ -14,7 +15,7 @@ use crate::theme;
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
 
-pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
+pub const FLOW_NODE_KINDS: [FlowNodeType; 14] = [
     FlowNodeType::PackageReceived,
     FlowNodeType::AgentsPlan,
     FlowNodeType::AgentsRun,
@@ -24,7 +25,113 @@ pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
     FlowNodeType::DeliveryHarvest,
     FlowNodeType::DeliveryIntegrate,
     FlowNodeType::DeliveryCleanup,
+    FlowNodeType::ReleaseFetch,
+    FlowNodeType::ReleasePromote,
+    FlowNodeType::ReleaseTag,
+    FlowNodeType::ReleasePush,
+    FlowNodeType::ReleaseCommand,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseField {
+    Remote,
+    From,
+    To,
+    Branch,
+    Command,
+    Message,
+    Timeout,
+}
+
+impl ReleaseField {
+    pub const ALL: [Self; 7] = [
+        Self::Remote,
+        Self::From,
+        Self::To,
+        Self::Branch,
+        Self::Command,
+        Self::Message,
+        Self::Timeout,
+    ];
+
+    pub fn value(self, settings: &FlowReleaseSettings) -> Option<String> {
+        use FlowReleaseSettings as Settings;
+        match (self, settings) {
+            (
+                Self::Remote,
+                Settings::Fetch { remote }
+                | Settings::Promote { remote, .. }
+                | Settings::Push { remote },
+            ) => Some(remote.clone()),
+            (Self::From, Settings::Promote { from, .. }) => Some(from.clone()),
+            (Self::To, Settings::Promote { to, .. }) => Some(to.clone()),
+            (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
+                Some(branch.clone())
+            }
+            (Self::Command, Settings::Command { command, .. }) => Some(command.clone()),
+            (Self::Message, Settings::Tag { message, .. }) => {
+                Some(message.iter().cloned().collect())
+            }
+            (Self::Timeout, Settings::Command { timeout_secs, .. }) => {
+                Some(timeout_secs.to_string())
+            }
+            _ => None,
+        }
+    }
+
+    fn set(self, settings: &mut FlowReleaseSettings, value: &str) -> Result<()> {
+        use FlowReleaseSettings as Settings;
+        let slot = match (self, settings) {
+            (
+                Self::Remote,
+                Settings::Fetch { remote }
+                | Settings::Promote { remote, .. }
+                | Settings::Push { remote },
+            ) => remote,
+            (Self::From, Settings::Promote { from, .. }) => from,
+            (Self::To, Settings::Promote { to, .. }) => to,
+            (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
+                branch
+            }
+            (Self::Command, Settings::Command { command, .. }) => command,
+            (Self::Message, Settings::Tag { message, .. }) => {
+                *message = (!value.trim().is_empty()).then(|| value.to_owned());
+                return Ok(());
+            }
+            (Self::Timeout, Settings::Command { timeout_secs, .. }) => {
+                *timeout_secs = value.trim().parse().map_err(|_| rejected_settings())?;
+                return Ok(());
+            }
+            _ => return Err(rejected_settings()),
+        };
+        value.clone_into(slot);
+        Ok(())
+    }
+}
+
+pub fn set_release_text(
+    definition: &mut FlowDefinition,
+    id: &str,
+    field: ReleaseField,
+    value: &str,
+) -> Result<()> {
+    let mut settings = node(definition, id)?.settings.clone();
+    let release = settings.release.as_mut().ok_or_else(rejected_settings)?;
+    field.set(release, value)?;
+    flow_edit::set_settings(definition, id, settings)
+}
+
+pub fn toggle_promotion_mode(definition: &mut FlowDefinition, id: &str) -> Result<()> {
+    let mut settings = node(definition, id)?.settings.clone();
+    let Some(FlowReleaseSettings::Promote { mode, .. }) = &mut settings.release else {
+        return Err(rejected_settings());
+    };
+    *mode = match mode {
+        PromotionMode::FastForwardOnly => PromotionMode::MergeCommit,
+        PromotionMode::MergeCommit => PromotionMode::FastForwardOnly,
+    };
+    flow_edit::set_settings(definition, id, settings)
+}
 
 pub fn flow_kind_label(kind: FlowNodeType) -> &'static str {
     match kind {
@@ -37,6 +144,11 @@ pub fn flow_kind_label(kind: FlowNodeType) -> &'static str {
         FlowNodeType::DeliveryHarvest => copy::FLOW_KIND_HARVEST,
         FlowNodeType::DeliveryIntegrate => copy::FLOW_KIND_INTEGRATE,
         FlowNodeType::DeliveryCleanup => copy::FLOW_KIND_CLEANUP,
+        FlowNodeType::ReleaseFetch => copy::FLOW_KIND_RELEASE_FETCH,
+        FlowNodeType::ReleasePromote => copy::FLOW_KIND_RELEASE_PROMOTE,
+        FlowNodeType::ReleaseTag => copy::FLOW_KIND_RELEASE_TAG,
+        FlowNodeType::ReleasePush => copy::FLOW_KIND_RELEASE_PUSH,
+        FlowNodeType::ReleaseCommand => copy::FLOW_KIND_RELEASE_COMMAND,
     }
 }
 

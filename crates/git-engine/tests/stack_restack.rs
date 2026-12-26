@@ -3322,9 +3322,8 @@ fn run_refresh_directory_swap(swap_admin: bool) {
 
 // Refreshing discards a working tree, so the user's own checkout
 // is never a target of the stack panel affordance.
-#[test]
-fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
-    let mut scenario = linear_scenario("refresh-recreated-untracked");
+fn restacked_without_the_tracked_file(label: &str) -> (Scenario, StackOperation) {
+    let mut scenario = linear_scenario(label);
     let new_trunk = {
         let parent = scenario.repo().find_commit(scenario.trunk).unwrap();
         let mut builder = scenario.repo().treebuilder(Some(&parent.tree().unwrap())).unwrap();
@@ -3344,6 +3343,28 @@ fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
     assert_eq!(operation.state, StackOperationState::Completed);
     assert!(path_absent(scenario.repo(), proposed(&preview, BRANCH_C), TRACKED_FILE));
     assert!(!path_absent(scenario.repo(), scenario.original(BRANCH_C), TRACKED_FILE));
+    (scenario, operation)
+}
+
+#[test]
+fn refresh_never_overwrites_an_untracked_file_that_differs_only_in_case() {
+    let (scenario, operation) = restacked_without_the_tracked_file("refresh-case-alias");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    linked.config().unwrap().set_bool("core.ignorecase", false).unwrap();
+    let mine = linked.workdir().unwrap().join(TRACKED_FILE.to_uppercase());
+    std::fs::write(&mine, RECREATED_CONTENT).unwrap();
+
+    let refreshed = refresh(&scenario, &scenario.validated, &operation);
+
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), RECREATED_CONTENT, "{refreshed:?}");
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
+    let (scenario, operation) = restacked_without_the_tracked_file("refresh-recreated-untracked");
     let linked = link_worktree(&scenario, BRANCH_C);
     revert_ref(&scenario, BRANCH_C);
     let recreated = linked.workdir().unwrap().join(TRACKED_FILE);

@@ -11,9 +11,8 @@ use git_engine::{PushOutcome, PushRequest};
 use openssl::ssl::{SslAcceptor, SslStream};
 use shared_errors::{Error, Result, TransportCause};
 
-use crate::transport_tls::{
-    Credentials, identity, packet, read_headers, read_request, tls_acceptor,
-};
+use crate::tls_server::{identity, read_headers, read_request, tls_acceptor};
+use crate::transport_tls::{Credentials, packet};
 
 const CHILD: &str = "GITVANE_PUSH_STALL_TEST_CHILD";
 const STALL_TIMEOUT_MS: &str = "2000";

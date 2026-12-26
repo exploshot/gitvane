@@ -9,7 +9,7 @@ use gitvane_core::outbox_replay::{
 };
 use gitvane_core::review_drafts::ReviewProviderFuture;
 use providers::contract::time::Clock;
-use shared_errors::Result;
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::outbox::{
     OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
 };
@@ -73,6 +73,16 @@ impl OutboxProvider for FakeProvider {
     ) -> ReviewProviderFuture<'a, AnchorFate> {
         Box::pin(async move { Ok(AnchorFate::Unresolvable) })
     }
+}
+
+#[test]
+fn a_write_an_organisation_blocks_is_rejected_and_not_left_uncertain() {
+    let blocked = Error::ProviderAppBlocked { provider: "github".to_owned() }
+        .with_dispatch_phase(DispatchPhase::PostSend);
+
+    let outcome = SendOutcome::from_provider_result(Err(blocked));
+
+    assert!(matches!(outcome, Ok(SendOutcome::Rejected)));
 }
 
 fn repository() -> ProviderRepository {

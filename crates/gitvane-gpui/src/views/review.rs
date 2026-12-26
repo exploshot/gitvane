@@ -181,7 +181,7 @@ fn requires_linked_repository(error: &Error) -> bool {
 }
 
 enum PendingJump {
-    Line(String, u32),
+    Line(String, DiffSide, u32),
     Thread(Arc<ReviewThread>),
 }
 
@@ -1400,7 +1400,7 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn open_in_files(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+    fn open_in_files(&mut self, path: &str, line: Option<(DiffSide, u32)>, cx: &mut Context<Self>) {
         let Some(index) = self.model.file_index(path) else {
             let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
             return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
@@ -1408,7 +1408,7 @@ impl ReviewView {
         self.leave_commit();
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
-        self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));
+        self.pending_jump = line.map(|(side, line)| PendingJump::Line(path.to_owned(), side, line));
         if self.linked.is_none() || self.model.local_diff_request().is_none() {
             self.apply_pending_jump();
         }
@@ -1417,8 +1417,8 @@ impl ReviewView {
 
     fn apply_pending_jump(&mut self) {
         let row = match &self.pending_jump {
-            Some(PendingJump::Line(path, line)) => {
-                self.model.diff_mut().reveal_new_line(path, *line)
+            Some(PendingJump::Line(path, side, line)) => {
+                self.model.diff_mut().reveal_line(path, *side, *line)
             }
             Some(PendingJump::Thread(thread)) => {
                 let index = self.model.threads().iter().position(|known| known.same_thread(thread));
@@ -1440,7 +1440,7 @@ impl ReviewView {
             .and_then(|constellation| constellation.nodes().get(unit))
             .map(|node| (node.path.clone(), node.lines.map(|(first, _)| first)));
         if let Some((path, line)) = target {
-            self.open_in_files(&path, line, cx);
+            self.open_in_files(&path, line.map(|line| (DiffSide::New, line)), cx);
         }
     }
 
@@ -2062,7 +2062,9 @@ impl ReviewView {
                     analysis.toggle_file(path);
                 }
             }
-            ReviewAction::OpenSection { path, line } => self.open_in_files(&path, line, cx),
+            ReviewAction::OpenSection { path, line } => {
+                self.open_in_files(&path, line.map(|line| (DiffSide::New, line)), cx)
+            }
             ReviewAction::ScopeTreeToGroup => {
                 let paths = self
                     .analysis

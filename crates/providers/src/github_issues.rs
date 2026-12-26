@@ -16,7 +16,6 @@ use crate::transport::pagination::{DEFAULT_PAGE_SIZE, PAGE_PARAMETER, Page, Page
 use crate::transport::{MAX_PROVIDER_CURSOR_TOKEN_BYTES, PROVIDER_CURSOR_PARAMETER};
 use crate::wire;
 
-const MORE_NOT_SHOWN: &str = "more not shown";
 const CURSOR_REPOSITORY_PARAMETER: &str = "repository";
 const CURSOR_STATE_PARAMETER: &str = "state";
 const FOREIGN_CURSOR: &str = "pagination cursor changed the provider endpoint";
@@ -162,7 +161,7 @@ fn provider_issue(
         None => GHOST_LOGIN.to_owned(),
     };
     let assigned = node.assigned_actors;
-    let mut assignees = assigned
+    let assignees = assigned
         .nodes
         .ok_or_else(|| wire::rejected("assignees"))?
         .into_iter()
@@ -176,12 +175,10 @@ fn provider_issue(
             wire::bounded_text(&login, "login")
         })
         .collect::<Result<Vec<_>>>()?;
-    if assigned.page_info.has_next_page {
-        assignees.push(MORE_NOT_SHOWN.to_owned());
-    }
+    let more_assignees = assigned.page_info.has_next_page;
     let labels = node.labels.ok_or_else(|| wire::rejected("labels"))?;
     let more_labels = labels.page_info.has_next_page;
-    let mut labels = labels
+    let labels = labels
         .nodes
         .ok_or_else(|| wire::rejected("labels"))?
         .into_iter()
@@ -190,9 +187,6 @@ fn provider_issue(
             wire::bounded_text(&label.name, "name")
         })
         .collect::<Result<Vec<_>>>()?;
-    if more_labels {
-        labels.push(MORE_NOT_SHOWN.to_owned());
-    }
     let number = u64::try_from(node.number).map_err(|_| wire::rejected("number"))?;
     let comments =
         u64::try_from(node.comments.total_count).map_err(|_| wire::rejected("comments"))?;
@@ -207,6 +201,8 @@ fn provider_issue(
         assignee: assignees.first().cloned(),
         assignees,
         labels,
+        more_assignees,
+        more_labels,
         source: instance.kind(),
         web_url: checked_issue_url(instance, locator, number, &node.url, "html_url")?,
         updated_at_millis: Some(updated_at.epoch_seconds() * MILLISECONDS_PER_SECOND),

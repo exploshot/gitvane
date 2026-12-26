@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
-use gitvane_core::stack_land::{StackLandRun, StackLandState};
+use gitvane_core::stack_land::{RememberedLanding, StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState, branches_above_sentence};
 use workspace_runtime::mutations::MutationOperation;
@@ -21,7 +21,7 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, RepositorySurface, SidebarKey,
-    SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
+    SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, landing_summary,
     remote_stack_notice, repository_name, submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
@@ -101,6 +101,11 @@ impl RepositoryView {
             }
             StackAction::PreviewLand => self.run_stack(self.stack.land_plan(), cx),
             StackAction::ContinueLand => self.run_stack(self.stack.land_plan(), cx),
+            StackAction::ForgetLanding => {
+                if let Some(plan) = self.stack.forget_landing() {
+                    self.spawn_stack_plan(plan, cx);
+                }
+            }
             StackAction::StopLanding => {
                 self.stack.stop_landing();
                 self.announce(copy::STACK_LANDING_STOPPED_HERE, cx);
@@ -338,6 +343,30 @@ impl RepositoryView {
         });
     }
 
+    pub(super) fn recall_landings(&mut self, cx: &mut Context<Self>) {
+        let (sink, warnings) = credential_warning_sink();
+        let reading = self.runtime.recall_landings(self.path.clone(), sink);
+        self.spawn_single_flight(
+            LoadKind::StackLandings,
+            copy::JOB_RECALLING_LANDINGS,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                view.warn_stack(copy::STACK_CREDENTIAL_WARNING, drain_warnings(warnings), cx);
+                match outcome {
+                    Ok(landings) => {
+                        for landing in view.stack.set_recalled(landings) {
+                            view.announce_remembered_landing(landing, cx);
+                        }
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::STACK_RECALL_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
         let generation = self.stack.begin_load();
         let retry_target = wanted.clone();
@@ -457,6 +486,22 @@ impl RepositoryView {
         if let Some(plan) = step {
             self.spawn_stack_plan(plan, cx);
         }
+    }
+
+    fn announce_remembered_landing(&mut self, landing: RememberedLanding, cx: &mut Context<Self>) {
+        let (title, detail) = match landing.state {
+            Ok(receipt) => (copy::STACK_LAND_REMEMBERED, landing_summary(&receipt)),
+            Err(failure) => (copy::STACK_RECALL_FAILED, failure),
+        };
+        let stack_id = landing.stack_id.as_str().to_owned();
+        let action = self.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {
+            view.open_surface(RepositorySurface::Stack, cx);
+            view.load_stacks(Some(stack_id.clone()), cx);
+        });
+        self.messages.update(cx, |messages, cx| {
+            let severity = MessageSeverity::Warning;
+            messages.push_severity(severity, title, Some(detail), Some(action), cx)
+        });
     }
 
     fn report_landing(
@@ -709,8 +754,10 @@ impl RepositoryView {
                     {
                         return;
                     }
-                    if let Some(stop) = &landing {
-                        view.stack.fail_landing(stop);
+                    if let Some(stop) = &landing
+                        && view.stack.fail_landing(stop)
+                    {
+                        view.recall_landings(cx);
                     }
                     let title = copy::stack_failure(failure, &error);
                     match merged_layer_behind(&error) {

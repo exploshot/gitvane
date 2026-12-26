@@ -254,6 +254,7 @@ extension CompanionCapability {
         case .changeRepository: .rightChangeRepository
         case .syncRepository: .rightSyncRepository
         case .rewriteRepository: .rightRewriteRepository
+        case .overwriteRemote: .rightOverwriteRemote
         case .startAgents: .rightStartAgents
         }
     }
@@ -278,6 +279,7 @@ extension CompanionActionRecord {
         case (.changeRepository, _): .didChangeRepository
         case (.syncRepository, _): .didSyncRepository
         case (.rewriteRepository, _): .didRewriteRepository
+        case (.overwriteRemote, _): .didOverwriteRemote
         case (.startAgents, _): .didControlAgents
         }
     }

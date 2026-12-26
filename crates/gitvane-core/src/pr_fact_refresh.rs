@@ -51,8 +51,9 @@ pub(crate) fn read_only_repository(
 
 pub const SIGN_IN_REJECTED_CODE: &str = "authentication";
 pub const ACCESS_DENIED_CODE: &str = "provider_permission_denied";
+pub const APP_BLOCKED_CODE: &str = "provider_app_blocked";
 pub const UNAUTHORIZED_STATUS: u16 = 401;
-const FORBIDDEN_STATUS: u16 = 403;
+pub const FORBIDDEN_STATUS: u16 = 403;
 
 pub fn sync_error_code(error: &Error) -> &'static str {
     match error {

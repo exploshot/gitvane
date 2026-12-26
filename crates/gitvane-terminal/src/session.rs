@@ -47,6 +47,13 @@ fn validate_grid_size(size: GridSize) -> Result<GridSize, Error> {
     Ok(size)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AgentFolderAccess {
+    #[default]
+    Refused,
+    HostRun,
+}
+
 #[derive(Clone)]
 pub struct SpawnRequest {
     pub directory: PathBuf,
@@ -54,6 +61,7 @@ pub struct SpawnRequest {
     pub descriptor_limit: Option<u64>,
     pub environment: Vec<(OsString, OsString)>,
     pub shell: Option<PathBuf>,
+    pub agent_folder: AgentFolderAccess,
 }
 
 impl std::fmt::Debug for SpawnRequest {
@@ -65,6 +73,7 @@ impl std::fmt::Debug for SpawnRequest {
             .field("descriptor_limit", &self.descriptor_limit)
             .field("environment_count", &self.environment.len())
             .field("shell", &self.shell)
+            .field("agent_folder", &self.agent_folder)
             .finish()
     }
 }
@@ -122,13 +131,13 @@ fn directory_error(operation: &'static str, kind: std::io::ErrorKind) -> Error {
     Error::Terminal { reason: TerminalError::DirectoryUnavailable { operation, kind } }
 }
 
-fn validate_directory(path: &Path) -> Result<PathBuf, Error> {
+fn validate_directory(path: &Path, access: AgentFolderAccess) -> Result<PathBuf, Error> {
     let canonical = std::fs::canonicalize(path)
         .map_err(|error| directory_error("canonicalize", error.kind()))?;
     let refused = canonical
         .components()
         .any(|component| component.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY);
-    if refused {
+    if refused && access == AgentFolderAccess::Refused {
         return Err(directory_error("agent_worktree", std::io::ErrorKind::PermissionDenied));
     }
     Ok(canonical)
@@ -439,7 +448,7 @@ impl Session {
         resolved_shell: shell::ResolvedShell,
     ) -> Result<Self, Error> {
         let size = validate_grid_size(request.size)?;
-        let directory = validate_directory(&request.directory)?;
+        let directory = validate_directory(&request.directory, request.agent_folder)?;
         let pty_pair = pty::open_pty()?;
         let flags = rustix::fs::fcntl_getfl(&pty_pair.controller)
             .map_err(|error| io_error("nonblocking", error.into()))?;

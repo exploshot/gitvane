@@ -68,6 +68,14 @@ fn cursor_and_function_keys_follow_modes_and_modifiers() {
 }
 
 #[test]
+fn command_arrows_and_backspace_edit_the_line() {
+    let command = KeyModifiers { command: true, ..KeyModifiers::default() };
+    for (code, byte) in [(KeyCode::Left, 1), (KeyCode::Right, 5), (KeyCode::Backspace, 21)] {
+        assert_eq!(key(code, command, TermMode::APP_CURSOR), [byte]);
+    }
+}
+
+#[test]
 fn keypad_normal_application_and_alt_text_are_distinct() {
     let rows = [
         (KeypadKey::Enter, b'\r', b'M'),

@@ -35,7 +35,7 @@ const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
 const SYMBOLIC_HEAD_UPDATE: &str = "expected a direct reference or an absent reference";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
+pub(crate) const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IgnoredFiles {
@@ -94,11 +94,6 @@ fn write_switched_tree(
     conflicts: &[ConflictStages],
 ) -> Result<bool, Error> {
     let to = to_tree.id();
-    crate::checkout::require_no_decomposed_names_replaced(
-        repo,
-        to_tree.as_object(),
-        &to.to_string(),
-    )?;
     let mut removable_occupants = BTreeSet::new();
     if let Some(from) = from {
         for leaf in crate::native_rebase::added_path_collisions(repo, from, &[to])? {

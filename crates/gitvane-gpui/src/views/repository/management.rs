@@ -16,11 +16,11 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
-    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
-    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
-    push_warning_lines,
+    AgentFolders, BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing,
+    ManagementAction, ManagementBatch, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan,
+    SubtreeMode, SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
+    TerminalFolder, branch_busy_blocker, push_warning_lines,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -215,11 +215,15 @@ impl RepositoryView {
                         Err(refusal) => self.refuse_management(refusal.line(), cx),
                     }
                 } else {
+                    let removed = self.management.removal_path();
                     let plan = match &self.state {
                         RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
                         _ => None,
                     };
                     if let Some(plan) = plan {
+                        if let Some(path) = removed {
+                            cx.emit(RepositoryEvent::WorktreeRemoving(path));
+                        }
                         self.spawn_management_plan(plan, cx);
                     }
                 }
@@ -790,6 +794,14 @@ impl RepositoryView {
             ManagementTab::Subtrees => self.management.subtree_input(),
             other => other.input(),
         }
+    }
+
+    pub fn asks_removal(&self) -> bool {
+        self.management.removal_path().is_some()
+    }
+
+    pub fn set_terminal_folders(&mut self, folders: Vec<TerminalFolder>, agents: AgentFolders) {
+        self.management.set_terminal_folders(folders, agents);
     }
 
     pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {

@@ -139,7 +139,13 @@ pub const fn companion_permission(capability: CompanionCapability) -> Permission
             Repository,
             2,
             "Delete and rewrite",
-            "Delete, discard, rebase, restack and force push with lease. Face ID each time.",
+            "Delete, discard, rebase and restack. Face ID each time.",
+        ),
+        CompanionCapability::OverwriteRemote => permission(
+            Repository,
+            3,
+            "Overwrite the remote",
+            "After a rejected push; needs fetch, pull and push too. Face ID each time.",
         ),
         CompanionCapability::StartAgents => permission(
             Agents,
@@ -192,6 +198,7 @@ pub fn companion_action_title(
         (CompanionCapability::ChangeRepository, _) => "Phone action: change repository",
         (CompanionCapability::SyncRepository, _) => "Phone action: fetch, pull or push",
         (CompanionCapability::RewriteRepository, _) => "Phone action: delete or rewrite",
+        (CompanionCapability::OverwriteRemote, _) => "Phone action: overwrite a remote branch",
         (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
         (CompanionCapability::StartAgents, _) => "Phone action: start or stop agents",
         (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",

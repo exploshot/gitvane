@@ -146,6 +146,9 @@ impl ApiClient {
             if let Some(demand) = self.sign_on_demand(headers) {
                 return Ok(Some(demand));
             }
+            if let Some(blocked) = self.graphql_app_block(value) {
+                return Ok(Some(blocked));
+            }
             let rate_limited = listed
                 .iter()
                 .any(|error| graphql_error_category(error) == GRAPHQL_ERROR_RATE_LIMITED);

@@ -5,8 +5,8 @@ use gitvane_gpui::model::{
 };
 use shared_errors::Error;
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
-    WorkingFileRead, WorkingFileSave, WorkingFileUnavailable, WorkingFileVersion,
+    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffSide, HunkLineSelection,
+    HunkSelection, WorkingFileRead, WorkingFileSave, WorkingFileUnavailable, WorkingFileVersion,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -65,6 +65,26 @@ fn split_rows_pair_deletions_with_additions_and_leave_empty_sides() {
         })
         .collect();
     assert_eq!(sides, vec![(true, true), (true, true), (true, false), (true, true)]);
+}
+
+#[test]
+fn a_line_of_the_old_side_is_found_among_the_deletions() {
+    for layout in [DiffLayout::Unified, DiffLayout::Split] {
+        let mut model = DiffModel::default();
+        let generation = model.begin(SHORT);
+        let shifted = DiffLine { new_lineno: Some(5), ..line(DiffLineOrigin::Context, 4) };
+        let lines =
+            vec![line(DiffLineOrigin::Addition, 4), shifted, line(DiffLineOrigin::Deletion, 5)];
+        model.apply(generation, Ok(vec![file("a.rs", vec![hunk(lines)])]));
+        model.set_layout(layout);
+        let row = model.reveal_line("a.rs", DiffSide::Old, 5).unwrap();
+        let found = match &model.visible(row..row + 1)[0] {
+            DiffRow::Unified(view) => Some(view),
+            DiffRow::Split { old, .. } => old.as_ref(),
+            _ => None,
+        };
+        assert_eq!(found.and_then(|view| view.old_lineno), Some(5));
+    }
 }
 
 fn selectable_hunk() -> DiffHunk {

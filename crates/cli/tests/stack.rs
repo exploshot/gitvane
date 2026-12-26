@@ -37,8 +37,8 @@ const STACK_READS: [&str; 21] = [
     "navigation",
     "detect-merge",
 ];
-const STACK_RECOVERY_MUTATIONS: [&str; 5] =
-    ["dropped", "import", "reparent", "refresh-restore", "restore-backup"];
+const STACK_RECOVERY_MUTATIONS: [&str; 6] =
+    ["dropped", "import", "reparent", "refresh-restore", "restore-backup", "land-forget"];
 const STACK_PROVIDER_MUTATIONS: [&str; 5] =
     ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "ada";
@@ -771,28 +771,54 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     assert_eq!(listed_nodes[0]["tipOid"], actual_tip.to_string());
 }
 
+fn land_confirmation_token(stack_id: &str) -> String {
+    let approval = gitvane_core::stack_land::StackLandApproval {
+        preview: gitvane_core::stack_land::StackLandPreview {
+            stack_id: shared_types::StackId::new(stack_id.to_owned()),
+            repository_identity: "repository".to_owned(),
+            remote_name: "origin".to_owned(),
+            trunk_branch: "main".to_owned(),
+            trunk_tip_oid: String::new(),
+            store_revision: Some(1),
+            merge_queue: true,
+            requests_bottom_to_top: Vec::new(),
+        },
+        writes: vec![gitvane_core::stack_land::StackLandWrite {
+            branch_name: "feature".to_owned(),
+            change_request_number: 1,
+            action: gitvane_core::stack_land::StackLandAction::Enqueue,
+            later: true,
+        }],
+        queued: Some(1),
+    };
+    base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(
+            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": approval}),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn land_reads_back_the_confirmation_token_of_a_land_preview() {
+    let stacked = stacked_fixture();
+    let token = land_confirmation_token(&stacked.stack_id);
+    let (exit, reply) =
+        stacked.json(&["stack", "land", stacked.stack_id.as_str(), "--confirm", &token]);
+    assert_ne!(exit, 0, "{reply}");
+    assert!(!reply["message"].as_str().unwrap().contains("confirmation token"), "{reply}");
+}
+
 #[test]
 fn land_refuses_a_confirmation_token_for_another_stack() {
     let stacked = stacked_fixture();
-    let preview = serde_json::json!({
-        "stackId": "another-stack",
-        "repositoryIdentity": "unused",
-        "remoteName": "origin",
-        "trunkBranch": "main",
-        "trunkTipOid": stacked.fixture.head.to_string(),
-        "requestsBottomToTop": [],
-    });
-    let token = base64::Engine::encode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        serde_json::to_vec(
-            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": preview}),
-        )
-        .unwrap(),
-    );
+    let token = land_confirmation_token("another-stack");
     let (exit, reply) =
         stacked.json(&["stack", "land", stacked.stack_id.as_str(), "--confirm", &token]);
     assert_ne!(exit, 0, "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("another stack"), "{reply}");
 }
 
 #[test]

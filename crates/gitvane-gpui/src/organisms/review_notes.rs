@@ -1,6 +1,5 @@
 use gpui::prelude::*;
 use gpui::{Div, div};
-use shared_types::DiffSide;
 use shared_types::automatic_review::{ReviewFinding, StoredAutomaticReview};
 
 use crate::atoms::{
@@ -23,10 +22,7 @@ pub struct ReviewNotes<'a> {
 
 fn note_row(note: &ReviewFinding, open: bool, on_note: &ActionHandler<NoteAction>) -> Div {
     let path = note.file_path.as_str();
-    let go_to = NoteAction::GoTo {
-        path: path.to_owned(),
-        line: (note.side == DiffSide::New).then_some(note.line),
-    };
+    let go_to = NoteAction::GoTo { path: path.to_owned(), side: note.side, line: note.line };
     let actions = layout::wrap(layout::NORMAL)
         .child(text_action(
             review_note_go_id(&note.id),

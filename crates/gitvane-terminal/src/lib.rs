@@ -24,7 +24,8 @@ pub use links::{TerminalLink, TerminalLinkKind};
 pub use paste::{PastePreview, PastePreviewLine};
 pub use screen::{FindDirection, FindHit, PaletteColor, TerminalPalette};
 pub use session::{
-    ClosingSession, GridSize, Session, SessionChange, SessionEndReason, SpawnRequest,
+    AgentFolderAccess, ClosingSession, GridSize, Session, SessionChange, SessionEndReason,
+    SpawnRequest,
 };
 pub use snapshot::{
     CursorShapeKind, CursorState, ScreenSnapshot, TerminalCell, TerminalColor, TerminalModes,

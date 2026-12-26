@@ -16,8 +16,8 @@ use crate::element_ids::{
     NEW_PR_LABEL_SUGGESTIONS_ID, NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PEOPLE_ID,
     NEW_PR_PREVIEW_ID, NEW_PR_PREVIEW_SCROLL_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWER_CHIPS_ID,
     NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID,
-    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
-    new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
+    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TEMPLATE_ID, NEW_PR_TITLE_ID,
+    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
 use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 
@@ -72,6 +72,25 @@ pub fn new_pull_request_modal(
             .collect(),
         on_action,
     );
+    let template = (!offer.templates.is_empty()).then(|| {
+        let default = SharedString::from(copy::NEW_PR_TEMPLATE_DEFAULT);
+        let picked = form.template().cloned().map_or(default.clone(), SharedString::from);
+        let choices = std::iter::once((default, NewPullRequestAction::Template(None)))
+            .chain(offer.templates.iter().map(|found| {
+                let pick = NewPullRequestAction::Template(Some(found.name.clone()));
+                (SharedString::from(found.name.clone()), pick)
+            }))
+            .collect();
+        select_row(
+            NEW_PR_TEMPLATE_ID,
+            copy::NEW_PR_TEMPLATE_FIELD,
+            picked,
+            SelectState { open: form.template_menu(), enabled: idle && !form.typed_body() },
+            NewPullRequestAction::SetTemplateMenu,
+            choices,
+            on_action,
+        )
+    });
     let title = labeled_input(
         copy::NEW_PR_TITLE_FIELD,
         text_input(
@@ -96,6 +115,7 @@ pub fn new_pull_request_modal(
         )
         .children(borrowed_names)
         .child(title)
+        .children(template)
         .child(description(
             (form.body(), form.preview()),
             NewPullRequestAction::Body,

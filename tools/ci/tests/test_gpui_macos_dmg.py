@@ -94,6 +94,11 @@ class DiskImageTests(unittest.TestCase):
         self.build()
         self.assertEqual(self.dmg.read_bytes(), first)
 
+    def test_an_image_too_large_to_be_downloaded_as_an_update_is_refused(self):
+        with patch.object(gpui_macos_dmg, 'UPDATE_LIMIT', 1), \
+                self.assertRaisesRegex(ValueError, 'larger than installed apps'):
+            self.build()
+
     def test_an_image_with_finder_information_is_refused(self):
         with patch.object(gpui_macos_dmg, 'volume_only', lambda image, epoch: image), \
                 self.assertRaisesRegex(ValueError, 'Finder information'):

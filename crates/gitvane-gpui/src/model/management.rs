@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{Pixels, Point};
 use shared_errors::Error;
@@ -29,6 +29,8 @@ use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
+use crate::messages::escape_control;
+use crate::model::{AgentFolders, TerminalFolder};
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
@@ -484,6 +486,8 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct ManagementModel {
+    terminal_folders: Vec<TerminalFolder>,
+    agent_folders: AgentFolders,
     rebind: Option<RebindPlan>,
     subtree_address: Option<(SubtreeFetchPlan, String)>,
     tab: Option<ManagementTab>,
@@ -996,8 +1000,43 @@ impl ManagementModel {
     }
 
     pub fn consequence_view(&self) -> ConsequenceView {
-        self.pending
-            .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending))
+        let mut view = self
+            .pending
+            .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending));
+        let closing = self.closing_terminals();
+        if !closing.is_empty() {
+            let programs = closing.iter().flat_map(|folder| &folder.programs);
+            let programs: Vec<String> =
+                programs.map(|name| escape_control(name).to_string()).collect();
+            view.lines.push(copy::removal_closes_terminal(&programs).into());
+        }
+        view
+    }
+
+    pub fn set_terminal_folders(&mut self, folders: Vec<TerminalFolder>, agents: AgentFolders) {
+        self.terminal_folders = folders;
+        self.agent_folders = agents;
+    }
+
+    pub fn limit_terminal(&self, target: ContextTarget) -> ContextTarget {
+        target.offering_terminal(&self.agent_folders)
+    }
+
+    fn closing_terminals(&self) -> Vec<&TerminalFolder> {
+        let removed = self.removal_path();
+        let closes = |folder: &&TerminalFolder| removed.as_ref() == Some(&folder.path);
+        self.terminal_folders.iter().filter(closes).collect()
+    }
+
+    pub fn removal_path(&self) -> Option<PathBuf> {
+        match self.pending? {
+            Pending::RemoveWorktree(index)
+            | Pending::ForceRemoveWorktree(index)
+            | Pending::RemoveWorktreeWithBranch(index) => {
+                self.pending_worktree(index).map(|worktree| PathBuf::from(&worktree.path))
+            }
+            _ => None,
+        }
     }
 
     fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {
@@ -1757,6 +1796,7 @@ impl ManagementModel {
 
     pub fn worktree_target(&self, index: usize) -> Option<ContextTarget> {
         ContextTarget::worktree(index, self.worktrees.as_ref()?.listed()?.get(index)?)
+            .map(|target| self.limit_terminal(target))
     }
 
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {

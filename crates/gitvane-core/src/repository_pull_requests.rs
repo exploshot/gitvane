@@ -12,7 +12,7 @@ use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSy
 use shared_types::{
     CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkOutcome,
     ForwardRepositoryLinkResolution, LinkedProviderRepository, MappedProviderRepository,
-    StaleRemoteUrl,
+    RemoteEntry, StaleRemoteUrl,
 };
 use workspace_runtime::blocking::run_blocking;
 
@@ -282,7 +282,9 @@ pub fn candidate_not_visible(error: &Error) -> bool {
         Error::ProviderResponse { status_code, .. } => {
             CANDIDATE_NOT_VISIBLE_STATUS_CODES.contains(status_code)
         }
-        Error::ProviderPermissionDenied { .. } | Error::ProviderSignOnRequired { .. } => true,
+        Error::ProviderPermissionDenied { .. }
+        | Error::ProviderAppBlocked { .. }
+        | Error::ProviderSignOnRequired { .. } => true,
         _ => false,
     }
 }
@@ -531,6 +533,36 @@ pub async fn resolve_linked_repository(
         Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchProtection {
+    NotLinked,
+    Unsupported,
+    Unverified,
+    Known(bool),
+}
+
+pub async fn remote_branch_protection(
+    environment: &ProviderEnvironment,
+    remote: RemoteEntry,
+    branch: &str,
+) -> Result<BranchProtection> {
+    let source = RepositorySource::Remote { remotes: vec![remote] };
+    let repository = match resolve(environment, source).await? {
+        Resolved::Connected(mapped, _) => mapped.repository,
+        Resolved::Local(_)
+        | Resolved::Settled(RepositoryPullRequests::NotLinked(
+            NotLinkedReason::UnrecognizedRemotes
+            | NotLinkedReason::UnconnectedHost
+            | NotLinkedReason::UnconnectedAccount,
+        )) => return Ok(BranchProtection::NotLinked),
+        Resolved::Settled(_) => return Ok(BranchProtection::Unverified),
+    };
+    let connection = environment.provider().connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.adapter.scope(), &repository)?;
+    let protected = connection.adapter.branch_protected(&identity, branch).await?;
+    Ok(protected.map_or(BranchProtection::Unsupported, BranchProtection::Known))
 }
 
 pub async fn load_repository_pull_requests(

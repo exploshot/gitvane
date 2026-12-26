@@ -19,6 +19,7 @@ const INVALID: &str = "issue page does not match cache scope";
 const STALE: &str = "issue tracker connection changed";
 const TRACKER: &str = issue_cache_store::TRACKER_SCOPE;
 const FORGE: &str = "forge";
+const FORGE_PAGE_FORMAT: u8 = 1;
 
 #[derive(Debug, Clone)]
 pub enum MarkScope {
@@ -162,7 +163,7 @@ impl CacheKey {
                     Fence { connection_id: connection.connection_id.clone(), stamp: stamp.clone() };
                 (Some(*version), stamp, Some(fence))
             }
-            Self::Forge { .. } => (None, Vec::new(), None),
+            Self::Forge { .. } => (None, vec![FORGE_PAGE_FORMAT], None),
         };
         let cache = store.issue_cache()?;
         let scope = self.cache_scope();

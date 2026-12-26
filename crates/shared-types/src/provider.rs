@@ -296,6 +296,10 @@ pub struct ProviderIssue {
     pub assignee: Option<String>,
     pub assignees: Vec<String>,
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more_assignees: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more_labels: bool,
     pub source: ProviderKind,
     pub web_url: String,
     pub updated_at_millis: Option<i64>,
@@ -1014,6 +1018,7 @@ pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
     pub admin_direct: bool,
+    pub past_train: bool,
     pub fast_forward: bool,
     pub read_only: bool,
 }

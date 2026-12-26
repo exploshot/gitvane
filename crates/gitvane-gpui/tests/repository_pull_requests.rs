@@ -851,6 +851,7 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
         body: String::new(),
         labels: Ok(Vec::new()),
         template_failure: None,
+        templates: Vec::new(),
     };
     let mut form = NewPullRequestForm::default();
     form.receive(offer("first"));

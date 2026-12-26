@@ -39,6 +39,8 @@ const BODY_FILE_HELP: &str = "Read the pull request description from this file";
 const DRAFT_HELP: &str = "Open the pull request as a draft";
 const TEMPLATE_HELP: &str =
     "Describe from the repository's template, else from the commit messages";
+const TEMPLATE_NAME_HELP: &str =
+    "Describe from the template of this name in the repository's template folder";
 const REVIEWER_HELP: &str = "Request this reviewer; repeat for several";
 const LABEL_HELP: &str = "Set this label; repeat for several";
 const REMOTE_HELP: &str = "Git remote that holds the head branch";
@@ -82,6 +84,9 @@ pub struct PullRequestCreateArgs {
     pub body_file: Option<PathBuf>,
     #[arg(long, conflicts_with_all = ["body", "body_file"], help = TEMPLATE_HELP)]
     pub template: bool,
+    #[arg(long, value_parser = crate::parse_text, help = TEMPLATE_NAME_HELP)]
+    #[arg(conflicts_with_all = ["body", "body_file"])]
+    pub template_name: Option<String>,
     #[arg(long = "reviewer", value_parser = crate::parse_text, help = REVIEWER_HELP)]
     pub reviewers: Vec<String>,
     #[arg(long = "label", value_parser = crate::parse_text, help = LABEL_HELP)]
@@ -151,8 +156,8 @@ pub async fn run(
     let canonical_git_dir = local.admission()?.common().to_path_buf();
     let mut prepared =
         PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, None, proposal).await?;
-    if args.template {
-        prepared.describe_from_repository(local.path()).await?;
+    if args.template || args.template_name.is_some() {
+        prepared.describe_from_repository(local.path(), args.template_name).await?;
     }
     let requests = PullRequestRequests { reviewers: args.reviewers, labels: args.labels };
     let confirm = args.write.confirm;

@@ -128,6 +128,7 @@ pub async fn plan_pull_request_for_checkout(
             (true, Some(path), _) => Some(path),
             (true, None, Some(id)) => match connection.repository_by_remote_id(&id).await {
                 Ok(summary) => Some(summary.full_path),
+                Err(Error::ProviderAppBlocked { .. }) => None,
                 Err(Error::ProviderResponse { status_code, .. })
                     if HIDDEN_REPOSITORY_STATUS.contains(&status_code) =>
                 {

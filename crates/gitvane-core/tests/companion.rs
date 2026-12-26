@@ -17,6 +17,7 @@ use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::repository_pull_requests::{BranchProtection, remote_branch_protection};
 use gitvane_core::review_checkout::{DraftSubmission, submit_review_draft_for_checkout};
 use gitvane_core::review_drafts::{
     AnchorBase, DraftChange, DraftPlace, change_review_draft_impl, load_review_draft_impl,
@@ -73,7 +74,9 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
-use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
+use shared_types::{
+    RemoteEntry, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance,
+};
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use store::{
     AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
@@ -674,6 +677,9 @@ impl HttpTransport for GitHub {
                 "fork": true, "default_branch": "main",
                 "permissions": {"pull": true, "push": false, "admin": false},
                 "html_url": "https://github.com/fork/project"}),
+            "/repos/group/project/branches/main" => {
+                json!({"name": "main", "protected": true})
+            }
             MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),
             "/user" => json!({"id": 1, "login": "viewer"}),
             "/api/v4/user" => json!({"id": 1, "username": "viewer"}),
@@ -2653,7 +2659,15 @@ async fn a_stash_that_would_conflict_is_refused_before_any_file_is_written() {
 impl Worked {
     async fn preview(&self, rewrite: CompanionRewrite) -> CompanionRewritePreview {
         let repository = self.browsed.repository.clone();
-        match self.browsed.ask(CompanionRequest::RewritePreview { repository, rewrite }).await {
+        match self
+            .browsed
+            .ask(CompanionRequest::RewritePreview {
+                repository,
+                rewrite,
+                shows_unchecked_protection: true,
+            })
+            .await
+        {
             Ok(CompanionReply::RewritePreview { preview }) => preview,
             reply => panic!("no preview: {reply:?}"),
         }
@@ -2716,7 +2730,11 @@ async fn nothing_is_deleted_without_the_right_or_the_shown_preview() {
     let withdrawn = worked.run(2, head, confirmed(delete_side(), &shown)).await;
     refused(withdrawn, CompanionRejection::CapabilityMissing);
     let repository = worked.browsed.repository.clone();
-    let request = CompanionRequest::RewritePreview { repository, rewrite: delete_side() };
+    let request = CompanionRequest::RewritePreview {
+        repository,
+        rewrite: delete_side(),
+        shows_unchecked_protection: true,
+    };
     refused(worked.browsed.ask(request).await.map(drop), CompanionRejection::CapabilityMissing);
 
     assert!(worked.repository.find_branch(SIDE, git2::BranchType::Local).is_ok());
@@ -2809,33 +2827,193 @@ async fn a_rebase_with_conflicts_leaves_everything_as_before() {
     assert_eq!(worked.repository.state(), git2::RepositoryState::Clean);
 }
 
-#[tokio::test]
-async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
-    let worked = rewriting().await;
+struct Diverged {
+    _directory: tempfile::TempDir,
+    bare: git2::Repository,
+    head: String,
+    pushed: git2::Oid,
+    ours: git2::Oid,
+}
+
+fn diverged(worked: &Worked, default: bool) -> Diverged {
+    let origin = bare_origin(worked);
+    diverged_from(worked, origin, default)
+}
+
+fn diverged_pushing_elsewhere(worked: &Worked) -> Diverged {
+    let directory = tempfile::tempdir().unwrap();
+    let bare = git2::Repository::init_bare(directory.path()).unwrap();
+    let address = directory.path().to_str().unwrap();
+    worked.repository.remote_set_pushurl("origin", Some(address)).unwrap();
+    diverged_from(worked, (directory, bare), false)
+}
+
+fn diverged_from(
+    worked: &Worked,
+    (directory, bare): (tempfile::TempDir, git2::Repository),
+    default: bool,
+) -> Diverged {
     let branch = worked.branch();
     let base = worked.head();
-    let (_directory, bare) = bare_origin(&worked);
     let head = format!("refs/heads/{branch}");
+    let trunk = "refs/heads/trunk";
     let pushed = worked.commit("pushed\n");
     let mut origin = worked.repository.find_remote("origin").unwrap();
-    origin.push(&[format!("{head}:{head}")], None).unwrap();
+    origin.push(&[format!("{head}:{head}"), format!("{head}:{trunk}")], None).unwrap();
+    bare.set_head(if default { &head } else { trunk }).unwrap();
     let mut config = worked.repository.config().unwrap();
     config.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
     config.set_str(&format!("branch.{branch}.merge"), &head).unwrap();
     let base = worked.repository.find_object(base, None).unwrap();
     worked.repository.reset(&base, git2::ResetType::Hard, None).unwrap();
     let ours = worked.commit("rewritten\n");
+    Diverged { _directory: directory, bare, head, pushed, ours }
+}
+
+async fn overwriting() -> Worked {
+    let worked = worked().await;
+    worked.allow(CompanionCapability::OverwriteRemote, true);
+    worked
+}
+
+async fn overwrite_refused(worked: &Worked, reason: CompanionRejection) {
+    let repository = worked.browsed.repository.clone();
+    let rewrite = CompanionRewrite::LeasePush;
+    let request =
+        CompanionRequest::RewritePreview { repository, rewrite, shows_unchecked_protection: true };
+    refused(worked.browsed.ask(request).await.map(drop), reason);
+}
+
+#[tokio::test]
+async fn a_confirmed_overwrite_moves_the_remote_and_is_recorded() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, false);
 
     let shown = worked.preview(CompanionRewrite::LeasePush).await;
     assert_eq!((shown.count, shown.commits[0].subject.as_str()), (1, "pushed"));
+    assert!(shown.protection_unknown);
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    worked.run(1, remote.ours, work).await.unwrap();
+
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.ours);
+    let device = worked.browsed.phone.to_hex();
+    let logged =
+        store::list_companion_actions(&worked.browsed.desktop.store, Some(&device)).unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].capability, CompanionCapability::OverwriteRemote);
+}
+
+#[tokio::test]
+async fn the_right_to_rewrite_never_overwrites_the_remote() {
+    let worked = rewriting().await;
+    let remote = diverged(&worked, false);
+    overwrite_refused(&worked, CompanionRejection::CapabilityMissing).await;
+    worked.allow(CompanionCapability::OverwriteRemote, true);
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
+    worked.allow(CompanionCapability::OverwriteRemote, false);
+
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    let ran = worked.run(1, remote.ours, work).await;
+
+    refused(ran, CompanionRejection::CapabilityMissing);
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+}
+
+#[tokio::test]
+async fn the_default_branch_is_not_overwritten_from_the_phone() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, true);
+
+    overwrite_refused(&worked, CompanionRejection::BranchProtected).await;
+
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+}
+
+#[tokio::test]
+async fn a_phone_that_cannot_show_an_unchecked_branch_gets_no_preview() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, false);
+    let request = CompanionRequest::RewritePreview {
+        repository: worked.browsed.repository.clone(),
+        rewrite: CompanionRewrite::LeasePush,
+        shows_unchecked_protection: false,
+    };
+
+    let asked = worked.browsed.ask(request).await.map(drop);
+
+    refused(asked, CompanionRejection::PushRefused);
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+}
+
+fn environment(reviewed: &Reviewed) -> ProviderEnvironment {
+    let store = Arc::clone(&reviewed.desktop.store);
+    ProviderEnvironment::with_provider(store, Arc::clone(&reviewed.provider))
+}
+
+fn listed(url: &str) -> RemoteEntry {
+    let name = "origin".to_owned();
+    RemoteEntry { name, sanitized_url: url.to_owned(), for_pull_request: false }
+}
+
+#[tokio::test]
+async fn protection_is_read_from_the_linked_provider_and_its_failure_is_no_answer() {
+    let reviewed = reviewed().await;
+    let environment = environment(&reviewed);
+    let linked = "https://github.com/group/project.git";
+
+    let protected = remote_branch_protection(&environment, listed(linked), "main").await;
+    assert_eq!(protected.unwrap(), BranchProtection::Known(true));
+    let failed = remote_branch_protection(&environment, listed(linked), "other").await;
+    assert!(failed.is_err());
+    let elsewhere = remote_branch_protection(&environment, listed("/no/provider"), "main").await;
+    assert_eq!(elsewhere.unwrap(), BranchProtection::NotLinked);
+}
+
+#[tokio::test]
+async fn protection_is_asked_for_the_push_address_not_the_fetch_address() {
+    let reviewed = reviewed().await;
+    let directory = reviewed.directory;
+    let repository = git2::Repository::open(directory.path()).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "a").unwrap();
+    config.set_str("user.email", "a@example.com").unwrap();
+    config.set_bool("commit.gpgsign", false).unwrap();
+    let browsed = Browsed {
+        desktop: reviewed.desktop,
+        directory,
+        phone: reviewed.phone,
+        repository: reviewed.repository,
+    };
+    let worked = Worked { browsed, repository };
+    worked.commit("one\n");
+    worked.allow(CompanionCapability::OverwriteRemote, true);
+    let remote = diverged_pushing_elsewhere(&worked);
+    reviewed.github.sent.lock().unwrap().clear();
+
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
+
+    assert!(shown.protection_unknown);
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+    let sent = reviewed.github.sent.lock().unwrap();
+    assert!(!sent.iter().any(|(_, path)| path.contains("/branches/")));
+}
+
+#[tokio::test]
+async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, false);
+    let (bare, head) = (&remote.bare, &remote.head);
+
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
     let author = git2::Signature::now("b", "b@example.com").unwrap();
-    let held = bare.find_commit(pushed).unwrap();
+    let held = bare.find_commit(remote.pushed).unwrap();
     let tree = held.tree().unwrap();
-    let theirs = bare.commit(Some(&head), &author, &author, "theirs", &tree, &[&held]).unwrap();
-    let ran = worked.run(1, ours, confirmed(CompanionRewrite::LeasePush, &shown)).await;
+    let theirs = bare.commit(Some(head), &author, &author, "theirs", &tree, &[&held]).unwrap();
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    let ran = worked.run(1, remote.ours, work).await;
 
     refused(ran, CompanionRejection::StateChanged);
-    assert_eq!(bare.refname_to_id(&head).unwrap(), theirs);
+    assert_eq!(bare.refname_to_id(head).unwrap(), theirs);
 }
 
 struct Linked {
@@ -2862,7 +3040,11 @@ async fn linked(worked: &Worked) -> Linked {
 impl Worked {
     async fn refuses_to_show(&self, rewrite: CompanionRewrite, reason: CompanionRejection) {
         let repository = self.browsed.repository.clone();
-        let request = CompanionRequest::RewritePreview { repository, rewrite };
+        let request = CompanionRequest::RewritePreview {
+            repository,
+            rewrite,
+            shows_unchecked_protection: true,
+        };
         refused(self.browsed.ask(request).await.map(drop), reason);
     }
 }

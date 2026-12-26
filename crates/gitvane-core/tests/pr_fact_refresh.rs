@@ -2,6 +2,9 @@ use gitvane_core::pr_fact_refresh::FactRefreshConnection;
 use gitvane_core::provider_adapter::{
     Adapter, sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_with_progress,
 };
+use gitvane_core::pull_request_sync::{
+    PROVIDER_RESPONSE_FAILURE_CODE, classify_error_to_sync_failure,
+};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
@@ -21,11 +24,25 @@ use shared_types::provider::{
 use shared_types::pull_request_ipc::PrSyncSummary;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use store::SqlStore;
+use store::{PullRequestSyncFailure, SqlStore};
 
 const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
+
+#[test]
+fn pull_request_sync_keeps_the_words_about_a_blocked_oauth_app() {
+    let error = Error::ProviderAppBlocked { provider: "github".to_owned() };
+
+    let failure = classify_error_to_sync_failure(&error);
+
+    let expected = PullRequestSyncFailure::provider(
+        PROVIDER_RESPONSE_FAILURE_CODE,
+        Some(403),
+        &error.to_string(),
+    );
+    assert_eq!(failure, expected);
+}
 
 #[test]
 fn conflict_retry_doubles_until_the_time_cap_even_for_extreme_attempt_counts() {

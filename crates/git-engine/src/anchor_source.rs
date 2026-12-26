@@ -533,6 +533,29 @@ impl RevisionBlobReader<'_> {
         Ok(RevisionTreeListing { paths: matched_paths, truncation, entries_walked: visited })
     }
 
+    pub fn blob_names_in(&self, directory: &str, suffix: &str) -> Result<Vec<String>, Error> {
+        if !self.directory_exists(directory)? {
+            return Ok(Vec::new());
+        }
+        let entry = self
+            .tree
+            .get_path(repository_relative_path(directory)?)
+            .map_err(|error| git_err("anchor_source_directory_entry", error))?;
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|error| git_err("anchor_source_directory_object", error))?;
+        let mut names = Vec::new();
+        for entry in object.as_tree().into_iter().flat_map(Tree::iter) {
+            if is_blob_mode(entry.filemode()) && entry.name_bytes().ends_with(suffix.as_bytes()) {
+                let name = entry.name().map_err(|_| Error::Validation {
+                    reason: MANIFEST_PATH_NOT_UTF8.to_string(),
+                })?;
+                names.push(name.to_owned());
+            }
+        }
+        Ok(names)
+    }
+
     fn blob_entry(
         &self,
         repo_relative_path: &str,

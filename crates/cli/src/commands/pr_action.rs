@@ -9,8 +9,8 @@ use gitvane_core::review_checkout::{PullRequestToCheckOut, plan_pull_request_for
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderPullRequestAction,
-    ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderKind, ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionRequest,
+    ProviderRepository,
 };
 use shared_types::{
     CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch,
@@ -260,7 +260,7 @@ async fn past_merge_train(
     let options =
         merge_options_on_provider(service, repository, request.number, &request.expected_head)
             .await?;
-    Ok((options.mode == ProviderMergeMode::Enqueue).then(|| PAST_TRAIN_WARNING.to_owned()))
+    Ok(options.past_train.then(|| PAST_TRAIN_WARNING.to_owned()))
 }
 
 struct CliCheckoutHost<'a> {

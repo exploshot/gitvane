@@ -732,7 +732,9 @@ impl ReviewView {
 
     pub(super) fn note_action(&mut self, action: NoteAction, cx: &mut Context<Self>) {
         match action {
-            NoteAction::GoTo { path, line } => self.open_in_files(&path, line, cx),
+            NoteAction::GoTo { path, side, line } => {
+                self.open_in_files(&path, Some((side, line)), cx)
+            }
             NoteAction::ReviewAgain => {
                 let reviews =
                     cx.try_global::<SharedReviewFeed>().map(|shared| Arc::clone(&shared.reviews));

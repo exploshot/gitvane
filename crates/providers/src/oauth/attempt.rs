@@ -155,6 +155,7 @@ pub fn classify(error: &Error) -> ProviderSignInFailure {
         | Error::ProviderReconnectRequired { .. }
         | Error::ProviderAccountMismatch { .. }
         | Error::ProviderResponse { .. }
+        | Error::ProviderAppBlocked { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderVersionBelowMinimum { .. }
         | Error::Authentication { .. } => ProviderSignInErrorCode::ProviderRejected,

@@ -10,6 +10,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use shared_types::repository_insights::GraphHeatMetric;
 
 use git_engine::{RepositoryWatchImpact, StagePathspecWarning};
+use gitvane_terminal::TerminalLinkKind;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
@@ -289,6 +290,8 @@ pub enum RepositoryEvent {
     OpenChecks(ReviewTarget),
     OpenAgentRun(AgentRunId),
     RunAgentOnWorktree(TaskBase),
+    OpenTerminal(PathBuf),
+    WorktreeRemoving(PathBuf),
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
     Pushed(PushedRef),
@@ -524,6 +527,7 @@ pub struct RepositoryView {
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
+    pending_terminal_link: Option<(TerminalLinkKind, PathBuf)>,
     pending_discard: Option<DiscardTarget>,
     discard_prompt: Option<crate::model::DiscardSaveRequired>,
     discard_prompt_modal: modal_focus::ModalFocus,
@@ -850,6 +854,7 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
+            pending_terminal_link: None,
             pending_discard: None,
             discard_prompt: None,
             discard_prompt_modal: modal_focus::ModalFocus::new(cx),

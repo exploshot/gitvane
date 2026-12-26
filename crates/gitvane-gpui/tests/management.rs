@@ -4,8 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConsequenceRead, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SubmodulePage, SubtreeMode, mutation_unavailable_reason, remove_worktree_plan,
-    repository_name, worktree_entries,
+    PurgeTarget, SubmodulePage, SubtreeMode, TerminalFolder, mutation_unavailable_reason,
+    remove_worktree_plan, repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -135,6 +135,26 @@ fn removal_needs_confirmation() {
     assert!(model.confirm(&[]).is_none());
     model.request_removal(0);
     assert!(model.confirm(&[]).is_some());
+}
+
+fn terminal_in(path: &str) -> TerminalFolder {
+    TerminalFolder { path: path.into(), programs: vec!["cargo".to_owned()] }
+}
+
+#[test]
+fn removing_a_worktree_with_an_open_terminal_says_that_the_terminal_closes() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Worktrees);
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
+    model.set_leases(Listing::Listed(Vec::new()));
+    model.request_removal(0);
+    assert!(model.consequence_view().lines.is_empty());
+
+    model.set_terminal_folders(vec![terminal_in("/work/a")], Default::default());
+
+    let line = copy::removal_closes_terminal(&["cargo".to_owned()]);
+    assert_eq!(model.consequence_view().lines, [line]);
+    assert_eq!(model.removal_path(), Some("/work/a".into()));
 }
 
 #[test]

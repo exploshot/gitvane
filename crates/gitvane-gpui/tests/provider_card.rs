@@ -18,6 +18,8 @@ fn issue(url: &str) -> ProviderReferenceOutcome {
             assignee: None,
             assignees: vec!["ada".to_owned()],
             labels: vec!["bug".to_owned()],
+            more_assignees: false,
+            more_labels: false,
             source: ProviderKind::GitHub,
             web_url: url.to_owned(),
             updated_at_millis: None,

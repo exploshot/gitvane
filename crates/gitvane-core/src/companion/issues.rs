@@ -46,6 +46,7 @@ const LIST_PATIENCE: Duration = Duration::from_secs(20);
 const MAX_ISSUE_COMMENTS: usize = 100;
 const MAX_ISSUE_MOVES: usize = 30;
 const MAX_ASSIGNEES: usize = 10;
+const MORE_ASSIGNEES: &str = "more not shown";
 const MILLISECONDS_PER_SECOND: i64 = 1_000;
 
 struct IssueDesk {
@@ -97,7 +98,13 @@ fn forge_row(issue: &ProviderIssue) -> CompanionIssueRow {
         title: text(&issue.title),
         open: issue.state == ProviderRequestState::Open,
         state: None,
-        assignees: issue.assignees.iter().take(MAX_ASSIGNEES).map(|name| text(name)).collect(),
+        assignees: issue
+            .assignees
+            .iter()
+            .take(MAX_ASSIGNEES)
+            .map(|name| text(name))
+            .chain(issue.more_assignees.then(|| MORE_ASSIGNEES.to_owned()))
+            .collect(),
         updated_at_seconds: issue.updated_at_millis.map(seconds),
     }
 }
@@ -153,6 +160,7 @@ fn refusal(error: &Error) -> Option<CompanionRejection> {
         Error::Authentication { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderAppBlocked { .. }
         | Error::ProviderSignOnRequired { .. }
         | Error::ProviderResponse { status_code: 400..=499, .. } => {
             Some(CompanionRejection::IssueChangeRefused)

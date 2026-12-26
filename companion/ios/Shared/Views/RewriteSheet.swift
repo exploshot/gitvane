@@ -122,12 +122,20 @@ struct RewriteSheet: View {
     private func summary(_ preview: CompanionRewritePreview, of rewrite: CompanionRewrite) -> some View {
         Section {
             Text(meaning(of: rewrite)).font(.callout)
+            if rewrite == .leasePush {
+                Fact(
+                    label: .factRepository,
+                    value: host.snapshot.repositoryName(request.repository))
+            }
             if !preview.name.isEmpty { HostLine(preview.name).font(.callout.monospaced()) }
             if let target = preview.target {
                 HostLine(target).font(.caption.monospaced()).foregroundStyle(Palette.muted)
             }
             if preview.merged == true { Text(.previewMerged) }
             if preview.merged == false { Text(.previewNotMerged).foregroundStyle(Palette.warning) }
+            if preview.protectionUnknown {
+                Text(.previewProtectionUnknown).foregroundStyle(Palette.warning)
+            }
             if preview.defaultBranch {
                 Text(.previewDefaultBranch).foregroundStyle(Palette.warning)
             }

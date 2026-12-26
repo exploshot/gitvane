@@ -72,6 +72,8 @@ pub fn parse_issue_preview(
             .enumerate()
             .map(|(index, tag)| at(wire::text(tag, "name"), &format!("tags[{index}].name")))
             .collect::<Result<Vec<_>>>()?,
+        more_assignees: false,
+        more_labels: false,
         due_date_millis: None,
         resolved_at_millis: at(timestamp(optional_value(value, "resolved")), "resolved")?,
         description_excerpt: description_excerpt(value)?,

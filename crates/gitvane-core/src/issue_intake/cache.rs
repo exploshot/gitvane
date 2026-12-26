@@ -60,6 +60,7 @@ fn access_denied(error: &Error) -> bool {
         error,
         Error::Authentication { .. }
             | Error::ProviderPermissionDenied { .. }
+            | Error::ProviderAppBlocked { .. }
             | Error::ProviderSignOnRequired { .. }
             | Error::ProviderResponse { status_code: 401 | 403, .. }
     )

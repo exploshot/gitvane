@@ -16,8 +16,8 @@ use crate::copy;
 use crate::element_ids::{
     STACK_ALERT_PREVIEW_ID, STACK_ALERT_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID,
     STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID,
-    STACK_DRAFT_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_LAND_ID, STACK_MENU_ID,
-    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
+    STACK_DRAFT_ID, STACK_EMPTY_SELECTOR, STACK_FORGET_LANDING_ID, STACK_IMPORT_ID, STACK_LAND_ID,
+    STACK_MENU_ID, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
     STACK_STOP_LANDING_ID, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
@@ -194,6 +194,13 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 STACK_PREVIEW_SUBMISSION_ID,
                 copy::STACK_ACTION_SUBMIT_MORE,
                 action_press(on_action, StackAction::PreviewSubmission),
+            )
+        }))
+        .children(sections.can_forget_landing.then(|| {
+            stack_button(
+                STACK_FORGET_LANDING_ID,
+                copy::STACK_ACTION_FORGET_LANDING,
+                action_press(on_action, StackAction::ForgetLanding),
             )
         }))
         .children(sections.can_stop_landing.then(|| {

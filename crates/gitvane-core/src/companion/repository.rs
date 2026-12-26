@@ -28,6 +28,7 @@ use super::{
     COMPANION_OPERATION, CompanionHost, MAX_REVIEW_FILE_BYTES, MAX_REVIEW_FILES, OpenRepository,
     description_passage, file_name, paged_diff, rejected, shown_path, text, within_budget,
 };
+use crate::provider_environment::ProviderEnvironment;
 
 const HISTORY_FILE_ENTRIES: usize = 100;
 const HISTORY_PAGE: u32 = 50;
@@ -83,13 +84,14 @@ pub(super) enum RepositoryRead {
     FileHistory { revision: Option<String>, file: String },
     Refs,
     Stashes,
-    Workspace { may_change: bool, may_sync: bool, may_rewrite: bool },
+    Workspace { may_change: bool, may_sync: bool, may_rewrite: bool, may_overwrite: bool },
     Rewrite(CompanionRewrite),
     Agents { services: Arc<RunServices>, executions_only: bool },
 }
 
 pub(super) struct RepositoryReader {
     pub(super) session: Arc<DashboardSession>,
+    pub(super) providers: Arc<ProviderEnvironment>,
     history: Arc<HistoryReads>,
     pub(super) repository: OpenRepository,
 }
@@ -252,6 +254,7 @@ impl CompanionHost {
             let turn = self.history.turn(&repository.id).await;
             let reader = RepositoryReader {
                 session: Arc::clone(&self.session),
+                providers: Arc::clone(&self.providers),
                 history: Arc::clone(&self.history),
                 repository,
             };
@@ -286,8 +289,8 @@ impl RepositoryReader {
             }
             RepositoryRead::Refs => self.refs().await,
             RepositoryRead::Stashes => self.stashes().await,
-            RepositoryRead::Workspace { may_change, may_sync, may_rewrite } => {
-                self.workspace(may_change, may_sync, may_rewrite).await
+            RepositoryRead::Workspace { may_change, may_sync, may_rewrite, may_overwrite } => {
+                self.workspace(may_change, may_sync, may_rewrite, may_overwrite).await
             }
             RepositoryRead::Rewrite(rewrite) => self.rewrite_preview(rewrite).await,
             RepositoryRead::Agents { services, executions_only } => {

@@ -53,6 +53,7 @@ fn offer() -> PullRequestOffer {
         body: String::new(),
         labels: Ok(vec!["bug".to_owned()]),
         template_failure: None,
+        templates: Vec::new(),
     }
 }
 

@@ -1786,7 +1786,7 @@ impl DiffModel {
             .flat_map(|(file, entry)| (0..entry.hunks.len()).map(move |hunk| (file, hunk)))
     }
 
-    pub fn reveal_new_line(&mut self, path: &str, line: u32) -> Option<usize> {
+    pub fn reveal_line(&mut self, path: &str, side: DiffSide, line: u32) -> Option<usize> {
         let file = self.files.iter().position(|file| file_path(file) == Some(path))?;
         if !self.files[file].has_provider_line_numbers() {
             return self
@@ -1797,15 +1797,22 @@ impl DiffModel {
                 .nth(file)
                 .map(|(row, _)| row);
         }
-        let hunk = line_hunk(&self.files, path, DiffSide::New, line)?;
+        let hunk = line_hunk(&self.files, path, side, line)?;
         if self.folded.remove(&hunk) {
             self.reflow();
         }
-        self.rows.iter().position(|row| match row {
-            DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
-                view.file == file && view.new_lineno == Some(line)
-            }
-            _ => false,
+        self.rows.iter().position(|row| {
+            let view = match (side, row) {
+                (_, DiffRow::Unified(view)) => view,
+                (DiffSide::Old, DiffRow::Split { old: Some(view), .. }) => view,
+                (DiffSide::New, DiffRow::Split { new: Some(view), .. }) => view,
+                _ => return false,
+            };
+            let number = match side {
+                DiffSide::Old => view.old_lineno,
+                DiffSide::New => view.new_lineno,
+            };
+            view.file == file && number == Some(line)
         })
     }
 

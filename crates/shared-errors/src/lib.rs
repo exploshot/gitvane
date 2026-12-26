@@ -36,6 +36,8 @@ pub use discard::DiscardRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
+mod release;
+pub use release::ReleaseRejection;
 mod insight_unavailability;
 mod local_review;
 mod multiplan;
@@ -738,6 +740,8 @@ pub enum Error {
     AgentRunHostStop { process: i32 },
     #[error("{reason}")]
     Flow { reason: FlowRejection },
+    #[error("release stopped: {reason}")]
+    Release { reason: ReleaseRejection },
     #[error("{reason}")]
     Multiplan { reason: MultiplanRejection },
     #[error("{reason}")]
@@ -1763,6 +1767,11 @@ pub enum Error {
         primary: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error(
+        "{provider}: this organisation blocks OAuth apps; ask one of its owners to approve GitVane under third-party access, or connect with a personal access token"
+    )]
+    ProviderAppBlocked { provider: String },
 }
 
 impl Error {

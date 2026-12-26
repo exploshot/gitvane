@@ -232,7 +232,7 @@ fn tag_delete_that_fails_here_still_says_the_remote_tag_is_gone() {
     assert!(pushed.status.success(), "{}", String::from_utf8_lossy(&pushed.stderr));
     std::fs::write(fixture.repo.path().join("refs/tags/v1.0.lock"), "").unwrap();
 
-    let result = common::gv_in(&fixture.path, ["tag", "delete", "v1.0", "--remote", "origin"]);
+    let result = common::gv_in(&fixture.path, ["tag", "delete", "v1.0", "--remote-name", "origin"]);
 
     assert!(!result.status.success());
     let shown = [result.stdout, result.stderr].concat();

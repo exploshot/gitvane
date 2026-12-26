@@ -156,6 +156,9 @@ impl RepositoryView {
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
+                if opening && !self.open_deferred {
+                    self.recall_landings(cx);
+                }
                 if self.subview == RepositorySubview::Stacks {
                     let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);
@@ -259,6 +262,9 @@ impl RepositoryView {
         if !self.open_deferred {
             self.load_branch_protection(cx);
             self.load_divergence(cx);
+        }
+        if let Some((link, directory)) = self.pending_terminal_link.take() {
+            self.open_terminal_link(link, &directory, cx);
         }
         cx.notify();
     }
@@ -519,6 +525,7 @@ impl RepositoryView {
                 self.load_listings(cx);
             }
             self.load_deferred_open(cx);
+            self.recall_landings(cx);
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);

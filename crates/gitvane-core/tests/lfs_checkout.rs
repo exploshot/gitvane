@@ -1544,6 +1544,7 @@ impl Published {
             source_branch: "main".to_owned(),
             destination_branch: BRANCH.to_owned(),
             expected_remote_oid: None,
+            expected_address_digest: None,
             no_verify: false,
             lfs_allowed,
         };
@@ -2087,6 +2088,7 @@ fn an_ssh_push_uploads_with_the_access_ssh_grants_for_uploads() {
         source_branch: "main".to_owned(),
         destination_branch: BRANCH.to_owned(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         no_verify: false,
         lfs_allowed: Vec::new(),
     };
@@ -2248,6 +2250,7 @@ fn a_push_says_that_the_locks_could_not_be_checked() {
         source_branch: "main".to_owned(),
         destination_branch: BRANCH.to_owned(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         no_verify: false,
         lfs_allowed: Vec::new(),
     };

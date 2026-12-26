@@ -690,6 +690,34 @@ async fn foreign_account_repository_is_rejected_before_transport_is_called() {
 }
 
 #[tokio::test]
+async fn gitlab_offers_to_go_past_the_train_only_where_the_project_allows_it() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let cases = [
+        ("allow_all", 40, true),
+        ("enforce_with_owner_override", 40, false),
+        ("enforce_with_owner_override", 50, true),
+        ("enforce_for_all_users", 50, false),
+    ];
+    for (enforcement, level, allowed) in cases {
+        let mut merge = same_project_gitlab_merge(scope.instance());
+        merge["detailed_merge_status"] = json!("mergeable");
+        let project = json!({"merge_trains_enabled": true, "merge_trains_skip_train_allowed": true,
+            "merge_train_enforcement": enforcement,
+            "permissions": {"project_access": {"access_level": level}}});
+        let transport = ScriptedTransport::new(vec![
+            response(json!({"scopes": ["api"]})),
+            response(project),
+            response(merge),
+        ]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
+
+        let options = adapter.merge_options(&identity(&scope), 7, HEAD).await.unwrap();
+
+        assert_eq!(options.past_train, allowed, "{enforcement} {level}");
+    }
+}
+
+#[tokio::test]
 async fn github_review_head_changes_prevent_submission() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
@@ -744,6 +772,21 @@ async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connect
         assert_eq!(url.is_some(), offered, "{header}");
         transport.assert_exhausted(3);
     }
+}
+
+#[tokio::test]
+async fn an_organisation_that_blocks_oauth_apps_is_said_in_words_with_the_way_out() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let refused = json!({"message": "`acme` has enabled OAuth App access restrictions"});
+    let transport =
+        ScriptedTransport::new(vec![text_response(StatusCode::FORBIDDEN, &refused.to_string())]);
+    let adapter = GithubAdapter::new(client(scope, transport)).unwrap();
+
+    let error =
+        adapter.repository(&RepositoryLocator::parse("acme/repo").unwrap()).await.unwrap_err();
+
+    assert!(error.to_string().contains("blocks OAuth apps"), "{error}");
+    assert!(error.to_string().contains("personal access token"), "{error}");
 }
 
 #[tokio::test]

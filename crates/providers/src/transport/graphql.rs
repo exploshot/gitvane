@@ -665,6 +665,9 @@ impl ApiClient {
                 {
                     return Err(demand.into());
                 }
+                if let Some(blocked) = self.graphql_app_block(&value) {
+                    return Err(blocked.into());
+                }
                 validate_graphql_envelope(
                     &value,
                     operation,

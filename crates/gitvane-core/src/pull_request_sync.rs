@@ -12,7 +12,7 @@ use providers::contract::{
 };
 use shared_errors::{Error, Result};
 
-use crate::pr_fact_refresh::UNAUTHORIZED_STATUS;
+use crate::pr_fact_refresh::{FORBIDDEN_STATUS, UNAUTHORIZED_STATUS};
 pub use shared_errors::{PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
 use store::{
     CommitOid, PULL_REQUEST_SYNC_STATE_TABLE, PullRequestObservation, PullRequestPage,
@@ -181,6 +181,9 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         }
         Error::ProviderResponse { status_code, .. } => {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
+        }
+        Error::ProviderAppBlocked { .. } => {
+            provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(FORBIDDEN_STATUS))
         }
         Error::Provider { .. } | Error::ProviderReconnectRequired { .. } => {
             provider_failure(err, PROVIDER_FAILURE_CODE, None)

@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
     CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
-    HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest,
-    StashEntry, StashSaveRequest, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
+    HistoryEdit, PatchApplyRequest, PushRefspecRequest, RebaseAvailability, ResetMode,
+    ResetRequest, RevertRequest, StashEntry, StashSaveRequest, TagAnnotation, TagCreateRequest,
+    Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
+use workspace_runtime::signing_rows::{SigningKey, SigningRow};
 
 use super::agent_task_draft::TaskBase;
 use super::commit_selection::Picks;
@@ -37,6 +39,7 @@ use gitvane_core::new_pull_request::HeadChoice;
 const REMOTE_REFERENCE_ROOT: &str = "refs/remotes/";
 const REMOTE_NAME_SEPARATOR: &str = "/";
 const REMOTE_HEAD_NAME: &str = "HEAD";
+const CONFIG_TRUE: &str = "true";
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
@@ -246,7 +249,7 @@ pub enum ContextTarget {
         name: String,
         url: String,
     },
-    Tag(String),
+    Tag(String, Option<String>),
     Stash(StashEntry),
     Commit {
         sha: String,
@@ -318,6 +321,7 @@ super::enum_metadata! {
         DeleteTag => (copy::MENU_DELETE_TAG, ids::CONTEXT_SLUG_DELETE_TAG),
         SetUpstream => (copy::MENU_SET_UPSTREAM, ids::CONTEXT_SLUG_SET_UPSTREAM),
         Push => (copy::MENU_PUSH, ids::CONTEXT_SLUG_PUSH),
+        PushTag => (copy::MENU_PUSH_TAG, ids::CONTEXT_SLUG_PUSH_TAG),
         Pull => (copy::MENU_PULL, ids::CONTEXT_SLUG_PULL),
         CreateTag => (copy::MENU_CREATE_TAG, ids::CONTEXT_SLUG_CREATE_TAG),
         CreateAnnotatedTag => (
@@ -490,6 +494,7 @@ impl ContextCommand {
                 Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH)
             }
             Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
+            Self::PushTag => Some(copy::CONFIRM_WARNING_PUSH_TAG),
             Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
             Self::CherryPick => Some(copy::CONFIRM_WARNING_CHERRY_PICK),
@@ -593,6 +598,7 @@ pub enum ContextEffect {
     CreateBranchAt(String),
     DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
+    PushTag { tag: String, request: PushRefspecRequest },
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     ApplyPatch,
@@ -624,6 +630,20 @@ pub enum ContextEffect {
     FetchRemote(String),
     RemoveRemote(usize),
     ToggleSection(RefSectionKind),
+}
+
+fn push_tag_request(name: &str, remote: &str) -> PushRefspecRequest {
+    let tag_ref = format!("{TAG_REF_PREFIX}{name}");
+    PushRefspecRequest {
+        skip_lfs_push: false,
+        expected_local_oid: None,
+        remote_name: remote.to_owned(),
+        source_branch: tag_ref.clone(),
+        destination_branch: tag_ref,
+        expected_remote_oid: None,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    }
 }
 
 pub fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
@@ -800,7 +820,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::RemoteName { .. } => {
             &[&[&[C::FetchRemote, C::CopyRemoteUrl], &[C::EditRemote, C::RemoveRemote]]]
         }
-        ContextTarget::Tag(_) => &[&[&[C::CopyName], &[C::DeleteTag]]],
+        ContextTarget::Tag(..) => &[&[&[C::CopyName, C::PushTag], &[C::DeleteTag]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
@@ -824,6 +844,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
+        (ContextTarget::Tag(_, None), C::PushTag) => true,
         (ContextTarget::Worktree { available: false, .. }, command) => {
             !matches!(command, C::UnlockWorktree)
         }
@@ -1138,7 +1159,10 @@ fn effect_on_mainline(
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
             ContextEffect::Copy(branch.name.clone())
         }
-        (ContextTarget::Tag(name), C::CopyName) => ContextEffect::Copy(name.clone()),
+        (ContextTarget::Tag(name, _), C::CopyName) => ContextEffect::Copy(name.clone()),
+        (ContextTarget::Tag(name, Some(remote)), C::PushTag) => {
+            ContextEffect::PushTag { tag: name.clone(), request: push_tag_request(name, remote) }
+        }
         (ContextTarget::File { index, .. }, C::OpenDiff) => ContextEffect::OpenFile(*index),
         (
             ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
@@ -1248,7 +1272,7 @@ fn effect_on_mainline(
                 expected_remote_oid: Some(remote_object.clone()),
             }])
         }
-        (ContextTarget::Tag(name), C::DeleteTag) => {
+        (ContextTarget::Tag(name, _), C::DeleteTag) => {
             plan(command, MutationOperation::DeleteTag { name: name.clone() })?
         }
         (ContextTarget::Stash(entry), C::ApplyStash) => stash_effect(apply_stash_plan(entry)),
@@ -1502,6 +1526,7 @@ pub fn submit(
     target: &ContextTarget,
     command: ContextCommand,
     answers: &[String],
+    sign: bool,
 ) -> Result<ContextEffect, OperationRefusal> {
     let given = answers.first().filter(|answer| !answer.trim().is_empty());
     let given = given.ok_or(OperationRefusal::EmptyName)?;
@@ -1544,7 +1569,7 @@ pub fn submit(
                     tag_name: name.to_owned(),
                     target_oid: oid.to_owned(),
                     annotation,
-                    sign: false,
+                    sign,
                 },
             }
         }
@@ -1584,7 +1609,14 @@ struct Open {
     choosing_mainline: bool,
     choosing_reset: bool,
     prompt: Option<Prompt>,
+    sign: Option<TagSigning>,
     highlight: MenuHighlight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagSigning {
+    Offered(bool),
+    Configured,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1678,7 +1710,7 @@ fn discard_subject(chosen: &WorkingChoice) -> String {
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
-        ContextTarget::Tag(name) | ContextTarget::RemoteName { name, .. } => name.clone(),
+        ContextTarget::Tag(name, _) | ContextTarget::RemoteName { name, .. } => name.clone(),
         ContextTarget::RemoteTag { remote, tag, remote_object, local_object } => {
             copy::tag_at_remote_subject(
                 remote,
@@ -1806,8 +1838,52 @@ impl ContextMenu {
             choosing_mainline: false,
             choosing_reset: false,
             prompt: None,
+            sign: None,
             highlight: MenuHighlight::default(),
         });
+    }
+
+    pub fn offer_signing(&mut self, generation: u64, rows: &[SigningRow]) {
+        let current = self.generation;
+        let value = |key: SigningKey| {
+            let row = rows.iter().find(|row| row.key == key)?;
+            row.effective.as_ref()?.value.as_deref()
+        };
+        let signing = match value(SigningKey::TagSign) {
+            Some(CONFIG_TRUE) => Some(TagSigning::Configured),
+            _ => value(SigningKey::Key).map(|_| TagSigning::Offered(false)),
+        };
+        if let Some(open) = self.open.as_mut().filter(|_| generation == current) {
+            open.sign = signing;
+        }
+    }
+
+    pub fn signing(&self) -> Option<(ContextCommand, TagSigning)> {
+        let open = self.open.as_ref()?;
+        let command = open.prompt.as_ref()?.command;
+        let tagging = matches!(command, C::CreateTag | C::CreateAnnotatedTag);
+        Some((command, open.sign.filter(|_| tagging)?))
+    }
+
+    pub fn toggle_sign(&mut self) {
+        let sign = self.open.as_mut().and_then(|open| open.sign.as_mut());
+        if let Some(TagSigning::Offered(sign)) = sign {
+            *sign = !*sign;
+        }
+    }
+
+    pub fn set_push_remote(&mut self, remote: Option<&str>) {
+        let target = self.open.as_mut().map(|open| &mut open.target);
+        if let Some(ContextTarget::Tag(_, held)) = target {
+            *held = remote.map(str::to_owned);
+        }
+    }
+
+    pub fn item_label(&self, item: &ContextItem) -> String {
+        match (item.command, self.target()) {
+            (C::PushTag, Some(ContextTarget::Tag(_, Some(remote)))) => copy::menu_push_tag(remote),
+            _ => item.label(),
+        }
     }
 
     pub fn highlight(&self) -> Option<usize> {
@@ -1850,6 +1926,10 @@ impl ContextMenu {
                 _ => subject(&open.target)?,
             },
             (ContextCommand::CherryPick, _, _) => picks_of(&open.target)?.question(),
+            (ContextCommand::PushTag, _, _) => match &open.target {
+                ContextTarget::Tag(name, Some(remote)) => copy::push_tag_subject(name, remote),
+                _ => return None,
+            },
             (ContextCommand::Revert, true, Some(commit)) => {
                 copy::confirm_mainline_subject(&commit, confirm.mainline)
             }
@@ -1926,7 +2006,9 @@ impl ContextMenu {
                 },
             },
             C::DeleteTag => match &open.target {
-                ContextTarget::Tag(name) => DestructiveOperation::DeleteTag { name: name.clone() },
+                ContextTarget::Tag(name, _) => {
+                    DestructiveOperation::DeleteTag { name: name.clone() }
+                }
                 _ => return None,
             },
             C::DropStash => match &open.target {
@@ -2071,6 +2153,7 @@ impl ContextMenu {
             return Ok(None);
         }
         if command.destructive()
+            || command == C::PushTag
             || (command == C::CherryPick && picks_of(&open.target).is_some())
             || (matches!(command, C::MoveUp | C::MoveDown) && !move_target_is_local(&open.target))
         {
@@ -2161,7 +2244,8 @@ impl ContextMenu {
             prompt.answers = answers;
             return Ok(None);
         }
-        let outcome = submit(&open.target, command, &answers)?;
+        let outcome =
+            submit(&open.target, command, &answers, open.sign == Some(TagSigning::Offered(true)))?;
         self.close();
         Ok(Some(outcome))
     }
@@ -2188,6 +2272,7 @@ pub enum ContextAction {
     ChooseMainline(u32),
     Confirm,
     Submit,
+    ToggleSign,
     Cancel,
     Dismiss,
     Move(HighlightStep),

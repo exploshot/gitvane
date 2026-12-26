@@ -28,7 +28,7 @@ const REMOTE_ID_PREFIX: &str = "remote:";
 const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_NAME_ID_PREFIX: &str = "remote-name:";
 const TAG_ID_PREFIX: &str = "tag:";
-pub const TAG_REF_PREFIX: &str = "refs/tags/";
+pub use shared_types::TAG_REF_PREFIX;
 const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
@@ -711,7 +711,7 @@ impl RepositoryData {
             return Some(ContextTarget::Remote(branch, context));
         }
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
-            return Some(ContextTarget::Tag(name.to_owned()));
+            return Some(ContextTarget::Tag(name.to_owned(), None));
         }
         self.stash_entry(id).cloned().map(ContextTarget::Stash)
     }

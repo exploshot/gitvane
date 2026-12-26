@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use git_engine::MIN_OID_PREFIX_CHARS;
+use git_engine::{LogFilter, MIN_OID_PREFIX_CHARS};
 use shared_errors::Result;
 use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
@@ -13,6 +13,11 @@ use crate::theme;
 
 const RANGE_SEPARATOR: &str = "..";
 const REVISION_PUNCTUATION: &str = "_-/~^@.";
+const AUTHOR_PREFIX: &str = "author:";
+const SINCE_PREFIX: &str = "since:";
+const UNTIL_PREFIX: &str = "until:";
+const PATH_PREFIX: &str = "path:";
+const FILTER_PREFIXES: [&str; 4] = [AUTHOR_PREFIX, SINCE_PREFIX, UNTIL_PREFIX, PATH_PREFIX];
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +38,7 @@ pub enum FindScope {
     Commits,
     Files,
     History,
+    Filtered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +61,7 @@ pub struct CodeSearchModel {
     scope: FindScope,
     status: CodeSearchStatus,
     hits: Vec<HistorySearchHit>,
+    chips: Vec<String>,
     files: Vec<CodeFileMatch>,
     selected: usize,
     answered: Option<String>,
@@ -68,6 +75,7 @@ impl Default for CodeSearchModel {
             scope: FindScope::default(),
             status: CodeSearchStatus::Idle,
             hits: Vec::new(),
+            chips: Vec::new(),
             files: Vec::new(),
             selected: 0,
             answered: None,
@@ -90,6 +98,54 @@ pub fn commit_range(pattern: &str) -> Option<(&str, &str)> {
     let (base, head) = pattern.split_once(RANGE_SEPARATOR)?;
     let (base, head) = (base.trim(), head.trim());
     (revision_like(base) && revision_like(head)).then_some((base, head))
+}
+
+fn filter_word(word: &str) -> Option<(&'static str, &str)> {
+    FILTER_PREFIXES.iter().find_map(|prefix| Some((*prefix, word.strip_prefix(prefix)?)))
+}
+
+pub fn log_filter(query: &str) -> Option<LogFilter> {
+    let mut parts: Vec<(&str, String)> = Vec::new();
+    for word in query.split_whitespace() {
+        match filter_word(word) {
+            Some((prefix, rest)) => parts.push((prefix, rest.to_owned())),
+            None => {
+                let (_, value) = parts.last_mut()?;
+                if !value.is_empty() {
+                    value.push(' ');
+                }
+                value.push_str(word);
+            }
+        }
+    }
+    if parts.is_empty() || parts.iter().any(|(_, value)| value.is_empty()) {
+        return None;
+    }
+    let mut filter = LogFilter::default();
+    for (prefix, value) in parts {
+        match prefix {
+            AUTHOR_PREFIX => filter.author = Some(value),
+            SINCE_PREFIX => filter.since = Some(value),
+            UNTIL_PREFIX => filter.until = Some(value),
+            _ => filter.paths.push(value),
+        }
+    }
+    Some(filter)
+}
+
+fn filter_chips(filter: &LogFilter) -> Vec<String> {
+    let single = [
+        (AUTHOR_PREFIX, &filter.author),
+        (SINCE_PREFIX, &filter.since),
+        (UNTIL_PREFIX, &filter.until),
+    ]
+    .into_iter()
+    .filter_map(|(prefix, value)| Some((prefix, value.as_ref()?)));
+    single
+        .chain(filter.paths.iter().map(|path| (PATH_PREFIX, path)))
+        .map(|(prefix, value)| format!("{prefix} {value}"))
+        .chain([copy::FILTER_ALL_BRANCHES.to_owned()])
+        .collect()
 }
 
 fn query_terms(pattern: &str) -> Vec<String> {
@@ -154,7 +210,10 @@ impl CodeSearchModel {
 
     pub fn has_output(&self) -> bool {
         self.is_scoped()
-            && (self.line().is_some() || !self.hits.is_empty() || !self.files.is_empty())
+            && (self.line().is_some()
+                || !self.hits.is_empty()
+                || !self.files.is_empty()
+                || !self.chips.is_empty())
     }
 
     pub fn line(&self) -> Option<&'static str> {
@@ -187,6 +246,7 @@ impl CodeSearchModel {
 
     pub fn clear(&mut self) {
         self.hits.clear();
+        self.chips.clear();
         self.files.clear();
         self.selected = 0;
         self.answered = None;
@@ -318,6 +378,18 @@ impl CodeSearchModel {
 
     pub fn status(&self) -> CodeSearchStatus {
         self.status
+    }
+
+    pub fn chips(&self) -> &[String] {
+        &self.chips
+    }
+
+    pub fn begin_filter(&mut self, history_ready: bool, pattern: &str) -> Option<(u64, LogFilter)> {
+        let filter = log_filter(pattern).filter(|_| self.can_search(history_ready, pattern))?;
+        self.status = CodeSearchStatus::Searching;
+        self.hits.clear();
+        self.chips = filter_chips(&filter);
+        Some((self.gate.begin(), filter))
     }
 
     pub fn hits(&self) -> &[HistorySearchHit] {

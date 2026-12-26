@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ElementId, ScrollHandle, div, px, rgb};
 
-use crate::atoms::{muted_text, scrollbar_frame};
+use crate::atoms::{BadgeTone, badge, muted_text, scrollbar_frame};
 use crate::element_ids::{
     CODE_SEARCH_HITS_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_STATUS_SELECTOR,
     SCROLL_FRAME_SUFFIX,
@@ -47,6 +47,11 @@ pub fn code_search_panel(
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
+        .child(
+            layout::inline(layout::COMPACT)
+                .flex_wrap()
+                .children(model.chips().iter().map(|chip| badge(chip.clone(), BadgeTone::Neutral))),
+        )
         .children(model.line().map(|line| {
             div().debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned()).child(muted_text(line))
         }))

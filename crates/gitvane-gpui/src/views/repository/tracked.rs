@@ -189,6 +189,9 @@ impl RepositoryView {
 
     pub(super) fn cancel_flights(&mut self, cx: &mut Context<Self>) {
         let kept = self.flights.remove(&LoadKind::Repository);
+        if self.flights.contains_key(&LoadKind::FileSearch) {
+            self.code_search.clear();
+        }
         for (_, (id, _task)) in std::mem::take(&mut self.flights) {
             self.finish_cancelled(id, cx);
         }

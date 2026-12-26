@@ -738,3 +738,32 @@ fn possible_bisect_commits_refuses_anything_but_full_commit_ids() {
     }
     assert!(!output.exists());
 }
+
+#[test]
+fn taking_back_a_wrong_answer_tests_that_commit_again() {
+    let scratch = init_repo("bisect-take-back");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    let mut tip = good;
+    for index in 1..=8 {
+        tip = commit_child_tree(repo, None, tip, &[(TRACKED_FILE, &index.to_string())], "c", &sig);
+    }
+    let repo_path = scratch.path();
+
+    let started = git_engine::start_bisect(repo_path, &request(good, tip), ENV).unwrap();
+    let answered = step(repo_path, &started, BisectVerdict::Good);
+    assert_ne!(answered.current, started.current);
+    let taken_back = step(repo_path, &answered, BisectVerdict::TakeBack);
+
+    assert_eq!(taken_back.current, started.current);
+    assert_eq!(taken_back.good, started.good);
+    let refused = git_engine::step_bisect(
+        repo_path,
+        &taken_back.worktree_path,
+        taken_back.current.as_deref().unwrap(),
+        BisectVerdict::TakeBack,
+        ENV,
+    );
+    assert!(matches!(refused, Err(Error::Bisect { reason: BisectRejection::NothingToTakeBack })));
+}

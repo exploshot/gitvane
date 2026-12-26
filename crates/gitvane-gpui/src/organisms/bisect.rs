@@ -23,7 +23,7 @@ use crate::element_ids::{
     BISECT_RUN_COMMAND_INPUT_ID, BISECT_RUN_CONFIRM_ID, BISECT_RUN_OUTPUT_SCROLL_ID,
     BISECT_RUN_RUN_ID, BISECT_RUN_SELECTOR, BISECT_RUN_STOP_ID, BISECT_RUN_TIMEOUT_INPUT_ID,
     BISECT_SKIP_BUTTON_ID, BISECT_START_ID, BISECT_STOP_BUTTON_ID, BISECT_SWAP_ID,
-    BISECT_VIEW_RESULT_BUTTON_ID, bisect_candidate_id,
+    BISECT_TAKE_BACK_BUTTON_ID, BISECT_VIEW_RESULT_BUTTON_ID, bisect_candidate_id,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectPreviewAction, BisectPreviewForm,
@@ -34,11 +34,12 @@ use crate::molecules::content_layout as layout;
 use crate::theme;
 use shared_types::bisect::BisectMark;
 
-const BAR_BUTTONS: [(BisectBarAction, &str, &str); 8] = [
+const BAR_BUTTONS: [(BisectBarAction, &str, &str); 9] = [
     (BisectBarAction::Good, BISECT_GOOD_BUTTON_ID, copy::BISECT_GOOD),
     (BisectBarAction::Bad, BISECT_BAD_BUTTON_ID, copy::BISECT_BAD),
     (BisectBarAction::Skip, BISECT_SKIP_BUTTON_ID, copy::BISECT_SKIP),
     (BisectBarAction::Next, BISECT_NEXT_BUTTON_ID, copy::BISECT_NEXT),
+    (BisectBarAction::TakeBack, BISECT_TAKE_BACK_BUTTON_ID, copy::BISECT_TAKE_BACK),
     (BisectBarAction::OpenWorktree, BISECT_OPEN_BUTTON_ID, copy::BISECT_OPEN),
     (BisectBarAction::Automatic, BISECT_AUTOMATIC_BUTTON_ID, copy::BISECT_AUTOMATIC),
     (BisectBarAction::ViewResult, BISECT_VIEW_RESULT_BUTTON_ID, copy::BISECT_VIEW_RESULT),

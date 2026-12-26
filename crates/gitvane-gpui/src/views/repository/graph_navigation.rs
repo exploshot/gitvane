@@ -95,6 +95,10 @@ impl RepositoryView {
                 FindScope::Commits => {}
                 FindScope::Files => self.run_file_search(true, cx),
                 FindScope::History => self.run_code_search(cx),
+                FindScope::Filtered if log_filter(self.find.query()).is_some() => {
+                    self.run_filtered_history(cx)
+                }
+                FindScope::Filtered => {}
             }
         }
         self.focus_find(cx);
@@ -534,6 +538,33 @@ impl RepositoryView {
             }
             CodeSearchEffect::Stale => {}
         });
+        cx.notify();
+    }
+
+    pub(super) fn run_filtered_history(&mut self, cx: &mut Context<Self>) {
+        if log_filter(self.find.query()).is_none() {
+            push_note(&self.messages, copy::FILTER_NEEDS_PREFIX, None, cx);
+            return;
+        }
+        let ready = matches!(self.state, RepositoryState::Ready(_));
+        let Some((generation, filter)) = self.code_search.begin_filter(ready, self.find.query())
+        else {
+            return;
+        };
+        let loading = self.runtime.filtered_history(self.path.clone(), filter);
+        self.spawn_single_flight(
+            LoadKind::FileSearch,
+            copy::JOB_CODE_SEARCH,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let CodeSearchEffect::Failed(detail) =
+                    view.code_search.apply(generation, outcome)
+                {
+                    push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
+                }
+            },
+        );
         cx.notify();
     }
 

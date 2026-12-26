@@ -1790,6 +1790,8 @@ pub struct PushRequest {
     pub lfs_allowed: Vec<LfsAllowance>,
 }
 
+pub const TAG_REF_PREFIX: &str = "refs/tags/";
+
 pub fn branch_push_ref(branch_name: &str) -> String {
     if branch_name.starts_with("refs/") {
         format!("refs/heads/{branch_name}")

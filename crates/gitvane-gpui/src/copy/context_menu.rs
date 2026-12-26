@@ -334,3 +334,23 @@ pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar sect
 pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";
 pub const MENU_REASON_LAST_SECTION: &str = "At least one section stays visible";
 pub const MENU_CHECK_MARK: &str = "\u{2713}";
+
+pub const MENU_PUSH_TAG: &str = "Push tag";
+pub const CONFIRM_WARNING_PUSH_TAG: &str = "The tag is published on the remote for everyone.";
+pub const SIGN_TAG: &str = "Sign";
+pub const TAG_SIGNED_BY_CONFIG: &str = "tag.gpgSign is on: this tag is signed.";
+pub const TAG_SIGNING_NEEDS_MESSAGE: &str =
+    "tag.gpgSign is on: a signed tag needs a message, use the annotated tag.";
+pub const JOB_READING_SIGNING: &str = "Reading signing settings";
+
+pub fn menu_push_tag(remote: &str) -> String {
+    format!("Push tag to {remote}")
+}
+
+pub fn push_tag_subject(tag: &str, remote: &str) -> String {
+    format!("{tag} to {remote}")
+}
+
+pub fn tag_pushed(tag: &str) -> String {
+    format!("Pushed tag {tag}")
+}

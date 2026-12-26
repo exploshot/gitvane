@@ -5,8 +5,34 @@ use super::detail::{FileEntry, FileStats, StatsTruncation, changed_paths, entry,
 use super::repository::LoadGate;
 use crate::copy;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareBasis {
+    SinceSplit,
+    Direct,
+    Unrelated,
+}
+
+impl CompareBasis {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SinceSplit => copy::COMPARE_SINCE_SPLIT,
+            Self::Direct => copy::COMPARE_DIRECT,
+            Self::Unrelated => copy::COMPARE_UNRELATED,
+        }
+    }
+
+    pub fn other(self) -> Option<Self> {
+        match self {
+            Self::SinceSplit => Some(Self::Direct),
+            Self::Direct => Some(Self::SinceSplit),
+            Self::Unrelated => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct RangeSummary {
+    pub basis: CompareBasis,
     pub target: DiffTarget,
     pub files: Vec<DiffFileSummary>,
     pub old_is_ancestor: Result<bool>,
@@ -18,6 +44,7 @@ pub struct CompareFiles {
     subject: String,
     limited: bool,
     target: Option<DiffTarget>,
+    basis: Option<CompareBasis>,
     old_is_ancestor: Option<bool>,
     ancestry_error: Option<shared_errors::Error>,
     entries: Vec<FileEntry>,
@@ -33,6 +60,7 @@ impl CompareFiles {
 
     pub fn cancel(&mut self) {
         self.target = None;
+        self.basis = None;
         self.old_is_ancestor = None;
         self.ancestry_error = None;
         self.entries.clear();
@@ -46,6 +74,7 @@ impl CompareFiles {
         Some(outcome.map(|range| {
             self.entries = range.files.iter().map(entry).collect();
             self.target = Some(range.target);
+            self.basis = Some(range.basis);
             match range.old_is_ancestor {
                 Ok(ancestor) => self.old_is_ancestor = Some(ancestor),
                 Err(error) => self.ancestry_error = Some(error),
@@ -79,6 +108,10 @@ impl CompareFiles {
 
     pub fn old_is_ancestor(&self) -> Option<bool> {
         self.old_is_ancestor
+    }
+
+    pub fn basis(&self) -> Option<CompareBasis> {
+        self.basis
     }
 
     pub fn take_ancestry_error(&mut self) -> Option<shared_errors::Error> {

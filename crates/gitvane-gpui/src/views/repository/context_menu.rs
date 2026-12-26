@@ -13,35 +13,40 @@ use workspace_runtime::workdir_files::WorkdirFileAction;
 use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, DeleteRemoteBranchRequest, DestructiveOperation, DiffFile, DiffTarget,
-    StashEntry,
+    PushRefspecRequest, StashEntry,
 };
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::signing_rows;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
 use super::{
     DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare, WorkdirCompare,
 };
-use crate::atoms::{name_input_field, text_input};
+use crate::atoms::{muted_text, name_input_field, text_input};
 use crate::copy;
-use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
+use crate::element_ids::{CONTEXT_PROMPT_ID, CONTEXT_SIGN_TAG_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
-    NoteLine, OperationRefusal, Picks, ReviewTarget, TAG_REF_PREFIX, TipCommit, apply_patch_plan,
-    items as context_items, mutation_unavailable_reason, names_folder, names_remote,
-    push_warning_lines, saved_view_id, short_oid,
+    NoteLine, OperationRefusal, Picks, ReviewTarget, TAG_REF_PREFIX, TagSigning, TipCommit,
+    apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
+    names_remote, push_warning_lines, saved_view_id, short_oid,
 };
+use crate::molecules::mode_pill;
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
+use crate::runtime::is_remote_path;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 use crate::views::open_external;
+use gpui::ClickEvent;
+use gpui_base::v_flex;
 
 const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
 
@@ -78,6 +83,9 @@ impl RepositoryView {
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
         if opened {
+            if let Some((remotes, _)) = self.command_context() {
+                self.context.set_push_remote(self.commands.push_remote(&remotes));
+            }
             self.inspect_ref_target(cx);
             self.inspect_folder_target(cx);
             self.sync_context_review(cx);
@@ -394,7 +402,7 @@ impl RepositoryView {
             .map(|request| MutationOperation::DeleteBranch { request })
             .collect();
         let deleting = self.runtime.mutate_each(self.path.clone(), operations);
-        self.delete_each(
+        self.settle_each(
             copy::JOB_CONTEXT_DELETE,
             copy::DELETE_FAILED,
             names,
@@ -503,7 +511,7 @@ impl RepositoryView {
             }
             Ok(settled)
         };
-        self.delete_each(
+        self.settle_each(
             job,
             failure,
             names,
@@ -528,7 +536,7 @@ impl RepositoryView {
         );
     }
 
-    fn delete_each<T: 'static>(
+    fn settle_each<T: 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,
@@ -736,6 +744,7 @@ impl RepositoryView {
                 self.context.step_highlight(step, &enabled);
             }
             ContextAction::Cancel => self.context.cancel_prompt(),
+            ContextAction::ToggleSign => self.context.toggle_sign(),
             ContextAction::Activate(command) => {
                 let head = self.context_head();
                 match self.context.activate(command, head.as_ref()) {
@@ -743,6 +752,12 @@ impl RepositoryView {
                     Ok(None) => {
                         self.context.focus_pending = self.context.awaiting_input();
                         self.preview_confirmation(cx);
+                        if matches!(
+                            command,
+                            ContextCommand::CreateTag | ContextCommand::CreateAnnotatedTag
+                        ) {
+                            self.offer_tag_signing(cx);
+                        }
                     }
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
@@ -799,6 +814,60 @@ impl RepositoryView {
             view.context.set_consequence(generation, read);
             cx.notify();
         });
+    }
+
+    fn offer_tag_signing(&mut self, cx: &mut Context<Self>) {
+        if is_remote_path(&self.path) {
+            return;
+        }
+        let generation = self.context.generation();
+        let path = self.path.clone();
+        let reading = cx.background_spawn(async move { signing_rows::load(Some(&path)) });
+        self.spawn_tracked(copy::JOB_READING_SIGNING, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(rows) => view.context.offer_signing(generation, &rows),
+                Err(error) => {
+                    view.report_operation_error(copy::TAG_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn push_tag(&mut self, tag: String, request: PushRefspecRequest, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let names = vec![tag.clone()];
+        let pushing = async move {
+            let pushed = async {
+                let operation = TransportOperation::PushRefspec { request };
+                match runtime.transport(path, operation, None).await?.result? {
+                    TransportResult::PushRefspec(outcome) => Ok(outcome),
+                    _ => {
+                        Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+                    }
+                }
+            };
+            Ok(vec![pushed.await])
+        };
+        self.settle_each(
+            copy::JOB_PUSHING,
+            copy::PUSH_FAILED,
+            names,
+            pushing,
+            move |view, outcome, cx| {
+                let severity = if outcome.warnings.is_empty() {
+                    MessageSeverity::Info
+                } else {
+                    MessageSeverity::Warning
+                };
+                let lines = push_warning_lines(&outcome.warnings);
+                view.messages.update(cx, |messages, cx| {
+                    messages.push_lines(severity, copy::tag_pushed(&tag), &lines, cx)
+                });
+            },
+            cx,
+        );
     }
 
     fn context_enabled(&self) -> Vec<bool> {
@@ -883,6 +952,7 @@ impl RepositoryView {
             ContextEffect::DeleteRemoteBranches(requests) => {
                 self.delete_remote_branches(requests, cx)
             }
+            ContextEffect::PushTag { tag, request } => self.push_tag(tag, request, cx),
             ContextEffect::SetFolders { keys, collapsed } => {
                 for key in keys {
                     if collapsed {
@@ -1058,6 +1128,28 @@ impl RepositoryView {
                 .autofocus(true)
                 .into_any_element(),
             )
+        });
+        let field = field.map(|field| match self.context.signing() {
+            Some((command, signing)) => {
+                let note = match (signing, command) {
+                    (TagSigning::Offered(sign), ContextCommand::CreateAnnotatedTag) => {
+                        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.context_action(ContextAction::ToggleSign, cx)
+                        });
+                        let pill = mode_pill(CONTEXT_SIGN_TAG_ID, copy::SIGN_TAG, sign, toggle);
+                        Some(pill.into_any_element())
+                    }
+                    (TagSigning::Offered(_), _) => None,
+                    (TagSigning::Configured, ContextCommand::CreateTag) => {
+                        Some(muted_text(copy::TAG_SIGNING_NEEDS_MESSAGE).into_any_element())
+                    }
+                    (TagSigning::Configured, _) => {
+                        Some(muted_text(copy::TAG_SIGNED_BY_CONFIG).into_any_element())
+                    }
+                };
+                v_flex().child(field).children(note).into_any_element()
+            }
+            None => field,
         });
         match field {
             Some(field) if multiline => Some(reword_modal(

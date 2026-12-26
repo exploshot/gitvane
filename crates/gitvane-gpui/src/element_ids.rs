@@ -916,6 +916,7 @@ pub const BISECT_BAR_SELECTOR: &str = "bisect-bar";
 pub const BISECT_GOOD_BUTTON_ID: &str = "bisect-bar-good";
 pub const BISECT_BAD_BUTTON_ID: &str = "bisect-bar-bad";
 pub const BISECT_SKIP_BUTTON_ID: &str = "bisect-bar-skip";
+pub const BISECT_TAKE_BACK_BUTTON_ID: &str = "bisect-take-back";
 pub const BISECT_OPEN_BUTTON_ID: &str = "bisect-bar-open";
 pub const BISECT_VIEW_RESULT_BUTTON_ID: &str = "bisect-bar-view-result";
 pub const BISECT_STOP_BUTTON_ID: &str = "bisect-bar-stop";
@@ -1504,6 +1505,7 @@ pub const CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES: &str = "delete-folder-remo
 pub const CONTEXT_SLUG_DELETE_TAG: &str = "delete-tag";
 pub const CONTEXT_SLUG_SET_UPSTREAM: &str = "set-upstream";
 pub const CONTEXT_SLUG_PUSH: &str = "push";
+pub const CONTEXT_SLUG_PUSH_TAG: &str = "push-tag";
 pub const CONTEXT_SLUG_PULL: &str = "pull";
 pub const CONTEXT_SLUG_CREATE_TAG: &str = "create-tag";
 pub const CONTEXT_SLUG_CREATE_BRANCH: &str = "create-branch";
@@ -2946,3 +2948,7 @@ pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: TERMINAL_QUIT_CANCEL_ID,
     selector: TERMINAL_QUIT_SELECTOR,
 };
+
+pub const COMPARE_BASIS_ID: &str = "compare-basis";
+pub const COMMIT_FILTER_SCOPE_ID: &str = "find-scope-filter";
+pub const CONTEXT_SIGN_TAG_ID: &str = "context-sign-tag";

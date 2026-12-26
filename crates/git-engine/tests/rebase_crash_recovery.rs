@@ -13,6 +13,8 @@ const FINISHED_MARKER: &str = "gitvane-finished";
 const REBASE_APPLY_DIRECTORY: &str = "rebase-apply";
 const FULL_DISK_CASE: &str = "NGG_FULL_DISK_CASE";
 const INDEX_FILLERS: usize = 600;
+const LARGE_BYTES: usize = 64 * 1024;
+const LARGE_FILE: &str = "large.bin";
 const FILE_SIZE_LIMIT: &str = "trap '' XFSZ; ulimit -f 16; exec \"$@\"";
 
 // NGG-4248 F5: a start checkout refused by a held index lock must leave no
@@ -116,7 +118,7 @@ fn continue_finishes_an_apply_rebase_that_already_carries_the_marker() {
 
 // see NGG-4425
 #[test]
-fn continue_after_the_marker_clears_the_merge_state() {
+fn continue_after_the_marker_keeps_a_merge_started_since() {
     let (directory, repository) = test_support::repository();
     configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
     let author = signature(COMMITTER_NAME, COMMITTER_EMAIL);
@@ -136,12 +138,22 @@ fn continue_after_the_marker_clears_the_merge_state() {
     )
     .expect("the marker ends the rebase");
 
-    assert!(leftovers.iter().all(|leftover| !leftover.exists()));
+    assert!(leftovers.iter().all(|leftover| leftover.exists()));
 }
 
 // see NGG-4425
 #[test]
 fn a_switch_whose_index_cannot_be_written_puts_the_files_back() {
+    a_switch_on_a_full_disk_puts_the_files_back(INDEX_FILLERS, 0);
+}
+
+// see NGG-4425
+#[test]
+fn a_switch_whose_files_cannot_be_written_puts_the_files_back() {
+    a_switch_on_a_full_disk_puts_the_files_back(0, LARGE_BYTES);
+}
+
+fn a_switch_on_a_full_disk_puts_the_files_back(fillers: usize, large: usize) {
     if let Some(path) = std::env::var_os(FULL_DISK_CASE) {
         let merged = git_engine::start_merge(
             path.to_str().unwrap(),
@@ -151,13 +163,13 @@ fn a_switch_whose_index_cannot_be_written_puts_the_files_back() {
             GitEnvironmentPolicy::HonourCaller,
             StructuralPolicy::Disabled,
         );
-        assert!(merged.is_err(), "the index is larger than the limit");
+        assert!(merged.is_err(), "a written file is larger than the limit");
         return;
     }
     let (directory, repository) = test_support::repository();
     let root = directory.path();
     configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
-    for number in 0..INDEX_FILLERS {
+    for number in 0..fillers {
         write_file(root, &format!("filler-{number}"), "");
     }
     write_file(root, FILE, "base\n");
@@ -165,7 +177,9 @@ fn a_switch_whose_index_cannot_be_written_puts_the_files_back() {
     git(root, &["commit", "-qm", "base"]);
     git(root, &["checkout", "-qb", "target"]);
     write_file(root, FILE, "target\n");
-    git(root, &["commit", "-qam", "target"]);
+    write_file(root, LARGE_FILE, vec![b'x'; large]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "target"]);
     git(root, &["checkout", "-q", "-"]);
 
     let test = test_support::test_process(&test_support::this_test());

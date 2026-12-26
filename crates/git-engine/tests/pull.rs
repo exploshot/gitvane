@@ -1112,3 +1112,22 @@ fn a_failing_required_filter_counts_the_file_as_edited() {
     config.set_str("filter.lfs.clean", "false").unwrap();
     assert!(git_engine::has_tracked_changes(directory.path().to_str().unwrap()).unwrap());
 }
+
+#[test]
+fn a_sparse_checkout_fast_forwards_a_change_outside_the_cone() {
+    let fixture = BareRemoteFixture::new("pull-sparse-outside");
+    let root = fixture.local.workdir().unwrap().to_path_buf();
+    fixture.local.config().unwrap().set_bool("core.sparseCheckout", true).unwrap();
+    let patterns = fixture.local.path().join("info/sparse-checkout");
+    std::fs::create_dir_all(patterns.parent().unwrap()).unwrap();
+    std::fs::write(patterns, format!("/*\n!/{TRACKED_FILE}\n")).unwrap();
+    test_support::git(&root, &["update-index", "--skip-worktree", TRACKED_FILE]);
+    std::fs::remove_file(root.join(TRACKED_FILE)).unwrap();
+    let target = fixture.advance_remote();
+
+    let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
+
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert!(!root.join(TRACKED_FILE).exists());
+}

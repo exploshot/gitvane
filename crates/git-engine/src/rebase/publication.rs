@@ -4,7 +4,10 @@ use crate::external_filter::{filtered_statuses, with_clean_filters, worktree_dif
 use crate::notes_rewrite::{NotesRewrite, rewrite_notes};
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::status::SparsePatterns;
-use crate::tree_switch::{index_diff_paths, sparse_split, tree_diff_paths};
+use crate::tree_switch::{
+    SparseSplit, apply_sparse_entries, index_diff_paths, refuse_dirty_sparse_exclusions,
+    sparse_split, tree_diff_paths,
+};
 
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
@@ -457,19 +460,24 @@ fn checkout_rebase_tree(
         }
         true
     });
-    if let Some(included) = sparse_cone_paths(source, tree, baseline)? {
-        for path in &included {
+    let cone = sparse_cone(source, tree, baseline)?;
+    if let Some((included, _)) = &cone {
+        for path in included {
             checkout
                 .path(path.as_slice())
                 .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
         }
     }
-    let session_result: Result<Result<(), git2::Error>, Error> =
+    let nothing_inside = cone.as_ref().is_some_and(|(included, _)| included.is_empty());
+    let session_result: Result<Result<(), git2::Error>, Error> = if nothing_inside {
+        Ok(Ok(()))
+    } else {
         with_clean_filters(source, GitEnvironmentPolicy::ScrubInherited, || {
             let repo =
                 require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?;
             Ok(repo.checkout_tree(tree.as_object(), Some(&mut checkout)))
-        });
+        })
+    };
     let result = session_result?;
     drop(checkout);
     result.map_err(|error| {
@@ -481,14 +489,18 @@ fn checkout_rebase_tree(
                 format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"),
             )
         }
-    })
+    })?;
+    match cone {
+        Some((_, excluded)) if !dry_run => apply_sparse_entries(source, &excluded).map(drop),
+        _ => Ok(()),
+    }
 }
 
-fn sparse_cone_paths(
+fn sparse_cone(
     source: &Repository,
     tree: &git2::Tree<'_>,
     baseline: Option<&git2::Tree<'_>>,
-) -> Result<Option<Vec<Vec<u8>>>, Error> {
+) -> Result<Option<SparseSplit>, Error> {
     let index = source.index().map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
     let sparse = SparsePatterns::read(source, &index)?;
     if !sparse.restricts_worktree() {
@@ -498,8 +510,13 @@ fn sparse_cone_paths(
         Some(baseline) => tree_diff_paths(source, Some(baseline), tree)?,
         None => index_diff_paths(source, tree, &index)?,
     };
-    let (included, _) = sparse_split(&sparse, tree, &touched, &std::collections::BTreeSet::new())?;
-    Ok(Some(included))
+    refuse_dirty_sparse_exclusions(
+        source,
+        GitEnvironmentPolicy::ScrubInherited,
+        &sparse,
+        &touched,
+    )?;
+    sparse_split(&sparse, tree, &touched, &std::collections::BTreeSet::new()).map(Some)
 }
 
 fn persist_commit(

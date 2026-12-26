@@ -124,7 +124,7 @@ fn checkout_has_changes(
         .include_untracked(untracked)
         .recurse_untracked_dirs(untracked)
         .include_ignored(untracked);
-    let changed = with_clean_filters(&repo, environment, || {
+    let changed = comparing_edits(&repo, environment, || {
         repo.diff_index_to_workdir(Some(&index), Some(&mut options)).map_err(git_error)
     })?;
     for delta in changed.deltas() {

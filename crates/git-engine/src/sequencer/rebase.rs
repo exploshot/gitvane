@@ -233,7 +233,7 @@ pub(crate) fn resume(
         [(DIRECTORY, AutostashFile::Rebase), (APPLY_DIRECTORY, AutostashFile::ApplyRebase)]
     {
         if StateDirectory::open(repo, directory).read(FINISHED_MARKER)?.is_some() {
-            close_session(repo, policy, directory, from)?;
+            finish_cleanup(repo, policy, directory, from)?;
             change.complete();
             return Ok(());
         }
@@ -276,7 +276,7 @@ pub(crate) fn abort(
         if head(repo)? != original {
             return Err(failure(ALREADY_FINISHED));
         }
-        return close_session(repo, policy, directory, from);
+        return finish_cleanup(repo, policy, directory, from);
     }
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
         // NGG-4248 review C L5: a failed exec can dirty the tree before any
@@ -309,21 +309,12 @@ pub(crate) fn abort(
     )?;
     session.cleanup_labels()?;
     remove_worktree_ref(repo, policy, WorktreeRef::RebaseHead)?;
+    remove_branch_state(session.repo, policy)?;
     session.files.write(FINISHED_MARKER, b"")?;
     drop(session);
-    close_session(repo, policy, directory, from)?;
+    finish_cleanup(repo, policy, directory, from)?;
     change.complete();
     Ok(())
-}
-
-fn close_session(
-    repo: &mut Repository,
-    policy: GitEnvironmentPolicy,
-    directory: &str,
-    from: AutostashFile,
-) -> Result<(), Error> {
-    remove_branch_state(repo, policy)?;
-    finish_cleanup(repo, policy, directory, from)
 }
 
 fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {

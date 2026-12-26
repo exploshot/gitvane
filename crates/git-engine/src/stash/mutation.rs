@@ -579,9 +579,7 @@ fn refuse_overwritten_local_changes(
     for path in &rewritten {
         status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
-    let statuses = with_clean_filters(repository, GitEnvironmentPolicy::ScrubInherited, || {
-        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))
-    })?;
+    let statuses = filtered_statuses(repository, operation, &mut status_options)?;
     let mut overwritten = Vec::new();
     for entry in statuses.iter() {
         if entry.status().intersects(OVERWRITTEN_LOCAL_CHANGES) {

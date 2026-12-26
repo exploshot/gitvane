@@ -10,7 +10,7 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
-use crate::external_filter::{filtered_statuses, with_clean_filters};
+use crate::external_filter::{comparing_edits, filtered_statuses};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::native_rebase::added_path_collision;
 use crate::path_identity::encode;
@@ -743,7 +743,7 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let mut diff_options = DiffOptions::new();
     diff_options.update_index(false);
     let clean = GitEnvironmentPolicy::ScrubInherited;
-    let workdir_holds_stale = with_clean_filters(repository, clean, || {
+    let workdir_holds_stale = comparing_edits(repository, clean, || {
         let diff = repository
             .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut diff_options))
             .map_err(|err| git_err(OPERATION, err))?;
@@ -758,7 +758,7 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
         .and_then(|mut index| index.write_tree_to(repository))
         .map_err(|err| git_err(OPERATION, err))?
         == tree.id();
-    let workdir_holds_head = with_clean_filters(repository, clean, || {
+    let workdir_holds_head = comparing_edits(repository, clean, || {
         let diff = repository
             .diff_tree_to_workdir(Some(&head_tree), Some(&mut diff_options))
             .map_err(|err| git_err(OPERATION, err))?;

@@ -644,7 +644,7 @@ fn hard_reset_touched_paths(
     // A workdir diff runs inside a clean-filter session so a touched LFS
     // file compares its pointer, not its smudged content, same as
     // discard::changed_from already does. See F10 (NGG-4248).
-    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+    let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         repo.diff_index_to_workdir(Some(index), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))
     })?;
@@ -700,7 +700,7 @@ fn refuse_unstaged_edit_within(
     // See F10 (NGG-4248): without a clean-filter session a touched LFS
     // file's smudged content never matches the index's pointer oid, a
     // false "unstaged changes" refusal libgit2's own diff cannot avoid.
-    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+    let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         let diff = repo
             .diff_index_to_workdir(Some(&index), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))?;
@@ -869,14 +869,39 @@ pub(crate) fn run_safe_checkout(
         }
         true
     });
+    let mut writing = false;
+    checkout.progress(|_, _, _| writing = true);
     let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
         .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
     match result {
         Ok(()) => Ok(()),
         Err(_) if !conflicting.is_empty() => refuse_if_any(conflicting),
-        Err(error) => Err(git_err(OPERATION, error)),
+        Err(error) => {
+            let put_back = match baseline {
+                Some(baseline) if writing => put_back_paths(repo, baseline, target, paths),
+                _ => Ok(()),
+            };
+            Err(crate::worktrees::with_rollback(git_err(OPERATION, error), put_back))
+        }
     }
+}
+
+// Writing starts after no path conflicted, so each held its baseline.
+fn put_back_paths(
+    repo: &Repository,
+    baseline: &Tree<'_>,
+    written: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<(), Error> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().write_index(false).disable_pathspec_match(true).baseline(written);
+    for path in paths {
+        checkout.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    require_unfiltered_checkout(repo, Some(baseline.as_object()), None, &checkout)?
+        .checkout_tree(baseline.as_object(), Some(&mut checkout))
+        .map_err(|error| git_err(OPERATION, error))
 }
 
 // Runs with exact names. On a disk that folds case, removing the old name

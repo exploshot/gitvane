@@ -434,7 +434,7 @@ fn pull_branch_with_conflict_policy(
             let filtered = requires_filters(&repo, target.as_object())?;
             let sparse_checkout = is_sparse_checkout(&repo)?;
             if filtered || has_local_changes || sparse_checkout {
-                if filtered {
+                if filtered || sparse_checkout {
                     if switch_would_overwrite(&repo, previous, target.id())? {
                         if prompt {
                             crate::switch::check_integration_changes(&repo, target.id(), mode)?;

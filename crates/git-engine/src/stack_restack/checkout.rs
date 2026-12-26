@@ -42,8 +42,10 @@ pub(super) fn checkout_head(
     let stage_pin =
         File::open(staging.path()).map_err(|error| checkout_io(staging.path(), error))?;
     let index = repository.index().map_err(|error| git_err(OPERATION, error))?;
+    let rewritten = included.iter().map(Vec::as_slice).collect::<BTreeSet<_>>();
     let old_paths = index
         .iter()
+        .filter(|entry| rewritten.contains(entry.path.as_slice()))
         .map(|entry| {
             let path = PathBuf::from(OsStr::from_bytes(&entry.path));
             validate_path(&path)?;

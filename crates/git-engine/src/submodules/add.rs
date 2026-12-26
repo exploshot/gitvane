@@ -10,7 +10,7 @@ use shared_errors::Error;
 use shared_types::remote_clone::CloneUrl;
 use shared_types::{SubmoduleAddRequest, is_relative_address};
 
-use super::address::{pinned, resolved_address};
+use super::address::{pinned, typed_address};
 use super::{
     Discovery, GIT_DIRECTORY, SUBMODULE_GITMODULES_FILE, SUBMODULE_MODULES_DIR, canonical_workdir,
     configured_entry, discover, link_git_directory, materialize_commit, normalized_path,
@@ -92,9 +92,9 @@ pub fn add_submodule(
     let before = Before::record(&plan)?;
     let mut written = Written::default();
     let _change = OpenChange::begin(ADD_OPERATION)?;
-    let added = clone_into(&repository, &plan, request, credentials, progress, checkpoint)
+    let cloned = &mut written.cloned;
+    let added = clone_into(&repository, &plan, request, credentials, progress, checkpoint, cloned)
         .and_then(|head| {
-            written.cloned = true;
             checkpoint(TransportCheckpointPhase::BeforeDispatch)?;
             require_not_ending(ADD_OPERATION)?;
             record(&repository, &plan, request.branch.as_deref(), head, &mut written)
@@ -135,8 +135,8 @@ fn folder_name(raw: &str) -> Result<String, Error> {
 }
 
 fn plan_add(repository: &Repository, request: &SubmoduleAddRequest) -> Result<Plan, Error> {
-    let resolved = resolved_address(repository, &request.url)?;
-    let url = pinned(request.resolved_url.as_deref(), resolved)?;
+    let resolved = String::from(typed_address(repository, &request.url)?);
+    let url = CloneUrl::try_from(pinned(request.resolved_url.as_deref(), resolved)?)?;
     let written = if is_relative_address(&request.url) {
         request.url.clone()
     } else {
@@ -401,9 +401,33 @@ fn publish_declarations(
     earlier: Option<&[u8]>,
     settings: &[(String, &str)],
 ) -> Result<Vec<u8>, Error> {
+    let file = workdir.join(SUBMODULE_GITMODULES_FILE);
+    let edited = edited_declarations(scratch, earlier, settings);
+    let removed = match std::fs::remove_file(scratch) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(repository_directory_error(scratch, error))
+        }
+        _ => Ok(()),
+    };
+    let bytes = edited?;
+    removed?;
+    let published = match earlier {
+        Some(expected) => crate::atomic_write::publish_if_matches(&file, &bytes, expected),
+        None => crate::atomic_write::publish(&file, &bytes, true).map(|()| true),
+    };
+    if !published.map_err(|error| repository_directory_error(&file, error))? {
+        return Err(refused(DECLARATIONS_EDITED));
+    }
+    Ok(bytes)
+}
+
+fn edited_declarations(
+    scratch: &Path,
+    earlier: Option<&[u8]>,
+    settings: &[(String, &str)],
+) -> Result<Vec<u8>, Error> {
     let failed = |error| git_err(ADD_OPERATION, error);
     let unwritten = |error| repository_directory_error(scratch, error);
-    let file = workdir.join(SUBMODULE_GITMODULES_FILE);
     match earlier {
         Some(bytes) => std::fs::write(scratch, bytes),
         None => std::fs::write(scratch, []),
@@ -413,16 +437,7 @@ fn publish_declarations(
     for (key, value) in settings {
         declared.set_str(key, value).map_err(failed)?;
     }
-    let bytes = std::fs::read(scratch).map_err(unwritten)?;
-    std::fs::remove_file(scratch).map_err(unwritten)?;
-    let published = match earlier {
-        Some(expected) => crate::atomic_write::publish_if_matches(&file, &bytes, expected),
-        None => crate::atomic_write::publish(&file, &bytes, true).map(|()| true),
-    };
-    if !published.map_err(|error| repository_directory_error(&file, error))? {
-        return Err(refused(DECLARATIONS_EDITED));
-    }
-    Ok(bytes)
+    std::fs::read(scratch).map_err(unwritten)
 }
 
 fn restore_declarations(workdir: &Path, earlier: Option<&[u8]>, ours: &[u8]) -> Result<(), Error> {
@@ -474,6 +489,7 @@ fn clone_into(
     credentials: &dyn CredentialSource,
     progress: &Progress<'_>,
     checkpoint: &Checkpoint<'_>,
+    folder_filled: &mut bool,
 ) -> Result<Oid, Error> {
     let failed = |error| git_err(ADD_OPERATION, error);
     let url = plan.url.as_str();
@@ -517,7 +533,9 @@ fn clone_into(
         if let Some(branch) = &request.branch {
             builder.branch(branch);
         }
-        builder.clone(url, &plan.folder)
+        let outcome = builder.clone(url, &plan.folder);
+        *folder_filled = outcome.is_ok();
+        outcome
     };
     if let Some(error) = stopped.take() {
         return Err(error);
@@ -660,15 +678,15 @@ pub fn set_submodule_url(
         let discovery = declarations(&repository, &workdir)?;
         configured_entry(&discovery, &exact)?.name.clone()
     };
-    let url = pinned(pin, resolved_address(&repository, address)?)?;
-    let written = if is_relative_address(address) { address } else { url.as_str() };
-    require_parent_source_url(&repository, url.as_str())?;
+    let url = pinned(pin, String::from(typed_address(&repository, address)?))?;
+    let written = if is_relative_address(address) { address } else { &url };
+    require_parent_source_url(&repository, &url)?;
     let _change = OpenChange::begin(SET_URL_OPERATION)?;
     let earlier = read_declarations(&workdir)?;
     let scratch = repository.path().join(SCRATCH_DECLARATIONS);
     let settings = [(format!("submodule.{name}.url"), written)];
     let ours = publish_declarations(&workdir, &scratch, earlier.as_deref(), &settings)?;
-    let Err(failure) = sync_pinned_url(repo_path, &exact, Some(url.as_str())) else {
+    let Err(failure) = sync_pinned_url(repo_path, &exact, Some(&url)) else {
         return Ok(());
     };
     match restore_declarations(&workdir, earlier.as_deref(), &ours) {

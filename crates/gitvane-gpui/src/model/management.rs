@@ -14,7 +14,7 @@ use shared_types::{
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
     SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, SubtreePushRequest,
     Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason, is_relative_address,
-    resolve_address,
+    resolve_address, resolve_recorded,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
@@ -1586,7 +1586,10 @@ impl ManagementModel {
     pub fn submodule_address_preview(&self) -> Option<String> {
         self.submodule_form.as_ref()?;
         let written = self.drafts[PRIMARY_FIELD].trim();
-        is_relative_address(written).then(|| resolution_line(self.address_base(), written))
+        is_relative_address(written).then(|| {
+            let base = self.address_base();
+            resolution_line(base, resolve_address(base, written).map(String::from))
+        })
     }
 
     pub fn submit_submodule_form(&self) -> Result<SubmoduleSubmission, ManagementRefusal> {
@@ -1594,12 +1597,13 @@ impl ManagementModel {
         if url.is_empty() {
             return Err(ManagementRefusal::SubmoduleSpec);
         }
-        let resolved_url = if is_relative_address(&url) {
-            let resolved = resolve_address(self.address_base(), &url)
-                .map_err(|_| ManagementRefusal::SubmoduleAddress)?;
-            Some(resolved.as_str().to_owned())
-        } else {
-            None
+        let resolved_url = match self.address_base() {
+            Some(base) if is_relative_address(&url) => {
+                let resolved = resolve_address(Some(base), &url)
+                    .map_err(|_| ManagementRefusal::SubmoduleAddress)?;
+                Some(resolved.as_str().to_owned())
+            }
+            _ => None,
         };
         match self.submodule_form.as_ref() {
             Some(SubmoduleForm::Address { path }) => {
@@ -2237,9 +2241,10 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
     }
 }
 
-fn resolution_line(base: Option<&str>, written: &str) -> String {
-    match resolve_address(base, written) {
-        Ok(resolved) => resolved.as_str().to_owned(),
+fn resolution_line(base: Option<&str>, resolved: shared_errors::Result<String>) -> String {
+    match resolved {
+        Ok(resolved) => resolved,
+        Err(_) if base.is_none() => copy::SUBMODULE_BASE_MISSING.to_owned(),
         Err(_) => copy::SUBMODULE_ADDRESS_UNRESOLVED.to_owned(),
     }
 }
@@ -2248,8 +2253,10 @@ fn resolved_field(metadata: &SubmoduleMetadata, base: Option<&str>) -> Option<In
     let SubmoduleMetadata::Configured { url: Some(url), .. } = metadata else {
         return None;
     };
-    is_relative_address(&url.display)
-        .then(|| plain_field(copy::SUBMODULE_FIELD_RESOLVED, resolution_line(base, &url.display)))
+    is_relative_address(&url.display).then(|| {
+        let line = resolution_line(base, resolve_recorded(base, &url.display));
+        plain_field(copy::SUBMODULE_FIELD_RESOLVED, line)
+    })
 }
 
 fn plain_field(label: &'static str, text: impl Into<String>) -> InspectorField {

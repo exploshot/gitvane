@@ -209,6 +209,7 @@ pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
 pub const SUBMODULE_FIELD_RESOLVED: &str = "Resolves to";
 pub const SUBMODULE_ADDRESS_UNRESOLVED: &str = "nothing yet";
+pub const SUBMODULE_BASE_MISSING: &str = "no remote to resolve it against";
 pub const SUBMODULE_FIELD_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_FIELD_INDEX_PIN: &str = "Index pin";
 pub const SUBMODULE_FIELD_BASE: &str = "Base";

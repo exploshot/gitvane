@@ -51,6 +51,10 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
             text_valid(&request.path, MAX_REFSPEC_BYTES)
                 && text_valid(&request.url, MAX_REFSPEC_BYTES)
                 && request.branch.as_deref().is_none_or(|branch| text_valid(branch, MAX_NAME_BYTES))
+                && request
+                    .resolved_url
+                    .as_deref()
+                    .is_none_or(|url| text_valid(url, MAX_REFSPEC_BYTES))
         }
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request }

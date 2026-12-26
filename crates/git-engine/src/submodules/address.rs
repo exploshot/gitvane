@@ -3,7 +3,8 @@ use std::path::{Component, Path, PathBuf};
 use git2::{Config, ErrorCode, Repository, Submodule};
 use shared_errors::Error;
 use shared_types::remote_clone::CloneUrl;
-use shared_types::{address_without_secrets, is_relative_address, resolve_address};
+use shared_types::submodule_address::NO_REMOTE_FOR_RELATIVE_ADDRESS;
+use shared_types::{address_without_secrets, is_relative_address, resolve_recorded};
 
 use super::{
     ORIGIN_URL_CONFIG_KEY, STORE_CONFIG_FILE, SUBMODULE_GITDIR_UNOWNED_REASON,
@@ -11,7 +12,9 @@ use super::{
     canonical_workdir, child_remote_name, configured_name, has_git_entry,
     require_owned_child_gitdir, require_parent_source_url, resolved_submodule_url,
 };
-use crate::remotes::{fetch_url, filesystem_remote_path, remote_base};
+use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
+use crate::remote_address::scp_hides_password;
+use crate::remotes::{fetch_url, filesystem_location, filesystem_remote_path, remote_base};
 use crate::repository::{git_err, open_repository, repository_directory_error};
 
 const RESOLVE_OPERATION: &str = "submodule_address";
@@ -19,6 +22,19 @@ const DEFAULT_REMOTE: &str = "origin";
 const ADDRESS_CHANGED: &str =
     "the address differs from the one shown; the remote may have changed, so look again";
 const CONFIG_FILE: &str = "config";
+const POSSIBLE_REMOTES: &str = "possible remotes";
+const UNUSABLE_REMOTE: [ErrorCode; 3] =
+    [ErrorCode::NotFound, ErrorCode::InvalidSpec, ErrorCode::Ambiguous];
+const MISSING_FOLDER: [std::io::ErrorKind; 3] = [
+    std::io::ErrorKind::NotFound,
+    std::io::ErrorKind::NotADirectory,
+    std::io::ErrorKind::PermissionDenied,
+];
+
+enum BaseRemote {
+    Chosen(String),
+    Unchosen(Vec<String>),
+}
 
 fn upstream_remote(repository: &Repository) -> Result<Option<String>, Error> {
     let failed = |error| git_err(RESOLVE_OPERATION, error);
@@ -28,32 +44,58 @@ fn upstream_remote(repository: &Repository) -> Result<Option<String>, Error> {
         Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(None),
         Err(error) => return Err(failed(error)),
     };
-    match repository.branch_upstream_remote(head.name().map_err(failed)?) {
-        Ok(remote) => {
-            let name = remote.as_str().map_err(failed)?;
-            Ok((name != ".").then(|| name.to_owned()))
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+    let Ok(branch) = head.name() else {
+        return Ok(None);
+    };
+    match repository.branch_upstream_remote(branch) {
+        Ok(remote) => match remote.as_str() {
+            Ok(name) => Ok(Some(name.to_owned())),
+            Err(_) => Ok(None),
+        },
+        Err(error) if UNUSABLE_REMOTE.contains(&error.code()) => Ok(None),
         Err(error) => Err(failed(error)),
     }
 }
 
-fn base_remote(repository: &Repository) -> Result<Option<String>, Error> {
-    if let Some(name) = upstream_remote(repository)? {
-        return Ok(Some(name));
-    }
+fn base_remote(repository: &Repository) -> Result<BaseRemote, Error> {
     let failed = |error| git_err(RESOLVE_OPERATION, error);
-    let names = repository.remotes().map_err(failed)?;
-    let mut all = Vec::with_capacity(names.len());
-    for name in names.iter() {
-        all.push(name.map_err(failed)?.to_owned());
+    let listed = repository.remotes().map_err(failed)?;
+    let Ok(mut names) = listed.iter().collect::<Result<Vec<&str>, _>>() else {
+        return Ok(BaseRemote::Unchosen(Vec::new()));
+    };
+    let config = repository.config().map_err(failed)?;
+    names.retain(|name| {
+        let marker = format!("remote.{name}.{PULL_REQUEST_REMOTE_KEY}");
+        !matches!(config.get_bool(&marker), Ok(true))
+    });
+    let chosen = upstream_remote(repository)?
+        .filter(|upstream| names.contains(&upstream.as_str()))
+        .or_else(|| names.contains(&DEFAULT_REMOTE).then(|| DEFAULT_REMOTE.to_owned()))
+        .or_else(|| match names.as_slice() {
+            [only] => Some((*only).to_owned()),
+            _ => None,
+        });
+    Ok(match chosen {
+        Some(name) => BaseRemote::Chosen(name),
+        None => BaseRemote::Unchosen(names.into_iter().map(str::to_owned).collect()),
+    })
+}
+
+fn remote_address(repository: &Repository, name: &str) -> Result<Option<String>, Error> {
+    let remote = match repository.find_remote(name) {
+        Ok(remote) => remote,
+        Err(error) if UNUSABLE_REMOTE.contains(&error.code()) => return Ok(None),
+        Err(error) => return Err(git_err(RESOLVE_OPERATION, error)),
+    };
+    let Ok(url) = fetch_url(&remote) else {
+        return Ok(None);
+    };
+    if scp_hides_password(url) {
+        return Ok(None);
     }
-    if all.iter().any(|name| name == DEFAULT_REMOTE) {
-        return Ok(Some(DEFAULT_REMOTE.to_owned()));
-    }
-    Ok(match all.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
+    Ok(match filesystem_location(url, Some(remote_base(repository))) {
+        Some(path) => folder_address(&path),
+        None => Some(address_without_secrets(url)),
     })
 }
 
@@ -71,47 +113,46 @@ fn lexical(path: &Path) -> PathBuf {
     normal
 }
 
-fn folder_address(path: &Path) -> Result<String, Error> {
+fn folder_address(path: &Path) -> Option<String> {
     let real = match path.canonicalize() {
         Ok(real) => real,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            lexical(path)
-        }
-        Err(error) => return Err(repository_directory_error(path, error)),
+        Err(error) if MISSING_FOLDER.contains(&error.kind()) => lexical(path),
+        Err(_) => return None,
     };
-    real.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::RepositoryPathUnavailable { path: real.clone() })
+    real.to_str().map(str::to_owned)
 }
 
 pub(super) fn address_base(repository: &Repository) -> Result<Option<String>, Error> {
-    let Some(name) = base_remote(repository)? else {
-        return Ok(None);
-    };
-    let remote = match repository.find_remote(&name) {
-        Ok(remote) => remote,
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
-        Err(error) => return Err(git_err(RESOLVE_OPERATION, error)),
-    };
-    let url = fetch_url(&remote)?;
-    match filesystem_remote_path(url, Some(remote_base(repository)))? {
-        Some(path) => folder_address(&path).map(Some),
-        None => Ok(Some(address_without_secrets(url))),
+    match base_remote(repository)? {
+        BaseRemote::Chosen(name) => remote_address(repository, &name),
+        BaseRemote::Unchosen(_) => Ok(None),
     }
 }
 
-pub(super) fn resolved_address(repository: &Repository, written: &str) -> Result<CloneUrl, Error> {
-    let base = if is_relative_address(written) { address_base(repository)? } else { None };
-    resolve_address(base.as_deref(), written)
+fn required_base(repository: &Repository) -> Result<Option<String>, Error> {
+    match base_remote(repository)? {
+        BaseRemote::Chosen(name) => remote_address(repository, &name),
+        BaseRemote::Unchosen(names) if names.is_empty() => Ok(None),
+        BaseRemote::Unchosen(names) => Err(Error::Validation {
+            reason: format!(
+                "{NO_REMOTE_FOR_RELATIVE_ADDRESS}; {POSSIBLE_REMOTES}: {}",
+                names.join(", ")
+            ),
+        }),
+    }
+}
+
+pub(super) fn recorded_address(repository: &Repository, written: &str) -> Result<String, Error> {
+    let base = if is_relative_address(written) { required_base(repository)? } else { None };
+    resolve_recorded(base.as_deref(), written)
+}
+
+pub(super) fn typed_address(repository: &Repository, written: &str) -> Result<CloneUrl, Error> {
+    CloneUrl::try_from(recorded_address(repository, written)?)
 }
 
 pub fn submodule_address(repo_path: &str, written: &str) -> Result<CloneUrl, Error> {
-    resolved_address(&open_repository(repo_path)?, written)
+    typed_address(&open_repository(repo_path)?, written)
 }
 
 pub fn submodule_fetch_source(repo_path: &str, path: &str) -> Result<String, Error> {
@@ -130,17 +171,17 @@ fn canonical_folder(address: &str) -> Result<Option<PathBuf>, Error> {
     path.canonicalize().map(Some).map_err(|error| repository_directory_error(&path, error))
 }
 
-pub(super) fn pinned(pin: Option<&str>, resolved: CloneUrl) -> Result<CloneUrl, Error> {
+pub(super) fn pinned(pin: Option<&str>, resolved: String) -> Result<String, Error> {
     let Some(pin) = pin else {
         return Ok(resolved);
     };
-    if pin == resolved.as_str() {
+    if pin == resolved {
         return Ok(resolved);
     }
     if let Some(shown) = canonical_folder(pin)?
-        && canonical_folder(resolved.as_str())? == Some(shown)
+        && canonical_folder(&resolved)? == Some(shown)
     {
-        return CloneUrl::try_from(pin.to_owned());
+        return Ok(pin.to_owned());
     }
     Err(Error::Validation { reason: ADDRESS_CHANGED.to_owned() })
 }
@@ -224,11 +265,7 @@ pub(super) fn publish_url(
         .map_err(failed)?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?
         .to_owned();
-    let resolved = resolved_submodule_url(repository, submodule)?;
-    let resolved = match pin {
-        Some(pin) => pinned(Some(pin), CloneUrl::try_from(resolved)?)?.as_str().to_owned(),
-        None => resolved,
-    };
+    let resolved = pinned(pin, resolved_submodule_url(repository, submodule)?)?;
     let workdir = canonical_workdir(repository)?;
     let relative = is_relative_address(&written);
     if relative {

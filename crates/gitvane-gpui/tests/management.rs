@@ -751,6 +751,7 @@ fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
                 .collect(),
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         })
     };
     let mut model = submodule_model(SubmodulePresence::Present);

@@ -8,7 +8,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
     LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleHead, SubmoduleListing,
-    SubmoduleMetadata, SubmoduleUrlScheme, is_relative_address, resolve_address,
+    SubmoduleMetadata, SubmoduleUrlScheme, is_relative_address, resolve_address, resolve_recorded,
 };
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -309,10 +309,8 @@ async fn listing(target: &Target, command: &'static str) -> Result<SubmoduleList
     Ok(listing.clone())
 }
 
-fn announce(base: Option<&str>, written: &str) -> Result<String, Failure> {
-    let resolved = resolve_address(base, written)?;
-    eprintln!("{RESOLVED_ADDRESS}: {}", crate::output::terminal_safe_field(resolved.as_str()));
-    Ok(resolved.as_str().to_owned())
+fn announce(resolved: &str) {
+    eprintln!("{RESOLVED_ADDRESS}: {}", crate::output::terminal_safe_field(resolved));
 }
 
 async fn announce_resolved(
@@ -323,8 +321,12 @@ async fn announce_resolved(
     if !is_relative_address(written) {
         return Ok(None);
     }
-    let listing = listing(target, command).await?;
-    announce(listing.address_base.as_deref(), written).map(Some)
+    let Some(base) = listing(target, command).await?.address_base else {
+        return Ok(None);
+    };
+    let resolved = String::from(resolve_address(Some(&base), written)?);
+    announce(&resolved);
+    Ok(Some(resolved))
 }
 
 async fn announce_recorded(
@@ -335,11 +337,12 @@ async fn announce_recorded(
     let submodule_path = target.subproject_path_argument(path)?;
     let listing = listing(target, command).await?;
     let recorded = listing.entries.iter().find(|entry| entry.path == submodule_path);
-    if let Some(SubmoduleMetadata::Configured { url: Some(url), .. }) =
-        recorded.map(|entry| &entry.metadata)
+    if let Some(base) = &listing.address_base
+        && let Some(SubmoduleMetadata::Configured { url: Some(url), .. }) =
+            recorded.map(|entry| &entry.metadata)
         && url.scheme == SubmoduleUrlScheme::Relative
     {
-        announce(listing.address_base.as_deref(), &url.display)?;
+        announce(&resolve_recorded(Some(base), &url.display)?);
     }
     Ok(())
 }

@@ -373,7 +373,9 @@ pub use submodule::{
     SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
 };
 
-pub use submodule_address::{address_without_secrets, is_relative_address, resolve_address};
+pub use submodule_address::{
+    address_without_secrets, is_relative_address, resolve_address, resolve_recorded,
+};
 
 pub mod subtree;
 

@@ -1,4 +1,4 @@
-use shared_types::{address_without_secrets, resolve_address};
+use shared_types::{address_without_secrets, resolve_address, resolve_recorded};
 
 const RESOLVED: [(&str, &str, &str); 9] = [
     ("https://host.test/org/app.git", "../lib.git", "https://host.test/org/lib.git"),
@@ -22,7 +22,16 @@ const REFUSED: [(&str, &str); 7] = [
     ("https://host.test/org/app.git", "../lib.git\n"),
 ];
 
-const SECRETS: [(&str, &str); 4] = [
+const RECORDED_ONLY: [(&str, &str); 5] = [
+    ("git@host.test:~user/app", "git@host.test:~user/lib"),
+    ("git@[::1]:org/app", "git@[::1]:org/lib"),
+    ("https://[::1]/org/app", "https://[::1]/org/lib"),
+    ("https://host.test/gr\u{fc}n/app", "https://host.test/gr\u{fc}n/lib"),
+    ("http://host.test/org/app", "http://host.test/org/lib"),
+];
+
+const SECRETS: [(&str, &str); 5] = [
+    ("https://host.test/a.git?token=x", "https://host.test/a.git"),
     ("https://user:token@host.test/a.git", "https://host.test/a.git"),
     ("https://token@host.test/a.git", "https://host.test/a.git"),
     ("ssh://git:password@host.test/a.git", "ssh://git@host.test/a.git"),
@@ -43,6 +52,14 @@ fn relative_addresses_that_climb_or_cannot_be_used_are_refused() {
         assert!(resolve_address(Some(base), written).is_err(), "{base} {written}");
     }
     assert!(resolve_address(None, "../lib.git").is_err());
+}
+
+#[test]
+fn a_recorded_address_keeps_what_the_typed_form_refuses() {
+    for (base, expected) in RECORDED_ONLY {
+        assert_eq!(resolve_recorded(Some(base), "../lib").unwrap(), expected);
+        assert!(resolve_address(Some(base), "../lib").is_err(), "{base}");
+    }
 }
 
 #[test]

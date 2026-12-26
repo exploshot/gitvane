@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result};
 
-use crate::remote_clone::CloneUrl;
+use crate::remote_clone::{CloneUrl, MAX_CLONE_URL_BYTES};
 
 const RELATIVE_PREFIXES: [&str; 2] = [CURRENT_PREFIX, PARENT_PREFIX];
 const CURRENT_PREFIX: &str = "./";
@@ -12,10 +12,14 @@ const SCHEME_SEPARATOR: &str = "://";
 const HOST_SEPARATOR: char = ':';
 const USERINFO_SEPARATOR: char = '@';
 const BACKSLASH: char = '\\';
+const QUERY_SEPARATOR: char = '?';
+const OPTION_PREFIX: char = '-';
+const BRACKET_OPEN: char = '[';
+const BRACKET_CLOSE: char = ']';
 const HTTP_SCHEMES: [&str; 2] = ["http", "https"];
 
-pub const NO_REMOTE_FOR_RELATIVE_ADDRESS: &str = "this address is relative and no single remote \
-     can be chosen to resolve it; set the upstream of the branch or enter the full address";
+pub const NO_REMOTE_FOR_RELATIVE_ADDRESS: &str = "this address is relative and no usable \
+     remote resolves it; set the upstream of the branch or enter the full address";
 pub const RELATIVE_ADDRESS_CLIMBS: &str =
     "this relative address climbs above the address of the remote";
 pub const RELATIVE_ADDRESS_INVALID: &str = "this relative address is not valid";
@@ -28,24 +32,32 @@ pub fn address_without_secrets(address: &str) -> String {
     let Some((scheme, rest)) = address.split_once(SCHEME_SEPARATOR) else {
         return address.to_owned();
     };
+    let rest = match rest.split_once(QUERY_SEPARATOR) {
+        Some((kept, _)) => kept,
+        None => rest,
+    };
     let (authority, path) = match rest.find(SEPARATOR) {
         Some(boundary) => rest.split_at(boundary),
         None => (rest, ""),
     };
     let Some((userinfo, host)) = authority.rsplit_once(USERINFO_SEPARATOR) else {
-        return address.to_owned();
+        return format!("{scheme}{SCHEME_SEPARATOR}{rest}");
     };
     let web = HTTP_SCHEMES.iter().any(|web| scheme.eq_ignore_ascii_case(web));
     match userinfo.split_once(HOST_SEPARATOR) {
         _ if web => format!("{scheme}{SCHEME_SEPARATOR}{host}{path}"),
         Some((user, _)) => format!("{scheme}{SCHEME_SEPARATOR}{user}@{host}{path}"),
-        None => address.to_owned(),
+        None => format!("{scheme}{SCHEME_SEPARATOR}{rest}"),
     }
 }
 
 pub fn resolve_address(base: Option<&str>, written: &str) -> Result<CloneUrl> {
+    CloneUrl::try_from(resolve_recorded(base, written)?)
+}
+
+pub fn resolve_recorded(base: Option<&str>, written: &str) -> Result<String> {
     if !is_relative_address(written) {
-        return CloneUrl::try_from(written.to_owned());
+        return Ok(written.to_owned());
     }
     if written.contains(BACKSLASH) || written.chars().any(char::is_control) {
         return Err(refused(RELATIVE_ADDRESS_INVALID));
@@ -76,7 +88,14 @@ pub fn resolve_address(base: Option<&str>, written: &str) -> Result<CloneUrl> {
     if segments.is_empty() {
         return Err(refused(RELATIVE_ADDRESS_CLIMBS));
     }
-    CloneUrl::try_from(format!("{root}{}", segments.join("/")))
+    let resolved = format!("{root}{}", segments.join("/"));
+    if resolved.len() > MAX_CLONE_URL_BYTES
+        || resolved.starts_with(OPTION_PREFIX)
+        || resolved.chars().any(char::is_control)
+    {
+        return Err(refused(RELATIVE_ADDRESS_INVALID));
+    }
+    Ok(resolved)
 }
 
 fn split_base(base: &str) -> Result<(String, &str)> {
@@ -88,8 +107,18 @@ fn split_base(base: &str) -> Result<(String, &str)> {
             rest.split_once(SEPARATOR).ok_or_else(|| refused(RELATIVE_ADDRESS_CLIMBS))?;
         return Ok((format!("{scheme}{SCHEME_SEPARATOR}{authority}/"), path));
     }
-    let (host, path) =
-        base.split_once(HOST_SEPARATOR).ok_or_else(|| refused(RELATIVE_ADDRESS_INVALID))?;
+    let bracketed = match (base.find(BRACKET_OPEN), base.find(BRACKET_CLOSE)) {
+        (Some(open), Some(close))
+            if open < close && !base[..open].contains([HOST_SEPARATOR, SEPARATOR]) =>
+        {
+            close
+        }
+        _ => 0,
+    };
+    let (address, rest) = base.split_at(bracketed);
+    let (tail, path) =
+        rest.split_once(HOST_SEPARATOR).ok_or_else(|| refused(RELATIVE_ADDRESS_INVALID))?;
+    let host = format!("{address}{tail}");
     match path.strip_prefix(SEPARATOR) {
         Some(path) => Ok((format!("{host}:/"), path)),
         None => Ok((format!("{host}:"), path)),

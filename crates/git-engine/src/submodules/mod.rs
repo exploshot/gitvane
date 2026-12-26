@@ -167,7 +167,7 @@ where
             entries: Vec::new(),
             truncation: Some(SubmoduleTruncation::MetadataBudgetExhausted),
             issues: Vec::new(),
-            address_base: None,
+            address_base: address::address_base(&open_repository(repo_path)?)?,
         }),
         outcome => outcome,
     }
@@ -980,7 +980,7 @@ fn resolved_submodule_url(
     if !is_relative_address(url) {
         return Ok(url.to_owned());
     }
-    address::resolved_address(repository, url).map(|resolved| resolved.as_str().to_owned())
+    address::recorded_address(repository, url)
 }
 
 fn child_remote_name(child: &Repository) -> Result<String, Error> {

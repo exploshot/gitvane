@@ -275,3 +275,54 @@ fn a_relative_address_stays_relative_in_the_declarations_only() {
     let child = Repository::open(parent.join(FOLDER)).unwrap();
     assert_eq!(child.find_remote("origin").unwrap().url().unwrap(), fixture.text("source"));
 }
+
+#[test]
+fn an_add_from_an_empty_repository_leaves_nothing_behind() {
+    let fixture = Fixture::new();
+    Repository::init_bare(fixture.path("empty.git")).unwrap();
+    let request = SubmoduleAddRequest {
+        url: fixture.text("empty.git"),
+        path: FOLDER.to_owned(),
+        branch: None,
+        resolved_url: None,
+    };
+
+    let added = git_engine::add_submodule(
+        &fixture.text("parent"),
+        &request,
+        &MissingCredentialSource,
+        &|_, _| Ok(()),
+        &|_| Ok(()),
+    );
+
+    assert!(added.is_err());
+    fixture.assert_nothing_left();
+    fixture.add(FOLDER, None).unwrap();
+}
+
+#[test]
+fn a_pull_request_remote_and_an_unusable_upstream_are_never_the_base() {
+    let fixture = Fixture::new();
+    let parent = fixture.parent();
+    let branch = parent.head().unwrap().shorthand().unwrap().to_owned();
+    let listed =
+        || git_engine::list_submodules(&fixture.text("parent"), || Ok(())).unwrap().address_base;
+    parent.remote("fork-owner", &fixture.text("fork/app.git")).unwrap();
+    let mut config = parent.config().unwrap();
+    config.set_bool("remote.fork-owner.gitvanePullRequest", true).unwrap();
+    config.set_str(&format!("branch.{branch}.merge"), "refs/heads/topic").unwrap();
+    config.set_str(&format!("branch.{branch}.remote"), "fork-owner").unwrap();
+    assert_eq!(listed(), None);
+
+    parent.remote("origin", &fixture.text("app.git")).unwrap();
+    assert_eq!(listed(), Some(fixture.text("app.git")));
+
+    config.set_str(&format!("branch.{branch}.remote"), &fixture.text("fork/app.git")).unwrap();
+    assert_eq!(listed(), Some(fixture.text("app.git")));
+
+    parent.remote_rename("origin", "one").unwrap();
+    parent.remote("two", &fixture.text("two.git")).unwrap();
+    assert_eq!(listed(), None);
+    let refused = git_engine::submodule_address(&fixture.text("parent"), "../source");
+    assert!(matches!(refused, Err(Error::Validation { reason }) if reason.contains("one, two")));
+}

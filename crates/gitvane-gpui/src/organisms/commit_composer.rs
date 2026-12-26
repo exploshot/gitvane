@@ -97,12 +97,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             ))
         });
     }
-    row.child(button(
-        ButtonKind::Secondary,
-        COMMIT_SUGGEST_ID,
-        copy::COMMIT_SUGGESTION_BUTTON,
-        press(move |event, window, cx| on_suggest(event, window, cx)),
-    ))
+    row.when(!state.has_applied, |row| {
+        row.child(button(
+            ButtonKind::Secondary,
+            COMMIT_SUGGEST_ID,
+            copy::COMMIT_SUGGESTION_BUTTON,
+            press(move |event, window, cx| on_suggest(event, window, cx)),
+        ))
+    })
     .when(state.has_applied, |row| {
         row.child(text_action(
             COMMIT_SUGGEST_AGAIN_ID,

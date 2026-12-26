@@ -22,9 +22,7 @@ const CHECKOUT_DIRECTORY_BLOCKED: &str = "checkout target directory contains unt
 const CHECKOUT_DIRECTORY_MODE: Mode = Mode::RWXU.union(Mode::RWXG).union(Mode::RWXO);
 const GITLINK_MODE: u32 = 0o160000;
 
-// included restricts the staged checkout to the sparse cone; an entry
-// left out of it is never staged, so it is never renamed into place.
-// NGG-4426.
+// Entries outside the sparse cone are never staged. See NGG-4426.
 pub(super) fn checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,

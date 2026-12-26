@@ -201,7 +201,7 @@ fn files(
         }
         options.pathspec(spec).map_err(failed)?;
     }
-    let diff = crate::external_filter::with_clean_filters(
+    let diff = crate::external_filter::comparing_edits(
         repo,
         crate::git_environment::GitEnvironmentPolicy::ScrubInherited,
         || repo.diff_index_to_workdir(None, Some(&mut options)).map_err(failed),

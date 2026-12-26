@@ -1092,3 +1092,23 @@ fn a_branch_with_two_upstream_branches_is_not_pulled() {
     );
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
 }
+
+#[test]
+fn an_only_smudged_lfs_file_is_not_a_local_change() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    common::lfs_smudged::commit_smudged(&repository, "data.bin");
+    let root = directory.path().to_str().unwrap();
+    assert!(!git_engine::has_tracked_changes(root).unwrap());
+    assert_eq!(git_engine::disposable_worktree_folders(root).unwrap(), Some(Vec::new()));
+}
+
+#[test]
+fn a_failing_required_filter_counts_the_file_as_edited() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    common::lfs_smudged::commit_smudged(&repository, "data.bin");
+    let mut config = repository.config().unwrap();
+    config.set_str("filter.lfs.clean", "false").unwrap();
+    assert!(git_engine::has_tracked_changes(directory.path().to_str().unwrap()).unwrap());
+}

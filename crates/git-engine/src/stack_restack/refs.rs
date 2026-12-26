@@ -682,9 +682,7 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
-// A full force checkout of HEAD writes every path, clearing the sparse
-// marks a read_tree() wipes; restrict to the tree/index diff and restore
-// the marks afterward so a sparse checkout stays sparse. NGG-4426.
+// A full force checkout would fill a sparse checkout. See NGG-4426.
 fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,

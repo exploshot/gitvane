@@ -268,14 +268,11 @@ pub(crate) fn reset_hard_affected_paths(
     // and writes the on-disk index stat cache here. See NGG-4248.
     let mut no_write = DiffOptions::new();
     no_write.update_index(false);
-    let mut dirty = diff_paths(&crate::external_filter::with_clean_filters(
-        repo,
-        environment,
-        || {
+    let mut dirty =
+        diff_paths(&crate::external_filter::comparing_edits(repo, environment, || {
             repo.diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut no_write))
                 .map_err(|err| git_err(RESET, err))
-        },
-    )?);
+        })?);
     dirty.extend(staged.iter().cloned());
     dirty.extend(resized_paths(repo, &index)?);
     dirty.extend(marked_changes(repo, &index)?);

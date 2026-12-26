@@ -1,8 +1,6 @@
 use super::*;
 
-use crate::external_filter::{
-    edited_despite_filter_failure, filtered_statuses, with_clean_filters, worktree_differs,
-};
+use crate::external_filter::{filtered_statuses, with_clean_filters, worktree_differs};
 use crate::notes_rewrite::{NotesRewrite, rewrite_notes};
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 use crate::status::SparsePatterns;
@@ -147,13 +145,13 @@ fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bo
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-    let edited = edited_despite_filter_failure(worktree_differs(
+    let edited = worktree_differs(
         repository,
         GitEnvironmentPolicy::ScrubInherited,
         REBASE_CHECKOUT_STEP,
         None,
         &mut options,
-    ))?;
+    )?;
     Ok(index_diff.deltas().len() == 0 && !edited)
 }
 

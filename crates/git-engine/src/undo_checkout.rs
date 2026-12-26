@@ -462,7 +462,7 @@ fn require_snapshot(
     {
         add_delta_paths(&mut paths, delta);
     }
-    crate::external_filter::with_clean_filters(
+    crate::external_filter::comparing_edits(
         repo,
         crate::GitEnvironmentPolicy::ScrubInherited,
         || {

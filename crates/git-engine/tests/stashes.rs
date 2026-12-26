@@ -1000,9 +1000,7 @@ fn saving_compares_filtered_files_before_their_attributes_are_reset() {
     assert_eq!(saved_in(&stash, &fixture.repository, "data.low").unwrap(), "mine\n");
 }
 
-// A re-write with the same smudged content only bumps the file's time;
-// comparing raw bytes against the stored clean blob would see it as
-// changed. See NGG-4426.
+// see NGG-4426
 #[test]
 fn saving_leaves_an_untouched_filtered_file_on_disk() {
     let fixture = Fixture::new();
@@ -1025,6 +1023,23 @@ fn saving_leaves_an_untouched_filtered_file_on_disk() {
         "{error:?}"
     );
     assert_eq!(disk(&fixture, "data.low"), "MINE\n");
+}
+
+#[test]
+fn saving_finds_nothing_in_an_only_smudged_lfs_file() {
+    let fixture = Fixture::new();
+    crate::common::lfs_smudged::commit_smudged(&fixture.repository, "data.bin");
+
+    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(disk(&fixture, "data.bin"), crate::common::lfs_smudged::CONTENT);
 }
 
 #[cfg(target_os = "macos")]

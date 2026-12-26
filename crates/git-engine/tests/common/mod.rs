@@ -4,6 +4,8 @@ pub mod bare_remote;
 pub mod git_twin;
 #[cfg(unix)]
 pub mod git_version;
+
+pub mod lfs_smudged;
 #[cfg(unix)]
 pub mod script_fixture;
 #[cfg(unix)]

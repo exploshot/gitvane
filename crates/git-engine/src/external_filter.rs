@@ -232,8 +232,8 @@ pub(crate) fn filtered_statuses<'repo>(
     operation: &'static str,
     options: &mut StatusOptions,
 ) -> Result<Statuses<'repo>, Error> {
-    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
-        repo.statuses(Some(options)).map_err(|error| git_err(operation, error))
+    comparing_edits(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(&mut *options)).map_err(|error| git_err(operation, error))
     })
 }
 
@@ -244,26 +244,26 @@ pub(crate) fn worktree_differs(
     index: Option<&Index>,
     options: &mut DiffOptions,
 ) -> Result<bool, Error> {
-    with_clean_filters(repo, environment, || {
+    comparing_edits(repo, environment, || {
         let diff = repo
-            .diff_index_to_workdir(index, Some(options))
+            .diff_index_to_workdir(index, Some(&mut *options))
             .map_err(|error| git_err(operation, error))?;
         Ok(diff.deltas().next().is_some())
     })
 }
 
-// A missing or failing required filter must never pass a file off as
-// clean: a preview counts it as edited instead of failing outright, and
-// a would-be-overwrite stays refused since "edited" never clears to run.
-// NGG-4426.
-pub(crate) fn required_filter_failed() -> bool {
-    REQUIRED_FILTER_FAILED.get()
-}
-
-pub(crate) fn edited_despite_filter_failure(result: Result<bool, Error>) -> Result<bool, Error> {
-    match result {
-        Err(_) if required_filter_failed() => Ok(true),
-        other => other,
+// A failed required filter counts its files as edited. See NGG-4426.
+pub(crate) fn comparing_edits<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    mut compare: impl FnMut() -> Result<T, Error>,
+) -> Result<T, Error> {
+    match with_clean_filters(repo, environment, &mut compare) {
+        Err(_) if REQUIRED_FILTER_FAILED.get() => {
+            cancellation()?;
+            compare()
+        }
+        compared => compared,
     }
 }
 

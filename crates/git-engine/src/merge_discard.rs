@@ -135,15 +135,10 @@ fn untouched_merge_paths(
     let mut no_write = DiffOptions::new();
     no_write.update_index(false);
     let repo_ref: &Repository = repo;
-    let edited = diff_paths(&crate::external_filter::with_clean_filters(
-        repo_ref,
-        environment,
-        || {
-            repo_ref
-                .diff_index_to_workdir(Some(&index), Some(&mut no_write))
-                .map_err(git_error)
-        },
-    )?);
+    let edited =
+        diff_paths(&crate::external_filter::comparing_edits(repo_ref, environment, || {
+            repo_ref.diff_index_to_workdir(Some(&index), Some(&mut no_write)).map_err(git_error)
+        })?);
     let resized = resized_paths(repo, &index)?;
     let marked = marked_changes(repo, &index)?;
     merged.retain(|path| ![&edited, &resized, &marked].iter().any(|paths| paths.contains(path)));

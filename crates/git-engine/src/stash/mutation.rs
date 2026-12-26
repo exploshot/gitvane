@@ -22,7 +22,7 @@ use crate::{
     checkout_filters::restoring_on_failure,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     discard::{changed_from, has_content, index_entry, marked_changes, standing},
-    external_filter::{FilterUse, with_clean_filters, with_filters},
+    external_filter::{FilterUse, filtered_statuses, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
@@ -808,8 +808,7 @@ fn require_local_changes(
         .recurse_untracked_dirs(include_untracked)
         .include_ignored(false)
         .update_index(false);
-    let statuses =
-        repo.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    let statuses = filtered_statuses(repo, operation, &mut status_options)?;
     if statuses.is_empty() {
         return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
     }

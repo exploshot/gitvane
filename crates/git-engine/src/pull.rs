@@ -655,7 +655,7 @@ pub fn disposable_worktree_folders(worktree_path: &str) -> Result<Option<Vec<Str
     }
     let mut options = StatusOptions::new();
     options.include_untracked(true).include_ignored(true).update_index(false);
-    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let listed = filtered_statuses(&repo, PULL, &mut options)?;
     let mut folders = Vec::new();
     for entry in listed.iter() {
         let path = std::str::from_utf8(entry.path_bytes())

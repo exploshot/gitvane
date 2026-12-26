@@ -4,22 +4,23 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread;
 
 use git2::{
-    Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Remote, Repository,
+    Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Repository,
     RepositoryInitOptions, Tree, TreeWalkMode,
 };
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{
-    CredentialSource, MissingCredentialSource, RemoteIntent, RepositoryCredentials,
+    CredentialSource, MissingCredentialSource, RemoteIdentity, RemoteIntent, RepositoryCredentials,
 };
 use crate::external_filter::cancellation;
 use crate::git_environment::optional_config;
 use crate::lfs_fetch::free_bytes;
-use crate::remotes::{PromisedObjects, fetch_promised_objects};
+use crate::remotes::{PromisedObjects, fetch_promised_objects, promised_fetch_url};
 use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
 
@@ -161,28 +162,87 @@ pub(crate) fn complete_trees(
     promisor.walk_trees(repo, roots, true, None).map(|_| ())
 }
 
-pub(crate) fn fetch_advertised_trees(
+pub(crate) struct PushSupply<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) source: &'a dyn CredentialSource,
+    pub(crate) tips: Vec<Oid>,
+}
+
+pub(crate) fn supplying_push<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    remote: &Remote<'_>,
-    source: &dyn CredentialSource,
-) -> Result<(), Error> {
+    push: PushSupply<'_>,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     let Some(promisor) = configured(repo, environment)? else {
-        return Ok(());
+        return run();
+    };
+    let fetch_url = promised_fetch_url(repo, &promisor.remote_name, environment)?;
+    let same_host = matches!(
+        (RemoteIdentity::parse(&fetch_url), RemoteIdentity::parse(push.url)),
+        (Ok(fetched), Ok(pushed)) if fetched == pushed
+    );
+    let normal;
+    let (source, intent) = if same_host {
+        (push.source, RemoteIntent::Push)
+    } else {
+        normal = promisor.configured_source()?;
+        (normal.as_ref(), RemoteIntent::Fetch)
     };
     let mut roots = BTreeSet::new();
-    for head in remote.list().map_err(failed)? {
-        match repo.find_object(head.oid(), None).and_then(|object| object.peel_to_commit()) {
+    for tip in push.tips {
+        match repo.find_object(tip, None).and_then(|object| object.peel_to_commit()) {
             Ok(commit) => {
                 roots.insert(commit.tree_id());
             }
-            Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::InvalidSpec) => {}
+            Err(error)
+                if matches!(
+                    error.code(),
+                    ErrorCode::NotFound | ErrorCode::InvalidSpec | ErrorCode::Peel
+                ) => {}
             Err(error) => return Err(failed(error)),
         }
     }
     let cancelled = || cancellation().is_err();
-    let demand = Demand { source, intent: RemoteIntent::Push, cancelled: &cancelled };
-    promisor.walk_trees(repo, roots, false, Some(&demand)).map(|_| ())
+    let demand = Demand { source, intent, cancelled: &cancelled };
+    promisor.walk_trees(repo, roots, false, Some(&demand))?;
+    let (request, requests) = mpsc::channel::<Oid>();
+    let (reply, replies) = mpsc::channel::<Result<(), Error>>();
+    let link = Mutex::new((request, replies));
+    let remote_name = promisor.remote_name.clone();
+    let odb = repo.odb().map_err(failed)?;
+    odb.set_missing_object_callback(move |oid| {
+        let unavailable = || missing(oid, &remote_name, STATE_UNAVAILABLE.to_owned());
+        let outcome = match link.lock() {
+            Ok(link) => match link.0.send(oid).map(|()| link.1.recv()) {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(_)) | Err(_) => Err(unavailable()),
+            },
+            Err(_) => Err(unavailable()),
+        };
+        match outcome {
+            Ok(()) => true,
+            Err(refusal) => {
+                REFUSED.set(Some((oid.to_string(), refusal)));
+                false
+            }
+        }
+    })
+    .map_err(failed)?;
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let cancelled = || cancellation().is_err();
+            let demand = Demand { source, intent, cancelled: &cancelled };
+            for oid in requests {
+                if reply.send(promisor.fetch(&[oid], Some(&demand))).is_err() {
+                    break;
+                }
+            }
+        });
+        let outcome = run();
+        odb.set_missing_object_callback(|_| false).map_err(failed)?;
+        outcome
+    })
 }
 
 pub(crate) fn fetch_listed(

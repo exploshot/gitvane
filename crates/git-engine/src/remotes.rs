@@ -18,6 +18,7 @@ use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::partial_history::complete_from_local;
+use crate::promisor::{PushSupply, refused_object, supplying_push};
 use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
@@ -1458,6 +1459,18 @@ pub(crate) struct PromisedObjects<'a> {
     pub(crate) wanted: &'a [Oid],
 }
 
+pub(crate) fn promised_fetch_url(
+    repo: &Repository,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let directory = remote_base(repo)
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+    let remote_name = validated_remote_name(remote_name)?;
+    effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)
+}
+
 pub(crate) fn fetch_promised_objects(
     request: &PromisedObjects<'_>,
     source: &dyn CredentialSource,
@@ -1466,11 +1479,7 @@ pub(crate) fn fetch_promised_objects(
 ) -> Result<(), Error> {
     let PromisedObjects { repo, quarantine, environment, wanted, .. } = *request;
     let remote_name = validated_remote_name(request.remote_name)?;
-    let directory = remote_base(repo)
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
-    let url =
-        effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)?;
+    let url = promised_fetch_url(repo, &remote_name, environment)?;
     if let Some(path) = filesystem_remote_path(&url, Some(remote_base(repo)))? {
         return pack_local_objects(&path, request, cancelled);
     }
@@ -2397,102 +2406,107 @@ fn push_named_branch_with_checkpoint(
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
-    crate::promisor::fetch_advertised_trees(&repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
-    let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
-    let content = lfs_push::LfsPush {
-        remote_name: Some(&remote_name),
-        url: &session.url,
-        destination_ref: &destination_ref,
-        tip: local_oid,
-        advertised: advertised_oid,
-        allowed: target.lfs_allowed,
-        environment,
-    };
-    let (unsent, unchecked) = match target.skip_lfs_push {
-        true => (None, None),
-        false => lfs_push::upload_before_push(&repo, &content, &asked)?,
-    };
-    let unsent = match unsent {
-        Some(unsent) if target.no_verify || !pre_push_hook::calls_git_lfs(&repo, environment)? => {
-            return Err(unsent.refusal(&content));
-        }
-        unsent => unsent,
-    };
-    let warning = if target.no_verify {
-        None
-    } else {
-        pre_push_hook::run(
-            &repo,
-            environment,
-            &remote_name,
-            &session.url,
-            pre_push_hook::PushRefs {
-                skip_lfs_push: target.skip_lfs_push,
-                local_ref: Some(&hook_ref),
-                local_oid: Some(local_oid),
-                remote_ref: &destination_ref,
-                remote_oid: advertised_oid,
-            },
-        )?
-    };
-    if let Some(unsent) = unsent {
-        unsent.checked_after_hook(&content, &asked)?;
-    }
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
     let reporting = Cell::new(true);
-    let push_result = {
-        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
-        callbacks.push_transfer_progress(|current, total, bytes| {
-            tracing::debug!(current, total, bytes, "push transfer progress");
-            if reporting.get()
-                && let Err(error) = progress(
-                    current.min(u32::MAX as usize) as u32,
-                    Some(total.min(u32::MAX as usize) as u32),
-                )
+    let supply = PushSupply { url: &effective_url, source, tips: advertised_tips(&remote)? };
+    let (push_result, warning, unchecked) = supplying_push(&repo, environment, supply, || {
+        let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+        let content = lfs_push::LfsPush {
+            remote_name: Some(&remote_name),
+            url: &session.url,
+            destination_ref: &destination_ref,
+            tip: local_oid,
+            advertised: advertised_oid,
+            allowed: target.lfs_allowed,
+            environment,
+        };
+        let (unsent, unchecked) = match target.skip_lfs_push {
+            true => (None, None),
+            false => lfs_push::upload_before_push(&repo, &content, &asked)?,
+        };
+        let unsent = match unsent {
+            Some(unsent)
+                if target.no_verify || !pre_push_hook::calls_git_lfs(&repo, environment)? =>
             {
-                reporting.set(false);
-                tracing::warn!(%error, "push progress is no longer reported");
+                return Err(unsent.refusal(&content));
             }
-        });
-        callbacks.push_negotiation(|updates| {
-            let observed = updates
-                .iter()
-                .find(|update| update.dst_refname_bytes() == destination_ref.as_bytes())
-                .map(|update| update.src())
-                .filter(|oid| !oid.is_zero());
-            let result = if target.expected_oid.is_some() && observed != target.expected_oid {
-                Err(overwrite_refusal(observed))
-            } else {
-                checkpoint(TransportCheckpointPhase::PushBeforeUpload)
-                    .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
-            };
-            match result {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    *checkpoint_failure.borrow_mut() = Some(error);
-                    Err(git2::Error::from_str("transport checkpoint refused"))
-                }
-            }
-        });
-        callbacks.push_update_reference(|ref_name, status| {
-            if let Some(status) = status {
-                if ref_name == destination_ref
-                    && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)
+            unsent => unsent,
+        };
+        let warning = if target.no_verify {
+            None
+        } else {
+            pre_push_hook::run(
+                &repo,
+                environment,
+                &remote_name,
+                &session.url,
+                pre_push_hook::PushRefs {
+                    skip_lfs_push: target.skip_lfs_push,
+                    local_ref: Some(&hook_ref),
+                    local_oid: Some(local_oid),
+                    remote_ref: &destination_ref,
+                    remote_oid: advertised_oid,
+                },
+            )?
+        };
+        if let Some(unsent) = unsent {
+            unsent.checked_after_hook(&content, &asked)?;
+        }
+        let push_result = {
+            let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
+            callbacks.push_transfer_progress(|current, total, bytes| {
+                tracing::debug!(current, total, bytes, "push transfer progress");
+                if reporting.get()
+                    && let Err(error) = progress(
+                        current.min(u32::MAX as usize) as u32,
+                        Some(total.min(u32::MAX as usize) as u32),
+                    )
                 {
-                    non_fast_forward.set(true);
+                    reporting.set(false);
+                    tracing::warn!(%error, "push progress is no longer reported");
                 }
-                record_push_status(&rejections, &session.url, ref_name, status);
-            }
-            Ok(())
-        });
-        let mut options = PushOptions::new();
-        options.remote_callbacks(callbacks).proxy_options(proxy);
-        options.follow_redirects(RemoteRedirect::None);
-        remote.push(&[refspec], Some(&mut options))
-    };
+            });
+            callbacks.push_negotiation(|updates| {
+                let observed = updates
+                    .iter()
+                    .find(|update| update.dst_refname_bytes() == destination_ref.as_bytes())
+                    .map(|update| update.src())
+                    .filter(|oid| !oid.is_zero());
+                let result = if target.expected_oid.is_some() && observed != target.expected_oid {
+                    Err(overwrite_refusal(observed))
+                } else {
+                    checkpoint(TransportCheckpointPhase::PushBeforeUpload)
+                        .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
+                };
+                match result {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        *checkpoint_failure.borrow_mut() = Some(error);
+                        Err(git2::Error::from_str("transport checkpoint refused"))
+                    }
+                }
+            });
+            callbacks.push_update_reference(|ref_name, status| {
+                if let Some(status) = status {
+                    if ref_name == destination_ref
+                        && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)
+                    {
+                        non_fast_forward.set(true);
+                    }
+                    record_push_status(&rejections, &session.url, ref_name, status);
+                }
+                Ok(())
+            });
+            let mut options = PushOptions::new();
+            options.remote_callbacks(callbacks).proxy_options(proxy);
+            options.follow_redirects(RemoteRedirect::None);
+            remote.push(&[refspec], Some(&mut options))
+        };
+        Ok((push_result, warning, unchecked))
+    })?;
     let checkpoint_failure = checkpoint_failure.into_inner();
     if let Some(error) = checkpoint_failure {
         session.release()?;
@@ -2514,6 +2528,9 @@ fn push_named_branch_with_checkpoint(
         }
     }
     if let Err(err) = push_result {
+        if let Some(refusal) = refused_object(&err) {
+            return Err(refusal);
+        }
         if err.code() == ErrorCode::NotFastForward {
             let heads = remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
             let remote_oid = advertised_ref_oid(heads, &destination_ref)?;
@@ -2555,6 +2572,11 @@ fn push_named_branch_with_checkpoint(
         remote_oid: local_oid_text,
         warnings,
     })
+}
+
+fn advertised_tips(remote: &Remote<'_>) -> Result<Vec<Oid>, Error> {
+    let heads = remote.list().map_err(|error| git_err(OP_LIST_REMOTE_HEADS, error))?;
+    Ok(heads.iter().map(RemoteHead::oid).collect())
 }
 
 fn push_short_name_destination(
@@ -2603,7 +2625,6 @@ pub(crate) fn push_commit_to_url(
             local_oid: oid_text,
         });
     }
-    crate::promisor::fetch_advertised_trees(repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let content = lfs_push::LfsPush {
         remote_name: None,
@@ -2614,23 +2635,30 @@ pub(crate) fn push_commit_to_url(
         allowed: lfs_allowed,
         environment,
     };
-    let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
-    let unchecked = lfs_push::upload_or_refuse(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
-    let push_result = {
-        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
-        callbacks.push_update_reference(|ref_name, status| {
-            if let Some(status) = status {
-                record_push_status(&rejections, &session.url, ref_name, status);
-            }
-            Ok(())
-        });
-        let mut options = PushOptions::new();
-        options.remote_callbacks(callbacks).proxy_options(proxy);
-        options.follow_redirects(RemoteRedirect::None);
-        remote.push(&[format!("{oid_text}:{destination_ref}")], Some(&mut options))
-    };
-    push_result.map_err(|err| session.error(OP_PUSH, err))?;
+    let supply = PushSupply { url, source, tips: advertised_tips(&remote)? };
+    let (push_result, unchecked) = supplying_push(repo, environment, supply, || {
+        let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+        let unchecked = lfs_push::upload_or_refuse(repo, &content, &asked)?;
+        let push_result = {
+            let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
+            callbacks.push_update_reference(|ref_name, status| {
+                if let Some(status) = status {
+                    record_push_status(&rejections, &session.url, ref_name, status);
+                }
+                Ok(())
+            });
+            let mut options = PushOptions::new();
+            options.remote_callbacks(callbacks).proxy_options(proxy);
+            options.follow_redirects(RemoteRedirect::None);
+            remote.push(&[format!("{oid_text}:{destination_ref}")], Some(&mut options))
+        };
+        Ok((push_result, unchecked))
+    })?;
+    push_result.map_err(|err| match refused_object(&err) {
+        Some(refusal) => refusal,
+        None => session.error(OP_PUSH, err),
+    })?;
     session.authenticated()?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
@@ -2929,7 +2957,6 @@ pub fn delete_remote_branch_with_checkpoint(
         return Err(refused(advertised_oid));
     }
     let expected_delete_oid = advertised_oid.ok_or_else(|| refused(None))?;
-    crate::promisor::fetch_advertised_trees(&repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,

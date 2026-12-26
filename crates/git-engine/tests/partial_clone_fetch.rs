@@ -394,6 +394,7 @@ fn contents_that_cannot_be_fetched_are_named() {
 #[test]
 fn a_treeless_clone_pushes_a_new_branch() {
     let fixture = Fixture::new();
+    git(&fixture.source(), &["tag", "-a", "-m", "tree", "tree-tag", "HEAD^{tree}"]);
     let clone = fixture.partial("tree:0");
     let target = fixture.root.path().join("push.git");
     git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&target)]);
@@ -409,6 +410,29 @@ fn a_treeless_clone_pushes_a_new_branch() {
     };
     git_engine::push_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap();
     assert_eq!(git(&target, &["rev-parse", "work"]), git(&clone, &["rev-parse", "work"]));
+}
+
+#[test]
+fn a_fork_that_is_behind_gets_what_the_clone_never_had() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let fork = fixture.root.path().join("fork.git");
+        git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&fork)]);
+        fixture.commit("docs/deep/guide.txt", "second guide\n");
+        fixture.commit("docs/deep/guide.txt", "third guide\n");
+        let clone = fixture.partial(filter);
+        git(&clone, &["remote", "set-url", "--push", "origin", text(&fork)]);
+        let between = git(&fixture.source(), &["rev-parse", "main~1:docs/deep/guide.txt"]);
+        assert!(missing(&clone).contains(&between), "{filter}");
+        let request = PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        };
+        git_engine::push_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap();
+        assert_eq!(git(&fork, &["rev-parse", "main"]), git(&clone, &["rev-parse", "main"]));
+        offline(&fork, &["fsck"]);
+    }
 }
 
 struct UserConfigSsh;

@@ -15,6 +15,7 @@ const FULL_DISK_CASE: &str = "NGG_FULL_DISK_CASE";
 const INDEX_FILLERS: usize = 600;
 const LARGE_BYTES: usize = 64 * 1024;
 const LARGE_FILE: &str = "large.bin";
+const IGNORED_FILE: &str = "local.conf";
 const FILE_SIZE_LIMIT: &str = "trap '' XFSZ; ulimit -f 16; exec \"$@\"";
 
 // NGG-4248 F5: a start checkout refused by a held index lock must leave no
@@ -178,9 +179,12 @@ fn a_switch_on_a_full_disk_puts_the_files_back(fillers: usize, large: usize) {
     git(root, &["checkout", "-qb", "target"]);
     write_file(root, FILE, "target\n");
     write_file(root, LARGE_FILE, vec![b'x'; large]);
+    write_file(root, IGNORED_FILE, "theirs\n");
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "target"]);
     git(root, &["checkout", "-q", "-"]);
+    write_file(&root.join(".git/info"), "exclude", format!("{IGNORED_FILE}\n"));
+    write_file(root, IGNORED_FILE, "mine\n");
 
     let test = test_support::test_process(&test_support::this_test());
     let output = std::process::Command::new("sh")
@@ -194,4 +198,5 @@ fn a_switch_on_a_full_disk_puts_the_files_back(fillers: usize, large: usize) {
     test_support::assert_one_test_ran(&output);
     assert_eq!(std::fs::read_to_string(root.join(FILE)).unwrap(), "base\n");
     assert_eq!(git(root, &["status", "--porcelain"]), "");
+    assert_eq!(std::fs::read_to_string(root.join(IGNORED_FILE)).unwrap(), "mine\n");
 }

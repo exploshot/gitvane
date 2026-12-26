@@ -869,8 +869,12 @@ pub(crate) fn run_safe_checkout(
         }
         true
     });
+    let restorable = match baseline {
+        Some(baseline) => restorable_paths(repo, baseline, paths)?,
+        None => Vec::new(),
+    };
     let mut writing = false;
-    checkout.progress(|_, _, _| writing = true);
+    checkout.progress(|_, _, total| writing |= total > 0);
     let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
         .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
@@ -879,7 +883,9 @@ pub(crate) fn run_safe_checkout(
         Err(_) if !conflicting.is_empty() => refuse_if_any(conflicting),
         Err(error) => {
             let put_back = match baseline {
-                Some(baseline) if writing => put_back_paths(repo, baseline, target, paths),
+                Some(baseline) if writing && !restorable.is_empty() => {
+                    put_back_paths(repo, baseline, target, &restorable)
+                }
                 _ => Ok(()),
             };
             Err(crate::worktrees::with_rollback(git_err(OPERATION, error), put_back))
@@ -887,7 +893,26 @@ pub(crate) fn run_safe_checkout(
     }
 }
 
-// Writing starts after no path conflicted, so each held its baseline.
+// A file that is there but not in the baseline may be an ignored one of the
+// person. NGG-4426.
+fn restorable_paths(
+    repo: &Repository,
+    baseline: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<Vec<Vec<u8>>, Error> {
+    let root = workdir_path(repo)?;
+    let mut restorable = Vec::new();
+    for path in paths {
+        let native = Path::new(OsStr::from_bytes(path));
+        if optional_tree_entry(baseline, native)?.is_some()
+            || present(&Path::new(&root).join(native))?.is_none()
+        {
+            restorable.push(path.clone());
+        }
+    }
+    Ok(restorable)
+}
+
 fn put_back_paths(
     repo: &Repository,
     baseline: &Tree<'_>,

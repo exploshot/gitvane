@@ -1116,7 +1116,9 @@ fn effective_marker_size(
     sources: &Sources<'_>,
 ) -> Result<u16, Error> {
     let base = marker_size_for(ctx.repo, path)?;
-    Ok(base + MARKER_SIZE_DEPTH_STEP * ctx.depth + u16::from(sources.nested))
+    Ok(base
+        .saturating_add(MARKER_SIZE_DEPTH_STEP.saturating_mul(ctx.depth))
+        .saturating_add(u16::from(sources.nested)))
 }
 
 fn renormalized(ctx: &MergeContext<'_>, path: &[u8], bytes: Vec<u8>) -> Result<Vec<u8>, Error> {

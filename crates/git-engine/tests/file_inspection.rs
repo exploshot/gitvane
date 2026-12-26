@@ -186,7 +186,7 @@ fn a_name_that_is_not_utf8_stays_in_the_file_list_under_its_identity() {
     let listed = git_engine::list_files(temp.path().to_str().unwrap(), None, &[]).unwrap();
 
     assert_eq!(listed, [NEW_PATH, "git-raw-path:626164ff2e747874"]);
-    assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some("bad\u{fffd}.txt"));
+    assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some(r"bad\xff.txt"));
 }
 
 #[test]

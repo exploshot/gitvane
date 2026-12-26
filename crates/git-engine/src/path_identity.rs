@@ -35,7 +35,18 @@ pub fn readable_path(identity: &str) -> Option<String> {
         .starts_with(RAW_PATH_PREFIX)
         .then(|| decode(identity).ok())
         .flatten()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map(|bytes| visible(&bytes))
+}
+
+fn visible(bytes: &[u8]) -> String {
+    bytes
+        .utf8_chunks()
+        .map(|chunk| {
+            let shown: String =
+                chunk.invalid().iter().map(|byte| format!("\\x{byte:02x}")).collect();
+            format!("{}{shown}", chunk.valid())
+        })
+        .collect()
 }
 
 pub fn marked_name(name: &str) -> String {

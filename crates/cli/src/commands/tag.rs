@@ -97,7 +97,14 @@ async fn delete(
         None => KEPT_AT_REMOTES.to_owned(),
     };
     let loss = loss_text(target, DestructiveOperation::DeleteTag { name: name.clone() }).await;
-    let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
+    let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await.map_err(
+        |failure| match failure {
+            Failure::Local(error) => {
+                Failure::LocalWithWarning { error: Box::new(error), warning: note.clone() }
+            }
+            other => other,
+        },
+    )?;
     expect_mutation!(&result, DeleteTag(_), DELETE_COMMAND);
     let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
     Ok(output.with_warning(Some(format!("{loss}\n{note}"))))

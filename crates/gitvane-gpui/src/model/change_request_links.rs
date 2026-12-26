@@ -100,9 +100,13 @@ impl LinkState {
     }
 }
 
+fn code_mark(text: &str) -> Option<usize> {
+    text.match_indices(CODE_MARK).map(|(at, _)| at).find(|at| !text[..*at].ends_with(ESCAPE))
+}
+
 fn link_line(line: &str, urls: &ReferenceUrls, state: &mut LinkState, linked: &mut String) {
     let mut rest = line;
-    while let Some(open) = rest.find(CODE_MARK) {
+    while let Some(open) = code_mark(rest) {
         let Some((prose, code)) = rest.split_at_checked(open) else {
             break;
         };

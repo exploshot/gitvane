@@ -55,3 +55,12 @@ fn pull_request_number_in_a_description_becomes_a_link() {
         "Follows up on [#5209](https://github.com/owner/repository/issues/5209) today"
     );
 }
+
+#[test]
+fn an_escaped_backtick_does_not_start_code() {
+    let urls = ReferenceUrls::new(ProviderKind::GitHub, "https://github.com/owner/repository");
+
+    let linked = link_references(r"- tick \` (#5209)", Some(&urls));
+
+    assert_eq!(linked, r"- tick \` ([#5209](https://github.com/owner/repository/issues/5209))");
+}

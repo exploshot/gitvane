@@ -48,9 +48,9 @@ where
             .diff_tree_to_tree(previous.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
         let added = diff.deltas().filter(|delta| delta.status() == git2::Delta::Added).count();
-        if added <= MAX_RENAME_ADDED_FILES {
-            crate::diff::detect_tree_renames(&mut diff)?;
-        }
+        let mut renames = git2::DiffFindOptions::new();
+        renames.renames(true).exact_match_only(added > MAX_RENAME_ADDED_FILES);
+        diff.find_similar(Some(&mut renames)).map_err(|error| git_err(OPERATION, error))?;
         let stats = diff.stats().map_err(|error| git_err(OPERATION, error))?;
         let additions = u64::try_from(stats.insertions())
             .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_owned() })?;

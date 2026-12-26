@@ -87,6 +87,10 @@ pub const REVIEW_PENDING_DISCARD_CONFIRM: &str = "Confirm discard";
 pub const REVIEW_UNSENT_COMMIT_MESSAGE: &str = "Commit message";
 pub const REVIEW_UNSENT_ISSUE_COMMENT: &str = "Issue comment";
 pub const REVIEW_UNSENT_AGENT_TASK: &str = "Agent task";
+pub const REVIEW_UNSENT_FLOW_TEXT: &str = "Flow text";
+pub const REVIEW_UNSENT_NEW_PULL_REQUEST: &str = "New pull request";
+pub const REVIEW_UNSENT_MESSAGE_REWRITE: &str = "Commit message rewrite";
+pub const REVIEW_UNSENT_PATCH: &str = "Pasted patch";
 pub const CONFLICT_CHOICES_LOST: &str = "Conflict choices were not kept";
 
 pub fn conflict_choices_lost(path: &str) -> String {

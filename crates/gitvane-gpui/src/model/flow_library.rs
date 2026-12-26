@@ -188,8 +188,12 @@ impl FlowLibraryModel {
     pub fn apply(&mut self, listing: FlowListing) -> Option<String> {
         if let Some(id) = listing.opened {
             let focus = self.focus;
-            self.close_new();
-            self.close_import();
+            if self.creating {
+                self.close_new();
+            }
+            if self.importing {
+                self.close_import();
+            }
             if self.holds_edits() {
                 self.focus = focus;
             } else {
@@ -1019,28 +1023,48 @@ impl FlowLibraryModel {
     }
 
     pub fn open_new(&mut self) {
-        self.close_import();
+        self.importing = false;
         self.creating = true;
         self.focus = Some(FlowField::NewName);
     }
 
     pub fn close_new(&mut self) {
-        self.creating = false;
+        self.dismiss_dialog();
         self.new_name.clear();
+    }
+
+    pub fn dismiss_dialog(&mut self) {
+        self.creating = false;
+        self.importing = false;
+        self.focus = Some(FlowField::Search);
+    }
+
+    pub fn holds_text(&self) -> bool {
+        !self.new_name.trim().is_empty()
+            || !self.import_text.trim().is_empty()
+            || self.run.holds_text()
+    }
+
+    pub fn discard_text(&mut self) {
+        self.close_new();
+        self.close_import();
+        self.discard_run();
+    }
+
+    pub fn discard_run(&mut self) {
+        self.run.discard();
         self.focus = Some(FlowField::Search);
     }
 
     pub fn open_import(&mut self) {
-        self.close_new();
-        self.import_text.clear();
+        self.creating = false;
         self.importing = true;
         self.focus = Some(FlowField::ImportText);
     }
 
     pub fn close_import(&mut self) {
-        self.importing = false;
+        self.dismiss_dialog();
         self.import_text.clear();
-        self.focus = Some(FlowField::Search);
     }
 }
 

@@ -76,7 +76,9 @@ use crate::messages::{
 };
 use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
-use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
+use crate::model::{
+    AgentMarks, ContextCommand, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan,
+};
 use crate::model::{
     AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
     CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
@@ -979,6 +981,28 @@ impl RepositoryView {
         !dirty
     }
 
+    fn unsent_work(&self) -> UnsavedWork {
+        let mut work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+        let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
+        let form = self.repository_pull_requests.local_form().holds_text();
+        let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
+        let prompts = self.context.typed_commands().map(|command| {
+            if command == ContextCommand::PastePatch {
+                copy::REVIEW_UNSENT_PATCH
+            } else {
+                copy::REVIEW_UNSENT_MESSAGE_REWRITE
+            }
+        });
+        work.hold(comment.into_iter().chain(pull_request).chain(prompts));
+        work
+    }
+
+    fn discard_form_text(&mut self) {
+        self.triage.discard_comments();
+        self.repository_pull_requests.local_form_mut().close();
+        self.context.discard_typed();
+    }
+
     pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.guard_conflicts_choices(cx) {
             self.conflicts_leave_resumes = true;
@@ -988,7 +1012,7 @@ impl RepositoryView {
     }
 
     pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
-        let clear = UnsavedWork::of_bar(self.repository_pull_requests.bar()).is_empty();
+        let clear = self.unsent_work().is_empty();
         if !clear {
             self.confirming_discard = true;
             cx.notify();
@@ -997,26 +1021,24 @@ impl RepositoryView {
     }
 
     pub fn composer_holds_text(&self) -> bool {
-        self.composer.holds_text()
-            || self.commit_suggestion.can_bring_back()
-            || self.triage.holds_comment()
+        self.composer.holds_text() || self.commit_suggestion.can_bring_back()
     }
 
     pub fn discard_typed_text(&mut self) {
         self.composer = ComposerModel::default();
         self.commit_suggestion.committed();
-        self.triage.discard_comments();
+        self.discard_form_text();
         self.issues.discard_comment_drafts();
     }
 
     pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.confirming_discard.then(|| {
-            let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
             unsent_confirmation(
-                work.names(),
+                self.unsent_work().names(),
                 Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
                     view.confirming_discard = false;
                     view.repository_pull_requests.bar_mut().discard_unsent_text();
+                    view.discard_form_text();
                     cx.emit(RepositoryEvent::Cleared);
                     cx.notify();
                 })),

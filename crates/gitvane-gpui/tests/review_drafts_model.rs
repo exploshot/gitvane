@@ -388,3 +388,17 @@ fn a_comment_left_with_escape_comes_back_and_counts_as_unsent() {
     drafts.compose(target, ComposerSurface::Diff, "head".into());
     assert_eq!(drafts.composer().unwrap().body(), "half a line comment");
 }
+
+#[test]
+fn a_new_pull_request_title_survive_escape() {
+    use gitvane_gpui::model::{LocalPullRequestField, LocalPullRequestForm};
+    let mut form = LocalPullRequestForm::default();
+    form.open();
+    form.set_text(LocalPullRequestField::Title, "half a title".into());
+    form.escape();
+    assert!(!form.is_open() && form.holds_text());
+    form.open();
+    assert_eq!(form.text(LocalPullRequestField::Title), "half a title");
+    form.close();
+    assert!(!form.holds_text());
+}

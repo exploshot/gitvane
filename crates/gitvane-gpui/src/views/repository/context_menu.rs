@@ -635,7 +635,7 @@ impl RepositoryView {
 
     pub(super) fn context_action(&mut self, action: ContextAction, cx: &mut Context<Self>) {
         match action {
-            ContextAction::Dismiss => self.context.close(),
+            ContextAction::Dismiss => self.context.dismiss(),
             ContextAction::Move(step) => {
                 let enabled = self.context_enabled();
                 self.context.step_highlight(step, &enabled);

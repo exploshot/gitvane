@@ -34,7 +34,13 @@ impl AppShell {
             .as_ref()
             .is_some_and(|agents| agents.read(cx).holds_task_text())
             .then_some(copy::REVIEW_UNSENT_AGENT_TASK);
-        UnsavedWork::of_quit(composing, issue.into_iter().chain(task).chain(panel).collect())
+        let flow = self
+            .agents
+            .as_ref()
+            .is_some_and(|agents| agents.read(cx).holds_flow_text())
+            .then_some(copy::REVIEW_UNSENT_FLOW_TEXT);
+        let lost = issue.into_iter().chain(task).chain(flow).chain(panel).collect();
+        UnsavedWork::of_quit(composing, lost)
     }
 
     pub(super) fn quit_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

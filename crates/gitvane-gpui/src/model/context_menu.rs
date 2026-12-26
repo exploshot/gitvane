@@ -1520,7 +1520,31 @@ fn head_tip(head: Option<&BranchRef>) -> Option<HeadTip> {
 #[derive(Debug, Default)]
 pub struct ContextMenu {
     open: Option<Open>,
+    held: Vec<HeldPrompt>,
     generation: u64,
+}
+
+#[derive(Debug)]
+struct HeldPrompt {
+    command: ContextCommand,
+    commit: Option<String>,
+    text: String,
+}
+
+impl Open {
+    fn commit(&self) -> Option<&str> {
+        tip(&self.target).map(|tip| tip.sha)
+    }
+
+    fn typed_prompt(&self) -> Option<(ContextCommand, &str)> {
+        let prompt = self.prompt.as_ref()?;
+        let multiline =
+            matches!(prompt.command, ContextCommand::EditMessage | ContextCommand::PastePatch);
+        let text = prompt.text.as_deref()?;
+        let changed = !text.trim().is_empty()
+            && initial_text(&self.target, prompt.command, 0).as_deref() != Some(text);
+        (multiline && changed).then_some((prompt.command, text))
+    }
 }
 
 fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
@@ -1624,7 +1648,37 @@ impl ContextMenu {
         }
     }
 
+    fn keep_typed(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        if let Some((command, text)) = open.typed_prompt() {
+            let commit = open.commit().map(str::to_owned);
+            let held = HeldPrompt { command, commit, text: text.to_owned() };
+            self.held.retain(|old| (old.command, &old.commit) != (command, &held.commit));
+            self.held.push(held);
+        }
+    }
+
+    pub fn dismiss(&mut self) {
+        self.keep_typed();
+        self.close();
+    }
+
+    pub fn typed_commands(&self) -> impl Iterator<Item = ContextCommand> {
+        let open = self.open.as_ref().and_then(Open::typed_prompt).map(|(command, _)| command);
+        self.held.iter().map(|held| held.command).chain(open)
+    }
+
+    pub fn discard_typed(&mut self) {
+        self.held.clear();
+        if self.open.as_ref().and_then(Open::typed_prompt).is_some() {
+            self.close();
+        }
+    }
+
     pub fn open(&mut self, target: ContextTarget) {
+        self.keep_typed();
         self.generation += 1;
         self.open = Some(Open {
             target,
@@ -1844,7 +1898,15 @@ impl ContextMenu {
             return Ok(None);
         };
         if !command.prompt_stages().is_empty() {
-            let text = initial_text(&open.target, command, 0);
+            let commit = open.commit();
+            let held = self
+                .held
+                .iter()
+                .position(|held| held.command == command && held.commit.as_deref() == commit);
+            let text = match held {
+                Some(index) => Some(self.held.remove(index).text),
+                None => initial_text(&open.target, command, 0),
+            };
             open.prompt = Some(Prompt { command, answers: Vec::new(), text });
             return Ok(None);
         }

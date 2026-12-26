@@ -931,6 +931,10 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn holds_flow_text(&self) -> bool {
+        self.model.holds_text()
+    }
+
     pub fn holds_task_text(&self) -> bool {
         let open = self.task.as_ref().is_some_and(|task| !task.is_pending() && task.written());
         open || self.task_drafts.holds_text()
@@ -941,6 +945,7 @@ impl AgentsView {
             self.task = None;
         }
         self.task_drafts = TaskDrafts::default();
+        self.model.discard_text();
     }
 
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
@@ -1185,7 +1190,7 @@ impl AgentsView {
             ),
             work,
             |view, execution, cx| {
-                view.model.close_run();
+                view.model.discard_run();
                 let flow_id = execution.flow_id.clone();
                 view.flow_started = true;
                 view.model.show_started(execution);
@@ -1383,7 +1388,7 @@ impl AgentsView {
             FlowAction::CloseMore => self.model.close_more(),
             FlowAction::ToggleSection(section) => self.model.toggle_section(section),
             FlowAction::OpenRun => self.edit(cx, FlowLibraryModel::open_run),
-            FlowAction::CloseRun => self.model.close_run(),
+            FlowAction::CloseRun => self.model.discard_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
             FlowAction::StartRun => self.start_run(cx),
@@ -1496,8 +1501,9 @@ impl AgentsView {
                 self.edit(cx, FlowLibraryModel::blur_step_text);
             }
             KEY_ESCAPE if self.model.run().is_open() => self.model.close_run(),
-            KEY_ESCAPE if self.model.creating() => self.model.close_new(),
-            KEY_ESCAPE if self.model.importing() => self.model.close_import(),
+            KEY_ESCAPE if self.model.creating() || self.model.importing() => {
+                self.model.dismiss_dialog();
+            }
             _ => return,
         }
         cx.notify();

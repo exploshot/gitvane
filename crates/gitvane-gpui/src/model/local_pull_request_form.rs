@@ -46,9 +46,13 @@ impl LocalPullRequestForm {
     pub fn escape(&mut self) {
         if self.menu.is_some() {
             self.menu = None;
-        } else {
-            self.close();
+        } else if !self.creating {
+            self.open = false;
         }
+    }
+
+    pub fn holds_text(&self) -> bool {
+        !self.title.trim().is_empty()
     }
 
     pub fn menu(&self) -> Option<LocalPullRequestField> {

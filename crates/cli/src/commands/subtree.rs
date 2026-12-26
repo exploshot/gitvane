@@ -128,12 +128,16 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
                 target.transport(operation, &token).await.map_err(with_push_permission)?;
             let result = &response.result;
             expect_variant!(result, TransportResult::PushSubtree(outcome), PUSH_COMMAND);
+            let warning = super::transport::merge_warnings(
+                response.warning,
+                views::unchecked_locks(&outcome.warnings),
+            );
             Ok(Output::new(
                 PUSH_COMMAND,
                 result,
                 views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, outcome),
             )?
-            .with_warning(response.warning))
+            .with_warning(warning))
         }
     }
 }

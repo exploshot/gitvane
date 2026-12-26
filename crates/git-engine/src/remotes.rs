@@ -1769,8 +1769,8 @@ fn push_named_branch_with_checkpoint(
         allowed: target.lfs_allowed,
         environment,
     };
-    let unsent = match target.skip_lfs_push {
-        true => None,
+    let (unsent, unchecked) = match target.skip_lfs_push {
+        true => (None, None),
         false => lfs_push::upload_before_push(&repo, &content, &asked)?,
     };
     let unsent = match unsent {
@@ -1901,6 +1901,7 @@ fn push_named_branch_with_checkpoint(
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
     let mut warnings: Vec<_> = warning.into_iter().collect();
+    warnings.extend(unchecked);
     if !is_tag
         && update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid).is_err()
     {
@@ -1942,7 +1943,7 @@ pub(crate) fn push_commit_to_url(
     push: DetachedPush<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<Option<shared_types::PushWarning>, Error> {
     let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
@@ -1973,7 +1974,7 @@ pub(crate) fn push_commit_to_url(
         environment,
     };
     let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
-    lfs_push::upload_or_refuse(repo, &content, &asked)?;
+    let unchecked = lfs_push::upload_or_refuse(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
@@ -1992,7 +1993,7 @@ pub(crate) fn push_commit_to_url(
     session.authenticated()?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
-        Ok(())
+        Ok(unchecked)
     } else {
         Err(Error::PushRejected { remote_name: url.to_owned(), rejections: rejected })
     }

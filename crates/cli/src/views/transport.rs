@@ -16,6 +16,7 @@ const DELETE_TITLE: &str = "Deleted remote branch";
 const DELETE_TAG_TITLE: &str = "Deleted remote tag";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
+const LOCKS_UNCHECKED: &str = "could not check locks";
 const TRACKING_REF_STALE_WARNING: &str =
     "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
 
@@ -138,6 +139,18 @@ pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
     )
 }
 
+pub fn unchecked_locks(items: &[PushWarning]) -> Option<String> {
+    items.iter().find_map(|warning| match warning {
+        PushWarning::LocksUnchecked { host: Some(host), reason } => {
+            Some(format!("{LOCKS_UNCHECKED} on {}: {}", sanitize(host), sanitize(reason)))
+        }
+        PushWarning::LocksUnchecked { host: None, reason } => {
+            Some(format!("{LOCKS_UNCHECKED}: {}", sanitize(reason)))
+        }
+        PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
+    })
+}
+
 fn warnings(items: &[PushWarning]) -> String {
     items
         .iter()
@@ -146,6 +159,7 @@ fn warnings(items: &[PushWarning]) -> String {
                 format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
             }
             PushWarning::TrackingRefStale => format!("warning: {TRACKING_REF_STALE_WARNING}\n"),
+            PushWarning::LocksUnchecked { .. } => String::new(),
         })
         .collect::<String>()
 }

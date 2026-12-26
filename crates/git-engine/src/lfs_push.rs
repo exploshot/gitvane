@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use git2::{Config, DiffOptions, ErrorCode, Object, ObjectType, Oid, Repository, Tree};
 use shared_errors::{Error, LfsDownloadRefusal, PushRejection};
-use shared_types::LfsAllowance;
+use shared_types::{LfsAllowance, PushWarning};
 
 use crate::GitEnvironmentPolicy;
 use crate::command_failure::printable;
@@ -116,10 +116,10 @@ pub(crate) fn upload_or_refuse(
     repo: &Repository,
     push: &LfsPush<'_>,
     checkpoint: Checkpoint<'_>,
-) -> Result<(), Error> {
+) -> Result<Option<PushWarning>, Error> {
     match upload_before_push(repo, push, checkpoint)? {
-        Some(unsent) => Err(unsent.refusal(push)),
-        None => Ok(()),
+        (Some(unsent), _) => Err(unsent.refusal(push)),
+        (None, unchecked) => Ok(unchecked),
     }
 }
 
@@ -127,28 +127,28 @@ pub(crate) fn upload_before_push(
     repo: &Repository,
     push: &LfsPush<'_>,
     checkpoint: Checkpoint<'_>,
-) -> Result<Option<Unsent>, Error> {
+) -> Result<(Option<Unsent>, Option<PushWarning>), Error> {
     let skips = std::env::var(SKIP_VARIABLE)
         .is_ok_and(|value| Config::parse_bool(value).is_ok_and(|skips| skips));
     if skips {
-        return Ok(None);
+        return Ok((None, None));
     }
     let found = pushed_pointers(repo, push, checkpoint)?;
     if found.pushed.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let config = repo.config().map_err(failed)?;
     let tracked = tracked_config(repo, &[])?;
     let configs = (&config, tracked.as_ref());
-    let absent = match local_destination(repo, push, configs)? {
-        Some(destination) => copied_to(repo, &destination, &found.pushed, checkpoint)?,
+    let (absent, unchecked) = match local_destination(repo, push, configs)? {
+        Some(destination) => (copied_to(repo, &destination, &found.pushed, checkpoint)?, None),
         None => match sent_to_server(repo, push, configs, &found, checkpoint)? {
-            Sent::Done(absent) => absent,
-            Sent::Not(unsent) => return Ok(Some(unsent)),
+            Sent::Done(absent, unchecked) => (absent, unchecked),
+            Sent::Not(unsent) => return Ok((Some(unsent), None)),
         },
     };
     if absent.is_empty() || allows_incomplete(&config, tracked.as_ref())? {
-        return Ok(None);
+        return Ok((None, unchecked));
     }
     Err(missing_content(push, &found.pushed, &absent))
 }
@@ -317,7 +317,7 @@ fn copied_to(
 }
 
 enum Sent {
-    Done(Vec<String>),
+    Done(Vec<String>, Option<PushWarning>),
     Not(Unsent),
 }
 
@@ -359,7 +359,7 @@ fn sent_to_server(
     }
     let objects: Vec<_> = found.pushed.values().map(|pushed| pushed.object.clone()).collect();
     match uploaded(push, &server, &objects, &found.paths, checkpoint) {
-        Ok(absent) => Ok(Sent::Done(absent)),
+        Ok((absent, unchecked)) => Ok(Sent::Done(absent, unchecked)),
         Err(error) if cannot_upload(&error) => {
             Ok(Sent::Not(Unsent { reason: error, query: Some((server, objects)) }))
         }
@@ -373,8 +373,8 @@ fn uploaded(
     objects: &[LfsObject],
     paths: &BTreeSet<PathBuf>,
     checkpoint: Checkpoint<'_>,
-) -> Result<Vec<String>, Error> {
-    refuse_locked(push, server, paths, checkpoint)?;
+) -> Result<(Vec<String>, Option<PushWarning>), Error> {
+    let unchecked = refuse_locked(push, server, paths, checkpoint)?;
     let is_cancelled = || checkpoint().is_err();
     let sent =
         with_source(&is_cancelled, |source, stopped| source.upload(server, objects, stopped));
@@ -388,7 +388,7 @@ fn uploaded(
             error => return Err(error),
         }
     }
-    Ok(absent)
+    Ok((absent, unchecked))
 }
 
 fn refuse_locked(
@@ -396,10 +396,10 @@ fn refuse_locked(
     server: &Arc<LfsServer>,
     paths: &BTreeSet<PathBuf>,
     checkpoint: Checkpoint<'_>,
-) -> Result<(), Error> {
+) -> Result<Option<PushWarning>, Error> {
     let required = server.verifies_locks();
     if required == Some(false) {
-        return Ok(());
+        return Ok(None);
     }
     let is_cancelled = || checkpoint().is_err();
     let asked = with_source(&is_cancelled, |source, stopped| {
@@ -408,11 +408,11 @@ fn refuse_locked(
     checkpoint()?;
     let locks = match asked {
         Ok(Some(locks)) => locks,
-        Ok(None) if required.is_none() => return Ok(()),
+        Ok(None) if required.is_none() => return Ok(None),
         Ok(None) => return Err(rejected(push, vec![LOCKS_UNSUPPORTED.to_owned()])),
         Err(error) if required.is_none() && is_server_answer(&error) => {
             tracing::warn!(%error, "the Git LFS locks were not checked before the push");
-            return Ok(());
+            return Ok(Some(locks_unchecked(&error)));
         }
         Err(error) => return Err(error),
     };
@@ -424,7 +424,16 @@ fn refuse_locked(
             format!("{path} is locked by {owner}")
         })
         .collect();
-    if reasons.is_empty() { Ok(()) } else { Err(rejected(push, reasons)) }
+    if reasons.is_empty() { Ok(None) } else { Err(rejected(push, reasons)) }
+}
+
+fn locks_unchecked(error: &Error) -> PushWarning {
+    match error {
+        Error::LfsDownload { host, reason } => {
+            PushWarning::LocksUnchecked { host: host.clone(), reason: reason.to_string() }
+        }
+        error => PushWarning::LocksUnchecked { host: None, reason: error.to_string() },
+    }
 }
 
 fn is_server_answer(error: &Error) -> bool {

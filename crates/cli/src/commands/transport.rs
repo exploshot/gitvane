@@ -505,7 +505,7 @@ pub async fn push_all_remotes(
     })
 }
 
-fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
+pub(super) fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),
@@ -597,6 +597,8 @@ async fn publish(
         ));
     }
     let output = Output::new(PUSH_COMMAND, result, text)?;
+    let response_warning =
+        merge_warnings(response.warning, views::unchecked_locks(&outcome.warnings));
     let upstream_warning = match upstream_warning {
         Ok(UpstreamSetupOutcome::Skipped) => None,
         Ok(UpstreamSetupOutcome::Configured(warning)) => warning,
@@ -605,11 +607,11 @@ async fn publish(
         }
         Err(failure) => {
             return Ok(output
-                .with_warning(response.warning)
+                .with_warning(response_warning)
                 .with_partial_failure(Failure::PushUpstream { source: Box::new(failure) }));
         }
     };
-    Ok(output.with_warning(merge_warnings(response.warning, upstream_warning)))
+    Ok(output.with_warning(merge_warnings(response_warning, upstream_warning)))
 }
 
 async fn set_branch_upstream_after_push(

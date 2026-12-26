@@ -174,6 +174,7 @@ pub const LFS_WORKSPACE_CHANGED_TITLE: &str = "Load large files from a new addre
 pub const LFS_WORKSPACE_CHANGED_ONCE: &str = "This permission is for one download. The remembered address stays. To use the new address with your sign-in, forget the old one in the repository settings, under General, and confirm the new one.";
 pub const LFS_CHECKOUT_CONSENT_ONCE: &str = "This permission is for one download of the files below. Nothing is remembered. Files you have changed since then are not touched.";
 pub const LFS_CHECKOUT_FAILED: &str = "Could not download the Git LFS files";
+pub const LFS_LEFT_LIST_FAILED: &str = "Could not keep the list of Git LFS files";
 
 pub fn lfs_more_files(count: usize) -> String {
     format!("and {count} more")

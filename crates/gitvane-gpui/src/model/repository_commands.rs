@@ -411,6 +411,9 @@ pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
         .map(|warning| match warning {
             PushWarning::TrackingRefStale => copy::PUSH_TRACKING_REF_STALE.to_owned(),
             PushWarning::IgnoredHook { path } => copy::push_ignored_hook(path),
+            PushWarning::LocksUnchecked { host, reason } => {
+                copy::push_locks_unchecked(host.as_deref(), reason)
+            }
         })
         .collect()
 }

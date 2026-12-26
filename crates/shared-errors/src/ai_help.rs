@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 pub enum AiHelpRefusal {
-    #[error("AI help is off; configure it with gv ai set")]
+    #[error("AI help is off")]
     Off,
     #[error("the service did not answer; make sure it is running, then try again")]
     ServiceNotRunning,
@@ -35,9 +35,7 @@ pub enum AiHelpRefusal {
     RedirectRefused,
     #[error("the request was cancelled")]
     Cancelled,
-    #[error(
-        "this address, model and account need repository consent; run gv ai consent <repository>"
-    )]
+    #[error("this address, model and account need repository consent")]
     ConsentRequired,
     #[error("consent for this repository was declined")]
     ConsentDeclined,

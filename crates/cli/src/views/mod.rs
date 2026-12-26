@@ -91,7 +91,7 @@ pub use switch::local_changes as switch_local_changes;
 pub use switch::render as switch;
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
-pub use transport::{fetch, pull, push, push_delete, push_worktree_note};
+pub use transport::{fetch, pull, push, push_delete, push_worktree_note, unchecked_locks};
 pub use undo::render as undo_steps;
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::overview as worktree_overview;

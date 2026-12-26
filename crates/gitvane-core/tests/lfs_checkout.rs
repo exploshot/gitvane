@@ -2224,3 +2224,50 @@ fn a_lock_on_a_later_page_refuses_the_push() {
     let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
     assert_eq!(body["cursor"], "more");
 }
+
+#[test]
+fn a_push_says_that_the_locks_could_not_be_checked() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let storage = format!("http://127.0.0.1:{}/objects", published.forge.port);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(500);
+        }
+        if !request.target.ends_with("/objects/batch") {
+            return Reply::status(200);
+        }
+        upload_answer(request, &storage, None)
+    });
+    let request = PushRefspecRequest {
+        skip_lfs_push: false,
+        expected_local_oid: None,
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: BRANCH.to_owned(),
+        expected_remote_oid: None,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    };
+
+    let outcome = push_refspec_with_checkpoint(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &UserSsh,
+        &|_| Ok(()),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(published.has_branch());
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, shared_types::PushWarning::LocksUnchecked { .. })),
+        "{:?}",
+        outcome.warnings
+    );
+}

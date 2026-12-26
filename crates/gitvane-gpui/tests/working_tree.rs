@@ -139,6 +139,17 @@ fn composer_refuses_when_nothing_is_staged() {
 }
 
 #[test]
+fn composer_commits_with_the_typed_author_when_git_has_none() {
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("subject".to_owned());
+    composer.focus(ComposerField::AuthorName);
+    composer.set_active_text("Ada".to_owned());
+    composer.focus(ComposerField::AuthorEmail);
+    composer.set_active_text("ada@example.test".to_owned());
+    assert!(composer.submit(1, None, Some(HEAD), MOMENT).is_ok());
+}
+
+#[test]
 fn composer_refuses_without_an_identity() {
     let mut composer = ComposerModel::default();
     composer.set_active_text("subject".to_owned());

@@ -18,6 +18,7 @@ use crate::copy;
 use crate::element_ids::SETTINGS_WIZARD_ID;
 use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
+use crate::messages::failure_detail;
 use crate::model::{
     AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
     ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
@@ -293,7 +294,7 @@ impl SettingsView {
                 copy::ACCOUNT_SIGN_IN_GROUP,
                 None,
                 copy::JOB_UNTRACKED,
-                error.to_string(),
+                failure_detail(&error),
                 cx,
             );
         }
@@ -398,7 +399,8 @@ impl SettingsView {
     ) {
         self.accounts.sign_in = None;
         self.finish_job(job, JobOutcome::Failed, cx);
-        self.report_account(copy::ACCOUNT_SIGN_IN_GROUP, None, summary, error.to_string(), cx);
+        let detail = failure_detail(&error);
+        self.report_account(copy::ACCOUNT_SIGN_IN_GROUP, None, summary, detail, cx);
         cx.notify();
     }
 
@@ -465,7 +467,7 @@ impl SettingsView {
                     copy::ACCOUNT_SIGN_IN_GROUP,
                     None,
                     copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
-                    error.to_string(),
+                    failure_detail(&error),
                     cx,
                 ),
             },
@@ -486,7 +488,7 @@ impl SettingsView {
                     copy::ACCOUNT_SIGN_IN_GROUP,
                     None,
                     copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
-                    error.to_string(),
+                    failure_detail(&error),
                     cx,
                 );
             }
@@ -527,7 +529,7 @@ impl SettingsView {
                                 copy::ACCOUNT_CONNECT_GROUP,
                                 None,
                                 summary,
-                                error.to_string(),
+                                failure_detail(&error),
                                 cx,
                             );
                         }
@@ -536,7 +538,7 @@ impl SettingsView {
                         copy::ACCOUNT_CONNECT_GROUP,
                         None,
                         failure,
-                        error.to_string(),
+                        failure_detail(&error),
                         cx,
                     ),
                 }
@@ -569,7 +571,7 @@ impl SettingsView {
                     copy::ACCOUNT_GITVANE_GROUP,
                     None,
                     copy::ACCOUNT_GITVANE_STATUS_FAILED,
-                    error.to_string(),
+                    failure_detail(&error),
                     cx,
                 ),
             },
@@ -612,7 +614,7 @@ impl SettingsView {
                     copy::ACCOUNT_GITVANE_GROUP,
                     None,
                     copy::ACCOUNT_GITVANE_FAILED,
-                    error.to_string(),
+                    failure_detail(&error),
                     cx,
                 );
                 return None;
@@ -686,7 +688,7 @@ impl SettingsView {
                         copy::ACCOUNT_GITVANE_GROUP,
                         None,
                         copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
-                        error.to_string(),
+                        failure_detail(&error),
                         cx,
                     ),
                 }
@@ -717,7 +719,7 @@ impl SettingsView {
                         copy::ACCOUNT_GITVANE_GROUP,
                         None,
                         copy::ACCOUNT_GITVANE_DISCONNECT_FAILED,
-                        error.to_string(),
+                        failure_detail(&error),
                         cx,
                     ),
                 }

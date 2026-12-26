@@ -23,6 +23,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::clone_offers_accounts;
 use gitvane_gpui::model::{RemoteHealth, TabStatus};
 use gitvane_gpui::molecules::{TabRepository, WorkspaceTab, workspace_tab};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -44,6 +45,7 @@ use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
     CloneUrl, RemoteCloneRequest,
 };
+use shared_types::remote_clone::{CloneFailure, CloneTransport};
 use shared_types::{BranchRef, RepositoryStatus, WorkspaceSession, WorkspaceTab as SessionTab};
 use shell_support::RepositoryParts;
 use store::SqlStore;
@@ -830,4 +832,11 @@ fn without_an_account_the_queue_footer_offers_to_connect_one() {
         support::bounds(window, QUEUE_CONNECT_ID.to_owned()).is_some()
     });
     assert!(offered, "no connect action in the queue footer");
+}
+
+#[test]
+fn a_rejected_ssh_key_offers_no_accounts() {
+    let rejected = CloneFailure::AuthenticationRejected;
+    assert!(clone_offers_accounts(rejected, CloneTransport::Https));
+    assert!(!clone_offers_accounts(rejected, CloneTransport::Ssh));
 }

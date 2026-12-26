@@ -15,6 +15,7 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
+use shared_types::remote_clone::CloneFailure;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 
@@ -668,6 +669,10 @@ pub fn cloned_remote_uri(
     destination: &CloneDestination,
 ) -> Result<String> {
     remote_open_uri(host, port, destination.as_str(), user, destination.final_segment())
+}
+
+pub fn clone_offers_accounts(failure: CloneFailure, transport: CloneTransport) -> bool {
+    failure == CloneFailure::AuthenticationRejected && transport != CloneTransport::Ssh
 }
 
 pub fn default_clone_folder(last_used: Option<&str>) -> Result<String> {

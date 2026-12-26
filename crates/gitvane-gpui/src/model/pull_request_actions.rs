@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::mem::{Discriminant, discriminant};
 
 use shared_errors::{Error, Result};
@@ -46,7 +46,7 @@ impl PullRequestControl {
             Self::MarkReady => row.is_open() && row.detail.draft,
             Self::ConvertToDraft => row.is_open() && !row.detail.draft,
             Self::Checkout => row.is_open(),
-            Self::Review => row.is_open() && !row.viewer.authored,
+            Self::Review => row.is_open(),
             Self::RerunChecks => row.detail.unsuccessful_checks.is_some_and(|count| count > 0),
         }
     }
@@ -137,12 +137,35 @@ pub struct PullRequestCheckoutTarget {
     pub expected_head: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CommentDraftKey {
+    connection_id: String,
+    repository_remote_id: String,
+    number: u64,
+}
+
+impl CommentDraftKey {
+    pub fn of(row: &PullRequestRowView) -> Self {
+        Self {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedComment {
+    pub key: CommentDraftKey,
+    pub body: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum PullRequestCommand {
     Action(ProviderPullRequestActionRequest),
     Checkout(PullRequestCheckoutTarget),
     Review(Box<ReviewCommand>),
-    Comment(ProviderIssueCommentRequest),
+    Comment { draft_key: CommentDraftKey, request: ProviderIssueCommentRequest },
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +176,15 @@ pub struct ReviewCommand {
 }
 
 impl PullRequestCommand {
+    pub fn posted_comment(&self) -> Option<PostedComment> {
+        match self {
+            Self::Comment { draft_key, request } => {
+                Some(PostedComment { key: draft_key.clone(), body: request.body.clone() })
+            }
+            Self::Action(_) | Self::Checkout(_) | Self::Review(_) => None,
+        }
+    }
+
     pub fn job_label(&self) -> &'static str {
         match self {
             Self::Action(request) => match request.action {
@@ -174,7 +206,7 @@ impl PullRequestCommand {
             },
             Self::Checkout(_) => copy::JOB_PR_CHECKOUT,
             Self::Review(_) => copy::JOB_SUBMITTING_REVIEW,
-            Self::Comment(_) => copy::JOB_PR_COMMENT,
+            Self::Comment { .. } => copy::JOB_PR_COMMENT,
         }
     }
 
@@ -201,7 +233,7 @@ impl PullRequestCommand {
             },
             Self::Checkout(_) => copy::PR_CHECKOUT_FAILED,
             Self::Review(_) => copy::REVIEW_SUBMIT_FAILED,
-            Self::Comment(_) => copy::PR_COMMENT_FAILED,
+            Self::Comment { .. } => copy::PR_COMMENT_FAILED,
         }
     }
 }
@@ -284,15 +316,8 @@ pub fn control_block(
                 row.detail.checks_block
             }
         }),
-        PullRequestControl::Review => write_block(row, bar).or_else(|| {
-            if !row.is_open() {
-                Some(copy::REVIEW_VERDICT_NOT_OPEN)
-            } else if row.viewer.authored {
-                Some(copy::PR_ACTION_OWN_PULL_REQUEST)
-            } else {
-                None
-            }
-        }),
+        PullRequestControl::Review => write_block(row, bar)
+            .or_else(|| (!row.is_open()).then_some(copy::REVIEW_VERDICT_NOT_OPEN)),
         PullRequestControl::Close => {
             write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
         }
@@ -335,6 +360,9 @@ pub fn verdict_control_block(
     bar: &PullRequestBarView,
 ) -> Option<&'static str> {
     control_block(PullRequestControl::Review, row, bar).or_else(|| {
+        if row.viewer.authored && verdict != ReviewVerdict::Comment {
+            return Some(copy::PR_ACTION_OWN_PULL_REQUEST);
+        }
         verdict_block(verdict, row.is_open(), Some(offered_verdicts(row.provider_kind)))
     })
 }
@@ -428,9 +456,8 @@ pub struct PullRequestBarState {
     reviewer_draft: String,
     label_draft: String,
     adding_label: bool,
-    comment_draft: String,
-    comment_key: String,
-    posting_comment: Option<String>,
+    comment_drafts: HashMap<CommentDraftKey, String>,
+    posting_comments: HashSet<CommentDraftKey>,
     reviewer_pool: ReviewerPool,
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
@@ -472,11 +499,13 @@ impl PullRequestBarState {
         *self = Self {
             revision: self.revision.wrapping_add(1),
             reviewer_revision: self.reviewer_revision.wrapping_add(1),
+            comment_drafts: std::mem::take(&mut self.comment_drafts),
+            posting_comments: std::mem::take(&mut self.posting_comments),
             ..Self::default()
         };
     }
 
-    pub fn finish(&mut self, delivered: bool) -> bool {
+    pub fn finish(&mut self, delivered: bool, posted: Option<&PostedComment>) -> bool {
         self.busy = false;
         if delivered {
             self.target = None;
@@ -488,14 +517,19 @@ impl PullRequestBarState {
         if delivered && self.adding_label {
             self.label_draft.clear();
         }
-        let posted = delivered && self.posting_comment.is_some();
-        if posted && self.posting_comment.as_ref() == Some(&self.comment_key) {
-            self.comment_draft.clear();
+        if let Some(comment) = posted {
+            self.posting_comments.remove(&comment.key);
+            let unchanged = self
+                .comment_drafts
+                .get(&comment.key)
+                .is_some_and(|draft| draft.trim() == comment.body);
+            if delivered && unchanged {
+                self.comment_drafts.remove(&comment.key);
+            }
         }
         self.adding_reviewer = false;
         self.adding_label = false;
-        self.posting_comment = None;
-        posted
+        delivered && posted.is_some()
     }
 
     pub fn confirmation(&self, row: &PullRequestRowView) -> Option<ManagementConfirmation> {
@@ -610,7 +644,7 @@ impl PullRequestBarState {
                 if !view.accepts(method) {
                     return PullRequestBarEffect::Refused(match view.merge_gate {
                         MergeGate::Blocked(reason) => reason,
-                        MergeGate::Open => copy::PR_MERGE_BLOCKED,
+                        MergeGate::Open => copy::pr_merge_blocked(row.provider_kind),
                     });
                 }
                 self.merge_method = method;
@@ -625,7 +659,9 @@ impl PullRequestBarState {
             PullRequestBarAction::AdminMerge(method) => {
                 self.merge_menu_open = false;
                 if !view.accepts_admin(method) {
-                    return PullRequestBarEffect::Refused(copy::PR_MERGE_BLOCKED);
+                    return PullRequestBarEffect::Refused(copy::pr_merge_blocked(
+                        row.provider_kind,
+                    ));
                 }
                 self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::AdminMerge(method), row, &view)
@@ -688,8 +724,7 @@ impl PullRequestBarState {
                 &view,
             ),
             PullRequestBarAction::EditCommentDraft(text) => {
-                self.comment_draft = text;
-                self.comment_key = row.key.clone();
+                self.comment_drafts.insert(CommentDraftKey::of(row), text);
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::PostComment => {
@@ -699,14 +734,15 @@ impl PullRequestBarState {
                 match ReviewTarget::from_row(row).repository() {
                     Ok(repository) => {
                         self.busy = true;
-                        self.posting_comment = Some(row.key.clone());
-                        PullRequestBarEffect::Run(PullRequestCommand::Comment(
-                            ProviderIssueCommentRequest {
+                        self.posting_comments.insert(CommentDraftKey::of(row));
+                        PullRequestBarEffect::Run(PullRequestCommand::Comment {
+                            draft_key: CommentDraftKey::of(row),
+                            request: ProviderIssueCommentRequest {
                                 repository,
                                 number: row.number,
                                 body: view.comment_draft.trim().to_owned(),
                             },
-                        ))
+                        })
                     }
                     Err(error) => PullRequestBarEffect::Failed(error),
                 }
@@ -940,7 +976,9 @@ impl PullRequestBarState {
         let (control, action) = match pending {
             PendingWrite::Merge(method) => {
                 if !view.accepts(method) {
-                    return PullRequestBarEffect::Refused(copy::PR_MERGE_UNAVAILABLE);
+                    return PullRequestBarEffect::Refused(copy::pr_merge_unavailable(
+                        row.provider_kind,
+                    ));
                 }
                 let action = match view.mode {
                     ProviderMergeMode::Direct => ProviderPullRequestAction::Merge { method },
@@ -954,14 +992,18 @@ impl PullRequestBarState {
                     ProviderMergeMode::Enqueue => ProviderPullRequestAction::Enqueue,
                     ProviderMergeMode::Dequeue => ProviderPullRequestAction::Dequeue,
                     ProviderMergeMode::Blocked => {
-                        return PullRequestBarEffect::Refused(copy::PR_MERGE_BLOCKED);
+                        return PullRequestBarEffect::Refused(copy::pr_merge_blocked(
+                            row.provider_kind,
+                        ));
                     }
                 };
                 (PullRequestControl::Merge, action)
             }
             PendingWrite::AdminMerge(method) => {
                 if !view.accepts_admin(method) {
-                    return PullRequestBarEffect::Refused(copy::PR_MERGE_UNAVAILABLE);
+                    return PullRequestBarEffect::Refused(copy::pr_merge_unavailable(
+                        row.provider_kind,
+                    ));
                 }
                 (PullRequestControl::Merge, ProviderPullRequestAction::Merge { method })
             }
@@ -992,6 +1034,7 @@ impl PullRequestBarState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MergeTarget {
+    provider: Option<ProviderKind>,
     connection: String,
     repository: String,
     number: u64,
@@ -1069,6 +1112,10 @@ fn reads_merge_options(kind: Option<ProviderKind>) -> bool {
 }
 
 impl PullRequestBarState {
+    pub fn merge_provider(&self) -> Option<ProviderKind> {
+        self.target.as_ref().and_then(|target| target.provider)
+    }
+
     pub fn begin_merge_options(&mut self, row: &PullRequestRowView, force: bool) -> Option<u64> {
         let eligible = reads_merge_options(row.provider_kind)
             && row.is_open()
@@ -1096,6 +1143,7 @@ impl PullRequestBarState {
             return None;
         }
         self.target = Some(MergeTarget {
+            provider: row.provider_kind,
             connection: row.connection_id.clone(),
             repository: row.repository_remote_id.clone(),
             number: row.number,
@@ -1140,8 +1188,11 @@ impl PullRequestBarState {
 
     pub fn view_for(&self, row: &PullRequestRowView, local: bool) -> PullRequestBarView {
         let mut view = self.view(local);
-        view.comment_draft =
-            if self.comment_key == row.key { self.comment_draft.clone() } else { String::new() };
+        let comment_key = CommentDraftKey::of(row);
+        if let Some(draft) = self.comment_drafts.get(&comment_key) {
+            view.comment_draft.clone_from(draft);
+        }
+        view.busy |= self.posting_comments.contains(&comment_key);
         if row.provider_kind == Some(ProviderKind::GitLab) {
             return view;
         }
@@ -1149,7 +1200,7 @@ impl PullRequestBarState {
             || !reads_merge_options(row.provider_kind)
         {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);
+            view.merge_gate = MergeGate::Blocked(copy::pr_merge_unavailable(row.provider_kind));
         } else if self.loading {
             view.mode = ProviderMergeMode::Blocked;
             view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_CHECKING);
@@ -1158,11 +1209,11 @@ impl PullRequestBarState {
             view.admin_direct = options.admin_direct;
             view.allowed = MERGE_METHODS.map(|method| options.methods.contains(&method));
             if !view.accepts(view.merge_method) && !view.accepts_admin(view.merge_method) {
-                view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_BLOCKED);
+                view.merge_gate = MergeGate::Blocked(copy::pr_merge_blocked(row.provider_kind));
             }
         } else {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);
+            view.merge_gate = MergeGate::Blocked(copy::pr_merge_unavailable(row.provider_kind));
         }
         view
     }

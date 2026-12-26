@@ -190,6 +190,7 @@ impl ReviewView {
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
         let linked = self.linked.as_ref().map(|linked| linked.path.as_path());
+        let posted_comment = command.posted_comment();
         match pull_request_command_work(&self.runtime, linked, command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,
@@ -210,8 +211,8 @@ impl ReviewView {
                         false
                     }
                 },
-                |view: &mut Self, delivered, cx| {
-                    view.bar.finish(delivered);
+                move |view: &mut Self, delivered, cx| {
+                    view.bar.finish(delivered, posted_comment.as_ref());
                     view.refresh_merge_options(true, cx);
                     if delivered {
                         view.refresh(cx);
@@ -220,7 +221,7 @@ impl ReviewView {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish(false);
+                self.bar.finish(false, command.posted_comment().as_ref());
                 self.report(command.failure_summary(), &error, cx);
             }
         }

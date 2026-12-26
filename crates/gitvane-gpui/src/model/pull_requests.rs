@@ -7,6 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
+use gitvane_core::pr_fact_refresh::{ACCESS_DENIED_CODE, sync_error_code};
 use gitvane_core::provider_commands::ReferenceUrls;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
@@ -22,6 +23,7 @@ use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
     PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
+use shared_types::text_safety::is_bidi_control;
 use store::team_organizations;
 
 use crate::atoms::{AvatarSource, BadgeTone, StatusKind};
@@ -37,6 +39,7 @@ use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
     epoch_seconds,
 };
+use crate::theme;
 use gitvane_core::pull_request_deferrals::{
     format_defer_minutes, pull_request_key, remaining_minutes,
 };
@@ -1187,6 +1190,7 @@ pub fn sync_failure_reason(code: &str) -> &'static str {
     match code {
         RATE_LIMITED_CODE => copy::PR_SYNC_REASON_RATE_LIMITED,
         BACKGROUND_RESERVE_CODE => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
+        ACCESS_DENIED_CODE => copy::PR_SYNC_REASON_ACCESS_DENIED,
         SECONDARY_RATE_LIMITED_CODE => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
         _ => match error_class_for_code(code) {
             Some(ErrorClass::Credential) => copy::PR_SYNC_REASON_CREDENTIAL,
@@ -1245,17 +1249,30 @@ fn sync_reason(code: &str, reset_at: Option<i64>, now: i64) -> String {
     }
 }
 
+fn refusal_excerpt(detail: &str) -> String {
+    detail
+        .chars()
+        .filter(|character| !character.is_control() && !is_bidi_control(*character))
+        .take(theme::PROVIDER_REFUSAL_MAX_CHARS)
+        .collect()
+}
+
 pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
     match error {
         Error::Dispatch { source, .. } | Error::PrimaryCleanup { primary: source, .. } => {
             provider_failure_detail(source, now)
         }
         Error::RateLimited { reset_at, .. } => Some(sync_reason(error.code(), *reset_at, now)),
+        Error::ProviderRefused { detail, .. } => {
+            Some(copy::pr_refused_by_provider(&refusal_excerpt(detail)))
+        }
         Error::Provider { .. }
         | Error::ProviderResponse { .. }
         | Error::ProviderResponseField { .. }
-        | Error::ProviderRefused { .. }
-        | Error::FeedbackDeliveryUncertain { .. } => Some(sync_reason(error.code(), None, now)),
+        | Error::ProviderPermissionDenied { .. }
+        | Error::FeedbackDeliveryUncertain { .. } => {
+            Some(sync_reason(sync_error_code(error), None, now))
+        }
         _ => None,
     }
 }

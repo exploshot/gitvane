@@ -1,6 +1,7 @@
 use crate::reply::{Failure, Output};
 use gitvane_core::app_update::{
-    NIX_UPDATE_COMMAND, RELEASE_TAG, UpdateCheck, UpdateWay, check_for_update,
+    NIX_FLAKE_INPUT_UPDATE, NIX_RUNNABLE_UPDATES, RELEASE_TAG, UpdateCheck, UpdateWay,
+    check_for_update,
 };
 use serde::Serialize;
 
@@ -23,7 +24,12 @@ fn way_text(way: &UpdateWay) -> String {
         UpdateWay::DiskImage(address)
         | UpdateWay::DebianPackage(address)
         | UpdateWay::ReleasePage(address) => address.clone(),
-        UpdateWay::NixStore => NIX_UPDATE_COMMAND.to_owned(),
+        UpdateWay::NixStore => NIX_RUNNABLE_UPDATES
+            .into_iter()
+            .chain([NIX_FLAKE_INPUT_UPDATE])
+            .map(|(how, command)| format!("{how}: {command}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
     }
 }
 

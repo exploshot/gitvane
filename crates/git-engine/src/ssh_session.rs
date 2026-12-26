@@ -76,6 +76,8 @@ const CONNECTION_REFUSED: &str = "connection refused";
 const CONNECTION_TIMED_OUT: &str = "connection timed out";
 const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
 const HOST_IDENTIFICATION_CHANGED: &str = "remote host identification has changed";
+const REVOKED_HOST_KEY: &str = "revoked host key";
+const REVOKED_BY_FILE: &str = "revoked by file";
 const REPOSITORY_NOT_FOUND: &str = "repository not found";
 const REMOTE_STDERR_PREFIX: &str = "remote:";
 
@@ -597,6 +599,9 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
         .collect::<Vec<_>>()
         .join("\n");
     let markers = [
+        HOST_IDENTIFICATION_CHANGED,
+        REVOKED_HOST_KEY,
+        REVOKED_BY_FILE,
         AUTHENTICATION_DENIED,
         PUBLIC_KEY_DENIED,
         COULD_NOT_RESOLVE_HOST,
@@ -605,7 +610,6 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
         CONNECTION_REFUSED,
         CONNECTION_TIMED_OUT,
         HOST_KEY_VERIFICATION_FAILED,
-        HOST_IDENTIFICATION_CHANGED,
         REPOSITORY_NOT_FOUND,
         NO_SUCH_REMOTE,
     ];
@@ -620,7 +624,60 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
     Error::Git { operation, detail: detail.to_owned() }
 }
 
+fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
+    let Error::Git { operation, detail } = error else {
+        return None;
+    };
+    let distrusted = match detail.as_str() {
+        HOST_IDENTIFICATION_CHANGED | REVOKED_HOST_KEY | REVOKED_BY_FILE => true,
+        HOST_KEY_VERIFICATION_FAILED => false,
+        _ => return None,
+    };
+    let identity = match RemoteIdentity::parse(url) {
+        Ok(identity) => identity,
+        Err(validation) => return Some(validation),
+    };
+    let host = typed_host(url, identity.host())?;
+    let user = ssh_url_options(url)
+        .0
+        .filter(|user| is_plain_user(user))
+        .map(|user| format!("{user}@"))
+        .into_iter()
+        .collect::<String>();
+    let port: String =
+        ssh_url_options(url).1.into_iter().map(|port| format!(" -p {port}")).collect();
+    let detail = if distrusted {
+        format!(
+            "WARNING: the SSH key of '{host}' is revoked or is not the one this computer \
+             remembers. Someone may be intercepting the connection. Do not connect until the \
+             server's administrator has confirmed the new key."
+        )
+    } else {
+        format!(
+            "This computer does not know the SSH key of '{host}' yet. Connect once in a terminal \
+             with 'ssh -T{port} {user}{host}', compare the fingerprint it shows with the one the host \
+             publishes, accept it, then try again."
+        )
+    };
+    Some(Error::Git { operation, detail })
+}
+
+fn typed_host<'a>(url: &'a str, host: &str) -> Option<&'a str> {
+    let scheme = url.find(SCHEME_SEPARATOR).map_or(0, |at| at + SCHEME_SEPARATOR.len());
+    let start = scheme + ssh_url_options(url).0.map_or(0, |user| user.len() + 1);
+    let start = start + url.get(start..)?.to_ascii_lowercase().find(host)?;
+    url.get(start..start + host.len())
+}
+
+fn is_plain_user(user: &str) -> bool {
+    !user.starts_with('-')
+        && user.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
 fn classify_network_error(error: Error, url: &str) -> Error {
+    if let Some(failure) = host_key_failure(&error, url) {
+        return failure;
+    }
     let cause = match &error {
         Error::Git { detail, .. } => match detail.as_str() {
             AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => None,
@@ -628,9 +685,6 @@ fn classify_network_error(error: Error, url: &str) -> Error {
             NETWORK_UNREACHABLE | NO_ROUTE_TO_HOST => Some(TransportCause::Unreachable),
             CONNECTION_REFUSED => Some(TransportCause::ConnectionRefused),
             CONNECTION_TIMED_OUT => Some(TransportCause::TimedOut),
-            HOST_KEY_VERIFICATION_FAILED | HOST_IDENTIFICATION_CHANGED => {
-                Some(TransportCause::HostKey)
-            }
             REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
             _ => return error,
         },

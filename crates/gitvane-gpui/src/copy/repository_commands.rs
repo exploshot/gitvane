@@ -95,6 +95,15 @@ pub fn pull_refusal(reason: &str) -> String {
     format!("{PULL_REFUSED}: {reason}")
 }
 
+pub fn git_exit_reason(exit_code: u8, reason: &impl std::fmt::Display) -> String {
+    let reason = reason.to_string();
+    if reason.is_empty() {
+        format!("Git stopped with status {exit_code} and gave no reason. Try again.")
+    } else {
+        reason
+    }
+}
+
 pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> String {
     format!("{remote}: {error}")
 }

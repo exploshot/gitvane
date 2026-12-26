@@ -19,7 +19,10 @@ impl RepositoryView {
 
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
         match outcome {
-            Ok(identity) => self.identity = identity,
+            Ok(identity) => {
+                self.identity_absent = identity.is_none();
+                self.identity = identity;
+            }
             Err(error) => push_failure(&self.messages, copy::IDENTITY_LOAD_FAILED, &error, cx),
         }
     }
@@ -796,7 +799,7 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
-                identity_missing: matches!(refusal, Some(ComposerRefusal::IdentityMissing)),
+                identity_absent: self.identity_absent,
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,

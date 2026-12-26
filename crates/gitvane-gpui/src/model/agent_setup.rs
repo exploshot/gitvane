@@ -14,6 +14,7 @@ pub enum AgentSetupAction {
     Close,
     Recheck,
     OpenSettings(ManagedPage),
+    OpenInstallPage(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,25 +29,41 @@ pub struct SetupStep {
     pub title: &'static str,
     pub detail: &'static str,
     pub state: SetupStepState,
-    pub pages: &'static [(ManagedPage, &'static str, &'static str)],
+    pub actions: &'static [(AgentSetupAction, &'static str, &'static str)],
 }
 
-const PROVIDER_PAGES: &[(ManagedPage, &str, &str)] = &[(
-    ManagedPage::ModelProviders,
+const PROVIDER_PAGES: &[(AgentSetupAction, &str, &str)] = &[(
+    AgentSetupAction::OpenSettings(ManagedPage::ModelProviders),
     copy::AGENT_SETUP_OPEN_PROVIDERS,
     crate::element_ids::AGENT_SETUP_PROVIDERS_ID,
 )];
 
-const IMAGE_PAGES: &[(ManagedPage, &str, &str)] = &[
+const IMAGE_PAGES: &[(AgentSetupAction, &str, &str)] = &[
     (
-        ManagedPage::GuestImage,
+        AgentSetupAction::OpenSettings(ManagedPage::GuestImage),
         copy::AGENT_SETUP_OPEN_IMAGE,
         crate::element_ids::AGENT_SETUP_IMAGE_ID,
     ),
     (
-        ManagedPage::UserLayers,
+        AgentSetupAction::OpenSettings(ManagedPage::UserLayers),
         copy::AGENT_SETUP_OPEN_LAYERS,
         crate::element_ids::AGENT_SETUP_LAYERS_ID,
+    ),
+];
+
+const CODEX_INSTALL_URL: &str = "https://developers.openai.com/codex/cli";
+const CLAUDE_INSTALL_URL: &str = "https://code.claude.com/docs/en/setup";
+
+const INSTALL_PAGES: &[(AgentSetupAction, &str, &str)] = &[
+    (
+        AgentSetupAction::OpenInstallPage(CODEX_INSTALL_URL),
+        copy::AGENT_SETUP_INSTALL_CODEX,
+        crate::element_ids::AGENT_SETUP_CODEX_ID,
+    ),
+    (
+        AgentSetupAction::OpenInstallPage(CLAUDE_INSTALL_URL),
+        copy::AGENT_SETUP_INSTALL_CLAUDE,
+        crate::element_ids::AGENT_SETUP_CLAUDE_ID,
     ),
 ];
 
@@ -94,7 +111,7 @@ impl AgentSetupModel {
             title: copy::AGENT_SETUP_STEP_PROVIDER,
             detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
             state: self.step_state(&[AgentSetupGap::ModelProvider]),
-            pages: PROVIDER_PAGES,
+            actions: PROVIDER_PAGES,
         };
         match repository_choice {
             Some(RepositoryAgentChoice::InMicroVm) => vec![
@@ -103,7 +120,7 @@ impl AgentSetupModel {
                     title: copy::AGENT_SETUP_STEP_IMAGE,
                     detail: copy::AGENT_SETUP_IMAGE_DETAIL,
                     state: self.step_state(&[AgentSetupGap::GuestImage, AgentSetupGap::AgentLayer]),
-                    pages: IMAGE_PAGES,
+                    actions: IMAGE_PAGES,
                 },
             ],
             Some(RepositoryAgentChoice::OnThisComputer) => vec![
@@ -112,7 +129,7 @@ impl AgentSetupModel {
                     title: copy::AGENT_SETUP_STEP_HOST_CLI,
                     detail: copy::AGENT_SETUP_HOST_CLI_DETAIL,
                     state: self.step_state(&[AgentSetupGap::HostCli]),
-                    pages: &[],
+                    actions: INSTALL_PAGES,
                 },
             ],
             Some(RepositoryAgentChoice::NotAllowed) => Vec::new(),

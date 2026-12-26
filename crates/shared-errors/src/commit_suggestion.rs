@@ -21,4 +21,8 @@ pub enum CommitSuggestionRefusal {
     RemoteWorkspaceUnsupported,
     #[error("--suggest-previous needs a title, a blank line, then an optional body")]
     PreviousSuggestionMalformed,
+    #[error("the service answered with a grouping GitVane could not use; nothing was changed")]
+    SplitAnswerUnusable,
+    #[error("the changes are different now than when the suggestion was asked for; suggest again")]
+    SplitChangesMoved,
 }

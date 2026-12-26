@@ -528,6 +528,9 @@ pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, Strin
             let files: Vec<String> = files.iter().map(|file| escape_control(file)).collect();
             return (MessageSeverity::Warning, copy::agent_runs_publish_uncommitted(&files));
         }
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::Unreadable,
+        } => copy::AGENT_RUNS_PUBLISH_UNREADABLE,
         AuthorPublishOutcome::Unavailable { .. } => copy::AGENT_RUNS_PUBLISH_UNAVAILABLE,
         AuthorPublishOutcome::Refused { reason } => match reason {
             AuthorPublishRefusal::Busy => copy::AGENT_RUNS_PUBLISH_BUSY,

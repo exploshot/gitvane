@@ -3,7 +3,7 @@ use std::path::Path;
 
 use git2::{
     BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Pathspec, PathspecFlags,
-    Repository, Sort, Tree, TreeWalkMode, TreeWalkResult,
+    Repository, Sort, Tree,
 };
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
@@ -154,39 +154,33 @@ pub(crate) fn revision_tree<'repo>(
         .map_err(|error| git_err(OPERATION, error))
 }
 
-pub(crate) fn walk_entries<T>(
-    tree: &Tree<'_>,
+pub(crate) fn walk_entries<'repo, T>(
+    repo: &'repo Repository,
+    tree: &Tree<'repo>,
     recursive: bool,
     limit: usize,
     operation: &'static str,
     overflow: Error,
-    mut map: impl FnMut(&str, &git2::TreeEntry<'_>) -> T,
+    mut map: impl FnMut(&[u8], &git2::TreeEntry<'_>) -> T,
 ) -> Result<Vec<T>, Error> {
     let mut found = Vec::new();
-    let mut collect = |root: &str, item: &git2::TreeEntry<'_>| {
-        found.push(map(root, item));
-        found.len() <= limit
-    };
-    let walked = if recursive {
-        tree.walk(TreeWalkMode::PreOrder, |root, item| {
-            if item.kind() == Some(ObjectType::Tree) || collect(root, item) {
-                TreeWalkResult::Ok
-            } else {
-                TreeWalkResult::Abort
-            }
-        })
-    } else {
-        for item in tree.iter() {
-            if !collect("", &item) {
-                break;
-            }
-        }
-        Ok(())
-    };
-    if found.len() > limit {
-        return Err(overflow);
+    let mut pending = vec![(tree.clone(), Vec::new(), 0)];
+    while let Some((current, directory, index)) = pending.pop() {
+        let Some(item) = current.get(index) else { continue };
+        let path = [directory.as_slice(), item.name_bytes()].concat();
+        let below = if recursive && item.kind() == Some(ObjectType::Tree) {
+            let subtree = repo.find_tree(item.id()).map_err(|error| git_err(operation, error))?;
+            Some((subtree, [path.as_slice(), b"/"].concat(), 0))
+        } else if found.len() == limit {
+            return Err(overflow);
+        } else {
+            found.push(map(&path, &item));
+            None
+        };
+        drop(item);
+        pending.push((current, directory, index + 1));
+        pending.extend(below);
     }
-    walked.map_err(|error| git_err(operation, error))?;
     Ok(found)
 }
 
@@ -197,13 +191,14 @@ pub(crate) fn tracked_files(
     let too_many = refused(REPOSITORY_ROOT, TOO_MANY_FILES);
     if let Some(revision) = revision {
         return walk_entries(
+            repo,
             &revision_tree(repo, revision)?,
             true,
             MAX_TRACKED_FILES,
             OPERATION,
             too_many,
-            |root, entry| TrackedFile {
-                path: [root.as_bytes(), entry.name_bytes()].concat(),
+            |path, entry| TrackedFile {
+                path: path.to_vec(),
                 id: entry.id(),
                 mode: entry.filemode(),
             },

@@ -972,12 +972,10 @@ impl TrackerService {
                     let credential = match memoized_fingerprint {
                         Some(_) => None,
                         None => Some(match source {
-                            TrackerSource::YouTrack => {
-                                self.credentials.load(&validated)?.map(PreviewCredential::YouTrack)
-                            }
-                            TrackerSource::Jira => {
-                                self.jira_credentials.load(&validated)?.map(PreviewCredential::Jira)
-                            }
+                            TrackerSource::YouTrack => usable(self.credentials.load(&validated))?
+                                .map(PreviewCredential::YouTrack),
+                            TrackerSource::Jira => usable(self.jira_credentials.load(&validated))?
+                                .map(PreviewCredential::Jira),
                         }),
                     };
                     let fingerprint = match memoized_fingerprint {
@@ -999,14 +997,14 @@ impl TrackerService {
                                 let credential = match credential {
                                     Some(credential) => credential,
                                     None => match source {
-                                        TrackerSource::YouTrack => self
-                                            .credentials
-                                            .load(&validated)?
-                                            .map(PreviewCredential::YouTrack),
-                                        TrackerSource::Jira => self
-                                            .jira_credentials
-                                            .load(&validated)?
-                                            .map(PreviewCredential::Jira),
+                                        TrackerSource::YouTrack => {
+                                            usable(self.credentials.load(&validated))?
+                                                .map(PreviewCredential::YouTrack)
+                                        }
+                                        TrackerSource::Jira => {
+                                            usable(self.jira_credentials.load(&validated))?
+                                                .map(PreviewCredential::Jira)
+                                        }
                                     },
                                 };
                                 match credential {
@@ -1126,6 +1124,13 @@ fn project_list_invalidated() -> Error {
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
+}
+
+fn usable<T>(loaded: Result<Option<T>, Error>) -> Result<Option<T>, Error> {
+    match loaded {
+        Err(Error::Validation { reason }) if providers::jira::is_setting_fault(&reason) => Ok(None),
+        loaded => loaded,
+    }
 }
 
 fn jira_list_failure(error: &Error) -> Result<TrackerIssueListFailure, Error> {

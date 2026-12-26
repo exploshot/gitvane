@@ -5,7 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use git2::{Delta, DiffFile, FileMode, Index, Repository, Tree};
+use git2::{Delta, DiffFile, FileMode, Index, Oid, Repository, Tree};
 use shared_errors::{Error, MarkedFile};
 
 use crate::{
@@ -102,6 +102,13 @@ pub fn refuse_staged_markers(repo_path: &str, continuing: bool) -> Result<(), Er
     refuse(staged_markers(&repo, &index, continuing)?)
 }
 
+pub(crate) fn refuse_tree_markers(repo: &Repository, tree: Oid) -> Result<(), Error> {
+    let git = |err: git2::Error| git_err(CHECK_MARKERS, err);
+    let mut index = Index::new_ext(repo.object_format()).map_err(git)?;
+    index.read_tree(&repo.find_tree(tree).map_err(git)?).map_err(git)?;
+    refuse(staged_markers(repo, &index, false)?)
+}
+
 pub fn refuse_sequencer_markers(
     source_worktree_path: &str,
     sequencer_path: &str,
@@ -145,7 +152,7 @@ fn worktree_marker_lines(repo: &Repository, path: &str) -> Result<Vec<u32>, Erro
 fn blob_marker_lines(
     repo: &Repository,
     path: &Path,
-    oid: git2::Oid,
+    oid: Oid,
     read_all: bool,
 ) -> Result<Vec<u32>, Error> {
     let git = |err: git2::Error| git_err(CHECK_MARKERS, err);

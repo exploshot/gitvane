@@ -188,6 +188,19 @@ impl AppShell {
         self.close_tab_confirmed(index, cx);
     }
 
+    pub(super) fn active_tab_key(&self) -> Option<TabKey> {
+        let index = self.tabs.active_index()?;
+        self.tabs.get(index).map(OpenRepository::key)
+    }
+
+    pub(super) fn reactivate(&mut self, key: Option<TabKey>, cx: &mut Context<Self>) {
+        if let Some(index) = key.and_then(|key| self.tabs.index_of(&key))
+            && self.tabs.activate(index)
+        {
+            self.tab_changed(cx);
+        }
+    }
+
     pub(super) fn close_tab_confirmed(&mut self, index: usize, cx: &mut Context<Self>) {
         self.retire_tab_messages(index, cx);
         let Some(closed) = self.tabs.close(index) else {

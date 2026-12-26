@@ -34,7 +34,7 @@ pub async fn run(
             text.push_str(path);
         } else {
             let shown = match git_engine::readable_path(path) {
-                Some(name) => git_engine::marked_name(&name),
+                Some(name) => git_engine::marked_name(path, &name),
                 None => path.clone(),
             };
             push_path(&mut text, path, &shown, false);

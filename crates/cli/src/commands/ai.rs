@@ -2,20 +2,20 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpConsentQuestion, AiHelpConsentRecord, AiHelpConsents,
-    AiHelpRequestDetails, AiHelpStatus, AiHelpTestReport, UnreadableAiHelpConsent,
-    ai_help_consent_question, ai_help_status, list_ai_help_consents, list_ai_help_models,
-    test_ai_help_connection,
+    AiHelpAskResponse, AiHelpConsentClone, AiHelpConsentQuestion, AiHelpConsentRecord,
+    AiHelpConsents, AiHelpPreparedRequest, AiHelpRequestDetails, AiHelpStatus, AiHelpTestReport,
+    UnreadableAiHelpConsent, ai_help_consent_question, ai_help_status, list_ai_help_consents,
+    list_ai_help_models, test_ai_help_connection,
 };
 use gitvane_core::explain::{
     answer_ai_help_consent, save_ai_help_settings, withdraw_ai_help_consent,
 };
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{AiHelpRefusal, Error};
 use shared_types::account_registry::AccountId;
 use shared_types::ai_help::{
-    AiHelpConsentScope, AiHelpModelAssignment, AiHelpProblem, AiHelpService, AiHelpServiceIdentity,
-    AiHelpSettings,
+    AiHelpConsentScope, AiHelpConsentState, AiHelpModelAssignment, AiHelpProblem, AiHelpService,
+    AiHelpServiceIdentity, AiHelpSettings,
 };
 use shared_types::endpoint::{RepositoryEndpoint, is_remote_endpoint, parse_repository_endpoint};
 use workspace_runtime::explain_answers::ExplainAnswers;
@@ -125,6 +125,42 @@ pub(crate) const SIZE_CONFIRM_PROMPT: &str = "Send this much? [y/N] ";
 pub(crate) const SIZE_CONFIRM_REQUIRED: &str =
     "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
 pub(crate) const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
+
+pub(crate) async fn approve_request(
+    prepared: AiHelpPreparedRequest,
+) -> Result<AiHelpPreparedRequest, Failure> {
+    let details = prepared.details();
+    match details.consent {
+        AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
+        AiHelpConsentState::Declined => {
+            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined }.into());
+        }
+        AiHelpConsentState::NeedsConsent => {
+            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentRequired }.into());
+        }
+    }
+    eprint!("{}", request_text(details));
+    if !details.size_must_be_shown {
+        return Ok(prepared);
+    }
+    confirm(SIZE_CONFIRM_PROMPT, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
+    Ok(prepared.size_shown())
+}
+
+pub(crate) fn report_response(response: &AiHelpAskResponse) {
+    let model = match response.model.as_deref() {
+        Some(model) => model,
+        None => MODEL_NOT_NAMED,
+    };
+    let seconds = response.elapsed_ms as f64 / 1000.0;
+    eprintln!("answered by: {}, time: {seconds:.1}s", views::sanitize(model));
+    if response.cut_off {
+        eprintln!("the answer was cut off before it finished");
+    }
+    if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
+        eprintln!("{}", views::sanitize(paid_use_unsaved));
+    }
+}
 
 pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
     let cost = if details.local {

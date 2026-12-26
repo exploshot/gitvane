@@ -186,7 +186,7 @@ fn a_name_that_is_not_utf8_stays_in_the_file_list_under_its_identity() {
     let listed = git_engine::list_files(temp.path().to_str().unwrap(), None, &[]).unwrap();
 
     assert_eq!(listed, [NEW_PATH, "git-raw-path:626164ff2e747874"]);
-    assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some("bad\u{fffd}.txt"));
+    assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some(r"bad\xff.txt"));
 }
 
 #[test]
@@ -205,4 +205,11 @@ fn blame_names_no_author_for_lines_from_before_a_shallow_cut() {
     let marked: Vec<_> =
         blame.lines.iter().map(|line| (line.before_history, line.author.is_empty())).collect();
     assert_eq!(marked, [(true, true), (true, true), (false, false)]);
+}
+
+#[test]
+fn a_utf8_name_like_an_identity_is_not_labelled_as_broken() {
+    let identity = git_engine::literal_path_identity("git-raw-path:notes");
+
+    assert_eq!(git_engine::shown_path(&identity), "git-raw-path:notes");
 }

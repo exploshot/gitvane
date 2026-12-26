@@ -239,6 +239,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 limit: 20,
             },
         },
+        ReadOperation::ListSplitBlocks {},
         ReadOperation::ListUndoSteps {},
     ];
     let operation_count = operations.len();
@@ -350,6 +351,11 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::LogPage { .. }
             | ReadResult::HistoryCut(_)
             | ReadResult::TagObject(_) => panic!("unexpected operation"),
+            ReadResult::ListSplitBlocks(listing) => {
+                assert!(listing.is_valid());
+                assert_eq!(listing.blocks.len(), 1);
+                assert_eq!(listing.blocks[0].path, "sample.txt");
+            }
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);
                 assert_eq!(refspecs[0], "+refs/heads/*:refs/remotes/origin/*");

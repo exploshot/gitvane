@@ -67,16 +67,15 @@ fn write_archive<W: Write>(repo_path: &str, revision: &str, sink: W) -> Result<W
     let repo = open_repository(repo_path)?;
     let tree = revision_tree(&repo, revision)?;
     let entries = walk_entries(
+        &repo,
         &tree,
         true,
         MAX_TREE_ENTRIES,
         OPERATION,
         refused("", TREE_TOO_LARGE),
-        |root, item| {
-            (item.kind() == Some(ObjectType::Blob)).then(|| {
-                let path = [root.as_bytes(), item.name_bytes()].concat();
-                (path, item.filemode().cast_unsigned(), item.id())
-            })
+        |path, item| {
+            (item.kind() == Some(ObjectType::Blob))
+                .then(|| (path.to_vec(), item.filemode().cast_unsigned(), item.id()))
         },
     )?;
     let mut builder = Builder::new(sink);

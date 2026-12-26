@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use crate::ref_transaction::transaction;
 
 use git2::{ErrorCode, Object, ObjectType, Oid, Repository, Tag};
@@ -23,7 +26,8 @@ const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 pub const TAG_LIST_LIMIT: usize = 100_000;
-pub const TAGS_TRUNCATED_NOTICE: &str = "Showing the first 100,000 tags.";
+pub const TAGS_TRUNCATED_NOTICE: &str = "More than 100,000 tags: showing the newest.";
+const TAG_LIST_CAPACITY: usize = TAG_LIST_LIMIT + 1;
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 const EDITOR_VARIABLE: &str = "GIT_EDITOR";
 const VISUAL_VARIABLE: &str = "VISUAL";
@@ -41,30 +45,63 @@ pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<V
     let references =
         repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
     let mut tags = Vec::new();
-    let mut total_bytes = 0usize;
     for reference in references {
         let reference = reference.map_err(|err| git_err(LIST_TAGS, err))?;
-        let full_name = std::str::from_utf8(reference.name_bytes())
-            .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
-        let name = full_name.strip_prefix(TAG_REFERENCE_PREFIX).ok_or_else(|| Error::Git {
-            operation: LIST_TAGS,
-            detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
-        })?;
-        if tags.len() == TAG_LIST_LIMIT {
+        if tags.len() == TAG_LIST_CAPACITY {
+            tags = newest_tags(&repo)?;
             break;
         }
-        total_bytes += name.len();
-        if total_bytes > MAX_LIST_TAG_BYTES {
-            return Err(Error::OutputLimitExceeded {
-                operation: LIST_TAGS,
-                limit: MAX_LIST_TAG_BYTES,
-            });
-        }
-        tags.push(name.to_owned());
+        tags.push(tag_name(&reference)?);
+    }
+    if tags.iter().map(String::len).sum::<usize>() > MAX_LIST_TAG_BYTES {
+        return Err(Error::OutputLimitExceeded { operation: LIST_TAGS, limit: MAX_LIST_TAG_BYTES });
     }
     let config = repo.config().map_err(|error| git_err(LIST_TAGS, error))?;
     TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
+}
+
+fn tag_name(reference: &git2::Reference<'_>) -> Result<String, Error> {
+    let full_name = std::str::from_utf8(reference.name_bytes())
+        .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
+    let name = full_name.strip_prefix(TAG_REFERENCE_PREFIX).ok_or_else(|| Error::Git {
+        operation: LIST_TAGS,
+        detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+    })?;
+    Ok(name.to_owned())
+}
+
+fn newest_tags(repo: &git2::Repository) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(LIST_TAGS, err);
+    let mut newest = BinaryHeap::new();
+    for reference in repo.references_glob(TAG_REFERENCE_GLOB).map_err(failed)? {
+        let reference = reference.map_err(failed)?;
+        newest.push(Reverse((tagged_at(repo, &reference)?, tag_name(&reference)?)));
+        if newest.len() > TAG_LIST_CAPACITY {
+            newest.pop();
+        }
+    }
+    Ok(newest.into_iter().map(|Reverse((_, name))| name).collect())
+}
+
+fn tagged_at(
+    repo: &git2::Repository,
+    reference: &git2::Reference<'_>,
+) -> Result<Option<i64>, Error> {
+    let failed = |err| git_err(LIST_TAGS, err);
+    let target = reference.resolve().map_err(failed)?.target().ok_or_else(|| Error::Git {
+        operation: LIST_TAGS,
+        detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+    })?;
+    let object = repo.find_object(target, None).map_err(failed)?;
+    if let Some(tagger) = object.as_tag().and_then(git2::Tag::tagger) {
+        return Ok(Some(tagger.when().seconds()));
+    }
+    match object.peel_to_commit() {
+        Ok(commit) => Ok(Some(commit.time().seconds())),
+        Err(err) if matches!(err.code(), ErrorCode::InvalidSpec | ErrorCode::Peel) => Ok(None),
+        Err(err) => Err(failed(err)),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

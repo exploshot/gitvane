@@ -575,6 +575,8 @@ fn move_head(
     Ok(())
 }
 
+pub(crate) type BeforeMove<'a> = &'a mut dyn FnMut(Oid) -> Result<(), Error>;
+
 pub(crate) struct CommitRequestDraft<'a> {
     pub kind: CommitKind,
     pub parents: Vec<Oid>,
@@ -613,7 +615,7 @@ pub(crate) fn commit_index(
     policy: GitEnvironmentPolicy,
     request: CommitRequestDraft<'_>,
 ) -> Result<WrittenCommit, Error> {
-    commit_index_at(repo, policy, request, HeadSnapshot::read(repo)?)
+    commit_index_at(repo, policy, request, HeadSnapshot::read(repo)?, &mut |_| Ok(()))
 }
 
 pub(crate) fn commit_index_at(
@@ -621,6 +623,7 @@ pub(crate) fn commit_index_at(
     policy: GitEnvironmentPolicy,
     request: CommitRequestDraft<'_>,
     snapshot: HeadSnapshot,
+    before_move: BeforeMove<'_>,
 ) -> Result<WrittenCommit, Error> {
     let change = OpenChange::begin(OPERATION)?;
     let expected = snapshot.oid;
@@ -771,6 +774,7 @@ pub(crate) fn commit_index_at(
     } else {
         request.reflog
     };
+    before_move(oid)?;
     move_head(repo, policy, oid, snapshot, &draft.committer, &reflog)?;
     match crate::tree_merge::rerere::run(repo, policy) {
         Ok(messages) => {

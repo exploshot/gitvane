@@ -67,6 +67,7 @@ impl Render for RepositoryView {
         self.preview_host.update(cx, |host, cx| host.take_focus(window, &self.root_focus, cx));
         self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
+        self.split.take_focus(window, cx);
         self.code_notes.modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
         self.conflicts_leave.take_focus(window, cx);
@@ -228,6 +229,8 @@ impl Render for RepositoryView {
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
             .children(self.discards_modal(cx))
+            .children(self.split_changes_modal(cx))
+            .children(self.split_consent_modal(cx))
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
             .children(self.code_note_confirmation_modal(cx))

@@ -424,6 +424,8 @@ pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but 
      publishing. Check it before you publish again.";
 pub const AGENT_RUNS_PUBLISH_UNAVAILABLE: &str =
     "The committed agent result is no longer available.";
+pub const AGENT_RUNS_PUBLISH_UNREADABLE: &str =
+    "The agent worktree cannot be read, so its result was not published.";
 pub const AGENT_RUNS_PUBLISH_BUSY: &str = "The repository is busy. Try again.";
 pub const AGENT_RUNS_PUBLISH_CHANGED: &str = "The pull request changed since this run started. \
     Start a revision run with Revise with agent on the pull request.";

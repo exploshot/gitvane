@@ -329,6 +329,7 @@ pub enum ReadOperation {
         untracked_sha: Option<String>,
     },
 
+    ListSplitBlocks {},
     CommitIdentity {},
     CommitMessageRules {},
     DestructivePreview {
@@ -588,6 +589,7 @@ pub enum ReadResult {
     CommitPatch(String),
     Changelog(crate::changelog::ChangelogReport),
 
+    ListSplitBlocks(shared_types::split_changes::SplitBlocks),
     CommitIdentity(Option<CommitIdentity>),
     CommitMessageRules(Vec<CommitMessageRule>),
     DestructivePreview(OperationConsequence),
@@ -713,6 +715,7 @@ impl ReadOperation {
             Self::DependencyBumpPlan { .. } => "get_dependency_bump_plan",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
+            Self::ListSplitBlocks {} => "list_split_blocks",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::CommitMessageRules { .. } => "get_commit_message_rules",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
@@ -842,6 +845,7 @@ impl ReadOperation {
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
+            Self::ListSplitBlocks {} => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::CommitMessageRules { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
@@ -973,6 +977,7 @@ impl ReadResult {
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
+        into_list_split_blocks => ListSplitBlocks: shared_types::split_changes::SplitBlocks,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_commit_message_rules => CommitMessageRules: Vec<CommitMessageRule>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
@@ -1128,6 +1133,7 @@ impl ReadResult {
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::Changelog(_), ReadOperation::Changelog { .. })
+                | (Self::ListSplitBlocks(_), ReadOperation::ListSplitBlocks {})
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::CommitMessageRules(_), ReadOperation::CommitMessageRules { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
@@ -2129,6 +2135,9 @@ fn dispatch_read(
             .map(ReadResult::StashShowPatch)
         }
 
+        ReadOperation::ListSplitBlocks {} => {
+            git_engine::list_split_blocks(path).map(ReadResult::ListSplitBlocks)
+        }
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
         }

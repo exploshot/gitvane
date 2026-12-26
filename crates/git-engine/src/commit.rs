@@ -4,7 +4,7 @@ use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::commit_writer::{
-    CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource,
+    BeforeMove, CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource,
     REBASE_MERGE_DIRECTORY, RawIdentity, commit_index_at,
 };
 use crate::git_environment::GitEnvironmentPolicy;
@@ -83,7 +83,16 @@ pub fn create_commit(
     request: &CommitRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, false, environment)
+    write_commit(repo_path, request, false, environment, &mut |_| Ok(()))
+}
+
+pub(crate) fn create_recorded_commit(
+    repo_path: &str,
+    request: &CommitRequest,
+    environment: GitEnvironmentPolicy,
+    before_move: BeforeMove<'_>,
+) -> Result<CommitOutcome, Error> {
+    write_commit(repo_path, request, false, environment, before_move)
 }
 
 pub fn amend_commit(
@@ -91,7 +100,7 @@ pub fn amend_commit(
     request: &CommitRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, true, environment)
+    write_commit(repo_path, request, true, environment, &mut |_| Ok(()))
 }
 
 pub(crate) fn is_intent_to_add(entry: &git2::IndexEntry) -> bool {
@@ -184,6 +193,7 @@ fn write_commit(
     request: &CommitRequest,
     amend: bool,
     environment: GitEnvironmentPolicy,
+    before_move: BeforeMove<'_>,
 ) -> Result<CommitOutcome, Error> {
     if request.message.trim().is_empty() || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
@@ -270,6 +280,7 @@ fn write_commit(
             extra_headers,
         },
         snapshot,
+        before_move,
     )?;
     Ok(CommitOutcome {
         commit_oid: written.oid.to_string(),

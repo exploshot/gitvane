@@ -9,6 +9,7 @@ use crate::file_inspection::{
     entry, refused, revision_tree, tracked_files, utf8_path, walk_entries,
 };
 use crate::object_inspection::kind_name;
+use crate::path_identity;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
 use crate::working_file::{
@@ -61,21 +62,20 @@ fn tree_entry(entry: &git2::TreeEntry<'_>, path: String) -> Result<TreeEntry, Er
     })
 }
 
-pub(crate) fn collect_entries(
-    tree: &Tree<'_>,
-    prefix: &str,
+pub(crate) fn collect_entries<'repo>(
+    repo: &'repo Repository,
+    tree: &Tree<'repo>,
+    prefix: &[u8],
     recursive: bool,
 ) -> Result<Vec<TreeEntry>, Error> {
     walk_entries(
+        repo,
         tree,
         recursive,
         MAX_TREE_ENTRIES,
         OPERATION,
-        refused(prefix, TREE_TOO_LARGE),
-        |root, item| {
-            let path = format!("{prefix}{root}{}", utf8_path(item.name_bytes())?);
-            tree_entry(item, path)
-        },
+        refused(&String::from_utf8_lossy(prefix), TREE_TOO_LARGE),
+        |path, item| tree_entry(item, path_identity::encode(&[prefix, path].concat())),
     )?
     .into_iter()
     .collect()
@@ -89,7 +89,7 @@ pub fn list_tree(
 ) -> Result<Vec<TreeEntry>, Error> {
     let repo = open_repository(repo_path)?;
     let root = revision_tree(&repo, revision)?;
-    let Some(path) = path else { return collect_entries(&root, "", recursive) };
+    let Some(path) = path else { return collect_entries(&repo, &root, &[], recursive) };
     let trimmed = path.trim_end_matches(DIRECTORY_SEPARATOR);
     let found = entry(&root, &validated_diff_path(trimmed)?)?.ok_or_else(|| {
         Error::RevisionFileNotFound { revision: revision.to_owned(), path: path.to_owned() }
@@ -99,7 +99,9 @@ pub fn list_tree(
         return Ok(vec![tree_entry(&found, trimmed.to_owned())?]);
     }
     let subtree = repo.find_tree(found.id()).map_err(|error| git_err(OPERATION, error))?;
-    collect_entries(&subtree, &format!("{trimmed}{DIRECTORY_SEPARATOR}"), recursive)
+    let mut prefix = path_identity::decode(trimmed)?;
+    prefix.extend(DIRECTORY_SEPARATOR.to_string().into_bytes());
+    collect_entries(&repo, &subtree, &prefix, recursive)
 }
 
 fn search_lines(

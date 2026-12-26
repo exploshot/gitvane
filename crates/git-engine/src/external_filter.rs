@@ -125,6 +125,7 @@ pub(crate) enum FilterUse {
     Add,
     Checkout,
     Stash,
+    Capture,
 }
 
 impl FilterUse {
@@ -133,7 +134,7 @@ impl FilterUse {
     }
 
     fn stores(self) -> bool {
-        matches!(self, Self::Add | Self::Stash)
+        matches!(self, Self::Add | Self::Stash | Self::Capture)
     }
 }
 
@@ -306,7 +307,9 @@ pub(crate) fn with_filter_session<T>(
         progress: Arc::default(),
         idle: match filter_use {
             FilterUse::Compare => COMPARE_IDLE_LIMIT,
-            FilterUse::Add | FilterUse::Checkout | FilterUse::Stash => WRITE_IDLE_LIMIT,
+            FilterUse::Add | FilterUse::Checkout | FilterUse::Stash | FilterUse::Capture => {
+                WRITE_IDLE_LIMIT
+            }
         },
     };
     let session = FilterSession(RefCell::new(Filters {
@@ -603,6 +606,7 @@ impl Filters<'_> {
         let command = optional(self.config.get_string(&key(action)))?;
         let configured = process.as_deref().or(command.as_deref());
         let lfs = configured.and_then(LfsCommand::parse);
+        let required = required || self.filter_use == FilterUse::Capture;
         let driver = Driver { name: driver.to_owned(), required };
         if self.early.collecting {
             return match process {

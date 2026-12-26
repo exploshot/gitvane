@@ -329,7 +329,7 @@ static int queue_objects(git_push *push)
 		if (type == GIT_OBJECT_COMMIT)
 			error = git_revwalk_push(rw, &id);
 		else
-			error = git_packbuilder_insert(push->pb, &id, NULL);
+			error = git_packbuilder_insert_recur(push->pb, &id, NULL);
 
 		if (error < 0)
 			goto on_error;

@@ -4,7 +4,7 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Co
 
 use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
-    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase,
+    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase, revert_commit,
     revert_no_commit, run_native_rebase, skip_native_rebase, start_merge,
 };
 use shared_errors::Error;
@@ -95,13 +95,17 @@ const CASES: &[Case] = &[
     ("filtered-merge-abort", |twin| filtered_abort(twin, "merge")),
     ("filtered-cherry-pick-abort", |twin| filtered_abort(twin, "cherry-pick")),
     ("filtered-rebase-abort", |twin| filtered_abort(twin, "rebase")),
+    ("sparse-merge", |twin| sparse_outside_change(twin, "merge")),
+    ("sparse-cherry-pick", |twin| sparse_outside_change(twin, "cherry-pick")),
+    ("sparse-revert", |twin| sparse_outside_change(twin, "revert")),
+    ("sparse-rebase", |twin| sparse_outside_change(twin, "rebase")),
 ];
 
 #[test]
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 61);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 65);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -1115,5 +1119,53 @@ fn filtered_abort(twin: &TwinRepos, operation: &str) {
         assert_eq!(fs::read_to_string(path.join("a.bin")).expect("filtered file"), "R:1\n");
         assert_eq!(real_git(path, &["status", "--porcelain"]), "");
     });
+    assert_results_match(twin);
+}
+
+// see NGG-4248
+fn sparse_outside_change(twin: &TwinRepos, operation: &str) {
+    both(twin, |path| {
+        prepare_repository(path);
+        for folder in ["in", "d"] {
+            fs::create_dir(path.join(folder)).expect("folder");
+        }
+        commit_file(path, "in/i", "in\n", "inside");
+        commit_file(path, "d/kept", "kept\n", "outside");
+        commit_file(path, "d/z", "one\n", "outside, changed later");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "in/main", "main\n", "main change");
+        on_upstream(path, |path| {
+            fs::write(path.join("d/z"), "two\n").expect("change outside the cone");
+            real_git(path, &["add", "d/z"]);
+            commit_file(path, "in/i", "upstream\n", "upstream");
+        });
+        if operation == "revert" {
+            real_git(path, &["checkout", "-q", "-B", "main", "upstream"]);
+        }
+        real_git(path, &["sparse-checkout", "set", "--cone", "in"]);
+        assert!(!path.join("d").exists());
+    });
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    let policy = GitEnvironmentPolicy::HonourCaller;
+    let upstream = real_git(&twin.gitvane_path, &["rev-parse", "upstream"]);
+    let arguments: &[&str] = match operation {
+        "revert" => &["revert", "--no-edit", "upstream"],
+        "merge" => &["merge", "--no-edit", "upstream"],
+        _ => &[operation, "upstream"],
+    };
+    assert!(git_succeeds(&twin.git_path, arguments));
+    match operation {
+        "merge" => {
+            start_merge(ours, "upstream", false, None, policy, StructuralPolicy::Disabled).map(drop)
+        }
+        "cherry-pick" => cherry_pick_commits(ours, &[upstream], policy).map(drop),
+        "revert" => {
+            let request = RevertRequest { commit_oid: upstream, mainline_parent_index: None };
+            revert_commit(ours, &request, policy).map(drop)
+        }
+        _ => start(&twin.gitvane_path).map(drop),
+    }
+    .expect("a change outside the cone");
+    both(twin, |path| assert!(!path.join("d").exists()));
     assert_results_match(twin);
 }

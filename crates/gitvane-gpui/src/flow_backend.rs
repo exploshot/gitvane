@@ -5,12 +5,13 @@ use std::sync::Arc;
 use gitvane_core::companion::flow_starters;
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage, FlowRecord};
+use shared_types::release_flow::ReleasePreview;
 use store::SqlStore;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_library, flow_service};
 
-use crate::model::{FlowDecision, FlowListing};
+use crate::model::{FlowDecision, FlowListing, ReleaseSubject};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -43,6 +44,36 @@ impl FlowBackend {
     ) -> RuntimeFuture<FlowExecution> {
         match &self.engine {
             Some(engine) => engine.start_flow(flow_id, version, package),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
+    }
+
+    pub fn release_preview(
+        &self,
+        subject: ReleaseSubject,
+        path: String,
+        tag_name: Option<String>,
+    ) -> RuntimeFuture<(ReleasePreview, String)> {
+        match &self.engine {
+            Some(engine) => engine.release_preview(subject, path, tag_name),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
+    }
+
+    pub fn release_approve(
+        &self,
+        subject: ReleaseSubject,
+        path: String,
+        tag_name: Option<String>,
+        digest: String,
+        commands: Vec<String>,
+    ) -> RuntimeFuture<FlowExecution> {
+        match &self.engine {
+            Some(engine) => engine.release_approve(subject, path, tag_name, digest, commands),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),

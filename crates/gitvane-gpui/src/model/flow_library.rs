@@ -9,14 +9,17 @@ use shared_types::flow::{
 use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_edit, flows};
 
+use super::flow_edits::ReleaseField;
 use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::{FlowPanes, FlowSection};
 use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, RunFilter};
 use super::flow_simulation::FlowSimulationModel;
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
+use super::release_start::{ReleaseStartAction, ReleaseStartModel, ReleaseSubject};
 use super::run_account::RunAccount;
 use crate::copy;
+use shared_types::release_flow::ReleasePreview;
 
 const FLOW_HISTORY_LIMIT: usize = 100;
 
@@ -43,6 +46,8 @@ pub enum FlowField {
     Run(RunField),
     NodeLabel,
     NodeRole,
+    Release(ReleaseField),
+    ReleaseTag,
     Yaml,
 }
 
@@ -69,11 +74,15 @@ pub enum FlowAction {
     TogglePlan,
     SelectRepository(usize),
     StartRun,
+    Release(ReleaseStartAction),
+    EditStep,
+    CloseStep,
     SelectTab(FlowTab),
     SelectExecution(String),
     SetRunFilter(RunFilter),
     RefreshRuns,
     SelectStep(String),
+    TogglePromotionMode,
     ShowRun(String),
     ToggleInspector,
     ToggleMore,
@@ -173,6 +182,9 @@ pub struct FlowLibraryModel {
     draft: Option<FlowDefinition>,
     validated: bool,
     node_label: String,
+    release_texts: [String; ReleaseField::ALL.len()],
+    release: ReleaseStartModel,
+    step_form: bool,
     node_role: String,
     undo: Vec<FlowDefinition>,
     redo: Vec<FlowDefinition>,
@@ -227,7 +239,10 @@ impl FlowLibraryModel {
     pub fn holds_edits(&self) -> bool {
         self.dirty()
             || self.yaml_unapplied()
-            || matches!(self.focus, Some(FlowField::NodeLabel | FlowField::NodeRole))
+            || matches!(
+                self.focus,
+                Some(FlowField::NodeLabel | FlowField::NodeRole | FlowField::Release(_))
+            )
     }
 
     pub fn canvas(&self) -> Option<CanvasView<'_>> {
@@ -400,6 +415,7 @@ impl FlowLibraryModel {
     }
 
     pub fn select_step(&mut self, id: String) {
+        self.step_form = false;
         match self.runs.tab() {
             FlowTab::Runs => return self.runs.select_step(id),
             FlowTab::Simulate => return self.simulation.show_node(&id),
@@ -416,11 +432,21 @@ impl FlowLibraryModel {
             .and_then(|id| {
                 self.working().and_then(|definition| definition.nodes.iter().find(|n| n.id == id))
             })
-            .map(|node| (node.label.clone(), node.settings.role.clone()));
+            .map(|node| {
+                (node.label.clone(), node.settings.role.clone(), node.settings.release.clone())
+            });
         self.node_label.clear();
+        self.release_texts.iter_mut().for_each(String::clear);
         self.node_role.clear();
-        if let Some((label, role)) = texts {
+        if let Some((label, role, release)) = texts {
             self.node_label.push_str(&label);
+            if let Some(release) = release {
+                for field in ReleaseField::ALL {
+                    if let Some(value) = field.value(&release) {
+                        self.release_texts[field as usize].push_str(&value);
+                    }
+                }
+            }
             if let Some(role) = role {
                 self.node_role.push_str(&role);
             }
@@ -474,7 +500,10 @@ impl FlowLibraryModel {
         let missing = self.step.as_deref().is_some_and(|id| {
             self.working().is_none_or(|definition| definition.nodes.iter().all(|n| n.id != id))
         });
-        let editing = matches!(self.focus, Some(FlowField::NodeLabel | FlowField::NodeRole));
+        let editing = matches!(
+            self.focus,
+            Some(FlowField::NodeLabel | FlowField::NodeRole | FlowField::Release(_))
+        );
         if missing {
             self.step = None;
         }
@@ -711,6 +740,11 @@ impl FlowLibraryModel {
         self.edit(|definition| flow_edits::adjust(definition, id.as_deref(), stepper, increase))
     }
 
+    pub fn toggle_promotion_mode(&mut self) -> Result<()> {
+        let id = self.step_id()?;
+        self.edit(|definition| flow_edits::toggle_promotion_mode(definition, &id))
+    }
+
     fn step_id(&self) -> Result<String> {
         self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })
     }
@@ -727,10 +761,18 @@ impl FlowLibraryModel {
                 let role = self.node_role.clone();
                 self.edit(|definition| flow_edits::set_role(definition, &id, &role))
             }
+            FlowField::Release(release) => {
+                let id = self.step_id()?;
+                let value = self.release_texts[release as usize].clone();
+                self.edit(|definition| {
+                    flow_edits::set_release_text(definition, &id, release, &value)
+                })
+            }
             FlowField::Search
             | FlowField::NewName
             | FlowField::ImportText
             | FlowField::Run(_)
+            | FlowField::ReleaseTag
             | FlowField::Yaml => Ok(()),
         }
     }
@@ -947,6 +989,71 @@ impl FlowLibraryModel {
     pub fn select_repository(&mut self, index: usize) {
         if let Some(choice) = self.repositories.get(index) {
             self.run.select_repository(choice.path.clone());
+            self.release.set_path(choice.path.to_string_lossy().into_owned());
+        }
+    }
+
+    pub fn release(&self) -> &ReleaseStartModel {
+        &self.release
+    }
+
+    pub fn release_mut(&mut self) -> &mut ReleaseStartModel {
+        &mut self.release
+    }
+
+    pub fn release_version(&self) -> Option<ReleaseSubject> {
+        let record = self.record()?;
+        let version = record.versions.last()?;
+        let releases = version.definition.nodes.iter().any(|node| node.settings.release.is_some());
+        (releases && !self.dirty()).then(|| ReleaseSubject::New {
+            flow_id: record.summary.id.clone(),
+            version: version.number,
+        })
+    }
+
+    pub fn open_release(&mut self, subject: ReleaseSubject) {
+        let first = self.repositories.first().map(|choice| choice.path.as_path());
+        if let Some(path) = self.run.repository().or(first) {
+            self.release.open(subject, path.to_string_lossy().into_owned());
+            self.focus = Some(FlowField::ReleaseTag);
+        }
+    }
+
+    pub fn receive_release_preview(&mut self, preview: ReleasePreview, digest: String) {
+        let definition = self.release_definition().cloned();
+        self.release.finish_load();
+        self.release.receive(preview, digest, definition.as_ref());
+    }
+
+    pub fn continue_release(&mut self, id: &str) {
+        if let Some(execution) = self.runs.execution(id) {
+            let subject =
+                ReleaseSubject::Continue { id: id.to_owned(), revision: execution.revision };
+            let path = execution.package.repository_path.clone();
+            self.release.open(subject, path);
+        }
+    }
+
+    pub fn close_release(&mut self) {
+        self.release.close();
+        self.focus = Some(FlowField::Search);
+    }
+
+    pub fn release_definition(&self) -> Option<&FlowDefinition> {
+        match &self.release.subject()? {
+            ReleaseSubject::New { .. } => Some(&self.record()?.versions.last()?.definition),
+            ReleaseSubject::Continue { id, .. } => Some(&self.runs.execution(id)?.definition),
+        }
+    }
+
+    pub fn editing_step(&self) -> bool {
+        self.step_form && self.step.is_some()
+    }
+
+    pub fn set_step_form(&mut self, open: bool) {
+        self.step_form = open;
+        if !open {
+            self.focus = Some(FlowField::Search);
         }
     }
 
@@ -1002,6 +1109,8 @@ impl FlowLibraryModel {
             FlowField::Run(field) => self.run.text(field),
             FlowField::NodeLabel => &self.node_label,
             FlowField::NodeRole => &self.node_role,
+            FlowField::Release(release) => &self.release_texts[release as usize],
+            FlowField::ReleaseTag => self.release.tag(),
             FlowField::Yaml => &self.yaml,
         }
     }
@@ -1014,6 +1123,8 @@ impl FlowLibraryModel {
             FlowField::Run(field) => self.run.set_text(field, text),
             FlowField::NodeLabel => self.node_label = text,
             FlowField::NodeRole => self.node_role = text,
+            FlowField::Release(release) => self.release_texts[release as usize] = text,
+            FlowField::ReleaseTag => self.release.set_tag(text),
             FlowField::Yaml => {
                 if self.editing_yaml() {
                     self.yaml = text;

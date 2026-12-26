@@ -125,6 +125,9 @@ pub enum ReadOperation {
     LfsFilesLeft {
         only_failed: bool,
     },
+    ReleasePlan {
+        request: shared_types::release_flow::ReleasePlanRequest,
+    },
     LfsDownloadInfo {
         blob_oid: String,
         preview: Option<shared_types::LfsPreviewUse>,
@@ -522,6 +525,7 @@ pub struct RevealRead {
 pub enum ReadResult {
     HistoryCut(Vec<String>),
     LfsFilesLeft(Vec<shared_types::LeftLfsFile>),
+    ReleasePlan(Box<shared_types::release_flow::ReleasePreview>),
     LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     MessageInsights(MessageInsights),
@@ -669,6 +673,7 @@ impl ReadOperation {
             Self::Remotes { .. } => "list_remotes",
             Self::AutomaticFetchStatus {} => "automatic_fetch_status",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
+            Self::ReleasePlan { .. } => "release_plan",
             Self::RejectedPush { .. } => "rejected_push",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
@@ -800,6 +805,7 @@ impl ReadOperation {
             Self::Remotes { .. }
             | Self::AutomaticFetchStatus {}
             | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
+            Self::ReleasePlan { .. } => GitOperationKind::HeavyRead,
             Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
@@ -935,6 +941,7 @@ impl ReadResult {
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_automatic_fetch_status => AutomaticFetchStatus: AutomaticFetchStatus,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
+        into_release_plan => ReleasePlan: Box<shared_types::release_flow::ReleasePreview>,
         into_rejected_push => RejectedPush: shared_types::RejectedPush,
         into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
@@ -1078,6 +1085,7 @@ impl ReadResult {
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
                 )
+                | (Self::ReleasePlan(_), ReadOperation::ReleasePlan { .. })
                 | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
@@ -1796,6 +1804,10 @@ fn dispatch_read(
         }
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+        }
+        ReadOperation::ReleasePlan { request } => {
+            git_engine::release_preview(path, &request, environment)
+                .map(|preview| ReadResult::ReleasePlan(Box::new(preview)))
         }
         ReadOperation::RejectedPush { request, list_limit } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {

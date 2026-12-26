@@ -656,6 +656,7 @@ fn push_tag_request(name: &str, remote: &str) -> PushRefspecRequest {
         source_branch: tag_ref.clone(),
         destination_branch: tag_ref,
         expected_remote_oid: None,
+        expected_address_digest: None,
         no_verify: false,
         lfs_allowed: Vec::new(),
     }

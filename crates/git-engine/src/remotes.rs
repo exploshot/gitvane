@@ -2245,6 +2245,19 @@ pub fn push_refspec_with_progress(
     progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    if let Some(expected) = &request.expected_address_digest
+        && *expected
+            != crate::push_target::push_address_digest(
+                repo_path,
+                &request.remote_name,
+                environment,
+            )?
+    {
+        let remote = request.remote_name.clone();
+        return Err(Error::Release {
+            reason: shared_errors::ReleaseRejection::AddressChanged { remote },
+        });
+    }
     let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,

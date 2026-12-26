@@ -475,3 +475,10 @@ fn leaving_with_conflict_choices_goes_on_after_the_yes() {
     support::redraw(window);
     assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_none()));
 }
+
+#[test]
+fn lost_conflict_choices_name_the_first_files_and_count_the_rest() {
+    let paths = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"].map(String::from);
+    let step = gitvane_gpui::copy::conflict_choices_lost(&paths);
+    assert!(step.starts_with("a.rs, b.rs, c.rs and 2 more changed on disk."), "{step}");
+}

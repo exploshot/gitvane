@@ -158,19 +158,34 @@ class LfsProgramTests(unittest.TestCase):
 
 
 class GvTextTests(unittest.TestCase):
-    def test_a_gv_command_in_a_user_text_fails(self):
-        for source in ('"run `gv fetch`"', '"then run gv push"'):
-            self.assertEqual(len(guards.check_gv_texts(*fixture({VIEW: source, **self.left()}))), 1)
+    def check(self, files):
+        return guards.check_gv_texts(*fixture({**self.clean(), **files}))
 
-    def test_empty_tree_fails(self):
-        self.assertTrue(guards.check_gv_texts(*fixture({})))
+    def clean(self):
+        crates = {f'crates/{name}/src/lib.rs': '' for name in guards.GV_TEXT_CRATES}
+        left = {path: '"gv x"' * count for path, count in guards.GV_TEXTS_LEFT.items()}
+        return {**crates, **left}
+
+    def test_the_listed_places_pass(self):
+        self.assertEqual(self.check({}), [])
+
+    def test_a_gv_command_in_a_user_text_fails(self):
+        for source in ('"run `gv fetch`"', '"then retry gv worktree prune"'):
+            self.assertEqual(len(self.check({VIEW: source})), 1)
+
+    def test_a_crate_without_files_fails(self):
+        files = self.clean()
+        del files['crates/gitvane-core/src/lib.rs']
+        self.assertEqual(len(guards.check_gv_texts(*fixture(files))), 1)
+
+    def test_a_listed_place_that_vanished_fails(self):
+        files = self.clean()
+        del files['crates/git-engine/src/ref_write.rs']
+        self.assertEqual(len(guards.check_gv_texts(*fixture(files))), 1)
 
     def test_live_tree_names_only_the_listed_places(self):
         read, listing = guards.tree_reader(guards.ROOT)
         self.assertEqual(guards.check_gv_texts(read, listing), [])
-
-    def left(self):
-        return {path: '`gv x`' * count for path, count in guards.GV_TEXTS_LEFT.items()}
 
 
 if __name__ == '__main__':

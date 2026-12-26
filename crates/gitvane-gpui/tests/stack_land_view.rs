@@ -142,6 +142,7 @@ fn offer() -> StackLandOffer {
                 later: false,
             }],
             stop: None,
+            cause: None,
         },
     }
 }

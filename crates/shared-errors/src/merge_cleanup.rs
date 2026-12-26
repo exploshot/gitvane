@@ -43,7 +43,7 @@ cleanup_checks! {
     SnapshotLocked => "saved worktree is locked; restore and inspect the saved admin directory before unlocking it and retrying the worktree prune",
     SnapshotMetadata => "saved admin entry is not recognized as disposable metadata; restore and inspect the named entry before retrying the worktree prune",
     SnapshotCheckout => "worktree directory still exists, so its saved registration is kept; if the worktree works, delete only this saved copy",
-    SnapshotRegistration => "worktree admin registration still exists; inspect its lock and operation state, then prune the unused registration and retry gv worktree prune",
+    SnapshotRegistration => "worktree admin registration still exists; inspect its lock and operation state, then prune the unused registration and retry the worktree prune",
     SnapshotHead => "saved HEAD could not be verified; restore the saved worktree and inspect its HEAD and reflog before retrying the worktree prune",
     SnapshotHeadUnreachable => "saved HEAD is unreachable from local and remote branches; restore the saved worktree and preserve its HEAD on a branch before retrying the worktree prune",
     SnapshotIndex => "saved index differs from HEAD or has conflicts; restore the saved worktree and commit or preserve its staged work before retrying the worktree prune",

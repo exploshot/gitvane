@@ -96,7 +96,7 @@ pub fn failure_detail(error: &Error) -> String {
             return copy::AI_HELP_CONSENT_DETAIL.to_owned();
         }
         error if error.needs_worktree_prune() => {
-            return format!("{error} {}", copy::PRUNE_WORKTREES_NEXT_STEP);
+            return format!("{error}. {}", copy::PRUNE_WORKTREES_NEXT_STEP);
         }
         Error::ReviewHeadChanged { reason } => return reason.clone(),
         Error::Validation { reason }

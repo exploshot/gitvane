@@ -1603,8 +1603,11 @@ async fn land_preview(
     let approval =
         StackLandApproval { preview, writes: rehearsal.writes, queued: rehearsal.queued };
     let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
-    let text =
-        views::stack::land_preview(&approval, rehearsal.stop.as_deref(), &confirmation_token);
+    let mut stop = rehearsal.stop;
+    if let (Some(stop), Some(cause)) = (&mut stop, &rehearsal.cause) {
+        stop.push_str(&stack_next_steps(cause));
+    }
+    let text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
     let StackLandApproval { preview, writes, .. } = approval;
     Output::new(
         LAND_PREVIEW_COMMAND,

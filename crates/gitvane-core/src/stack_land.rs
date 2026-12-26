@@ -942,6 +942,7 @@ pub struct StackLandRehearsal {
     pub queued: Option<u64>,
     pub writes: Vec<StackLandWrite>,
     pub stop: Option<String>,
+    pub cause: Option<StackRejection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1311,7 +1312,7 @@ pub fn rehearse_with_provider(
         .find(|number| {
             writes.iter().all(|write| write.change_request_number != *number || write.later)
         });
-    Ok(StackLandRehearsal { queued, writes, stop: receipt.failure })
+    Ok(StackLandRehearsal { queued, writes, stop: receipt.failure, cause: receipt.cause })
 }
 
 pub fn rehearse_stack_land_impl(

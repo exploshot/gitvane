@@ -9,8 +9,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, RecordVersion, ResilientEngine,
-    Snapshot, WriteSet, format_marker_path,
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, PeerDirectory, Record, RecordKey, RecordVersion,
+    ResilientEngine, Snapshot, WriteSet, format_marker_path,
 };
 use crate::error::store_failure;
 use crate::sql::subjects::STORE_SUBJECT;

@@ -39,12 +39,10 @@ fn the_file_view_fills_the_diff_pane_height() {
     repository_mount::wait_until(window, "the file view input never rendered", |window| {
         support::bounds(window, FILE_VIEW_INPUT_SELECTOR.to_owned()).is_some()
     });
+    messages.update(window, |messages, cx| messages.clear(cx));
+    support::redraw(window);
     click_support::click(window, DIFF_FOCUS_ID.to_owned());
-    let shown: Vec<_> = messages.read_with(&*window, |messages, _| {
-        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
-    });
-    let unfilled = format!("the file view never filled the focused pane, messages: {shown:?}");
-    repository_mount::wait_until(window, &unfilled, |window| {
+    repository_mount::wait_until(window, "the file view never filled the focused pane", |window| {
         support::bounds(window, FILE_VIEW_INPUT_SELECTOR.to_owned())
             .is_some_and(|input| input.size.height > px(MIN_FILLED_HEIGHT_PX))
     });

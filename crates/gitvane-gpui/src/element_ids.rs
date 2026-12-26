@@ -773,6 +773,8 @@ const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
 const DIFF_CONTEXT_DOWN: &str = "down";
 const DIFF_CONTEXT_LESS: &str = "less";
+const DIFF_CONTEXT_WHOLE_LINE: &str = "whole";
+const DIFF_CONTEXT_WHOLE_OLD_LINE: &str = "whole-old";
 const DIFF_CONTEXT_FOLD: &str = "fold";
 const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
@@ -796,6 +798,8 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::Less => DIFF_CONTEXT_LESS,
         ContextIntent::Fold => DIFF_CONTEXT_FOLD,
         ContextIntent::FoldAll => DIFF_CONTEXT_FOLD_ALL,
+        ContextIntent::WholeLine { old: true } => DIFF_CONTEXT_WHOLE_OLD_LINE,
+        ContextIntent::WholeLine { old: false } => DIFF_CONTEXT_WHOLE_LINE,
     };
     format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
 }

@@ -32,6 +32,9 @@ impl RepositoryView {
         }
         self.reload(cx);
         self.restart_history(cx);
+        if self.watch_settled {
+            self.read_working_early(cx);
+        }
     }
 
     pub(super) fn pin_graph(&mut self, reference: Option<String>, cx: &mut Context<Self>) {

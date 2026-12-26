@@ -164,6 +164,13 @@ pub struct DiffLineView {
     pub text: SharedString,
     pub emphasis: Emphasis,
     pub run_head: bool,
+    pub clipped: bool,
+}
+
+impl DiffLineView {
+    pub fn line_key(&self) -> (usize, bool, Option<u32>) {
+        (self.file, self.new_lineno.is_none(), self.new_lineno.or(self.old_lineno))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -650,6 +657,25 @@ fn revert_blocked(file: &DiffFile) -> Option<&'static str> {
     }
 }
 
+fn clip_long_lines(rows: &mut [DiffRow], whole: &BTreeSet<(usize, bool, Option<u32>)>) {
+    for row in rows {
+        let views = match row {
+            DiffRow::Unified(view) => [Some(view), None],
+            DiffRow::Split { old, new } => [old.as_mut(), new.as_mut()],
+            _ => continue,
+        };
+        for view in views.into_iter().flatten() {
+            let cut = view.text.char_indices().nth(theme::DIFF_LINE_MAX_CHARS);
+            if let Some((end, _)) = cut
+                && !whole.contains(&view.line_key())
+            {
+                view.text = SharedString::from(view.text[..end].to_owned());
+                view.clipped = true;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryNotice {
     pub line: &'static str,
@@ -796,6 +822,7 @@ fn line_view(
         origin: line.origin,
         text: SharedString::from(line_text(line).to_owned()),
         run_head: false,
+        clipped: false,
     }
 }
 
@@ -1102,6 +1129,7 @@ pub struct DiffModel {
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     folded: BTreeSet<(usize, usize)>,
+    whole_lines: BTreeSet<(usize, bool, Option<u32>)>,
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
     threads: Vec<Arc<ReviewThread>>,
@@ -1142,6 +1170,7 @@ impl Default for DiffModel {
             subject: None,
             chosen: HashMap::new(),
             folded: BTreeSet::new(),
+            whole_lines: BTreeSet::new(),
             contexts: Vec::new(),
             context_token: 0,
             threads: Vec::new(),
@@ -1394,6 +1423,7 @@ impl DiffModel {
         self.downloading_lfs.clear();
         self.chosen.clear();
         self.folded.clear();
+        self.whole_lines.clear();
         self.range.clear();
         self.contexts.clear();
         self.supersede()
@@ -1452,6 +1482,7 @@ impl DiffModel {
     fn present(&mut self) {
         self.files = self.selected_files();
         self.folded.clear();
+        self.whole_lines.clear();
         self.chosen.clear();
         self.range.clear();
         self.less_all_context();
@@ -1701,6 +1732,7 @@ impl DiffModel {
         let mut rows =
             weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref());
         hide_folded(&mut rows, &self.folded);
+        clip_long_lines(&mut rows, &self.whole_lines);
         rows
     }
 
@@ -1719,6 +1751,12 @@ impl DiffModel {
         match intent {
             ContextIntent::Fold => self.toggle_hunk_fold(file, hunk),
             ContextIntent::FoldAll => self.toggle_all_folds(),
+            ContextIntent::WholeLine { old } => {
+                if let Ok(line) = u32::try_from(hunk) {
+                    self.whole_lines.insert((file, old, Some(line)));
+                    self.reflow();
+                }
+            }
             ContextIntent::Expand(_) | ContextIntent::Less => {}
         }
     }

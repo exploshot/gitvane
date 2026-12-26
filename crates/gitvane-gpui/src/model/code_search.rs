@@ -373,7 +373,6 @@ impl CodeSearchModel {
         history_ready
             && !pattern.trim().is_empty()
             && pattern.len() <= theme::CODE_SEARCH_MAX_PATTERN_BYTES
-            && self.status != CodeSearchStatus::Searching
     }
 
     pub fn status(&self) -> CodeSearchStatus {
@@ -412,6 +411,12 @@ impl CodeSearchModel {
             path: None,
         };
         Some((self.gate.begin(), request))
+    }
+
+    pub fn add_hit(&mut self, generation: u64, hit: HistorySearchHit) {
+        if self.gate.admits(generation) && self.status == CodeSearchStatus::Searching {
+            self.hits.push(hit);
+        }
     }
 
     pub fn apply(

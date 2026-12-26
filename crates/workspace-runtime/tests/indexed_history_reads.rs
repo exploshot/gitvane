@@ -130,6 +130,7 @@ impl Fixture {
             history_index: Some(history),
             review_store: None,
             code_index: None,
+            history_hits: None,
         };
         Self { _root: root, path, scope, scheduler, services, events }
     }
@@ -650,7 +651,7 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
     let read = |operation| fixture.read(operation);
     let snapshot = open_index(&read, None).await.unwrap();
     local_completed(&fixture, &snapshot).await;
-    let outcome = reveal_window(&read, Some(&snapshot), ABSENT_SHA, None, None).await;
+    let outcome = reveal_window(&read, &None, Some(&snapshot), ABSENT_SHA, None, None).await;
     assert!(matches!(outcome, Err(Error::RevisionNotFound { .. })));
 }
 
@@ -666,7 +667,8 @@ async fn revealing_an_indexed_commit_takes_one_read_of_one_window() {
     local_completed(&fixture, &snapshot).await;
     reads.store(0, Ordering::Relaxed);
     let head = revision_at(&fixture.path, "HEAD");
-    let (sha, outcome) = reveal_window(&read, Some(&snapshot), &head, None, None).await.unwrap();
+    let (sha, outcome) =
+        reveal_window(&read, &None, Some(&snapshot), &head, None, None).await.unwrap();
     assert_eq!(sha, head);
     assert!(matches!(outcome, RevealOutcome::Window(range) if range.nodes.len() == COMMITS));
     assert_eq!(reads.load(Ordering::Relaxed), 1);

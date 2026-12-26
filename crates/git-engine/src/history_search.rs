@@ -23,7 +23,7 @@ const INVALID_PATTERN: &str = "history search pattern must be nonempty and at mo
 pub fn search_history(
     repo_path: &str,
     request: &HistorySearchRequest,
-    progress: impl Fn(u32) -> Result<(), Error>,
+    progress: impl Fn(u32, &[HistorySearchHit]) -> Result<(), Error>,
 ) -> Result<HistorySearchOutcome, Error> {
     if request.pattern.is_empty() || request.pattern.len() > MAX_PATTERN_BYTES {
         return Err(Error::Validation { reason: INVALID_PATTERN.to_owned() });
@@ -66,7 +66,7 @@ pub fn search_history(
             truncated = true;
             break;
         }
-        progress(examined)?;
+        progress(examined, &hits)?;
         let oid = next.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         examined += 1;
@@ -91,8 +91,8 @@ pub fn search_history(
             truncated = true;
             continue;
         }
-        progress(examined)?;
-        let checkpoint = || progress(examined);
+        progress(examined, &hits)?;
+        let checkpoint = || progress(examined, &hits);
         let (matched, incomplete) =
             commit_matches(&repo, &diff, request, pattern.as_ref(), &checkpoint)?;
         truncated |= incomplete;
@@ -109,7 +109,7 @@ pub fn search_history(
             }
         }
     }
-    progress(examined)?;
+    progress(examined, &hits)?;
     Ok(HistorySearchOutcome { hits, examined, truncated })
 }
 

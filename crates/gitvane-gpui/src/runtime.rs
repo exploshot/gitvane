@@ -230,7 +230,7 @@ use workspace_runtime::pull_request_checkout::PullRequestCheckedOut;
 use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
@@ -1239,18 +1239,6 @@ pub struct StopActiveRunsOutcome {
 pub enum ReleaseSource {
     Cache,
     Registry,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct WatchBaseline {
-    refs: git_engine::RepositoryWatchSnapshot,
-    token: String,
-}
-
-impl WatchBaseline {
-    pub fn holds(&self, current: &Self) -> bool {
-        !self.refs.truncated && self == current
-    }
 }
 
 pub struct SavedGraphView {
@@ -2376,14 +2364,10 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<WatchBaseline> {
+    pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<String> {
         self.blocking(WATCH_OPERATION, move || {
             local_path(&path)?;
-            let repo_path = path_text(&path)?;
-            Ok(WatchBaseline {
-                refs: git_engine::repository_watch_snapshot(repo_path)?,
-                token: git_engine::get_checkout_change_token(repo_path)?,
-            })
+            git_engine::get_watch_token(path_text(&path)?)
         })
     }
 

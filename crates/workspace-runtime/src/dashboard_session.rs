@@ -308,6 +308,7 @@ impl DashboardSession {
             ))),
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
             code_index: None,
+            history_hits: None,
         };
         let watches = RepositoryWatchHub::new(runtime);
         let statuses = Arc::new(StatusCoalescer::default());
@@ -806,6 +807,23 @@ impl DashboardSession {
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         self.execute_local_read(path, operation, job, self.services.clone()).await
+    }
+
+    pub async fn search_history(
+        &self,
+        path: PathBuf,
+        request: shared_types::HistorySearchRequest,
+        found: crate::reads::HistoryHits,
+    ) -> Result<shared_types::HistorySearchOutcome> {
+        let operation = ReadOperation::HistorySearch { request };
+        let result = match remote_endpoint(&path) {
+            Some(_) => self.read(path, operation).await,
+            None => {
+                let services = ReadServices { history_hits: Some(found), ..self.services.clone() };
+                self.execute_local_read(path, operation, None, services).await
+            }
+        };
+        result?.into_history_search()
     }
 
     pub async fn read_from_remote(

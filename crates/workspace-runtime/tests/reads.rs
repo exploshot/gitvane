@@ -33,6 +33,7 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
         history_index: None,
         review_store: None,
         code_index: None,
+        history_hits: None,
     };
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let initial = execute_read(
@@ -102,6 +103,7 @@ async fn bisect_states_are_visible_after_a_new_runtime_start() {
         history_index: None,
         review_store: None,
         code_index: None,
+        history_hits: None,
     };
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let result = execute_read(
@@ -156,6 +158,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         history_index: None,
         review_store: None,
         code_index: None,
+        history_hits: None,
     };
     let target = DiffTarget::WorkdirToIndex;
     let file = execute_read(

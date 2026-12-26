@@ -511,7 +511,9 @@ impl RepositoryView {
             self.open_probe.first_page_applied();
             self.reorder_due = true;
             if self.watch_settled {
-                self.refresh_working(cx);
+                if !std::mem::take(&mut self.working_early) {
+                    self.refresh_working(cx);
+                }
                 self.load_listings(cx);
             }
             self.load_deferred_open(cx);
@@ -819,6 +821,7 @@ impl RepositoryView {
         self.ownership_subscription = None;
         self.ownership.reset();
         self.cancel_flights(cx);
+        self.working_early = false;
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -872,6 +875,14 @@ impl RepositoryView {
         } else if !self.open_deferred && !matches!(self.state, RepositoryState::Unavailable(_)) {
             self.refresh_working(cx);
             self.load_listings(cx);
+        }
+        self.read_working_early(cx);
+    }
+
+    pub(super) fn read_working_early(&mut self, cx: &mut Context<Self>) {
+        if self.open_deferred && !matches!(self.state, RepositoryState::Unavailable(_)) {
+            self.working_early = true;
+            self.refresh_working(cx);
         }
     }
 

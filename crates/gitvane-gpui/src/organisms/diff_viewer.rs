@@ -15,7 +15,7 @@ use crate::atoms::{
     LineFlow, LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line,
     flow_list, flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button,
     icon_sized, jump_to_row, muted_text, press, press_if, pressable, range_background, ranged,
-    scrolled_rows, secondary_button, text_input, virtual_list,
+    scrolled_rows, secondary_button, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -440,7 +440,8 @@ fn body_line(
         line_flow(props),
     )
     .when(in_range, |row| row.bg(rgb(range_background(origin))))
-    .children(agent_marker(view, split_old, props));
+    .children(agent_marker(view, split_old, props))
+    .children(whole_line_action(view, props));
     let content = with_notes(content, view, split_old, props);
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)
@@ -449,6 +450,24 @@ fn body_line(
             }),
         None => content,
     }
+}
+
+fn whole_line_action(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful<Div>> {
+    let (file, old, number) = view.line_key();
+    let line = usize::try_from(number.filter(|_| view.clipped)?).ok()?;
+    let intent = ContextIntent::WholeLine { old };
+    let show = Rc::clone(props.on_context);
+    Some(
+        text_action(
+            diff_context_id(intent, file, line),
+            copy::DIFF_SHOW_WHOLE_LINE,
+            press(move |_, _, cx| {
+                cx.stop_propagation();
+                show(file, line, intent, cx)
+            }),
+        )
+        .flex_none(),
+    )
 }
 
 fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {

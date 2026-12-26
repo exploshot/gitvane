@@ -134,6 +134,18 @@ impl AppShell {
         refused
     }
 
+    pub(super) fn ask_before_termination(cx: &mut Context<Self>) {
+        let shell = cx.weak_entity();
+        cx.on_should_terminate(move |cx| {
+            let answer = shell.update(cx, |shell, cx| shell.quit_refused(Vec::new(), cx));
+            let refused = matches!(answer, Ok(true));
+            if refused {
+                cx.activate(true);
+            }
+            !refused
+        });
+    }
+
     pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
         if self.quit_refused(Vec::new(), cx) {
             return;

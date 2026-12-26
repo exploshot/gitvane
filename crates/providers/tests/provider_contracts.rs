@@ -747,6 +747,21 @@ async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connect
 }
 
 #[tokio::test]
+async fn an_organisation_that_blocks_oauth_apps_is_said_in_words_with_the_way_out() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let refused = json!({"message": "`acme` has enabled OAuth App access restrictions"});
+    let transport =
+        ScriptedTransport::new(vec![text_response(StatusCode::FORBIDDEN, &refused.to_string())]);
+    let adapter = GithubAdapter::new(client(scope, transport)).unwrap();
+
+    let error =
+        adapter.repository(&RepositoryLocator::parse("acme/repo").unwrap()).await.unwrap_err();
+
+    assert!(error.to_string().contains("blocks OAuth apps"), "{error}");
+    assert!(error.to_string().contains("personal access token"), "{error}");
+}
+
+#[tokio::test]
 async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![

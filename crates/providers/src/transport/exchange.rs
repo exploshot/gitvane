@@ -25,6 +25,9 @@ const REQUEST_TOO_LARGE: &str = "provider request exceeds its size limit";
 const GITHUB_SSO_HEADER: &str = "x-github-sso";
 const GITHUB_SSO_REQUIRED: &str = "required;";
 const GITHUB_SSO_ADDRESS: &str = "url=";
+const GITHUB_APP_BLOCK_MARKER: &str = "OAuth App access restrictions";
+const GITHUB_APP_BLOCKED: &str = "this organisation blocks OAuth apps; ask one of its owners to \
+     approve GitVane under third-party access, or connect with a personal access token";
 const GITHUB_HOST: &str = "github.com";
 const SECURE_SCHEME: &str = "https";
 
@@ -422,9 +425,34 @@ impl ApiClient {
     }
 
     fn sign_on_refusal(&self, response: &HttpResponse) -> Option<Error> {
-        (response.status == StatusCode::FORBIDDEN)
-            .then(|| self.sign_on_demand(&response.headers))
-            .flatten()
+        if response.status != StatusCode::FORBIDDEN {
+            return None;
+        }
+        let blocked =
+            provider_message(&response.body).and_then(|message| self.app_block(message.as_str()));
+        match blocked {
+            Some(refusal) => Some(refusal),
+            None => self.sign_on_demand(&response.headers),
+        }
+    }
+
+    pub(super) fn graphql_app_block(&self, value: &Value) -> Option<Error> {
+        let errors = value.get("errors").and_then(Value::as_array)?;
+        errors
+            .iter()
+            .filter_map(|error| error.get("message").and_then(Value::as_str))
+            .find_map(|message| self.app_block(message))
+    }
+
+    fn app_block(&self, message: &str) -> Option<Error> {
+        let instance = self.scope().instance();
+        (instance.kind() == ProviderKind::GitHub && message.contains(GITHUB_APP_BLOCK_MARKER)).then(
+            || Error::ProviderResponse {
+                provider: instance.kind().label().to_owned(),
+                status_code: StatusCode::FORBIDDEN.as_u16(),
+                detail: GITHUB_APP_BLOCKED.to_owned(),
+            },
+        )
     }
 
     pub(super) fn sign_on_demand(&self, headers: &HeaderMap) -> Option<Error> {

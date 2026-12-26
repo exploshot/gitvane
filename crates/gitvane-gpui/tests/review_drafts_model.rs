@@ -297,3 +297,21 @@ fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
     drafts.set_inline_buffer(String::new());
     assert!(drafts.unsaved_text() && drafts.unkeepable_text());
 }
+
+#[test]
+fn a_quick_review_is_held_when_the_shown_draft_count_is_not_the_sent_one() {
+    let binding = DraftBinding {
+        pull_request_id: "pr".to_owned(),
+        local_repository_id: "repo".to_owned(),
+        repo_path: "/repo".to_owned(),
+    };
+    let draft = saved_draft(1);
+    let route = gitvane_gpui::model::snapshot_route(
+        Some(&binding),
+        Some(&draft),
+        &submission(),
+        ReviewVerdict::Approve,
+    );
+    assert_eq!(route.changed_drafts(0).unwrap().map(|rows| rows.len()), Some(1));
+    assert_eq!(route.changed_drafts(1).unwrap(), None);
+}

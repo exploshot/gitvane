@@ -108,6 +108,7 @@ impl ReviewView {
             work,
             self.jobs.clone(),
             self.messages.clone(),
+            |view: &mut Self| &mut view.bar,
             |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
             move |view: &mut Self, delivered, cx| {
                 view.model.end_rerun(&settled_job, delivered);
@@ -178,6 +179,14 @@ impl ReviewView {
                     cx,
                 );
             }
+            PullRequestBarEffect::CountDrafts(revision, command) => spawn_sent_drafts(
+                revision,
+                *command,
+                &self.runtime,
+                self.messages.clone(),
+                |view: &mut Self| &mut view.bar,
+                cx,
+            ),
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -197,6 +206,7 @@ impl ReviewView {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                |view: &mut Self| &mut view.bar,
                 |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
                     if matches!(
                         error,

@@ -45,7 +45,7 @@ use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
 use crate::views::{
     load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -1342,6 +1342,14 @@ impl RepositoryView {
                     cx,
                 );
             }
+            PullRequestBarEffect::CountDrafts(revision, command) => spawn_sent_drafts(
+                revision,
+                *command,
+                &self.runtime,
+                self.messages.clone(),
+                |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                cx,
+            ),
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -1367,6 +1375,7 @@ impl RepositoryView {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
+                |view: &mut Self| view.repository_pull_requests.bar_mut(),
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
                     is_checkout && view.switch_blocked(None, error, cx)
                 },

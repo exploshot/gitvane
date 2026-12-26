@@ -99,7 +99,8 @@ use crate::views::pane_persistence::PanePersistence;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
+    spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;

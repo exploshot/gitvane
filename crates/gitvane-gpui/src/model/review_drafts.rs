@@ -293,17 +293,7 @@ impl ReviewDrafts {
     }
 
     pub fn rows(&self) -> Vec<PendingRow> {
-        self.located_comments()
-            .map(|(comment, location)| PendingRow {
-                location: copy::review_pending_location(
-                    &location.path,
-                    location.first,
-                    location.line,
-                ),
-                body: comment.body.clone(),
-                stale: comment.anchor_state == AnchorStateDto::Stale,
-            })
-            .collect()
+        self.located_comments().map(|(comment, location)| pending_row(comment, location)).collect()
     }
 
     pub fn can_comment(&self) -> bool {
@@ -619,6 +609,33 @@ impl ReviewDrafts {
             DraftPhase::Ready => {}
         }
         snapshot_route(self.binding.as_ref(), self.draft.as_ref(), request, verdict)
+    }
+}
+
+impl SubmitRoute {
+    pub fn sent_rows(&self) -> Result<Vec<PendingRow>> {
+        let Self::Draft(plan) = self else {
+            return Ok(Vec::new());
+        };
+        let locations = draft_locations(Some(&plan.draft))?;
+        let comments = plan.draft.comments.iter().zip(&locations);
+        Ok(comments.map(|(comment, location)| pending_row(comment, location)).collect())
+    }
+
+    pub fn changed_drafts(&self, shown: usize) -> Result<Option<Vec<PendingRow>>> {
+        if matches!(self, Self::Refused(_)) {
+            return Ok(None);
+        }
+        let rows = self.sent_rows()?;
+        Ok((rows.len() != shown).then_some(rows))
+    }
+}
+
+fn pending_row(comment: &DraftCommentDto, location: &CommentTarget) -> PendingRow {
+    PendingRow {
+        location: copy::review_pending_location(&location.path, location.first, location.line),
+        body: comment.body.clone(),
+        stale: comment.anchor_state == AnchorStateDto::Stale,
     }
 }
 

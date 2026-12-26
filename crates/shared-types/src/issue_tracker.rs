@@ -370,6 +370,9 @@ pub enum TrackerIssueListFailure {
         #[serde(rename = "retryAfterSeconds")]
         retry_after_seconds: u64,
     },
+    InvalidSetting {
+        reason: String,
+    },
     InvalidResponse,
     InvalidResponseField {
         #[serde(rename = "fieldPath")]

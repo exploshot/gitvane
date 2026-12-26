@@ -1,4 +1,5 @@
 use super::{DETACHED_HEAD, plural};
+use shared_types::text_safety::escape_control;
 
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
@@ -320,3 +321,23 @@ pub const GRAPH_HEAT_FILES_CHANGED: &str = "Files changed";
 pub const GRAPH_INSIGHTS_CLEAR: &str = "Clear";
 pub const GRAPH_INSIGHTS_NONE: &str = "No commits in this date range";
 pub const GRAPH_INSIGHTS_RANGE_INVALID: &str = "The selected date range is not valid";
+
+pub const TRUST_FOLDER_TITLE: &str = "Trust this folder?";
+pub const TRUST_FOLDER_WARNING: &str = "Git settings and hooks in a folder can run programs as you. \
+     Trust it only if you know who put it there. This adds the folder to safe.directory in your \
+     Git settings.";
+pub const TRUST_FOLDER_CONFIRM: &str = "Trust this folder";
+pub const TRUST_FOLDER_FAILED: &str = "The folder could not be trusted";
+
+pub fn trust_folder_subject(
+    folder: &std::path::Path,
+    refused: &std::path::Path,
+    owner: &str,
+) -> String {
+    let shown = |path: &std::path::Path| escape_control(&path.to_string_lossy());
+    if folder == refused {
+        format!("{} belongs to {owner}.", shown(folder))
+    } else {
+        format!("{} belongs to {owner}. Trusting allows {}.", shown(refused), shown(folder))
+    }
+}

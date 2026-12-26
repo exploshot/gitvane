@@ -344,7 +344,23 @@ impl RepositoryView {
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
         let DeferredListings { tags, worktrees, submodules } = listings;
         let repository = Some(self.repository_label.clone());
+        let truncated = tags.listed().is_some_and(|tags| tags.len() == git_engine::TAG_LIST_LIMIT);
         self.messages.update(cx, |messages, cx| {
+            if truncated {
+                let key = MessageKey {
+                    group: git_engine::TAGS_TRUNCATED_NOTICE.to_owned(),
+                    kind: MessageKind::RepositoryTagsFailed,
+                    code: repository.as_ref().map(ToString::to_string),
+                };
+                let severity = MessageSeverity::Warning;
+                messages.push_keyed_severity(
+                    key,
+                    severity,
+                    git_engine::TAGS_TRUNCATED_NOTICE,
+                    None,
+                    cx,
+                );
+            }
             let reports = [
                 (
                     TAGS_MESSAGE_GROUP,

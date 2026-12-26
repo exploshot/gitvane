@@ -76,7 +76,7 @@ fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
     let busy = matches!(model.size(), SizeAudit::Loading);
     let body = match model.size() {
         SizeAudit::Idle | SizeAudit::Loading => div(),
-        SizeAudit::Unavailable => muted_row(copy::HISTORY_PURGE_SIZE_AUDIT_UNAVAILABLE),
+        SizeAudit::Unavailable(reason) => muted_row(copy::history_purge_size_unavailable(*reason)),
         SizeAudit::Ready(report) => size_report(model, report, on_action),
     };
     layout::column(layout::COMPACT)

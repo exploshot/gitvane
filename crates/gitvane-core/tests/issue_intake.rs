@@ -40,3 +40,13 @@ fn issue_ids_that_are_not_tracker_keys_are_refused() {
     let refusals = refused.iter().filter(|id| work_branch_name(id, "x").is_err()).count();
     assert_eq!(refusals, refused.len());
 }
+
+#[test]
+fn umlauts_and_accents_keep_their_letters_in_branch_names() {
+    let head = format!("{WORK_BRANCH_PREFIX}{ISSUE_ID}-");
+    assert_eq!(
+        branch("Über Größe: Änderung für Café"),
+        format!("{head}ueber-groesse-aenderung-fuer-cafe")
+    );
+    assert_eq!(branch("U\u{308}ber Cafe\u{301} a\u{300}"), format!("{head}ueber-cafe-a"));
+}

@@ -23,6 +23,7 @@ impl Render for AppShell {
             window.focus(&self.root_focus, cx);
         }
         self.follow_terminal_questions(window, cx);
+        let trust_question = self.trust_question(window, cx);
         self.sync_footer_review(cx);
         self.sync_terminal_footer(cx);
         self.sync_terminal_sessions_tracker();
@@ -494,6 +495,7 @@ impl Render for AppShell {
             .children(palette_overlay)
             .children(source_overlay)
             .children(self.quit_question(cx))
+            .children(trust_question)
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .children(self.updates.clone())

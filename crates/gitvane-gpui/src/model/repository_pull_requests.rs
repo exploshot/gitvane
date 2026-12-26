@@ -978,6 +978,12 @@ impl RepositoryPullRequestsModel {
         self.repository.as_ref()
     }
 
+    pub fn reference_urls(&self) -> Option<ReferenceUrls> {
+        let repository = self.repository.as_ref()?;
+        let kind = self.accounts.provider_kinds.get(&repository.connection_id)?;
+        Some(ReferenceUrls::new(*kind, &repository.web_url))
+    }
+
     pub fn admits(&self, generation: u64) -> bool {
         self.gate.admits(generation)
     }

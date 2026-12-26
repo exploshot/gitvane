@@ -859,7 +859,7 @@ pub fn stack_mark_merged_subject(branch: &str, head: &str, trunk: &str) -> Strin
 }
 
 pub fn stack_land_target(trunk: &str) -> String {
-    format!("Onto {trunk}")
+    format!("Onto {trunk}. Landing cannot be undone here.")
 }
 
 pub fn stack_push_step(branch: &str) -> String {

@@ -102,4 +102,6 @@ pub struct UndoOutcome {
     pub opposite: UndoRequest,
     pub warnings: Vec<String>,
     pub kept_stash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_id: Option<String>,
 }

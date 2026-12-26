@@ -1755,6 +1755,19 @@ async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
 }
 
 #[tokio::test]
+async fn a_job_log_the_provider_deleted_is_unavailable() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        text_response(StatusCode::GONE, ""),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    assert!(matches!(outcome, CapabilityOutcome::Unavailable { .. }));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![text_response(

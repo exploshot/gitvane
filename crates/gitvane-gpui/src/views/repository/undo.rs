@@ -122,13 +122,23 @@ impl RepositoryView {
                     Ok(outcome) => {
                         let opposite = UndoRequest { entry_id: None, ..outcome.opposite.clone() };
                         let step = outcome.step.clone();
-                        let action = view.retry_action(
-                            if redo { copy::UNDO_LABEL } else { copy::REDO_LABEL },
-                            cx,
-                            move |view, cx| {
-                                view.request_undo(step.clone(), opposite.clone(), !redo, cx)
-                            },
-                        );
+                        let action = match outcome.discard_id.clone() {
+                            Some(id) => super::discard::restore_discard_action(
+                                view.messages.clone(),
+                                view.jobs.clone(),
+                                id,
+                                view.path.clone(),
+                                Self::restore_discard,
+                                cx,
+                            ),
+                            None => view.retry_action(
+                                if redo { copy::UNDO_LABEL } else { copy::REDO_LABEL },
+                                cx,
+                                move |view, cx| {
+                                    view.request_undo(step.clone(), opposite.clone(), !redo, cx)
+                                },
+                            ),
+                        };
                         let severity = if outcome.warnings.is_empty() {
                             MessageSeverity::Info
                         } else {

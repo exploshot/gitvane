@@ -1120,6 +1120,9 @@ fn jira_list_failure(error: &Error) -> Result<TrackerIssueListFailure, Error> {
             retry_after_seconds: providers::transport::tracker::rate_limit_seconds(error)?
                 .ok_or_else(|| invalid("Jira rate limit was not classified"))?,
         },
+        Error::Validation { reason } if providers::jira::is_setting_fault(reason) => {
+            TrackerIssueListFailure::InvalidSetting { reason: reason.clone() }
+        }
         Error::Validation { .. } | Error::ProviderResponseField { .. } => {
             TrackerIssueListFailure::InvalidResponse
         }
@@ -2092,11 +2095,16 @@ async fn fetch_issue_list(
         lookup_failures,
     } = fetch;
     if connection.source == TrackerSource::Jira {
-        let jira = JiraClient::from_keychain(&connection)?;
+        let jira = match JiraClient::from_keychain(&connection) {
+            Err(Error::Validation { reason }) if providers::jira::is_setting_fault(&reason) => {
+                Err(TrackerIssueListFailure::InvalidSetting { reason })
+            }
+            loaded => loaded?.ok_or(TrackerIssueListFailure::SignInRequired),
+        };
         let mut jira_cursor = None;
         let fetched = match jira {
-            None => TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired),
-            Some(jira) => {
+            Err(failure) => TrackerIssueFetch::Failed(failure),
+            Ok(jira) => {
                 let jql = match scope {
                     TrackerIssueQuery::Assigned => format!(
                         "project = {project_key} AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"

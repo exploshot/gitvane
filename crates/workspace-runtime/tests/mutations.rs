@@ -55,6 +55,42 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
 }
 
 #[tokio::test]
+async fn undoing_a_hard_reset_names_the_discarded_changes_to_bring_back() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree = base.tree().unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&base]).unwrap();
+    std::fs::write(path.join("file.txt"), "not committed\n").unwrap();
+    let request = shared_types::ResetRequest {
+        branch_name: "main".to_owned(),
+        target_oid: base.id().to_string(),
+        target_expression: None,
+        mode: shared_types::ResetMode::Hard,
+        expected_oid: None,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    let reset = MutationOperation::ResetBranch { request };
+    let reset =
+        execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), reset, None).await.unwrap();
+    let MutationResult::ResetBranch(reset) = reset else { panic!("{reset:?}") };
+    let request = shared_types::UndoRequest {
+        entry_id: None,
+        expected_entry_oid: None,
+        confirm_published: false,
+    };
+    let undo = MutationOperation::Undo { request };
+
+    let undone = execute_mutation(scope, &scheduler, path, undo, None).await.unwrap();
+
+    let MutationResult::Undo(outcome) = undone else { panic!("{undone:?}") };
+    assert!(outcome.discard_id.is_some());
+    assert_eq!(outcome.discard_id, reset.discard.discard_id);
+}
+
+#[tokio::test]
 async fn bisect_step_refuses_a_worktree_path_outside_the_repository() {
     let (_root, path, scope, scheduler) = fixture();
     let outside = tempfile::tempdir().unwrap();

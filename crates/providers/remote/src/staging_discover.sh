@@ -11,7 +11,6 @@ installed_daemon() {
     file_matches "$file" "$2" "$1" || return 1
     printf 'GITVANE_DAEMON_V1\n%s\n%s\n%s\n' "$1" "$directory_identity" "$identity"
 }
-command -v git >/dev/null 2>&1 || exit "$git_missing_exit"
 [ "$(($# % 3))" = 0 ] || fail
 installed=
 while [ "$#" -gt 0 ]; do

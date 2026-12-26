@@ -225,6 +225,32 @@ fn planned_changes(
     Ok(changes)
 }
 
+// Runs the programs before a reference moves, so that a failing one
+// leaves everything as it was. NGG-4444.
+pub(crate) fn require_working_filters(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
+    if !has_filter_commands(repo)? || crate::agent_worktrees::is_managed_filter_worktree(repo)? {
+        return Ok(());
+    }
+    let failed = |error| git_err(OPERATION, error);
+    let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
+    let diff =
+        repo.diff_tree_to_tree(Some(&tree(from)?), Some(&tree(to)?), None).map_err(failed)?;
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        for delta in diff.deltas() {
+            let file = delta.new_file();
+            if let Some(path) = file.path()
+                && FILTERABLE_MODES.contains(&file.mode())
+            {
+                let blob = repo.find_blob(file.id()).map_err(failed)?;
+                repo.filter_to_worktree(path, &blob).map_err(failed)?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(filter_failure)
+}
+
 pub(crate) fn requires_filters(repo: &Repository, object: &Object<'_>) -> Result<bool, Error> {
     let mut checkout = CheckoutBuilder::new();
     checkout.force();

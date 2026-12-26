@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::commit_file;
 use common::{
-    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
+    bare_remote::{BareRemoteFixture, INITIAL_CONTENT, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     test_signature,
 };
 use git_engine::{
@@ -4185,4 +4185,33 @@ fn reconcile_recomputes_a_stale_fork_through_the_restack_rule() {
     let b_outcome = outcomes.iter().find(|entry| entry.branch_name == BRANCH_B).unwrap();
     assert_eq!(b_outcome.outcome, shared_types::StackNodeOutcome::InSync);
     assert_eq!(outcomes.len(), scenario.validated.ordered_nodes().len());
+}
+
+#[test]
+fn a_restack_runs_the_filter_program_and_a_failing_one_moves_nothing() {
+    for fails in [false, true] {
+        let name = if fails { "restack-filter-broken" } else { "restack-filtered" };
+        let scenario = linear_scenario(name);
+        let linked = link_worktree(&scenario, BRANCH_C);
+        let preview = scenario.preview();
+        test_support::configure_upper_filter(scenario.repo(), TRACKED_FILE);
+        if fails {
+            test_support::break_upper_filter(scenario.repo());
+        }
+        let mut journal = RecordingJournal::default();
+
+        let applied = apply_preview(&scenario, &preview, &(), &mut journal);
+
+        let file = linked.workdir().unwrap().join(TRACKED_FILE);
+        let content = std::fs::read_to_string(file).unwrap();
+        if fails {
+            let failed = applied.unwrap_err();
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            scenario.assert_refs_at_originals();
+            assert_eq!(content, INITIAL_CONTENT);
+        } else {
+            assert_eq!(applied.unwrap().state, StackOperationState::Completed);
+            assert_eq!(content, TRUNK_CONTENT.to_ascii_uppercase());
+        }
+    }
 }

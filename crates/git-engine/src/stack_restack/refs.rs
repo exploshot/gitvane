@@ -11,7 +11,8 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 use crate::checkout::folded_names_replaced;
 #[cfg(not(target_os = "macos"))]
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
+use crate::checkout_filters::require_working_filters;
 use crate::discard::marked_changes;
 use crate::external_filter::{comparing_edits, filtered_statuses};
 use crate::git_environment::GitEnvironmentPolicy;
@@ -528,6 +529,7 @@ pub(super) fn require_clean_checkouts(
                     untracked_path: path.display().to_string(),
                 }));
             }
+            require_working_filters(&repository, head, moved.target)?;
         }
     }
     Ok(())
@@ -721,9 +723,13 @@ fn force_checkout_head(
                 builder.path(path.as_slice()).map_err(|err| git_err(OPERATION, err))?;
             }
             guard.verify()?;
-            require_unfiltered_checkout(repository, Some(head_tree.as_object()), None, &builder)?
-                .checkout_tree(head_tree.as_object(), Some(&mut builder))
-                .map_err(|err| git_err(OPERATION, err))?;
+            guarded_checkout(repository, Some(head_tree.as_object()), None, &builder)?.run(
+                || {
+                    repository
+                        .checkout_tree(head_tree.as_object(), Some(&mut builder))
+                        .map_err(|err| git_err(OPERATION, err))
+                },
+            )?;
             guard.confirm_checkout_path(&checkout_path)?;
         }
     }

@@ -1,4 +1,4 @@
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -58,10 +58,11 @@ pub(super) fn checkout_head(
         builder.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
     }
     guard.verify()?;
-    let checked_out = require_unfiltered_checkout(repository, None, None, &builder)?
-        .checkout_head(Some(&mut builder));
+    let checked_out = guarded_checkout(repository, None, None, &builder)?.run(|| {
+        repository.checkout_head(Some(&mut builder)).map_err(|error| git_err(OPERATION, error))
+    });
     guard.verify()?;
-    checked_out.map_err(|error| git_err(OPERATION, error))?;
+    checked_out?;
 
     let mut directories = Vec::new();
     let mut files = Vec::new();

@@ -6,8 +6,9 @@ use std::{
 
 use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
-use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
+use shared_types::{CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry};
 
+use crate::sequence_state::{abort_keeping, changed_by_hand};
 use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
@@ -25,6 +26,8 @@ use crate::{
 
 const OPERATION: &str = "native_rebase";
 const ONTO_FLAG: &str = "--onto";
+const MERGE_ORIG_HEAD: &str = "rebase-merge/orig-head";
+const APPLY_ORIG_HEAD: &str = "rebase-apply/orig-head";
 const IGNORE_CASE_CONFIG: &str = "core.ignorecase";
 const COLLISION_STEP: &str = "checkout";
 const COLLISION_DETAIL: &str = "a file that is not tracked would be overwritten";
@@ -554,6 +557,40 @@ pub fn abort_native_rebase(
     let mode = RebaseMode { autostash: false, origin: RebaseOrigin::Direct, alone: false };
     run(&mut repo, &[ABORT_FLAG], mode, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+}
+
+pub fn abort_native_rebase_keeping(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    keep_changes: bool,
+) -> Result<CommitOutcome, Error> {
+    let mut repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
+    require_native_rebase(&repo)?;
+    let changed = changed_by_hand(&mut repo, environment, true)?;
+    let start = crate::sequence_state::sequence_file_start(&repo, MERGE_ORIG_HEAD)?;
+    let start = match start {
+        Some(start) => Some(start),
+        None => crate::sequence_state::sequence_file_start(&repo, APPLY_ORIG_HEAD)?,
+    };
+    let failed = |error| git_err(OPERATION, error);
+    let target = match start {
+        Some(start) => {
+            let start = validated_oid(start.trim())?;
+            repo.find_commit(start).and_then(|commit| commit.tree()).map_err(failed)?
+        }
+        None => repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?,
+    };
+    abort_keeping(
+        &repo,
+        environment,
+        keep_changes,
+        DiscardOperation::Rebase,
+        &changed,
+        &target,
+        || abort_native_rebase(repo_path, environment),
+    )
+    .map(|(outcome, _)| outcome)
 }
 
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {

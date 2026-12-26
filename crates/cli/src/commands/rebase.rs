@@ -35,6 +35,8 @@ const MULTIPLE_LEGACY_PAUSES: &str =
     "more than one paused rebase is recoverable in this repository";
 const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
 const NATIVE_SKIP_TEXT: &str = "Rebase advanced to";
+const KEEP_CHANGES_HELP: &str =
+    "Abort although changes made by hand are lost, and keep them with the discarded changes";
 const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
 const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
 
@@ -64,7 +66,10 @@ pub enum RebaseCommand {
     #[command(about = SKIP_ABOUT)]
     Skip,
     #[command(about = ABORT_ABOUT)]
-    Abort,
+    Abort {
+        #[arg(long, help = KEEP_CHANGES_HELP)]
+        keep_changes: bool,
+    },
     #[command(about = RECOVERIES_ABOUT)]
     Recoveries,
 }
@@ -78,7 +83,7 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
         }
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
-        RebaseCommand::Abort => abort_rebase(target).await,
+        RebaseCommand::Abort { keep_changes } => abort_rebase(target, keep_changes).await,
         RebaseCommand::Recoveries => recoveries(target).await,
     }
 }
@@ -177,9 +182,9 @@ async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
     Output::new(CONTINUE_COMMAND, &result, text)
 }
 
-async fn abort_rebase(target: &Target) -> Result<Output, Failure> {
+async fn abort_rebase(target: &Target, keep_changes: bool) -> Result<Output, Failure> {
     let Some(pause) = paused(target, ABORT_COMMAND).await? else {
-        let result = target.mutate(MutationOperation::AbortNativeRebase {}).await?;
+        let result = target.mutate(MutationOperation::AbortNativeRebase { keep_changes }).await?;
         expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
         let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(ABORT_COMMAND, &result, text);

@@ -8,6 +8,7 @@ mod undo;
 pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
 
 pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
+pub const CHANGES_BY_HAND_CODE: &str = "discard_changes_by_hand";
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;

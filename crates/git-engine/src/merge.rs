@@ -2,6 +2,7 @@ use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{DiscardCaptureOutcome, SwitchReturnOutcome, SwitchReturnStatus};
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
+use std::collections::BTreeSet;
 use std::io::Read;
 
 use crate::StructuralPolicy;
@@ -385,6 +386,14 @@ fn true_merge(
         write_merge_msg(repo, &with_comment)?;
     }
     crate::tree_merge::reuse_recorded_resolutions(repo, environment, &merged)?;
+    if had_conflicts && !still_conflicted {
+        crate::operation_state::write_worktree_ref(
+            repo,
+            environment,
+            crate::operation_state::WorktreeRef::AutoMerge,
+            merged.tree,
+        )?;
+    }
     if had_conflicts {
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
         let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
@@ -639,6 +648,14 @@ pub fn abort_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
+    abort_merge_over(repo_path, environment, &BTreeSet::new())
+}
+
+pub(crate) fn abort_merge_over(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    saved: &BTreeSet<Vec<u8>>,
+) -> Result<MergeOutcome, Error> {
     let change = OpenChange::begin(MERGE)?;
     // Every entry point opens through caller_config::open (test isolation,
     // GIT_CONFIG_GLOBAL); abort must match. NGG-4248 (review B L4).
@@ -653,6 +670,9 @@ pub fn abort_merge(
         .map_err(|error| git_err(MERGE, error))?;
     // git records "reset: moving to HEAD" (the literal word) for this abort,
     // unlike cherry-pick/revert abort which log the oid; see NGG-4248.
+    if !saved.is_empty() {
+        crate::tree_switch::reset_merge_over(&repo, environment, pre_abort_head, saved)?;
+    }
     crate::tree_switch::reset_to(
         &repo,
         environment,

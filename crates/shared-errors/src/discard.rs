@@ -17,4 +17,9 @@ pub enum DiscardRejection {
         location = crate::render_conflict_location(paths)
     )]
     SaveRequired { paths: Vec<String>, reason: String },
+    #[error(
+        "nothing was changed because aborting would lose changes made by hand{location}; `--keep-changes` aborts and keeps them with the discarded changes",
+        location = crate::render_conflict_location(paths)
+    )]
+    ChangesByHand { paths: Vec<String> },
 }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use shared_errors::{CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result};
+use shared_errors::{CHANGES_BY_HAND_CODE, CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result};
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
     ResetOutcome, ResetRequest,
@@ -59,6 +59,32 @@ fn without_backup(
         },
         other => other,
     }
+}
+
+fn keeping_changes(operations: &[MutationOperation]) -> Vec<MutationOperation> {
+    operations
+        .iter()
+        .cloned()
+        .map(|operation| match operation {
+            MutationOperation::AbortMerge {
+                expected,
+                discard,
+                confirm_without_backup,
+                confirmed_unsaved_paths,
+                ..
+            } => MutationOperation::AbortMerge {
+                expected,
+                discard,
+                confirm_without_backup,
+                confirmed_unsaved_paths,
+                keep_changes: true,
+            },
+            MutationOperation::AbortNativeRebase { .. } => {
+                MutationOperation::AbortNativeRebase { keep_changes: true }
+            }
+            other => other,
+        })
+        .collect()
 }
 
 fn retry_without_backup(
@@ -126,6 +152,25 @@ fn refused(
     path: PathBuf,
     retry: impl FnOnce(Vec<MutationOperation>) -> DiscardRetry,
 ) -> Option<DiscardSaveRequired> {
+    let by_hand = match error {
+        Error::Discard { reason: DiscardRejection::ChangesByHand { paths } } => Some(paths.clone()),
+        Error::RemoteCall { message, .. } if error.code() == CHANGES_BY_HAND_CODE => {
+            Some(vec![message.clone()])
+        }
+        _ => None,
+    };
+    if let Some(paths) = by_hand {
+        return Some(DiscardSaveRequired {
+            title: copy::ABORT_CHANGES_TITLE,
+            warning: copy::ABORT_CHANGES_WARNING,
+            confirm: copy::ABORT_CHANGES_CONFIRM,
+            paths,
+            reason: copy::ABORT_CHANGES_SUBJECT.to_owned(),
+            path,
+            retry: retry(keeping_changes(operations)),
+            action: None,
+        });
+    }
     let marked = match error {
         Error::ConflictMarkers { files } => Some((
             files.iter().map(ToString::to_string).collect(),
@@ -198,6 +243,7 @@ pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutco
         | MutationResult::DiscardHunk(outcome)
         | MutationResult::RevertFile(outcome) => Some(outcome.clone()),
         MutationResult::ResetBranch(ResetOutcome { discard, .. }) => Some(discard.clone()),
+        MutationResult::AbortMerge(merge) => Some(merge.discard.clone()),
         _ => None,
     })?;
     (outcome != DiscardCaptureOutcome::default()).then_some(outcome)

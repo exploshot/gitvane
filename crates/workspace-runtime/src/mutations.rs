@@ -144,7 +144,10 @@ pub enum MutationOperation {
     },
     ContinueNativeRebase {},
     SkipNativeRebase {},
-    AbortNativeRebase {},
+    AbortNativeRebase {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_changes: bool,
+    },
     ContinueRebase {
         pause: RebasePause,
     },
@@ -180,6 +183,8 @@ pub enum MutationOperation {
         confirm_without_backup: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         confirmed_unsaved_paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_changes: bool,
     },
     IntegrateBranches {
         request: BranchIntegrationRequest,
@@ -1521,8 +1526,8 @@ fn dispatch_mutation(
             crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::SkipNativeRebase),
-        MutationOperation::AbortNativeRebase {} => {
-            git_engine::abort_native_rebase(path, environment)
+        MutationOperation::AbortNativeRebase { keep_changes } => {
+            git_engine::abort_native_rebase_keeping(path, environment, keep_changes)
                 .map(MutationResult::AbortNativeRebase)
         }
         MutationOperation::ContinueRebase { pause } => git_engine::continue_rebase_plan(
@@ -1641,6 +1646,7 @@ fn dispatch_mutation(
             discard,
             confirm_without_backup,
             confirmed_unsaved_paths,
+            keep_changes,
         } => {
             let outcome = if discard {
                 git_engine::discard_merge_recovery(
@@ -1651,7 +1657,7 @@ fn dispatch_mutation(
                     &confirmed_unsaved_paths,
                 )?
             } else {
-                git_engine::abort_merge_recovery(path, &expected, environment)?
+                git_engine::abort_merge_recovery(path, &expected, environment, keep_changes)?
             };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))

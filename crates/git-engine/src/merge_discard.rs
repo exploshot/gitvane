@@ -91,7 +91,7 @@ pub(crate) fn discard_merge(
     Ok(outcome)
 }
 
-fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
+pub(crate) fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
     let mut heads = Vec::new();
     repo.mergehead_foreach(|oid| {
         heads.push(*oid);

@@ -38,7 +38,7 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
         MutationResult::SkipNativeRebase(commit.clone()),
     );
     assert_remote_pair(
-        MutationOperation::AbortNativeRebase {},
+        MutationOperation::AbortNativeRebase { keep_changes: false },
         MutationResult::AbortNativeRebase(commit.clone()),
     );
     assert_remote_pair(

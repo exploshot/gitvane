@@ -743,7 +743,7 @@ impl RepositoryJob {
             .session
             .mutate_checked(
                 self.path.clone(),
-                MutationOperation::AbortNativeRebase {},
+                MutationOperation::AbortNativeRebase { keep_changes: false },
                 Some(PHONE_COMMAND_LIMIT),
                 || Ok(()),
             )

@@ -348,8 +348,9 @@ pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };
 pub use native_rebase::{
-    abort_native_rebase, continue_native_rebase, require_no_ignored_collision, run_native_rebase,
-    run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
+    abort_native_rebase, abort_native_rebase_keeping, continue_native_rebase,
+    require_no_ignored_collision, run_native_rebase, run_native_rebase_alone,
+    run_native_rebase_onto, skip_native_rebase,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{

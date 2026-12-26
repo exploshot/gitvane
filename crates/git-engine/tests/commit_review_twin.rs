@@ -228,7 +228,8 @@ fn a_stopped_merge_with_saved_changes_can_be_ended_from_the_app() {
         &twin,
         |path| {
             let state = merge_recovery_state(path).unwrap();
-            let ended = abort_merge_recovery(path, state.session().unwrap(), POLICY).unwrap();
+            let ended =
+                abort_merge_recovery(path, state.session().unwrap(), POLICY, false).unwrap();
             assert!(ended.local_changes.is_none());
         },
         &["merge", "--abort"],

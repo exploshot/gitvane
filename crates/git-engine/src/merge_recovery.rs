@@ -9,10 +9,13 @@ use git2::{Oid, Repository, RepositoryState};
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MergeRecoveryRejection};
-use shared_types::{MergeOutcome, MergeRecoveryState, MergeRecoveryToken, SwitchReturnOutcome};
+use shared_types::{
+    DiscardOperation, MergeOutcome, MergeRecoveryState, MergeRecoveryToken, SwitchReturnOutcome,
+};
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
+use crate::sequence_state::{abort_keeping, changed_by_hand};
 use crate::{GitEnvironmentPolicy, StructuralPolicy};
 
 const STATE_REVERT: &str = "revert";
@@ -87,11 +90,23 @@ pub fn abort_merge_recovery(
     repo_path: &str,
     expected: &MergeRecoveryToken,
     environment: GitEnvironmentPolicy,
+    keep_changes: bool,
 ) -> Result<MergeOutcome, Error> {
-    let repo = require_session(repo_path, expected)?;
+    let mut repo = require_session(repo_path, expected)?;
     refuse_unrelated_staged(&repo, expected, &[])?;
     require_session(repo_path, expected)?;
-    let outcome = crate::abort_merge(repo_path, environment)?;
+    let changed = changed_by_hand(&mut repo, environment, false)?;
+    let head = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_error)?;
+    let (mut outcome, discard) = abort_keeping(
+        &repo,
+        environment,
+        keep_changes,
+        DiscardOperation::Merge,
+        &changed,
+        &head,
+        || crate::merge::abort_merge_over(repo_path, environment, &changed),
+    )?;
+    outcome.discard = discard;
     let after = open_repository(repo_path)?;
     require_completed(&after, expected, &outcome)?;
     if outcome.head_oid != expected.head_oid

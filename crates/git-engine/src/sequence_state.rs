@@ -1,11 +1,19 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
-use git2::{ErrorCode, FileMode, Oid, Repository, RepositoryState};
-use shared_errors::{Error, render_conflict_location};
+use git2::{DiffOptions, ErrorCode, FileMode, Index, Oid, Repository, RepositoryState, Tree};
+use shared_errors::{DiscardRejection, Error, render_conflict_location};
+use shared_types::{DiscardCaptureOutcome, DiscardOperation};
 
+use crate::GitEnvironmentPolicy;
+use crate::discard::{DiscardRequest, Files, capture_around};
+use crate::external_filter::comparing_edits;
 use crate::repository::git_err;
+use crate::reset::diff_paths;
 use crate::status::OpenSequence;
 use crate::validation::is_absent;
 
@@ -18,6 +26,9 @@ const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
 pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
 const MAX_RECOVERY_PATH_CHARS: usize = 200;
+const HAND_CHANGES_OPERATION: &str = "changes_by_hand";
+const AUTO_MERGE_REF: &str = "AUTO_MERGE";
+const INDEX_STAGE_MASK: u16 = 0x3000;
 const IN_THE_WAY_OPERATION: &str = "changes_in_the_way";
 const IN_THE_WAY: &str = "commit or stash first: local changes are in the way";
 
@@ -99,6 +110,116 @@ pub(crate) fn changes_in_the_way(
         blocking.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect();
     Ok((!blocking.is_empty())
         .then(|| format!("{IN_THE_WAY}{}", render_conflict_location(&blocking))))
+}
+
+// What an abort would lose: files that no longer hold what the merge or the
+// picked commit left there. See NGG-4427.
+pub(crate) fn changed_by_hand(
+    repo: &mut Repository,
+    environment: GitEnvironmentPolicy,
+    every_edit_is_lost: bool,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let failed = |error| git_err(HAND_CHANGES_OPERATION, error);
+    let automatic = match repo.refname_to_id(AUTO_MERGE_REF) {
+        Ok(tree) => Some(tree),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(failed(error)),
+    };
+    let untouched = match automatic {
+        None if !every_edit_is_lost => {
+            let mut untouched = crate::merge_discard::untouched_merge_paths(repo)?;
+            let path = repo.path().to_string_lossy().into_owned();
+            let resolved = crate::merge::structurally_resolved_merge_paths(&path)?;
+            untouched.extend(resolved.into_iter().map(String::into_bytes));
+            Some(untouched)
+        }
+        _ => None,
+    };
+    let head = repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?;
+    let baseline = match automatic {
+        Some(tree) => repo.find_tree(tree).map_err(failed)?,
+        None => head.clone(),
+    };
+    let index = crate::tree_switch::index_of_present_files(repo)?;
+    let merged = repo.diff_tree_to_tree(Some(&head), Some(&baseline), None).map_err(failed)?;
+    let staged = repo.diff_tree_to_index(Some(&head), Some(&index), None).map_err(failed)?;
+    let mut candidates = diff_paths(&merged);
+    candidates.extend(diff_paths(&staged));
+    if every_edit_is_lost {
+        candidates.extend(crate::status::edited_paths(repo, false)?);
+    }
+    if let Some(untouched) = untouched {
+        candidates.retain(|path| !untouched.contains(path));
+        return Ok(candidates);
+    }
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let mut expected = Index::new_ext(repo.object_format()).map_err(failed)?;
+    expected.read_tree(&baseline).map_err(failed)?;
+    let mut options = DiffOptions::new();
+    options
+        .update_index(false)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .ignore_submodules(true)
+        .disable_pathspec_match(true);
+    for path in &candidates {
+        options.pathspec(path.as_slice()).map_err(failed)?;
+    }
+    let edited = comparing_edits(repo, environment, || {
+        repo.diff_index_to_workdir(Some(&expected), Some(&mut options))
+            .map(|diff| diff_paths(&diff))
+            .map_err(failed)
+    })?;
+    let unmerged: BTreeSet<Vec<u8>> = index
+        .iter()
+        .filter(|entry| entry.flags & INDEX_STAGE_MASK != 0)
+        .map(|entry| entry.path)
+        .collect();
+    candidates.retain(|path| {
+        let native = Path::new(OsStr::from_bytes(path));
+        let held = |index: &Index| index.get_path(native, 0).map(|entry| (entry.id, entry.mode));
+        edited.contains(path) || (!unmerged.contains(path) && held(&index) != held(&expected))
+    });
+    Ok(candidates)
+}
+
+// The files are saved with the discarded changes before the abort runs.
+pub(crate) fn abort_keeping<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    keep_changes: bool,
+    operation: DiscardOperation,
+    changed: &BTreeSet<Vec<u8>>,
+    target: &Tree<'_>,
+    abort: impl FnOnce() -> Result<T, Error>,
+) -> Result<(T, DiscardCaptureOutcome), Error> {
+    if changed.is_empty() {
+        return abort().map(|value| (value, DiscardCaptureOutcome::default()));
+    }
+    if !keep_changes {
+        let paths = changed.iter().map(|path| String::from_utf8_lossy(path).into_owned());
+        let reason = DiscardRejection::ChangesByHand { paths: paths.collect() };
+        return Err(Error::Discard { reason });
+    }
+    let mut after = Files::new();
+    for path in changed {
+        let native = Path::new(OsStr::from_bytes(path));
+        if let Some(entry) = crate::tree_switch::optional_tree_entry(target, native)? {
+            after.insert(path.clone(), (entry.id(), entry.filemode() as u32));
+        }
+    }
+    let request = DiscardRequest {
+        operation,
+        workdir_paths: changed.clone(),
+        staged_paths: changed.clone(),
+        after,
+        environment,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    capture_around(repo, request, abort)
 }
 
 pub(crate) fn refuse_open_sequence(repo: &Repository) -> Result<(), Error> {

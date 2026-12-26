@@ -2,6 +2,7 @@ use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     StoredAiHelpConsent,
     agent_tooling::ToolApprovalScope,
+    automatic_fetch::AutomaticFetchChoice,
     automatic_review::{
         AutomaticReviewSettings, StoredAutomaticReview, StoredAutomaticReviewRepository,
     },
@@ -237,6 +238,9 @@ pub const REMOTE_DEPLOYMENT_CONSENT: Keyspace<DurableBlob> =
 
 pub const CONFIRMED_LFS_ADDRESSES: Keyspace<ConfirmedLfsAddress> =
     Keyspace::new("durable.confirmed_lfs_addresses", &[0x3C, 0x09], 1, DurabilityClass::Synced);
+
+pub const AUTOMATIC_FETCH_CHOICES: Keyspace<AutomaticFetchChoice> =
+    Keyspace::new("durable.automatic_fetch_choices", &[0x3C, 0x0A], 1, DurabilityClass::Synced);
 
 pub const REPOSITORY_CONFIGURATION: Keyspace<DurableBlob> =
     Keyspace::new("durable.repository_configuration", &[0x3C, 0x04], 1, DurabilityClass::Synced);
@@ -944,6 +948,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AUTHORIZED_REPOSITORIES.descriptor(),
         REMOTE_DEPLOYMENT_CONSENT.descriptor(),
         CONFIRMED_LFS_ADDRESSES.descriptor(),
+        AUTOMATIC_FETCH_CHOICES.descriptor(),
         REPOSITORY_CONFIGURATION.descriptor(),
         TRACKER_BINDINGS.descriptor(),
         TRACKER_CONNECTIONS.descriptor(),
@@ -1177,6 +1182,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AUTHORIZED_REPOSITORIES.prefix(),
     REMOTE_DEPLOYMENT_CONSENT.prefix(),
     CONFIRMED_LFS_ADDRESSES.prefix(),
+    AUTOMATIC_FETCH_CHOICES.prefix(),
     REPOSITORY_CONFIGURATION.prefix(),
     TRACKER_BINDINGS.prefix(),
     TRACKER_CONNECTIONS.prefix(),

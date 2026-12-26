@@ -42,6 +42,7 @@ const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
 const SSH_PROXY_KEYS: [&str; 2] = ["proxyjump", "proxycommand"];
+const ROUTE_SEPARATOR: &str = "; ";
 const SSH_BATCH_MODE_KEY: &str = "batchmode ";
 const SSH_BATCH_MODE_ENABLED: &str = "yes";
 const SSH_SECURITY_KEY_PREFIX: &str = "sk-";
@@ -202,24 +203,31 @@ impl SshConfig {
             .ok_or_else(config_unavailable)
     }
 
+    pub(super) fn route(&self) -> Option<String> {
+        let lines: Vec<&str> = self
+            .0
+            .lines()
+            .filter(|line| {
+                line.split_once(' ')
+                    .is_some_and(|(key, value)| SSH_PROXY_KEYS.contains(&key) && value != SSH_NONE)
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join(ROUTE_SEPARATOR))
+    }
+
     pub(super) fn may_ask(&self) -> Result<bool, Error> {
         let (_, algorithms) = self.accepted_algorithms()?;
         Ok(self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
             || algorithms
                 .split(',')
-                .any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX))
-            || self
-                .0
-                .lines()
-                .filter_map(|line| line.split_once(' '))
-                .any(|(key, value)| SSH_PROXY_KEYS.contains(&key) && value != SSH_NONE))
+                .any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX)))
     }
 
     pub(super) fn unattended_options(
         &self,
         url: &str,
         directory: &Path,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<(String, Option<String>)>, Error> {
         let destination = checked_destination(url)?;
         let original_host = after_userinfo(&destination);
         let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
@@ -235,22 +243,10 @@ impl SshConfig {
                 Some(socket)
             }
         };
-        if let Some(socket) = socket {
-            if named_interactive_agent(&socket) {
-                return Ok(None);
-            }
-            match std::fs::canonicalize(&socket) {
-                Ok(resolved) if named_interactive_agent(&resolved) => return Ok(None),
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(Error::Git {
-                        operation: SSH,
-                        detail: format!("{SSH_AGENT_SOCKET_UNREADABLE}: {error}"),
-                    });
-                }
-            }
-        }
+        let agent = match socket {
+            Some(socket) if asking_agent(&socket)? => Some(socket.display().to_string()),
+            _ => None,
+        };
         let (key, algorithms) = self.accepted_algorithms()?;
         let algorithms = algorithms
             .split(',')
@@ -264,7 +260,21 @@ impl SshConfig {
         if self.0.lines().any(|line| line.starts_with(SSH_SECURITY_PROVIDER_KEY)) {
             options.push_str(SSH_DISABLE_SECURITY_PROVIDER);
         }
-        Ok(Some(options))
+        Ok(Some((options, agent)))
+    }
+}
+
+fn asking_agent(socket: &Path) -> Result<bool, Error> {
+    if named_interactive_agent(socket) {
+        return Ok(true);
+    }
+    match std::fs::canonicalize(socket) {
+        Ok(resolved) => Ok(named_interactive_agent(&resolved)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Git {
+            operation: SSH,
+            detail: format!("{SSH_AGENT_SOCKET_UNREADABLE}: {error}"),
+        }),
     }
 }
 

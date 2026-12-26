@@ -182,6 +182,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 #[macro_use]
 mod forward;
 mod amend_notices;
+mod automatic_fetch;
 mod bisect;
 mod code_index;
 mod code_notes;
@@ -616,6 +617,7 @@ pub struct RepositoryView {
     pull_request_text: PullRequestTextEditor,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
+    fetch_choices: BTreeMap<String, shared_types::automatic_fetch::AutomaticFetchChoice>,
     ci: ci::CiView,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
@@ -955,6 +957,7 @@ impl RepositoryView {
             pull_request_text: PullRequestTextEditor::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
+            fetch_choices: Default::default(),
             ci: ci::CiView::new(cx),
             insights: InsightsModel::default(),
             insights_subscription: None,

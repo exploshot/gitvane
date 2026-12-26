@@ -162,3 +162,55 @@ async fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
         "next attempt must land at or after the provider reset"
     );
 }
+
+struct QuietSink;
+
+impl gitvane_core::pull_request_inbox::PrInboxChangeSink for QuietSink {
+    fn inbox_changed(
+        &self,
+        _: shared_types::pull_request_inbox::PrInboxChangedEvent,
+    ) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_pull_request_list_keeps_its_cause() {
+    const CAUSE: &str = "the stored cursor has an older format";
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("store");
+    let account_id = register_account(&store, FIRST_REMOTE_ACCOUNT, FIRST_CREDENTIAL).await;
+    poll_pull_request_inbox_with(
+        &store,
+        &PullRequestInboxGate::default(),
+        &[InboxAccount::<ConnectionInboxSource> {
+            id: InboxAccountId {
+                connection_id: FIRST_CONNECTION.to_owned(),
+                provider_account_id: account_id.clone(),
+            },
+            source: Err(Error::Validation { reason: CAUSE.to_owned() }),
+        }],
+        &QuietSink,
+        &PollClock,
+        true,
+    )
+    .await
+    .expect("poll");
+
+    let listing = store
+        .list_pull_request_inbox(
+            vec![account_id],
+            PrInboxBucket::Authored.into(),
+            PrQueryState::Open,
+            request().filter,
+            MIN_PR_INBOX_LIST_LIMIT,
+        )
+        .await
+        .expect("listing");
+    let failure = listing.states.iter().find_map(|state| state.failure.as_ref());
+    assert!(
+        matches!(failure, Some(store::PullRequestSyncFailure::Provider(cause))
+            if cause.message().contains(CAUSE)),
+        "{failure:?}"
+    );
+}

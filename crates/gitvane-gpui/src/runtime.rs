@@ -18,7 +18,7 @@ pub mod index_ready;
 
 pub use automatic_reviews::{load_review_settings, save_review_settings};
 pub use ci_runs::CiLogRequest;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -134,6 +134,7 @@ use shared_types::PushRefspecRequest;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -2156,6 +2157,27 @@ impl RepositoryRuntime {
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
         self.read_operation(path, ReadOperation::Remotes {}, ReadResult::into_list_remotes)
+    }
+
+    pub fn automatic_fetch_choices(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<BTreeMap<String, AutomaticFetchChoice>> {
+        self.on_session(move |session| async move {
+            store::automatic_fetch_choices(&session.store(), &session.granted_common(&path)?)
+        })
+    }
+
+    pub fn set_automatic_fetch_choice(
+        &self,
+        path: PathBuf,
+        remote: String,
+        choice: Option<AutomaticFetchChoice>,
+    ) -> RuntimeFuture<()> {
+        self.on_session(move |session| async move {
+            let common = session.granted_common(&path)?;
+            store::set_automatic_fetch_choice(&session.store(), &common, &remote, choice)
+        })
     }
 
     pub fn automatic_fetch(

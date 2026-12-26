@@ -1747,7 +1747,11 @@ impl AppShell {
             .and_then(|remotes| remotes.into_iter().next().map(|(common, _)| common));
         let history = cx.default_global::<crate::model::FetchHistory>();
         history.0.retain(|key, state| {
-            state.blocked || state.running || state.refused.is_some() || live.contains(key)
+            state.blocked
+                || state.running
+                || state.refused.is_some()
+                || state.asked.is_some()
+                || live.contains(key)
         });
         for key in &live {
             history.0.entry(key.clone()).or_default();

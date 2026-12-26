@@ -12,8 +12,11 @@ use std::time::{Duration, Instant};
 use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
-use shared_errors::{AutomaticFetchRefusal, Error, SSH_HOST_KEY_OPERATION, TransportCause};
-use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
+use sha2::{Digest, Sha256};
+use shared_errors::{
+    AutomaticFetchQuestion, AutomaticFetchRefusal, Error, SSH_HOST_KEY_OPERATION, TransportCause,
+};
+use shared_types::automatic_fetch::{AutomaticFetchChoice, UNATTENDED_ENVIRONMENT};
 
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
@@ -28,6 +31,7 @@ use crate::credentials::{
     RemoteIdentity, RemoteIntent, SCHEME_SEPARATOR, SshTransport, USERINFO_SEPARATOR, up_to,
 };
 use crate::git_environment::{inherited_config_variables, optional_config};
+use crate::remotes::unattended_fetch_refusal;
 
 #[path = "ssh_session/terminal_foreground.rs"]
 mod terminal_foreground;
@@ -149,16 +153,28 @@ impl<'a> SshSession<'a> {
             }
             None => Config::open_default(),
         }
+        .and_then(|mut config| config.snapshot())
         .map_err(|error| crate::repository::git_err(SSH, error))?;
         let mut command = ssh_command(&policy, &config)?;
         if source.unattended() {
-            let directory = match context.repo {
-                Some(repo) => repository_directory(repo)?.to_path_buf(),
-                None => std::env::current_dir().map_err(|_| transport_failed())?,
-            };
             let remote_name = context.remote_name.ok_or_else(transport_failed)?;
-            command =
-                unattended_ssh_command(command, url, &directory, remote_name, context.environment)?;
+            if let Some(reason) = unattended_fetch_refusal(&config, remote_name, url)? {
+                return Err(Error::AutomaticFetchRefused {
+                    remote_name: remote_name.to_owned(),
+                    reason,
+                });
+            }
+            let (prepared, question) = unattended_ssh(command, &config, url, context)?;
+            if let Some(question) = question {
+                let allowed = AutomaticFetchChoice::Allowed { digest: question.digest.clone() };
+                if source.automatic_fetch_choice(remote_name) != Some(allowed) {
+                    return Err(Error::AutomaticFetchAsks {
+                        remote_name: remote_name.to_owned(),
+                        question,
+                    });
+                }
+            }
+            command = prepared;
         }
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
             prepare(repo, &config, url)?;
@@ -511,13 +527,26 @@ fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Err
     Ok(SshCommand { line: SSH.into(), shell: false })
 }
 
-fn unattended_ssh_command(
-    command: SshCommand,
+pub(crate) fn unattended_question(
     url: &str,
-    directory: &std::path::Path,
-    remote_name: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<SshCommand, Error> {
+    config: &Config,
+    context: SshContext<'_, '_>,
+) -> Result<Option<Box<AutomaticFetchQuestion>>, Error> {
+    let command = ssh_command(&SshTransport::UserConfig, config)?;
+    Ok(unattended_ssh(command, config, url, context)?.1)
+}
+
+fn unattended_ssh(
+    command: SshCommand,
+    config: &Config,
+    url: &str,
+    context: SshContext<'_, '_>,
+) -> Result<(SshCommand, Option<Box<AutomaticFetchQuestion>>), Error> {
+    let directory = match context.repo {
+        Some(repo) => repository_directory(repo)?.to_path_buf(),
+        None => std::env::current_dir().map_err(|_| transport_failed())?,
+    };
+    let remote_name = context.remote_name.ok_or_else(transport_failed)?;
     let mut line = if command.shell {
         command.line
     } else {
@@ -535,15 +564,74 @@ fn unattended_ssh_command(
         remote_name: remote_name.to_owned(),
         reason: AutomaticFetchRefusal::SshMayAsk,
     };
-    let options = unattended_ssh_config(&line, url, directory, environment)?
-        .unattended_options(url, directory)?
+    let environment = context.environment;
+    let (options, agent) = unattended_ssh_config(&line, url, &directory, environment)?
+        .unattended_options(url, &directory)?
         .ok_or_else(refused)?;
     line.push(UNATTENDED_SSH_OPTIONS);
     line.push(options);
-    if unattended_ssh_config(&line, url, directory, environment)?.may_ask()? {
+    let effective = unattended_ssh_config(&line, url, &directory, environment)?;
+    if effective.may_ask()? {
         return Err(refused());
     }
-    Ok(SshCommand { line, shell: true })
+    let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{UPLOAD_PACK_CONFIG_SUFFIX}");
+    let own_command = repository_value(config, &key)?;
+    let route = effective.route();
+    let question = (own_command.is_some() || route.is_some() || agent.is_some()).then(|| {
+        let parts = [Some(url), own_command.as_deref(), route.as_deref(), agent.as_deref()];
+        Box::new(AutomaticFetchQuestion {
+            address: shown_address(url),
+            digest: question_digest(parts),
+            command: own_command,
+            route,
+            agent,
+        })
+    });
+    Ok((SshCommand { line, shell: true }, question))
+}
+
+fn shown_address(url: &str) -> String {
+    let Some((scheme, remainder)) = url.split_once(SCHEME_SEPARATOR) else {
+        return url.to_owned();
+    };
+    let (authority, path) = match remainder.find(PATH_SEPARATOR) {
+        Some(index) => remainder.split_at(index),
+        None => (remainder, ""),
+    };
+    match authority.rsplit_once(USERINFO_SEPARATOR) {
+        Some((userinfo, host)) => format!(
+            "{scheme}{SCHEME_SEPARATOR}{}{USERINFO_SEPARATOR}{host}{path}",
+            up_to(userinfo, PORT_SEPARATOR)
+        ),
+        None => url.to_owned(),
+    }
+}
+
+fn repository_value(config: &Config, key: &str) -> Result<Option<String>, Error> {
+    let entry = match config.get_entry(key) {
+        Ok(entry) => entry,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(crate::repository::git_err(SSH, error)),
+    };
+    if !matches!(entry.level(), git2::ConfigLevel::Local | git2::ConfigLevel::Worktree) {
+        return Ok(None);
+    }
+    let value = entry.value().map_err(|error| crate::repository::git_err(SSH, error))?;
+    Ok(Some(value.to_owned()))
+}
+
+fn question_digest(parts: [Option<&str>; 4]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        match part {
+            Some(text) => {
+                hasher.update(text.len().to_le_bytes());
+                hasher.update(text.as_bytes());
+            }
+            None => hasher.update(usize::MAX.to_le_bytes()),
+        }
+    }
+    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unattended_ssh_config(

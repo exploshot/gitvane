@@ -81,21 +81,30 @@ pub fn toast_card(
         if props.detail_in_body {
             message_text(text)
                 .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
+                .max_h(px(props.details_max_height_px))
+                .scroll_y_fit((TOAST_DETAILS_TEXT_ID, props.id as usize))
                 .into_any_element()
         } else {
             technical_details(&props, text, on_toggle_details)
         }
     });
     let body = note.into_iter().chain(details).collect();
+    let mut actions: Vec<AnyElement> = props
+        .actions
+        .into_iter()
+        .map(|action| action.flex_none().underline().into_any_element())
+        .collect();
+    let answers_below = props.detail_in_body && actions.len() > 1;
+    let footer = answers_below.then(|| {
+        layout::inline(px(theme::SPACE_12_PX))
+            .justify_end()
+            .children(std::mem::take(&mut actions))
+            .into_any_element()
+    });
     let header_extra = (props.count > 1)
         .then(|| repeat_badge(props.count).into_any_element())
         .into_iter()
-        .chain(
-            props
-                .actions
-                .into_iter()
-                .map(|action| action.flex_none().underline().into_any_element()),
-        )
+        .chain(actions)
         .collect();
     message_card(MessageCardProps {
         severity_color: props.kind.border(),
@@ -110,7 +119,7 @@ pub fn toast_card(
             on_dismiss,
         ),
         body,
-        footer: None,
+        footer,
     })
     .id(toast_card_id(props.id))
     .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())

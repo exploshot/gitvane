@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result, StackRejection};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 use shared_types::{
     FetchRequest, JobId, MissingContents, PullStatus, PushRefspecRequest, RefKind, RemoteEntry,
     RepositoryCommandOptions,
@@ -55,6 +56,7 @@ impl RepositoryView {
             workspace_runtime::reads::ReadOperation::AutomaticFetchStatus {},
             workspace_runtime::reads::ReadResult::into_automatic_fetch_status,
         );
+        self.refresh_fetch_choices(cx);
         self.spawn_restore(reading, cx, |view, outcome, cx| {
             if outcome.as_ref().is_err_and(is_superseded) {
                 return;
@@ -81,6 +83,8 @@ impl RepositoryView {
         let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
         state.last_start = Some(epoch_seconds(SystemTime::now()));
         state.running = true;
+        let choice = self.fetch_choices.get(&key.1);
+        state.consented |= matches!(choice, Some(AutomaticFetchChoice::Allowed { .. }));
         let request = FetchRequest {
             remote_name: key.1.clone(),
             refspecs: Vec::new(),
@@ -88,8 +92,8 @@ impl RepositoryView {
             download_tags: false,
         };
         let fetching = self.runtime.automatic_fetch(self.path.clone(), request);
-        let repository = copy::home_relative(&self.path);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let target = self.fetch_remote_target(&key.0, &key.1);
         let id = jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_AUTOMATIC_FETCHING, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let (result, warning) = match fetching.await {
@@ -112,13 +116,7 @@ impl RepositoryView {
             if let Err(error) = &result
                 && announce
             {
-                let summary = match error {
-                    Error::AutomaticFetchRefused { .. } => {
-                        copy::automatic_fetch_refused(&repository, &key.1)
-                    }
-                    _ => copy::automatic_fetch_paused(&repository, &key.1),
-                };
-                deliver_from_task(&messages, summary, Some(error.to_string()), cx);
+                cx.update(|cx| target.failed(error, cx));
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
@@ -159,6 +157,7 @@ impl RepositoryView {
             match outcome {
                 Ok(remotes) => {
                     view.management.set_remotes(remotes.clone());
+                    view.show_fetch_choices();
                     if let RepositoryState::Ready(data) = &mut view.state {
                         data.remotes = remotes;
                         view.data_revision += 1;

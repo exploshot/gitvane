@@ -169,13 +169,12 @@ impl MicroVmSession {
                 Ok(identity) => identity,
                 Err(error) => return guard.abort(error).await,
             };
-        if let Some(identity) = identity {
-            if let Err(error) = guard
+        if let Some(identity) = identity
+            && let Err(error) = guard
                 .persist_identity(&spec.description.session_id, spec.fence.get(), identity)
                 .await
-            {
-                return guard.abort(error).await;
-            }
+        {
+            return guard.abort(error).await;
         }
         let mut nonce = [0_u8; HOST_NONCE_BYTES];
         if getrandom::fill(&mut nonce).is_err() {

@@ -262,8 +262,7 @@ impl RepositoryView {
         let generation = model.generation();
         let validator = model.validator.clone().filter(|_| quiet);
         let faults = self.cache_faults(cx);
-        let loading =
-            self.runtime.ci_runs(session, model.applied.clone(), page, validator, faults);
+        let loading = self.runtime.ci_runs(session, model.applied.clone(), page, validator, faults);
         let apply = move |view: &mut Self, outcome: Result<_>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(fetched) => {

@@ -1,4 +1,4 @@
-pub(crate) use publication::{checkout_rebase_tree, source_has_pending_changes};
+pub(crate) use publication::source_has_pending_changes;
 use publication::{
     conflict_paths, path_to_str, path_to_string, persist_rebase_result, preflight_rebase_checkout,
     rebase_step_index, remove_recovery_refs, require_clean_source, restore_original_checkout,

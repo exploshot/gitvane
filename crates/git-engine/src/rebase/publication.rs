@@ -425,7 +425,7 @@ pub(super) fn preflight_rebase_checkout(
     checkout_rebase_tree(source, &tree, None, session.publication_only, true)
 }
 
-pub(crate) fn checkout_rebase_tree(
+fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,
     baseline: Option<&git2::Tree<'_>>,

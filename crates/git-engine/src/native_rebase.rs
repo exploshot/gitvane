@@ -4,20 +4,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};
+use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    external_filter::worktree_differs,
     git_environment::GitEnvironmentPolicy,
     open_change::OpenChange,
-    rebase::{
-        checkout_collision_error, checkout_rebase_tree, ensure_no_active_rebase_in,
-        list_rebase_recoveries,
-    },
+    rebase::{checkout_collision_error, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     sequencer::rebase as native_sequencer,
@@ -208,17 +204,6 @@ fn run_native_rebase_with_autostash(
     ensure_no_active_rebase_in(&repo)?;
     let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
     let newbase_text = newbase.map(|oid| oid.to_string());
-    let replay_base = match newbase {
-        Some(oid) => oid,
-        None => upstream,
-    };
-    let replay_base_in_history = replay_base == expected_head
-        || repo
-            .graph_descendant_of(expected_head, replay_base)
-            .map_err(|error| git_err(OPERATION, error))?;
-    if !replay_base_in_history {
-        preflight_untracked_collision(&repo, environment, expected_head, replay_base)?;
-    }
     if let Some(path) = replay_collision(&repo, expected_head, upstream, newbase)? {
         return Err(collision(&path));
     }
@@ -454,35 +439,6 @@ fn occupant(
         }
     }
     Ok(None)
-}
-
-fn preflight_untracked_collision(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    head: Oid,
-    target: Oid,
-) -> Result<(), Error> {
-    let head_tree = repo
-        .find_commit(head)
-        .and_then(|commit| commit.tree())
-        .map_err(|error| git_err(OPERATION, error))?;
-    let staged = repo
-        .diff_tree_to_index(Some(&head_tree), None, None)
-        .map_err(|error| git_err(OPERATION, error))?;
-    let mut options = DiffOptions::new();
-    options.update_index(false);
-    let index = crate::tree_switch::index_of_present_files(repo)?;
-    let unstaged = worktree_differs(repo, environment, OPERATION, Some(&index), &mut options)?;
-    if staged.deltas().next().is_some() || unstaged {
-        return Ok(());
-    }
-    let tree = match repo.find_object(target, None).and_then(|object| object.peel_to_tree()) {
-        Ok(tree) => tree,
-        Err(error) => {
-            return Err(crate::promisor::object_lookup_error(repo, target, OPERATION, error)?);
-        }
-    };
-    checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
 fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {

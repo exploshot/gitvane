@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use shared_errors::{
-    CHANGES_BY_HAND_CODE, CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result,
-    SAVE_REQUIRED_CODE,
+    CHANGES_BY_HAND_CODE, CONFLICT_MARKERS_CODE, DiscardRejection, Error, IndexMark, Result,
+    SAVE_REQUIRED_CODE, StashMutationRefusal,
 };
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
@@ -193,6 +193,25 @@ fn refused(
             reason: copy::ABORT_CHANGES_SUBJECT.to_owned(),
             path,
             retry: retry(keeping_changes(operations)),
+            action: None,
+        });
+    }
+    if let Error::StashMutationRefused {
+        reason: StashMutationRefusal::MarkedFilesChanged { mark, paths },
+        ..
+    } = error
+        && *mark != IndexMark::SparseCheckout
+    {
+        let mut unmarking = vec![MutationOperation::ClearIndexMarks { paths: paths.clone() }];
+        unmarking.extend_from_slice(operations);
+        return Some(DiscardSaveRequired {
+            title: copy::MARKED_FILES_TITLE,
+            warning: copy::MARKED_FILES_WARNING,
+            confirm: copy::MARKED_FILES_CONFIRM,
+            paths: paths.clone(),
+            reason: error.to_string(),
+            path,
+            retry: retry(unmarking),
             action: None,
         });
     }

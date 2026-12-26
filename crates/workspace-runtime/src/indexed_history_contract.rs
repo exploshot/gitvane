@@ -356,6 +356,7 @@ impl ReadOperation {
             | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
             | Self::InProgressOperations {}
+            | Self::WaitingRebaseStep {}
             | Self::PreviewBranchIntegration { .. }
             | Self::BranchIntegrationSessions {}
             | Self::BranchIntegrationMovedCommits { .. }
@@ -944,6 +945,7 @@ impl ReadResult {
                 | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)
                 | Self::InProgressOperations(_)
+                | Self::WaitingRebaseStep(_)
                 | Self::PreviewBranchIntegration(_)
                 | Self::BranchIntegrationSessions(_)
                 | Self::BranchIntegrationMovedCommits(_)

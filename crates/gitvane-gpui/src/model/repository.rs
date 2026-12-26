@@ -300,6 +300,7 @@ pub struct RepositoryData {
     pub cherry_picking: bool,
     pub reverting: bool,
     pub open_sequence: Option<OpenSequence>,
+    pub waiting_step: Listing<Option<shared_types::RebaseStepMessage>>,
     pub bisect_states: Vec<shared_types::bisect::BisectState>,
 }
 

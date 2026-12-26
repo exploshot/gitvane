@@ -4,13 +4,28 @@ use crate::render_conflict_paths;
 pub enum IndexMark {
     AssumeUnchanged,
     SkipWorktree,
+    SparseCheckout,
+}
+
+const CLEAR_REMEDY: &str = "clear the mark or undo the change, then stash again";
+const SPARSE_REMEDY: &str = "sparse checkout sets this mark on the files it leaves out, so it \
+                             stays; move the changed file out of the repository folder or undo \
+                             the change, then stash again";
+
+impl IndexMark {
+    fn remedy(self) -> &'static str {
+        match self {
+            Self::AssumeUnchanged | Self::SkipWorktree => CLEAR_REMEDY,
+            Self::SparseCheckout => SPARSE_REMEDY,
+        }
+    }
 }
 
 impl std::fmt::Display for IndexMark {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::AssumeUnchanged => "assume-unchanged",
-            Self::SkipWorktree => "skip-worktree",
+            Self::SkipWorktree | Self::SparseCheckout => "skip-worktree",
         })
     }
 }
@@ -33,9 +48,9 @@ pub enum StashMutationRefusal {
     #[error("cannot stash: {path} is an intent-to-add entry; add or reset it first")]
     IntentToAddEntry { path: String },
     #[error(
-        "cannot stash: {} changed but is marked {mark}, so the change would be lost; clear the \
-         mark with git update-index --no-{mark}, or undo the change",
-        render_conflict_paths(paths)
+        "cannot stash: {} changed but is marked {mark}, so the change would be lost; {}",
+        render_conflict_paths(paths),
+        mark.remedy()
     )]
     MarkedFilesChanged { mark: IndexMark, paths: Vec<String> },
     #[error(

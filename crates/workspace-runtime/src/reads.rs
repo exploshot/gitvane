@@ -240,6 +240,7 @@ pub enum ReadOperation {
     StructuralMergePaths {},
     RebaseRecoveries {},
     InProgressOperations {},
+    WaitingRebaseStep {},
     PreviewBranchIntegration {
         source_ref: String,
         target_ref: Option<String>,
@@ -562,6 +563,7 @@ pub enum ReadResult {
     StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
     InProgressOperations(git_engine::InProgressOperations),
+    WaitingRebaseStep(Option<shared_types::RebaseStepMessage>),
     PreviewBranchIntegration(BranchIntegrationPreview),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
     BranchIntegrationMovedCommits(Vec<String>),
@@ -692,6 +694,7 @@ impl ReadOperation {
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::InProgressOperations {} => "cherry_pick_in_progress",
+            Self::WaitingRebaseStep {} => "waiting_rebase_step",
             Self::PreviewBranchIntegration { .. } => "preview_branch_integration",
             Self::BranchIntegrationSessions { .. } => "list_branch_integration_sessions",
             Self::BranchIntegrationMovedCommits { .. } => "list_branch_integration_moved_commits",
@@ -823,6 +826,7 @@ impl ReadOperation {
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::InProgressOperations {} => GitOperationKind::Read,
+            Self::WaitingRebaseStep {} => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
@@ -955,6 +959,7 @@ impl ReadResult {
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_in_progress_operations => InProgressOperations: git_engine::InProgressOperations,
+        into_waiting_rebase_step => WaitingRebaseStep: Option<shared_types::RebaseStepMessage>,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
         into_branch_integration_moved_commits => BranchIntegrationMovedCommits: Vec<String>,
@@ -1103,6 +1108,7 @@ impl ReadResult {
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
                 | (Self::RebaseRecoveries(_), ReadOperation::RebaseRecoveries { .. })
                 | (Self::InProgressOperations(_), ReadOperation::InProgressOperations {})
+                | (Self::WaitingRebaseStep(_), ReadOperation::WaitingRebaseStep {})
                 | (
                     Self::PreviewBranchIntegration(_),
                     ReadOperation::PreviewBranchIntegration { .. }
@@ -1880,6 +1886,9 @@ fn dispatch_read(
         }
         ReadOperation::InProgressOperations {} => {
             git_engine::in_progress_operations(path).map(ReadResult::InProgressOperations)
+        }
+        ReadOperation::WaitingRebaseStep {} => {
+            git_engine::waiting_rebase_step(path).map(ReadResult::WaitingRebaseStep)
         }
         ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
             crate::branch_integration::preview_branch_integration_scoped_impl(

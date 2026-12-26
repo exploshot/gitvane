@@ -809,6 +809,25 @@ impl RepositoryView {
         }
     }
 
+    fn step_field(&self, step: RebaseStepMessage, cx: &mut Context<Self>) -> TextInput {
+        let entity = cx.entity();
+        let RebaseStepMessage { commit, message } = step;
+        text_input(
+            COMPOSER_STEP_MESSAGE_ID,
+            &message,
+            copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
+            move |text, _, cx| {
+                let commit = commit.clone();
+                entity.update(cx, |this, cx| {
+                    this.step_edit = Some(RebaseStepMessage { commit, message: text });
+                    cx.notify();
+                })
+            },
+        )
+        .multiline_when(true, theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
+        .selector(COMPOSER_STEP_MESSAGE_ID)
+    }
+
     pub(super) fn status_column(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
@@ -923,10 +942,11 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
+        let step = self.step_message().map(|step| self.step_field(step, cx));
         let unfinished = self.unfinished_operation().map(|kind| {
             SharedString::from(copy::composer_unfinished_line(
                 kind.job_label(),
-                kind == OperationKind::Merge,
+                kind == OperationKind::Merge || step.is_some(),
             ))
         });
         let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
@@ -940,6 +960,7 @@ impl RepositoryView {
         let docked = commit_composer(
             summary,
             description,
+            step,
             author,
             &CommitComposer {
                 options_open: self.composer.options_open(),

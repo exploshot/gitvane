@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap},
     ffi::OsString,
     path::PathBuf,
@@ -7,9 +8,10 @@ use std::{
 
 use git2::{
     Config, ConfigLevel, DiffFormat, DiffOptions, ErrorCode, Index, Oid, Reference, Repository,
-    Sort,
+    Signature, Sort,
 };
 use shared_errors::{Error, ProgramRole, RebasedLeft};
+use shared_types::RebaseStepMessage;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -22,7 +24,7 @@ use crate::{
     external_filter::worktree_differs,
     git_environment::GIT_REFLOG_ACTION_ENV,
     merge_options::MergeOptions,
-    native_rebase::refuse_untracked_in_the_way,
+    native_rebase::{REBASE_MESSAGE_REQUIRED, refuse_untracked_in_the_way},
     notes_rewrite::{NotesRewrite, rewrite_notes},
     open_change::OpenChange,
     operation_state::{
@@ -42,6 +44,7 @@ use crate::{
 };
 
 use super::cherry::{ChangeId, commit_change_id};
+use super::pick::append_signoff;
 use super::todo::{self, Command, Line};
 use super::{messages, plan};
 
@@ -71,11 +74,19 @@ const STOP_FILES: [&str; 9] = [
     "current-fixups",
     HEAD_BEFORE,
 ];
-const UNSUPPORTED_OPTIONS: [&str; 3] = ["signoff", "cdate_is_adate", "ignore_date"];
+const SIGNOFF: &str = "signoff";
+const COMMITTER_DATE_IS_AUTHOR_DATE: &str = "cdate_is_adate";
+const IGNORE_DATE: &str = "ignore_date";
+const FORCING_OPTIONS: [&str; 3] = [SIGNOFF, COMMITTER_DATE_IS_AUTHOR_DATE, IGNORE_DATE];
+const CLOCK_ONLY: &str = "clock";
+const APPLY_OPTIONS: &str = "apply-opt";
+const APPLY_SIGN: &str = "sign";
 const UNSUPPORTED: &str =
     "this rebase was started by git with an option GitVane cannot apply; finish it with git";
-const NEEDS_EDITOR: &str =
-    "the next step edits a commit message; continue this rebase with git to write it";
+const NO_MESSAGE_WANTED: &str = "this step of the rebase is not waiting for a commit message";
+const NO_STEP_COMMIT: &str = "this rebase step names no commit";
+const EMPTY_MESSAGE: &str = "the commit message is empty";
+const HELD_MESSAGE: &str = "gitvane-message";
 const BECAME_EMPTY: &str = "has no changes left here; continue the rebase to leave it out";
 const UNMOVED_REFS: &str =
     "the rebase is complete, but these branches changed meanwhile and were not moved";
@@ -98,6 +109,86 @@ struct Session<'a> {
     policy: GitEnvironmentPolicy,
     files: StateDirectory,
     action: String,
+    written: RefCell<Option<Vec<u8>>>,
+}
+
+pub(crate) fn waiting_step(repo: &Repository) -> Result<Option<RebaseStepMessage>, Error> {
+    let files = StateDirectory::open(repo, DIRECTORY);
+    if !files.exists() || files.read(FINISHED_MARKER)?.is_some() {
+        return Ok(None);
+    }
+    let commit = match files.read("stopped-sha")? {
+        Some(stopped) if awaits_commit(repo)? => match last_done(repo, &files)? {
+            Some(Command::Edited(_)) => Some(stopped_commit(repo, &stopped)?),
+            _ => None,
+        },
+        _ => next_edited(repo, &files)?,
+    };
+    commit.map(|oid| step_text(repo, oid)).transpose()
+}
+
+fn stopped_commit(repo: &Repository, bytes: &[u8]) -> Result<Oid, Error> {
+    let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
+    resolve(repo, text.trim())
+}
+
+fn awaits_commit(repo: &Repository) -> Result<bool, Error> {
+    let mut index = repo.index().map_err(git_failure)?;
+    index.read(false).map_err(git_failure)?;
+    if index.has_conflicts() || MergeState::read(repo)?.is_some() {
+        return Ok(true);
+    }
+    let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_failure)?;
+    let diff = repo.diff_tree_to_index(Some(&tree), Some(&index), None).map_err(git_failure)?;
+    Ok(diff.deltas().next().is_some())
+}
+
+fn last_done(repo: &Repository, files: &StateDirectory) -> Result<Option<Command>, Error> {
+    let Some(bytes) = files.read(DONE)? else { return Ok(None) };
+    let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
+    Ok(lines.into_iter().rev().find_map(|line| line.command))
+}
+
+fn next_edited(repo: &Repository, files: &StateDirectory) -> Result<Option<Oid>, Error> {
+    let bytes = required(files, TODO)?;
+    let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
+    match lines.into_iter().find_map(|line| line.command) {
+        Some(Command::Edited(step)) => step_commit(repo, &step).map(Some),
+        _ => Ok(None),
+    }
+}
+
+fn step_commit(repo: &Repository, step: &Command) -> Result<Oid, Error> {
+    match step {
+        Command::Pick(revision)
+        | Command::Fixup { revision, .. }
+        | Command::Merge { original: Some(revision), .. } => resolve(repo, revision),
+        _ => Err(failure(NO_STEP_COMMIT)),
+    }
+}
+
+fn step_text(repo: &Repository, oid: Oid) -> Result<RebaseStepMessage, Error> {
+    let commit = repo.find_commit(oid).map_err(git_failure)?;
+    let message = replay_message(repo, &commit)?;
+    let encoding = messages::target_commit_encoding(repo)?;
+    let message = crate::log_text::decode_bytes(&message, encoding.as_deref()).into_owned();
+    Ok(RebaseStepMessage { commit: oid.to_string(), message })
+}
+
+pub(crate) fn hold_message(repo: &Repository, step: &RebaseStepMessage) -> Result<(), Error> {
+    if step.message.trim().is_empty() {
+        return Err(failure(EMPTY_MESSAGE));
+    }
+    if waiting_step(repo)?.is_none_or(|waiting| waiting.commit != step.commit) {
+        return Err(failure(NO_MESSAGE_WANTED));
+    }
+    let mut held = format!("{}\n", step.commit).into_bytes();
+    held.extend(messages::encode_for_commit(repo, step.message.as_bytes().to_vec())?);
+    StateDirectory::open(repo, DIRECTORY).write(HELD_MESSAGE, &held)
+}
+
+pub(crate) fn release_message(repo: &Repository) -> Result<(), Error> {
+    StateDirectory::open(repo, DIRECTORY).remove_file(HELD_MESSAGE)
 }
 
 pub(crate) fn start(
@@ -206,7 +297,7 @@ pub(crate) fn start(
         ));
     }
     let action = request.action.to_owned();
-    let session = Session { repo, policy, files, action };
+    let session = Session { repo, policy, files, action, written: RefCell::default() };
     session
         .detach(request.onto, &format!("{} (start): checkout {}", request.action, request.onto))?;
     hook(
@@ -246,8 +337,8 @@ pub(crate) fn resume(
         return Err(failure("no paused rebase"));
     }
     {
-        let session = Session { repo, policy, files, action: action.to_owned() };
-        session.refuse_unsupported_options()?;
+        let session =
+            Session { repo, policy, files, action: action.to_owned(), written: RefCell::default() };
         session.recover_checkout()?;
         if skip {
             reset_hard(repo, policy, head(repo)?, tree_switch::AssumedUnchanged::Restore)?;
@@ -300,7 +391,8 @@ pub(crate) fn abort(
     }
     let change = OpenChange::begin(OPERATION)?;
     reset_hard(repo, policy, original, tree_switch::AssumedUnchanged::Restore)?;
-    let session = Session { repo, policy, files, action: action.to_owned() };
+    let session =
+        Session { repo, policy, files, action: action.to_owned(), written: RefCell::default() };
     session.restore_head(
         original,
         &name,
@@ -338,13 +430,12 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
     if source.read("rebasing")?.is_none() {
         return Err(failure("the active mail application is not a rebase"));
     }
-    for (file, neutral) in [("sign", "f"), ("apply-opt", "")] {
-        if let Some(value) = source.read(file)?
-            && value.trim_ascii() != neutral.as_bytes()
-        {
-            return Err(unsupported(file));
-        }
+    if let Some(value) = source.read(APPLY_OPTIONS)?
+        && !value.trim_ascii().is_empty()
+    {
+        return Err(unsupported(APPLY_OPTIONS));
     }
+    let signoff = source.read(APPLY_SIGN)?.is_some_and(|value| value.trim_ascii() == b"t");
     let next: usize =
         read_text(&source, "next")?.parse().map_err(|_| failure("invalid apply step"))?;
     let last: usize =
@@ -407,6 +498,9 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
             target.write(to, &value)?;
         }
     }
+    if signoff {
+        target.write(SIGNOFF, b"--signoff\n")?;
+    }
     target.write(APPLY_ORIGIN, b"")?;
     write_worktree_ref(repo, policy, WorktreeRef::RebaseHead, current)?;
     source.remove_all()
@@ -426,6 +520,7 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             policy,
             files: StateDirectory::open(repo, DIRECTORY),
             action: action.to_owned(),
+            written: RefCell::default(),
         };
         if session.files.read(FINISHED_MARKER)?.is_some() {
             drop(session);
@@ -522,13 +617,44 @@ impl Session<'_> {
         outcome
     }
 
-    fn refuse_unsupported_options(&self) -> Result<(), Error> {
-        for option in UNSUPPORTED_OPTIONS {
-            if self.files.read(option)?.is_some() {
-                return Err(unsupported(option));
+    fn has_option(&self, name: &str) -> Result<bool, Error> {
+        Ok(self.files.read(name)?.is_some())
+    }
+
+    fn take_message(&self, commit: Oid) -> Result<Option<Vec<u8>>, Error> {
+        let Some(held) = self.files.read(HELD_MESSAGE)? else { return Ok(None) };
+        let Some(message) = held.strip_prefix(format!("{commit}\n").as_bytes()) else {
+            return Ok(None);
+        };
+        let message = message.to_vec();
+        self.files.remove_file(HELD_MESSAGE)?;
+        Ok(Some(message))
+    }
+
+    fn signed_written(&self, step: &Command, message: Vec<u8>) -> Result<Vec<u8>, Error> {
+        match step {
+            Command::Fixup { .. } => Ok(message),
+            _ => self.signed_off(message),
+        }
+    }
+
+    fn rewrites_every_commit(&self) -> Result<bool, Error> {
+        if self.written.borrow().is_some() {
+            return Ok(true);
+        }
+        for name in FORCING_OPTIONS {
+            if self.has_option(name)? {
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn signed_off(&self, message: Vec<u8>) -> Result<Vec<u8>, Error> {
+        if !self.has_option(SIGNOFF)? {
+            return Ok(message);
+        }
+        append_signoff(self.repo, self.policy, message)
     }
 
     fn recover_checkout(&self) -> Result<(), Error> {
@@ -553,7 +679,13 @@ impl Session<'_> {
     }
 
     fn execute(&self, line: &Line) -> Result<bool, Error> {
-        let Some(command) = &line.command else { return Ok(false) };
+        match &line.command {
+            Some(command) => self.perform(line, command),
+            None => Ok(false),
+        }
+    }
+
+    fn perform(&self, line: &Line, command: &Command) -> Result<bool, Error> {
         match command {
             Command::Pick(revision) | Command::Edit(revision) => {
                 let oid = resolve(self.repo, revision)?;
@@ -569,7 +701,16 @@ impl Session<'_> {
                 self.fold(resolve(self.repo, revision)?, false, *replace_message)?
             }
             Command::Drop | Command::Noop => {}
-            Command::NeedsEditor => return Err(failure(NEEDS_EDITOR)),
+            Command::Edited(step) => {
+                let commit = step_commit(self.repo, step)?;
+                let Some(message) = self.take_message(commit)? else {
+                    return Err(failure(REBASE_MESSAGE_REQUIRED));
+                };
+                *self.written.borrow_mut() = Some(self.signed_written(step, message)?);
+                let stopped = self.perform(line, step);
+                self.written.borrow_mut().take();
+                return stopped;
+            }
             Command::Exec(script) => {
                 if let Err(error) = self.exec(script) {
                     if self.files.read("reschedule-failed-exec")?.is_none() {
@@ -611,7 +752,8 @@ impl Session<'_> {
         }
         let fast_forward = original.parent_count() == 1
             && original.parent_id(0).map_err(git_failure)? == current
-            && self.files.read("gpg_sign_opt")?.is_none();
+            && self.files.read("gpg_sign_opt")?.is_none()
+            && !self.rewrites_every_commit()?;
         if fast_forward {
             return self.fast_forward(current, oid);
         }
@@ -659,7 +801,7 @@ impl Session<'_> {
                 allow_empty: false,
                 allow_fast_forward: true,
                 record_origin: false,
-                signoff: false,
+                signoff: self.has_option(SIGNOFF)?,
                 reflog: &reflog,
                 merge_options: self.merge_options()?,
                 gpg_sign: None,
@@ -708,7 +850,7 @@ impl Session<'_> {
     fn recreate(&self, original: &git2::Commit<'_>) -> Result<(), Error> {
         let new = self.commit_step(
             original.id(),
-            replay_message(self.repo, original)?,
+            self.signed_off(replay_message(self.repo, original)?)?,
             Some(messages::replay_author(self.repo, original)?),
             self.parents_on(head(self.repo)?)?,
             "pick",
@@ -734,7 +876,8 @@ impl Session<'_> {
         self.files.write(HEAD_BEFORE, format!("{}\n", head(self.repo)?).as_bytes())?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
         self.files.write("stopped-sha", format!("{oid}\n").as_bytes())?;
-        self.files.write("message", &ensure_blank_line(&replay_message(self.repo, &commit)?))?;
+        let message = self.signed_off(replay_message(self.repo, &commit)?)?;
+        self.files.write("message", &ensure_blank_line(&message))?;
         let tree = commit.tree().map_err(git_failure)?;
         let parent = if commit.parent_count() == 0 {
             None
@@ -787,7 +930,7 @@ impl Session<'_> {
         let Some(bytes) = self.files.read("stopped-sha")? else {
             return require_clean(self.repo, self.policy);
         };
-        let original = parse_oid(&bytes)?;
+        let original = stopped_commit(self.repo, &bytes)?;
         let current = head(self.repo)?;
         let index = tree_switch::index_of_present_files(self.repo)?;
         if index.has_conflicts() {
@@ -849,6 +992,12 @@ impl Session<'_> {
             return Err(failure(STAGED_AFTER_OWN_COMMIT));
         }
         let new = if changed {
+            if let Some(Command::Edited(step)) = last_done(self.repo, &self.files)? {
+                let Some(message) = self.take_message(original)? else {
+                    return Err(failure(REBASE_MESSAGE_REQUIRED));
+                };
+                *self.written.borrow_mut() = Some(self.signed_written(&step, message)?);
+            }
             let message = required(&self.files, "message")?;
             let author = self.saved_author(original)?;
             let parents = if amend == Some(current) {
@@ -874,6 +1023,7 @@ impl Session<'_> {
         } else {
             current
         };
+        self.written.borrow_mut().take();
         self.rewritten(original, new)?;
         self.flush_pending(new)?;
         self.clear_stop()
@@ -1024,8 +1174,31 @@ impl Session<'_> {
         step: &str,
         clean_up: CleanUp,
     ) -> Result<Oid, Error> {
+        let written = self.written.borrow().clone();
+        let verify_message = written.is_some();
+        let (message, clean_up) = match written {
+            Some(written) => (written, CleanUp::Whitespace),
+            None => (message, clean_up),
+        };
         let mut reflog = format!("{} ({step}): ", self.action).into_bytes();
         reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
+        let ignore_date = self.has_option(IGNORE_DATE)?;
+        let dated_alike = self.has_option(COMMITTER_DATE_IS_AUTHOR_DATE)?;
+        let mut author = match author {
+            None if ignore_date || dated_alike => {
+                Some(identity(self.repo, self.policy, true, None)?)
+            }
+            author => author,
+        };
+        if ignore_date && let Some(author) = author.as_mut() {
+            let clock = Signature::now(CLOCK_ONLY, CLOCK_ONLY).map_err(git_failure)?;
+            let now = RawIdentity::from_signature(&clock);
+            author.seconds = now.seconds;
+            author.offset = now.offset;
+        }
+        let committer_date = author.as_ref().filter(|_| dated_alike).map(|author| {
+            format!("@{} {}", author.seconds, String::from_utf8_lossy(&author.offset))
+        });
         let result = commit_index(
             self.repo,
             self.policy,
@@ -1034,13 +1207,13 @@ impl Session<'_> {
                 parents,
                 author,
                 committer: None,
-                committer_date: None,
+                committer_date: committer_date.as_deref(),
                 message,
                 clean_up,
                 hooks: HookPolicy {
                     pre: None,
                     prepare: Some(PrepareSource::Message),
-                    commit_msg: false,
+                    commit_msg: verify_message,
                     post_commit: true,
                 },
                 allow_empty: true,
@@ -1178,6 +1351,7 @@ impl Session<'_> {
         parents.extend(&others);
         if let Some(oid) = original
             && self.files.read("gpg_sign_opt")?.is_none()
+            && !self.rewrites_every_commit()?
             && self
                 .repo
                 .find_commit(oid)

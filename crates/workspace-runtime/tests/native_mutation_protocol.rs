@@ -30,7 +30,7 @@ fn native_recovery_mutations_and_results_round_trip_for_remote_targets() {
         MutationResult::RunNativeRebase(execution),
     );
     assert_remote_pair(
-        MutationOperation::ContinueNativeRebase {},
+        MutationOperation::ContinueNativeRebase { message: None },
         MutationResult::ContinueNativeRebase(commit.clone()),
     );
     assert_remote_pair(

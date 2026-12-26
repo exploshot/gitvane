@@ -1958,7 +1958,7 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, stashes, progress, bisect_states, trunk) = tokio::join!(
+            let (branches, remotes, stashes, progress, waiting_step, bisect_states, trunk) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
@@ -1981,6 +1981,12 @@ impl RepositoryRuntime {
                 read_retried(
                     &session,
                     &path,
+                    ReadOperation::WaitingRebaseStep {},
+                    ReadResult::into_waiting_rebase_step
+                ),
+                read_retried(
+                    &session,
+                    &path,
                     ReadOperation::BisectStates {},
                     ReadResult::into_bisect_states
                 ),
@@ -1991,6 +1997,7 @@ impl RepositoryRuntime {
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
+            let waiting_step = Listing::from_read(waiting_step);
             let bisect_states = bisect_states?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
@@ -2018,6 +2025,7 @@ impl RepositoryRuntime {
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
                 open_sequence: progress.open_sequence,
+                waiting_step,
                 bisect_states,
             })
         })

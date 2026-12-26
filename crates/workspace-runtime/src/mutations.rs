@@ -8,6 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::RebaseStepMessage;
 use shared_types::WorkingTreeStatus;
 use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
@@ -145,7 +146,9 @@ pub enum MutationOperation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_other_branches: bool,
     },
-    ContinueNativeRebase {},
+    ContinueNativeRebase {
+        message: Option<RebaseStepMessage>,
+    },
     SkipNativeRebase {},
     AbortNativeRebase {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -451,6 +454,9 @@ pub enum MutationOperation {
     SaveStash {
         request: StashSaveRequest,
     },
+    ClearIndexMarks {
+        paths: Vec<String>,
+    },
     ApplyStash {
         request: StashApplyRequest,
     },
@@ -581,6 +587,7 @@ pub enum MutationResult {
     CheckoutSubmoduleCommit(()),
 
     SaveStash(StashEntry),
+    ClearIndexMarks(()),
     ApplyStash(StashListing),
     PopStash(StashListing),
     DropStash(StashListing),
@@ -623,7 +630,7 @@ impl MutationOperation {
                 | Self::ContinueMerge { .. }
                 | Self::ContinueCherryPick {}
                 | Self::ContinueRevert {}
-                | Self::ContinueNativeRebase {}
+                | Self::ContinueNativeRebase { .. }
                 | Self::ContinueRebase { .. }
                 | Self::ContinueBranchIntegrationMerge { .. }
                 | Self::ContinueBranchIntegrationRebase { .. }
@@ -780,6 +787,7 @@ impl MutationOperation {
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::CheckoutSubmoduleCommit { .. } => "checkout_submodule_commit",
             Self::SaveStash { .. } => "save_stash",
+            Self::ClearIndexMarks { .. } => "clear_index_marks",
             Self::ApplyStash { .. } => "apply_stash",
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
@@ -907,6 +915,7 @@ impl MutationResult {
         into_remove_submodule => RemoveSubmodule: (),
         into_checkout_submodule_commit => CheckoutSubmoduleCommit: (),
         into_save_stash => SaveStash: StashEntry,
+        into_clear_index_marks => ClearIndexMarks: (),
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
         into_drop_stash => DropStash: StashListing,
@@ -1054,6 +1063,7 @@ impl MutationResult {
                     MutationOperation::CheckoutSubmoduleCommit { .. },
                 )
                 | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
+                | (Self::ClearIndexMarks(_), MutationOperation::ClearIndexMarks { .. })
                 | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
@@ -1395,7 +1405,7 @@ fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<
         MutationOperation::ContinueMerge { .. }
         | MutationOperation::ContinueCherryPick {}
         | MutationOperation::ContinueRevert {}
-        | MutationOperation::ContinueNativeRebase {} => {
+        | MutationOperation::ContinueNativeRebase { .. } => {
             git_engine::refuse_staged_markers(path, true)
         }
         MutationOperation::ContinueRebase { pause } => {
@@ -1554,12 +1564,15 @@ fn dispatch_mutation(
             };
             result.map(MutationResult::RunNativeRebase)
         }
-        MutationOperation::ContinueNativeRebase {} => git_engine::continue_native_rebase(
-            path,
-            environment,
-            crate::repository_settings::policy_at(data_dir, path)?,
-        )
-        .map(MutationResult::ContinueNativeRebase),
+        MutationOperation::ContinueNativeRebase { message } => {
+            git_engine::continue_native_rebase_with_message(
+                path,
+                environment,
+                crate::repository_settings::policy_at(data_dir, path)?,
+                message.as_ref(),
+            )
+            .map(MutationResult::ContinueNativeRebase)
+        }
         MutationOperation::SkipNativeRebase {} => git_engine::skip_native_rebase(
             path,
             environment,
@@ -2162,6 +2175,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SaveStash { request } => {
             git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
+        }
+        MutationOperation::ClearIndexMarks { paths } => {
+            git_engine::clear_index_marks(path, &paths).map(MutationResult::ClearIndexMarks)
         }
         MutationOperation::ApplyStash { request } => {
             git_engine::apply_stash(path, &request).map(MutationResult::ApplyStash)

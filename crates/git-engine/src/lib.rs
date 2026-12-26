@@ -175,7 +175,7 @@ pub use agent_worktrees::{
     create_agent_worktree, create_private_builder_worktree, identify_agent_worktree,
     inspect_agent_worktree, inspect_agent_worktree_pinned, position_agent_worktree,
     recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
-    remove_clean_agent_worktree, uncommitted_agent_worktree_files,
+    remove_clean_agent_worktree, remove_unheld_agent_worktree, uncommitted_agent_worktree_files,
     validate_agent_worktree_directory,
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};

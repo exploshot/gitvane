@@ -49,14 +49,6 @@ impl RunServices {
         if !ended(record.run.state) {
             return Err(Error::WorktreeRemoveLocked { worktree_path });
         }
-        let admission = self.admit_source(&record)?;
-        let source = admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
-        if !agent_worktree_holdings(source, &identity)?.is_empty() {
-            return Err(Error::WorktreeRemoveDirty { worktree_path });
-        }
-        self.remove_run_worktree(&record).await
+        self.remove_run_worktree(&record, git_engine::remove_unheld_agent_worktree).await
     }
 }

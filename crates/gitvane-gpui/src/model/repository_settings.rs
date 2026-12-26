@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use shared_types::AgentRunId;
-use shared_types::agent_history::PoolHistoryRetentionSettings;
 use std::rc::Rc;
 use workspace_runtime::agent_runs::KeptRow;
 
@@ -103,8 +102,6 @@ pub enum RepositorySettingsAction {
     SetToolPermission(ToolGroup, ToolPermission),
     ForgetLfsAddress,
     SetAgentNotes(bool),
-    KeepDays(u32),
-    KeepRuns(u32),
     OpenKept(PathBuf),
     DiscardKept(AgentRunId),
 }
@@ -217,8 +214,6 @@ struct LinkedRepository {
     kind: ProviderKind,
 }
 
-pub const HISTORY_DAY_MS: i64 = 24 * 60 * 60 * 1_000;
-
 #[derive(Default)]
 pub struct RepositorySettingsModel {
     tab: Option<RepositorySettingsTab>,
@@ -241,7 +236,6 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
-    pub history: Option<(PoolHistoryRetentionSettings, usize)>,
     pub kept: Option<(i64, Vec<KeptRow>)>,
     tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,

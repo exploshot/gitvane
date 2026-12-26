@@ -129,7 +129,6 @@ use shared_types::DependencyInsightSettings;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
-use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -1604,21 +1603,6 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             Ok(active_agent_runs(&cell, &session, path).await?.len())
-        })
-    }
-
-    pub fn history_retention(
-        &self,
-        save: Option<PoolHistoryRetentionSettings>,
-    ) -> RuntimeFuture<(PoolHistoryRetentionSettings, usize)> {
-        self.on_session(move |session| async move {
-            let store = session.store();
-            if let Some(settings) = save {
-                store.begin_pool_history_retention_sweep(settings)?;
-            }
-            let settings = store.load_pool_history_retention()?;
-            let now_ms = crate::pull_requests::now_seconds()?.saturating_mul(1_000);
-            Ok((settings, store.pool_history_run_removals(settings, now_ms)?))
         })
     }
 

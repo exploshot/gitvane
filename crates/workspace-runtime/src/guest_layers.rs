@@ -2,7 +2,9 @@ use crate::guest_pin_records;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::JobId;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
@@ -374,8 +376,7 @@ pub async fn fetch_with_progress(
                 Ok(())
             }
             .await;
-            cache.clear_staging(pin.oci_digest())?;
-            result?;
+            settle_staging(&cache, pin.oci_digest(), result)?;
         }
         base
     };
@@ -546,8 +547,20 @@ async fn fetch_base(
         Ok(manifest)
     }
     .await;
-    cache.clear_staging(pin.oci_digest())?;
-    result
+    settle_staging(cache, pin.oci_digest(), result)
+}
+
+fn settle_staging<T>(cache: &GuestLayerCache, digest: &str, outcome: Result<T>) -> Result<T> {
+    let resumable = matches!(
+        &outcome,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(failure), ..
+        }) if *failure != GuestFetchFailure::ResponseMalformed
+    );
+    if !resumable {
+        cache.clear_staging(digest)?;
+    }
+    outcome
 }
 
 fn validate_layer_manifest(layer: &GuestLayer, bytes: &[u8]) -> Result<()> {

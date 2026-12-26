@@ -1321,6 +1321,26 @@ impl SqlStore {
         self.read_runs(list_queued_in_admission_order).await
     }
 
+    pub fn agent_runs_at_work(&self) -> Result<Vec<AgentRunRecord>> {
+        let snapshot = self.durable().snapshot()?;
+        let mut at_work = Vec::new();
+        for run in all_runs(&snapshot)? {
+            let record = run_record(run)?;
+            let works = match record.run.state {
+                RunState::Preparing
+                | RunState::Running
+                | RunState::Pausing
+                | RunState::Cancelling => true,
+                RunState::Idle => record.owner_instance_id.is_some(),
+                _ => false,
+            };
+            if works {
+                at_work.push(record);
+            }
+        }
+        Ok(at_work)
+    }
+
     pub fn repository_has_microvm_agent_run(&self, repository_id: &str) -> Result<bool> {
         validate_repository_id(repository_id)?;
         let snapshot = self.durable().snapshot()?;

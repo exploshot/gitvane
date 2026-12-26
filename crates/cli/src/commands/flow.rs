@@ -15,7 +15,9 @@ use shared_types::flow::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
-use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_execution::{
+    FAILED_STEP_NOTE, FlowNodeResult, FlowNodeRunner, FlowProgress, resumable,
+};
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
@@ -426,6 +428,10 @@ fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<
                 crate::output::terminal_safe_field(&node.node_id),
                 crate::output::terminal_safe_field(reason)
             ));
+        }
+        if !resumable(execution) {
+            text.push('\n');
+            text.push_str(FAILED_STEP_NOTE);
         }
     }
     text.push('\n');

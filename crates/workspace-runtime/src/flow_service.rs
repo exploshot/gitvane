@@ -855,10 +855,7 @@ impl FlowService {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
         driver.driver.publish(&execution)?;
-        if !matches!(
-            execution.state,
-            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
-        ) {
+        if !flow_execution::resumable(&execution) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
         match self.runner.admit_repository(&execution.package.repository_path) {

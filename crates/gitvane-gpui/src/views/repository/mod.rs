@@ -1239,6 +1239,7 @@ impl RepositoryView {
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let width = self.management.tab()?.overlay_width_px();
         if self.worktrees_modal_open() || self.submodule_modal_open() || self.discards_modal_open()
         {
             return None;
@@ -1252,7 +1253,7 @@ impl RepositoryView {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
+                .w(px(width))
                 .occlude()
                 .border_l_1()
                 .border_color(rgb(theme::palette().border))

@@ -57,6 +57,7 @@ pub struct ConsequenceView {
     pub prefer_revert: bool,
     pub rewrites_published: bool,
     pub reserves_space: bool,
+    pub listed: Vec<SharedString>,
 }
 
 impl ConsequenceView {
@@ -68,7 +69,17 @@ impl ConsequenceView {
             prefer_revert: false,
             rewrites_published: false,
             reserves_space: false,
+            listed: Vec::new(),
         }
+    }
+
+    pub fn listing(mut self, paths: &[String]) -> Self {
+        self.lines.retain(|line| {
+            !line.starts_with(copy::CONSEQUENCE_DISCARDED_PATHS)
+                && !paths.iter().any(|path| line.as_ref() == path)
+        });
+        self.listed = paths.iter().cloned().map(Into::into).collect();
+        self
     }
 
     pub fn unconfirmed() -> Self {
@@ -119,6 +130,7 @@ impl ConsequenceView {
                     .collect(),
                 confirmable: consequence.blockers.is_empty(),
                 reserves_space: true,
+                listed: Vec::new(),
             },
         }
     }

@@ -377,8 +377,8 @@ impl RepositoryView {
     }
 
     pub fn right_controls_width_px(&self) -> f32 {
-        if self.management.tab().is_some() {
-            theme::MANAGEMENT_OVERLAY_WIDTH_PX
+        if let Some(tab) = self.management.tab() {
+            tab.overlay_width_px()
         } else if self.subview == RepositorySubview::History && self.shows_working_column() {
             self.inspector.rendered_width()
         } else {
@@ -811,7 +811,7 @@ impl RepositoryView {
         let body = v_flex()
             .flex_1()
             .min_w_0()
-            .min_h_0()
+            .min_h(px(theme::HISTORY_MIN_HEIGHT_PX))
             .children(code_panel)
             .children(compare_panel)
             .child(

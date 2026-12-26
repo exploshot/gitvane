@@ -294,6 +294,7 @@ fn program_confirmation(
         prefer_revert: false,
         rewrites_published: false,
         reserves_space: true,
+        listed: Vec::new(),
     };
     trapped_modal(
         labelled_confirmation(

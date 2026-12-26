@@ -874,8 +874,7 @@ impl Notice {
         };
         let detail = Some(crate::messages::failure_detail(error));
         let note = Some(crate::messages::failure_note(error));
-        let summary = crate::messages::failure_headline(summary, error);
-        Self { summary, detail, next_step: false, note, action: None }
+        Self { summary: summary.into(), detail, next_step: false, note, action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {

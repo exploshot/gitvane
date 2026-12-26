@@ -201,7 +201,7 @@ pub fn submission_push_remote(
         return remotes
             .iter()
             .find(|remote| remote.name == PREFERRED_REMOTE)
-            .or_else(|| remotes.first())
+            .or_else(|| remotes.iter().find(|remote| !remote.for_pull_request))
             .map(|remote| remote.name.clone())
             .ok_or_else(|| stale(stack));
     }

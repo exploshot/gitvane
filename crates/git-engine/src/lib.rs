@@ -15,6 +15,7 @@ mod change_token;
 mod changelog;
 mod checkout;
 mod checkout_filters;
+mod pull_request_branch;
 pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
@@ -357,6 +358,7 @@ pub use pull::{
     pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_changes,
     pull_branch_with_checkpoint, pull_remote_name, range_has_merge,
 };
+pub use pull_request_branch::prepare_pull_request_branch;
 pub use push_target::{
     branch_push_target, configured_push_target, publish_push_target, push_address_digest,
     reject_push_mapped_remote,

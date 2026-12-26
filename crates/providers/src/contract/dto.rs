@@ -54,6 +54,7 @@ pub struct ChangeRequest {
     pub source: BranchAnchor,
     pub target: BranchAnchor,
     pub from_fork: bool,
+    pub maintainers_can_edit: Option<bool>,
     pub head_oid: String,
     pub base_oid: Option<String>,
     pub changed_files: Option<u64>,

@@ -47,7 +47,6 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
-const DEFAULT_REMOTE: &str = "origin";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -70,22 +69,7 @@ pub type InProgressOperations = git_engine::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
 
-pub fn default_remote_name<'a>(
-    remotes: &'a [RemoteEntry],
-    remembered: Option<&str>,
-) -> Option<&'a str> {
-    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
-    if let Some(remembered) = remembered.and_then(named) {
-        return Some(&remembered.name);
-    }
-    if let Some(origin) = named(DEFAULT_REMOTE) {
-        return Some(&origin.name);
-    }
-    match remotes {
-        [only] => Some(&only.name),
-        _ => None,
-    }
-}
+pub use shared_types::default_remote_name;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

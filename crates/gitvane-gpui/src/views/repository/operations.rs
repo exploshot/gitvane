@@ -579,7 +579,7 @@ impl RepositoryView {
                 if let Some(kind) = data.operation() {
                     match finish_plan(kind, action, None) {
                         Err(OperationRefusal::NoMergeSession) => {
-                            self.spawn_merge_finish(action, cx)
+                            self.spawn_merge_finish(action, None, cx)
                         }
                         plan => self.run_plan(Some(plan), cx),
                     }
@@ -764,6 +764,17 @@ impl RepositoryView {
                                 .is_some_and(|shown| shown.scope() == scope)
                         });
                         let completed = matches!(outcome, OperationOutcome::Completed);
+                        if completed
+                            && retry_path == view.path
+                            && retry_operations.iter().any(|operation| {
+                                matches!(
+                                    operation,
+                                    MutationOperation::ContinueMerge { message: Some(_), .. }
+                                )
+                            })
+                        {
+                            view.composer.reset_commit();
+                        }
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                         if completed {
                             view.announce_branches_above(before, cx);
@@ -861,7 +872,12 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+    pub(super) fn spawn_merge_finish(
+        &mut self,
+        action: OperationAction,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let reading = self.runtime.merge_token(self.path.clone());
         let failure = match action {
             OperationAction::Abort => copy::ABORT_FAILED,
@@ -870,7 +886,8 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(token) => {
-                    let plan = finish_plan(OperationKind::Merge, action, token);
+                    let plan = finish_plan(OperationKind::Merge, action, token)
+                        .map(|plan| plan.with_merge_message(message));
                     view.run_plan(Some(plan), cx);
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
@@ -1234,7 +1251,7 @@ impl RepositoryView {
         }
     }
 
-    fn pick_already_there(&self) -> bool {
+    pub(super) fn pick_already_there(&self) -> bool {
         let RepositoryState::Ready(data) = &self.state else {
             return false;
         };

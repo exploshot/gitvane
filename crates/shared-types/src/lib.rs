@@ -537,6 +537,39 @@ pub enum RefKind {
     Tag,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PullRequestHeadSource {
+    Tracked {
+        remote: String,
+        branch: String,
+    },
+    Fork {
+        base_remote: Option<String>,
+        base_path: String,
+        path: String,
+        url: String,
+        branch: String,
+    },
+    Unknown {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestBranchRequest {
+    pub number: u64,
+    pub branch_name: String,
+    pub head_oid: String,
+    pub head: PullRequestHeadSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestBranch {
+    pub branch_name: String,
+    pub local_commits: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchRef {
@@ -1746,7 +1779,29 @@ impl WorktreeViewPatch {
 pub struct RemoteEntry {
     pub name: String,
     pub sanitized_url: String,
+    #[serde(default)]
+    pub for_pull_request: bool,
 }
+
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE_NAME) {
+        return Some(&origin.name);
+    }
+    let mut own = remotes.iter().filter(|remote| !remote.for_pull_request);
+    match (own.next(), own.next()) {
+        (Some(only), None) => Some(&only.name),
+        _ => None,
+    }
+}
+
+const DEFAULT_REMOTE_NAME: &str = "origin";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

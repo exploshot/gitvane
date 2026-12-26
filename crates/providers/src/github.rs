@@ -2143,6 +2143,10 @@ pub fn parse_change_request(
         draft: wire::optional_flag(value, "draft")? == Some(true),
         author: login_or_ghost(value, "user")?,
         from_fork: source.repository_id != target.repository_id,
+        maintainers_can_edit: match wire::optional_flag(value, "maintainer_can_modify")? {
+            Some(flag) => Some(flag),
+            None => wire::optional_flag(value, "allow_maintainer_edit")?,
+        },
         head_oid,
         base_oid: target.commit_oid.clone(),
         changed_files: wire::optional_count(value, "changed_files")?,

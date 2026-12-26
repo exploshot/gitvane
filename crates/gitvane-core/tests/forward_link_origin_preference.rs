@@ -21,7 +21,7 @@ const FORK_NAME: &str = "fork";
 const EXPECTED_ACCOUNTS: usize = 2;
 
 fn remote(name: &str, url: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned() }
+    RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned(), for_pull_request: false }
 }
 
 async fn account(sql: &store::SqlStore, number: usize) -> RecordId {

@@ -15,9 +15,11 @@ use git2::{
 use shared_errors::{
     AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
 };
+use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::partial_history::complete_from_local;
+use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -835,6 +837,14 @@ pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteU
     }
 }
 
+pub(crate) fn effective_remotes(repo: &Repository) -> Result<Vec<RemoteEntry>, Error> {
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_REMOTES, error))?;
+    Ok(remotes_in_config(&config)?.effective)
+}
+
 fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
     let mut names = BTreeSet::new();
     let mut rewrites = Vec::new();
@@ -875,9 +885,14 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         };
         let rewritten =
             if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
-        effective
-            .push(RemoteEntry { name: name.clone(), sanitized_url: displayed_url(&rewritten) });
-        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url) });
+        let marker = format!("{REMOTE_CONFIG_PREFIX}{name}.{PULL_REQUEST_REMOTE_KEY}");
+        let for_pull_request = optional_config(config.get_bool(&marker), OP_REMOTES)? == Some(true);
+        effective.push(RemoteEntry {
+            name: name.clone(),
+            sanitized_url: displayed_url(&rewritten),
+            for_pull_request,
+        });
+        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url), for_pull_request });
     }
     Ok(RemoteUrlViews { effective, configured })
 }
@@ -1247,7 +1262,12 @@ fn fetch_remote_inner(
     history: History,
 ) -> Result<(FetchOutcome, bool), Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let remote_name = validated_remote_name(&request.remote_name)?;
+    let direct = request.remote_name.contains(SCHEME_SEPARATOR);
+    let remote_name = if direct {
+        String::from(CloneUrl::try_from(request.remote_name.clone())?)
+    } else {
+        validated_remote_name(&request.remote_name)?
+    };
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
     if source.unattended() && !fetch_preserves_local_branches(&refspecs)? {
         return Err(Error::AutomaticFetchRefused {
@@ -1260,6 +1280,7 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let configured_remote = match repo.find_remote(&remote_name) {
+        _ if direct => None,
         Ok(remote) => Some(remote),
         Err(error)
             if error.code() == ErrorCode::NotFound
@@ -1272,8 +1293,11 @@ fn fetch_remote_inner(
     let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
     let tag_policy = fetch_tag_policy(&config, &remote_name, request.download_tags)?;
     let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
-    let effective_url =
-        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
+    let effective_url = if direct {
+        remote_name.clone()
+    } else {
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?
+    };
     if source.unattended()
         && let Some(reason) = unattended_fetch_refusal(&config, &remote_name, &effective_url)?
     {
@@ -2629,6 +2653,9 @@ pub fn configured_remote_credential_identity(
     intent: RemoteIntent,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<RemoteIdentity>, Error> {
+    if remote_name.contains(SCHEME_SEPARATOR) {
+        return remote_credential_identity(remote_name);
+    }
     let name = validated_remote_name(remote_name)?;
     let url = if environment == GitEnvironmentPolicy::HonourCaller {
         match intent {

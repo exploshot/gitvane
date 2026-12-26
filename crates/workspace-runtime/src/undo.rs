@@ -342,6 +342,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::StageHunk { .. }
         | MutationOperation::UnstageHunk { .. }
         | MutationOperation::SetBranchUpstream { .. }
+        | MutationOperation::PreparePullRequestBranch { .. }
         | MutationOperation::AddRemote { .. }
         | MutationOperation::RemoveRemote { .. }
         | MutationOperation::RenameRemote { .. }

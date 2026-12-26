@@ -181,10 +181,14 @@ async fn transport(
     let mut options = runtime.command_options(path.clone()).await?;
     choose_remote(&mut options);
     let mut commands = CommandsModel::default();
+    let chosen = options.push_remote.clone().filter(|_| kind == CommandKind::Push);
     commands.set_options(options);
-    let plan = commands
-        .run(kind, &data.remotes, data.current_branch())
-        .map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
+    let planned = match (chosen, data.current_branch()) {
+        (Some(remote), Some(branch)) => commands.push_to(&remote, &data.remotes, branch),
+        _ => commands.run(kind, &data.remotes, data.current_branch()),
+    };
+    let plan =
+        planned.map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
     let settlement = runtime.transport(path, plan.operation.clone(), None).await?;
     let result = settlement.result?;
     let rows = transport_rows(&result)?;

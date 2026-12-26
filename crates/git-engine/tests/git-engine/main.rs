@@ -166,6 +166,8 @@ mod pinned_directory_resolution;
 mod pre_push_hook;
 #[path = "../pull.rs"]
 mod pull;
+#[path = "../pull_request_branch.rs"]
+mod pull_request_branch;
 #[path = "../purge_repack.rs"]
 mod purge_repack;
 #[path = "../push_over_http.rs"]

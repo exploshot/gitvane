@@ -29,7 +29,7 @@ use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::{
     DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
-    DraftSnapshot, DraftSubmit, PullRequestCheckoutTarget,
+    DraftSnapshot, DraftSubmit,
 };
 
 fn draft_change(edit: DraftCommentEdit) -> DraftChange {
@@ -76,12 +76,9 @@ async fn settle_drafts(
         let fetched = ensure_pull_request_head(
             Arc::clone(&session),
             PathBuf::from(&binding.repo_path),
-            PullRequestCheckoutTarget {
-                connection_id: connection_id.clone(),
-                number,
-                head_branch: None,
-                expected_head: head.to_owned(),
-            },
+            &connection_id,
+            number,
+            head.to_owned(),
         )
         .await;
         match fetched {
@@ -166,12 +163,9 @@ impl RepositoryRuntime {
             ensure_pull_request_head(
                 session,
                 PathBuf::from(&save.binding.repo_path),
-                PullRequestCheckoutTarget {
-                    connection_id: review.connection_id,
-                    number: review.number,
-                    head_branch: None,
-                    expected_head: save.head_oid.clone(),
-                },
+                &review.connection_id,
+                review.number,
+                save.head_oid.clone(),
             )
             .await
             .map_err(commit_missing)?;

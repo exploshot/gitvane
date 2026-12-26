@@ -226,6 +226,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
+use workspace_runtime::pull_request_checkout::PullRequestCheckedOut;
 use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
@@ -2042,6 +2043,7 @@ impl RepositoryRuntime {
             let remote = shared_types::RemoteEntry {
                 name: remote_name,
                 sanitized_url: report.remote_url.clone(),
+                for_pull_request: false,
             };
             let protection = branch_protection(providers, remote, &report.branch_name).await;
             Ok((report, protection, policy))

@@ -250,6 +250,10 @@ impl ComposerModel {
         self.snapshot().message()
     }
 
+    pub fn written_message(&self) -> Option<String> {
+        Some(self.message()).filter(|message| !message.trim().is_empty())
+    }
+
     pub fn snapshot(&self) -> ComposerSnapshot {
         ComposerSnapshot { summary: self.summary.clone(), description: self.description.clone() }
     }

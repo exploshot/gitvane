@@ -71,6 +71,7 @@ pub struct NewPullRequestForm {
     target_menu: bool,
     reviewer_draft: String,
     reviewer_found: Vec<ProviderReviewerCandidate>,
+    reviewer_unmatched: bool,
     label_draft: String,
 }
 
@@ -137,6 +138,10 @@ impl NewPullRequestForm {
             .filter(|candidate| !self.typed.reviewers.contains(&candidate.login))
     }
 
+    pub fn reviewer_unmatched(&self) -> bool {
+        self.reviewer_unmatched
+    }
+
     pub fn labels(&self) -> &[String] {
         &self.typed.labels
     }
@@ -199,6 +204,7 @@ impl NewPullRequestForm {
                 }
                 self.reviewer_draft.clear();
                 self.reviewer_found.clear();
+                self.reviewer_unmatched = false;
                 self.label_draft.clear();
             }
         }
@@ -213,8 +219,14 @@ impl NewPullRequestForm {
     pub fn apply(&mut self, action: &NewPullRequestAction) {
         use NewPullRequestAction as Action;
         match action {
-            Action::Title(title) if title != self.title() => self.typed.title = Some(title.clone()),
-            Action::Body(body) if body != self.body() => self.typed.body = Some(body.clone()),
+            Action::Title(title) if title != self.title() => {
+                let prefilled = self.offer.as_ref().is_some_and(|offer| offer.title == *title);
+                self.typed.title = (!prefilled).then(|| title.clone());
+            }
+            Action::Body(body) if body != self.body() => {
+                let prefilled = self.offer.as_ref().is_some_and(|offer| offer.body == *body);
+                self.typed.body = (!prefilled).then(|| body.clone());
+            }
             Action::SetBaseMenu(open) => self.base_menu = *open,
             Action::SetTargetMenu(open) => self.target_menu = *open,
             Action::OpenExisting => self.open = false,
@@ -223,6 +235,7 @@ impl NewPullRequestForm {
             Action::EditReviewer(draft) => {
                 self.reviewer_draft.clone_from(draft);
                 self.reviewer_found.clear();
+                self.reviewer_unmatched = false;
             }
             Action::PickReviewer(login) => self.choose_reviewer(login.clone()),
             Action::AddReviewer => {
@@ -265,6 +278,7 @@ impl NewPullRequestForm {
 
     pub fn found_reviewers(&mut self, query: &str, found: Vec<ProviderReviewerCandidate>) {
         if self.reviewer_draft.trim() == query {
+            self.reviewer_unmatched = found.is_empty();
             self.reviewer_found = found;
         }
     }
@@ -326,6 +340,7 @@ impl NewPullRequestForm {
         self.typed.reviewers.push(login);
         self.reviewer_draft.clear();
         self.reviewer_found.clear();
+        self.reviewer_unmatched = false;
     }
 
     fn choose_label(&mut self, label: String) {

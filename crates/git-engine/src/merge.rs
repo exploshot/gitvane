@@ -338,10 +338,8 @@ fn true_merge(
     let merge_tag_oid = resolve_merge_tag(repo, revision)?;
     let merge_tag = merge_tag_oid.map(|tag_oid| read_tag_bytes(repo, tag_oid)).transpose()?;
     let full_message = full_merge_message(repo, revision, message, merge_tag.as_deref())?;
-    // A late refusal inside the worktree update (a local change the merge
-    // would overwrite) must leave no MERGE_HEAD behind, so the worktree
-    // switch runs first and only a success commits to writing merge state;
-    // see NGG-4248 (review B/D new H2).
+    // A late worktree-update refusal must leave no MERGE_HEAD behind; the
+    // switch runs before merge state is written. NGG-4248 (review B/D H2).
     crate::tree_merge::apply_merge_worktree(
         repo,
         environment,
@@ -349,10 +347,8 @@ fn true_merge(
         &merged,
         IgnoredFiles::Overwrite,
     )?;
-    // git keeps MERGE_HEAD as the tag's own oid for a merge of an annotated
-    // tag, not the commit it peels to; `merge --continue` re-derives the
-    // mergetag header and the commit parent from that entry. See NGG-4248
-    // (review B new follow-up), proof in exp-fixB3/repo2.
+    // MERGE_HEAD keeps the tag's own oid for a tag merge, not its peeled
+    // commit; `merge --continue` re-derives mergetag from it. NGG-4248.
     MergeState {
         heads: vec![match merge_tag_oid {
             Some(tag) => tag,
@@ -566,11 +562,8 @@ pub fn continue_merge(
     if message.is_some() {
         write_merge_msg(&repo, &final_message)?;
     }
-    // Plain `merge --continue` is the editor path, so the repository's
-    // commit.cleanup config decides (default strip); an explicit message is
-    // `commit --no-edit --cleanup=whitespace` unless that config names a
-    // mode explicitly. See NGG-4248 (review B new M6 adjacent), proof in
-    // cli merge.rs's own gv_merge_continue_matches_stock_git_message_and_cleanup_config.
+    // `merge --continue` without -m follows commit.cleanup (default strip);
+    // an explicit message uses --cleanup=whitespace. NGG-4248 (review B M6).
     let clean_up = continue_commit_cleanup(&repo, message.is_none())?;
     let draft = CommitRequestDraft {
         kind: CommitKind::MergeContinue,
@@ -644,10 +637,8 @@ pub fn abort_merge(
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
     let change = OpenChange::begin(MERGE)?;
-    // open_repository skips the caller's config environment (test isolation,
-    // GIT_CONFIG_GLOBAL overrides); every other entry point here opens
-    // through caller_config::open, and abort must match. See NGG-4248
-    // (review B old L4/new L4).
+    // Every entry point opens through caller_config::open (test isolation,
+    // GIT_CONFIG_GLOBAL); abort must match. NGG-4248 (review B L4).
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
@@ -795,11 +786,8 @@ fn full_merge_message(
     }
 }
 
-// A true merge of an annotated tag names it in `revision` (not a branch or
-// commit); real git treats the revision as a mergetag source only when it
-// resolves directly to a tag object, not through a peeled commit. See
-// NGG-4248 (review B new M5), proof in exp-fixB2/mtag2 (signed tag) and
-// exp-fixB2/mtag3 (unsigned tag, no mergetag header either way).
+// A tag merge is recognized only when `revision` resolves directly to a
+// tag object, not through a peeled commit. NGG-4248 (review B M5).
 fn resolve_merge_tag(repo: &Repository, revision: &str) -> Result<Option<Oid>, Error> {
     let object = repo.revparse_single(revision).map_err(|error| git_err(MERGE, error))?;
     Ok(object.as_tag().map(|tag| tag.id()))
@@ -843,11 +831,8 @@ const MERGETAG_HEADER: &str = "mergetag";
 const PGP_SIGNATURE_MARKER: &[u8] = b"-----BEGIN PGP SIGNATURE-----";
 const SSH_SIGNATURE_MARKER: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
 
-// git adds a mergetag header for a *signed* annotated tag only, never a
-// plain one, and does so even when the signature cannot be verified (a
-// missing gpg program does not suppress it); see NGG-4248 (review B new
-// M5), proof in exp-fixB2/mtag3 (unsigned, no header) and exp-fixB2/mtag4
-// (signed, gpg unavailable at merge time, header still present).
+// A mergetag header is added only for a *signed* tag, whether or not the
+// signature can be verified. NGG-4248 (review B M5).
 fn tag_is_signed(raw: &[u8]) -> bool {
     contains_subsequence(raw, PGP_SIGNATURE_MARKER)
         || contains_subsequence(raw, SSH_SIGNATURE_MARKER)
@@ -857,11 +842,8 @@ fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
 
-// The header's value is the tag object's own raw bytes verbatim
-// (continuation lines indented by one space, matching git's own
-// mergetag encoding observed in exp-fixB2/mtag2); a reconstruction from
-// the tag's individual fields would not reproduce the exact bytes the
-// signature was made over.
+// Raw tag bytes verbatim, continuation lines indented by one space;
+// rebuilding from the tag's fields would not reproduce the signed bytes.
 fn indent_continuation_lines(bytes: &[u8]) -> Vec<u8> {
     let trimmed = match bytes.strip_suffix(b"\n") {
         Some(value) => value,
@@ -924,10 +906,8 @@ fn full_ref_subject(repo: &Repository, revision: &str) -> Option<String> {
     })
 }
 
-// A caller may pass a full ref (`refs/heads/<name>`) rather than a short
-// name; `find_branch`/`find_reference` expect the short form, so this is
-// the fallback for that case. See NGG-4248 (review B new M6), proof in
-// exp-fixB2/mergemsg2.
+// Fallback for a full ref (`refs/heads/<name>`); find_branch/find_reference
+// expect the short form. NGG-4248 (review B M6).
 fn exact_ref_kind_subject(repo: &Repository, revision: &str) -> Option<String> {
     if repo.find_branch(revision, BranchType::Local).is_ok() {
         return Some(format!("branch '{revision}'"));
@@ -951,13 +931,9 @@ fn merge_subject(repo: &Repository, revision: &str) -> String {
     }
 }
 
-// git substitutes the branch name for a `<branch>~<n>`/`<branch>^<n>`
-// revision whose prefix names a real local branch, labeling it "(early
-// part)" unless the offset is exactly zero; a tag, a remote-tracking ref, a
-// double suffix (`main~1~1`) or reflog syntax (`main@{0}`) all fall back to
-// the literal revision text instead. See NGG-4248 (review B M6 rest), proof
-// in exp-fixB3/repo5 (main~2, main^, main~0, origin/main~1, reltag~1,
-// main~1~1, main@{0}).
+// A `<branch>~<n>`/`<branch>^<n>` revision names the branch, "(early
+// part)" unless offset zero; tags, remote refs, double suffixes and
+// reflog syntax fall back to the literal text. NGG-4248 (review B M6).
 fn early_part_branch_subject(repo: &Repository, revision: &str) -> Option<String> {
     let (name, nonzero_offset) = split_ancestor_suffix(revision)?;
     repo.find_branch(name, BranchType::Local).ok()?;

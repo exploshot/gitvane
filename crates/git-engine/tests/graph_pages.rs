@@ -1432,7 +1432,7 @@ fn log_needs_no_git_program() {
         );
         let path = root.to_str().unwrap();
         let mut store = GraphPageStore::new(test_limits()).unwrap();
-        let page = store.page(path, &graph_request(None, 10)).unwrap();
+        let page = store.desktop_graph_page(path, &graph_request(None, 10), || Ok(())).unwrap();
         assert_eq!(page_shas(&page).len(), 3);
         return;
     }

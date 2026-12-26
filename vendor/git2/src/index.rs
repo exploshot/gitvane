@@ -462,6 +462,28 @@ impl Index {
         unsafe { raw::git_index_has_conflicts(self.raw) == 1 }
     }
 
+    /// Does this index currently fold paths that differ only in case onto
+    /// the same entry (`core.ignorecase`, or an explicit override)?
+    pub fn ignores_case(&self) -> bool {
+        let caps = unsafe { raw::git_index_caps(self.raw) };
+        caps & raw::GIT_INDEX_CAPABILITY_IGNORE_CASE != 0
+    }
+
+    /// Set whether this index folds paths that differ only in case onto
+    /// the same entry, leaving its other capability flags untouched.
+    pub fn set_ignores_case(&mut self, ignore_case: bool) -> Result<(), Error> {
+        let current = unsafe { raw::git_index_caps(self.raw) };
+        let updated = if ignore_case {
+            current | raw::GIT_INDEX_CAPABILITY_IGNORE_CASE
+        } else {
+            current & !raw::GIT_INDEX_CAPABILITY_IGNORE_CASE
+        };
+        unsafe {
+            try_call!(raw::git_index_set_caps(self.raw, updated));
+        }
+        Ok(())
+    }
+
     /// Get the index entries that represent a conflict of a single file.
     pub fn conflict_get(&self, path: &Path) -> Result<IndexConflict, Error> {
         let path = path_to_repo_path(path)?;

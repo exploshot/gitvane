@@ -55,11 +55,9 @@ pub(crate) fn switch_tree(
     switch_tree_forcing(repo, policy, from, to, ignored, &BTreeSet::new())
 }
 
-// A merge's own conflicted paths are not yet staged in the index when this
-// runs (apply_merge writes them afterward), so the sparse split must be
-// told about them directly or a conflicted path outside the sparse cone is
-// treated as skip-worktree and never written for the user to resolve; see
-// NGG-4248 (review B old M5, still open).
+// A merge's conflicted paths are not yet staged here, so the sparse split
+// needs them passed in or one outside the cone goes skip-worktree and is
+// never written for the user. NGG-4248 (review B M5).
 pub(crate) fn switch_tree_forcing(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -80,7 +78,13 @@ pub(crate) fn switch_tree_forcing(
     if let Some(from) = from
         && let Some(path) = crate::native_rebase::added_path_collision(repo, from, &[to])?
     {
-        refuse_if_any(vec![path.as_os_str().as_bytes().to_vec()])?;
+        // git overwrites an ignored occupant of an added path the same as
+        // any other ignored file; only a non-ignored one blocks. NGG-4248.
+        let ignored_occupant = ignored == IgnoredFiles::Overwrite
+            && repo.status_should_ignore(&path).map_err(|error| git_err(OPERATION, error))?;
+        if !ignored_occupant {
+            refuse_if_any(vec![path.as_os_str().as_bytes().to_vec()])?;
+        }
     }
     let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
     let touched = tree_diff_paths(repo, from_tree.as_ref(), &to_tree)?;
@@ -162,7 +166,10 @@ pub(crate) fn reset_merge(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
-    let index = index_of_present_files(repo)?;
+    let mut index = index_of_present_files(repo)?;
+    // Same ignore_case fold as apply_merge_conflicts, hit here on abort's
+    // own read and rewrite of the conflict stages; see NGG-4248.
+    index.set_ignores_case(false).map_err(|error| git_err(OPERATION, error))?;
     let (conflicts, changed) = merge_touched_paths(&target_tree, &index)?;
     refuse_unstaged_edit_within(repo, &changed)?;
     let touched_set: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
@@ -583,11 +590,9 @@ fn run_forced_checkout(
     }
     let (plain, colliding) = partition_case_folded_groups(paths);
     checkout_tree_paths(repo, target, &plain)?;
-    // A repository-wide index built with core.ignorecase on cannot hold two
-    // case-colliding entries distinctly for libgit2's own lookups, so a
-    // batched checkout_tree call can write one and lose the other even on a
-    // case-sensitive disk; write each path in the group directly instead.
-    // See NGG-4248 (review B/D new H5).
+    // core.ignorecase can't hold two case-colliding entries distinctly, so
+    // a batched checkout_tree loses one even on a case-sensitive disk;
+    // write each path in the group directly. NGG-4248 (review B/D H5).
     for group in &colliding {
         materialize_case_colliding_group(repo, target, group)?;
     }
@@ -690,10 +695,9 @@ fn write_tree_entry(
     std::fs::set_permissions(&destination, permissions).map_err(file_error)
 }
 
-// core.ignorecase folds checkout's own path comparison, so a touched path
-// absent from target that differs only by case from one being kept can
-// survive on disk untouched; remove it explicitly (NGG-4248). Never remove
-// one if it is, by inode, the very file a kept path was just written to.
+// A case-only-differing path absent from target can survive untouched
+// under core.ignorecase; remove it, unless it is the same inode as a
+// kept path just written. NGG-4248.
 fn remove_case_folded_survivors(
     repo: &Repository,
     target: &Tree<'_>,
@@ -765,10 +769,9 @@ pub(crate) fn sparse_split(
                     excluded.push((path.clone(), found.id(), found.filemode() as u32));
                 }
             }
-            // A path that is a file or symlink on one side and a directory
-            // in target must still reach checkout so it clears the stale
-            // entry; dropping it leaves a file in the way of the new
-            // directory's own paths. See NGG-4248 (review B/D new Low 2).
+            // A file/symlink becoming a directory must still reach checkout
+            // to clear the stale entry, or it blocks the new directory's
+            // own paths. NGG-4248 (review B/D Low2).
             Ok(_) => included.push(path.clone()),
             Err(error) if error.code() == ErrorCode::NotFound => included.push(path.clone()),
             Err(error) => return Err(git_err(OPERATION, error)),

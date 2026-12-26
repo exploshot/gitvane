@@ -986,7 +986,7 @@ fn rewrite_note(
     let draft = CommitDraft {
         tree,
         parents: vec![tip],
-        author: who.clone(),
+        author: RawIdentity::from_commit_author_utf8(&commit)?,
         committer: who.clone(),
         message: b"Notes added by 'git commit --amend'\n".to_vec(),
         encoding: None,

@@ -123,28 +123,38 @@ fn merge_trees_at_depth(
     let ours_tree = find_tree(repo, request.ours.tree)?;
     let theirs_tree = find_tree(repo, request.theirs.tree)?;
     let style = conflict_style_from_config(repo)?;
-    let base_entries_unshifted = flatten_tree(&base_tree)?;
-    let ours_entries = flatten_tree(&ours_tree)?;
-    let theirs_entries_unshifted = flatten_tree(&theirs_tree)?;
-    let shift = match (depth, request.options.subtree_shift.as_deref()) {
-        (0, Some(requested)) => {
+    // Subtree-shift guessing needs every path on both sides to score the
+    // best prefix, so only that rare, explicit option pays for a full
+    // walk; an ordinary merge costs by the touched paths. NGG-4248.
+    let use_overlay = !(depth == 0 && request.options.subtree_shift.is_some());
+    let (base_entries, ours_entries, theirs_entries) = if use_overlay {
+        let touched = diff_touched_entries(repo, &base_tree, &ours_tree, &theirs_tree)?;
+        (touched.base, touched.ours, touched.theirs)
+    } else {
+        let base_entries_unshifted = flatten_tree(&base_tree)?;
+        let ours_entries = flatten_tree(&ours_tree)?;
+        let theirs_entries_unshifted = flatten_tree(&theirs_tree)?;
+        let shift = request.options.subtree_shift.as_deref().and_then(|requested| {
             resolve_subtree_shift(&ours_entries, &theirs_entries_unshifted, requested)
+        });
+        match &shift {
+            Some(shift) => (
+                shift_entries(&base_entries_unshifted, shift),
+                ours_entries,
+                shift_entries(&theirs_entries_unshifted, shift),
+            ),
+            None => (base_entries_unshifted, ours_entries, theirs_entries_unshifted),
         }
-        _ => None,
-    };
-    let (base_entries, theirs_entries) = match &shift {
-        Some(shift) => (
-            shift_entries(&base_entries_unshifted, shift),
-            shift_entries(&theirs_entries_unshifted, shift),
-        ),
-        None => (base_entries_unshifted, theirs_entries_unshifted),
     };
     let mut renamed =
         renames::detect(repo, &request.options, &base_entries, &ours_entries, &theirs_entries)?;
-    let mut paths: BTreeSet<Vec<u8>> = BTreeSet::new();
-    paths.extend(base_entries.keys().cloned());
-    paths.extend(ours_entries.keys().cloned());
-    paths.extend(theirs_entries.keys().cloned());
+    let touched_keys: BTreeSet<Vec<u8>> = base_entries
+        .keys()
+        .chain(ours_entries.keys())
+        .chain(theirs_entries.keys())
+        .cloned()
+        .collect();
+    let mut paths = touched_keys.clone();
     let mut result: FlatEntries = BTreeMap::new();
     let mut conflicts = Vec::new();
     let mut messages = Vec::new();
@@ -164,15 +174,15 @@ fn merge_trees_at_depth(
         conflicts: &mut conflicts,
         messages: &mut messages,
     };
-    renames::apply(
-        &ctx,
-        &mut renamed,
-        &base_entries,
-        &ours_entries,
-        &theirs_entries,
-        &mut paths,
-        &mut acc,
-    )?;
+    let rename_inputs = renames::RenameInputs {
+        base: &base_entries,
+        ours: &ours_entries,
+        theirs: &theirs_entries,
+        base_tree: &base_tree,
+        ours_tree: &ours_tree,
+        theirs_tree: &theirs_tree,
+    };
+    renames::apply(&ctx, &mut renamed, &rename_inputs, &mut paths, &mut acc)?;
     for path in &paths {
         checkpoint()?;
         if renamed.handled.contains(path.as_slice()) {
@@ -186,7 +196,20 @@ fn merge_trees_at_depth(
         classify_path(&ctx, path, entries, &mut acc)?;
     }
     resolve_type_clashes(&ctx, &ours_entries, &mut acc);
-    let tree = build_tree(repo, &result)?;
+    let tree = if use_overlay {
+        let mut overlay_paths = touched_keys;
+        overlay_paths.extend(result.keys().cloned());
+        let overlay: BTreeMap<Vec<u8>, Option<(Oid, i32)>> = overlay_paths
+            .into_iter()
+            .map(|path| {
+                let value = result.get(&path).copied();
+                (path, value)
+            })
+            .collect();
+        build_overlay_tree(repo, &ours_tree, &overlay)?
+    } else {
+        build_tree(repo, &result)?
+    };
     Ok(TreeMerge { tree, conflicts, messages })
 }
 
@@ -201,10 +224,8 @@ pub(crate) fn apply_merge(
     apply_merge_conflicts(repo, policy, merge)
 }
 
-// Split out so a caller that must write MERGE_HEAD only once the worktree
-// update is known to succeed (git writes no merge state on an early
-// refusal) can sequence the two separately; see NGG-4248 (review B/D new
-// H2).
+// Split out so MERGE_HEAD is written only once the worktree update
+// succeeds, matching git's no-state-on-early-refusal. NGG-4248 (B/D H2).
 pub(crate) fn apply_merge_worktree(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -241,6 +262,10 @@ pub(crate) fn apply_merge_conflicts(
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
         let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
         index.read(true).map_err(|error| git_err(OPERATION, error))?;
+        // ignore_case folds two paths that differ only in case onto one
+        // entry per stage, dropping a conflict side on a case-sensitive
+        // disk; git itself keeps both. See NGG-4248.
+        index.set_ignores_case(false).map_err(|error| git_err(OPERATION, error))?;
         for conflict in &merge.conflicts {
             let native = Path::new(OsStr::from_bytes(&conflict.path));
             for stage in 0..=3 {
@@ -382,6 +407,175 @@ fn flatten_tree(tree: &Tree<'_>) -> Result<FlatEntries, Error> {
     })
     .map_err(|error| git_err(OPERATION, error))?;
     Ok(entries)
+}
+
+struct TouchedEntries {
+    base: FlatEntries,
+    ours: FlatEntries,
+    theirs: FlatEntries,
+}
+
+// Costs by the size of the change: diff_tree_to_tree already skips any
+// subtree whose oid matches on both sides, so only touched paths are
+// read. NGG-4248.
+fn diff_touched_entries(
+    repo: &Repository,
+    base_tree: &Tree<'_>,
+    ours_tree: &Tree<'_>,
+    theirs_tree: &Tree<'_>,
+) -> Result<TouchedEntries, Error> {
+    let ours_delta = collect_delta(repo, base_tree, ours_tree)?;
+    let theirs_delta = collect_delta(repo, base_tree, theirs_tree)?;
+    let mut touched: BTreeSet<Vec<u8>> = BTreeSet::new();
+    touched.extend(ours_delta.keys().cloned());
+    touched.extend(theirs_delta.keys().cloned());
+    let mut base = FlatEntries::new();
+    let mut ours = FlatEntries::new();
+    let mut theirs = FlatEntries::new();
+    for path in touched {
+        let base_value = match ours_delta.get(&path) {
+            Some((old, _)) => *old,
+            None => theirs_delta.get(&path).and_then(|(old, _)| *old),
+        };
+        if let Some(value) = base_value {
+            base.insert(path.clone(), value);
+        }
+        let ours_value = match ours_delta.get(&path) {
+            Some((_, new)) => *new,
+            None => base_value,
+        };
+        if let Some(value) = ours_value {
+            ours.insert(path.clone(), value);
+        }
+        let theirs_value = match theirs_delta.get(&path) {
+            Some((_, new)) => *new,
+            None => base_value,
+        };
+        if let Some(value) = theirs_value {
+            theirs.insert(path, value);
+        }
+    }
+    Ok(TouchedEntries { base, ours, theirs })
+}
+
+type DeltaMap = BTreeMap<Vec<u8>, (Option<(Oid, i32)>, Option<(Oid, i32)>)>;
+
+fn collect_delta(repo: &Repository, old: &Tree<'_>, new: &Tree<'_>) -> Result<DeltaMap, Error> {
+    let diff = repo
+        .diff_tree_to_tree(Some(old), Some(new), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut deltas = DeltaMap::new();
+    for delta in diff.deltas() {
+        let old_file = delta.old_file();
+        let new_file = delta.new_file();
+        let Some(path) = new_file.path_bytes().or_else(|| old_file.path_bytes()) else {
+            continue;
+        };
+        let old_value = if old_file.exists() {
+            Some((old_file.id(), i32::from(old_file.mode())))
+        } else {
+            None
+        };
+        let new_value = if new_file.exists() {
+            Some((new_file.id(), i32::from(new_file.mode())))
+        } else {
+            None
+        };
+        deltas.insert(path.to_vec(), (old_value, new_value));
+    }
+    Ok(deltas)
+}
+
+// Builds only the directories a touched path runs through; a sibling
+// subtree keeps its baseline oid without being read. NGG-4248.
+fn build_overlay_tree(
+    repo: &Repository,
+    baseline: &Tree<'_>,
+    overlay: &BTreeMap<Vec<u8>, Option<(Oid, i32)>>,
+) -> Result<Oid, Error> {
+    let flat: Vec<(Vec<u8>, Option<(Oid, i32)>)> =
+        overlay.iter().map(|(path, value)| (path.clone(), *value)).collect();
+    match overlay_level(repo, Some(baseline), &flat)? {
+        Some(oid) => Ok(oid),
+        None => write_empty_tree(repo),
+    }
+}
+
+fn overlay_level(
+    repo: &Repository,
+    baseline: Option<&Tree<'_>>,
+    entries: &[(Vec<u8>, Option<(Oid, i32)>)],
+) -> Result<Option<Oid>, Error> {
+    let mut builder = repo.treebuilder(baseline).map_err(|error| git_err(OPERATION, error))?;
+    let mut index = 0;
+    while index < entries.len() {
+        let (path, value) = &entries[index];
+        match split_first_segment(path) {
+            None => {
+                apply_leaf_update(&mut builder, path, *value)?;
+                index += 1;
+            }
+            Some((segment, _)) => {
+                let mut end = index + 1;
+                while end < entries.len() {
+                    let next_segment =
+                        split_first_segment(&entries[end].0).map(|(segment, _)| segment);
+                    if next_segment != Some(segment) {
+                        break;
+                    }
+                    end += 1;
+                }
+                let children: Vec<(Vec<u8>, Option<(Oid, i32)>)> = entries[index..end]
+                    .iter()
+                    .filter_map(|(path, value)| {
+                        split_first_segment(path).map(|(_, rest)| (rest, *value))
+                    })
+                    .collect();
+                let child_baseline = match baseline.and_then(|tree| tree.get_name_bytes(segment)) {
+                    Some(entry) if entry.filemode() == MODE_TREE => {
+                        Some(find_tree(repo, entry.id())?)
+                    }
+                    _ => None,
+                };
+                match overlay_level(repo, child_baseline.as_ref(), &children)? {
+                    Some(subtree) => {
+                        builder
+                            .insert(segment, subtree, MODE_TREE)
+                            .map_err(|error| git_err(OPERATION, error))?;
+                    }
+                    None => remove_if_present(&mut builder, segment)?,
+                }
+                index = end;
+            }
+        }
+    }
+    if builder.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(builder.write().map_err(|error| git_err(OPERATION, error))?))
+    }
+}
+
+fn apply_leaf_update(
+    builder: &mut git2::TreeBuilder<'_>,
+    path: &[u8],
+    value: Option<(Oid, i32)>,
+) -> Result<(), Error> {
+    match value {
+        Some((oid, mode)) => {
+            builder.insert(path, oid, mode).map_err(|error| git_err(OPERATION, error))?;
+        }
+        None => remove_if_present(builder, path)?,
+    }
+    Ok(())
+}
+
+fn remove_if_present(builder: &mut git2::TreeBuilder<'_>, name: &[u8]) -> Result<(), Error> {
+    let present = builder.get(name).map_err(|error| git_err(OPERATION, error))?.is_some();
+    if present {
+        builder.remove(name).map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -596,11 +790,21 @@ fn handle_conflict(
     if !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
         return handle_mode_or_type_conflict(ctx, path, entries, acc);
     }
-    // A mode change and a content change on either side, mixed or alone,
-    // still merge cleanly in git: the mode and the content are resolved
-    // independently rather than one conflict blocking the other. See
-    // NGG-4248 (review B new H6).
+    // Mode and content changes resolve independently; one never blocks
+    // the other. NGG-4248 (review B H6).
     let merged_mode = resolve_regular_mode(entries.base, ours_mode, theirs_mode);
+    // Content unmodified on one side never reaches a merge driver, even
+    // when the other side only changed mode; git takes the other side's
+    // content outright. NGG-4248 (review C merge_mode_and_content).
+    let base_oid = entries.base.map(|(oid, _)| oid);
+    if ours_oid == theirs_oid || Some(theirs_oid) == base_oid {
+        record_clean(ctx, path, (ours_oid, merged_mode), acc);
+        return Ok(());
+    }
+    if Some(ours_oid) == base_oid {
+        record_clean(ctx, path, (theirs_oid, merged_mode), acc);
+        return Ok(());
+    }
     let attribute = merge_attribute_for(ctx.repo, path)?;
     let (driver_name, favor) = match attribute {
         MergeAttribute::Binary => {

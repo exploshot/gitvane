@@ -1333,6 +1333,15 @@ git_enum! {
 }
 
 git_enum! {
+    pub enum git_index_capability_t: c_int {
+        GIT_INDEX_CAPABILITY_IGNORE_CASE = 1,
+        GIT_INDEX_CAPABILITY_NO_FILEMODE = 2,
+        GIT_INDEX_CAPABILITY_NO_SYMLINKS = 4,
+        GIT_INDEX_CAPABILITY_FROM_OWNER = -1,
+    }
+}
+
+git_enum! {
     pub enum git_repository_open_flag_t {
         GIT_REPOSITORY_OPEN_NO_SEARCH = 1 << 0,
         GIT_REPOSITORY_OPEN_CROSS_FS = 1 << 1,
@@ -3785,6 +3794,8 @@ extern "C" {
         stage: c_int,
     ) -> *const git_index_entry;
     pub fn git_index_has_conflicts(index: *const git_index) -> c_int;
+    pub fn git_index_caps(index: *const git_index) -> c_int;
+    pub fn git_index_set_caps(index: *mut git_index, caps: c_int) -> c_int;
     pub fn git_index_new(index: *mut *mut git_index) -> c_int;
     pub fn git_index_new_ext(index: *mut *mut git_index, opts: *const git_index_options) -> c_int;
     pub fn git_index_open(index: *mut *mut git_index, index_path: *const c_char) -> c_int;

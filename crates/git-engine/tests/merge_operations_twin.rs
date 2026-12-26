@@ -15,11 +15,23 @@ use git2::Repository;
 use shared_types::RevertRequest;
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_commits_match, assert_index_matches,
-    assert_refs_match, assert_state_files_match, assert_worktree_matches, real_git,
-    real_git_output, spawn_gitvane_child,
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_commits_match,
+    assert_index_matches, assert_refs_match, assert_state_files_match, assert_worktree_matches,
+    real_git, real_git_output, spawn_gitvane_child,
 };
 use crate::common::script_fixture::write_executable;
+
+fn isolated_child() -> bool {
+    const MARKER: &str = "GITVANE_MERGE_OPERATIONS_ISOLATED_TWIN";
+    let thread = std::thread::current();
+    let test = thread.name().expect("named test thread");
+    if let Ok(selected) = std::env::var(MARKER) {
+        assert_eq!(selected, test);
+        return false;
+    }
+    assert_child_succeeded(&spawn_gitvane_child(MARKER, test, test));
+    true
+}
 
 fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
     let failures: Vec<String> = cases
@@ -912,6 +924,9 @@ fn pick_allow_empty_message_fixture(path: &Path) {
 // step after --continue is exercised here.
 #[test]
 fn cherry_pick_allow_empty_message_matches_stock_git() {
+    if isolated_child() {
+        return;
+    }
     let twin = TwinRepos::init("pick-allow-empty-message");
     pick_allow_empty_message_fixture(&twin.gitvane_path);
     pick_allow_empty_message_fixture(&twin.git_path);

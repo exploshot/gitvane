@@ -293,7 +293,7 @@ fn annotated_tag_creates_a_distinct_tag_object_with_message_and_tagger() {
     let tag_oid = Oid::from_str(&outcome.tag_oid).unwrap();
     let tag_object = fixture.repo.find_tag(tag_oid).unwrap();
     assert_eq!(tag_object.target_id(), fixture.head_oid);
-    assert_eq!(tag_object.message().unwrap(), Some("release notes\n"));
+    assert_eq!(tag_object.message().unwrap(), Some(ANNOTATION_MESSAGE));
     assert_eq!(tag_object.tagger().unwrap().name().unwrap(), TAGGER_NAME);
     assert_eq!(tag_object.tagger().unwrap().email().unwrap(), TAGGER_EMAIL);
     let when = tag_object.tagger().unwrap().when();

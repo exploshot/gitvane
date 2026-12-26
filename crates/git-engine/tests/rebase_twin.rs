@@ -514,47 +514,63 @@ fn cousin_fixture(path: &Path, onto: bool, rebase_cousins: bool) {
     real_git(path, &["config", "rebase.rebaseMerges", value]);
 }
 
+const COUSIN_CHILD: &str = "GITVANE_COUSIN_TWIN_CASE";
+const COUSIN_TEST: &str =
+    "rebase_twin::rebase_merges_keeps_a_cousin_parent_unless_rebase_cousins_is_set";
+const COUSIN_CASES: &[&str] = &[
+    "cousin-plain-no-rebase-cousins",
+    "cousin-plain-rebase-cousins",
+    "cousin-onto-no-rebase-cousins",
+    "cousin-onto-rebase-cousins",
+];
+
+// NGG-4248: rebase.rebaseMerges is newer than the engine's git 2.39, which
+// silently ignores the config, so the control side pins the mode via the
+// CLI flag instead; GitVane keeps reading the config.
 #[test]
 fn rebase_merges_keeps_a_cousin_parent_unless_rebase_cousins_is_set() {
-    for onto in [false, true] {
-        for rebase_cousins in [false, true] {
-            let label = format!(
-                "cousin-{}-{}",
-                if onto { "onto" } else { "plain" },
-                if rebase_cousins { "rebase-cousins" } else { "no-rebase-cousins" }
-            );
-            let twin = TwinRepos::init(&label);
-            for path in [&twin.gitvane_path, &twin.git_path] {
-                cousin_fixture(path, onto, rebase_cousins);
-            }
-            let upstream = real_git(&twin.git_path, &["rev-parse", "upstream"]);
-            let old = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
-            let result = if onto {
-                let newbase = real_git(&twin.git_path, &["rev-parse", "newbase"]);
-                let control =
-                    real_git_output(&twin.git_path, &["rebase", "--onto", &newbase, &upstream]);
-                assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
-                run_native_rebase_onto(
-                    twin.gitvane_path.to_str().expect("utf-8 path"),
-                    &upstream,
-                    &newbase,
-                    &old,
-                    GitEnvironmentPolicy::HonourCaller,
-                    StructuralPolicy::Disabled,
-                )
-            } else {
-                let control = real_git_output(&twin.git_path, &["rebase", &upstream]);
-                assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
-                run_native_rebase(
-                    twin.gitvane_path.to_str().expect("utf-8 path"),
-                    &upstream,
-                    &old,
-                    GitEnvironmentPolicy::HonourCaller,
-                    StructuralPolicy::Disabled,
-                )
-            };
-            assert!(result.is_ok(), "{label}: {result:?}");
-            assert_complete_snapshot(&twin);
-        }
+    let Ok(label) = std::env::var(COUSIN_CHILD) else {
+        let labels: Vec<String> = COUSIN_CASES.iter().map(|case| case.to_string()).collect();
+        assert_all_cases_succeeded(COUSIN_CHILD, COUSIN_TEST, &labels, &[], 4);
+        return;
+    };
+    assert!(COUSIN_CASES.contains(&label.as_str()));
+    let onto = label.contains("onto");
+    let rebase_cousins = !label.ends_with("no-rebase-cousins");
+    let mode = if rebase_cousins { "rebase-cousins" } else { "no-rebase-cousins" };
+    let rebase_merges_flag = format!("--rebase-merges={mode}");
+    let twin = TwinRepos::init(&label);
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        cousin_fixture(path, onto, rebase_cousins);
     }
+    let upstream = real_git(&twin.git_path, &["rev-parse", "upstream"]);
+    let old = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let result = if onto {
+        let newbase = real_git(&twin.git_path, &["rev-parse", "newbase"]);
+        let control = real_git_output(
+            &twin.git_path,
+            &["rebase", &rebase_merges_flag, "--onto", &newbase, &upstream],
+        );
+        assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+        run_native_rebase_onto(
+            twin.gitvane_path.to_str().expect("utf-8 path"),
+            &upstream,
+            &newbase,
+            &old,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        )
+    } else {
+        let control = real_git_output(&twin.git_path, &["rebase", &rebase_merges_flag, &upstream]);
+        assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+        run_native_rebase(
+            twin.gitvane_path.to_str().expect("utf-8 path"),
+            &upstream,
+            &old,
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        )
+    };
+    assert!(result.is_ok(), "{label}: {result:?}");
+    assert_complete_snapshot(&twin);
 }

@@ -51,10 +51,7 @@ impl Blockers {
         self.tracked.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
     }
 
-    // git overwrites an ignored file by default (checkout's
-    // --overwrite-ignore), so it alone never blocks an automatic merge or
-    // rebase; see NGG-4248 (review B new H1 scenario B), proof in
-    // exp-fixB2/merge_scn3 and ff_ignored.
+    // git overwrites an ignored file by default, see NGG-4248
     fn blocks_merge(&self) -> bool {
         !self.tracked.is_empty() || !self.untracked.is_empty()
     }
@@ -355,7 +352,7 @@ pub fn switch_with_changes(
             &request.target,
         ));
     }
-    let blockers = blockers(&repo, before.0, to)?;
+    let blockers = blockers(&repo, before.0, before.0, to)?;
     if (!blockers.is_empty() && request.choice == SwitchChangesChoice::Unspecified)
         || (request.choice == SwitchChangesChoice::Carry && !blockers.carry_available)
         || !blockers.ignored.is_empty()
@@ -554,12 +551,8 @@ fn integration_blockers(
             None => true,
         };
     let from = before.0;
-    // A path the incoming side never touched relative to the merge base is
-    // never written by the merge, however far ours has diverged there, so a
-    // dirty or ignored copy of it must not block; diffing against HEAD
-    // instead over-approximates and flags it anyway. See NGG-4248 (review B
-    // new H1 scenario C and the join follow-up), proof in
-    // exp-fixB2/merge_scn4 and r3/jg.txt.
+    // A merge writes only what the incoming side changed since the merge
+    // base, so nothing else may block it, see NGG-4248
     let diff_base = match (from, mode) {
         (Some(from), IntegrationChangesMode::Merge { .. }) => match repo.merge_base(from, to) {
             Ok(base) => Some(base),
@@ -592,12 +585,9 @@ fn integration_blockers(
             }
         }
     }
-    // git never looks at an assume-unchanged/skip-worktree file's real
-    // content, anywhere in the repository, when deciding whether a merge or
-    // rebase can proceed; only a path the integration actually touches can
-    // matter. See NGG-4248 (review B new H1 scenario A), proof in
-    // exp-fixB2/merge_scn2.
-    let touched = touched_path_set(repo, from, to)?;
+    // Marked files (assume-unchanged, skip-worktree) block only where the
+    // integration writes, see NGG-4248
+    let touched = touched_path_set(repo, diff_base, to)?;
     for path in crate::discard::marked_changes(
         repo,
         &repo.index().map_err(|error| git_err(SWITCH, error))?,

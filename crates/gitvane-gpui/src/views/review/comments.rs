@@ -301,7 +301,7 @@ impl ReviewView {
 
     pub(crate) fn guard_unsent_text(&mut self, given_up: bool, cx: &mut Context<Self>) -> bool {
         let work = self.unsaved();
-        if work.is_empty() || (given_up && !work.saveable()) {
+        if work.is_empty() || given_up {
             return true;
         }
         if work.saveable() {

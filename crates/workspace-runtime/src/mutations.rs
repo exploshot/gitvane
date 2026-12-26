@@ -46,7 +46,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 const HEAD_MOVED_SINCE_ASKED: &str =
     "HEAD or the current branch moved since the question; nothing was cherry-picked";
 const PICK_ALREADY_THERE: &str =
-    "this change is already on the branch: skip this commit or abort the cherry-pick";
+    "this commit adds no change here, being empty or already on the branch: skip it or abort";
 const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
     "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";

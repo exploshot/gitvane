@@ -162,3 +162,30 @@ async fn cherry_pick_requires_repository_admission_before_applying_any_commit() 
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.target));
     assert_eq!(std::fs::read_to_string(fixture.path.join(FILE)).unwrap(), BASE_CONTENT);
 }
+
+#[tokio::test]
+async fn a_moved_head_is_refused_and_an_empty_pick_names_the_way_out() {
+    let fixture = Fixture::new(false);
+    let pick = |expected_head| MutationOperation::CherryPickCommits {
+        revisions: vec![fixture.pick.to_string()],
+        expected_head,
+    };
+    let branch = Some("main".to_owned());
+    let stale = (Some(fixture.pick.to_string()), branch.clone());
+    let refused = fixture.mutate(pick(Some(stale))).await;
+    assert!(matches!(
+        refused,
+        Err(shared_errors::Error::Validation { reason }) if reason.contains("moved")
+    ));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.target));
+    let current = (Some(fixture.target.to_string()), branch);
+    fixture.mutate(pick(Some(current))).await.unwrap();
+    let stopped = fixture.mutate(pick(None)).await;
+    assert!(matches!(
+        stopped,
+        Err(shared_errors::Error::Validation { reason }) if reason.contains("skip")
+    ));
+    assert!(fixture.in_progress().await);
+    fixture.mutate(MutationOperation::SkipCherryPick {}).await.unwrap();
+    assert!(!fixture.in_progress().await);
+}

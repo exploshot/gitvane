@@ -169,7 +169,8 @@ impl RepositoryView {
             Some(name) => name.clone(),
             None => copy::PICK_DETACHED_TARGET.to_owned(),
         };
-        Ok(Some(Picks { commits, target, head: (data.head_oid(&self.path), branch) }))
+        let head = data.head_oid(&self.path).or_else(|| self.working.head_sha().map(str::to_owned));
+        Ok(Some(Picks { commits, target, head: (head, branch) }))
     }
 
     fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {

@@ -130,6 +130,7 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 use std::path::PathBuf;
 
 pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
+pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
 
 pub fn settings_file_sentence(
     path: impl std::fmt::Display,
@@ -146,6 +147,12 @@ pub fn settings_file_sentence(
         Some(line) => format!("line {line} of {path}"),
         None => path.to_string(),
     };
+    if let Some((_, name)) = reason.split_once(UNKNOWN_SETTING_REASON) {
+        return format!(
+            "{place},{name}: GitVane does not know this setting. It may be a typing mistake or come \
+             from a newer version. Settings stay unchanged until it is corrected."
+        );
+    }
     format!("GitVane cannot read {place}. Your settings stay unchanged until the file is repaired.")
 }
 

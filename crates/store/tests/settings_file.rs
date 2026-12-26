@@ -240,10 +240,11 @@ fn starting_with_defaults_keeps_the_damaged_file_byte_for_byte() {
     assert!(start_default_settings(&path, SettingScope::Global, &aside).is_err());
 
     let second = aside.with_extension("second");
-    for version in [99, 4] {
+    let cases = [(99, SettingsCondition::Newer), (4, SettingsCondition::Unknown)];
+    for (version, expected) in cases {
         let newer = format!("version = {version}\n[general]\nfuture = true\n");
         std::fs::write(&path, newer).expect("newer file");
-        assert_eq!(settings_condition(&path, SettingScope::Global), SettingsCondition::Newer);
+        assert_eq!(settings_condition(&path, SettingScope::Global), expected);
         assert!(start_default_settings(&path, SettingScope::Global, &second).is_err());
         assert!(!second.exists());
     }

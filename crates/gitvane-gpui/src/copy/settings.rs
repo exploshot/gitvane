@@ -54,6 +54,7 @@ pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
 pub const SETTINGS_NOT_ATTACHED: &str = "The settings view is not attached to the shell";
 pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
 pub const SETTINGS_INVALID: &str = "A settings file is invalid";
+pub const SETTINGS_SHOW_FILE: &str = "Show file";
 pub const SETTINGS_START_DEFAULTS: &str = "Start with default settings";
 pub const SETTINGS_START_DEFAULTS_TITLE: &str = "Start with default settings?";
 pub const SETTINGS_START_DEFAULTS_WARNING: &str = "Every setting goes back to its default, except \

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{FlockOperation, OFlags, flock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, NEWER_SETTINGS_REASON, Result};
+use shared_errors::{Error, NEWER_SETTINGS_REASON, Result, UNKNOWN_SETTING_REASON};
 use shared_types::automatic_fetch::FetchScope;
 use shared_types::dependency_insights::DependencyNetworkMode;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
@@ -364,9 +364,13 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path, scope: SettingScope) -> Res
     let blanked = blank_version(path, &text, key.span(), end)?;
     let current = version.as_integer() == Some(SETTINGS_FILE_VERSION);
     toml::from_str(&blanked).map(Some).map_err(|error| {
-        let unknown = UNKNOWN_NAME_ERRORS.iter().any(|start| error.message().starts_with(start));
-        let reason = if current && unknown { NEWER_SETTINGS_REASON } else { error.message() };
-        rejection(path, &blanked, error.span(), reason.to_owned())
+        let message = error.message();
+        let unknown = UNKNOWN_NAME_ERRORS.iter().any(|start| message.starts_with(start));
+        let reason = match message.split('`').nth(1).filter(|_| current && unknown) {
+            Some(name) => format!("{UNKNOWN_SETTING_REASON} `{name}`"),
+            None => message.to_owned(),
+        };
+        rejection(path, &blanked, error.span(), reason)
     })
 }
 
@@ -483,6 +487,7 @@ pub fn aside_path(path: &Path) -> PathBuf {
 pub enum SettingsCondition {
     Usable,
     Newer,
+    Unknown,
     Unopenable,
     Damaged,
 }
@@ -498,6 +503,9 @@ pub fn settings_condition(path: &Path, scope: SettingScope) -> SettingsCondition
         Ok(true) => SettingsCondition::Damaged,
         Err(Error::SettingsFile { reason, .. }) if reason.ends_with(NEWER_SETTINGS_REASON) => {
             SettingsCondition::Newer
+        }
+        Err(Error::SettingsFile { reason, .. }) if reason.contains(UNKNOWN_SETTING_REASON) => {
+            SettingsCondition::Unknown
         }
         Err(Error::SettingsFile { .. }) => SettingsCondition::Damaged,
         Err(_) => SettingsCondition::Unopenable,

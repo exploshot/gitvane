@@ -1108,8 +1108,15 @@ impl SettingsView {
                     SettingsCondition::Usable => reason,
                     _ => shared_errors::settings_file_sentence(&file, line, &reason),
                 };
-                let action = (condition == SettingsCondition::Damaged)
-                    .then(|| self.start_defaults_action(path, scope, cx));
+                let action = match condition {
+                    SettingsCondition::Damaged => Some(self.start_defaults_action(path, scope, cx)),
+                    SettingsCondition::Unknown => {
+                        Some(ToastAction::new(copy::SETTINGS_SHOW_FILE, move |_, cx| {
+                            cx.reveal_path(&path)
+                        }))
+                    }
+                    _ => None,
+                };
                 self.messages.update(cx, |messages, cx| {
                     let summary = copy::SETTINGS_INVALID;
                     messages.push_keyed_noted(key, summary, &note, &detail, action, cx)

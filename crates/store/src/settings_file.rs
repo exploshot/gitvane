@@ -28,6 +28,7 @@ const REPOSITORY_SETTINGS_DIRECTORY: &str = "gitvane";
 const SETTINGS_SUBJECT: &str = "settings_file";
 const VERSION_KEY: &str = "version";
 const SETTINGS_FILE_VERSION: i64 = 4;
+const UNKNOWN_NAME_ERRORS: [&str; 2] = ["unknown field", "unknown variant"];
 const NETWORK_MODE_FILE_VERSION: i64 = 3;
 const DEPENDENCY_TABLE: &str = "dependencyInsights";
 const LEGACY_OFFLINE_ONLY: &str = "offlineOnly";
@@ -361,9 +362,12 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path, scope: SettingScope) -> Res
         .map(|span| span.end)
         .ok_or_else(|| rejection(path, &text, None, VERSION_SPAN_UNKNOWN.to_owned()))?;
     let blanked = blank_version(path, &text, key.span(), end)?;
-    toml::from_str(&blanked)
-        .map(Some)
-        .map_err(|error| rejection(path, &blanked, error.span(), error.message().to_owned()))
+    let current = version.as_integer() == Some(SETTINGS_FILE_VERSION);
+    toml::from_str(&blanked).map(Some).map_err(|error| {
+        let unknown = UNKNOWN_NAME_ERRORS.iter().any(|start| error.message().starts_with(start));
+        let reason = if current && unknown { NEWER_SETTINGS_REASON } else { error.message() };
+        rejection(path, &blanked, error.span(), reason.to_owned())
+    })
 }
 
 fn bare(value: &Value) -> String {
@@ -480,48 +484,29 @@ pub enum SettingsCondition {
     Usable,
     Newer,
     Unopenable,
-    Damaged { rejected: Option<String> },
+    Damaged,
 }
 
 pub fn settings_condition(path: &Path, scope: SettingScope) -> SettingsCondition {
     let outcome = match scope {
-        SettingScope::Global => read::<AppSettings>(path, scope).map(|saved| {
-            saved.filter(|settings| settings.validated().is_err()).as_ref().map(rejected_value)
-        }),
-        SettingScope::Repository => read::<RepositorySettings>(path, scope).map(|_| None),
+        SettingScope::Global => read::<AppSettings>(path, scope)
+            .map(|saved| saved.is_some_and(|settings| settings.validated().is_err())),
+        SettingScope::Repository => read::<RepositorySettings>(path, scope).map(|_| false),
     };
     match outcome {
-        Ok(None) => SettingsCondition::Usable,
-        Ok(Some(rejected)) => SettingsCondition::Damaged { rejected },
+        Ok(false) => SettingsCondition::Usable,
+        Ok(true) => SettingsCondition::Damaged,
         Err(Error::SettingsFile { reason, .. }) if reason.ends_with(NEWER_SETTINGS_REASON) => {
             SettingsCondition::Newer
         }
-        Err(Error::SettingsFile { .. }) => SettingsCondition::Damaged { rejected: None },
+        Err(Error::SettingsFile { .. }) => SettingsCondition::Damaged,
         Err(_) => SettingsCondition::Unopenable,
     }
 }
 
-pub(crate) fn rejected_value(settings: &AppSettings) -> Option<String> {
-    let saved = toml::Value::try_from(settings).ok()?;
-    let sections = saved.as_table()?;
-    sections
-        .iter()
-        .filter_map(|(section, value)| value.as_table().map(|table| (section, table)))
-        .flat_map(|(section, table)| table.iter().map(move |(key, value)| (section, key, value)))
-        .find(|(section, key, _)| {
-            let mut without = sections.clone();
-            let table = without.get_mut(section.as_str()).and_then(toml::Value::as_table_mut);
-            table.and_then(|table| table.remove(key.as_str())).is_some()
-                && toml::Value::Table(without)
-                    .try_into::<AppSettings>()
-                    .is_ok_and(|settings| settings.validated().is_ok())
-        })
-        .map(|(section, key, value)| format!("{section}.{key} = {value}"))
-}
-
 pub fn start_default_settings(path: &Path, scope: SettingScope, aside: &Path) -> Result<()> {
     let _guard = lock(path)?;
-    if !matches!(settings_condition(path, scope), SettingsCondition::Damaged { .. }) {
+    if settings_condition(path, scope) != SettingsCondition::Damaged {
         return Err(rejection(path, "", None, NOT_DAMAGED.to_owned()));
     }
     let fresh = match scope {

@@ -239,19 +239,18 @@ fn starting_with_defaults_keeps_the_damaged_file_byte_for_byte() {
     assert_eq!(get_app_settings(&store).expect("readable"), Some(guarded));
     assert!(start_default_settings(&path, SettingScope::Global, &aside).is_err());
 
-    std::fs::write(&path, "version = 99\n[general]\nfuture = true\n").expect("newer file");
-    assert_eq!(settings_condition(&path, SettingScope::Global), SettingsCondition::Newer);
     let second = aside.with_extension("second");
-    assert!(start_default_settings(&path, SettingScope::Global, &second).is_err());
-    assert!(!second.exists());
+    for version in [99, 4] {
+        let newer = format!("version = {version}\n[general]\nfuture = true\n");
+        std::fs::write(&path, newer).expect("newer file");
+        assert_eq!(settings_condition(&path, SettingScope::Global), SettingsCondition::Newer);
+        assert!(start_default_settings(&path, SettingScope::Global, &second).is_err());
+        assert!(!second.exists());
+    }
 
     let rejected = "version = 4\n[sandboxing]\nmicrovmScratchRoot = \"relative\"\n";
     std::fs::write(&path, rejected).expect("rejected value");
-    let condition = settings_condition(&path, SettingScope::Global);
-    assert!(matches!(
-        &condition,
-        SettingsCondition::Damaged { rejected: Some(value) } if value.contains("microvmScratchRoot")
-    ));
+    assert_eq!(settings_condition(&path, SettingScope::Global), SettingsCondition::Damaged);
     start_default_settings(&path, SettingScope::Global, &second).expect("reset a rejected value");
     assert_eq!(std::fs::read_to_string(&second).expect("kept file"), rejected);
 }

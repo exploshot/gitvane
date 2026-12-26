@@ -23,7 +23,7 @@ use workspace_runtime::operational_settings::{
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
 use crate::molecules::{FocusTrap, dismissable_overlay, window_layer};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
@@ -93,7 +93,7 @@ impl FeedbackView {
                     self.push(
                         MessageSeverity::Error,
                         copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                        Some(error.to_string()),
+                        Some(failure_detail(&error)),
                         cx,
                     );
                 }
@@ -101,7 +101,7 @@ impl FeedbackView {
             Err(error) => self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                Some(error.to_string()),
+                Some(failure_detail(&error)),
                 cx,
             ),
         }
@@ -113,7 +113,7 @@ impl FeedbackView {
             return self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_EMAIL_SAVE_FAILED,
-                Some(error.to_string()),
+                Some(failure_detail(&error)),
                 cx,
             );
         }
@@ -161,7 +161,7 @@ impl FeedbackView {
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let saved = cx.background_spawn(async move { write(&store) });
             if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, saved, cx).await {
-                deliver_from_task(&messages, failure, Some(error.to_string()), cx);
+                deliver_from_task(&messages, failure, Some(failure_detail(&error)), cx);
             }
         })
         .detach();
@@ -202,7 +202,7 @@ impl FeedbackView {
                 deliver_from_task(
                     &messages,
                     copy::FEEDBACK_LOAD_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(error)),
                     cx,
                 );
             }
@@ -238,7 +238,7 @@ impl FeedbackView {
                 deliver_from_task(
                     &messages,
                     copy::FEEDBACK_VIEW_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(error)),
                     cx,
                 );
             }
@@ -257,7 +257,7 @@ impl FeedbackView {
             self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_VIEW_FAILED,
-                Some(error.to_string()),
+                Some(failure_detail(&error)),
                 cx,
             );
         }
@@ -308,7 +308,7 @@ impl FeedbackView {
                 self.push(MessageSeverity::Info, summary, None, cx);
             }
             Err(error) => {
-                let detail = error.to_string();
+                let detail = failure_detail(&error);
                 let (severity, summary) = if self.form.mark_uncertain(&error) {
                     (MessageSeverity::Warning, copy::FEEDBACK_UNCERTAIN)
                 } else {
@@ -361,7 +361,7 @@ impl FeedbackView {
                 deliver_from_task(
                     &messages,
                     copy::FEEDBACK_IMAGES_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(error)),
                     cx,
                 );
             }
@@ -380,7 +380,7 @@ impl FeedbackView {
                 self.push(
                     MessageSeverity::Error,
                     copy::FEEDBACK_IMAGES_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(&error)),
                     cx,
                 );
             }
@@ -406,7 +406,7 @@ impl FeedbackView {
                 deliver_from_task(
                     &messages,
                     copy::FEEDBACK_LOGS_FAILED,
-                    Some(error.to_string()),
+                    Some(failure_detail(error)),
                     cx,
                 );
             }
@@ -426,7 +426,7 @@ impl FeedbackView {
             self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_LOGS_FAILED,
-                Some(error.to_string()),
+                Some(failure_detail(&error)),
                 cx,
             );
         }

@@ -42,7 +42,7 @@ pub(crate) use hover_card::{
 };
 pub use pull_request_commands::{
     pull_request_command_work, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    spawn_reviewer_search, spawn_sent_drafts,
 };
 pub use pull_requests::{
     AccountsRestored, AccountsSettingsRequested, ChecksRequested, IssueRequested,

@@ -33,7 +33,7 @@ use crate::molecules::{
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
-    review_submit_panel, scrim_modal,
+    review_submit_panel, scrim_modal, sent_drafts_summary,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -522,7 +522,8 @@ fn verdict_dialog(
     verdict: ReviewVerdict,
     on_action: &RepositoryPullRequestsHandler,
 ) -> AnyElement {
-    scrim_modal(review_submit_panel(
+    let drafts = bar.verdict.sent_drafts();
+    let panel = review_submit_panel(
         &ReviewSubmitDialog {
             title: verdict.dialog_title(),
             placeholder: copy::REVIEW_BODY_PLACEHOLDER,
@@ -538,7 +539,8 @@ fn verdict_dialog(
             blocked: bar.verdict.block(),
         },
         on_action,
-    ))
+    );
+    scrim_modal(panel.children((!drafts.is_empty()).then(|| sent_drafts_summary(drafts))))
 }
 
 fn action_confirmation(

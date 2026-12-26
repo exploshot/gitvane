@@ -106,6 +106,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "bisect.run",
     "undo",
     "redo",
+    "explain",
     "device.changes",
     "device.revert",
     "device.trust",

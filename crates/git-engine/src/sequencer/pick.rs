@@ -506,6 +506,7 @@ fn step_commit_draft<'a>(
         kind,
         parents: vec![head_commit.id()],
         author,
+        committer: None,
         committer_date: None,
         message,
         clean_up: options.message_cleanup,

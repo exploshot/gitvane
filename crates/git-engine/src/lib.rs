@@ -242,8 +242,8 @@ pub use diff::{
     diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
     get_diff_path_whitespace_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,
     get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint,
-    get_worktree_wip_diff_with_progress, is_lfs_text_pointer_change, list_diff_files,
-    list_diff_files_filtered, list_diff_files_filtered_with_checkpoint,
+    get_worktree_wip_diff_with_progress, is_lfs_pointer_change, is_lfs_text_pointer_change,
+    list_diff_files, list_diff_files_filtered, list_diff_files_filtered_with_checkpoint,
     list_diff_files_filtered_with_progress, select_diff_file, staged_paths,
 };
 pub use diff_context::get_diff_context;
@@ -452,7 +452,7 @@ pub use team_document_refs::{
 };
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
-    list_tree, scan_tree, working_blob_oid,
+    list_tree, scan_tree, working_blob_oid, working_line_count,
 };
 pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
 pub use undo::{

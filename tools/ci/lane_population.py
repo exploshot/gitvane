@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 
 SNAPSHOT = 'tools/ci/cargo_test_targets.py'
+TARGET_ROOT = Path('/src/target').resolve()
+COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
+COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 HEADERS = 'headers'
 EXPECTED_TEST_COUNT = 'expected-test-count'
 GATED = 'gated'
@@ -134,22 +137,22 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 60),
-    'git-engine': ('git_engine_integration', 1522),
+    'git-engine': ('git_engine_integration', 1527),
     'agents': ('agents_integration', 215),
     'gitvane-core': ('issue_tracker_origin', 10),
-    'store': ('store_integration', 454),
+    'store': ('store_integration', 459),
     'providers': ('providers_integration', 520),
     'shared-errors': ('shared_errors_integration', 16),
     'shared-types': ('shared_types_integration', 231),
-    'workspace-runtime': ('workspace_runtime_integration', 788),
-    'gitvane-cli': ('gitvane_cli_integration', 648),
-    'gitvane-gpui': ('gitvane_gpui_integration', 685),
+    'workspace-runtime': ('workspace_runtime_integration', 796),
+    'gitvane-cli': ('gitvane_cli_integration', 653),
+    'gitvane-gpui': ('gitvane_gpui_integration', 709),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 215,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 212, 'git-engine': 1519, 'shared-types': 232, 'workspace-runtime': 790, 'gitvane-cli': 645, 'providers': 519}
+MACOS_CONSOLIDATED_TESTS = {'agents': 212, 'git-engine': 1524, 'shared-types': 232, 'workspace-runtime': 798, 'gitvane-cli': 650, 'providers': 519}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 8),
@@ -157,7 +160,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_integrations', 1),
     ('gitvane-core', 'remote_reopen', 9),
     ('gitvane-core', 'remote_session_workers', 2),
-    ('gitvane-core', 'stack_land', 46),
+    ('gitvane-core', 'stack_land', 47),
     ('gitvane-core', 'stack_import_binding', 7),
     ('agents', 'process', 3),
     ('agents', 'cli_driver', 25),
@@ -176,7 +179,7 @@ ADDITIONAL_TESTS = (
     ('companion-client', 'host_session', 9),
 )
 TOOLS_CI_TEST_COUNT = 613
-TOOLS_CI_TEST_DIGEST = '557aa1458f1092a2a5cd4c7edccb3f0b66528f55fda8b782383bbaeeff1837d0'
+TOOLS_CI_TEST_DIGEST = '2053056894a7c9a331a7c9834a11e9abdfb6766ab2e9986e9a39bcd785ee144c'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',
@@ -193,7 +196,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': 'b0aefaaf1151105c61c4cc09327fec42c998b7d5c3f0c66bc865021a78309fdc',
-    'git-engine': 'd7ad3f50a6e88558d96975109acb248df16091e1e61474bec9314984c5c8d779',
+    'git-engine': 'b16529d7ae0b94eb208b00e7c235b10de94c20254c84a238eac2286c1ce8c733',
     'agents': '12d31bb581deddc1684cd37b5b8d0894cb565bad87e548d6d01951149bdba06c',
     'gitvane-core': '15beb86dc1526eadf4c42ade2aa8c74804d6d28845d66c142ac91f7327c72fee',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
@@ -202,7 +205,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/review_analysis': '73444c64db60a074238d9c1834c6540c66cdbd8c1c457243620029fba39c72a1',
     'gitvane-core/dependency_diff_summary': 'eaae6a659a623ff028aecd6328471d99c5687a1735473b49bf030400336dc98f',
     'gitvane-core/issue_intake': 'de2f02273d45bee499d9cb6973c542ed3248be38b0162e2e5aca9445215320f8',
-    'gitvane-core/stack_land': '77c1e651a11f6861556fe889efa77c1a077fc3f5957c2eae7ce445a25295614c',
+    'gitvane-core/stack_land': '3d868ea1496d6489fede7c0da9918972f44b77f8cee98236bad757774b6d7d8e',
     'gitvane-core/stack_import_binding': 'ec5be11609d76f4209ea2db1a8cc13865db0d77f1d49408b2cddddee0169a0a9',
     'agents/process': 'a8c906f36c825054f9c28a4fc4e24746df14e20a41483e14a129225d2762b01e',
     'agents/cli_driver': '8616abbd70ca77d6dee464762f1a79d7caebd08e84f0bd919e587ce3f6f451ce',
@@ -211,13 +214,13 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '03a8b7353be97bbc56c3b0a0cf8dcb7ed8f785b29c5dd5eed6e7d84d3c924bcd',
     'gitvane-daemon/daemon_unit': '3356e4e609db3aec52e933c3ba9eb2093ee8f5c95b73dc88bbaed48951880606',
     'gitvane-daemon/owned_process': 'c339df8a305dcb9dd0342a987d1e803a3a77549d162252d11bba63dac2ff052a',
-    'store': '9ee5c2d297211506a6fd80131262538b9835642e8788e99dec949cd72924d395',
+    'store': '0054abca02daaaa61d8a65852d0885d4d2a6f3b203c8c492315057a0ee4a48e1',
     'providers': '0a2d398a485ceac3911a4208a51bfda54b3a4d9c4f8233745bbe626d3b96b7e2',
     'shared-errors': '28cc5f67b0908cb84589823508771a7881f158b2de828340b8d927a9f17750bc',
     'shared-types': 'a2f30c84cf69e55b727bd1ec1069523e1863f94d058a2fce017536b9a3a7f623',
-    'gitvane-cli': 'a2f0e620b43862bdc8502a6e9c01e3667ecb60501b143575b262077d7095166d',
-    'gitvane-gpui': '8622c7cae08d3efa249e1d32028562061f5cf4ef418c17ccbd516ed7e48d7c1b',
-    'workspace-runtime': '7e3ea5daaf029602c00781feb103acb7afac772cbbbf7684fcd058b653f18f57',
+    'gitvane-cli': '06411e3e9b89fe403e4feb0ee08d99a1a8ea0fa1c8f29bfedf90d9c66cadc318',
+    'gitvane-gpui': '1a181ae249b2b7d9eb9ed062017ca7973068b56fddd4e4da1cb131defda48cdb',
+    'workspace-runtime': 'e7410e6d2884356b4463800b8a7c89a8e87b934e3b6d8eda7485c690659d4037',
     'review-analysis/ordering': '1ac1573b2828fb8169e561928bc40343320f752674308af6e712d842a44169e7',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -229,14 +232,14 @@ AARCH64_LINUX_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'providers': '520dbc23be1771b83b2a6f6c462eb9669b73486e6b0b47cef39947674604e44e',
-    'git-engine': '12b12cd7770e8799fd6e5648f9583df56c4df000633dbac2209bbc4eaac37a6a',
+    'git-engine': '4b4b0c57bab033bec9d6d4d84b2cd3a8f98ff5064d011f685ac5ce9fa1e92d27',
     'agents': '3892b42d25c3d200b003340d94cb75dd90dea79a65ef0cae4287990b0da1d914',
     'shared-types': '889a88e9d1411d9aebb4d9a5e17e02d85cce216a6ab1a896d2ec1074d7d5db94',
-    'gitvane-cli': '3771a99bfcd927b6b72c8315cb6099928bd263370c8711c9266c315e87cc98aa',
-    'workspace-runtime': 'd6f86690f38171ce76deafa3bcc015447917062701c9f0c27812f03c7aff1793',
+    'gitvane-cli': '621894aaafe8256c2acc66e8f978967f3701195f113012ef96f22d14060ace70',
+    'workspace-runtime': '92b9b0a147626f21ce58e907a8e5742f5c0725e504e8b72cb1bdf1694dc58e39',
 }
 FILTERED_TESTS = {
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 453),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 458),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -587,17 +590,22 @@ def skipped_listing(listing, skip):
     return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
 
 
+def private_executable(mode, executable):
+    return COPY_ROOT / mode / Path(executable).relative_to(TARGET_ROOT)
+
+
 def prepared_listing(manifest, package, target):
     matches = [binary for binary in manifest['binaries']
                if (binary['package'], binary['target']) == (package, target)]
     if len(matches) != 1:
         raise ValueError(f'{package}/{target}: {len(matches)} prepared test executables')
     binary = matches[0]
-    result = subprocess.run([binary['executable'], LIST_ARGUMENT], cwd=binary['cwd'],
+    executable = str(private_executable(manifest['mode'], binary['executable']))
+    result = subprocess.run([executable, LIST_ARGUMENT], cwd=binary['cwd'],
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             check=False)
     if result.returncode:
-        raise ValueError(f'{binary["executable"]} exited {result.returncode}: {result.stderr}')
+        raise ValueError(f'{executable} exited {result.returncode}: {result.stderr}')
     return result.stdout
 
 

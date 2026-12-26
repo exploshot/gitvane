@@ -1,31 +1,12 @@
-use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
-use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
-use shared_types::ai_help::{AiHelpConsentState, OmittedMaterial, ShortenedMaterial};
+use shared_errors::{CommitSuggestionRefusal, Error, Result};
+use shared_types::ai_help::{AiHelpAnswerFacts, AiHelpConsentState};
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
 
+use super::ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 use super::composer::ComposerSnapshot;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CommitSuggestionPhase {
-    #[default]
-    Idle,
-    Preparing,
-    Confirming,
-    Running,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CommitSuggestionRun(u64);
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CommitSuggestionStep {
-    Stale,
-    Confirm,
-    Send,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CommitSuggestionOutcome {
@@ -34,42 +15,24 @@ pub enum CommitSuggestionOutcome {
     Apply(ComposerSnapshot),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommitSuggestionFacts {
-    pub cut_off: bool,
-    pub omitted: Vec<OmittedMaterial>,
-    pub shortened: Vec<ShortenedMaterial>,
-}
-
-impl From<&AiHelpRequestDetails> for CommitSuggestionFacts {
-    fn from(details: &AiHelpRequestDetails) -> Self {
-        Self {
-            cut_off: false,
-            omitted: details.omitted.clone(),
-            shortened: details.shortened.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct CommitSuggestionModel {
-    run: CommitSuggestionRun,
-    phase: CommitSuggestionPhase,
+    flow: AskFlow,
     basis: Option<CommitSuggestionBasis>,
     started_with: ComposerSnapshot,
     applied: Option<SuggestedCommitMessage>,
     offer: Option<SuggestedCommitMessage>,
-    facts: CommitSuggestionFacts,
+    facts: AiHelpAnswerFacts,
     typed: Vec<ComposerSnapshot>,
 }
 
 impl CommitSuggestionModel {
-    pub fn phase(&self) -> CommitSuggestionPhase {
-        self.phase
+    pub fn phase(&self) -> AskPhase {
+        self.flow.phase()
     }
 
     pub fn running(&self) -> bool {
-        !matches!(self.phase, CommitSuggestionPhase::Idle)
+        !matches!(self.flow.phase(), AskPhase::Idle)
     }
 
     pub fn can_bring_back(&self) -> bool {
@@ -84,12 +47,8 @@ impl CommitSuggestionModel {
         self.offer.as_ref()
     }
 
-    pub fn facts(&self) -> &CommitSuggestionFacts {
+    pub fn facts(&self) -> &AiHelpAnswerFacts {
         &self.facts
-    }
-
-    fn at(&self, run: CommitSuggestionRun, phase: CommitSuggestionPhase) -> bool {
-        self.run == run && self.phase == phase
     }
 
     fn holds_typed_text(&self, form: &ComposerSnapshot) -> bool {
@@ -101,49 +60,36 @@ impl CommitSuggestionModel {
         &mut self,
         kind: CommitSuggestionHintKind,
         form: ComposerSnapshot,
-    ) -> (CommitSuggestionRun, CommitSuggestionHint) {
-        self.run.0 += 1;
-        self.phase = CommitSuggestionPhase::Preparing;
+    ) -> (AskRun, CommitSuggestionHint) {
+        let run = self.flow.start();
         self.basis = None;
         self.dismiss_offer();
         let typed_text = self.holds_typed_text(&form).then(|| form.message());
         self.started_with = form;
-        (self.run, CommitSuggestionHint { kind, typed_text, previous: self.applied.clone() })
+        (run, CommitSuggestionHint { kind, typed_text, previous: self.applied.clone() })
     }
 
     pub fn decide(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         consent: AiHelpConsentState,
         size_must_be_shown: bool,
-    ) -> Result<CommitSuggestionStep> {
-        if !self.at(run, CommitSuggestionPhase::Preparing) {
-            return Ok(CommitSuggestionStep::Stale);
-        }
-        if matches!(consent, AiHelpConsentState::Declined) {
-            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined });
+    ) -> Result<AskStep> {
+        if let Some(stale) = self.flow.stale_or_declined(run, consent)? {
+            return Ok(stale);
         }
         self.basis = Some(now?);
-        if size_must_be_shown || matches!(consent, AiHelpConsentState::NeedsConsent) {
-            self.phase = CommitSuggestionPhase::Confirming;
-            return Ok(CommitSuggestionStep::Confirm);
-        }
-        self.phase = CommitSuggestionPhase::Running;
-        Ok(CommitSuggestionStep::Send)
+        Ok(self.flow.apply_decision(decide_step(consent, size_must_be_shown)))
     }
 
-    pub fn allow(
-        &mut self,
-        run: CommitSuggestionRun,
-        now: Result<CommitSuggestionBasis>,
-    ) -> Result<CommitSuggestionStep> {
-        if !self.at(run, CommitSuggestionPhase::Confirming) {
-            return Ok(CommitSuggestionStep::Stale);
+    pub fn allow(&mut self, run: AskRun, now: Result<CommitSuggestionBasis>) -> Result<AskStep> {
+        if !self.flow.at(run, AskPhase::Confirming) {
+            return Ok(AskStep::Stale);
         }
         self.require_unmoved(now)?;
-        self.phase = CommitSuggestionPhase::Running;
-        Ok(CommitSuggestionStep::Send)
+        self.flow.begin_send(run);
+        Ok(AskStep::Send)
     }
 
     fn require_unmoved(&self, now: Result<CommitSuggestionBasis>) -> Result<()> {
@@ -156,29 +102,25 @@ impl CommitSuggestionModel {
     }
 
     pub fn cancel(&mut self) {
-        self.phase = CommitSuggestionPhase::Idle;
+        self.flow.cancel();
     }
 
-    pub fn fail(&mut self, run: CommitSuggestionRun) -> bool {
-        let current = self.run == run && self.running();
-        if current {
-            self.cancel();
-        }
-        current
+    pub fn fail(&mut self, run: AskRun) -> bool {
+        self.flow.fail(run)
     }
 
     pub fn complete(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
-        (message, facts): (SuggestedCommitMessage, CommitSuggestionFacts),
+        (message, facts): (SuggestedCommitMessage, AiHelpAnswerFacts),
     ) -> Result<CommitSuggestionOutcome> {
-        if !self.at(run, CommitSuggestionPhase::Running) {
+        if !self.flow.at(run, AskPhase::Running) {
             return Ok(CommitSuggestionOutcome::Stale);
         }
         self.require_unmoved(now)?;
-        self.phase = CommitSuggestionPhase::Idle;
+        self.flow.cancel();
         self.facts = facts;
         if form != self.started_with {
             self.offer = Some(message);
@@ -202,11 +144,11 @@ impl CommitSuggestionModel {
 
     pub fn accept_offer(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
     ) -> Result<CommitSuggestionOutcome> {
-        if !self.at(run, CommitSuggestionPhase::Idle) {
+        if !self.flow.at(run, AskPhase::Idle) {
             return Ok(CommitSuggestionOutcome::Stale);
         }
         self.require_unmoved(now)?;
@@ -218,11 +160,11 @@ impl CommitSuggestionModel {
 
     pub fn dismiss_offer(&mut self) {
         self.offer = None;
-        self.facts = CommitSuggestionFacts::default();
+        self.facts = AiHelpAnswerFacts::default();
     }
 
-    pub fn current_run(&self) -> CommitSuggestionRun {
-        self.run
+    pub fn current_run(&self) -> AskRun {
+        self.flow.current_run()
     }
 
     pub fn bring_back(&mut self, form: ComposerSnapshot) -> Option<ComposerSnapshot> {
@@ -236,7 +178,9 @@ impl CommitSuggestionModel {
     }
 
     pub fn committed(&mut self) {
-        *self = Self { run: self.run, ..Self::default() };
+        self.flow.cancel();
+        let flow = self.flow;
+        *self = Self { flow, ..Self::default() };
     }
 }
 

@@ -106,6 +106,7 @@ pub const UPDATE_NOTES_ID: &str = "update-notes";
 pub const UPDATE_SKIP_ID: &str = "update-skip";
 pub const UPDATE_PRIMARY_ID: &str = "update-primary";
 pub const UPDATE_CLOSE_ID: &str = "update-close";
+pub const UPDATE_COPY_PROFILE_ID: &str = "update-copy-profile";
 pub const UPDATE_AUTOMATIC_ID: &str = "settings-update-automatic";
 pub const UPDATE_CHECK_ID: &str = "settings-update-check";
 pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
@@ -554,6 +555,9 @@ pub const DIFF_BLAME_UNAVAILABLE_ID: &str = "diff-blame-unavailable";
 pub const DIFF_HISTORY_ID: &str = "diff-history";
 pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";
 pub const DIFF_WRAP_ID: &str = "diff-wrap";
+pub const DIFF_MORE_ID: &str = "diff-more";
+formatted_id!(diff_more_selected(id: &str) -> String, "{id}-selected");
+pub const DIFF_PATH_ID: &str = "diff-path";
 pub const FILE_VIEW_ID: &str = "file-view";
 pub const FILE_VIEW_SELECTOR: &str = "file-view-panel";
 pub const FILE_VIEW_INPUT_SELECTOR: &str = "file-view-input";
@@ -651,6 +655,7 @@ const WORKTREE_OVERLAP_MARK_PREFIX: &str = "worktree-overlap-mark-";
 
 formatted_id!(worktree_overlap_mark_selector => worktree_overlap_mark_id(path: &str), "{WORKTREE_OVERLAP_MARK_PREFIX}{path}");
 pub const DETAIL_AGENT_MARK_ID: &str = "detail-agent-mark";
+pub const DETAIL_EXPLAIN_ID: &str = "detail-explain";
 prefixed_id!(commit_agent_mark_id, COMMIT_AGENT_MARK_PREFIX = "commit-agent-mark-", &str);
 formatted_id!(uncommitted_row_selector => uncommitted_row_id(path: &str), "{UNCOMMITTED_ROW_PREFIX}{path}");
 formatted_id!(uncommitted_counts_selector(path: &str) -> String, "{UNCOMMITTED_COUNTS_PREFIX}{path}");
@@ -732,6 +737,7 @@ pub const BLAME_CARD_COPY_SELECTOR: &str = "blame-card-copy";
 pub const BLAME_CARD_BEFORE_ID: &str = "blame-card-before";
 
 prefixed_id!(inspection_sha_id, INSPECTION_SHA_PREFIX = "inspection-sha-", usize);
+prefixed_id!(inspection_explain_id, INSPECTION_EXPLAIN_PREFIX = "inspection-explain-", usize);
 prefixed_id!(blame_cell_id, BLAME_CELL_PREFIX = "blame-cell-", usize);
 
 pub const WORKING_LIST_ID: &str = "working-list";
@@ -825,6 +831,13 @@ pub const AI_HELP_CONSENT_NOT_NOW_ID: &str = "ai-help-consent-not-now";
 pub const AI_HELP_CONSENT_FACTS_ID: &str = "ai-help-consent-facts";
 pub const AI_HELP_CONSENT_FILE_ROW_ID: &str = "ai-help-consent-file-row";
 pub const AI_HELP_CONSENT_FILE_LIST_ID: &str = "ai-help-consent-file-list";
+pub const EXPLAIN_MODAL_SELECTOR: &str = "explain-modal";
+pub const EXPLAIN_COPY_ID: &str = "explain-copy";
+pub const EXPLAIN_ASK_AGAIN_ID: &str = "explain-ask-again";
+pub const EXPLAIN_CLOSE_ID: &str = "explain-close";
+pub const EXPLAIN_TARGET_ID: &str = "explain-target";
+pub const EXPLAIN_FACTS_ID: &str = "explain-facts";
+pub const EXPLAIN_ANSWER_ID: &str = "explain-answer";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";
@@ -1503,6 +1516,7 @@ pub const CONTEXT_SLUG_COPY_KEY: &str = "copy-key";
 pub const CONTEXT_SLUG_SELECT_COMMIT: &str = "select-commit";
 pub const CONTEXT_SLUG_CI_RUNS: &str = "ci-runs";
 pub const CONTEXT_SLUG_BISECT: &str = "bisect";
+pub const CONTEXT_SLUG_EXPLAIN: &str = "explain";
 pub const CONTEXT_SLUG_CHERRY_PICK: &str = "cherry-pick";
 pub const CONTEXT_SLUG_REBASE_FROM_HERE: &str = "rebase-from-here";
 pub const CONTEXT_SLUG_COMPARE_WORKDIR: &str = "compare-workdir";
@@ -1912,6 +1926,12 @@ pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds
     cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
     selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
 };
+pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "review-unsent-discard",
+    cancel_id: "review-unsent-keep",
+    selector: "review-unsent-confirmation",
+};
+pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
@@ -2544,6 +2564,8 @@ pub const AGENT_SETUP_CHECK_ID: &str = "agent-setup-check";
 pub const AGENT_SETUP_PROVIDERS_ID: &str = "agent-setup-providers";
 pub const AGENT_SETUP_IMAGE_ID: &str = "agent-setup-image";
 pub const AGENT_SETUP_LAYERS_ID: &str = "agent-setup-layers";
+pub const AGENT_SETUP_CODEX_ID: &str = "agent-setup-install-codex";
+pub const AGENT_SETUP_CLAUDE_ID: &str = "agent-setup-install-claude";
 pub const AGENT_SETUP_SELECTOR: &str = "agent-setup";
 pub const SETTINGS_AGENT_SETUP_ID: &str = "settings-agent-setup";
 pub const AGENT_TASK_DIALOG_SELECTOR: &str = "agent-task-dialog";

@@ -29,6 +29,7 @@ use crate::model::diff_syntax::{
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
 use crate::model::excalidraw::drawing_preview;
 use crate::model::file_tree::PATH_SEPARATOR;
+use crate::model::node_canvas::CanvasBounds;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
     CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
@@ -1104,6 +1105,8 @@ pub struct DiffModel {
     thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
+    header_bounds: CanvasBounds,
+    header_menu: Rc<Cell<bool>>,
     range: LineRange,
     tokens: TokenCache,
     sources: SourceColors,
@@ -1142,6 +1145,8 @@ impl Default for DiffModel {
             thread_ui: ThreadUi::default(),
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
+            header_bounds: CanvasBounds::default(),
+            header_menu: Rc::default(),
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             sources: SourceColors::default(),
@@ -1637,6 +1642,14 @@ impl DiffModel {
 
     pub fn set_gutter_px(&self, gutter_px: f32) {
         self.gutter_px.set(gutter_px);
+    }
+
+    pub fn header_bounds(&self) -> &CanvasBounds {
+        &self.header_bounds
+    }
+
+    pub fn header_menu(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.header_menu)
     }
 
     pub fn text_width_px(&self, list_px: f32) -> f32 {

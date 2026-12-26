@@ -63,6 +63,10 @@ impl GraphCacheService {
     pub fn cache_engine(&self) -> Option<&store::engine::Engine> {
         self.cache_engine.as_deref()
     }
+
+    pub fn cache_engine_handle(&self) -> Option<Arc<store::engine::Engine>> {
+        self.cache_engine.clone()
+    }
     pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
         Self::with_diagnostics(database, |error| {
             writeln!(std::io::stderr().lock(), "{error}")

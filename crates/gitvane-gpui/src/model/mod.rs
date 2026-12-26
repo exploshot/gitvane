@@ -37,6 +37,7 @@ mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod ai_help_flow;
 mod ai_help_form;
 mod automatic_review;
 mod bisect;
@@ -84,6 +85,7 @@ mod discard;
 mod edge_router;
 mod engine;
 mod excalidraw;
+mod explain;
 mod feedback;
 mod file_tree;
 mod find;
@@ -210,6 +212,7 @@ pub mod times;
 mod tooltip;
 pub mod triage;
 mod undo;
+mod unsaved_work;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;
@@ -260,6 +263,7 @@ pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
+pub use ai_help_flow::{AskPhase, AskRun, AskStep};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,
@@ -316,8 +320,7 @@ pub use commit_card::{
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use commit_suggestion::{
-    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionModel,
-    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
+    CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,
 };
 pub use companion::{
@@ -409,6 +412,7 @@ pub use discard::{
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
+pub use explain::{ExplainModel, ExplainOutcome, ExplainPhase, ExplainTarget, explain_span_sha};
 pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
@@ -594,11 +598,11 @@ pub use provider_review::{
     split_status_diagnostics,
 };
 pub use pull_request_actions::{
-    MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
-    PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    ReviewCommand, ReviewerSearchOutcome, admin_merge_label, comment_block, control_block,
-    labels_after_add, labels_after_remove, merge_button_label, merge_method_label,
-    verdict_control_block,
+    CommentDraftKey, MERGE_METHODS, PendingWrite, PostedComment, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCheckoutTarget, PullRequestCommand,
+    PullRequestCommandOutcome, PullRequestControl, ReviewCommand, ReviewerSearchOutcome,
+    admin_merge_label, comment_block, control_block, labels_after_add, labels_after_remove,
+    merge_button_label, merge_method_label, verdict_control_block,
 };
 pub use pull_request_defer::{
     DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals, unix_millis,
@@ -707,7 +711,7 @@ pub use sidebar_focus::{
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
-    clone_directory_name, cloned_remote_uri, default_clone_folder,
+    clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{
@@ -744,6 +748,7 @@ pub use thread_ui::{
     ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
+pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
     ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,

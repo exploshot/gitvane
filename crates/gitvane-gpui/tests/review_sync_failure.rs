@@ -145,3 +145,29 @@ fn local_validation_keeps_its_own_failure_detail() {
     let reconnect = Error::ProviderReconnectRequired { provider: "github".to_owned() };
     assert_eq!(failure_detail(&reconnect), reconnect.to_string());
 }
+
+#[test]
+fn a_rejected_sign_in_and_a_missing_right_are_named() {
+    use gitvane_core::pr_fact_refresh::PrFactRefreshOutcome;
+    use gitvane_gpui::{copy, messages::failure_detail};
+
+    for (status_code, reason) in [
+        (401, copy::PR_SYNC_REASON_CREDENTIAL),
+        (403, copy::PR_SYNC_REASON_ACCESS_DENIED),
+        (500, copy::PR_SYNC_REASON_TRANSPORT),
+    ] {
+        let error = shared_errors::Error::ProviderResponse {
+            provider: "github".to_owned(),
+            status_code,
+            detail: "untrusted".to_owned(),
+        };
+        assert_eq!(failure_detail(&error), reason);
+        let PrFactRefreshOutcome::SyncFailed { error_code, .. } =
+            PrFactRefreshOutcome::from_error(&error)
+        else {
+            panic!("sync failure");
+        };
+        let code = error_code.expect("sync code");
+        assert_eq!(gitvane_gpui::model::sync_failure_reason(&code), reason);
+    }
+}

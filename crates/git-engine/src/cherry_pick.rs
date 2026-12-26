@@ -100,6 +100,7 @@ fn continue_with_resolution_commit(
         kind: CommitKind::PickContinue,
         parents: vec![head],
         author: Some(original_author(repo, current)?),
+        committer: None,
         committer_date: None,
         message,
         // NGG-4248: no -m escape hatch here.

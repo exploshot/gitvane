@@ -84,6 +84,17 @@ pub(crate) struct ProviderWritePreview<T> {
     pub(crate) confirmation_token: String,
 }
 
+pub(super) fn numbered_write_preview<T: Serialize + Clone>(
+    command: &'static str,
+    request: T,
+    number: u64,
+    title: &str,
+) -> Result<Output, Failure> {
+    let token = confirmation_token(&request)?;
+    let text = format!("#{number}\t{}\nconfirm\t{token}\n", views::sanitize(title));
+    Output::new(command, &ProviderWritePreview { request, confirmation_token: token }, text)
+}
+
 pub(crate) fn confirmation_token<T: Serialize + Clone>(request: &T) -> Result<String, Error> {
     let bytes = serde_json::to_vec(&SubmissionConfirmation {
         version: SUBMISSION_CONFIRMATION_VERSION,
@@ -428,17 +439,11 @@ async fn run_with_service(
             match confirm {
                 None => {
                     let detail = require_current_submission(&service, &request).await?;
-                    let token = confirmation_token(&request)?;
-                    let preview = ProviderWritePreview { request, confirmation_token: token };
-                    Output::new(
+                    numbered_write_preview(
                         "review.provider.submit-preview",
-                        &preview,
-                        format!(
-                            "#{}\t{}\nconfirm\t{}\n",
-                            detail.request.number,
-                            views::sanitize(&detail.request.title),
-                            preview.confirmation_token
-                        ),
+                        request,
+                        detail.request.number,
+                        &detail.request.title,
                     )
                 }
                 Some(_) => {

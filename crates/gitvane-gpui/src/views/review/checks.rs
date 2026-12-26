@@ -106,8 +106,8 @@ impl ReviewView {
         spawn_pull_request_command(
             &command,
             work,
-            self.jobs.clone(),
-            self.messages.clone(),
+            (self.jobs.clone(), self.messages.clone()),
+            |view: &mut Self| &mut view.bar,
             |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
             move |view: &mut Self, delivered, cx| {
                 view.model.end_rerun(&settled_job, delivered);
@@ -178,6 +178,14 @@ impl ReviewView {
                     cx,
                 );
             }
+            PullRequestBarEffect::CountDrafts(revision, command) => spawn_sent_drafts(
+                revision,
+                *command,
+                &self.runtime,
+                self.messages.clone(),
+                |view: &mut Self| &mut view.bar,
+                cx,
+            ),
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -190,12 +198,13 @@ impl ReviewView {
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
         let linked = self.linked.as_ref().map(|linked| linked.path.as_path());
+        let posted_comment = command.posted_comment();
         match pull_request_command_work(&self.runtime, linked, command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
-                self.jobs.clone(),
-                self.messages.clone(),
+                (self.jobs.clone(), self.messages.clone()),
+                |view: &mut Self| &mut view.bar,
                 |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
                     if matches!(
                         error,
@@ -210,8 +219,8 @@ impl ReviewView {
                         false
                     }
                 },
-                |view: &mut Self, delivered, cx| {
-                    view.bar.finish(delivered);
+                move |view: &mut Self, delivered, cx| {
+                    view.bar.finish(delivered, posted_comment.as_ref());
                     view.refresh_merge_options(true, cx);
                     if delivered {
                         view.refresh(cx);
@@ -220,7 +229,7 @@ impl ReviewView {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish(false);
+                self.bar.finish(false, command.posted_comment().as_ref());
                 self.report(command.failure_summary(), &error, cx);
             }
         }

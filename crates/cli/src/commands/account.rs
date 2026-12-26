@@ -892,8 +892,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                         )
                     }
                 })
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new("account.provider.oauth.availability", &availability, text)
         }
         ProviderAccountCommand::Oauth {
@@ -943,8 +942,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .chain(listing.unavailable.iter().map(|entry| {
                     format!("{}  unavailable: {}\n", entry.connection_id, entry.detail)
                 }))
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             let unopenable = listing.unavailable.iter().any(|entry| {
                 entry.credential_store_reason
                     == Some(shared_errors::CredentialStoreUnavailableReason::Unopenable)

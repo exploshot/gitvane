@@ -7,8 +7,8 @@ use gpui_base::v_flex;
 use workspace_runtime::code_notes::{CodeNoteEntry, shown_text};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, action_press, action_press_if, button, edit_action,
-    meta_text, muted_text, press, scroll_column, secondary_button, text_action, text_input,
+    ActionHandler, ButtonKind, action_click, action_press_if, button, edit_action, meta_text,
+    muted_text, press, scroll_column, secondary_button, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,12 +54,18 @@ pub fn code_notes_modal(
                 copy::CODE_NOTES_CLOSE,
                 press(action_click(on_action, CodeNotesAction::Close)),
             ),
-            toolbar: toolbar(dialog, on_action),
-            body: match &dialog.composer {
-                Some(composer) => compose_body(model, composer, on_action),
-                None => list_body(model, dialog, on_action),
-            },
-            footer: footer(dialog, on_action),
+            toolbar: toolbar(model, dialog, on_action),
+            body: v_flex()
+                .flex_1()
+                .min_h_0()
+                .children(model.refusal().map(|reason| {
+                    div().flex_none().px_3().pt_3().child(muted_text(copy::credential_note(reason)))
+                }))
+                .child(match &dialog.composer {
+                    Some(composer) => compose_body(model, composer, on_action),
+                    None => list_body(model, dialog, on_action),
+                }),
+            footer: footer(model, dialog, on_action),
         },
         move |_: &KeyDownEvent, _, cx| back(CodeNotesAction::Back, cx),
     )
@@ -93,14 +99,18 @@ pub fn code_note_discard_panel(file: &str, on_action: &CodeNotesHandler) -> Div 
     )
 }
 
-fn toolbar(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
+fn toolbar(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     modal_bar()
         .child(div().flex_1().min_w_0().truncate().child(muted_text(dialog.file.clone())))
         .child(button(
             ButtonKind::Secondary,
             CODE_NOTES_ADD_ID,
             copy::CODE_NOTES_ADD,
-            action_press_if(dialog.composer.is_none(), on_action, CodeNotesAction::Compose),
+            action_press_if(
+                dialog.composer.is_none() && model.refusal().is_none(),
+                on_action,
+                CodeNotesAction::Compose,
+            ),
         ))
 }
 
@@ -122,6 +132,7 @@ fn compose_body(
         NoteTarget::File => Some(copy::WHOLE_FILE.to_owned()),
         NoteTarget::Edit(_) => None,
     };
+    let refused = model.refusal().is_some();
     let submit = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
     v_flex()
@@ -134,16 +145,18 @@ fn compose_body(
         .on_action(move |_: &CancelDialog, _, cx| cancel(CodeNotesAction::Back, cx))
         .children(place.map(meta_text))
         .child(
-            text_input(
-                CODE_NOTES_FIELD_ID,
-                &composer.text,
-                copy::CODE_NOTES_PLACEHOLDER,
-                edit_action(on_action, CodeNotesAction::Type),
-            )
-            .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
-            .tab_navigates()
-            .readonly(composer.saving.is_some())
-            .autofocus(true),
+            div().when(refused, |field| field.opacity(theme::DISABLED_OPACITY)).child(
+                text_input(
+                    CODE_NOTES_FIELD_ID,
+                    &composer.text,
+                    copy::CODE_NOTES_PLACEHOLDER,
+                    edit_action(on_action, CodeNotesAction::Type),
+                )
+                .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
+                .tab_navigates()
+                .readonly(composer.saving.is_some() || refused)
+                .autofocus(true),
+            ),
         )
         .child(muted_text(audience(model)))
 }
@@ -169,6 +182,10 @@ fn list_body(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotes
 
 fn author(model: &CodeNotesModel, entry: &CodeNoteEntry) -> SharedString {
     let device = &entry.held.device_id;
+    if let Some(agent) = &entry.held.note.agent {
+        let unknown = entry.unknown_device.then_some(device.as_str());
+        return SharedString::from(copy::code_note_agent(&shown_text(agent), unknown));
+    }
     match (model.is_own(entry), entry.unknown_device) {
         (true, _) => SharedString::from(copy::CODE_NOTES_OWN),
         (false, true) => SharedString::from(copy::code_note_unknown_device(device)),
@@ -189,20 +206,24 @@ fn note_card(
         (false, 0) => copy::WHOLE_FILE.to_owned(),
         (false, start) => copy::code_note_lines(start, anchor.line_end),
     };
+    let allowed = model.refusal().is_none();
     let actions = model.is_own(entry).then(|| {
         div()
             .flex()
             .gap(px(theme::SPACE_12_PX))
-            .child(text_action(
-                code_note_edit_id(&note.id),
-                copy::CODE_NOTES_EDIT,
-                action_press(on_action, CodeNotesAction::Edit(note.id.clone())),
-            ))
+            .child(
+                text_action(
+                    code_note_edit_id(&note.id),
+                    copy::CODE_NOTES_EDIT,
+                    action_press_if(allowed, on_action, CodeNotesAction::Edit(note.id.clone())),
+                )
+                .when(!allowed, |action| action.opacity(theme::DISABLED_OPACITY)),
+            )
             .child(button(
                 ButtonKind::Danger,
                 code_note_remove_id(&note.id),
                 copy::CODE_NOTES_REMOVE,
-                action_press(on_action, CodeNotesAction::AskRemove(note.id.clone())),
+                action_press_if(allowed, on_action, CodeNotesAction::AskRemove(note.id.clone())),
             ))
     });
     let body = v_flex()
@@ -223,11 +244,12 @@ fn note_card(
     })
 }
 
-fn footer(dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
+fn footer(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotesHandler) -> Div {
     let Some(composer) = &dialog.composer else {
         return div();
     };
-    let ready = composer.saving.is_none() && !composer.text.trim().is_empty();
+    let ready =
+        model.refusal().is_none() && composer.saving.is_none() && !composer.text.trim().is_empty();
     modal_footer()
         .justify_end()
         .child(secondary_button(

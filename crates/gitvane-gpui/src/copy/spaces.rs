@@ -182,7 +182,10 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
             .text("The members see this name. You get a recovery code in the next step.")
             .field(LABEL_FIELD),
         SpaceStep::JoinName => step(SPACE_JOIN, NEXT)
-            .text("The members of the space see this name.")
+            .text(
+                "You need an invitation: a member of the space who is an admin gives you a code \
+                in a later step. The members see this name.",
+            )
             .field(LABEL_FIELD),
         SpaceStep::JoinCode { .. } => step(SPACE_JOIN, NEXT)
             .text(

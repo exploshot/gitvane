@@ -488,6 +488,7 @@ pub(crate) struct CommitRequestDraft<'a> {
     pub kind: CommitKind,
     pub parents: Vec<Oid>,
     pub author: Option<RawIdentity>,
+    pub committer: Option<RawIdentity>,
     pub committer_date: Option<&'a str>,
     pub message: Vec<u8>,
     pub clean_up: CleanUp,
@@ -536,7 +537,10 @@ pub(crate) fn commit_index_at(
     if own_process {
         drop(IndexLock::take(repo, OPERATION)?);
     }
-    let committer = identity(repo, policy, false, request.committer_date)?;
+    let committer = match request.committer {
+        Some(committer) => committer,
+        None => identity(repo, policy, false, request.committer_date)?,
+    };
     let author = match request.author {
         Some(author) => author,
         None => identity(repo, policy, true, None)?,

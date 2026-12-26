@@ -1,8 +1,10 @@
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use gitvane_core::repository_pull_requests::{LocalListing, RepositoryPullRequests};
 
-use super::repository_pull_requests::{LocalRowView, local_row};
+use super::repository_pull_requests::{LocalRowView, local_rows};
+use super::times::epoch_seconds;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalPullRequestGroup {
@@ -13,13 +15,14 @@ pub struct LocalPullRequestGroup {
 
 impl LocalPullRequestGroup {
     pub fn of(path: PathBuf, label: String, loaded: &RepositoryPullRequests) -> Option<Self> {
+        let now = epoch_seconds(SystemTime::now());
         match loaded {
             RepositoryPullRequests::Local(records) => {
-                Some(Self { path, label, rows: records.iter().map(local_row).collect() })
+                Some(Self { path, label, rows: local_rows(records, now) })
             }
             RepositoryPullRequests::Linked(linked) => match &linked.local {
                 LocalListing::Listed(records) if !records.is_empty() => {
-                    Some(Self { path, label, rows: records.iter().map(local_row).collect() })
+                    Some(Self { path, label, rows: local_rows(records, now) })
                 }
                 _ => None,
             },

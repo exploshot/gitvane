@@ -199,7 +199,7 @@ use workspace_runtime::dashboard::{
     DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts};
+use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts, RemovedRecent};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -225,7 +225,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
-use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission, ToolPermissions};
+use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -457,7 +457,7 @@ pub type OpenFuture = RuntimeFuture<OpenedRepository>;
 
 pub trait RepositoryActions: Send + Sync + 'static {
     fn open(&self, path: PathBuf) -> OpenFuture;
-    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
+    fn remove(&self, path: String) -> RuntimeFuture<RemovedRecent>;
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>>;
     fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<()>;
     fn pinned(&self) -> RuntimeFuture<HashSet<String>>;
@@ -478,7 +478,7 @@ impl RepositoryActions for SessionActions {
         Box::pin(async move { session.open_recorded(path).await })
     }
 
-    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+    fn remove(&self, path: String) -> RuntimeFuture<RemovedRecent> {
         let session = Arc::clone(&self.0);
         Box::pin(async move { session.remove_recent(&path).await })
     }
@@ -1057,7 +1057,7 @@ impl DashboardRuntime {
         self.run(self.actions.open(path))
     }
 
-    pub fn remove_recent(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+    pub fn remove_recent(&self, path: String) -> RuntimeFuture<RemovedRecent> {
         self.run(self.actions.remove(path))
     }
 
@@ -1386,6 +1386,10 @@ impl RepositoryRuntime {
         resolve_run_services(&self.run_services, &self.session)
     }
 
+    pub fn cache_engine(&self) -> Option<Arc<store::engine::Engine>> {
+        self.session.read_services().graph_cache?.cache_engine_handle()
+    }
+
     pub fn bridge_review_comment(
         &self,
         target: Option<PathBuf>,
@@ -1537,12 +1541,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn repository_tool_permissions(&self, path: PathBuf) -> RuntimeFuture<ToolPermissions> {
+    pub fn repository_tool_settings(&self, path: PathBuf) -> RuntimeFuture<AgentToolSettings> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             local_path(&path)?;
             let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.tool_permissions(&path).await
+            resolve_run_services(&cell, &session)?.tool_settings(&path).await
         })
     }
 
@@ -1551,14 +1555,29 @@ impl RepositoryRuntime {
         path: PathBuf,
         group: ToolGroup,
         permission: ToolPermission,
-    ) -> RuntimeFuture<ToolPermissions> {
+    ) -> RuntimeFuture<AgentToolSettings> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             local_path(&path)?;
             let path = repository_path_str(&path)?;
             let services = resolve_run_services(&cell, &session)?;
             services.set_tool_permission(&path, group, permission)?;
-            services.tool_permissions(&path).await
+            services.tool_settings(&path).await
+        })
+    }
+
+    pub fn set_repository_agent_notes(
+        &self,
+        path: PathBuf,
+        allowed: bool,
+    ) -> RuntimeFuture<AgentToolSettings> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            let services = resolve_run_services(&cell, &session)?;
+            services.set_agent_notes(&path, allowed)?;
+            services.tool_settings(&path).await
         })
     }
 
@@ -1745,6 +1764,19 @@ impl RepositoryRuntime {
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         run_on(&self.handle, body(self.providers()))
+    }
+
+    fn on_provider<T, Fut>(
+        &self,
+        body: impl FnOnce(Arc<ProviderService>) -> Fut + Send + 'static,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.on_providers(move |providers| async move {
+            body(Arc::clone(providers?.environment.provider())).await
+        })
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {

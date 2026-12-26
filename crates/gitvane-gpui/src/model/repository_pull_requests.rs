@@ -46,6 +46,7 @@ use super::pull_requests::{
 use super::repository::LoadGate;
 use super::review_actions::ReviewVerdict;
 use super::reviewer_suggestions::ReviewerPool;
+use super::times::relative_short;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
@@ -250,7 +251,11 @@ impl RowContext<'_> {
     }
 }
 
-pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
+pub fn local_rows(records: &[LocalPullRequest], now_seconds: i64) -> Vec<LocalRowView> {
+    records.iter().map(|record| local_row(record, now_seconds)).collect()
+}
+
+fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
     let state = match record.state {
         LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
@@ -259,8 +264,14 @@ pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
         merged: record.state == LocalPullRequestState::Merged,
         id: record.id.as_str().to_owned(),
         title: record.title.clone(),
-        reference: format!("{}{}{}", record.id.as_str(), copy::DOT_SEPARATOR, state),
-        revision: record.revision,
+        reference: record
+            .head_branch
+            .iter()
+            .cloned()
+            .chain(record.head_committed_at.map(|at| relative_short(at, now_seconds)))
+            .chain([state.to_owned()])
+            .collect::<Vec<_>>()
+            .join(copy::DOT_SEPARATOR),
     }
 }
 
@@ -270,7 +281,6 @@ pub struct LocalRowView {
     pub id: String,
     pub title: String,
     pub reference: String,
-    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -515,9 +525,18 @@ pub enum OpenCount {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+enum OpenListing {
+    Complete,
+    CutOff,
+    #[default]
+    Unreachable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenPullRequest {
     Unknown,
+    Unreachable,
     Gone,
     Open { head: String, updated_at: Option<i64> },
 }
@@ -564,7 +583,7 @@ pub struct RepositoryPullRequestsModel {
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
     complete_open_numbers: Vec<u64>,
-    open_listing_complete: bool,
+    open_listing: OpenListing,
     views: PrSavedViews,
     accounts: AccountMaps,
     viewer_teams_loaded: bool,
@@ -585,6 +604,17 @@ impl RepositoryPullRequestsModel {
 
     pub fn matched_count(&self) -> usize {
         self.visible_order.len()
+    }
+
+    pub fn listed_count(&self) -> usize {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                let local = view.local.iter().filter(|row| self.filter.state.admits_local(row));
+                self.visible_order.len() + local.count()
+            }
+            Some(RepositoryPullRequestsBody::Local(rows)) => rows.len(),
+            _ => 0,
+        }
     }
 
     pub fn visible_rows(&self) -> Vec<&PullRequestRowView> {
@@ -1205,16 +1235,21 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn open_pull_request(&self, number: u64) -> OpenPullRequest {
-        if !self.open_listing_complete {
-            return OpenPullRequest::Unknown;
-        }
-        self.open_pull_requests
+        let listed = self
+            .open_pull_requests
             .iter()
-            .find(|pull_request| u64::try_from(pull_request.number) == Ok(number))
-            .map_or(OpenPullRequest::Gone, |pull_request| OpenPullRequest::Open {
+            .find(|pull_request| u64::try_from(pull_request.number) == Ok(number));
+        match listed {
+            Some(pull_request) => OpenPullRequest::Open {
                 head: pull_request.head_oid.clone(),
                 updated_at: pull_request.provider_updated_at,
-            })
+            },
+            None => match self.open_listing {
+                OpenListing::Complete => OpenPullRequest::Gone,
+                OpenListing::CutOff => OpenPullRequest::Unknown,
+                OpenListing::Unreachable => OpenPullRequest::Unreachable,
+            },
+        }
     }
 
     pub fn apply_loaded(
@@ -1234,7 +1269,7 @@ impl RepositoryPullRequestsModel {
             self.repository = None;
             self.open_pull_requests.clear();
             self.complete_open_numbers.clear();
-            self.open_listing_complete = false;
+            self.open_listing = OpenListing::Unreachable;
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1255,7 +1290,7 @@ impl RepositoryPullRequestsModel {
                 )),
             },
             RepositoryPullRequests::Local(records) => {
-                RepositoryPullRequestsBody::Local(records.iter().map(local_row).collect())
+                RepositoryPullRequestsBody::Local(local_rows(records, now_seconds))
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
@@ -1336,7 +1371,11 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
-        self.open_listing_complete = !linked.page.truncated;
+        self.open_listing = match freshness_view(&linked.page.freshness).indicator {
+            Some(SyncIndicator::Failed) => OpenListing::Unreachable,
+            _ if linked.page.truncated => OpenListing::CutOff,
+            _ => OpenListing::Complete,
+        };
         self.complete_open_numbers = if linked.page.truncated {
             Vec::new()
         } else {
@@ -1361,7 +1400,7 @@ impl RepositoryPullRequestsModel {
             .context(&linked.repository, &linked.open_pull_requests, now_seconds)
             .rows(&linked.page.items)?;
         let local = match &linked.local {
-            LocalListing::Listed(records) => records.iter().map(local_row).collect(),
+            LocalListing::Listed(records) => local_rows(records, now_seconds),
             LocalListing::RemoteEndpoint
             | LocalListing::Unavailable(_)
             | LocalListing::Refused(_) => Vec::new(),

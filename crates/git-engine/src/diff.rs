@@ -1567,10 +1567,13 @@ const LFS_REWRITTEN_CONTEXT_REASON: &str =
     "Unchanged context is unavailable for rewritten Git LFS content.";
 
 pub fn is_lfs_text_pointer_change(file: &DiffFile) -> bool {
-    lfs_text_eligible(file)
-        && [(file.old_path.as_ref(), true), (file.new_path.as_ref(), false)]
-            .into_iter()
-            .all(|(path, old)| path.is_none() || pointer_patch_side(file, old))
+    lfs_text_eligible(file) && is_lfs_pointer_change(file)
+}
+
+pub fn is_lfs_pointer_change(file: &DiffFile) -> bool {
+    [(file.old_path.as_ref(), true), (file.new_path.as_ref(), false)]
+        .into_iter()
+        .all(|(path, old)| path.is_none() || pointer_patch_side(file, old))
 }
 
 fn pointer_patch_side(file: &DiffFile, old: bool) -> bool {

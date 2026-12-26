@@ -955,6 +955,7 @@ impl Session<'_> {
                 kind: CommitKind::Replay,
                 parents,
                 author,
+                committer: None,
                 committer_date: None,
                 message,
                 clean_up,

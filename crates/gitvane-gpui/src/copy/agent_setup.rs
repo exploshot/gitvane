@@ -21,6 +21,9 @@ pub const AGENT_SETUP_STEP_IMAGE: &str = "Select or create a guest image";
 pub const AGENT_SETUP_IMAGE_DETAIL: &str = "Pick the guest image agents boot from, then add the Codex or Claude Code layer. Image and layer are explained below.";
 pub const AGENT_SETUP_STEP_HOST_CLI: &str = "Install Codex or Claude Code";
 pub const AGENT_SETUP_HOST_CLI_DETAIL: &str = "Agents on this computer run as the Codex or Claude Code command line tool. Install at least one of them so GitVane can find it.";
+pub const AGENT_SETUP_INSTALL_CODEX: &str = "Install Codex";
+pub const AGENT_SETUP_INSTALL_CLAUDE: &str = "Install Claude Code";
+pub const AGENT_SETUP_INSTALL_PAGE_FAILED: &str = "Could not open the install page";
 pub const AGENT_SETUP_STEP_READY: &str = "Check readiness";
 pub const AGENT_SETUP_READY: &str = "Everything is ready. Start a run from the Runs tab.";
 

@@ -48,6 +48,8 @@ mod ci_insights;
 mod cli;
 #[path = "../code.rs"]
 mod code;
+#[path = "../code_note_terminal.rs"]
+mod code_note_terminal;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_git_parity.rs"]
@@ -70,6 +72,8 @@ mod diff;
 mod diff_git_parity;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[path = "../explain.rs"]
+mod explain;
 #[cfg(target_os = "linux")]
 #[path = "../feedback.rs"]
 mod feedback;

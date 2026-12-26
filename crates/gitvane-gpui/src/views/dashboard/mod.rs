@@ -21,7 +21,7 @@ use shared_errors::{Error, Result};
 use shared_types::AgentRunId;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneJobUpdate, CloneTransport,
     RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
@@ -32,6 +32,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
+use workspace_runtime::dashboard_session::RemovedRecent;
 
 use crate::atoms::{FocusRing, SearchInput};
 use crate::copy;
@@ -48,7 +49,7 @@ use workspace_runtime::recent_repositories::{
 
 use crate::model::{
     DashboardModel, PullRequestKeys, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow,
-    SourceState, cloned_remote_uri,
+    SourceState, clone_offers_accounts, cloned_remote_uri,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
@@ -450,6 +451,7 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) {
         let subject = request.destination().final_segment().to_owned();
+        let transport = request.url().transport();
         let started = self.runtime.start_clone(request, account);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -477,7 +479,8 @@ impl DashboardView {
                             .deliver(&messages, cx),
                     }
                 }
-                deliver_unsuccessful_clone(&messages, completion, Some(accounts_action(this)), cx);
+                let accounts = Some(accounts_action(this));
+                deliver_unsuccessful_clone(&messages, completion, accounts, transport, cx);
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
         })
@@ -492,6 +495,7 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) {
         let subject = request.destination().final_segment().to_owned();
+        let transport = request.url().transport();
         let starting = remote.start_clone(&endpoint, request);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -540,9 +544,10 @@ impl DashboardView {
                     &endpoint,
                     &messages,
                     &start.destination,
-                    completion,
+                    completion.as_ref(),
                     cx,
                 );
+                deliver_unsuccessful_clone(&messages, completion, None, transport, cx);
             }
             Err(error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
@@ -733,25 +738,30 @@ impl DashboardView {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
-            Ok(entry) => match this.upgrade() {
-                Some(view) => {
-                    view.update(cx, |view, cx| {
-                        view.pinned.remove(&entry.path);
-                        view.model.queue.retain(|item| {
-                            !matches!(&item.target, QueueTarget::Repository(path)
+            Ok(RemovedRecent { entry, answers_kept }) => {
+                if let Some(error) = answers_kept {
+                    Notice::failure(copy::AI_HELP_ANSWERS_KEPT, &error).deliver(&messages, cx);
+                }
+                match this.upgrade() {
+                    Some(view) => {
+                        view.update(cx, |view, cx| {
+                            view.pinned.remove(&entry.path);
+                            view.model.queue.retain(|item| {
+                                !matches!(&item.target, QueueTarget::Repository(path)
                                 | QueueTarget::Reconnect(path)
                                 | QueueTarget::Relocate(path) if *path == entry.path)
+                            });
+                            cx.notify();
                         });
-                        cx.notify();
-                    });
-                    removed(cx);
-                    let action = undo_action(this.clone(), messages.clone(), entry, repin);
-                    messages.update(cx, |messages, cx| {
-                        messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
-                    });
+                        removed(cx);
+                        let action = undo_action(this.clone(), messages.clone(), entry, repin);
+                        messages.update(cx, |messages, cx| {
+                            messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
+                        });
+                    }
+                    None => Notice::removed_without_undo(entry).deliver(&messages, cx),
                 }
-                None => Notice::removed_without_undo(entry).deliver(&messages, cx),
-            },
+            }
             Err(error) => Notice::failure(copy::REMOVE_FAILED, &error).deliver(&messages, cx),
         })
         .detach();
@@ -857,7 +867,7 @@ impl Notice {
             Error::Ipc { .. } => copy::RUNTIME_STOPPED,
             _ => summary,
         };
-        Self { summary, detail: Some(error.to_string()), action: None }
+        Self { summary, detail: Some(crate::messages::failure_detail(error)), action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
@@ -1050,10 +1060,10 @@ fn finish_remote_clone(
     endpoint: &str,
     messages: &Entity<MessageCentre>,
     requested: &CloneDestination,
-    completion: Option<CloneCompletion>,
+    completion: Option<&CloneCompletion>,
     cx: &mut AsyncApp,
 ) {
-    if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
+    if let Some(CloneCompletion::Succeeded { destination, .. }) = completion {
         match cloned_repository_uri(remote, endpoint, requested, destination) {
             Ok(uri) => {
                 if let Some(view) = view.upgrade() {
@@ -1063,7 +1073,6 @@ fn finish_remote_clone(
             Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
         }
     }
-    deliver_unsuccessful_clone(messages, completion, None, cx);
 }
 
 fn cloned_repository_uri(
@@ -1083,6 +1092,7 @@ fn deliver_unsuccessful_clone(
     messages: &Entity<MessageCentre>,
     completion: Option<CloneCompletion>,
     accounts: Option<ToastAction>,
+    transport: CloneTransport,
     cx: &mut AsyncApp,
 ) {
     match completion {
@@ -1095,9 +1105,9 @@ fn deliver_unsuccessful_clone(
         }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
-            let notice = Notice::reopen(copy::clone_failure(failure), detail);
+            let notice = Notice::reopen(copy::clone_failure(failure, transport), detail);
             match accounts {
-                Some(accounts) if failure == CloneFailure::AuthenticationRejected => {
+                Some(accounts) if clone_offers_accounts(failure, transport) => {
                     notice.with_action(accounts).deliver(messages, cx)
                 }
                 _ => notice.deliver(messages, cx),

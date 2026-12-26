@@ -19,13 +19,13 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 const IMAGE_MESSAGE_GROUP: &str = "image-load:";
 const UASSET_MESSAGE_GROUP: &str = "uasset-load:";
 
-pub(super) struct BlobLoadCopy {
-    pub label: &'static str,
-    pub message_group: &'static str,
-    pub failure: &'static str,
+struct BlobLoadCopy {
+    label: &'static str,
+    message_group: &'static str,
+    failure: &'static str,
 }
 
-pub(super) fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
+fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
     (jobs, messages): (&Entity<BackgroundJobs>, &Entity<MessageCentre>),
     copy: BlobLoadCopy,
     loads: Vec<(K, RuntimeFuture<T>)>,
@@ -62,56 +62,6 @@ pub(super) fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
     }
 }
 
-fn load_diff_images<V: 'static>(
-    jobs: &Entity<BackgroundJobs>,
-    messages: &Entity<MessageCentre>,
-    generation: u64,
-    loads: Vec<(PictureId, RuntimeFuture<LoadedImage>)>,
-    diff: impl Fn(&mut V) -> &mut DiffModel + Copy + 'static,
-    cx: &mut Context<V>,
-) {
-    load_diff_blob(
-        (jobs, messages),
-        BlobLoadCopy {
-            label: copy::JOB_LOADING_IMAGE,
-            message_group: IMAGE_MESSAGE_GROUP,
-            failure: copy::IMAGE_LOAD_FAILED,
-        },
-        loads,
-        |picture: &PictureId| picture.oid.clone(),
-        |diff, generation, picture, outcome, _renderer| {
-            diff.apply_image(generation, picture, outcome)
-        },
-        (generation, diff),
-        cx,
-    );
-}
-
-fn load_diff_uassets<V: 'static>(
-    jobs: &Entity<BackgroundJobs>,
-    messages: &Entity<MessageCentre>,
-    generation: u64,
-    loads: Vec<(String, RuntimeFuture<UassetSummaryRead>)>,
-    diff: impl Fn(&mut V) -> &mut DiffModel + Copy + 'static,
-    cx: &mut Context<V>,
-) {
-    load_diff_blob(
-        (jobs, messages),
-        BlobLoadCopy {
-            label: copy::JOB_LOADING_UASSET,
-            message_group: UASSET_MESSAGE_GROUP,
-            failure: copy::UASSET_LOAD_FAILED,
-        },
-        loads,
-        |oid: &String| oid.clone(),
-        |diff, generation, oid, outcome, renderer| {
-            diff.apply_uasset(generation, oid, outcome, renderer)
-        },
-        (generation, diff),
-        cx,
-    );
-}
-
 pub(super) trait DiffMediaHost: Sized + 'static {
     type Slot: Copy + 'static;
 
@@ -146,7 +96,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         let renderer = cx.svg_renderer();
         let wanted = self.media_diff(slot).wanted();
         let (runtime, jobs, messages) = self.media_services();
-        let loads = pictures
+        let loads: Vec<(PictureId, RuntimeFuture<LoadedImage>)> = pictures
             .into_iter()
             .map(|picture| {
                 let (path, renderer) = (path.clone(), renderer.clone());
@@ -154,12 +104,19 @@ pub(super) trait DiffMediaHost: Sized + 'static {
                 (picture, loading)
             })
             .collect();
-        load_diff_images(
-            jobs,
-            messages,
-            generation,
+        load_diff_blob(
+            (jobs, messages),
+            BlobLoadCopy {
+                label: copy::JOB_LOADING_IMAGE,
+                message_group: IMAGE_MESSAGE_GROUP,
+                failure: copy::IMAGE_LOAD_FAILED,
+            },
             loads,
-            move |view: &mut Self| view.media_diff_mut(slot),
+            |picture: &PictureId| picture.oid.clone(),
+            |diff, generation, picture, outcome, _renderer| {
+                diff.apply_image(generation, picture, outcome)
+            },
+            (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );
     }
@@ -186,16 +143,23 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         I: IntoIterator<Item = (String, shared_types::DiffBlob)>,
     {
         let (runtime, jobs, messages) = self.media_services();
-        let loads = blobs
+        let loads: Vec<(String, RuntimeFuture<UassetSummaryRead>)> = blobs
             .into_iter()
             .map(|(key, source)| (key, runtime.uasset_summary(path.clone(), source)))
             .collect();
-        load_diff_uassets(
-            jobs,
-            messages,
-            generation,
+        load_diff_blob(
+            (jobs, messages),
+            BlobLoadCopy {
+                label: copy::JOB_LOADING_UASSET,
+                message_group: UASSET_MESSAGE_GROUP,
+                failure: copy::UASSET_LOAD_FAILED,
+            },
             loads,
-            move |view: &mut Self| view.media_diff_mut(slot),
+            |oid: &String| oid.clone(),
+            |diff, generation, oid, outcome, renderer| {
+                diff.apply_uasset(generation, oid, outcome, renderer)
+            },
+            (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );
     }

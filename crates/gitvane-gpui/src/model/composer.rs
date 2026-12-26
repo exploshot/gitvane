@@ -188,13 +188,20 @@ impl ComposerModel {
     }
 
     fn author(&self, identity: Option<&CommitIdentity>) -> Result<CommitIdentity, ComposerRefusal> {
-        if !self.author_editing {
-            return identity.cloned().ok_or(ComposerRefusal::IdentityMissing);
+        if !self.author_editing
+            && let Some(identity) = identity
+        {
+            return Ok(identity.clone());
         }
         let name = self.author_name.trim();
         let email = self.author_email.trim();
         if name.is_empty() || email.is_empty() {
-            return Err(ComposerRefusal::AuthorIncomplete);
+            let untouched = !self.author_editing && name.is_empty() && email.is_empty();
+            return Err(if untouched {
+                ComposerRefusal::IdentityMissing
+            } else {
+                ComposerRefusal::AuthorIncomplete
+            });
         }
         Ok(CommitIdentity { name: name.to_owned(), email: email.to_owned() })
     }
@@ -298,8 +305,9 @@ impl ComposerModel {
         self.description.clear();
         self.amend = false;
         self.amend_head = None;
-        self.author_editing = false;
-        self.clear_author();
+        if std::mem::take(&mut self.author_editing) {
+            self.clear_author();
+        }
         self.field = ComposerField::Summary;
     }
 
@@ -308,6 +316,8 @@ impl ComposerModel {
             && self.description.is_empty()
             && !self.amend
             && !self.author_editing
+            && self.author_name.is_empty()
+            && self.author_email.is_empty()
     }
 
     fn draft(&self) -> Self {

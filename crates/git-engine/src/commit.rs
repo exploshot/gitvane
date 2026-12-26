@@ -167,6 +167,16 @@ fn picked_author(
     }
 }
 
+fn typed_committer(author: &Signature, date: Option<&str>) -> Result<RawIdentity, Error> {
+    let now = git2::Signature::now(&author.name, &author.email)
+        .map_err(|error| git_err("resolve_commit_identity", error))?;
+    let mut committer = RawIdentity::from_signature(&now);
+    if let Some(date) = date {
+        crate::commit_writer::set_date(&mut committer, date)?;
+    }
+    Ok(committer)
+}
+
 fn write_commit(
     repo_path: &str,
     request: &CommitRequest,
@@ -225,6 +235,13 @@ fn write_commit(
     if let Some(date) = request.author_date.as_deref() {
         crate::commit_writer::set_date(&mut author, date)?;
     }
+    let committer = match crate::caller_config::signature(&repo, environment, false) {
+        Ok(_) => None,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Some(typed_committer(&request.author, request.committer_date.as_deref())?)
+        }
+        Err(error) => return Err(git_err("resolve_commit_identity", error)),
+    };
     let written = commit_index_at(
         &repo,
         environment,
@@ -232,6 +249,7 @@ fn write_commit(
             kind,
             parents,
             author: Some(author),
+            committer,
             committer_date: request.committer_date.as_deref(),
             message: request.message.as_bytes().to_vec(),
             clean_up: CleanUp::Default,

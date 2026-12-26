@@ -4,8 +4,8 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, ScrollRegion, SurfaceVariant, TextInput,
-    TooltipExt, button, chevron_action, meta_text, muted_text, press, press_if, surface,
-    text_action, toggle,
+    TooltipExt, button, chevron_action, clamped_text, meta_text, muted_text, press, press_if,
+    surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,7 +17,7 @@ use crate::element_ids::{
     COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR,
     COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
-use crate::model::{AmendState, CommitSuggestionPhase, RemoteRewriteNote};
+use crate::model::{AmendState, AskPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -25,7 +25,7 @@ use gpui_base::v_flex;
 pub struct CommitSuggestionState {
     pub disabled_reason: Option<SharedString>,
     pub show_settings_link: bool,
-    pub phase: CommitSuggestionPhase,
+    pub phase: AskPhase,
     pub can_bring_back: bool,
     pub has_applied: bool,
     pub has_offer: bool,
@@ -59,7 +59,7 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
     let row = layout::inline(px(theme::SPACE_8_PX))
         .h(px(theme::COMMIT_SUGGESTION_ROW_HEIGHT_PX))
         .flex_shrink_0();
-    if !matches!(state.phase, CommitSuggestionPhase::Idle) {
+    if !matches!(state.phase, AskPhase::Idle) {
         return row.child(muted_text(copy::COMMIT_SUGGESTION_RUNNING)).child(text_action(
             COMMIT_SUGGEST_CANCEL_ID,
             copy::COMMIT_SUGGESTION_CANCEL,
@@ -81,11 +81,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             ));
     }
     if let Some(reason) = &state.disabled_reason {
-        let shown = muted_text(reason.clone())
-            .min_w_0()
-            .truncate()
-            .id(COMMIT_SUGGEST_REASON_ID)
-            .hint(reason.clone());
+        let shown = clamped_text(
+            COMMIT_SUGGEST_REASON_ID,
+            reason.clone(),
+            theme::COMMIT_SUGGESTION_REASON_LINES,
+        )
+        .type_primary()
+        .line_height(px(theme::COMMIT_SUGGESTION_LINE_HEIGHT_PX))
+        .text_color(rgb(theme::palette().text_muted));
         return row.child(shown).when(state.show_settings_link, |row| {
             row.child(text_action(
                 COMMIT_SUGGEST_OFF_SETTINGS_ID,
@@ -94,12 +97,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             ))
         });
     }
-    row.child(button(
-        ButtonKind::Secondary,
-        COMMIT_SUGGEST_ID,
-        copy::COMMIT_SUGGESTION_BUTTON,
-        press(move |event, window, cx| on_suggest(event, window, cx)),
-    ))
+    row.when(!state.has_applied, |row| {
+        row.child(button(
+            ButtonKind::Secondary,
+            COMMIT_SUGGEST_ID,
+            copy::COMMIT_SUGGESTION_BUTTON,
+            press(move |event, window, cx| on_suggest(event, window, cx)),
+        ))
+    })
     .when(state.has_applied, |row| {
         row.child(text_action(
             COMMIT_SUGGEST_AGAIN_ID,
@@ -141,7 +146,7 @@ pub struct CommitComposer {
     pub staged: usize,
     pub committing: bool,
     pub commit_blocked: bool,
-    pub identity_missing: bool,
+    pub identity_absent: bool,
     pub amend_available: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -254,6 +259,10 @@ pub fn commit_composer(
             (false, false, 0) => SharedString::from(copy::COMPOSER_STAGE_TO_COMMIT),
             (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
         };
+        let author_fields = (props.identity_absent || props.author_editing)
+            .then(|| layout::row(px(theme::SPACE_8_PX)).child(author.name).child(author.email));
+        let (needed_fields, chosen_fields) =
+            if props.identity_absent { (author_fields, None) } else { (None, author_fields) };
         let options = layout::column(px(theme::SPACE_8_PX))
             .child(
                 chevron_action(
@@ -291,16 +300,16 @@ pub fn commit_composer(
                     .children(
                         props.identity.clone().filter(|_| !props.author_editing).map(muted_text),
                     )
-                    .children(props.author_editing.then(|| {
-                        layout::row(px(theme::SPACE_8_PX)).child(author.name).child(author.email)
+                    .children(chosen_fields)
+                    .children((!props.identity_absent).then(|| {
+                        text_action(
+                            COMPOSER_AUTHOR_TOGGLE_ID,
+                            author_label,
+                            press_if(!props.committing, move |event, window, cx| {
+                                on_author(event, window, cx)
+                            }),
+                        )
                     }))
-                    .child(text_action(
-                        COMPOSER_AUTHOR_TOGGLE_ID,
-                        author_label,
-                        press_if(!props.committing, move |event, window, cx| {
-                            on_author(event, window, cx)
-                        }),
-                    ))
             }));
         layout::column(px(theme::SPACE_8_PX))
             .children(props.amend.then(|| {
@@ -354,7 +363,8 @@ pub fn commit_composer(
                     .child(suggestion_note(props.ai_suggestion.note.clone())),
             )
             .child(options)
-            .children(props.identity_missing.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
+            .children(needed_fields)
+            .children(props.identity_absent.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .child(primary_action(
                 COMPOSER_COMMIT_ID,
                 commit_label,

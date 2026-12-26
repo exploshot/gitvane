@@ -63,7 +63,7 @@ const VIEW_FILE_NAME: &str = "gitvane-view.png";
 const MAX_RESPONSE_BYTES: usize = 131_072;
 const MAX_KIND_COUNT: usize = 64;
 const TIMEOUT_SECONDS: u64 = 15;
-const PROVIDER: &str = "YouTrack feedback";
+pub const FEEDBACK_PROVIDER: &str = "YouTrack feedback";
 const CONTRACT_CHANGED: &str =
     "The feedback form has changed or requires browser verification. Submission is unavailable.";
 const CONNECTION_FAILED: &str =
@@ -73,7 +73,7 @@ const CONFIG_FIELDS: &str = "form(uuid,useCaptcha,disabled,allowedOrigins,blocks
 static SUBMISSION: Semaphore = Semaphore::const_new(1);
 
 fn failure(detail: &str) -> Error {
-    Error::Provider { provider: PROVIDER.into(), detail: detail.into() }
+    Error::Provider { provider: FEEDBACK_PROVIDER.into(), detail: detail.into() }
 }
 
 fn submission_uncertain() -> Error {

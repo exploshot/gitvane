@@ -10,10 +10,8 @@ use super::*;
 
 impl RepositoryRuntime {
     pub fn ci_session(&self, repository: ProviderRepository) -> RuntimeFuture<Arc<CiSession>> {
-        self.on_providers(move |providers| async move {
-            open_ci_session(providers?.environment.provider().as_ref(), &repository)
-                .await
-                .map(Arc::new)
+        self.on_provider(move |provider| async move {
+            open_ci_session(provider.as_ref(), &repository).await.map(Arc::new)
         })
     }
 

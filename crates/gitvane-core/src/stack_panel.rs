@@ -22,7 +22,9 @@ use crate::remote_stacks::{
     read_cached_open_pull_requests, read_remote_stacks,
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_land::{self, StackLandApproval, StackLandOffer, StackLandRun, StackLandStop};
+use crate::stack_land::{
+    self, StackLandApproval, StackLandOffer, StackLandPreview, StackLandRun, StackLandStop,
+};
 use crate::stack_plan;
 use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
@@ -30,6 +32,7 @@ use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
     provider_first_credentials, recovery_credentials,
 };
+use providers::contract::dto::ChangeRequest;
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
 const STACK_IMPORT_READ: &str = "stack_import_read";
@@ -720,6 +723,29 @@ pub async fn preview_land(
             &preview,
         )?;
         Ok(StackLandOffer { preview, rehearsal })
+    })
+    .await
+}
+
+pub async fn read_land_layer(
+    session: &DashboardSession,
+    path: PathBuf,
+    preview: StackLandPreview,
+    number: u64,
+    warnings: CredentialWarningSink,
+) -> Result<ChangeRequest> {
+    let store = session.store();
+    let (provider, _) = submission_route(session, path.clone(), warnings).await?;
+    let identity = session.stack_identity(&path)?;
+    run_blocking(STACK_PANEL_READ, move || {
+        stack_land::read_land_layer_impl(
+            &store,
+            provider.as_ref(),
+            &identity,
+            &path,
+            &preview,
+            number,
+        )
     })
     .await
 }

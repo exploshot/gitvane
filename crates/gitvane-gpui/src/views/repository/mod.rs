@@ -74,37 +74,38 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
-    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
+    AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
     CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CommitSuggestionModel, CompareField,
     CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ConflictsModel,
     ContainsFilter, ContextAction, ContextIntent, ContextLoad, DependencyConfigDialog,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
-    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FileState,
-    FindScope, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel,
-    GraphRefAction, GraphRefView, GraphStatus, HighlightStep, HistoryPurgeModel, HistoryReorder,
-    HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor,
-    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
-    OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft,
-    RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SavedRow, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropPrompt,
-    StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, ExplainModel, ExplainOutcome,
+    ExplainTarget, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
+    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    HighlightStep, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel,
+    IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
+    OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PullRequestKey,
+    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
+    RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
+    StashCommand, StashDropPrompt, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
@@ -125,20 +126,23 @@ use crate::molecules::{
     find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen,
     CodeSearchReveal, CommandHandler, CommandPanelState, CommitAction, CommitComposer, CommitFocus,
     CommitGraph, CommitGraphHandlers, CommitReorder, CommitSelect, CommitSuggestionHandlers,
     CommitSuggestionState as CommitSuggestionUi, CompareRun, ComposerHandlers, ConflictScrolls,
-    ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText, FocusAction,
-    GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LfsDownloadAction,
-    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
-    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, ai_help_consent_dialog, code_search_panel, commit_composer,
-    commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
-    modal_frame, repository_loading_body, repository_recovery, repository_toolbar_actions,
-    revert_hunk_action, source_editor, stash_page, step_hunk, working_tree,
+    ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, ExplainModalAction,
+    ExplainNavigate, FileText, FocusAction, GraphInsightsProps, HunkAction, HunkStepAction,
+    InsightsClear, LayoutAction, LfsDownloadAction, LineAction, MenuHandler, ModeAction,
+    RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage,
+    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
+    WorktreeOpen, ai_help_consent_dialog, code_search_panel, commit_composer, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
+    explain_answer_modal, modal_frame, repository_loading_body, repository_recovery,
+    repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
+    working_tree,
 };
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
@@ -198,6 +202,7 @@ mod dependency_tab;
 mod diff_pane;
 pub(super) mod discard;
 mod discards_modal;
+mod explain;
 mod file_blame;
 mod history_detail;
 mod history_purge;
@@ -279,6 +284,7 @@ pub enum RepositoryEvent {
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
     Pushed(PushedRef),
+    Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -480,6 +486,7 @@ pub struct RepositoryView {
     conflict_scrolls: ConflictScrolls,
     conflicts_focus: FocusHandle,
     conflicts_leave: ModalFocus,
+    confirming_discard: bool,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -510,6 +517,11 @@ pub struct RepositoryView {
     commit_suggestion_cancel: Option<tokio::sync::watch::Sender<bool>>,
     commit_suggestion_focus: FocusHandle,
     commit_suggestion_file_scroll: ScrollHandle,
+    explain: ExplainModel,
+    explain_prepared: Option<gitvane_core::explain::PreparedExplainRequest>,
+    explain_cancel: Option<tokio::sync::watch::Sender<bool>>,
+    explain_focus: FocusHandle,
+    explain_file_scroll: ScrollHandle,
     ai_help_off: Option<bool>,
     source: SourceEditModel,
     file_gate: LoadGate,
@@ -528,6 +540,7 @@ pub struct RepositoryView {
     bisect_stop_modal: modal_focus::ModalFocus,
     bisect_run_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
+    identity_absent: bool,
     remote_host: Option<String>,
     host: RemoteHostState,
     sidebar: SplitLayout,
@@ -777,6 +790,7 @@ impl RepositoryView {
             conflict_scrolls: ConflictScrolls::default(),
             conflicts_focus: cx.focus_handle(),
             conflicts_leave: ModalFocus::new(cx),
+            confirming_discard: false,
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -807,6 +821,11 @@ impl RepositoryView {
             commit_suggestion_cancel: None,
             commit_suggestion_focus: cx.focus_handle(),
             commit_suggestion_file_scroll: ScrollHandle::new(),
+            explain: ExplainModel::default(),
+            explain_prepared: None,
+            explain_cancel: None,
+            explain_focus: cx.focus_handle(),
+            explain_file_scroll: ScrollHandle::new(),
             ai_help_off: None,
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
@@ -825,6 +844,7 @@ impl RepositoryView {
             bisect_stop_modal: modal_focus::ModalFocus::new(cx),
             bisect_run_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
+            identity_absent: false,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
@@ -954,6 +974,34 @@ impl RepositoryView {
             cx.notify();
         }
         !dirty
+    }
+
+    pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let clear = UnsavedWork::of_bar(self.repository_pull_requests.bar()).is_empty();
+        if !clear {
+            self.confirming_discard = true;
+            cx.notify();
+        }
+        clear
+    }
+
+    pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.confirming_discard.then(|| {
+            let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+            unsent_confirmation(
+                work.names(),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    view.repository_pull_requests.bar_mut().discard_unsent_text();
+                    cx.emit(RepositoryEvent::Cleared);
+                    cx.notify();
+                })),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    cx.notify();
+                })),
+            )
+        })
     }
 
     fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {

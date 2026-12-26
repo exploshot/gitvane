@@ -52,6 +52,8 @@ mod ai_help;
 pub use ai_help::AiHelpRefusal;
 mod commit_suggestion;
 pub use commit_suggestion::CommitSuggestionRefusal;
+mod explain;
+pub use explain::ExplainRefusal;
 mod automatic_review;
 mod lfs_download;
 mod notification;
@@ -446,6 +448,12 @@ pub const REVISION_INVALID_REASON: &str = "revision is invalid";
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 
+#[cfg(target_os = "macos")]
+const CONFIGURATION_ACCESS_STEP: &str =
+    "allow GitVane to read it in System Settings > Privacy & Security, then try again";
+#[cfg(not(target_os = "macos"))]
+const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then try again";
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("provider 'YouTrack feedback' request failed: {detail}")]
@@ -528,6 +536,8 @@ pub enum Error {
     AiHelp { reason: AiHelpRefusal },
     #[error("{reason}")]
     CommitSuggestion { reason: CommitSuggestionRefusal },
+    #[error("{reason}")]
+    Explain { reason: ExplainRefusal },
     #[error("model {model}: {source}")]
     AiHelpModel {
         model: String,
@@ -808,6 +818,9 @@ pub enum Error {
     #[error("an issue cache is already attached to this store")]
     IssueCacheAlreadyAttached,
 
+    #[error("the change was saved, but the saved Explain answers were not deleted: {detail}")]
+    ExplainAnswersKept { detail: String },
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
@@ -844,7 +857,7 @@ pub enum Error {
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 
-    #[error("git configuration unreadable: {}; grant GitVane access in Privacy & Security", path.display())]
+    #[error("git configuration unreadable: {}; {CONFIGURATION_ACCESS_STEP}", path.display())]
     GitConfigurationUnreadable { path: PathBuf },
 
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
@@ -1702,6 +1715,16 @@ impl Error {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+pub trait AsError {
+    fn as_error(&self) -> Option<&Error>;
+}
+
+impl AsError for Error {
+    fn as_error(&self) -> Option<&Error> {
+        Some(self)
+    }
+}
 
 mod lease;
 pub use lease::{LeaseError, LeaseResult};

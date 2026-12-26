@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -21,25 +22,27 @@ use crate::element_ids::{
     DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID,
     DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID,
     DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
-    DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
-    FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
-    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_note_marker_id, diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
+    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID, DIFF_NEXT_HUNK_ID,
+    DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID,
+    FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
+    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id,
+    diff_line_selector, diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id,
+    hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
     Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
     LfsDownloadTarget, LineAnchor, LineToken, RangeGesture, RowHeights, ThreadColumn,
-    image_lfs_target, syntax_language, uasset_lfs_target,
+    image_lfs_target, middle_ellipsis, syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, Segment,
-    TicketLinks, blame_cell, blocked_hunk_action, context_gap, empty_state, file_stat_cells,
-    hunk_actions, hunk_header, hunk_stepper, inspection_row, lfs_download_row, review_mark_toggle,
-    segmented_control,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, OverflowItem,
+    OverflowMenu, Segment, TicketLinks, blame_cell, blocked_hunk_action, context_gap, empty_state,
+    file_stat_cells, hunk_actions, hunk_header, hunk_stepper, inspection_row, lfs_download_row,
+    overflow_menu, review_mark_toggle, segmented_control,
 };
+use crate::organisms::node_canvas::measure_layer;
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
 use crate::organisms::{ThreadAction, image_compare, image_sheet, inline_thread, uasset_compare};
@@ -483,21 +486,6 @@ fn fold_toggle(props: &DiffViewer, file: usize, hunk: usize) -> AnyElement {
     .into_any_element()
 }
 
-fn fold_all_toggle(props: &DiffViewer) -> Stateful<Div> {
-    let (glyph, label) = match props.model.all_folded() {
-        true => (IconName::ChevronsUpDown, copy::HUNK_EXPAND_ALL),
-        false => (IconName::ChevronsDownUp, copy::HUNK_COLLAPSE_ALL),
-    };
-    let toggle = Rc::clone(props.on_context);
-    icon_button(
-        DIFF_FOLD_ALL_ID,
-        glyph,
-        label,
-        IconButtonKind::Compact,
-        press(move |_, _, cx| toggle(0, 0, ContextIntent::FoldAll, cx)),
-    )
-}
-
 fn row(
     model: &DiffModel,
     view: &DiffRow,
@@ -658,8 +646,12 @@ fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
     ))
 }
 
-fn breadcrumb(paths: FilePaths) -> Div {
+fn breadcrumb(paths: FilePaths, compact: bool) -> Div {
     let palette = theme::palette();
+    let name = match compact {
+        true => middle_ellipsis(paths.name, theme::DIFF_HEADER_NAME_CHARS),
+        false => paths.name.to_owned(),
+    };
     div()
         .flex()
         .min_w_0()
@@ -683,10 +675,10 @@ fn breadcrumb(paths: FilePaths) -> Div {
                         .flex_none()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text))
-                        .child(paths.name.to_owned()),
+                        .child(name),
                 ),
         )
-        .children(paths.renamed_from.map(|old| {
+        .children(paths.renamed_from.filter(|_| !compact).map(|old| {
             div()
                 .truncate()
                 .text_color(rgb(palette.text_muted))
@@ -786,64 +778,6 @@ fn header_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
     vec![(copy::stat_lfs_header(size, state), color)]
 }
 
-fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {
-    let action = Rc::clone(action);
-    segmented_control(vec![view_segment(id, label, active, move |_, _, cx| action(cx))])
-}
-
-fn blame_toggle(tools: BlameTools) -> Stateful<Div> {
-    let segment = match tools.on_blame {
-        Some(action) => {
-            let action = Rc::clone(action);
-            view_segment(
-                DIFF_BLAME_ID,
-                copy::DETAIL_BLAME,
-                tools.blame.enabled(),
-                move |_, _, cx| action(cx),
-            )
-        }
-        None => Segment {
-            id: SharedString::from(DIFF_BLAME_ID),
-            label: SharedString::from(copy::DETAIL_BLAME),
-            active: false,
-            focus: None,
-            on_click: None,
-        },
-    };
-    segmented_control(vec![segment])
-        .id(DIFF_BLAME_UNAVAILABLE_ID)
-        .when(tools.on_blame.is_none(), |control| control.hint(copy::BLAME_NEEDS_REPOSITORY))
-}
-
-fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
-    toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.flow().wrap(), on_wrap)
-}
-
-fn inspect_toggles(props: &DiffViewer) -> Div {
-    layout::inline(px(theme::SPACE_8_PX)).children(props.blame.map(blame_toggle)).children(
-        props.tools.map(|tools| {
-            toggle(
-                DIFF_HISTORY_ID,
-                copy::DETAIL_HISTORY,
-                tools.inspection.is_open(),
-                tools.on_history,
-            )
-        }),
-    )
-}
-
-fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
-    let toggle = Rc::clone(on_whitespace);
-    let pressed = model.ignore_whitespace();
-    icon_button(
-        DIFF_WHITESPACE_ID,
-        IconName::Pilcrow,
-        copy::DIFF_IGNORE_WHITESPACE,
-        IconButtonKind::Toggle { pressed },
-        press(move |_, _, cx| toggle(cx)),
-    )
-}
-
 fn review_mark_control(control: ReviewMarkControl) -> Div {
     let toggle = Rc::clone(control.on_toggle);
     review_mark_toggle(
@@ -855,6 +789,202 @@ fn review_mark_control(control: ReviewMarkControl) -> Div {
     )
 }
 
+fn menu_item(
+    menu: &Rc<Cell<bool>>,
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> OverflowItem {
+    let menu = Rc::clone(menu);
+    OverflowItem {
+        id: SharedString::from(id),
+        label: SharedString::from(label),
+        selected: selected.then(|| diff_more_selected(id)),
+        on_click: Box::new(move |_, window, cx| {
+            menu.set(false);
+            run(window, cx);
+            window.refresh();
+        }),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HeaderTool {
+    LessAll,
+    FoldAll,
+    Blame,
+    History,
+    Whitespace,
+    Wrap,
+}
+
+const MENU_TOOLS: [HeaderTool; 6] = [
+    HeaderTool::LessAll,
+    HeaderTool::FoldAll,
+    HeaderTool::History,
+    HeaderTool::Blame,
+    HeaderTool::Whitespace,
+    HeaderTool::Wrap,
+];
+
+enum ToolLook {
+    Button(IconName),
+    Toggle(IconName),
+    Segment,
+}
+
+struct HeaderAction {
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    look: ToolLook,
+    run: Option<FocusAction>,
+}
+
+fn header_action(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Option<HeaderAction> {
+    let model = props.model;
+    let action = |id, label, selected, look, run: &FocusAction| HeaderAction {
+        id,
+        label,
+        selected,
+        look,
+        run: Some(Rc::clone(run)),
+    };
+    match tool {
+        HeaderTool::LessAll => (diff_mode && model.has_expanded_context()).then(|| {
+            let look = ToolLook::Button(IconName::ChevronsUp);
+            action(DIFF_LESS_ALL_ID, copy::DIFF_CONTEXT_LESS, false, look, props.on_less_all)
+        }),
+        HeaderTool::FoldAll => (diff_mode && model.has_hunks()).then(|| {
+            let (glyph, label) = match model.all_folded() {
+                true => (IconName::ChevronsUpDown, copy::HUNK_EXPAND_ALL),
+                false => (IconName::ChevronsDownUp, copy::HUNK_COLLAPSE_ALL),
+            };
+            let fold = Rc::clone(props.on_context);
+            let run: FocusAction = Rc::new(move |cx| fold(0, 0, ContextIntent::FoldAll, cx));
+            action(DIFF_FOLD_ALL_ID, label, false, ToolLook::Button(glyph), &run)
+        }),
+        HeaderTool::Blame => props.blame.map(|tools| HeaderAction {
+            id: DIFF_BLAME_ID,
+            label: copy::DETAIL_BLAME,
+            selected: tools.on_blame.is_some() && tools.blame.enabled(),
+            look: ToolLook::Segment,
+            run: tools.on_blame.map(Rc::clone),
+        }),
+        HeaderTool::History => props.tools.map(|tools| {
+            let open = tools.inspection.is_open();
+            action(DIFF_HISTORY_ID, copy::DETAIL_HISTORY, open, ToolLook::Segment, tools.on_history)
+        }),
+        HeaderTool::Whitespace => props.tools.filter(|_| diff_mode).map(|tools| {
+            let look = ToolLook::Toggle(IconName::Pilcrow);
+            let ignored = model.ignore_whitespace();
+            let label = copy::DIFF_IGNORE_WHITESPACE;
+            action(DIFF_WHITESPACE_ID, label, ignored, look, tools.on_whitespace)
+        }),
+        HeaderTool::Wrap => diff_mode.then(|| {
+            let wrap = model.flow().wrap();
+            action(DIFF_WRAP_ID, copy::DIFF_WRAP, wrap, ToolLook::Segment, props.on_wrap)
+        }),
+    }
+}
+
+fn tool_control(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Option<AnyElement> {
+    let HeaderAction { id, label, selected, look, run } = header_action(props, diff_mode, tool)?;
+    let unavailable = run.is_none();
+    let on_click = run.and_then(|run| press(move |_, _, cx| run(cx)));
+    let (glyph, kind) = match look {
+        ToolLook::Button(glyph) => (glyph, IconButtonKind::Compact),
+        ToolLook::Toggle(glyph) => (glyph, IconButtonKind::Toggle { pressed: selected }),
+        ToolLook::Segment => {
+            let control = segmented_control(vec![Segment {
+                id: SharedString::from(id),
+                label: SharedString::from(label),
+                active: selected,
+                focus: None,
+                on_click,
+            }]);
+            return Some(match tool {
+                HeaderTool::Blame => control
+                    .id(DIFF_BLAME_UNAVAILABLE_ID)
+                    .when(unavailable, |control| control.hint(copy::BLAME_NEEDS_REPOSITORY))
+                    .into_any_element(),
+                _ => control.into_any_element(),
+            });
+        }
+    };
+    Some(icon_button(id, glyph, label, kind, on_click).into_any_element())
+}
+
+fn header_overflow(props: &DiffViewer, top: usize, diff_mode: bool) -> Option<Div> {
+    let model = props.model;
+    let menu = model.header_menu();
+    let mut items = Vec::new();
+    for (forward, id, label) in [
+        (false, DIFF_PREVIOUS_HUNK_ID, copy::HUNK_PREVIOUS),
+        (true, DIFF_NEXT_HUNK_ID, copy::HUNK_NEXT),
+    ] {
+        if diff_mode && model.hunk_step(top, forward).is_some() {
+            let step = Rc::clone(props.on_hunk_step);
+            items.push(menu_item(&menu, id, label, false, move |_, cx| step(forward, cx)));
+        }
+    }
+    for tool in MENU_TOOLS {
+        let Some(HeaderAction { id, label, selected, run: Some(run), .. }) =
+            header_action(props, diff_mode, tool)
+        else {
+            continue;
+        };
+        items.push(menu_item(&menu, id, label, selected, move |_, cx| run(cx)));
+    }
+    if let Some(edit) = props.on_edit {
+        let edit = Rc::clone(edit);
+        let label = copy::DIFF_EDIT_IN_WORKING_DIRECTORY;
+        items.push(menu_item(&menu, DIFF_EDIT_ID, label, false, move |_, cx| edit(cx)));
+    }
+    let toggled = Rc::clone(&menu);
+    let dismissed = Rc::clone(&menu);
+    overflow_menu(
+        OverflowMenu {
+            trigger_id: DIFF_MORE_ID,
+            tooltip: copy::DIFF_MORE,
+            items,
+            open: menu.get(),
+            focus: None,
+        },
+        Box::new(move |_, window, _| {
+            toggled.set(!toggled.get());
+            window.refresh();
+        }),
+        move |_, window, _| {
+            dismissed.set(false);
+            window.refresh();
+        },
+    )
+}
+
+fn header_hint(props: &DiffViewer, top: usize, paths: &FilePaths, compact: bool) -> String {
+    let mut lines = vec![format!("{}{}", paths.directory, paths.name)];
+    if compact {
+        lines.extend(paths.renamed_from.map(|old| format!("{} {old}", copy::DIFF_RENAMED_FROM)));
+        let position = props.model.hunk_position(top);
+        lines.extend(position.map(|(at, total)| copy::diff_change_position(at, total)));
+        let no_blame = props.blame.is_some_and(|tools| tools.on_blame.is_none());
+        lines.extend(no_blame.then(|| copy::BLAME_NEEDS_REPOSITORY.to_owned()));
+    }
+    lines.join(copy::DIFF_HINT_LINE_BREAK)
+}
+
+fn header_tools(props: &DiffViewer, top: usize, diff_mode: bool) -> Div {
+    let control = |tool| tool_control(props, diff_mode, tool);
+    let inspect = layout::inline(px(theme::SPACE_8_PX))
+        .children([HeaderTool::Blame, HeaderTool::History].into_iter().filter_map(control));
+    layout::inline(px(theme::SPACE_8_PX))
+        .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
+        .children([HeaderTool::LessAll, HeaderTool::FoldAll].into_iter().filter_map(control))
+        .child(inspect)
+        .children([HeaderTool::Whitespace, HeaderTool::Wrap].into_iter().filter_map(control))
+}
 fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
     let model = props.model;
     let focus = Rc::clone(props.on_focus);
@@ -866,50 +996,49 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         true => (IconName::Minimize2, copy::DIFF_RESTORE),
         false => (IconName::Maximize2, copy::DIFF_FOCUS),
     };
+    let width = model.header_bounds().get().width;
+    let compact = width > 0.0 && width < theme::DIFF_HEADER_COMPACT_BELOW_PX;
+    let path = model.file_paths_at(top).map(|paths| {
+        let hint = header_hint(props, top, &paths, compact);
+        div()
+            .id(DIFF_PATH_ID)
+            .min_w_0()
+            .overflow_hidden()
+            .hint(hint)
+            .child(breadcrumb(paths, compact))
+    });
     layout::inline(px(theme::SPACE_8_PX))
+        .relative()
         .justify_between()
         .px(px(theme::SPACE_16_PX))
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().flex().flex_1().min_w_0().children(model.file_paths_at(top).map(breadcrumb)))
+        .child(measure_layer(model.header_bounds()))
+        .child(div().flex().flex_1().min_w_0().children(path))
         .children(props.relation.map(|relation| {
             div()
-                .whitespace_nowrap()
+                .min_w_0()
+                .truncate()
                 .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(relation)
         }))
         .children(model.file_stats_at(top).map(stat_cells))
-        .children(props.on_edit.map(|edit| {
+        .children(props.on_edit.filter(|_| !compact).map(|edit| {
             let edit = Rc::clone(edit);
             secondary_button(DIFF_EDIT_ID, copy::DIFF_EDIT_IN_WORKING_DIRECTORY, move |_, _, cx| {
                 edit(cx)
             })
         }))
-        .child(view_switch(props, model.layout(), on_layout))
+        .child(view_switch(props, model.layout(), on_layout).flex_none())
         .child(
             layout::inline(px(theme::SPACE_8_PX))
-                .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
-                .children((diff_mode && model.has_expanded_context()).then(|| {
-                    let less = Rc::clone(props.on_less_all);
-                    icon_button(
-                        DIFF_LESS_ALL_ID,
-                        IconName::ChevronsUp,
-                        copy::DIFF_CONTEXT_LESS,
-                        IconButtonKind::Compact,
-                        press(move |_, _, cx| less(cx)),
-                    )
-                }))
-                .children((diff_mode && model.has_hunks()).then(|| fold_all_toggle(props)))
-                .child(inspect_toggles(props))
-                .children(
-                    props
-                        .tools
-                        .filter(|_| diff_mode)
-                        .map(|tools| whitespace_toggle(model, tools.on_whitespace)),
-                )
-                .children(diff_mode.then(|| wrap_toggle(model, props.on_wrap)))
+                .flex_none()
+                .child(match compact {
+                    true => div().children(header_overflow(props, top, diff_mode)),
+                    false => header_tools(props, top, diff_mode),
+                })
                 .children(props.review_mark.map(review_mark_control))
                 .child(icon_button(
                     DIFF_FOCUS_ID,
@@ -1015,7 +1144,11 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                 .map(|(offset, row)| {
                     let navigate =
                         click_with(tools.on_navigate, DetailIntent::Navigate(row.sha.clone()));
-                    inspection_row(window.start + offset, row, navigate).into_any_element()
+                    let explain = click_with(
+                        tools.on_navigate,
+                        DetailIntent::ExplainFile { sha: row.sha.clone(), path: row.path.clone() },
+                    );
+                    inspection_row(window.start + offset, row, navigate, explain).into_any_element()
                 })
                 .collect();
             inspection_list(tools.inspection_scroll, total, window, rows)

@@ -329,11 +329,28 @@ mod github_merge {
             panic!("expected a convert to draft action")
         };
         assert_eq!(request.action, Action::ConvertToDraft);
-        bar.finish(true);
+        bar.finish(true, None);
         row.detail.draft = true;
         assert!(!PullRequestControl::ConvertToDraft.applies_to(&row));
         assert!(PullRequestControl::MarkReady.applies_to(&row));
         assert!(matches!(bar.apply(Click::ConvertToDraft, &row, false), Effect::Refused(_)));
+    }
+
+    #[test]
+    fn the_own_pull_request_takes_a_comment_review_but_no_verdict() {
+        let mut row = row();
+        row.detail.state = Some(PrQueryState::Open);
+        row.viewer.authored = true;
+        let mut bar = PullRequestBarState::default();
+        assert!(PullRequestControl::Review.applies_to(&row));
+        assert!(matches!(
+            bar.apply(Click::OpenVerdict(ReviewVerdict::Approve), &row, false),
+            Effect::Refused(reason) if reason == copy::PR_ACTION_OWN_PULL_REQUEST
+        ));
+        assert!(matches!(
+            bar.apply(Click::OpenVerdict(ReviewVerdict::Comment), &row, false),
+            Effect::CountDrafts(..)
+        ));
     }
 
     #[test]
@@ -400,7 +417,7 @@ mod github_merge {
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
         assert!(bar.begin_merge_options(&row, false).is_none());
-        bar.finish(true);
+        bar.finish(true, None);
         let refreshing = bar.begin_merge_options(&row, false).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
@@ -1265,10 +1282,13 @@ fn linked_repository_keeps_local_pull_requests() {
         revision: 1,
         revision_oid: "c".repeat(40),
         merge_oid: None,
+        head_branch: None,
+        head_committed_at: None,
     }]);
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
     assert_eq!(model.visible_rows().len(), 1);
+    assert_eq!(model.listed_count(), 2);
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let (host, window) = cx.add_window_view(move |_, cx| LinkedLocalHost {
@@ -1349,6 +1369,8 @@ fn crowded_local_section_opens_create_modal_without_hiding_remote_rows() {
                 revision: 1,
                 revision_oid: "c".repeat(40),
                 merge_oid: None,
+                head_branch: None,
+                head_committed_at: None,
             })
             .collect(),
     );

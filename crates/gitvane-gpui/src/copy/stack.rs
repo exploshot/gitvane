@@ -793,6 +793,10 @@ pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request al
     queue stays there";
 pub const STACK_LANDING_STOPPED_BY_DEQUEUE: &str = "Landing stopped, because its pull request is \
     being taken out of the merge queue";
+pub const STACK_LAND_UNDER_WAY_NOTE: &str = "A landing is under way: its lowest layer is already in \
+    the merge queue. Confirm to carry on from it.";
+pub const JOB_READING_QUEUED_LAYER: &str = "Reading the queued pull request";
+pub const STACK_READ_LAYER_FAILED: &str = "Could not read the queued pull request";
 pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
 pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
 pub const STACK_LAND_TITLE: &str = "Land this stack?";

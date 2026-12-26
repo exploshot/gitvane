@@ -247,6 +247,7 @@ pub fn continue_revert(
         kind: CommitKind::RevertContinue,
         parents: vec![head],
         author: None,
+        committer: None,
         committer_date: None,
         message,
         // NGG-4248: no -m escape hatch here either.

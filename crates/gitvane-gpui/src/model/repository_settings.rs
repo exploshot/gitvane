@@ -14,7 +14,7 @@ use shared_types::{
     TrackerProjectLookupFailure, TrackerSource,
 };
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
-use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission, ToolPermissions};
+use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
 use crate::copy;
 use crate::element_ids;
@@ -96,6 +96,7 @@ pub enum RepositorySettingsAction {
     OpenAgentsDocs,
     Reviews(ReviewSettingsAction),
     SetToolPermission(ToolGroup, ToolPermission),
+    SetAgentNotes(bool),
 }
 
 super::enum_metadata! {
@@ -151,7 +152,7 @@ pub struct AgentAccessSettingsBody {
     pub current: Option<RepositoryAgentChoice>,
     pub loaded: bool,
     pub active_runs: usize,
-    pub tools: Option<ToolPermissions>,
+    pub tools: Option<AgentToolSettings>,
     pub tools_saving: bool,
 }
 
@@ -228,7 +229,7 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
-    tool_permissions: Option<ToolPermissions>,
+    tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,
     tool_permissions_revision: u64,
 }
@@ -249,20 +250,13 @@ pub fn agent_choice_label(choice: RepositoryAgentChoice) -> &'static str {
     }
 }
 
-fn provider_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
-        ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
-        ProviderKind::Forgejo => copy::REPO_SETTINGS_PROVIDER_FORGEJO,
-    }
-}
-
 fn integration_line(status: &RemoteIntegrationStatus) -> String {
     match status {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
-        RemoteIntegrationStatus::Unchecked(kind) => provider_label(*kind).to_owned(),
+        RemoteIntegrationStatus::Unchecked(kind) => copy::provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
-            [provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED].join(copy::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED]
+                .join(copy::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
             let connected = format!(
@@ -270,7 +264,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
                 copy::REPO_SETTINGS_CONNECTED_AS,
                 logins.join(copy::LIST_SEPARATOR)
             );
-            [provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
         }
     }
 }
@@ -453,7 +447,7 @@ impl RepositorySettingsModel {
         self.tool_permissions_revision
     }
 
-    pub fn load_tool_permissions(&mut self, revision: u64, permissions: ToolPermissions) {
+    pub fn load_tool_permissions(&mut self, revision: u64, permissions: AgentToolSettings) {
         if !self.tool_permissions_saving && self.tool_permissions_revision == revision {
             self.tool_permissions = Some(permissions);
         }
@@ -467,7 +461,7 @@ impl RepositorySettingsModel {
         true
     }
 
-    pub fn finish_tool_permission_save(&mut self, permissions: Option<ToolPermissions>) {
+    pub fn finish_tool_permission_save(&mut self, permissions: Option<AgentToolSettings>) {
         self.tool_permissions_saving = false;
         self.tool_permissions_revision += 1;
         if permissions.is_some() {

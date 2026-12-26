@@ -1,4 +1,7 @@
 use gitvane_core::stack_land::{StackLandApproval, StackLandRun, StackLandStop};
+use providers::contract::dto::ChangeRequestState;
+
+use crate::model::OpenPullRequest;
 
 use super::*;
 
@@ -158,6 +161,21 @@ impl RepositoryRuntime {
                 StackPlan::ContinueLanding(approval, stop) => {
                     let run = continue_landing(&session, path, *approval, stop, sink).await?;
                     return Ok(StackOutcome::Landed(Box::new(run)));
+                }
+                StackPlan::ReadLayer(preview, number) => {
+                    let request =
+                        stack_panel::read_land_layer(&session, path, *preview, number, sink)
+                            .await?;
+                    let observed = match request.state {
+                        ChangeRequestState::Open => OpenPullRequest::Open {
+                            head: request.head_oid,
+                            updated_at: Some(request.updated_at.epoch_seconds()),
+                        },
+                        ChangeRequestState::Merged
+                        | ChangeRequestState::Closed
+                        | ChangeRequestState::Locked => OpenPullRequest::Gone,
+                    };
+                    return Ok(StackOutcome::LayerRead(number, observed));
                 }
                 StackPlan::MarkMerged { stack_id, branch_name } => {
                     stack_panel::mark_layer_merged(&session, path, stack_id, branch_name, sink)

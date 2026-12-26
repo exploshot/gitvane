@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use shared_errors::{Error, Result};
+use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use workspace_runtime::code_notes::{
     CodeNoteDraft, CodeNoteEntry, CodeNoteIdentity, CodeNoteOverview,
 };
@@ -81,6 +81,7 @@ pub struct CodeNotesModel {
     failed: bool,
     identity: CodeNoteIdentity,
     dialog: Option<NotesDialog>,
+    refusal: Option<CredentialStoreUnavailableReason>,
     saves: u64,
 }
 
@@ -164,6 +165,15 @@ impl CodeNotesModel {
         let composer = target.map(|target| NoteComposer::new(target, String::new()));
         self.dialog = Some(NotesDialog { file, composer, confirming: None });
         self.failed = false;
+        self.refusal = None;
+    }
+
+    pub fn refuse(&mut self, refusal: Option<CredentialStoreUnavailableReason>) {
+        self.refusal = refusal;
+    }
+
+    pub fn refusal(&self) -> Option<CredentialStoreUnavailableReason> {
+        self.refusal
     }
 
     pub fn leave(&mut self, close: bool) {
@@ -204,7 +214,7 @@ impl CodeNotesModel {
     pub fn take_change(&mut self) -> Option<(u64, CodeNoteChange)> {
         let dialog = self.dialog.as_mut()?;
         let composer = dialog.composer.as_mut()?;
-        if composer.saving.is_some() || composer.text.trim().is_empty() {
+        if self.refusal.is_some() || composer.saving.is_some() || composer.text.trim().is_empty() {
             return None;
         }
         self.saves += 1;

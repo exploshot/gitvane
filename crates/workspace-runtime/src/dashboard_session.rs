@@ -23,6 +23,7 @@ use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_
 use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource, StatusMemo};
+use crate::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
@@ -102,11 +103,17 @@ pub struct ProviderAccounts {
     pub unavailable: Vec<store::ProviderProfileFailure>,
 }
 
+pub struct RemovedRecent {
+    pub entry: RecentRepositoryEntry,
+    pub answers_kept: Option<Error>,
+}
+
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
+    explain_answers: Option<ExplainAnswers>,
     gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
@@ -321,6 +328,7 @@ impl DashboardSession {
             scope,
             scheduler,
             services,
+            explain_answers: None,
             gate,
             profile,
             service,
@@ -336,6 +344,11 @@ impl DashboardSession {
 
     pub fn with_code_index(mut self, code_index: Arc<CodeIndexService>) -> Self {
         self.services.code_index = Some(code_index);
+        self
+    }
+
+    pub fn with_explain_answers(mut self, answers: ExplainAnswers) -> Self {
+        self.explain_answers = Some(answers);
         self
     }
 
@@ -890,7 +903,19 @@ impl DashboardSession {
         }
     }
 
-    pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
+    async fn forget_explain_answers(&self, path: &str) -> Result<()> {
+        let Some(answers) = self.explain_answers.clone() else { return Ok(()) };
+        let forgotten = ForgottenAnswers::Repository(path.to_owned());
+        run_blocking(SESSION_OPERATION, move || answers.forget(&forgotten)).await
+    }
+
+    pub async fn remove_recent(&self, path: &str) -> Result<RemovedRecent> {
+        let entry = self.remove_recent_entry(path).await?;
+        let answers_kept = self.forget_explain_answers(path).await.err();
+        Ok(RemovedRecent { entry, answers_kept })
+    }
+
+    async fn remove_recent_entry(&self, path: &str) -> Result<RecentRepositoryEntry> {
         if let Some(row) = self.service.snapshot().unrecorded(path) {
             return Ok(row.entry.clone());
         }

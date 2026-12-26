@@ -1761,3 +1761,17 @@ async fn a_queue_merge_the_provider_has_not_finished_showing_keeps_the_landing_w
     assert_eq!(merged.approval.queued, Some(FIRST_NUMBER));
     assert_eq!(provider.writes(), ["enqueue:11"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_preview_recognises_the_layer_already_in_the_queue() {
+    let (fixture, provider, store, _lost) = approved_queue_landing().await;
+    provider.queue.lock().unwrap().insert(FIRST_NUMBER, MergeQueueStanding::Queued { position: 1 });
+    let plan = stored_preview(&fixture, &provider, &store).await;
+    let path = plan.repository_identity.clone();
+    let rehearsal = rehearse_with_provider(&path, &plan, &provider).unwrap();
+    assert_eq!(rehearsal.queued, Some(FIRST_NUMBER));
+    let approval =
+        StackLandApproval { preview: plan, writes: rehearsal.writes, queued: rehearsal.queued };
+    confirm_listed_with_provider(&path, &store, approval, &provider, &Default::default()).unwrap();
+    assert_eq!(provider.writes(), ["enqueue:11"]);
+}

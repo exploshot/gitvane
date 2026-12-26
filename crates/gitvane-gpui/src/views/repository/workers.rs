@@ -16,7 +16,7 @@ use super::RepositoryView;
 use super::operations::push_note;
 use crate::atoms::dialog_panel;
 use crate::copy;
-use crate::jobs::{JobOutcome, track};
+use crate::jobs::JobOutcome;
 use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{
     WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel, scrim_modal,
@@ -160,17 +160,12 @@ impl RepositoryView {
     ) {
         let loading = remote.worker_profiles(endpoint);
         let (endpoint, key) = (endpoint.to_owned(), key.clone());
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_WORKER_PROFILES, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_worker_profiles(&endpoint, &key, outcome, cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_WORKER_PROFILES,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_worker_profiles(&endpoint, &key, outcome, cx),
+        );
     }
 
     fn apply_worker_profiles(
@@ -282,27 +277,23 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let checking = remote.worker_blocked(endpoint);
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CHECKING_WORKER_LEASES, checking, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(blocked) => view.workers.blocked = blocked,
-                        Err(error) => {
-                            view.workers.blocked = true;
-                            view.report_worker_error(copy::WORKER_LEASES_FAILED, &error, cx);
-                        }
+        self.spawn_tracked(
+            copy::JOB_CHECKING_WORKER_LEASES,
+            checking,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(blocked) => view.workers.blocked = blocked,
+                    Err(error) => {
+                        view.workers.blocked = true;
+                        view.report_worker_error(copy::WORKER_LEASES_FAILED, &error, cx);
                     }
-                    if view.workers.blocked {
-                        view.workers.profile_menu_open = false;
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+                if view.workers.blocked {
+                    view.workers.profile_menu_open = false;
+                }
+            },
+        );
     }
 
     fn worker_action(&mut self, action: WorkerAction, cx: &mut Context<Self>) {
@@ -359,16 +350,9 @@ impl RepositoryView {
         }
         let launching = remote.launch_worker(endpoint, profile_id.clone(), input);
         let endpoint = endpoint.to_owned();
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LAUNCHING_WORKER, launching, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_worker_launch(&remote, &endpoint, &key, &profile_id, outcome, cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::JOB_LAUNCHING_WORKER, launching, cx, move |view, outcome, cx| {
+            view.apply_worker_launch(&remote, &endpoint, &key, &profile_id, outcome, cx)
+        });
     }
 
     fn apply_worker_launch(

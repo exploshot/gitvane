@@ -942,6 +942,7 @@ ipc_refusal!(IpcBisectRefusal, BisectRejection {
     AlreadyRunning,
     NotRunning,
     CommitMoved,
+    NothingToTakeBack,
     LocalChanges { .. },
     WithoutCheckout,
     InvalidTerms,

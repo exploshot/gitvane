@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
     BranchRef, DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
-    PushOutcome, PushWarning,
+    PushOutcome, PushWarning, TAG_REF_PREFIX,
 };
 
 const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
@@ -14,7 +14,6 @@ const WORKTREE_NOTE_ON: &str = "; this worktree is on";
 const WORKTREE_HINT: &str = "hint: gv push";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const DELETE_TAG_TITLE: &str = "Deleted remote tag";
-const TAG_REF_PREFIX: &str = "refs/tags/";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 const LOCKS_UNCHECKED: &str = "could not check locks";
 const TRACKING_REF_STALE_WARNING: &str =

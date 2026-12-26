@@ -137,7 +137,7 @@ fn rows(host: &ContextHost, items: &MenuItems, on_action: &ContextHandler) -> Di
         let separator = item.separated.then(menu_separator);
         let row = reason_menu_row(
             context_item_id(item.command.slug()),
-            SharedString::from(item.label()),
+            SharedString::from(host.item_label(item)),
             item.reason.map(SharedString::from),
             item.checked.then(|| SharedString::from(copy::MENU_CHECK_MARK)).or(shortcut.clone()),
             item.command.danger(),

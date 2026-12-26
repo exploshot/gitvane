@@ -58,6 +58,8 @@ pub enum BisectCommand {
     Skip(BisectStep),
     #[command(about = "Go to the next commit to test")]
     Next(BisectStep),
+    #[command(about = "Take back the last answer and test that commit again")]
+    TakeBack(BisectStep),
     #[command(about = "Show bisect state, marks and result")]
     Log(BisectSelection),
     #[command(about = "End the bisect and remove our own worktree", after_help = STOP_NOTICE)]
@@ -146,6 +148,7 @@ pub async fn run(command: BisectCommand, target: &Target, mcp: bool) -> Result<O
         BisectCommand::Bad(args) => (args, BisectVerdict::Bad, "bisect.bad"),
         BisectCommand::Skip(args) => (args, BisectVerdict::Skip, "bisect.skip"),
         BisectCommand::Next(args) => (args, BisectVerdict::Next, "bisect.next"),
+        BisectCommand::TakeBack(args) => (args, BisectVerdict::TakeBack, "bisect.take-back"),
     };
     if mcp {
         super::git::confirmed(selection.yes)?;

@@ -48,11 +48,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
-    CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID,
-    COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
-    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
-    HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
+    CODE_SEARCH_SCOPE_ID, COMMIT_FILTER_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID,
+    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
+    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
+    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
+    HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN,
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID,
     REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
@@ -86,30 +86,31 @@ use crate::model::{
 use crate::model::{
     AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
     CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
-    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CommitSuggestionModel, CompareField,
-    CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ConflictsModel,
-    ContainsFilter, ContextAction, ContextIntent, ContextLoad, DependencyConfigDialog,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
-    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, ExplainModel, ExplainOutcome,
-    ExplainTarget, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
-    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
-    HighlightStep, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel,
-    IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
-    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PullRequestKey,
-    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
-    RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
-    StashCommand, StashDropPrompt, StashDropStep, StashPart, StashPreview, SwitchDialogState,
-    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
-    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CommitSuggestionModel, CompareBasis,
+    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
+    ConflictsModel, ContainsFilter, ContextAction, ContextIntent, ContextLoad,
+    DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect,
+    DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey,
+    ExplainModel, ExplainOutcome, ExplainTarget, FileLocation, FileState, FindScope, FindState,
+    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
+    GraphStatus, HighlightStep, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
+    InsightsModel, IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect,
+    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
+    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
+    OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind,
+    RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SavedRow, SectionStates,
+    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropPrompt,
+    StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu, TaskBase,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
+    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
+    log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id,
+    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
     with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
     worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
@@ -122,7 +123,7 @@ use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
     save_required_mutation,
 };
-use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
+use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout, TAG_REF_PREFIX};
 use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
@@ -141,7 +142,7 @@ use crate::organisms::{
     ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, ExplainModalAction,
     ExplainNavigate, FileText, FocusAction, GraphInsightsProps, HunkAction, HunkStepAction,
     InsightsClear, LayoutAction, LfsDownloadAction, LineAction, MenuHandler, ModeAction,
-    RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage,
+    RecoveryHandlers, RecoveryNotice, RefAct, Relation, SourceActions, SourceEditor, StashPage,
     ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
     WorktreeOpen, ai_help_consent_dialog, code_search_panel, commit_composer, commit_graph,
@@ -174,7 +175,6 @@ const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
 const COMPARE_OLD_REF_PICKER: &str = "compare-old-ref-picker";
 const COMPARE_NEW_REF_PICKER: &str = "compare-new-ref-picker";
-const COMPARE_TAG_REF_PREFIX: &str = "refs/tags/";
 const REPOSITORY_UNAVAILABLE_GROUP: &str = "repository-unavailable";
 const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -454,6 +454,7 @@ pub struct RepositoryView {
     shown_compare: Option<ShownCompare>,
     compare_file: Option<usize>,
     compare_files: CompareFiles,
+    compare_asked: Option<(String, String, Option<String>)>,
     card: CommitCard,
     issue_card: CommitCard,
     pill_card: CommitCard,
@@ -770,6 +771,7 @@ impl RepositoryView {
             shown_compare: None,
             compare_file: None,
             compare_files: CompareFiles::default(),
+            compare_asked: None,
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
             pill_card: CommitCard::default(),

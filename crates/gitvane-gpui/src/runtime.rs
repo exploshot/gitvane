@@ -2372,21 +2372,22 @@ async fn resolve_revision(
         .into_resolve_revision()
 }
 
-async fn history_range(
+async fn history_log(
     session: &Arc<DashboardSession>,
     path: PathBuf,
-    base: String,
-    head: String,
+    hidden_refs: Vec<String>,
+    positive_refs: Vec<String>,
+    filter: git_engine::LogFilter,
 ) -> Result<HistorySearchOutcome> {
     let operation = ReadOperation::LogPage {
         request: GraphPageRequest {
-            seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+            seed_filter: Some(GraphSeedFilter { hidden_refs, solo_ref: None }),
             pinned_sha: None,
             cursor: None,
             limit: HISTORY_RANGE_LIMIT,
         },
-        positive_refs: vec![head],
-        filter: git_engine::LogFilter::default(),
+        positive_refs,
+        filter,
         graph: false,
         oneline: false,
         cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,

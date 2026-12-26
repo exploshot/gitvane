@@ -6,7 +6,8 @@ use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_types::{
-    DeleteRemoteBranchRequest, DestructiveOperation, TagAnnotation, TagCreateRequest,
+    DeleteRemoteBranchRequest, DestructiveOperation, TAG_REF_PREFIX, TagAnnotation,
+    TagCreateRequest,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
@@ -19,7 +20,6 @@ const LIST_COMMAND: &str = "tag.list";
 const DELETE_COMMAND: &str = "tag.delete";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
-const TAG_REF_PREFIX: &str = "refs/tags/";
 const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
 const KEPT_AT_REMOTES: &str =
     "A remote that has this tag brings it back with the next fetch; --remote deletes it there too.";

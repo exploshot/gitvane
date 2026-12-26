@@ -71,7 +71,8 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
             match view.code_search.scope() {
                 FindScope::Commits => view.step_find(true, cx),
                 FindScope::Files => view.edit_file_search(cx),
-                FindScope::History => {
+                FindScope::History | FindScope::Filtered => {
+                    view.stop_file_search(cx);
                     view.code_search.clear();
                     cx.notify();
                 }
@@ -245,6 +246,7 @@ impl RepositoryView {
             FindScope::Commits => copy::HISTORY_FIND_PLACEHOLDER,
             FindScope::Files => copy::CODE_SEARCH_FILES_PLACEHOLDER,
             FindScope::History => copy::CODE_SEARCH_PLACEHOLDER,
+            FindScope::Filtered => copy::FILTER_SEARCH_PLACEHOLDER,
         };
         self.retitle_search(GRAPH_FIND_ID, Some(find_placeholder), window, cx);
         if let Some(search) = self.search_focus_pending.take().and_then(|id| self.searches.get(id))

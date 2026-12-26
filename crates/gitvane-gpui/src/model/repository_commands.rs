@@ -511,6 +511,11 @@ impl CommandsModel {
         &self.draft
     }
 
+    pub fn push_remote<'a>(&'a self, remotes: &'a [RemoteEntry]) -> Option<&'a str> {
+        let remembered = self.options.as_ref().and_then(|options| options.push_remote.as_deref());
+        default_remote_name(remotes, remembered)
+    }
+
     pub fn push_no_verify(&self) -> bool {
         self.push_no_verify
     }

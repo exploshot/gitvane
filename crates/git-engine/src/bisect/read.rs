@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
 use shared_errors::{BisectRejection, Error};
@@ -22,6 +22,9 @@ const BISECT_MARKER_CONTENT: &str = "gitvane-bisect-worktree\nformat: 1\n";
 
 const BISECT_START_FILE: &str = "BISECT_START";
 const BISECT_LOG_FILE: &str = "BISECT_LOG";
+const BISECT_REPLAY_FILE: &str = "GITVANE_BISECT_REPLAY";
+const LOG_COMMAND_PREFIX: &[u8] = b"git bisect ";
+const LOG_START_PREFIX: &[u8] = b"git bisect start";
 const BISECT_TERMS_FILE: &str = "BISECT_TERMS";
 const BISECT_NAMES_FILE: &str = "BISECT_NAMES";
 const BISECT_HEAD_FILE: &str = "BISECT_HEAD";
@@ -174,6 +177,22 @@ fn read_bounded_bisect_file(
         });
     }
     Ok(Some(buffer))
+}
+
+pub(super) fn write_replay_without_last_answer(repo: &Repository) -> Result<PathBuf, Error> {
+    let log = read_bounded_bisect_file(repo, BISECT_LOG_FILE, BISECT_LOG_MAX_BYTES)?
+        .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
+    let lines: Vec<&[u8]> = log.split_inclusive(|&byte| byte == b'\n').collect();
+    let last = lines
+        .iter()
+        .rposition(|line| {
+            line.starts_with(LOG_COMMAND_PREFIX) && !line.starts_with(LOG_START_PREFIX)
+        })
+        .ok_or(Error::Bisect { reason: BisectRejection::NothingToTakeBack })?;
+    let path = repo.path().join(BISECT_REPLAY_FILE);
+    std::fs::write(&path, lines[..last].concat())
+        .map_err(|error| Error::Git { operation: READ_OPERATION, detail: error.to_string() })?;
+    Ok(path)
 }
 
 pub(super) fn read_bisect_terms(repo: &Repository) -> Result<BisectTerms, Error> {

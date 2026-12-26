@@ -118,6 +118,7 @@ mod source_dialog;
 mod source_editor;
 mod space_dialog;
 mod space_settings;
+mod split_modal;
 mod stack;
 mod stash_page;
 mod status_bar;
@@ -329,6 +330,7 @@ pub use source_dialog::{clone_folder_note, source_dialog};
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use space_dialog::space_dialog;
 pub use space_settings::{space_link_group, space_link_offer, space_page};
+pub use split_modal::{SplitHandler, SplitModal, split_modal};
 pub use stack::{
     PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
     stack_panel,

@@ -87,30 +87,29 @@ use crate::model::{
     AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
     CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, CommitSuggestionModel, CompareBasis,
-    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ConflictsModel, ContainsFilter, ContextAction, ContextIntent, ContextLoad,
-    DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect,
-    DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey,
-    ExplainModel, ExplainOutcome, ExplainTarget, FileLocation, FileState, FindScope, FindState,
-    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
-    GraphStatus, HighlightStep, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
-    InsightsModel, IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect,
-    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
-    OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
-    PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind,
-    RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SavedRow, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropPrompt,
-    StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
-    log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id,
-    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ConflictsModel,
+    ContainsFilter, ContextAction, ContextIntent, ContextLoad, DependencyConfigDialog,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
+    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, ExplainModel, ExplainOutcome,
+    ExplainTarget, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
+    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    HighlightStep, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel,
+    IssuePill, IssuesModel, LfsDownloadTarget, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
+    OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PullRequestKey,
+    PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView,
+    RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
+    StashCommand, StashDropPrompt, StashDropStep, StashPart, StashPreview, SwitchDialogState,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
     with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
     worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
@@ -235,6 +234,8 @@ mod searches;
 mod settings;
 mod sidebar;
 mod sidebar_layout;
+mod split_changes;
+mod split_suggestion;
 mod stack;
 mod stack_plan;
 mod submodule_modal;
@@ -644,6 +645,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     discards_modal: discards_modal::DiscardsModalState,
+    split: split_changes::SplitDialog,
     code_notes: code_notes::CodeNotesState,
     issue_branch: Option<(workspace_runtime::mutations::MutationOperation, FocusHandle)>,
     submodule_modal: modal_focus::ModalFocus,
@@ -968,6 +970,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             discards_modal: discards_modal::DiscardsModalState::new(cx),
+            split: split_changes::SplitDialog::new(cx),
             code_notes: code_notes::CodeNotesState::new(cx),
             issue_branch: None,
             submodule_modal: modal_focus::ModalFocus::new(cx),
@@ -1244,6 +1247,7 @@ impl RepositoryView {
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.discards_modal_open()
+            || self.split_modal_open()
             || self.code_notes_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()

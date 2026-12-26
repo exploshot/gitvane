@@ -784,6 +784,10 @@ impl WorkingTreeModel {
             .collect()
     }
 
+    pub fn has_changes(&self) -> bool {
+        !self.source.is_empty()
+    }
+
     pub fn staged_count(&self) -> usize {
         self.source.iter().filter(|row| row.group == WorkingGroup::Staged).count()
     }

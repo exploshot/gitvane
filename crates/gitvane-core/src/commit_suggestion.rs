@@ -61,7 +61,7 @@ fn refused(reason: CommitSuggestionRefusal) -> Error {
     Error::CommitSuggestion { reason }
 }
 
-fn joined_message(title: &str, body: Option<&str>) -> String {
+pub fn joined_message(title: &str, body: Option<&str>) -> String {
     match body {
         Some(body) if !body.is_empty() => format!("{title}{PARAGRAPH_BREAK}{body}"),
         _ => title.to_owned(),
@@ -183,7 +183,7 @@ fn instruction(kind: CommitSuggestionHintKind) -> String {
     format!("{INSTRUCTION}{request}")
 }
 
-fn strip_fence(text: &str) -> &str {
+pub(crate) fn strip_fence(text: &str) -> &str {
     let trimmed = text.trim();
     let Some(after_open) = trimmed.strip_prefix(FENCE) else { return trimmed };
     let after_open =
@@ -198,7 +198,7 @@ fn strip_fence(text: &str) -> &str {
     }
 }
 
-fn strip_quotes(text: &str) -> &str {
+pub(crate) fn strip_quotes(text: &str) -> &str {
     let trimmed = text.trim();
     for quote in QUOTES {
         if let Some(inner) = trimmed.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote))
@@ -259,7 +259,12 @@ fn parse_suggested_message(raw: &str) -> Result<SuggestedCommitMessage> {
     }
     let title = title.ok_or(refused(MALFORMED))?;
     let body = body.into_iter().flatten().collect::<Vec<_>>().join("\n");
-    let message = clean_message(title, &without_trailers(strip_quotes(&body)), MALFORMED)?;
+    checked_message(title, &body)
+}
+
+pub(crate) fn checked_message(title: &str, body: &str) -> Result<SuggestedCommitMessage> {
+    const MALFORMED: CommitSuggestionRefusal = CommitSuggestionRefusal::AnswerMalformed;
+    let message = clean_message(title, &without_trailers(strip_quotes(body)), MALFORMED)?;
     if message.title.chars().count() > COMMIT_SUGGESTION_MAX_TITLE_CHARS
         || message.body.as_ref().is_some_and(|body| body.len() > COMMIT_SUGGESTION_MAX_BODY_BYTES)
     {
@@ -423,19 +428,20 @@ where
     Ok(staged_work(path, amend, &read).await?.basis)
 }
 
-pub async fn gather_commit_suggestion_material<E, F, Fut>(
+// The commit rules, the style and the earlier titles, as every suggestion
+// of a message sends them.
+pub(crate) async fn convention_material<E, F, Fut>(
     path: PathBuf,
-    request: CommitSuggestionMaterialRequest,
-    read: F,
-) -> std::result::Result<CommitSuggestionMaterial, E>
+    identity_email: Option<String>,
+    bindings: &[RepositoryTrackerBinding],
+    branch: Option<&str>,
+    read: &F,
+) -> std::result::Result<Vec<MaterialCandidate>, E>
 where
     E: From<Error>,
     F: Fn(PathBuf, ReadOperation) -> Fut,
     Fut: Future<Output = std::result::Result<ReadResult, E>>,
 {
-    let CommitSuggestionMaterialRequest { amend, identity_email, bindings, hint } = request;
-    let StagedWork { basis, target, amended } = staged_work(path.clone(), amend, &read).await?;
-    let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
     let rules = read(path.clone(), ReadOperation::CommitMessageRules {})
         .await?
         .into_commit_message_rules()?;
@@ -454,18 +460,37 @@ where
         .into_iter()
         .filter(|node| Some(&node.author.email) == identity_email.as_ref())
         .collect();
-    let ticket = basis
-        .branch
-        .as_deref()
-        .and_then(|branch| linked_issue(branch, &bindings, &insights.ticket_keys));
+    let ticket = branch.and_then(|branch| linked_issue(branch, bindings, &insights.ticket_keys));
+    let style = style_text(&insights, &own_commits, ticket.as_deref());
+    let titles = author_titles(&own_commits);
+    let notes = [(STYLE_ENTRY, style), (TITLES_ENTRY, titles)];
+    let mut material: Vec<_> = rules.into_iter().map(rule_candidate).collect();
+    material.extend(notes.into_iter().filter_map(|(entry, text)| text_candidate(entry, text)));
+    Ok(material)
+}
+
+pub async fn gather_commit_suggestion_material<E, F, Fut>(
+    path: PathBuf,
+    request: CommitSuggestionMaterialRequest,
+    read: F,
+) -> std::result::Result<CommitSuggestionMaterial, E>
+where
+    E: From<Error>,
+    F: Fn(PathBuf, ReadOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<ReadResult, E>>,
+{
+    let CommitSuggestionMaterialRequest { amend, identity_email, bindings, hint } = request;
+    let StagedWork { basis, target, amended } = staged_work(path.clone(), amend, &read).await?;
+    let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
+    let conventions =
+        convention_material(path, identity_email, &bindings, basis.branch.as_deref(), &read)
+            .await?;
 
     let former_paths = former_paths(&files);
     let mut material = material_from_diff(&files);
-    material.extend(rules.into_iter().map(rule_candidate));
+    material.extend(conventions);
     material.extend(
         [
-            (STYLE_ENTRY, Some(style_text(&insights, &own_commits, ticket.as_deref()))),
-            (TITLES_ENTRY, Some(author_titles(&own_commits))),
             (
                 AMENDED_ENTRY,
                 amended.map(|commit| joined_message(&commit.summary, commit.body.as_deref())),

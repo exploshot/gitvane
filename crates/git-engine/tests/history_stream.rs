@@ -212,3 +212,31 @@ fn a_renamed_file_adds_and_deletes_no_lines() {
     let churn = git_engine::commit_churn(&snapshot, &nodes, || Ok(())).unwrap();
     assert_eq!(churn, vec![(0, 0)]);
 }
+
+#[test]
+fn a_move_of_more_files_than_are_compared_still_finds_the_exact_renames() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_str().unwrap();
+    let repository = git2::Repository::init(path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    let blobs = (0..1_001)
+        .map(|number| repository.blob(format!("file {number}\n").as_bytes()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(blobs.len() > 1_000);
+    for message in ["old", "new"] {
+        let mut builder = repository.treebuilder(None).unwrap();
+        for (number, blob) in blobs.iter().enumerate() {
+            builder.insert(format!("{message}-{number}"), *blob, 0o100_644).unwrap();
+        }
+        let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+        let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents = parent.iter().collect::<Vec<_>>();
+        repository.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).unwrap();
+    }
+    let snapshot = capture_commit_history_snapshot(path, None, || Ok(())).unwrap();
+    let mut nodes = git_engine::get_commit_graph(path).unwrap();
+    nodes.retain(|node| node.summary == "new");
+    assert_eq!(nodes.len(), 1);
+    let churn = git_engine::commit_churn(&snapshot, &nodes, || Ok(())).unwrap();
+    assert_eq!(churn, vec![(0, 0)]);
+}

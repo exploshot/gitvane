@@ -4,7 +4,6 @@ export PATH
 umask 077
 mode_mask=4095
 fail() { exit 125; }
-git_missing_exit=71
 safe_path() {
     case "$1" in /?*) ;; *) fail ;; esac
     case "$1" in *[!a-zA-Z0-9/._-]*|*//*|*/./*|*/../*|*/.|*/..|*/) fail ;; esac

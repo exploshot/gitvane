@@ -105,7 +105,11 @@ impl RunServices {
                         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                             recovery_refused = true
                         }
-                        Err(error) => return Err(error),
+                        Err(error @ Error::AgentRun { .. }) => return Err(error),
+                        Err(error) => {
+                            tracing::warn!(%error, "an agent worktree could not be recovered");
+                            unavailable = true;
+                        }
                     }
                 }
                 let recovery_runner =

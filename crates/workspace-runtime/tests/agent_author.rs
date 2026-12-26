@@ -22,6 +22,7 @@ use workspace_runtime::agent_author::AuthorArtifactUnavailableReason;
 use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_author::AuthorPublishRefusal;
 use workspace_runtime::agent_author::REVISION_AUTHOR_PREFIX;
+use workspace_runtime::agent_author::author_artifact;
 use workspace_runtime::agent_author::authored_pull_request;
 use workspace_runtime::agent_author::publish_author_artifact;
 use workspace_runtime::agent_author::publish_author_run;
@@ -237,5 +238,33 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
         AuthorPublishOutcome::Unavailable {
             reason: AuthorArtifactUnavailableReason::WorktreeMissing,
         },
+    );
+}
+
+#[test]
+fn an_unreadable_worktree_is_not_reported_as_changed() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().canonicalize().expect("canonical").join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let repository_path = path.to_str().expect("repository path");
+    let mut run = record(format!("author:{base}:Review"), RunState::Completed);
+    let identity = git_engine::create_agent_worktree(
+        repository_path,
+        run.run.run_id,
+        WorktreeId::from_bytes([2; 16]),
+    )
+    .expect("agent worktree");
+    let checkout = Repository::open(&identity.canonical_path).expect("worktree repository");
+    std::fs::write(checkout.path().join("index"), "broken").expect("damaged index");
+    run.run.repository_id = identity.repository_id;
+    run.run.worktree_path = identity.canonical_path.to_str().map(str::to_owned);
+    run.worktree_admin_identity = Some(identity.admin_identity);
+
+    let artifact = author_artifact(repository_path, &run).expect("artifact");
+
+    assert_eq!(
+        artifact,
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::Unreadable }
     );
 }

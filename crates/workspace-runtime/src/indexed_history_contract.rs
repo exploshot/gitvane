@@ -367,6 +367,7 @@ impl ReadOperation {
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
             | Self::Subtrees { .. }
+            | Self::ListSplitBlocks {}
             | Self::CommitIdentity { .. }
             | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
@@ -912,6 +913,7 @@ impl ReadResult {
                             && hit.text.len() <= MAX_CODE_HIT_TEXT_BYTES
                     })
             }
+            (Self::ListSplitBlocks(value), ReadOperation::ListSplitBlocks {}) => value.is_valid(),
             (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {}) => true,
             (Self::ReadObject(read), ReadOperation::ReadObject { .. }) => {
                 OBJECT_KINDS.contains(&read.kind.as_str())

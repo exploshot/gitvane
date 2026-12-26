@@ -322,10 +322,14 @@ impl AppShell {
             }
             NotificationTarget::AgentRun { repository, run_id } => {
                 let repository = PathBuf::from(repository);
-                if self.tabs.index_of_path(&repository).is_none() {
-                    self.open_repository(repository.clone(), cx);
+                if self.tabs.index_of_path(&repository).is_some() {
+                    self.open_agent_run(&repository, run_id, None, cx);
+                } else {
+                    let opened = repository.clone();
+                    self.open_checked_repository(repository, cx, move |shell, cx| {
+                        shell.open_agent_run(&opened, run_id, None, cx)
+                    });
                 }
-                self.open_agent_run(&repository, run_id, None, cx);
             }
             NotificationTarget::Programme { multiplan_id } => {
                 self.update_pull_requests(cx, |panel, cx| panel.open_programme(&multiplan_id, cx));
@@ -339,8 +343,8 @@ impl AppShell {
                     common.clone(),
                     copy::NOTIFICATION_OPEN_FAILED,
                     move |shell, tab, cx| match tab {
-                        Some(tab) => shell.open_repository(tab, cx),
-                        None => shell.open_repository(common, cx),
+                        Some(tab) => shell.open_checked_repository(tab, cx, |_, _| {}),
+                        None => shell.open_checked_repository(common, cx, |_, _| {}),
                     },
                     cx,
                 );

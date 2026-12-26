@@ -15,7 +15,6 @@ GitVane is pre-release: the packages are `0.1.0` beta versions. Test builds are 
 - Linux: the package is an x86_64 Debian `.deb` without `gv`; there is no AppImage.
 - Updates: only macOS installs them from the app. Releases are not signed yet.
 - Git LFS with a custom transfer program, SSH-only transfer or a Negotiate or NTLM sign-in works only through your own `pre-push` hook that calls `git lfs`.
-- Parts of GitVane, commit, merge and rebase among them, still run the `git` program, so Git has to be installed.
 - Hosted sign-in and remote repositories over SSH are not yet checked against every host in a release test.
 - GitLab browser sign-in on macOS needs an app link handler that the macOS bundle does not declare yet. Use a token there.
 - Agents are experimental and change often. A microVM needs hardware virtualization.
@@ -34,7 +33,7 @@ shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
 
 ### macOS
 
-Requires Apple silicon, macOS 13.0 or later and Git (`xcode-select --install`).
+Requires Apple silicon and macOS 13.0 or later.
 
 The app has an ad hoc signature only, not one from Apple, so macOS 15 and later block it:
 
@@ -49,7 +48,7 @@ macOS asks for this again after every update you install by hand. Do it only for
 Requires x86_64, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. Tested on Ubuntu 24.04.
 
 ```sh
-sudo apt install git ./gitvane_*_amd64.deb
+sudo apt install ./gitvane_*_amd64.deb
 ```
 
 Add `--reinstall` if `apt` says that the same version is already installed.

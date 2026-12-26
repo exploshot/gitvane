@@ -229,6 +229,8 @@ mod shortcuts;
 mod source_open_split;
 #[path = "../space_dialog.rs"]
 mod space_dialog;
+#[path = "../split_model.rs"]
+mod split_model;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
 #[path = "../stack_land_view.rs"]

@@ -157,8 +157,11 @@ pub async fn leave_out_ignored_or_unreadable_blocking(
 
 fn rename_note(file: &DiffFile) -> Option<String> {
     let (old, new) = (file.old_path.as_deref()?, file.new_path.as_deref()?);
-    matches!(file.status, DiffFileStatus::Renamed)
-        .then(|| format!("renamed {old}{RENAME_ARROW}{new}"))
+    matches!(file.status, DiffFileStatus::Renamed).then(|| renamed_line(old, new))
+}
+
+pub(crate) fn renamed_line(old: &str, new: &str) -> String {
+    format!("renamed {old}{RENAME_ARROW}{new}")
 }
 
 fn rendered_hunks(file: &DiffFile) -> String {
@@ -454,10 +457,13 @@ pub async fn list_ai_help_models(
     list_models(&service.address, key.as_ref(), &mut cancel).await
 }
 
-// see NGG-4382
+// see NGG-4382 and NGG-4381: a yes counts only for the text it was given to
+const HISTORY_TEXT_VERSION: u8 = 2;
+
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum ConsentKey {
+    Worded(String, String, Option<AccountId>, AiHelpConsentScope, u8),
     Wider(String, String, Option<AccountId>, AiHelpConsentScope),
     StagedChanges(String, String, Option<AccountId>),
 }
@@ -471,9 +477,21 @@ fn consent_key(
     let (address, model) = (service.address.clone(), model.to_owned());
     let key = match scope {
         AiHelpConsentScope::StagedChanges => ConsentKey::StagedChanges(address, model, account),
-        AiHelpConsentScope::History => ConsentKey::Wider(address, model, account, scope),
+        AiHelpConsentScope::History => {
+            ConsentKey::Worded(address, model, account, scope, HISTORY_TEXT_VERSION)
+        }
     };
-    serde_json::to_string(&key).map_err(|error| Error::Validation { reason: error.to_string() })
+    encoded_key(&key)
+}
+
+fn former_history_key(service: &AiHelpServiceIdentity, model: &str) -> Result<String> {
+    let account = service.account.as_ref().map(|account| account.id.clone());
+    let (address, model) = (service.address.clone(), model.to_owned());
+    encoded_key(&ConsentKey::Wider(address, model, account, AiHelpConsentScope::History))
+}
+
+fn encoded_key(key: &ConsentKey) -> Result<String> {
+    serde_json::to_string(key).map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,14 +561,15 @@ fn consent_state(
     scope: AiHelpConsentScope,
 ) -> Result<AiHelpConsentState> {
     let identity = clone.identity()?;
-    let answer = |scope| {
-        let key = consent_key(service, model, scope)?;
-        store::get_ai_help_consent(store, &clone.directory, identity, &key)
-    };
-    let answered = match answer(scope)? {
-        None => answer(AiHelpConsentScope::StagedChanges)?.filter(|granted| !granted),
-        answered => answered,
-    };
+    let stored = |key: String| store::get_ai_help_consent(store, &clone.directory, identity, &key);
+    let mut answered = stored(consent_key(service, model, scope)?)?;
+    if answered.is_none() && scope == AiHelpConsentScope::History {
+        answered = stored(former_history_key(service, model)?)?.filter(|granted| !granted);
+    }
+    if answered.is_none() {
+        let narrower = consent_key(service, model, AiHelpConsentScope::StagedChanges)?;
+        answered = stored(narrower)?.filter(|granted| !granted);
+    }
     match answered {
         Some(true) => Ok(AiHelpConsentState::Granted),
         Some(false) => Ok(AiHelpConsentState::Declined),
@@ -690,11 +709,13 @@ fn consent_record(
     id: String,
     repository_directory: String,
     stored: StoredAiHelpConsent,
-) -> Result<AiHelpConsentRecord> {
+) -> Result<Option<AiHelpConsentRecord>> {
     let key: ConsentKey = serde_json::from_str(&stored.service_identity)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let (address, model, account, scope) = match key {
-        ConsentKey::Wider(address, model, account, scope) => (address, model, account, scope),
+        ConsentKey::Wider(..) if stored.granted => return Ok(None),
+        ConsentKey::Worded(address, model, account, scope, _)
+        | ConsentKey::Wider(address, model, account, scope) => (address, model, account, scope),
         ConsentKey::StagedChanges(address, model, account) => {
             (address, model, account, AiHelpConsentScope::StagedChanges)
         }
@@ -703,7 +724,7 @@ fn consent_record(
         .iter()
         .find(|profile| Some(&profile.id) == account.as_ref())
         .map(|profile| profile.label.clone());
-    Ok(AiHelpConsentRecord {
+    Ok(Some(AiHelpConsentRecord {
         id,
         made_for: consent_clone(&repository_directory, &stored.directory_identity),
         repository_directory,
@@ -713,7 +734,7 @@ fn consent_record(
         set_at_ms: stored.set_at_ms,
         granted: stored.granted,
         scope,
-    })
+    }))
 }
 
 pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<AiHelpConsents> {
@@ -728,7 +749,7 @@ pub async fn list_ai_help_consents(store: Arc<SqlStore>) -> Result<AiHelpConsent
                 consent_record(registry.accounts(), id.clone(), directory, consent?)
             });
             match record {
-                Ok(record) => consents.readable.push(record),
+                Ok(record) => consents.readable.extend(record),
                 Err(error) => consents.unreadable.push(UnreadableAiHelpConsent {
                     id,
                     repository_directory: known_directory,

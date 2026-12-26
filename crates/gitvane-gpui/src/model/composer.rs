@@ -41,6 +41,20 @@ pub enum ComposerRefusal {
     Busy,
 }
 
+impl ComposerRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
+            Self::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
+            Self::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
+            Self::AuthorIncomplete => copy::COMPOSER_AUTHOR_INCOMPLETE,
+            Self::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
+            Self::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
+            Self::Busy => copy::COMPOSER_BUSY,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmendState {
     Off,
@@ -194,7 +208,10 @@ impl ComposerModel {
         self.author_typed = false;
     }
 
-    fn author(&self, identity: Option<&CommitIdentity>) -> Result<CommitIdentity, ComposerRefusal> {
+    pub(crate) fn author(
+        &self,
+        identity: Option<&CommitIdentity>,
+    ) -> Result<CommitIdentity, ComposerRefusal> {
         if !self.author_editing
             && let Some(identity) = identity
         {

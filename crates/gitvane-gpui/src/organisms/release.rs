@@ -4,8 +4,8 @@ use gpui::{Div, Stateful};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, action_press, action_press_if, button,
-    muted_text, secondary_button, section_title, text_action, toggle,
+    ActionHandler, ButtonKind, IconName, action_press, action_press_if, button, muted_text,
+    section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -56,7 +56,7 @@ fn entry_row(
     )
 }
 
-fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div {
+fn report_sections(report: &ChangelogReport, linking: bool, on_action: &ReleaseHandler) -> Div {
     layout::column(layout::NORMAL)
         .children(report.groups.is_empty().then(|| {
             icon_empty_state(IconName::Clock, copy::RELEASE_EMPTY, RELEASE_EMPTY_SELECTOR)
@@ -84,20 +84,27 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
         }))
         .child(
             layout::row(layout::NORMAL)
-                .child(secondary_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     RELEASE_COPY_ID,
                     copy::RELEASE_COPY,
-                    action_click(on_action, ReleaseAction::Copy),
+                    action_press_if(!linking, on_action, ReleaseAction::Copy),
                 ))
-                .child(secondary_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     RELEASE_EXPORT_ID,
                     copy::RELEASE_EXPORT,
-                    action_click(on_action, ReleaseAction::Export),
-                )),
+                    action_press_if(!linking, on_action, ReleaseAction::Export),
+                ))
+                .children(linking.then(|| muted_text(copy::RELEASE_LINKING))),
         )
 }
 
-pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Stateful<Div> {
+pub fn release_panel(
+    model: &ReleaseModel,
+    linking: bool,
+    on_action: &ReleaseHandler,
+) -> Stateful<Div> {
     let range = model.tags().filter(|tags| tags.len() >= RELEASE_MINIMUM_TAGS);
     panel_frame(RELEASE_PANEL_SELECTOR)
         .id(RELEASE_PANEL_SELECTOR)
@@ -131,5 +138,5 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
             copy::RELEASE_BUILD,
             action_press_if(range.is_some() && !model.building(), on_action, ReleaseAction::Build),
         ))
-        .children(model.report().map(|report| report_sections(report, on_action)))
+        .children(model.report().map(|report| report_sections(report, linking, on_action)))
 }

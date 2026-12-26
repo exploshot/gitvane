@@ -262,6 +262,8 @@ mod space_admin;
 mod space_programmes;
 #[path = "../space_sync.rs"]
 mod space_sync;
+#[path = "../split_changes.rs"]
+mod split_changes;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
 #[path = "../status_cache.rs"]

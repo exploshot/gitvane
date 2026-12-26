@@ -1002,6 +1002,8 @@ define_error_codes! {
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::MergeInProgress } => "commit_suggestion_merge_in_progress", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::NoCommitToAmend } => "commit_suggestion_no_commit_to_amend", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::PreviousSuggestionMalformed } => "commit_suggestion_previous_malformed", InvalidInput,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::SplitAnswerUnusable } => "commit_suggestion_split_answer_unusable", Refused,
+    Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::SplitChangesMoved } => "commit_suggestion_split_changes_moved", Refused,
     Error::CommitSuggestion { .. } => "commit_suggestion_refused", Refused,
     Error::Explain { reason: crate::ExplainRefusal::RemoteWorkspaceUnsupported } => "explain_remote_workspace_unsupported", Refused,
     Error::Explain { reason: crate::ExplainRefusal::NothingToExplain } => "explain_nothing_to_explain", Refused,

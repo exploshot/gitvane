@@ -334,11 +334,11 @@ fn stage(
     }
 }
 
-fn revision(repo: &Repository, entry: &UndoEntry) -> Result<Oid, Error> {
+pub(super) fn revision(repo: &Repository, entry: &UndoEntry) -> Result<Oid, Error> {
     let previous = repo.find_commit(entry.oid).map_err(git_error)?;
     let signature =
         git2::Signature::now(super::SIGNATURE_NAME, super::SIGNATURE_EMAIL).map_err(git_error)?;
-    let tree = empty_tree(repo)?;
+    let tree = super::entry_tree(repo, &entry.message)?;
     let text = serde_json::to_string(&entry.message)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let refs: Vec<_> = entry
@@ -577,6 +577,9 @@ fn apply(
         return Err(rejected(UndoRejection::EntryChanged));
     }
     require_objects(&repo, &entry.message)?;
+    if !redo {
+        super::split::settle(&repo, &mut entry.message)?;
+    }
     for tracked in &entry.message.refs {
         require_ref(&repo, &tracked.name, expected(tracked, redo))?;
     }
@@ -651,16 +654,21 @@ fn apply(
     if move_files && source.is_some() && destination.is_none() {
         return Err(unsupported(UNBORN_DESTINATION));
     }
-    let mut checkout = match stash.as_ref().and_then(|stash| stash.saved) {
-        Some(stash) => checkout::Checkout::prepare_stash(&repo, stash, redo)?,
-        None => checkout::Checkout::prepare(
-            &repo,
-            source,
-            destination,
-            move_files,
-            mixed,
-            redo && entry.message.kind == UndoKind::ResetHard,
-        )?,
+    let mut checkout = if let Some(split) = &entry.message.split {
+        let target = if redo { &split.index_after } else { &split.index_before }.as_deref();
+        checkout::Checkout::prepare_saved_index(&repo, &split.trees, target)?
+    } else {
+        match stash.as_ref().and_then(|stash| stash.saved) {
+            Some(stash) => checkout::Checkout::prepare_stash(&repo, stash, redo)?,
+            None => checkout::Checkout::prepare(
+                &repo,
+                source,
+                destination,
+                move_files,
+                mixed,
+                redo && entry.message.kind == UndoKind::ResetHard,
+            )?,
+        }
     };
     if mixed {
         warnings.push(MIXED_WARNING.to_owned());

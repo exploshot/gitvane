@@ -199,6 +199,7 @@ mod sidebar_layout;
 mod source_dialog;
 mod source_edit;
 mod spaces;
+mod split_changes;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
@@ -268,7 +269,7 @@ pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
-pub use ai_help_flow::{AskPhase, AskRun, AskStep};
+pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,
@@ -734,6 +735,7 @@ pub use spaces::{
     SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
     SpacesModel,
 };
+pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,

@@ -57,6 +57,7 @@ pub fn mutation_request(operation: &MutationOperation) -> Result<RepositoryOpera
         | MutationOperation::StagePathspec { .. }
         | MutationOperation::StageHunk { .. }
         | MutationOperation::UnstageHunk { .. }
+        | MutationOperation::CreateSplitCommits { .. }
         | MutationOperation::CreateCommit { .. }
         | MutationOperation::AmendCommit { .. } => {
             Ok(RepositoryOperation::Mutation(operation.clone()))

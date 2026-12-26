@@ -139,6 +139,8 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../network_startup.rs"]
 mod network_startup;
+#[path = "../no_git_binary.rs"]
+mod no_git_binary;
 #[path = "../../../store/tests/support/record_seed.rs"]
 mod record_seed;
 #[path = "../review_auto.rs"]
@@ -146,6 +148,8 @@ mod review_auto;
 #[cfg(unix)]
 #[path = "../unit/review_local.rs"]
 mod review_local_binding;
+#[path = "../split_changes.rs"]
+mod split_changes;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gv");
 #[path = "../parity_1859.rs"]
 mod parity_1859;

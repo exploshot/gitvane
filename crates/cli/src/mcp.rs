@@ -102,6 +102,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "ci.start",
     "ci.cancel",
     "ci.rerun",
+    "split",
+    "split.create",
     "bisect.stop",
     "bisect.run",
     "undo",

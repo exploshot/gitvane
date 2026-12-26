@@ -13,6 +13,7 @@ pub use ai_help::{
 };
 pub mod automatic_review;
 mod merge_recovery;
+pub mod split_changes;
 pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 
 pub use account_registry::{

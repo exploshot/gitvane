@@ -54,7 +54,7 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         TagCommand::List => {
             let result = target.read(ReadOperation::Tags {}).await?;
             expect_read!(&result, Tags(tags), LIST_COMMAND);
-            let truncated = tags.len() == git_engine::TAG_LIST_LIMIT;
+            let truncated = tags.len() > git_engine::TAG_LIST_LIMIT;
             let output = Output::new(LIST_COMMAND, &result, views::tags(tags))?;
             Ok(output.with_warning(truncated.then(|| git_engine::TAGS_TRUNCATED_NOTICE.to_owned())))
         }
@@ -97,7 +97,14 @@ async fn delete(
         None => KEPT_AT_REMOTES.to_owned(),
     };
     let loss = loss_text(target, DestructiveOperation::DeleteTag { name: name.clone() }).await;
-    let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
+    let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await.map_err(
+        |failure| match failure {
+            Failure::Local(error) => {
+                Failure::LocalWithWarning { error: Box::new(error), warning: note.clone() }
+            }
+            other => other,
+        },
+    )?;
     expect_mutation!(&result, DeleteTag(_), DELETE_COMMAND);
     let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
     Ok(output.with_warning(Some(format!("{loss}\n{note}"))))

@@ -1,3 +1,8 @@
+mod split_changes;
+pub use split_changes::{
+    SplitFileText, create_split_commits, list_split_blocks, read_split_texts, refuse_split_markers,
+    split_block_header,
+};
 mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;

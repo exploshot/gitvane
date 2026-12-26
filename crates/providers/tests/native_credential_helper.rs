@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -410,6 +411,45 @@ fn parallel_saves_keep_every_login() {
     assert_eq!(lines, users.map(|user| format!("https://{user}:one@example.test")));
 }
 
+fn break_the_cache_program(directory: &Path) {
+    let program = directory.join("git-credential-cache");
+    std::fs::write(&program, "#!/bin/sh\nexit 128\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    unsafe { std::env::set_var("GIT_EXEC_PATH", directory) };
+}
+
+#[test]
+fn a_running_cache_daemon_is_spoken_to_without_git() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    break_the_cache_program(&fixture.root);
+    std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = fixture.root.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let daemon = std::thread::spawn(move || {
+        ["username=ann\npassword=one\n", ""].map(|answer| {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            client.read_to_string(&mut request).unwrap();
+            client.write_all(answer.as_bytes()).unwrap();
+            request
+        })
+    });
+    let helper = format!("cache --timeout 1k --socket {}", socket.display());
+    let source = fixture.source(&[&helper]);
+    let found = login_of(source.credential(&request_for(HOST_URL)));
+    assert_eq!(found.as_deref(), Some("ann:one"));
+    source.finish(true).unwrap();
+    let [get, store] = daemon.join().unwrap();
+    assert!(get.starts_with("action=get\ntimeout=1024\n"), "{get}");
+    assert!(get.contains("host=example.test\n"), "{get}");
+    assert!(store.starts_with("action=store\n"), "{store}");
+    assert!(store.contains("password=one\n"), "{store}");
+}
+
 #[test]
 fn a_cache_helper_that_cannot_start_leaves_the_login_in_memory_until_the_timeout() {
     let temp = tempfile::tempdir().unwrap();
@@ -421,15 +461,15 @@ fn a_cache_helper_that_cannot_start_leaves_the_login_in_memory_until_the_timeout
     std::fs::create_dir(&programs).unwrap();
     std::fs::write(programs.join("git-credential-cache"), "").unwrap();
     unsafe { std::env::set_var("GIT_EXEC_PATH", &programs) };
-    let long = "cache --timeout 1k --socket long";
-    fixture.save(long, HOST_URL, "ann:one");
-    fixture.save(long, HOST_URL, "bob:two");
-    assert_eq!(fixture.login(long, HOST_URL).as_deref(), Some("ann:one"));
+    let long = format!("cache --timeout 1k --socket {}", fixture.root.join("absent").display());
+    fixture.save(&long, HOST_URL, "ann:one");
+    fixture.save(&long, HOST_URL, "bob:two");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("ann:one"));
     assert_eq!(fixture.login("cache", HOST_URL), None);
-    fixture.refuse(long, HOST_URL, "ann:another");
-    assert_eq!(fixture.login(long, HOST_URL).as_deref(), Some("ann:one"));
-    fixture.refuse(long, HOST_URL, "ann:one");
-    assert_eq!(fixture.login(long, HOST_URL).as_deref(), Some("bob:two"));
+    fixture.refuse(&long, HOST_URL, "ann:another");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("ann:one"));
+    fixture.refuse(&long, HOST_URL, "ann:one");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("bob:two"));
 
     fixture.save("cache --timeout 0", HOST_URL, "ann:one");
     assert_eq!(fixture.login("cache", HOST_URL), None);
@@ -453,6 +493,48 @@ fn a_cache_helper_without_its_daemon_leaves_the_login_in_memory() {
     assert_eq!(fixture.login("cache", HOST_URL).as_deref(), Some("ann:one"));
     fixture.refuse("cache", HOST_URL, "ann:one");
     assert_eq!(fixture.login("cache", HOST_URL), None);
+}
+
+#[test]
+fn a_socket_in_a_folder_others_can_write_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    break_the_cache_program(&fixture.root);
+    let folder = fixture.root.join("open");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let socket = folder.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let helper = format!("cache --socket {}", socket.display());
+    assert_eq!(failure_of(&fixture.source(&[&helper])), CredentialHelperFailure::Failed);
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn a_cache_daemon_that_dribbles_its_answer_has_one_time_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    break_the_cache_program(&fixture.root);
+    std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = fixture.root.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        while client.write_all(b"x").is_ok() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    let helper = format!("cache --socket {}", socket.display());
+    let started = std::time::Instant::now();
+    assert_eq!(failure_of(&fixture.source(&[&helper])), CredentialHelperFailure::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 struct CacheDaemon<'a>(&'a Fixture);

@@ -140,7 +140,11 @@ impl RepositoryView {
     }
 
     fn cancel_discard_prompt(&mut self, cx: &mut Context<Self>) {
-        self.discard_prompt = None;
+        if let Some(prompt) = self.discard_prompt.take()
+            && self.discard_prompt_checkout_current(&prompt)
+        {
+            self.reopen_split(&prompt);
+        }
         cx.notify();
     }
 

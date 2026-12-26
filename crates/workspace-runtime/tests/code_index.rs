@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{
-    CodeIndexReport, CodeIndexService, CodeSearchReport, holds_config_secret, secret_lines,
+    CodeIndexReport, CodeIndexService, CodeSearchReport, holds_config_secret, is_secret_path,
+    secret_lines,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -301,4 +302,9 @@ async fn a_definition_ranks_before_files_that_mention_it() {
     fixture.build().await;
     assert_eq!(fixture.paths("commit graph").await, ["graph.rs", "caller.rs"]);
     assert_eq!(fixture.paths("loadCommitGraph").await, ["graph.rs", "caller.rs"]);
+}
+
+#[test]
+fn a_secret_file_under_a_folder_name_that_is_not_utf8_stays_secret() {
+    assert!(is_secret_path("git-raw-path:ff2f2e656e76"));
 }

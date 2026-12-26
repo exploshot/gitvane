@@ -277,6 +277,46 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
 }
 
 #[tokio::test]
+async fn an_orphan_that_is_no_longer_a_repository_does_not_stop_reconciliation() {
+    let fixture = fixture().await;
+    let queued = queued_run(&fixture).await;
+    let run_id = queued.run.run_id;
+    apply_transition(&fixture.store, &queued, &released_lease(&fixture, run_id)).await;
+    let worktree_id = WorktreeId::generate().expect("worktree ID");
+    let orphan = git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+        .expect("orphan worktree");
+    let elsewhere = tempfile::tempdir().expect("plain folder");
+    let pointer = format!("gitdir: {}\n", elsewhere.path().display());
+    std::fs::write(orphan.canonical_path.join(".git"), pointer).expect("broken pointer");
+
+    assert_blocked_as_changed(&fixture, run_id).await;
+}
+
+#[tokio::test]
+async fn a_run_cancelled_before_its_worktree_was_adopted_keeps_it_listed() {
+    let fixture = fixture().await;
+    let queued = queued_run(&fixture).await;
+    let run_id = queued.run.run_id;
+    let lease = released_lease(&fixture, run_id);
+    let prepared = apply_transition(&fixture.store, &queued, &lease).await;
+    let worktree_id = WorktreeId::generate().expect("worktree ID");
+    git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+        .expect("orphan worktree");
+    let cancelling =
+        apply_transition(&fixture.store, &prepared, &RunTransition::CancelRequested).await;
+    let cancelled = RunTransition::confirmed_cancellation(&cancelling.run);
+    apply_transition(&fixture.store, &cancelling, &cancelled).await;
+
+    let kept = fixture
+        .services
+        .kept_worktrees(repository_path(&fixture).to_owned())
+        .await
+        .expect("kept worktrees");
+
+    assert!(kept.iter().any(|row| row.run_id == run_id), "{kept:?}");
+}
+
+#[tokio::test]
 async fn the_clean_worktree_of_a_lost_automatic_review_is_removed() {
     let fixture = fixture().await;
     let task = AutomaticReviewTask {
@@ -514,6 +554,26 @@ async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert_eq!(bus.run_mailboxes(run_id).await.expect("unchanged mailboxes"), before);
+}
+
+#[tokio::test]
+async fn an_unreadable_kept_worktree_is_still_listed_with_its_reason() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+    let record = apply_transition(&fixture.store, &record, &RunTransition::Completed).await;
+    let retain = RunTransition::Cleanup(WorktreeDisposition::RetainedDirty);
+    apply_transition(&fixture.store, &record, &retain).await;
+    let repository = git2::Repository::open(&checkout).expect("worktree repository");
+    std::fs::write(repository.path().join("index"), "broken").expect("damaged index");
+
+    let kept = fixture
+        .services
+        .kept_worktrees(repository_path(&fixture).to_owned())
+        .await
+        .expect("kept worktrees");
+
+    assert_eq!(kept.len(), 1);
+    assert!(kept.iter().all(|row| row.holds.is_err()), "{kept:?}");
 }
 
 #[tokio::test]

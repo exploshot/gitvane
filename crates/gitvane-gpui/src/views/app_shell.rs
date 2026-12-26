@@ -455,7 +455,7 @@ impl AppShell {
             }
             DashboardEvent::ForeignOwner { requested, refused, owner, trust } => {
                 let (refused, owner, trust) = (refused.clone(), owner.clone(), trust.clone());
-                this.ask_trust(requested, refused, owner, trust, cx);
+                this.ask_trust(requested, refused, owner, trust, None, cx);
             }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
@@ -516,7 +516,7 @@ impl AppShell {
             cx.subscribe(&panel, |this, _, event: &RepositoryActionRequested, cx| {
                 match &event.0 {
                     RepositoryAction::Open(Some(path)) => {
-                        this.open_repository(PathBuf::from(path), cx)
+                        this.open_checked_repository(PathBuf::from(path), cx, |_, _| {})
                     }
                     RepositoryAction::Open(None) => this.open_repository_picker(cx),
                     RepositoryAction::Clone => this.open_source_dialog(SourceKind::Clone, cx),
@@ -917,7 +917,7 @@ impl AppShell {
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
-            this.open_repository(event.0.clone(), cx)
+            this.open_checked_repository(event.0.clone(), cx, |_, _| {})
         })
         .detach();
         self.settings = Some(settings);
@@ -1503,22 +1503,33 @@ impl AppShell {
         review: &Entity<ReviewView>,
         cx: &mut Context<Self>,
     ) {
-        let found = tab.and_then(|path| self.tabs.index_of_path(&path).map(|index| (path, index)));
-        let Some((path, index)) = found else {
+        let Some(path) = tab.filter(|path| self.tabs.index_of_path(path).is_some()) else {
             return self.messages.update(cx, |messages, cx| {
                 messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
             });
         };
-        if self.tabs.get(index).is_some_and(|tab| tab.view().is_none()) {
-            let previous = self.tabs.active_index();
-            self.open_repository(path, cx);
-            if let Some(previous) = previous
-                && self.tabs.activate(previous)
-            {
-                self.tab_changed(cx);
-            }
+        let tab = self.tabs.index_of_path(&path).and_then(|index| self.tabs.get(index));
+        if tab.is_some_and(|tab| tab.view().is_none()) {
+            let previous = self.active_tab_key();
+            let review = review.clone();
+            let opened = path.clone();
+            return self.open_checked_repository(path, cx, move |shell, cx| {
+                shell.reactivate(previous, cx);
+                shell.attach_preview(&opened, number, &review, cx);
+            });
         }
-        if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
+        self.attach_preview(&path, number, review, cx);
+    }
+
+    fn attach_preview(
+        &mut self,
+        path: &Path,
+        number: u64,
+        review: &Entity<ReviewView>,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.tabs.index_of_path(path).and_then(|index| self.tabs.get(index));
+        if let Some(view) = tab.and_then(OpenRepository::view).cloned() {
             view.update(cx, |view, cx| view.open_preview(number, cx));
             review.update(cx, |review, cx| review.attach_repository(view, cx));
         }
@@ -1915,11 +1926,15 @@ impl AppShell {
         }
         cx.subscribe(&view, move |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
-            RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
+            RepositoryEvent::Open(path) => {
+                this.open_checked_repository(path.clone(), cx, |_, _| {})
+            }
             RepositoryEvent::OpenSubmodule(path) => {
                 let parent = view.read(cx).parent_identity();
-                this.open_repository(path.clone(), cx);
-                this.link_parent(path, parent, cx);
+                let child = path.clone();
+                this.open_checked_repository(path.clone(), cx, move |this, cx| {
+                    this.link_parent(&child, parent, cx)
+                });
             }
             RepositoryEvent::OpenRecent(path) => {
                 let path = path.clone();
@@ -1997,7 +2012,7 @@ impl AppShell {
 
     fn reopen_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !is_remote_path(&path) {
-            return self.open_repository(path, cx);
+            return self.open_checked_repository(path, cx, |_, _| {});
         }
         let uri = match self.tabs.entry_for_path(&path).and_then(|open| open.reconnect.clone()) {
             Some(reconnect) => reconnect,
@@ -2066,9 +2081,6 @@ impl AppShell {
             Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
-        if self.refuse_foreign_folder(&path, cx) {
-            return;
-        }
         let label = SharedString::from(display.name.clone());
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);

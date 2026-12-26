@@ -372,6 +372,7 @@ impl ReadOperation {
             | Self::IssuePrefixSources {}
             | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
+            | Self::TagObject { .. }
             | Self::Status { .. }
             | Self::RefreshedStatus { .. }
             | Self::StatusSnapshot { .. }
@@ -953,6 +954,7 @@ impl ReadResult {
                 | Self::BranchHygiene(_)
                 | Self::PrepareBranchCleanup(_)
                 | Self::Tags(_)
+                | Self::TagObject(_)
                 | Self::Status(_)
                 | Self::StatusSnapshot(_)
                 | Self::ChangeToken(_)

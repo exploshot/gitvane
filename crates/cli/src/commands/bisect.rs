@@ -369,7 +369,7 @@ async fn run_automatic(
     let Some(guest) = guest else {
         return Err(Error::Validation { reason: RUN_GUEST_UNAVAILABLE.to_owned() }.into());
     };
-    let (cancel, cancellation) = BisectRunCancellation::channel();
+    let (cancel, cancellation) = BisectRunCancellation::channel(None);
     let setup = BisectRunSetup {
         guest: guest.as_ref(),
         repository_path: &repository_path,

@@ -375,6 +375,9 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    TagObject {
+        name: String,
+    },
     ResolveHeadState {},
     ResolveHeadCommit {},
     ResolveRevision {
@@ -607,6 +610,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    TagObject(String),
     ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
@@ -731,6 +735,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::TagObject { .. } => "tag_object",
             Self::ResolveHeadState {} => "resolve_head_state",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
@@ -857,6 +862,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::TagObject { .. } => GitOperationKind::Read,
             Self::ResolveHeadState {} => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
@@ -983,6 +989,7 @@ impl ReadResult {
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
+        into_tag_object => TagObject: String,
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
@@ -1140,6 +1147,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::TagObject(_), ReadOperation::TagObject { .. })
                 | (Self::ResolveHeadState(_), ReadOperation::ResolveHeadState {})
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
@@ -2177,6 +2185,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::TagObject { name } => {
+            git_engine::tag_object(path, &name).map(ReadResult::TagObject)
+        }
         ReadOperation::ResolveHeadState {} => {
             git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
         }

@@ -241,7 +241,7 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
 }
 
 pub fn sync_console(model: &AgentRunsModel, list: &ListState) {
-    resize_list(list, console_lines(model).len(), theme::LOG_ROW_PX);
+    resize_list(list, console_lines(model).len(), theme::sized(theme::LOG_ROW_PX));
 }
 
 fn artifact_row(
@@ -306,7 +306,7 @@ fn console(
 ) -> Div {
     let console = model.console();
     let lines = console_lines(model);
-    resize_list(list, lines.len(), theme::LOG_ROW_PX);
+    resize_list(list, lines.len(), theme::sized(theme::LOG_ROW_PX));
     let tabs = ConsoleTab::EVERY.into_iter().map(|tab| {
         selectable_tab(
             agent_run_console_tab_id(tab),

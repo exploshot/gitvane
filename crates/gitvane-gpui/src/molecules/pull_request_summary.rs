@@ -38,7 +38,7 @@ pub fn pr_state_badges(row: &PullRequestRowView) -> Vec<AnyElement> {
 fn pr_title(row: &PullRequestRowView) -> Div {
     div()
         .min_w_0()
-        .text_size(px(theme::TYPE_TITLE_PX))
+        .text_size(px(theme::sized(theme::TYPE_TITLE_PX)))
         .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
         .font_weight(FontWeight::SEMIBOLD)
         .child(SharedString::from(row.title.clone()))
@@ -77,14 +77,14 @@ pub fn pr_person_row(row: &PullRequestRowView) -> Option<Div> {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(theme::DETAIL_IDENTITY_NAME_TEXT_PX))
+                            .text_size(px(theme::sized(theme::DETAIL_IDENTITY_NAME_TEXT_PX)))
                             .child(SharedString::from(author.to_owned())),
                     )
                     .when(!meta.is_empty(), |column| {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(theme::TEXT_DETAIL_PX))
+                                .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
                                 .text_color(rgb(theme::palette().text_muted))
                                 .child(SharedString::from(meta)),
                         )

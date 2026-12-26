@@ -1481,7 +1481,7 @@ impl RepositoryView {
         }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         self.management.open_branch_form(sha);
         cx.notify();
     }

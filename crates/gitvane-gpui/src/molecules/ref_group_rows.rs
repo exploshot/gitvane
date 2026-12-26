@@ -31,11 +31,11 @@ pub fn ref_folder_row(
     let muted = theme::palette().text_muted;
     let row = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector)
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(theme::SPACE_8_PX + theme::REF_ROW_INDENT_PX * folder.depth as f32))
         .pr(px(theme::SPACE_8_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(muted))
         .on_mouse_down(MouseButton::Right, on_context)
         .child(icon_sized(chevron, IconSize::Branch, muted))
@@ -103,7 +103,7 @@ fn row_button(
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(theme::CONTROL_H_SM_PX))
+            .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
             .rounded(px(theme::RADIUS_SM_PX))
             .child(icon_sized(icon, IconSize::Nav, theme::palette().text_secondary)),
         id,
@@ -148,17 +148,23 @@ pub fn stash_row_button(
 
 pub const STASH_ROW_GROUP: &str = "sidebar-stash-row";
 
-pub fn stash_row_actions(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    hover_reveal(div(), STASH_ROW_GROUP, false)
-        .absolute()
-        .right_0()
-        .top_0()
-        .bottom_0()
+pub fn stash_row_actions(
+    row: &str,
+    buttons: impl IntoIterator<Item = Stateful<Div>>,
+) -> impl IntoElement {
+    let strip = div()
         .flex()
+        .h_full()
         .items_center()
         .rounded(px(theme::RADIUS_SM_PX))
         .bg(rgb(theme::palette().surface_raised))
-        .children(buttons)
+        .children(buttons);
+    div().absolute().right_0().top_0().bottom_0().child(hover_reveal(
+        SharedString::from(format!("{STASH_ROW_GROUP}-{row}")),
+        strip,
+        STASH_ROW_GROUP,
+        false,
+    ))
 }
 
 pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
@@ -166,7 +172,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .flex()
         .items_center()
         .px(px(theme::SPACE_16_PX))
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
         .child(layout::flexible().truncate().child(SharedString::from(label.to_owned())))
@@ -193,8 +199,8 @@ pub fn stash_drop_confirm(
         .flex_1()
         .min_w_0()
         .pl(px(theme::SPACE_8_PX))
-        .h(px(theme::ROW_H_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(palette.text_muted))
         .child(
             layout::flexible()

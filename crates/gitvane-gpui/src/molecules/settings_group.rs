@@ -48,7 +48,7 @@ pub fn settings_group(
     let title: SharedString = title.into();
     let header = layout::inline(layout::LOOSE)
         .justify_between()
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .child(caps_title(&title))
         .children(action);
     v_flex().child(header).children(description.map(muted_text)).child(settings_rows(rows))

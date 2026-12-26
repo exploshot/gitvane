@@ -27,7 +27,7 @@ fn cell(width_px: f32) -> Div {
 fn row_frame() -> Div {
     layout::inline(layout::NORMAL)
         .px_2()
-        .min_h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .min_h(px(theme::sized(theme::COMMIT_ROW_HEIGHT_PX)))
         .flex_none()
         .type_primary()
 }

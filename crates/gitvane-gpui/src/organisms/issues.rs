@@ -124,7 +124,7 @@ fn issue_table(
 ) -> Div {
     let IssueTable { rows, previews, style, selected, status_menu, card } = table;
     let total = rows.len().min(previews.len());
-    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let start = window.start;
     let shown = rows[window.clone()]
         .iter()
@@ -172,7 +172,14 @@ fn issue_table(
         .flex_1()
         .min_h_0()
         .child(issue_headings(style.show_source))
-        .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ROW_H_PX, shown))
+        .child(virtual_list(
+            ISSUES_ROWS_ID,
+            scroll,
+            total,
+            window,
+            theme::sized(theme::ROW_H_PX),
+            shown,
+        ))
 }
 
 pub fn issue_comment_box(field: TextInput, ready: bool, on_action: &IssuesHandler) -> Div {

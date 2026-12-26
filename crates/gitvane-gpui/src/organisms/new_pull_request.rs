@@ -261,7 +261,7 @@ fn chosen(
     }));
     layout::column(layout::COMPACT).child(
         layout::inline(layout::NORMAL)
-            .h(px(theme::CONTROL_H_SM_PX))
+            .h(px(theme::sized(theme::CONTROL_H_SM_PX)))
             .child(section_title(title))
             .child(layout::flexible().h_full().child(chips).scroll_y(chips_id)),
     )

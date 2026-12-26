@@ -61,7 +61,7 @@ fn check_row(view: &MultiplanCheckView) -> Div {
             inline_row()
                 .child(
                     layout::flexible()
-                        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                         .child(view.label.clone()),
                 )
                 .children(view.location.as_ref().map(|at| badge(at.label.clone(), at.tone)))

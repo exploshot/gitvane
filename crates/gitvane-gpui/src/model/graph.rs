@@ -37,7 +37,7 @@ const BACKWARD_SHRINK_LIMIT: u32 = 12;
 const SNAPSHOT_NOT_LOADED: &str = "history has no loaded snapshot to page backwards from";
 
 pub fn row_scroll_offset_px(row: usize) -> f32 {
-    row as f32 * theme::COMMIT_ROW_HEIGHT_PX
+    row as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

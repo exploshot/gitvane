@@ -2,9 +2,11 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, Role, SharedString, Stateful, Window, div, px, rgb,
+};
 
-use crate::atoms::{TooltipExt, hover_wash, press, pressable, reveal_spring, status_code};
+use crate::atoms::{TooltipExt, control, hover_wash, press, reveal_spring, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -19,7 +21,7 @@ fn meta(text: String, color: u32) -> gpui::Div {
     div()
         .flex_none()
         .font_features(theme::tabular_figures())
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(color))
         .child(SharedString::from(text))
 }
@@ -129,12 +131,13 @@ pub fn changed_file_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
     let row_id = id.into();
-    let row = pressable(
+    let name = label.clone();
+    let row = control(
         layout::inline(px(theme::SPACE_6_PX))
             .size_full()
             .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::SPACE_16_PX))
-            .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+            .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
             .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
             .child(
                 div()
@@ -146,6 +149,8 @@ pub fn changed_file_row(
             .child(layout::flexible().truncate().font_family(theme::MONO_FONT_FAMILY).child(label))
             .children(trailing_slot(file, reveal, &row_id)),
         row_id,
+        Role::Button,
+        name,
         press(on_click),
     );
     if selected { row } else { hover_wash(row) }

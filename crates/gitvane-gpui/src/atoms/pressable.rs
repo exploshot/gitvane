@@ -46,6 +46,17 @@ pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) 
     element.role(role).aria_label(name)
 }
 
+pub fn control(
+    element: Div,
+    id: impl Into<ElementId>,
+    role: Role,
+    name: impl Into<SharedString>,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let enabled = on_click.is_some();
+    named(pressable(element, id, on_click), role, name).when(enabled, keyboard_row)
+}
+
 pub fn action_click<A: Clone + 'static>(
     handler: &ActionHandler<A>,
     action: A,
@@ -110,7 +121,9 @@ impl FocusRing {
     }
 
     pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
-        focus_ring(button, &self.handle(id, cx))
+        let handle = self.handle(id, cx);
+        focus_ring(button, &handle)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&handle, cx))
     }
 
     pub fn wrap_static(&self, button: Stateful<Div>, id: &'static str, cx: &App) -> Stateful<Div> {

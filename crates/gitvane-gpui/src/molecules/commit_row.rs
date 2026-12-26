@@ -81,7 +81,7 @@ fn overflow_pill(sha: &str, hidden: usize) -> Div {
     count_pill(copy::ref_overflow(hidden), CountStyle::Pill)
         .flex()
         .items_center()
-        .h(px(theme::REF_CHIP_HEIGHT_PX))
+        .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))
         .rounded(px(theme::RADIUS_SM_PX))
         .debug_selector(move || selector)
 }
@@ -111,11 +111,14 @@ fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) ->
 
 pub fn subject_text(cell: Div, summary: impl IntoElement, selected: bool) -> Div {
     let weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
-    cell.truncate().text_size(px(theme::TYPE_ROW_PRIMARY_PX)).font_weight(weight).child(summary)
+    cell.truncate()
+        .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
+        .font_weight(weight)
+        .child(summary)
 }
 
 pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
-    text_cell(cell, theme::TYPE_CAPTION_PX, theme::palette().text_secondary, author)
+    text_cell(cell, theme::sized(theme::TYPE_CAPTION_PX), theme::palette().text_secondary, author)
 }
 
 pub fn author_cell(
@@ -132,13 +135,14 @@ pub fn author_cell(
 }
 
 pub fn when_text(cell: Div, when: impl Into<SharedString>) -> Div {
-    text_cell(cell, theme::TYPE_CAPTION_PX, theme::palette().text_muted, when)
+    text_cell(cell, theme::sized(theme::TYPE_CAPTION_PX), theme::palette().text_muted, when)
 }
 
 pub fn sha_text(cell: Div, sha: impl Into<SharedString>, selected: bool) -> Div {
     let palette = theme::palette();
     let color = if selected { palette.accent } else { palette.text_muted };
-    text_cell(cell, theme::TEXT_META_PX, color, sha).font_family(theme::MONO_FONT_FAMILY)
+    text_cell(cell, theme::sized(theme::TEXT_META_PX), color, sha)
+        .font_family(theme::MONO_FONT_FAMILY)
 }
 
 #[derive(Debug, Clone, Copy)]

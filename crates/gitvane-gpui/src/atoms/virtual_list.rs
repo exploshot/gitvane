@@ -7,8 +7,9 @@ use gpui::{
 
 use crate::atoms::flow_list::{flow_list, flow_window};
 use crate::atoms::scroll_area::framed;
-use crate::element_ids::SCROLL_FRAME_SUFFIX;
+use crate::element_ids::{KEY_DOWN, KEY_UP, ROW_LIST_KEY_CONTEXT, SCROLL_FRAME_SUFFIX};
 use crate::model::{RowHeights, reveal_span};
+use crate::shortcuts::{FocusNext, FocusPrev};
 use crate::theme;
 
 pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
@@ -50,7 +51,51 @@ pub fn virtual_list(
     row_px: f32,
     rows: Vec<AnyElement>,
 ) -> Stateful<Div> {
-    flow_list(id, handle, &RowHeights::uniform(total, row_px), window, rows, None)
+    row_list(flow_list(id, handle, &RowHeights::uniform(total, row_px), window, rows, None))
+}
+
+const MAX_ROW_STEPS: usize = 512;
+
+type FocusStep = fn(&mut Window, &mut App);
+
+pub fn row_list<E: InteractiveElement>(list: E) -> E {
+    list.key_context(ROW_LIST_KEY_CONTEXT)
+        .on_action(|_: &FocusNext, window, cx| {
+            leave_rows(Window::focus_next, Window::focus_prev, window, cx)
+        })
+        .on_action(|_: &FocusPrev, window, cx| {
+            leave_rows(Window::focus_prev, Window::focus_next, window, cx)
+        })
+        .on_key_down(|event, window, cx| {
+            let (step, back): (FocusStep, FocusStep) = match event.keystroke.key.as_str() {
+                KEY_DOWN => (Window::focus_next, Window::focus_prev),
+                KEY_UP => (Window::focus_prev, Window::focus_next),
+                _ => return,
+            };
+            if !event.keystroke.modifiers.modified() {
+                step_in_rows(step, back, window, cx);
+                cx.stop_propagation();
+            }
+        })
+}
+
+fn step_in_rows(step: FocusStep, back: FocusStep, window: &mut Window, cx: &mut App) -> bool {
+    step(window, cx);
+    let inside =
+        window.context_stack().iter().any(|context| context.contains(ROW_LIST_KEY_CONTEXT));
+    if !inside {
+        back(window, cx);
+    }
+    inside
+}
+
+fn leave_rows(step: FocusStep, back: FocusStep, window: &mut Window, cx: &mut App) {
+    for _ in 0..MAX_ROW_STEPS {
+        if !step_in_rows(step, back, window, cx) {
+            break;
+        }
+    }
+    cx.propagate();
 }
 
 pub fn resize_list(state: &ListState, count: usize, row_px: f32) {

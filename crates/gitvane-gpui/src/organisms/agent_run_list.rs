@@ -144,7 +144,10 @@ fn body(
     }
     let selected = model.selected_run().map(|run| run.run_id);
     let entries = entries(model, groups);
-    let heights = RowHeights::stacked(theme::AGENT_RUN_LINE_PX, entries.iter().map(entry_lines));
+    let heights = RowHeights::stacked(
+        theme::sized(theme::AGENT_RUN_LINE_PX),
+        entries.iter().map(entry_lines),
+    );
     let window = flow_window(scroll, &heights);
     let rows = entries[window.clone()]
         .iter()

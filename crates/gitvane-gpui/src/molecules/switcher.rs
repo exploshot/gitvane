@@ -6,9 +6,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_press,
-    control_chrome, count_badge, focus_ring, icon_sized, keyboard_row, muted_text, named,
-    pressable, section_title, toolbar_tab,
+    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_press, control,
+    control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, pressable,
+    section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_list, muted_row, tab_track};
@@ -130,10 +130,10 @@ pub fn switcher_button(
         named(
             pressable(
                 layout::inline(px(theme::SPACE_4_PX))
-                    .h(px(theme::CENTRE_TAB_HEIGHT_PX))
+                    .h(px(theme::sized(theme::CENTRE_TAB_HEIGHT_PX)))
                     .px(px(theme::SPACE_8_PX))
                     .rounded(px(theme::RADIUS_SM_PX))
-                    .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+                    .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
                     .text_color(rgb(color))
                     .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
                     .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
@@ -164,7 +164,8 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let SwitcherChoice { id, leading, title, detail, tooltip, meta, highlighted, on_click } =
         choice;
     let selector = id.clone();
-    let row = pressable(
+    let name = title.clone();
+    let row = control(
         layout::inline(layout::NORMAL)
             .debug_selector(move || selector.to_string())
             .px_3()
@@ -181,16 +182,18 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
                     .children(detail.map(|detail| {
                         div()
                             .truncate()
-                            .text_size(px(theme::TYPE_CAPTION_PX))
+                            .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                             .text_color(rgb(palette.text_muted))
                             .child(detail)
                     })),
             )
             .children(meta.map(muted_text)),
         id,
+        Role::Button,
+        name,
         Some(on_click),
     );
-    keyboard_row(row).hint(tooltip).into_any_element()
+    row.hint(tooltip).into_any_element()
 }
 
 pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {

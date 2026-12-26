@@ -122,7 +122,7 @@ impl Triage {
     }
 
     fn reveal(&self) {
-        reveal_row(&self.scroll, self.inbox.cursor, theme::ROW_H_PX);
+        reveal_row(&self.scroll, self.inbox.cursor, theme::sized(theme::ROW_H_PX));
     }
 
     fn current_jql(&self) -> Option<String> {
@@ -271,7 +271,7 @@ impl RepositoryView {
                             snapshot.reviewed.clone_from(&previous.reviewed);
                             snapshot.selected.clone_from(&previous.selected);
                         }
-                        let top = scrolled_top(&state.scroll, theme::ROW_H_PX);
+                        let top = scrolled_top(&state.scroll, theme::sized(theme::ROW_H_PX));
                         if let Some(after) = inbox.refresh(snapshot, top) {
                             super::issues::shift_issue_scroll(&state.scroll, top, after);
                         } else {
@@ -747,7 +747,7 @@ impl RepositoryView {
                 "l",
             ));
         }
-        let range = scrolled_rows(&state.scroll, inbox.rows.len(), theme::ROW_H_PX);
+        let range = scrolled_rows(&state.scroll, inbox.rows.len(), theme::sized(theme::ROW_H_PX));
         let rows = range
             .clone()
             .map(|index| {
@@ -760,7 +760,7 @@ impl RepositoryView {
                     .items_center()
                     .gap_2()
                     .px_2()
-                    .h(px(theme::ROW_H_PX))
+                    .h(px(theme::sized(theme::ROW_H_PX)))
                     .cursor_pointer()
                     .when(index == inbox.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
                     .border_b_1()
@@ -792,7 +792,7 @@ impl RepositoryView {
                     &state.scroll,
                     inbox.rows.len(),
                     range,
-                    theme::ROW_H_PX,
+                    theme::sized(theme::ROW_H_PX),
                     rows,
                 )),
         );

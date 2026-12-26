@@ -140,7 +140,7 @@ impl RepositoryView {
         if self.shown().is_selected(index)
             && let Some(position) = self.shown().list_position(index)
         {
-            reveal_row(&self.working_scroll, position, theme::COMMIT_ROW_HEIGHT_PX);
+            reveal_row(&self.working_scroll, position, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         }
     }
 

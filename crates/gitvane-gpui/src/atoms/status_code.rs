@@ -21,7 +21,7 @@ pub fn status_code(code: StatusCode) -> Div {
         .w(px(theme::STATUS_CODE_WIDTH_PX))
         .flex_none()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(tone(code)))
         .child(code.letter())

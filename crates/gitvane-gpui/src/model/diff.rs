@@ -1664,15 +1664,16 @@ impl DiffModel {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::sized(theme::TYPE_ROW_SECONDARY_PX))
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::ROW_H_DENSE_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::sized(theme::ROW_H_DENSE_PX), self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
+        self.flow
+            .max_scroll(theme::sized(theme::TYPE_ROW_SECONDARY_PX), self.text_width_px(list_px))
     }
 
     fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {

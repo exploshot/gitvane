@@ -71,7 +71,7 @@ fn repository_row(
     let pushed = row.pushed_at.as_deref().and_then(|at| at.get(..theme::FORGE_DATE_CHARACTERS));
     h_flex()
         .id(forge_row_id(index))
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .items_center()
         .gap_2()
         .child(div().flex_1().min_w_0().truncate().child(row.full_path.clone()))
@@ -104,13 +104,13 @@ fn rows(
     on_action: &ForgeHandler,
 ) -> Div {
     let total = browser.rows().len() + usize::from(browser.has_more());
-    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let shown = window
         .clone()
         .map(|index| match browser.rows().get(index) {
             Some(row) => repository_row(browser, index, row, mode, on_action),
             None => h_flex()
-                .h(px(theme::ROW_H_PX))
+                .h(px(theme::sized(theme::ROW_H_PX)))
                 .child(tab_reachable(text_action(
                     FORGE_MORE_ID,
                     copy::FORGE_LOAD_MORE,
@@ -124,7 +124,7 @@ fn rows(
         scroll,
         total,
         window,
-        theme::ROW_H_PX,
+        theme::sized(theme::ROW_H_PX),
         shown,
     ))
 }

@@ -97,7 +97,7 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
     let toggle = Rc::clone(&props.actions.toggle_hunk);
     div()
         .flex_none()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .flex()
         .items_center()
         .type_secondary()
@@ -113,7 +113,7 @@ fn note_row(note: &CardNote) -> AnyElement {
     let palette = theme::palette();
     layout::inline(px(theme::SPACE_4_PX))
         .flex_none()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .px(px(theme::SPACE_8_PX))
         .bg(palette.accent_bg.rgba())
         .type_secondary()
@@ -127,7 +127,7 @@ fn note_row(note: &CardNote) -> AnyElement {
 fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement {
     div()
         .flex_none()
-        .h(px(thread.block.rows as f32 * theme::ROW_H_DENSE_PX))
+        .h(px(thread.block.rows as f32 * theme::sized(theme::ROW_H_DENSE_PX)))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(inline_thread(&thread.block, Some(&props.actions.thread), props.tickets))
@@ -158,7 +158,8 @@ fn diff_block(props: &ConstellationCard<'_>, hunk: &CardHunk) -> Div {
             }),
         )
         .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
-        let row = div().flex_none().h(px(theme::ROW_H_DENSE_PX)).flex().child(content);
+        let row =
+            div().flex_none().h(px(theme::sized(theme::ROW_H_DENSE_PX))).flex().child(content);
         let row = match &props.actions.range {
             Some(action) => {
                 let extend = Rc::clone(action);
@@ -256,7 +257,8 @@ fn toggle_chip(label: String, toggle: Rc<dyn Fn(&mut App)>) -> Div {
 }
 
 fn meta_text(text: Div) -> Div {
-    text.text_size(px(theme::TYPE_CAPTION_PX)).line_height(px(theme::CANVAS_META_LINE_PX))
+    text.text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+        .line_height(px(theme::CANVAS_META_LINE_PX))
 }
 
 fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
@@ -314,7 +316,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .when(far, meta_text)
         .when(!far, |title| {
             title
-                .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+                .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
                 .line_height(px(theme::CANVAS_TITLE_LINE_PX))
         })
         .text_color(rgb(palette.text))

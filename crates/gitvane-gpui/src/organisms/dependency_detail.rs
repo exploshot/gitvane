@@ -61,7 +61,7 @@ fn sub_row(row: &DependencyInventoryRowView) -> Div {
     layout::inline(layout::NORMAL)
         .flex_wrap()
         .mt_1()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(palette.text_muted))
         .child(outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact))
         .child(relation)
@@ -83,7 +83,7 @@ fn title(name: &str, version: Option<&str>) -> Div {
     layout::row(layout::NORMAL)
         .items_baseline()
         .min_w_0()
-        .text_size(px(theme::DEPENDENCY_TITLE_TEXT_PX))
+        .text_size(px(theme::sized(theme::DEPENDENCY_TITLE_TEXT_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .child(div().min_w_0().truncate().child(SharedString::from(name.to_owned())))
         .children(version.map(|version| {

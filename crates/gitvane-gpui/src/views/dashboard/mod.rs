@@ -43,6 +43,7 @@ use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, describe, track};
 use crate::messages::{
     MessageCentre, MessageSeverity, ToastAction, deliver_from_task, toast_dropped_pin,
 };
+use crate::molecules::DialogFocus;
 use shared_types::endpoint::is_remote_endpoint;
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
@@ -96,6 +97,7 @@ pub struct DashboardView {
     row_focus: FocusRing,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
+    consent_focus: DialogFocus,
 }
 
 impl DashboardView {
@@ -150,6 +152,7 @@ impl DashboardView {
             row_focus: FocusRing::default(),
             remote: None,
             consent: None,
+            consent_focus: DialogFocus::new(cx),
         }
     }
 
@@ -1238,6 +1241,7 @@ impl EventEmitter<DashboardEvent> for DashboardView {}
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_activation(window, cx);
+        self.consent_focus.follow(self.consent.is_some(), window, cx);
         if self.search.is_none() {
             self.search = Some(SearchInput::new(
                 copy::SEARCH_PLACEHOLDER,

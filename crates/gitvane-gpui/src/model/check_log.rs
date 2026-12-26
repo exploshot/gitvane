@@ -229,15 +229,16 @@ impl CheckLog {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::sized(theme::TYPE_ROW_SECONDARY_PX))
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::CHECK_LOG_ROW_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::sized(theme::CHECK_LOG_ROW_PX), self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
+        self.flow
+            .max_scroll(theme::sized(theme::TYPE_ROW_SECONDARY_PX), self.text_width_px(list_px))
     }
 
     pub fn toggle_timestamps(&mut self) {
@@ -459,6 +460,7 @@ pub fn wrapping_step(current: Option<usize>, total: usize, forward: bool) -> Opt
 }
 
 fn group_indent_chars() -> usize {
-    (theme::CHECK_LOG_GROUP_INDENT_PX / (theme::TYPE_ROW_SECONDARY_PX * theme::MONO_ADVANCE_EM))
+    (theme::CHECK_LOG_GROUP_INDENT_PX
+        / (theme::sized(theme::TYPE_ROW_SECONDARY_PX) * theme::MONO_ADVANCE_EM))
         .ceil() as usize
 }

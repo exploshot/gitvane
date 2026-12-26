@@ -101,7 +101,7 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
             .bg(rgb(palette.panel_background))
             .border_b_1()
             .border_color(rgb(palette.panel_border))
-            .text_size(px(theme::TYPE_CAPTION_PX))
+            .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
             .text_color(rgb(palette.text_secondary))
             .child(
                 div()

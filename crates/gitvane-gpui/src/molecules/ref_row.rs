@@ -1,12 +1,12 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Rgba, SharedString, Stateful,
-    Window, div, px, rgb,
+    App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Rgba, Role, SharedString,
+    Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
-    CountStyle, IconSize, TooltipExt, count_pill, icon_sized, press, pressable, ref_glyph,
+    CountStyle, IconSize, TooltipExt, control, count_pill, icon_sized, press, ref_glyph,
 };
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
@@ -27,7 +27,7 @@ fn counters(row: &RefRowView) -> Div {
     layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .when(diverged(row), |element| {
             element
                 .child(counter(copy::ahead_arrow(row.ahead), palette.success))
@@ -63,12 +63,12 @@ pub fn ref_row(
     let base = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector.clone())
         .relative()
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))
         .pr(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_SM_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
         .when(highlighted, |element| element.bg(palette.accent_bg.rgba()))
@@ -93,7 +93,7 @@ pub fn ref_row(
         .children(row.meta.clone().map(|meta| {
             div()
                 .flex_none()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(meta))
         }))
@@ -102,7 +102,7 @@ pub fn ref_row(
             (row.kind == RefRowKind::Worktree)
                 .then(|| worktree_overlap_mark(&row.id, row.overlap_hint.as_deref())),
         );
-    pressable(base, ref_row_id(&row.id), press(on_click))
+    control(base, ref_row_id(&row.id), Role::Button, row.label.clone(), press(on_click))
         .hover(move |style| style.bg(hover_fill))
         .when_some(row.tooltip.clone(), |element, tooltip| element.card_hint(tooltip))
 }

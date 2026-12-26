@@ -40,7 +40,7 @@ pub fn intent_button(
 }
 
 pub fn row() -> Div {
-    h_flex().h(px(theme::ROW_H_DENSE_PX)).items_center().gap_2().px_2()
+    h_flex().h(px(theme::sized(theme::ROW_H_DENSE_PX))).items_center().gap_2().px_2()
 }
 
 fn state_tone(state: ReviewThreadState) -> BadgeTone {
@@ -204,7 +204,7 @@ impl ThreadFace<'_> {
         };
         row()
             .when(picking, |row| {
-                row.h(px(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX)).flex_wrap()
+                row.h(px(theme::sized(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX))).flex_wrap()
             })
             .overflow_hidden()
             .children(REACTIONS.iter().enumerate().filter_map(|(slot, reaction)| {
@@ -259,11 +259,9 @@ impl ThreadFace<'_> {
                     .filter(|(visible, ..)| *visible)
                     .map(|(_, name, glyph, label, intent)| icon(name, glyph, label, intent)),
             )
-            .children(
-                comment
-                    .can_bridge()
-                    .then(|| div().size(px(theme::ROW_H_DENSE_PX)).flex_shrink_0().children(open)),
-            )
+            .children(comment.can_bridge().then(|| {
+                div().size(px(theme::sized(theme::ROW_H_DENSE_PX))).flex_shrink_0().children(open)
+            }))
             .children(comment.can_bridge().then(|| {
                 icon(SendToAgent, Bot, copy::THREAD_SEND_TO_AGENT, ThreadIntent::SendToAgent(at))
             }))
@@ -288,7 +286,7 @@ impl ThreadFace<'_> {
             ),
             CommentPromptKind::Minimize => Some(
                 row()
-                    .h(px(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX))
+                    .h(px(theme::sized(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX)))
                     .flex_wrap()
                     .overflow_hidden()
                     .child(meta_text(copy::THREAD_MINIMIZE_ASK))

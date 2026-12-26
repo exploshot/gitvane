@@ -6,7 +6,7 @@ use gpui::{
     Stateful, div, px,
 };
 
-use crate::atoms::{ActionHandler, action_click, scrolled_rows, virtual_list};
+use crate::atoms::{ActionHandler, action_click, row_list, scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::FILE_LIST_TRUNCATED_SELECTOR;
 use crate::model::FileEntry;
@@ -29,7 +29,7 @@ fn file_row<A: Clone + 'static>(
     let selector_id = id.clone();
     let context = on_context.cloned();
     div()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .debug_selector(move || selector_id.to_string())
         .child(changed_file_row(
             id,
@@ -57,11 +57,11 @@ pub fn file_selector<A: Clone + 'static>(
 ) -> Div {
     let truncation = (files.len() > theme::SOURCE_LIST_MAX_ROWS)
         .then(|| empty_state(copy::FILE_LIST_TRUNCATED, None, FILE_LIST_TRUNCATED_SELECTOR));
-    v_flex().children(truncation).children(
+    row_list(v_flex().children(truncation).children(
         files.iter().take(theme::SOURCE_LIST_MAX_ROWS).enumerate().map(|(index, file)| {
             file_row(index, file, selected, id_for, action_for, on_select, on_context)
         }),
-    )
+    ))
 }
 
 pub fn windowed_file_selector<A: Clone + 'static>(
@@ -74,7 +74,7 @@ pub fn windowed_file_selector<A: Clone + 'static>(
     on_select: &ActionHandler<A>,
 ) -> Stateful<Div> {
     let total = files.len();
-    let window = scrolled_rows(handle, total, theme::ROW_H_DENSE_PX);
+    let window = scrolled_rows(handle, total, theme::sized(theme::ROW_H_DENSE_PX));
     let rows = files[window.clone()]
         .iter()
         .enumerate()
@@ -83,5 +83,5 @@ pub fn windowed_file_selector<A: Clone + 'static>(
                 .into_any_element()
         })
         .collect();
-    virtual_list(id, handle, total, window, theme::ROW_H_DENSE_PX, rows)
+    virtual_list(id, handle, total, window, theme::sized(theme::ROW_H_DENSE_PX), rows)
 }

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, Point, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, Pixels, Point, Role, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
+    control, hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,6 +22,7 @@ use crate::theme::{self, ThemeStyle};
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const ROW_GROUP: &str = "issue-row";
+const ISSUE_ACTIONS_SLUG: &str = "actions";
 
 #[derive(Clone, Copy)]
 pub struct IssueRowStyle {
@@ -61,8 +62,8 @@ pub fn issue_headings(show_source: bool) -> Div {
                 .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
                 .child(title_cell().child(copy::ISSUES_COLUMN_TITLE))
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
-                .child(cell(theme::CONTROL_H_PX).child(copy::ISSUES_POINTS_SHORT))
-                .child(cell(theme::CONTROL_H_PX).child(copy::ISSUES_PRIORITY_SHORT))
+                .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_POINTS_SHORT))
+                .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_PRIORITY_SHORT))
                 .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
                 .children(
                     show_source.then(|| {
@@ -223,8 +224,11 @@ pub fn issue_cells(
         )
         .child(title_cell().child(SharedString::from(issue.summary.clone())))
         .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state))
-        .child(cell(theme::CONTROL_H_PX).child(muted_text(story_points(issue).to_owned())))
-        .child(cell(theme::CONTROL_H_PX).child(priority_icon(issue, index)))
+        .child(
+            cell(theme::sized(theme::CONTROL_H_PX))
+                .child(muted_text(story_points(issue).to_owned())),
+        )
+        .child(cell(theme::sized(theme::CONTROL_H_PX)).child(priority_icon(issue, index)))
         .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(assignee_icon(issue, index)))
 }
 
@@ -251,11 +255,13 @@ pub fn issue_row(
     };
     let menu = Rc::clone(on_menu);
     let state = status_dropdown(index, issue, status_options, on_action);
-    let select = pressable(
+    let select = control(
         issue_cells(index, issue, style.reviewed, false, state)
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),
+        Role::Button,
+        issue.summary.clone(),
         press(action_click(on_action, IssuesAction::SelectIssue(index))),
     )
     .flex_1()
@@ -266,32 +272,33 @@ pub fn issue_row(
         .debug_selector(move || issue_row_id(index))
         .type_primary()
         .child(select)
-        .child(
-            hover_reveal(
-                cell(theme::ISSUE_ACTIONS_WIDTH_PX).flex().items_center(),
-                ROW_GROUP,
-                revealed,
-            )
-            .child(icon_button(
-                issue_action_id(index, copy::ISSUE_OPEN),
-                IconName::ExternalLink,
-                copy::ISSUE_OPEN,
-                IconButtonKind::Compact,
-                press(action_click(on_action, IssuesAction::OpenIssue(index))),
-            ))
-            .child(icon_button(
-                issue_action_id(index, copy::ISSUE_START_WORK),
-                IconName::GitBranch,
-                copy::ISSUE_START_WORK,
-                IconButtonKind::Compact,
-                press(action_click(on_action, IssuesAction::StartWork(index))),
-            ))
-            .child(icon_button(
-                issue_action_id(index, ISSUE_MENU_SLUG),
-                IconName::Ellipsis,
-                copy::ISSUE_MORE_ACTIONS,
-                IconButtonKind::Compact,
-                press(move |event, _, cx| menu(index, event.position(), cx)),
-            )),
-        )
+        .child(hover_reveal(
+            issue_action_id(index, ISSUE_ACTIONS_SLUG),
+            cell(theme::ISSUE_ACTIONS_WIDTH_PX)
+                .flex()
+                .items_center()
+                .child(icon_button(
+                    issue_action_id(index, copy::ISSUE_OPEN),
+                    IconName::ExternalLink,
+                    copy::ISSUE_OPEN,
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, IssuesAction::OpenIssue(index))),
+                ))
+                .child(icon_button(
+                    issue_action_id(index, copy::ISSUE_START_WORK),
+                    IconName::GitBranch,
+                    copy::ISSUE_START_WORK,
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, IssuesAction::StartWork(index))),
+                ))
+                .child(icon_button(
+                    issue_action_id(index, ISSUE_MENU_SLUG),
+                    IconName::Ellipsis,
+                    copy::ISSUE_MORE_ACTIONS,
+                    IconButtonKind::Compact,
+                    press(move |event, _, cx| menu(index, event.position(), cx)),
+                )),
+            ROW_GROUP,
+            revealed,
+        ))
 }

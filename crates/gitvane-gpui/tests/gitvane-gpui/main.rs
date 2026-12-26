@@ -112,6 +112,8 @@ mod issue_detail_navigation;
 mod issue_intake;
 #[path = "../issue_text.rs"]
 mod issue_text;
+#[path = "../keyboard_reach.rs"]
+mod keyboard_reach;
 #[path = "../lfs_download_attribution.rs"]
 mod lfs_download_attribution;
 #[path = "../lru.rs"]

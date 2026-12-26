@@ -745,7 +745,7 @@ impl RepositoryView {
     }
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
-        let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let row = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         if self.graph_scroll.offset().y >= px(0.0) {
             return None;
         }
@@ -760,8 +760,9 @@ impl RepositoryView {
     }
 
     pub(super) fn selected_anchor(&self) -> Option<ScrollAnchor> {
-        let top = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        let shown = top..top + viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let top = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        let shown =
+            top..top + viewport_rows(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let sha = self.graph_selected.clone()?;
         let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
         Some(ScrollAnchor { sha, row })
@@ -771,7 +772,8 @@ impl RepositoryView {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
-        let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
+        let shift =
+            px((row as f32 - anchor.row as f32) * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         self.graph_scroll.set_offset(gpui::point(px(0.0), self.graph_scroll.offset().y - shift));
     }
 

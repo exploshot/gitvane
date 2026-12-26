@@ -2349,6 +2349,33 @@ impl Interactivity {
         )
     }
 
+    fn focus_tooltip(
+        &mut self,
+        element_state: &mut InteractiveElementState,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focused = self
+            .tracked_focus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window) && window.last_input_was_keyboard());
+        match self.tooltip_builder.as_ref() {
+            Some(builder) if focused && element_state.active_tooltip.is_none() => {
+                let view = element_state
+                    .focus_tooltip
+                    .get_or_insert_with(|| (builder.build)(window, cx))
+                    .clone();
+                self.tooltip_id = Some(window.set_tooltip(AnyTooltip {
+                    view,
+                    mouse_position: bounds.bottom_left(),
+                    check_visible_and_update: Rc::new(|_, _, _| true),
+                }));
+            }
+            _ => element_state.focus_tooltip = None,
+        }
+    }
+
     /// Commit the bounds of this element according to this interactivity state's configured styles.
     pub fn prepaint<R>(
         &mut self,
@@ -2432,6 +2459,7 @@ impl Interactivity {
                             element_state.active_tooltip.take();
                         }
                     }
+                    self.focus_tooltip(element_state, bounds, window, cx);
                 }
 
                 window.with_text_style(style.text_style().cloned(), |window| {
@@ -3684,6 +3712,7 @@ pub struct InteractiveElementState {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
+    focus_tooltip: Option<AnyView>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
 

@@ -92,15 +92,18 @@ fn leaf_row(
         subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
     });
     let stash_buttons = stash.map(|index| {
-        stash_row_actions(StashRowAction::ALL.into_iter().map(|action| {
-            let section = Rc::clone(&actions.section_action);
-            let ask = Rc::clone(&actions.stash_drop);
-            let target = row.id.clone();
-            stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
-                Some(step) => section(step, cx),
-                None => ask(StashDropStep::Ask, &target, cx),
-            })
-        }))
+        stash_row_actions(
+            &row.id,
+            StashRowAction::ALL.into_iter().map(|action| {
+                let section = Rc::clone(&actions.section_action);
+                let ask = Rc::clone(&actions.stash_drop);
+                let target = row.id.clone();
+                stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
+                    Some(step) => section(step, cx),
+                    None => ask(StashDropStep::Ask, &target, cx),
+                })
+            }),
+        )
     });
     container.child(layout::flexible().child(ref_row)).children(pull).children(stash_buttons)
 }
@@ -285,9 +288,9 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
         .collect::<Vec<_>>();
     let tops = headers
         .iter()
-        .map(|(position, ..)| *position as f32 * theme::ROW_H_PX + scrolled)
+        .map(|(position, ..)| *position as f32 * theme::sized(theme::ROW_H_PX) + scrolled)
         .collect::<Vec<f32>>();
-    let sticky = sticky_section(&tops, 0.0, theme::TABLE_HEADER_H_PX)?;
+    let sticky = sticky_section(&tops, 0.0, theme::sized(theme::TABLE_HEADER_H_PX))?;
     let (_, index, entry) = headers.get(sticky.index)?;
     let expanded = entry.expanded(frame.section_states);
     Some(
@@ -296,7 +299,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
             .top(px(sticky.offset_px))
             .left_0()
             .right_0()
-            .h(px(theme::TABLE_HEADER_H_PX))
+            .h(px(theme::sized(theme::TABLE_HEADER_H_PX)))
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
@@ -370,7 +373,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         return shell.child(rail(frame, actions));
     }
     let rows = frame.rows;
-    let window = scrolled_rows(frame.scroll, rows.len(), theme::ROW_H_PX);
+    let window = scrolled_rows(frame.scroll, rows.len(), theme::sized(theme::ROW_H_PX));
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
             .px(px(theme::SPACE_16_PX))
@@ -396,7 +399,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     frame.scroll,
                     rows.len(),
                     window.clone(),
-                    theme::ROW_H_PX,
+                    theme::sized(theme::ROW_H_PX),
                     rows.get(window)
                         .into_iter()
                         .flatten()

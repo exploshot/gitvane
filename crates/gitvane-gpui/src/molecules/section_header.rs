@@ -55,14 +55,14 @@ pub fn section_header(
     let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
     let frame = layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
-        .h(px(theme::TABLE_HEADER_H_PX))
+        .h(px(theme::sized(theme::TABLE_HEADER_H_PX)))
         .pl(px(theme::SPACE_8_PX))
         .pr(px(theme::SPACE_4_PX))
         .child(icon_sized(chevron, IconSize::Branch, theme::palette().text_muted))
         .child(
             layout::flexible()
                 .truncate()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(title.to_uppercase())),

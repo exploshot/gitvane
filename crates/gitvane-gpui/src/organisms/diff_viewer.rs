@@ -274,7 +274,7 @@ fn pinned_header(text: SharedString) -> Div {
         .top_0()
         .left_0()
         .right_0()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .flex()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -312,13 +312,13 @@ fn lfs_row(
 }
 
 fn block_slice(index: usize, slice: usize, rows: usize, content: impl IntoElement) -> Div {
-    let remaining = rows.saturating_sub(slice) as f32 * theme::ROW_H_DENSE_PX;
+    let remaining = rows.saturating_sub(slice) as f32 * theme::sized(theme::ROW_H_DENSE_PX);
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
             div()
                 .id((DIFF_BLOCK_ID, index - slice))
                 .relative()
-                .top(px(-(slice as f32) * theme::ROW_H_DENSE_PX))
+                .top(px(-(slice as f32) * theme::sized(theme::ROW_H_DENSE_PX)))
                 .child(content),
         ),
     )
@@ -563,7 +563,7 @@ fn row(
                 *slice,
                 theme::DIFF_COMPOSER_ROWS,
                 div()
-                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::ROW_H_DENSE_PX))
+                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::sized(theme::ROW_H_DENSE_PX)))
                     .child(build()),
             )
             .into_any_element(),
@@ -1119,9 +1119,16 @@ fn inspection_list(
     window: Range<usize>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    virtual_list(INSPECTION_LIST_ID, scroll, total, window, theme::ROW_H_DENSE_PX, rows)
-        .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-        .into_any_element()
+    virtual_list(
+        INSPECTION_LIST_ID,
+        scroll,
+        total,
+        window,
+        theme::sized(theme::ROW_H_DENSE_PX),
+        rows,
+    )
+    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+    .into_any_element()
 }
 
 fn inspection_body(tools: DiffTools) -> AnyElement {
@@ -1136,7 +1143,8 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
         }
         InspectionStatus::Ready => {
             let total = inspection.len();
-            let window = scrolled_rows(tools.inspection_scroll, total, theme::ROW_H_DENSE_PX);
+            let window =
+                scrolled_rows(tools.inspection_scroll, total, theme::sized(theme::ROW_H_DENSE_PX));
             let rows = inspection
                 .visible(window.clone())
                 .iter()
@@ -1167,7 +1175,7 @@ fn blame_file_body(tools: BlameTools, scroll: &ScrollHandle) -> AnyElement {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(scroll, total, theme::ROW_H_DENSE_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_DENSE_PX));
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
     inspection_list(scroll, total, window, rows)

@@ -211,14 +211,15 @@ fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
             std::iter::once(ListRow::Heading(section)).chain(files)
         })
         .collect();
-    let window = scrolled_rows(props.scroll, listed.len(), theme::COMMIT_ROW_HEIGHT_PX);
+    let window =
+        scrolled_rows(props.scroll, listed.len(), theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
     let rows = listed[window.clone()].iter().map(|row| list_row(row, props, actions)).collect();
     virtual_list(
         WORKING_LIST_ID,
         props.scroll,
         listed.len(),
         window,
-        theme::COMMIT_ROW_HEIGHT_PX,
+        theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
         rows,
     )
 }

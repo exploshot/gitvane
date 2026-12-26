@@ -19,7 +19,10 @@ impl RenderOnce for ConfirmHint {
         let chord = cx
             .try_global::<ShortcutRegistry>()
             .and_then(|registry| registry.chord_label(CONFIRM_DIALOG_ID));
-        div().ml(px(theme::SPACE_8_PX)).text_size(px(theme::TYPE_CAPTION_PX)).children(chord)
+        div()
+            .ml(px(theme::SPACE_8_PX))
+            .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+            .children(chord)
     }
 }
 

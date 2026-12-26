@@ -53,8 +53,10 @@ impl AppShell {
 
     fn unsent_before_quit(&self, cx: &App) -> UnsavedWork {
         let views = || self.tabs.tabs().iter().filter_map(OpenRepository::view);
-        let composing = self.drafts.borrow().holds_text_where(is_remote_path)
-            || views().any(|view| view.read(cx).would_lose_commit_text());
+        let composing = self.drafts.borrow().holds_text_where(|path, composer| {
+            let draft = composer.stored_draft();
+            is_remote_path(path) || !draft.is_some_and(|draft| store::commit_draft_fits(&draft))
+        }) || views().any(|view| view.read(cx).would_lose_commit_text());
         let issue = views()
             .any(|view| view.read(cx).issues.holds_comment_draft())
             .then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
@@ -94,6 +96,7 @@ impl AppShell {
 
     fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
         self.asking_before_quit = false;
+        self.quit_agreed = true;
         self.close_all_terminal_tabs(cx);
         self.drafts.borrow_mut().clear();
         let views: Vec<_> =
@@ -118,8 +121,8 @@ impl AppShell {
         let open = self.tabs.tabs().len();
         let mut refused = (0..open).any(|index| self.keeps_guarded_work(index, &given_up, cx));
         if !refused {
-            self.asking_before_quit =
-                !self.unsent_before_quit(cx).is_empty() || self.terminal_busy();
+            self.asking_before_quit = !self.quit_agreed
+                && (!self.unsent_before_quit(cx).is_empty() || self.terminal_busy());
             refused = self.asking_before_quit;
             if refused {
                 self.dismiss_terminal_question();

@@ -881,7 +881,7 @@ impl RepositoryView {
                         });
                         let completed = matches!(outcome, OperationOutcome::Completed);
                         if completed
-                            && retry_path == view.path
+                            && retry_path == view.shown_path()
                             && retry_operations.iter().any(|operation| {
                                 matches!(
                                     operation,

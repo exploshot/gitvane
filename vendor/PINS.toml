@@ -78,18 +78,18 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture; App::has_asset compiled outside test-support for the release build; web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend; the SVG renderer loads no file or address an image element names, only data URLs; one page script with a one-slot message channel and run_script; pending tooltips are cancelled on mouse down and scroll; ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers; WebViewHandle reports the address and opens a route, and a link event carries an address of another computer for the system browser; set_child_command_filter lets the app clean the environment of the openers the Linux platform starts; a tooltip also opens on keyboard focus and closes on the next key; aria_active_descendant counts only under the nearest focused element"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture; App::has_asset compiled outside test-support for the release build; web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend; the SVG renderer loads no file or address an image element names, only data URLs; one page script with a one-slot message channel and run_script; pending tooltips are cancelled on mouse down and scroll; ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers; WebViewHandle reports the address and opens a route, and a link event carries an address of another computer for the system browser; set_child_command_filter lets the app clean the environment of the openers the Linux platform starts; a tooltip also opens on keyboard focus and closes on the next key; aria_active_descendant counts only under the nearest focused element; App::on_should_terminate lets the app refuse an end the system asks for (NGG-4419)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
-"src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
+"src/app.rs" = "6c7c025173d23a93bd0f2636eee7d1fc112c01f2dce3450ce9dabb16fb130daf"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
 "src/elements/div.rs" = "3ed8ad6409b7a790c6ee23124d00b981c074199f9ce08f88ac3ebf9541c3607e"
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
 "src/elements/web_view.rs" = "9c01d74fa8dfd14a550c80053bf353efbb258d2f33e0780400d69d20f174e019"
 "src/key_dispatch.rs" = "bc3d2543aa5a3222146870f52b622b5b8b7f2b1efc6d4c50f7798e7b18d7184d"
-"src/platform.rs" = "1354b5795616123423608ad34fe258c8837d9607679627598a58a88b8a760477"
+"src/platform.rs" = "944fe7408fb1df366b3bedaf94b61185b1604aee42c1e09bed3070f842c5e98b"
 "src/svg_renderer.rs" = "fd34f6ca8f8f15e5f2e59bcf5f56363b65a7af787dd54892e8c0326e27332a44"
 "src/window.rs" = "fbdc76b1095d34fb4a254379275f8ef8cba4a7244d68fd38e1785e08f1fb0fea"
 
@@ -156,12 +156,13 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; WKWebView child view limited to one loopback origin with a non-persistent data store; user script and size-limited message handler for the main frame; the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem; host scripts run without a user gesture, and only a link the person clicked is reported for the system browser"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; WKWebView child view limited to one loopback origin with a non-persistent data store; user script and size-limited message handler for the main frame; the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem; host scripts run without a user gesture, and only a link the person clicked is reported for the system browser; applicationShouldTerminate asks the app before macOS ends it (NGG-4419)"
 
 [crate.patched_files]
 "Cargo.toml" = "d1cbd26aaa6ff82f6ca8611bc3e8f4d9983dec4a008cb5e297fed0e399d2e3df"
 "src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
 "src/pasteboard.rs" = "e94d87ffe6571da5548a80ed67098c33598d99eb850e6c0e97ced91b492816a6"
+"src/platform.rs" = "9937e6f9220b0027f12f3731f2e83aa2a85b344d6de0e6bf6be12d843a44d75a"
 "src/web_view.rs" = "05c760f0330b85c87aafa94a854b9d128d35d8db3921c4d27a35f6c5029a6e8e"
 "src/window.rs" = "35094f79954b3d8681cf62ec962842dd487bb57054dedf7ab052027471d4fd2c"
 

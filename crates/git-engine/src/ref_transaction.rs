@@ -208,7 +208,7 @@ impl<'repo> RefTransaction<'repo> {
         if let Err(error) = cleanup {
             warnings.push(RefTransactionWarning::ReflogCleanup { detail: error.to_string() });
         }
-        match run(COMMITTED) {
+        match crate::git_environment::with_process_stop(None, || run(COMMITTED)) {
             Err(error) => {
                 warnings.push(RefTransactionWarning::CommittedHook { detail: error.to_string() })
             }
@@ -230,7 +230,7 @@ fn aborted(
     error: SharedError,
     run: impl Fn(&'static str) -> Result<Option<PushWarning>, SharedError>,
 ) -> SharedError {
-    let notified = match run(ABORTED) {
+    let notified = match crate::git_environment::with_process_stop(None, || run(ABORTED)) {
         Ok(_) | Err(SharedError::ReferenceTransactionHookRejected { .. }) => Ok(()),
         Err(error) => Err(error),
     };

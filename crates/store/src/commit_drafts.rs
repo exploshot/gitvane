@@ -20,6 +20,16 @@ pub fn get_commit_draft(store: &SqlStore, worktree_path: &str) -> Result<Option<
     Ok(store.durable().get(&COMMIT_DRAFTS, &key)?.map(|record| record.value))
 }
 
+fn validate(draft: &CommitDraft) -> Result<()> {
+    [&draft.summary, &draft.description, &draft.author_name, &draft.author_email]
+        .into_iter()
+        .try_for_each(|text| validate_body_field(text))
+}
+
+pub fn commit_draft_fits(draft: &CommitDraft) -> bool {
+    validate(draft).is_ok()
+}
+
 pub fn put_commit_draft(
     store: &SqlStore,
     worktree_path: &str,
@@ -29,8 +39,6 @@ pub fn put_commit_draft(
     let Some(draft) = draft else {
         return store.durable().delete_if_present(&COMMIT_DRAFTS, &key).map(drop);
     };
-    [&draft.summary, &draft.description, &draft.author_name, &draft.author_email]
-        .into_iter()
-        .try_for_each(|text| validate_body_field(text))?;
+    validate(draft)?;
     store.durable().put(&COMMIT_DRAFTS, &key, draft)
 }

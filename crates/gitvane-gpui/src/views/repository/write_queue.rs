@@ -2,10 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
+use shared_errors::Result;
 
 use super::operations::push_failure;
 use crate::messages::MessageCentre;
-use crate::runtime::RuntimeFuture;
 
 pub(in crate::views) struct WriteQueue<T> {
     running: bool,
@@ -19,12 +19,12 @@ impl<T> Default for WriteQueue<T> {
 }
 
 impl<T: 'static> WriteQueue<T> {
-    pub(in crate::views) fn spawn<V: 'static>(
+    pub(in crate::views) fn spawn<V: 'static, F: Future<Output = Result<()>> + 'static>(
         queue: &Rc<RefCell<Self>>,
         mut write: T,
         failure: &'static str,
         messages: Entity<MessageCentre>,
-        save: impl Fn(T) -> RuntimeFuture<()> + 'static,
+        save: impl Fn(T) -> F + 'static,
         cx: &mut Context<V>,
     ) {
         {

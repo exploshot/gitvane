@@ -135,7 +135,7 @@ pub use automatic_review::{
     mark_review_finding_not_useful, put_default_review_settings, put_repository_review_settings,
     reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
 };
-pub use commit_drafts::{CommitDraft, get_commit_draft, put_commit_draft};
+pub use commit_drafts::{CommitDraft, commit_draft_fits, get_commit_draft, put_commit_draft};
 pub use conflict_choices::{get_conflict_choices, put_conflict_choices};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::{

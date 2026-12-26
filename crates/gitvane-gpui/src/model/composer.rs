@@ -452,8 +452,16 @@ pub struct CommitDrafts {
 }
 
 impl CommitDrafts {
-    pub fn holds_text_where(&self, unstored: impl Fn(&Path) -> bool) -> bool {
-        self.drafts.iter().any(|(path, draft)| unstored(path) && draft.holds_text())
+    pub fn holds_text_where(&self, unstored: impl Fn(&Path, &ComposerModel) -> bool) -> bool {
+        self.drafts.iter().any(|(path, draft)| draft.holds_text() && unstored(path, draft))
+    }
+
+    pub fn switch(&mut self, composer: &mut ComposerModel, from: PathBuf, to: &Path) {
+        self.keep(from, composer);
+        *composer = ComposerModel::default();
+        if let Some(kept) = self.take(to) {
+            *composer = kept;
+        }
     }
 
     pub fn clear(&mut self) {

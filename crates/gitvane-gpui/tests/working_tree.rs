@@ -429,12 +429,18 @@ fn a_typed_commit_message_is_asked_about_before_quit() {
     drafts.keep("/repo".into(), &composer);
     assert!(
         !composer.holds_text()
-            && UnsavedWork::of_quit(drafts.holds_text_where(|_| true), Vec::new()).is_empty()
+            && UnsavedWork::of_quit(drafts.holds_text_where(|_, _| true), Vec::new()).is_empty()
     );
     composer.set_active_text("half a message".into());
     drafts.keep("/repo".into(), &composer);
-    let work = UnsavedWork::of_quit(drafts.holds_text_where(|_| true), Vec::new());
+    let work = UnsavedWork::of_quit(drafts.holds_text_where(|_, _| true), Vec::new());
     assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+    let (main, linked) = (std::path::Path::new("/repo"), std::path::Path::new("/linked"));
+    let mut shown = composer.clone();
+    drafts.switch(&mut shown, main.into(), linked);
+    assert!(!shown.holds_text());
+    drafts.switch(&mut shown, linked.into(), main);
+    assert_eq!(shown.summary(), "half a message");
 }
 
 #[test]

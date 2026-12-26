@@ -211,7 +211,17 @@ thread_local! {
     static PROCESS_STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
 }
 
-struct RestoreProcessStop(Option<Arc<AtomicBool>>);
+pub(crate) struct RestoreProcessStop(Option<Arc<AtomicBool>>);
+
+impl RestoreProcessStop {
+    pub(crate) fn stop(&self) -> Option<Arc<AtomicBool>> {
+        self.0.clone()
+    }
+}
+
+pub(crate) fn hold_process_stop() -> RestoreProcessStop {
+    RestoreProcessStop(PROCESS_STOP.take())
+}
 
 impl Drop for RestoreProcessStop {
     fn drop(&mut self) {

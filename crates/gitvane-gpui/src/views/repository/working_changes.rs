@@ -341,6 +341,16 @@ impl RepositoryView {
             }
             None => self.runtime.mutate_all(path.clone(), operations),
         };
+        let (drafts, committed) = (Rc::clone(&self.drafts), action.map(|_| path.clone()));
+        let running = async move {
+            let outcome = running.await;
+            if outcome.is_ok()
+                && let Some(committed) = committed
+            {
+                drafts.borrow_mut().take(&committed);
+            }
+            outcome
+        };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         spawn_tracked_with(
             jobs,
@@ -350,9 +360,8 @@ impl RepositoryView {
             running,
             cx,
             move |view, outcome, cx| {
-                if action.is_some() {
-                    view.commit_stop = None;
-                }
+                let stopped = action.is_some()
+                    && view.commit_stop.take().is_some_and(|stop| stop.load(Ordering::Acquire));
                 view.load_undo_steps(cx);
                 let current = target == WorkingTarget::Current || view.inspects(&path);
                 if current {
@@ -374,6 +383,12 @@ impl RepositoryView {
                                 path.clone(),
                                 cx,
                             );
+                        }
+                        let mut action = action;
+                        if stopped {
+                            let line = copy::COMMIT_MADE_BEFORE_CANCEL;
+                            push_note(&view.messages, line, None, cx);
+                            action = Some(ComposerAction::Commit);
                         }
                         view.finish_mutation(action, path, cx);
                         view.announce_branches_above(before, cx);
@@ -444,9 +459,11 @@ impl RepositoryView {
     ) {
         match action {
             Some(action) => {
-                self.composer.reset_commit();
-                self.cancel_commit_suggestion(cx);
-                self.commit_suggestion.committed();
+                if self.shown_path() == path {
+                    self.composer.reset_commit();
+                    self.cancel_commit_suggestion(cx);
+                    self.commit_suggestion.committed();
+                }
                 self.reload(cx);
                 if self.inspects(&path) {
                     self.load_working(WorkingTarget::Inspected, cx);

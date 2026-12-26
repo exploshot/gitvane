@@ -112,7 +112,12 @@ impl RepositoryView {
         self.working_side = None;
         self.pending_file = None;
         self.pending_discard = None;
+        let from = self.shown_path();
         self.inspected = inspected;
+        let to = self.shown_path();
+        if from != to {
+            self.drafts.borrow_mut().switch(&mut self.composer, from, &to);
+        }
     }
 
     pub(super) fn select_worktree(&mut self, path: &str, cx: &mut Context<Self>) -> bool {

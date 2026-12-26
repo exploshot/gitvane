@@ -82,6 +82,7 @@ pub(crate) fn create_autostash(
         .map_err(|error| git_err(OPERATION, error))?;
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    tree_switch::index_of_present_files(repo)?;
     if index.has_conflicts() {
         return Err(failure("resolve index conflicts before creating an autostash"));
     }

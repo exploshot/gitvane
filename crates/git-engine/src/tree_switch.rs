@@ -120,6 +120,7 @@ fn write_switched_tree(
     }
     with_locked_index(repo, |index| {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
+        index_of_present_files(repo)?;
         refuse_dirty_sparse_exclusions(repo, &sparse, &touched)?;
         let mut force_included = conflicted_index_paths(index);
         force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
@@ -332,6 +333,7 @@ pub(crate) fn reset_worktree_to(
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
     let reset = |index: &mut Index| -> Result<bool, Error> {
+        index_of_present_files(repo)?;
         let touched = hard_reset_touched_paths(repo, &target_tree, index, assumed)?;
         require_valid_paths(repo, touched.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
@@ -370,6 +372,7 @@ fn write_merge_reset(
     index: &mut Index,
     target: &Tree<'_>,
 ) -> Result<bool, Error> {
+    index_of_present_files(repo)?;
     let (conflicts, changed) = merge_touched_paths(target, index)?;
     let touched: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
     require_valid_paths(repo, touched.iter())?;
@@ -992,12 +995,12 @@ pub(crate) fn refuse_dirty_sparse_exclusions(
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
 // libgit2 calls every SKIP_WORKTREE entry unmodified, git only an absent
-// one: it drops the mark in memory for a file that is there. See NGG-4248.
+// one of a sparse checkout: it drops the mark in memory. See NGG-4248.
 pub(crate) fn index_of_present_files(repo: &Repository) -> Result<Index, Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     let marked: Vec<IndexEntry> =
         index.iter().filter(|entry| entry.flags_extended & SKIP_WORKTREE_FLAG != 0).collect();
-    if marked.is_empty() {
+    if marked.is_empty() || !SparsePatterns::read(repo, &index)?.is_configured() {
         return Ok(index);
     }
     let repo_path = workdir_path(repo)?;

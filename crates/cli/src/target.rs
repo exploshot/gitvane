@@ -83,6 +83,9 @@ const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host [USER@]HOST[:PORT]";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
+const LFS_SSH_HOST_REQUIRED: &str =
+    "Git LFS downloads for a repository on another computer require --ssh-host";
+const THIS_COMPUTER: &str = "localhost";
 const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
 const SSH_USER_SEPARATOR: char = '@';
 const SSH_HOST_INVALID: &str = "--ssh-host takes a host with an optional user and port";
@@ -177,6 +180,7 @@ pub struct Remote {
     client: Client,
     invalidations: Mutex<ClientInvalidations>,
     recovery_failed: AtomicBool,
+    has_changed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
     origin: Origin,
@@ -358,6 +362,29 @@ impl Target {
                 Ok(remote_tracker_repository(host, &remote.repository_path)?)
             }
         }
+    }
+
+    pub fn has_changed_remote(&self) -> bool {
+        match self {
+            Self::Local(_) => false,
+            Self::Remote(remote) => remote.has_changed.load(Ordering::Acquire),
+        }
+    }
+
+    pub fn remote_workspace(&self) -> Result<String, Failure> {
+        let Self::Remote(remote) = self else {
+            return Err(Error::RepositoryNotInSession { path: None }.into());
+        };
+        let host = match &remote.origin {
+            Origin::ThisComputer => THIS_COMPUTER,
+            Origin::Forwarded { ssh_host } => {
+                let ssh_host = ssh_host.as_deref().ok_or_else(|| Error::Validation {
+                    reason: LFS_SSH_HOST_REQUIRED.to_owned(),
+                })?;
+                split_ssh_user(ssh_host).1
+            }
+        };
+        Ok(remote_tracker_repository(host, &remote.repository_path)?)
     }
 
     pub fn path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -2070,6 +2097,7 @@ impl Remote {
             client,
             invalidations: Mutex::new(invalidations),
             recovery_failed: AtomicBool::new(false),
+            has_changed: AtomicBool::new(false),
             grant,
             repository_path,
             origin: Origin::ThisComputer,
@@ -2149,6 +2177,12 @@ impl Remote {
     ) -> Pin<Box<impl Future<Output = Result<RepositoryResult, Failure>>>> {
         Box::pin(async move {
             self.authorize_start(&operation).await?;
+            if matches!(
+                operation,
+                RepositoryOperation::Mutation(_) | RepositoryOperation::Transport(_)
+            ) {
+                self.has_changed.store(true, Ordering::Release);
+            }
             let result =
                 Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
             self.recover_after_response().await;

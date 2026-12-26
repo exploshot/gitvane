@@ -1158,6 +1158,11 @@ pub enum Error {
     #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]
     LfsDownload { host: Option<String>, reason: LfsDownloadRefusal },
 
+    #[error(
+        "the remote workspace names another Git LFS address, {address}, than the remembered {remembered}; permission is required for this download"
+    )]
+    LfsAddressChanged { address: String, remembered: String, is_inside: bool },
+
     #[error("automatic fetch refused for '{remote_name}': {reason}")]
     AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
 

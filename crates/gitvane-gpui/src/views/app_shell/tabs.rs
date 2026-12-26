@@ -29,7 +29,11 @@ impl AppShell {
         let Some(closed) = self.tabs.close(index) else {
             return;
         };
-        self.review_origins.remove(&closed.key());
+        let key = closed.key();
+        self.review_origins.remove(&key);
+        if let TabKey::Repository(path) = &key {
+            self.drop_lfs_questions(path, cx);
+        }
         self.foreign_active = None;
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);

@@ -13,6 +13,7 @@ use super::{
     automatic_review_migration::introduce_automatic_reviews,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
+    confirmed_lfs_addresses_migration::introduce_confirmed_lfs_addresses,
     dependency_inventory_migration::clear_dependency_inventory,
     dependency_policy_migration::migrate_dependency_policies,
     flow_execution_runs_migration::record_flow_node_runs,
@@ -22,7 +23,7 @@ use super::{
     late_review_delivery_migration::introduce_late_review_deliveries,
     mcp_approval_time_migration::append_absent_mcp_approval_time,
     multiplan_goal_migration::append_absent_multiplan_goal,
-    preview_place_migration::{introduce_preview_places, reserve_format_29},
+    preview_place_migration::introduce_preview_places,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
     pull_request_snapshot_body_bytes_migration::backfill_pull_request_snapshot_body_bytes,
@@ -82,7 +83,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     append_absent_mcp_approval_time,
     introduce_late_review_deliveries,
     introduce_automatic_reviews,
-    reserve_format_29,
+    introduce_confirmed_lfs_addresses,
     introduce_preview_places,
 ];
 

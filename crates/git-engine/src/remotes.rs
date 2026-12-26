@@ -38,16 +38,17 @@ use crate::{
 };
 
 #[path = "remote_urls.rs"]
-mod remote_urls;
+pub(crate) mod remote_urls;
 #[path = "ssh_identity.rs"]
 mod ssh_identity;
 #[path = "ssh_session.rs"]
 mod ssh_session;
 
 pub(crate) use remote_urls::{blob_config_url, is_ssh};
+pub(crate) use ssh_identity::ssh_host_name;
 pub use ssh_identity::ssh_login_user;
-pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
+pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";

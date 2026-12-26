@@ -26,6 +26,12 @@ pub const REPO_SETTINGS_NO_REMOTES: &str = "No remotes configured";
 pub const REPO_SETTINGS_STRUCTURAL_MERGE: &str = "Structural merge resolution";
 pub const REPO_SETTINGS_ENDPOINT_UNAVAILABLE: &str =
     "Repository settings are not available for a repository opened over a remote endpoint.";
+pub const REPO_SETTINGS_GROUP_LFS: &str = "Large files";
+pub const REPO_SETTINGS_LFS_ADDRESS: &str = "Confirmed address";
+pub const REPO_SETTINGS_LFS_FORGET: &str = "Forget";
+pub const JOB_FORGETTING_LFS_ADDRESS: &str = "Forgetting the address for large files";
+pub const LFS_ADDRESS_LOAD_FAILED: &str = "Could not load the address for large files";
+pub const LFS_ADDRESS_FORGET_FAILED: &str = "Could not forget the address for large files";
 pub const REPO_SETTINGS_RULES_UNAVAILABLE: &str = "This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.";
 pub const REPO_SETTINGS_PROVIDER_UNKNOWN: &str = "Provider not available";
 pub const REPO_SETTINGS_PROVIDER_GITHUB: &str = "GitHub";

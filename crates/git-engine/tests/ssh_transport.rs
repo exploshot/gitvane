@@ -1668,7 +1668,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
                     let arguments = std::fs::read_to_string(&log).unwrap();
                     assert!(
                         arguments.starts_with(&format!(
-                            "{}\n-l\ngit\n-G\nexample.test\n",
+                            "{}\n-G\ngit@example.test\n",
                             config_file.display()
                         )),
                         "{arguments}"

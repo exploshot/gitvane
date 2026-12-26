@@ -324,6 +324,7 @@ async fn serve_claimed(
     }
     let config = &runtime.config;
     let setup = (|| -> Result<_> {
+        gitvane_core::lfs_checkout::leave_lfs_files_to_the_app()?;
         let scope = Arc::new(RepositoryScope::default());
         let mut repositories = Vec::new();
         let mut unique = BTreeSet::new();
@@ -341,6 +342,7 @@ async fn serve_claimed(
                 &canonical,
                 GrantSource::HostConfiguration,
             )?;
+            workspace_runtime::lfs_files::retire_unfinished_uploads(&canonical)?;
             repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
         let scheduler = GitScheduler::new(Default::default())?;

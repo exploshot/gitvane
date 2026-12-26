@@ -461,6 +461,7 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     RateLimited => "lfs_download_rate_limited",
     AnswerInvalid => "lfs_download_answer_invalid",
     StorageNeedsConsent => "lfs_download_storage_needs_consent",
+    RepositoryServerInside => "lfs_download_repository_server_inside",
     StorageAddressRefused => "lfs_download_storage_address_refused",
     StorageHeadersRefused => "lfs_download_storage_headers_refused",
     StorageRefused => "lfs_download_storage_refused",
@@ -472,7 +473,12 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     StoreUnsafe => "lfs_download_store_unsafe",
     StoreFull => "lfs_download_store_full",
     RemoteNeedsConsent => "lfs_download_remote_needs_consent",
+    RemoteInsideNeedsConsent => "lfs_download_remote_inside_needs_consent",
     RemoteWorkspace => "lfs_download_remote_workspace",
+    SettingsUnreadable => "lfs_download_settings_unreadable",
+    TransferUnsupported => "lfs_download_transfer_unsupported",
+    AddressNotAllowed => "lfs_download_address_not_allowed",
+    SignInUnsupported => "lfs_download_sign_in_unsupported",
 });
 
 // One variant per shared_errors::BranchHygieneRejection variant

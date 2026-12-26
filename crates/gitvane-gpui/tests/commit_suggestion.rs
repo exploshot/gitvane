@@ -165,7 +165,7 @@ fn a_cut_off_answer_and_left_out_files_are_told_until_the_next_run() {
     model.complete(run, Ok(basis()), typed(""), (message("one"), facts)).expect("completed");
 
     let (summary, full) = copy::ai_help_answer_note(model.facts()).expect("note");
-    assert!(summary.contains("cut off") && summary.contains("14 left out"), "{summary}");
+    assert!(summary.contains("cut off") && summary.contains("14 files left out"), "{summary}");
     assert!(full.contains("deploy0/.env (looks like a secret)"), "{full}");
     assert!(full.ends_with("and 2 more"), "{full}");
 

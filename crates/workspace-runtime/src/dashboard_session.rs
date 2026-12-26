@@ -29,6 +29,7 @@ use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
 use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
+use crate::lfs_files::ask_for_left_files;
 use crate::mutations::{
     AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
     MutationOperation, MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
@@ -472,7 +473,12 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<MutationResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
-            return self.reopen.mutate(endpoint, operation).await;
+            let outcome = self.reopen.mutate(endpoint.clone(), operation).await;
+            if !matches!(outcome, Ok(MutationResult::StoreLfsObject(false))) {
+                let only_failed = matches!(outcome, Ok(MutationResult::StoreLfsObject(true)));
+                ask_for_left_files(&self.reopen, endpoint, only_failed);
+            }
+            return outcome;
         }
         execute_guarded_mutation(
             Arc::clone(&self.scope),
@@ -669,12 +675,13 @@ impl DashboardSession {
     ) -> CredentialSettlement<TransportResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
             let early = job.clone();
-            let pending = self.reopen.transport(endpoint, operation, job);
+            let pending = self.reopen.transport(endpoint.clone(), operation, job);
             let result =
                 match early.map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(&job)) {
                     Ok(()) => pending.await,
                     Err(error) => Err(error),
                 };
+            ask_for_left_files(&self.reopen, endpoint, false);
             return CredentialSettlement { result, warning: None };
         }
         let data_dir = match crate::app_data::app_data_dir() {

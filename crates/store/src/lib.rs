@@ -67,6 +67,7 @@ pub use code_index::{
 mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
+mod confirmed_lfs_address;
 mod conflict_agent_drafts;
 mod db;
 mod durable;
@@ -330,6 +331,10 @@ pub use provider_profiles::{
     ProviderProfileFailure, ProviderProfileLoad, StoredProviderProfile, get_provider_profile,
     list_provider_profiles, preflight_provider_profile, put_provider_profile,
     remove_provider_profile, validate_provider_profile,
+};
+
+pub use confirmed_lfs_address::{
+    ConfirmedLfsAddress, confirm_lfs_address, confirmed_lfs_address, forget_lfs_address,
 };
 
 pub use remote_consent::{

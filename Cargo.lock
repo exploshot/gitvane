@@ -3218,6 +3218,7 @@ dependencies = [
  "jiff 0.2.37",
  "libc",
  "openssl",
+ "percent-encoding",
  "redb",
  "regex",
  "rusqlite",
@@ -3345,6 +3346,7 @@ version = "0.1.0"
 dependencies = [
  "agent-mcp",
  "agents",
+ "base64 0.22.1",
  "clap",
  "daemon-binding",
  "futures-util",

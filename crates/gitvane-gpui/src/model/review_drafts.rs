@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gitvane_core::review_drafts::AnchorBase;
 use gpui::SharedString;
 use shared_errors::Result;
@@ -43,6 +45,13 @@ pub struct PendingRow {
     pub location: String,
     pub body: String,
     pub stale: bool,
+    pub on_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadFollow {
+    Refresh,
+    TakeOver(DraftBinding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +73,6 @@ pub struct DraftSave {
 pub enum DraftRecovery {
     Unconfirmed,
     Interrupted,
-    HeadMoved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +125,7 @@ pub struct DraftSubmit {
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub head_oid: String,
+    pub on_file: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +222,9 @@ pub struct ReviewDrafts {
     loading: bool,
     reload_pending: bool,
     discard_armed: bool,
+    on_file: HashSet<String>,
+    refreshed_from: Option<String>,
+    placed_revision: Option<String>,
 }
 
 impl ReviewDrafts {
@@ -248,6 +260,11 @@ impl ReviewDrafts {
         self.draft = snapshot.draft;
         self.locations = locations;
         let draft = self.draft.as_ref();
+        self.on_file.retain(|id| {
+            draft.is_some_and(|draft| {
+                draft.comments.iter().any(|comment| comment.id == *id && is_stale(comment))
+            })
+        });
         self.inline.take_if(|edit| {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
@@ -277,6 +294,7 @@ impl ReviewDrafts {
 
     pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
         self.located_comments()
+            .filter(|(comment, _)| !is_stale(comment))
             .filter(|(_, location)| location.path == path && location.side == DiffSide::New)
             .filter(|(_, location)| line_in(range, i64::from(location.line)))
             .map(|(comment, location)| CardNote {
@@ -296,7 +314,44 @@ impl ReviewDrafts {
     }
 
     pub fn rows(&self) -> Vec<PendingRow> {
-        self.located_comments().map(|(comment, location)| pending_row(comment, location)).collect()
+        self.located_comments()
+            .map(|(comment, location)| {
+                pending_row(comment, location, self.on_file.contains(&comment.id))
+            })
+            .collect()
+    }
+
+    pub fn toggle_on_file(&mut self, index: usize) {
+        let comment = self.draft.as_ref().and_then(|draft| draft.comments.get(index));
+        let Some(comment) = comment.filter(|comment| !self.busy && is_stale(comment)) else {
+            return;
+        };
+        if !self.on_file.remove(&comment.id) {
+            self.on_file.insert(comment.id.clone());
+        }
+    }
+
+    pub fn follow_head(&mut self, shown: &str) -> Option<HeadFollow> {
+        if self.phase != DraftPhase::Ready || self.busy || self.loading {
+            return None;
+        }
+        let draft = self
+            .draft
+            .as_ref()
+            .filter(|draft| draft.state == OutboxState::Queued && !draft.comments.is_empty())?;
+        let moved = draft.head_oid != shown;
+        if moved && self.refreshed_from.as_ref() != Some(&draft.head_oid) {
+            self.refreshed_from = Some(draft.head_oid.clone());
+            return Some(HeadFollow::Refresh);
+        }
+        let misplaced = moved || draft.comments.iter().any(is_stale);
+        if !misplaced || self.placed_revision.as_ref() == Some(&draft.revision) {
+            return None;
+        }
+        let binding = self.binding.clone()?;
+        self.placed_revision = Some(draft.revision.clone());
+        self.start_mutation();
+        Some(HeadFollow::TakeOver(binding))
     }
 
     pub fn can_comment(&self) -> bool {
@@ -324,7 +379,7 @@ impl ReviewDrafts {
         self.reload_pending = true;
     }
 
-    pub fn recovery(&self, head: Option<&str>) -> Option<DraftRecovery> {
+    pub fn recovery(&self) -> Option<DraftRecovery> {
         if self.phase != DraftPhase::Ready {
             return None;
         }
@@ -332,16 +387,13 @@ impl ReviewDrafts {
         match draft.state {
             OutboxState::Uncertain => Some(DraftRecovery::Unconfirmed),
             OutboxState::Sending if !self.busy => Some(DraftRecovery::Interrupted),
-            OutboxState::Queued if head.is_some_and(|head| head != draft.head_oid) => {
-                Some(DraftRecovery::HeadMoved)
-            }
             _ => None,
         }
     }
 
-    pub fn controls(&self, head: Option<&str>) -> PendingControls {
+    pub fn controls(&self) -> PendingControls {
         PendingControls {
-            recovery: self.recovery(head),
+            recovery: self.recovery(),
             discard_armed: self.discard_armed,
             busy: self.busy,
             discardable: self.recovery_refusal().is_none(),
@@ -620,7 +672,8 @@ impl ReviewDrafts {
             DraftPhase::Unlinked => return SubmitRoute::Plain,
             DraftPhase::Ready => {}
         }
-        snapshot_route(self.binding.as_ref(), self.draft.as_ref(), request, verdict)
+        let (binding, draft) = (self.binding.as_ref(), self.draft.as_ref());
+        snapshot_route(binding, draft, request, verdict, &self.on_file)
     }
 }
 
@@ -631,7 +684,11 @@ impl SubmitRoute {
         };
         let locations = draft_locations(Some(&plan.draft))?;
         let comments = plan.draft.comments.iter().zip(&locations);
-        Ok(comments.map(|(comment, location)| pending_row(comment, location)).collect())
+        Ok(comments
+            .map(|(comment, location)| {
+                pending_row(comment, location, plan.on_file.contains(&comment.id))
+            })
+            .collect())
     }
 
     pub fn changed_drafts(&self, shown: &[PendingRow]) -> Result<Option<Vec<PendingRow>>> {
@@ -643,12 +700,17 @@ impl SubmitRoute {
     }
 }
 
-fn pending_row(comment: &DraftCommentDto, location: &CommentTarget) -> PendingRow {
+fn is_stale(comment: &DraftCommentDto) -> bool {
+    comment.anchor_state == AnchorStateDto::Stale
+}
+
+fn pending_row(comment: &DraftCommentDto, location: &CommentTarget, on_file: bool) -> PendingRow {
     PendingRow {
         id: comment.id.clone(),
         location: copy::review_pending_location(&location.path, location.first, location.line),
         body: comment.body.clone(),
-        stale: comment.anchor_state == AnchorStateDto::Stale,
+        stale: is_stale(comment),
+        on_file,
     }
 }
 
@@ -657,6 +719,7 @@ pub fn snapshot_route(
     draft: Option<&ReviewDraftDto>,
     request: &ProviderReviewSubmit,
     verdict: ReviewVerdict,
+    on_file: &HashSet<String>,
 ) -> SubmitRoute {
     let Some(draft) = draft else {
         return SubmitRoute::Plain;
@@ -670,6 +733,9 @@ pub fn snapshot_route(
     if draft.head_oid != request.expected_head {
         return SubmitRoute::Refused(copy::REVIEW_DRAFT_HEAD_MOVED);
     }
+    if draft.comments.iter().any(|comment| is_stale(comment) && !on_file.contains(&comment.id)) {
+        return SubmitRoute::Refused(copy::REVIEW_DRAFT_STALE_UNDECIDED);
+    }
     let Some(binding) = binding.cloned() else {
         return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
     };
@@ -681,6 +747,7 @@ pub fn snapshot_route(
         verdict: verdict.draft_verdict(),
         body: request.body.clone(),
         head_oid: request.expected_head.clone(),
+        on_file: on_file.iter().cloned().collect(),
     }))
 }
 

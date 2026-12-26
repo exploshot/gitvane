@@ -2,6 +2,7 @@
 mod record_seed;
 use record_seed::SeedStore;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,10 +11,12 @@ use gitvane_core::cli_provider::{
 };
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
-    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
-    submit_review_draft_impl,
+    AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
+    REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider, ReviewProviderFuture,
+    change_review_draft_impl, load_review_draft_impl, save_review_draft_impl,
+    submit_review_draft_impl, take_over_review_draft, with_file_notes,
 };
-use providers::contract::time::Clock;
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
@@ -155,16 +158,16 @@ async fn typed_refusals_return_the_submission_to_queued() {
     submission_snapshot(Some(Error::ProviderAccountNotConnected)).await;
 }
 
-async fn submission_snapshot(error: Option<Error>) {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+async fn seed_pull_request(
+    sql: &store::SqlStore,
+    directory: &Path,
+    head: &str,
+) -> (RecordId, RecordId) {
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
         id: local_repository_id.clone(),
-        canonical_git_dir: LocalDirectoryPath::parse(
-            directory.path().to_str().expect("fixture path"),
-        )
-        .expect("local repository path"),
+        canonical_git_dir: LocalDirectoryPath::parse(directory.to_str().expect("fixture path"))
+            .expect("local repository path"),
         display_name: "repository".to_owned(),
         last_opened_at: NOW,
         pinned_rank: None,
@@ -206,7 +209,7 @@ async fn submission_snapshot(error: Option<Error>) {
         number: i32::try_from(PULL_REQUEST_NUMBER).expect("pull request number"),
         title: "Review".to_owned(),
         state: PullRequestState::Open,
-        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
+        head_oid: CommitOid::parse(head).expect("head oid"),
         fetched_at: NOW,
         base_oid: None,
         author: None,
@@ -220,6 +223,14 @@ async fn submission_snapshot(error: Option<Error>) {
     .await
     .expect("pull request stored");
 
+    (local_repository_id, pull_request_id)
+}
+
+async fn submission_snapshot(error: Option<Error>) {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, directory.path(), HEAD_OID).await;
     let draft_id = RecordId::generate().expect("draft id");
     let draft = ReviewDraftRecord {
         id: draft_id.clone(),
@@ -502,4 +513,103 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     ));
     let kept = sql.list_draft_comments(draft.id.clone()).await.expect("comments kept");
     assert_eq!(kept.len(), before_comments.len());
+}
+
+const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\n";
+const NEWER_TEXT: &str = "zero\none\ntwo\nthree\nFOUR\nfive\n";
+
+fn committed(repo: &git2::Repository, content: &str) -> String {
+    test_support::commit_file_at(repo, REVIEW_PATH, content);
+    repo.head().expect("head").target().expect("commit").to_string()
+}
+
+#[tokio::test]
+async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unasked() {
+    let fixture = test_support::init_repo("draft-take-over");
+    std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
+    let base = committed(&fixture.repo, "base\n");
+    let older = committed(&fixture.repo, OLDER_TEXT);
+    let newer = committed(&fixture.repo, NEWER_TEXT);
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, Path::new(fixture.path()), &older).await;
+    let add = |line: u32| {
+        let place = DraftPlace {
+            pull_request_id: pull_request_id.as_str().to_owned(),
+            local_repository_id: local_repository_id.as_str().to_owned(),
+            repo_path: fixture.path().to_owned(),
+            base_oid: Some(base.clone()),
+            head_oid: older.clone(),
+            anchor_base: AnchorBase::Draft,
+        };
+        let lines = DraftLines {
+            path: REVIEW_PATH.to_owned(),
+            side: shared_types::DiffSide::New,
+            first: line,
+            line,
+        };
+        change_review_draft_impl(
+            &sql,
+            &SystemClock,
+            place,
+            DraftChange::Add(lines, INITIAL_COMMENT.to_owned()),
+        )
+    };
+    add(2).await.expect("comment on an unchanged line");
+    add(4).await.expect("comment on a line that changes");
+    sql.advance_pull_request_head(
+        pull_request_id.clone(),
+        CommitOid::parse(&newer).expect("newer head"),
+        NOW,
+    )
+    .await
+    .expect("head advanced");
+    add(5).await.expect("comment typed before the head moved");
+
+    take_over_review_draft(&sql, &SystemClock, fixture.path(), pull_request_id.as_str(), &newer)
+        .await
+        .expect("drafts taken over");
+
+    let draft = load_review_draft_impl(&sql, pull_request_id.as_str())
+        .await
+        .expect("draft read")
+        .expect("draft kept");
+    assert_eq!(draft.head_oid, newer);
+    let mut placed: Vec<_> = draft
+        .comments
+        .iter()
+        .map(|comment| (comment.line_start, comment.anchor_state == AnchorStateDto::Stale))
+        .collect();
+    placed.sort_unstable();
+    assert_eq!(placed, [(3, false), (4, true), (6, false)]);
+
+    let provider = CapturingProvider { submission: Mutex::new(None), error: None };
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: draft.id.clone(),
+        repository: ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_REPOSITORY_ID.to_owned(),
+            full_path: "group/repository".to_owned(),
+            web_url: ORIGIN.to_owned(),
+            can_write: true,
+        },
+        number: PULL_REQUEST_NUMBER,
+    };
+    let refused = submit_review_draft_impl(&sql, &provider, &SystemClock, request).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_STALE_UNDECIDED
+    ));
+    assert!(provider.submission.lock().expect("submission lock").is_none());
+
+    let stale: Vec<String> = draft
+        .comments
+        .iter()
+        .filter(|comment| comment.anchor_state == AnchorStateDto::Stale)
+        .map(|comment| comment.id.clone())
+        .collect();
+    let body = with_file_notes(fixture.path(), &draft, &stale, String::new()).expect("file note");
+    assert!(body.contains(REVIEW_PATH) && body.contains("    four"));
+    assert!(body.ends_with(INITIAL_COMMENT));
 }

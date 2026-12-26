@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use gitvane_core::provider_adapter::ProviderCommentWrite;
@@ -55,6 +56,7 @@ pub fn pull_request_command_work(
                     snapshot.draft.as_ref(),
                     &submit,
                     verdict,
+                    &HashSet::new(),
                 );
                 if let Some(rows) = route.changed_drafts(&shown_drafts)? {
                     return Ok(PullRequestCommandOutcome::DraftsChanged(rows));
@@ -170,8 +172,14 @@ pub fn spawn_sent_drafts<V: 'static>(
     let loading = runtime.load_review_drafts(review);
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let rows = loading.await.and_then(|snapshot| {
-            snapshot_route(snapshot.binding.as_ref(), snapshot.draft.as_ref(), &submit, verdict)
-                .sent_rows()
+            snapshot_route(
+                snapshot.binding.as_ref(),
+                snapshot.draft.as_ref(),
+                &submit,
+                verdict,
+                &HashSet::new(),
+            )
+            .sent_rows()
         });
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {

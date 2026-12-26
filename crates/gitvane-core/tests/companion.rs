@@ -1692,6 +1692,7 @@ async fn a_draft_that_changes_after_it_was_saved_for_submission_is_not_sent() {
             can_write: true,
         },
         number: 7,
+        on_file: Vec::new(),
     };
 
     let outcome = submit_review_draft_for_checkout(

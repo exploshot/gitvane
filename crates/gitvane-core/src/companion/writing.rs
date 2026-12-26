@@ -737,6 +737,7 @@ impl CompanionHost {
                         body,
                         repository,
                         number,
+                        on_file: Vec::new(),
                     };
                     submit_review_draft_for_checkout(
                         &session,

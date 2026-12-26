@@ -17,6 +17,7 @@ use crate::molecules::content_layout as layout;
 use crate::molecules::{DraftEditor, FocusTrap, draft_editor, window_layer};
 use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
+use crate::organisms::review_side_pane::pending_badge;
 use crate::theme;
 
 pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
@@ -61,7 +62,13 @@ pub fn review_submit_panel<A: Clone + 'static>(
 
 fn draft_entries(rows: &[PendingRow]) -> Div {
     layout::column(layout::NORMAL).children(rows.iter().map(|row| {
-        div().child(meta_text(row.location.clone())).child(SharedString::from(row.body.clone()))
+        div()
+            .child(
+                layout::inline(layout::NORMAL)
+                    .child(meta_text(row.location.clone()))
+                    .children(pending_badge(row)),
+            )
+            .child(SharedString::from(row.body.clone()))
     }))
 }
 

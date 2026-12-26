@@ -451,7 +451,7 @@ impl Render for ReviewView {
             ),
             None => pull_request_detail_loading(),
         };
-        let pending_controls = self.drafts.controls(self.current_head().as_deref());
+        let pending_controls = self.drafts.controls();
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
         let on_canvas: CanvasHandler = {

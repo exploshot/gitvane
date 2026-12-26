@@ -316,6 +316,7 @@ fn a_quick_review_is_held_unless_exactly_the_shown_drafts_are_sent() {
             Some(draft),
             &submission(),
             ReviewVerdict::Approve,
+            &Default::default(),
         )
     };
     let shown = route(&draft).sent_rows().unwrap();
@@ -362,4 +363,38 @@ fn a_saveable_comment_is_saved_before_the_rest_is_asked_about() {
     drafts.finish_save(Ok(saved_draft(1))).unwrap();
     let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
     assert!(!work.saveable() && !work.is_empty());
+}
+
+#[test]
+fn a_stale_comment_is_not_sent_unless_it_was_chosen_for_the_file() {
+    use shared_types::review_draft_ipc::AnchorStateDto;
+    let mut drafts = ready();
+    let mut draft = saved_draft(1);
+    draft.comments[0].anchor_state = AnchorStateDto::Stale;
+    drafts.finish_save(Ok(draft)).unwrap();
+    assert!(drafts.rows()[0].stale && !drafts.rows()[0].on_file);
+    assert!(matches!(
+        drafts.begin_submit(&submission(), ReviewVerdict::Approve),
+        SubmitRoute::Refused(_)
+    ));
+    drafts.toggle_on_file(0);
+    assert!(drafts.rows()[0].on_file);
+    let SubmitRoute::Draft(plan) = drafts.begin_submit(&submission(), ReviewVerdict::Approve)
+    else {
+        panic!("a stale comment chosen for the file is sent");
+    };
+    assert_eq!(plan.on_file, ["comment"]);
+}
+
+#[test]
+fn an_open_review_follows_drafts_that_moved_to_a_newer_head() {
+    use gitvane_gpui::model::HeadFollow;
+    let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert_eq!(drafts.follow_head("head"), None);
+    let mut moved = saved_draft(1);
+    moved.head_oid = "newer".into();
+    drafts.finish_save(Ok(moved)).unwrap();
+    assert_eq!(drafts.follow_head("head"), Some(HeadFollow::Refresh));
+    assert_eq!(drafts.follow_head("newer"), None);
 }

@@ -11,7 +11,7 @@ use gitvane_core::review_drafts::{
     DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_HEAD_MOVED, change_review_draft_impl,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
     load_review_draft_impl, reconcile_review_draft_submission_impl,
-    reopen_unconfirmed_review_draft_impl,
+    reopen_unconfirmed_review_draft_impl, take_over_review_draft,
 };
 use gitvane_core::stack_journal::block_on;
 use providers::contract::time::SystemClock;
@@ -113,6 +113,40 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn take_over_review_draft(
+        &self,
+        review: WorkspaceReview,
+        binding: DraftBinding,
+        head_oid: String,
+    ) -> RuntimeFuture<()> {
+        let providers = self.providers();
+        self.on_session(move |session| async move {
+            let environment = providers?.environment;
+            ensure_pull_request_head(
+                session,
+                PathBuf::from(&binding.repo_path),
+                PullRequestCheckoutTarget {
+                    connection_id: review.connection_id,
+                    number: review.number,
+                    head_branch: None,
+                    expected_head: head_oid.clone(),
+                },
+            )
+            .await
+            .map_err(commit_missing)?;
+            let DraftBinding { pull_request_id, repo_path, .. } = binding;
+            take_over_review_draft(
+                environment.store(),
+                &SystemClock,
+                &repo_path,
+                &pull_request_id,
+                &head_oid,
+            )
+            .await
+            .map_err(commit_missing)
+        })
+    }
+
     pub fn delete_review_draft_comment(&self, id: String) -> RuntimeFuture<bool> {
         let providers = self.providers();
         run_on(&self.handle, async move {
@@ -125,8 +159,16 @@ impl RepositoryRuntime {
         let providers = self.providers();
         self.on_session(move |session| async move {
             let environment = providers?.environment;
-            let DraftSubmit { binding, draft, repository, number, verdict, body, head_oid } =
-                submit;
+            let DraftSubmit {
+                binding,
+                draft,
+                repository,
+                number,
+                verdict,
+                body,
+                head_oid,
+                on_file,
+            } = submit;
             if draft.head_oid != head_oid {
                 return Err(Error::ReviewHeadChanged {
                     reason: REVIEW_DRAFT_HEAD_MOVED.to_owned(),
@@ -139,6 +181,7 @@ impl RepositoryRuntime {
                 body,
                 repository,
                 number,
+                on_file,
             };
             submit_review_draft_for_checkout(
                 &session,

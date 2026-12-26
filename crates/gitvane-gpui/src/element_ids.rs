@@ -2106,6 +2106,11 @@ prefixed_id!(
     REVIEW_PENDING_DELETE_PREFIX = "review-pending-delete-",
     usize
 );
+prefixed_id!(
+    review_pending_on_file_id,
+    REVIEW_PENDING_ON_FILE_PREFIX = "review-pending-on-file-",
+    usize
+);
 prefixed_id!(review_pending_field_id, REVIEW_PENDING_FIELD_PREFIX = "review-pending-field-", usize);
 prefixed_id!(review_pending_save_id, REVIEW_PENDING_SAVE_PREFIX = "review-pending-save-", usize);
 prefixed_id!(

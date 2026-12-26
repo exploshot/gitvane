@@ -55,14 +55,14 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
-    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
-    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, UnsavedWork,
-    WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
+    HeadFollow, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
+    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
+    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
+    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
+    UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, thread_slot,
 };
@@ -1828,6 +1828,7 @@ impl ReviewView {
                 {
                     self.keep_draft_composer(cx);
                     self.model.form_mut().open(verdict);
+                    self.load_drafts(cx);
                 }
             }
             ReviewAction::SubmitReview => {
@@ -1906,6 +1907,7 @@ impl ReviewView {
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
+            ReviewAction::ToggleDraftOnFile(index) => self.drafts.toggle_on_file(index),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ToggleNode => {
                 if let Some(unit) = self.constellation.selected() {

@@ -58,6 +58,7 @@ impl ReviewView {
                             view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
+                            view.follow_draft_head(cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
@@ -139,7 +140,36 @@ impl ReviewView {
         }
     }
 
-    fn load_drafts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_draft_head(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.model.availability() != ReviewAvailability::Ready {
+            return;
+        }
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        match self.drafts.follow_head(&head) {
+            None => {}
+            Some(HeadFollow::Refresh) => self.refresh(cx),
+            Some(HeadFollow::TakeOver(binding)) => {
+                let review = self.model.target().workspace_review();
+                let placing = self.runtime.take_over_review_draft(review, binding, head);
+                self.spawn_tracked(
+                    copy::JOB_PLACING_REVIEW_DRAFTS,
+                    placing,
+                    cx,
+                    |view, outcome, cx| {
+                        view.drafts.finish_operation();
+                        if let Err(error) = outcome {
+                            view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
+                        }
+                        view.reload_drafts_if_pending(cx);
+                    },
+                );
+            }
+        }
+    }
+
+    pub(super) fn load_drafts(&mut self, cx: &mut Context<Self>) {
         let Some(generation) = self.drafts.begin_load() else {
             return;
         };
@@ -150,7 +180,10 @@ impl ReviewView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(snapshot) => match view.drafts.apply(generation, snapshot) {
-                    Ok(()) => view.drafts_changed(),
+                    Ok(()) => {
+                        view.drafts_changed();
+                        view.follow_draft_head(cx);
+                    }
                     Err(error) => {
                         view.drafts.fail(generation);
                         view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);

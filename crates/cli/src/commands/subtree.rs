@@ -1,12 +1,11 @@
 use crate::commands::transport::TokenArgs;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
-use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
+use crate::reply::{Failure, Output, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest};
-use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -32,6 +31,8 @@ pub enum SubtreeCommand {
         git_ref: String,
         #[arg(long, help = "Create a squash commit")]
         squash: bool,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Pull a subtree from a remote")]
     Pull {
@@ -43,6 +44,8 @@ pub enum SubtreeCommand {
         git_ref: String,
         #[arg(long, help = "Create a squash commit")]
         squash: bool,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Push a subtree to a remote branch")]
     Push {
@@ -66,33 +69,51 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             expect_read!(&result, Subtrees(listing), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::subtrees(listing))
         }
-        SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {
+        SubtreeCommand::Add { prefix, remote_url, git_ref, squash, token } => {
             let prefix = target.subproject_path_argument(&prefix)?;
             require_mcp_remote_source(target, mcp, ADD_COMMAND, &prefix, &remote_url)?;
             let requested_remote = remote_url.clone();
-            let request =
-                SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
-            let result = target.mutate(MutationOperation::AddSubtree { request }).await?;
-            expect_mutation!(&result, AddSubtree(entry), ADD_COMMAND);
-            Output::new(
+            let request = SubtreeAddRequest {
+                prefix,
+                remote_url,
+                git_ref,
+                squash,
+                address_confirmed: !mcp,
+                configured_remote: None,
+            };
+            let operation = TransportOperation::AddSubtree { request };
+            let response = target.transport(operation, &token).await?;
+            let result = &response.result;
+            expect_variant!(result, TransportResult::AddSubtree(entry), ADD_COMMAND);
+            Ok(Output::new(
                 ADD_COMMAND,
-                &result,
+                result,
                 views::subtree_entry(ADD_COMPLETE, entry, &requested_remote),
-            )
+            )?
+            .with_warning(response.warning))
         }
-        SubtreeCommand::Pull { prefix, remote_url, git_ref, squash } => {
+        SubtreeCommand::Pull { prefix, remote_url, git_ref, squash, token } => {
             let prefix = target.subproject_path_argument(&prefix)?;
             require_mcp_remote_source(target, mcp, PULL_COMMAND, &prefix, &remote_url)?;
             let requested_remote = remote_url.clone();
-            let request =
-                SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
-            let result = target.mutate(MutationOperation::PullSubtree { request }).await?;
-            expect_mutation!(&result, PullSubtree(entry), PULL_COMMAND);
-            Output::new(
+            let request = SubtreePullRequest {
+                prefix,
+                remote_url,
+                git_ref,
+                squash,
+                address_confirmed: !mcp,
+                configured_remote: None,
+            };
+            let operation = TransportOperation::PullSubtree { request };
+            let response = target.transport(operation, &token).await?;
+            let result = &response.result;
+            expect_variant!(result, TransportResult::PullSubtree(entry), PULL_COMMAND);
+            Ok(Output::new(
                 PULL_COMMAND,
-                &result,
+                result,
                 views::subtree_entry(PULL_COMPLETE, entry, &requested_remote),
-            )
+            )?
+            .with_warning(response.warning))
         }
         SubtreeCommand::Push { prefix, remote_url, git_ref, lfs, token } => {
             let prefix = target.subproject_path_argument(&prefix)?;

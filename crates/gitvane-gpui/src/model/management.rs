@@ -17,6 +17,7 @@ use shared_types::{
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
 use workspace_runtime::team_identity::RebindPlan;
+use workspace_runtime::transport::TransportOperation;
 
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
@@ -388,10 +389,11 @@ pub struct RequestPlan<R> {
 pub type TeamDocumentSyncPlan = RequestPlan<TeamDocumentSyncRequest>;
 pub type TeamDocumentNamePlan = RequestPlan<String>;
 pub type SubtreePushPlan = RequestPlan<SubtreePushRequest>;
+pub type SubtreeFetchPlan = RequestPlan<TransportOperation>;
 
 #[derive(Debug, Clone)]
 pub enum SubtreeSubmission {
-    Mutate(ManagementPlan),
+    Fetch(SubtreeFetchPlan),
     Push(SubtreePushPlan),
 }
 
@@ -419,6 +421,7 @@ struct SubtreeTarget {
     remote_url: String,
     git_ref: String,
     drafted: bool,
+    shown: bool,
 }
 
 #[derive(Debug)]
@@ -1511,7 +1514,8 @@ impl ManagementModel {
         let entry = self.listed_subtree(index)?;
         let drafted = self.drafts[PRIMARY_FIELD].trim() == entry.prefix;
         let repository = self.drafts[SECONDARY_FIELD].trim();
-        let remote_url = if drafted && !repository.is_empty() {
+        let shown = drafted && !repository.is_empty();
+        let remote_url = if shown {
             single_word(repository).ok_or(ManagementRefusal::SubtreeSpec)?.to_owned()
         } else {
             entry
@@ -1527,18 +1531,20 @@ impl ManagementModel {
             remote_url,
             git_ref: git_ref.to_owned(),
             drafted,
+            shown,
         })
     }
 
-    pub fn subtree_pull_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn subtree_pull_plan(&self, index: usize) -> Result<SubtreeFetchPlan, ManagementRefusal> {
         let target = self.subtree_target(index)?;
-        Ok(ManagementPlan {
-            operation: MutationOperation::PullSubtree {
+        Ok(RequestPlan {
+            request: TransportOperation::PullSubtree {
                 request: SubtreePullRequest {
                     prefix: target.prefix,
                     remote_url: target.remote_url,
                     git_ref: target.git_ref,
                     squash: target.drafted && self.option_enabled,
+                    address_confirmed: target.shown,
                     configured_remote: None,
                 },
             },
@@ -1578,7 +1584,7 @@ impl ManagementModel {
                 let index = self.subtree_index(prefix)?;
                 match mode {
                     SubtreeMode::Pull => {
-                        self.subtree_pull_plan(index).map(SubtreeSubmission::Mutate)
+                        self.subtree_pull_plan(index).map(SubtreeSubmission::Fetch)
                     }
                     SubtreeMode::Push => self.subtree_push_plan(index).map(SubtreeSubmission::Push),
                 }
@@ -1613,7 +1619,7 @@ impl ManagementModel {
         })
     }
 
-    pub fn add_subtree(&self) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn add_subtree(&self) -> Result<SubtreeFetchPlan, ManagementRefusal> {
         let (Some(prefix), Some(remote_url)) =
             (single_word(&self.drafts[PRIMARY_FIELD]), single_word(&self.drafts[SECONDARY_FIELD]))
         else {
@@ -1621,13 +1627,14 @@ impl ManagementModel {
         };
         let git_ref = ref_word(&self.drafts[TERTIARY_FIELD])?;
         let squash = self.option_enabled;
-        Ok(ManagementPlan {
-            operation: MutationOperation::AddSubtree {
+        Ok(RequestPlan {
+            request: TransportOperation::AddSubtree {
                 request: SubtreeAddRequest {
                     prefix: prefix.to_owned(),
                     remote_url: remote_url.to_owned(),
                     git_ref: git_ref.to_owned(),
                     squash,
+                    address_confirmed: true,
                     configured_remote: None,
                 },
             },

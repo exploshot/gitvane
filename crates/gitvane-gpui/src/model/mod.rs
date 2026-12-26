@@ -512,9 +512,10 @@ pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
-    ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
-    branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
+    ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft,
+    SubtreeFetchPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan,
+    TeamDocumentSyncPlan, branch_busy_blocker, remove_worktree_plan, stash_label,
+    worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::parse_class_diagram;

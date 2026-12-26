@@ -20,6 +20,7 @@ use shared_types::{
     WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::transport::TransportOperation;
 
 const REPOSITORY: &str = "/work/repo";
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -363,8 +364,8 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
 fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
     let plan = subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(0);
     assert!(matches!(
-        plan.map(|plan| plan.operation),
-        Ok(MutationOperation::PullSubtree { request })
+        plan.map(|plan| plan.request),
+        Ok(TransportOperation::PullSubtree { request })
             if request.prefix == SUBTREE_PREFIX
                 && request.remote_url == SUBTREE_REMOTE
                 && !request.squash
@@ -388,8 +389,8 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
         fill(&mut model, &draft);
         assert!(
             matches!(
-                model.subtree_pull_plan(0).map(|plan| plan.operation),
-                Ok(MutationOperation::PullSubtree { request })
+                model.subtree_pull_plan(0).map(|plan| plan.request),
+                Ok(TransportOperation::PullSubtree { request })
                     if request.remote_url == SUBTREE_REMOTE
                         && request.git_ref == "HEAD"
                         && !request.squash

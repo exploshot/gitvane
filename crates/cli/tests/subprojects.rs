@@ -394,8 +394,10 @@ fn local_mcp_subtree_mutations_refuse_ungranted_local_sources() {
             remote_url: local.to_owned(),
             git_ref: REMOTE_REF.to_owned(),
             squash: true,
+            address_confirmed: false,
             configured_remote: None,
         },
+        &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|| Ok(()),
     )

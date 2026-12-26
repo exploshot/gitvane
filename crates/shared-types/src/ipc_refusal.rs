@@ -652,6 +652,7 @@ ipc_refusal!(
         WorkingTreeUnavailable,
         UrlRejected,
         UrlCredentials,
+        UrlUnconfirmed,
         UrlUnsupportedForm,
         RefInvalid,
         UnbornHead,

@@ -44,7 +44,7 @@ const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const PUSH_DEADLINE_OPERATION: &str = "subtree push";
 const FETCH_OPERATION: &str = "subtree fetch";
-const FETCH_FAILED: &str = "anonymous subtree fetch failed";
+const FETCH_FAILED: &str = "subtree fetch failed";
 const FORBIDDEN_FETCH_HEADERS: [&str; 6] =
     ["User-Agent", "Host", "Accept", "Content-Type", "Transfer-Encoding", "Content-Length"];
 const REDACTED_FETCH_VALUE: &str = "[redacted]";
@@ -52,8 +52,6 @@ const HEADER_SUFFIX: &str = ".extraheader";
 const AMBIENT_HEADER_KEY: &str = "http.extraheader";
 const FETCH_URL_REWRITTEN_REASON: &str = "subtree fetch URL was rewritten";
 const HTTP_PREFIX: &str = "http.";
-const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
-    "anonymous subtree fetch does not support credentials";
 const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
 const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
 const FETCH_REFLOG_MESSAGE: &str = "subtree fetch";
@@ -73,10 +71,18 @@ const GITMODULES_PATH_KEY: &str = "path";
 pub fn add_subtree_with_remote(
     repo_path: &str,
     request: &SubtreeAddRequest,
+    credentials: &dyn CredentialSource,
     environment: crate::GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
-    let SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote } = request;
+    let SubtreeAddRequest {
+        prefix,
+        remote_url,
+        git_ref,
+        squash,
+        address_confirmed,
+        configured_remote,
+    } = request;
     let squash = *squash;
     let configured_remote = configured_remote.as_ref();
     checkpoint()?;
@@ -90,15 +96,20 @@ pub fn add_subtree_with_remote(
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(
-        ADD_OPERATION,
+    let signs_in = may_sign_in(ADD_OPERATION, &repo, &url, *address_confirmed)?;
+    let source: &dyn CredentialSource =
+        if signs_in { credentials } else { &crate::MissingCredentialSource };
+    let wanted = SubtreeFetch {
+        operation: ADD_OPERATION,
         prefix,
-        &repo,
-        &url.fetch_url,
-        &git_ref,
-        url.configured,
-        checkpoint,
-    )?;
+        url: &url.fetch_url,
+        git_ref: &git_ref,
+        configured: url.configured,
+        signs_in,
+        credentials: source,
+        environment,
+    };
+    let fetched = fetch_commit(&repo, &wanted, checkpoint)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
 
     let new_tree_oid =
@@ -143,10 +154,18 @@ pub fn add_subtree_with_remote(
 pub fn pull_subtree_with_remote(
     repo_path: &str,
     request: &SubtreePullRequest,
+    credentials: &dyn CredentialSource,
     environment: crate::GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
-    let SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote } = request;
+    let SubtreePullRequest {
+        prefix,
+        remote_url,
+        git_ref,
+        squash,
+        address_confirmed,
+        configured_remote,
+    } = request;
     let squash = *squash;
     let configured_remote = configured_remote.as_ref();
     checkpoint()?;
@@ -166,15 +185,20 @@ pub fn pull_subtree_with_remote(
 
     let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(
-        PULL_OPERATION,
+    let signs_in = may_sign_in(PULL_OPERATION, &repo, &url, *address_confirmed)?;
+    let source: &dyn CredentialSource =
+        if signs_in { credentials } else { &crate::MissingCredentialSource };
+    let wanted = SubtreeFetch {
+        operation: PULL_OPERATION,
         prefix,
-        &repo,
-        &url.fetch_url,
-        &git_ref,
-        url.configured,
-        checkpoint,
-    )?;
+        url: &url.fetch_url,
+        git_ref: &git_ref,
+        configured: url.configured,
+        signs_in,
+        credentials: source,
+        environment,
+    };
+    let fetched = fetch_commit(&repo, &wanted, checkpoint)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
     let previous_split_tree =
         resolve_previous_split_tree(PULL_OPERATION, prefix, &repo, previous_split_oid)?;
@@ -971,24 +995,45 @@ fn validated_git_ref(
     Ok(git_ref.to_string())
 }
 
-fn fetch_anonymous<'repo>(
+fn may_sign_in(
     operation: &'static str,
-    prefix: &str,
+    repo: &Repository,
+    url: &RemoteUrl,
+    address_confirmed: bool,
+) -> Result<bool, Error> {
+    if address_confirmed || url.configured {
+        return Ok(true);
+    }
+    let names = repo.remotes().map_err(|error| git_err(operation, error))?;
+    for name in names.iter() {
+        let name = name.map_err(|error| git_err(operation, error))?;
+        let remote = repo.find_remote(name).map_err(|error| git_err(operation, error))?;
+        if remote.url().map_err(|error| git_err(operation, error))? == url.fetch_url {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) struct SubtreeFetch<'a> {
+    pub(super) operation: &'static str,
+    pub(super) prefix: &'a str,
+    pub(super) url: &'a str,
+    pub(super) git_ref: &'a str,
+    pub(super) configured: bool,
+    pub(super) signs_in: bool,
+    pub(super) credentials: &'a dyn CredentialSource,
+    pub(super) environment: crate::GitEnvironmentPolicy,
+}
+
+fn fetch_commit<'repo>(
     repo: &'repo Repository,
-    url: &str,
-    git_ref: &str,
-    configured: bool,
+    wanted: &SubtreeFetch<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Commit<'repo>, Error> {
     checkpoint()?;
-    let scheme = sanitized_url(url)
-        .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?
-        .scheme;
-    if matches!(scheme, SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike) {
-        return Err(Error::Git { operation, detail: NO_ANONYMOUS_CREDENTIALS_REASON.to_string() });
-    }
-    let fetched_oid = perform_fetch(operation, prefix, repo, url, git_ref, configured, checkpoint)?;
-    repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
+    let fetched_oid = perform_fetch(repo, wanted, checkpoint)?;
+    repo.find_commit(fetched_oid).map_err(|err| git_err(wanted.operation, err))
 }
 
 fn subtree_fetch_ref_name() -> String {
@@ -1105,43 +1150,36 @@ fn fetch_error(operation: &'static str, error: git2::Error, headers: &[&str]) ->
 }
 
 pub(super) fn perform_fetch(
-    operation: &'static str,
-    prefix: &str,
     repo: &Repository,
-    url: &str,
-    git_ref: &str,
-    configured: bool,
+    wanted: &SubtreeFetch<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
+    let &SubtreeFetch { operation, prefix, url, git_ref, configured, .. } = wanted;
     let bounded = with_deadline(checkpoint, FETCH_TIME_BUDGET, FETCH_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let fault = |_| Error::Git { operation, detail: FETCH_FAILED.to_owned() };
     let source = sanitized_url(url)
         .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?;
-    if source.redacted
-        || !matches!(
-            source.scheme,
-            SubmoduleUrlScheme::File
-                | SubmoduleUrlScheme::Relative
-                | SubmoduleUrlScheme::Http
-                | SubmoduleUrlScheme::Https
-                | SubmoduleUrlScheme::Git
-        )
-    {
+    if source.redacted {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
+    }
+    let over_ssh = matches!(source.scheme, SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike);
+    if over_ssh && !wanted.signs_in {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlUnconfirmed));
     }
     let mut remote = repo.remote_anonymous(url).map_err(fault)?;
     if remote.url().map_err(fault)? != url {
         return Err(Error::Validation { reason: FETCH_URL_REWRITTEN_REASON.to_owned() });
     }
-    let headers = fetch_headers(operation, repo, url, configured)?;
+    let headers =
+        if over_ssh { Vec::new() } else { fetch_headers(operation, repo, url, configured)? };
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
     let session = crate::remotes::RemoteSession::open(
         url,
-        &crate::MissingCredentialSource,
+        wanted.credentials,
         crate::RemoteIntent::Fetch,
-        crate::remotes::SshContext::new(repo, crate::GitEnvironmentPolicy::ScrubInherited),
+        crate::remotes::SshContext::new(repo, wanted.environment),
     )?;
     let failure = Cell::new(None);
     let check = || crate::remotes::continue_transport(checkpoint, &failure);
@@ -1177,9 +1215,16 @@ pub(super) fn perform_fetch(
                 }
                 Err(err) => Err(git_err(operation, err)),
             }),
+            Err(error) if session.credential_attempted() => Err(session.error(operation, error)),
             Err(error) => Err(fetch_error(operation, error, &headers)),
         }
     };
+    let outcome = outcome.and_then(|oid| {
+        if session.credential_attempted() {
+            session.authenticated()?;
+        }
+        Ok(oid)
+    });
     combine_with_ref_cleanup(operation, prefix, repo, &ref_name, outcome)
 }
 

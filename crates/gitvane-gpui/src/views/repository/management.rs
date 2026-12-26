@@ -18,8 +18,8 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission,
-    TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
+    ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
+    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -173,7 +173,10 @@ impl RepositoryView {
                 self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx)
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
-            ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
+            ManagementAction::AddSubtree => {
+                let planned = self.management.add_subtree().map(SubtreeSubmission::Fetch);
+                self.spawn_subtree_or_refuse(planned, cx)
+            }
             ManagementAction::ToggleSubtreeForm => {
                 if self.management.tab() != Some(ManagementTab::Subtrees) {
                     self.management_action(ManagementAction::Open(ManagementTab::Subtrees), cx);
@@ -459,7 +462,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match planned {
-            Ok(SubtreeSubmission::Mutate(plan)) => self.spawn_management_plan(plan, cx),
+            Ok(SubtreeSubmission::Fetch(plan)) => self.spawn_subtree_fetch(plan, cx),
             Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
@@ -530,6 +533,23 @@ impl RepositoryView {
         };
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.finish_ref_transport(outcome, job, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
+        });
+    }
+
+    fn spawn_subtree_fetch(&mut self, plan: SubtreeFetchPlan, cx: &mut Context<Self>) {
+        let RequestPlan { request, job, failure } = plan;
+        let fetching = self.runtime.transport(self.path.clone(), request, None);
+        let working = async move {
+            let settlement = fetching.await?;
+            let warning = settlement.warning;
+            settlement.result?;
+            Ok((Vec::new(), warning))
+        };
+        self.ref_mutations += 1;
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            view.finish_ref_transport(outcome, job, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
+            view.reload(cx);
         });
     }
 

@@ -572,12 +572,26 @@ fn mutation_request(
     request
 }
 
+fn subtree_request(
+    welcome: &ServerWelcome,
+    grant: RemoteGrantId,
+    number: u64,
+    operation: TransportOperation,
+) -> RpcRequest<RepositoryOperation> {
+    let mut request = request(welcome, grant, number);
+    request.method = RpcMethod::RepositoryTransport;
+    request.params = RepositoryOperation::Transport(operation);
+    request
+}
+
 #[tokio::test]
 async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source() {
     use shared_types::{SubtreeAddRequest, SubtreePullRequest};
-    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+    use workspace_runtime::transport::TransportResult;
 
     let (destination, scope, _, binding) = fixture();
+    let binding =
+        binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
     let source = tempfile::tempdir().unwrap();
     let destination_repo = git2::Repository::open(destination.path()).unwrap();
     let source_repo = git2::Repository::init(source.path()).unwrap();
@@ -591,32 +605,34 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
     let destination_grant =
         binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
     let source_url = source.path().to_str().unwrap().to_owned();
-    let add = || MutationOperation::AddSubtree {
+    let add = || TransportOperation::AddSubtree {
         request: SubtreeAddRequest {
             prefix: SUBTREE_PREFIX.to_owned(),
             remote_url: source_url.clone(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            address_confirmed: false,
             configured_remote: None,
         },
     };
-    let denied = mutation_request(&session, destination_grant.clone(), 1, add());
+    let denied = subtree_request(&session, destination_grant.clone(), 1, add());
     assert!(matches!(
         binding.execute(denied, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert!(!destination.path().join(SUBTREE_PREFIX).exists());
 
-    let missing = mutation_request(
+    let missing = subtree_request(
         &session,
         destination_grant.clone(),
         6,
-        MutationOperation::AddSubtree {
+        TransportOperation::AddSubtree {
             request: SubtreeAddRequest {
                 prefix: SUBTREE_PREFIX.to_owned(),
                 remote_url: source.path().join("missing").to_str().unwrap().to_owned(),
                 git_ref: SUBTREE_REF.to_owned(),
                 squash: true,
+                address_confirmed: false,
                 configured_remote: None,
             },
         },
@@ -627,16 +643,17 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
     ));
 
     let file_url = format!("file://{source_url}");
-    let denied_file = mutation_request(
+    let denied_file = subtree_request(
         &session,
         destination_grant.clone(),
         5,
-        MutationOperation::AddSubtree {
+        TransportOperation::AddSubtree {
             request: SubtreeAddRequest {
                 prefix: SUBTREE_PREFIX.to_owned(),
                 remote_url: file_url,
                 git_ref: SUBTREE_REF.to_owned(),
                 squash: true,
+                address_confirmed: false,
                 configured_remote: None,
             },
         },
@@ -648,10 +665,10 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
 
     let source_grant =
         binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
-    let allowed = mutation_request(&session, destination_grant.clone(), 2, add());
+    let allowed = subtree_request(&session, destination_grant.clone(), 2, add());
     assert!(matches!(
         binding.execute(allowed, Cancellation::default()).await.unwrap(),
-        RepositoryResult::Mutation(MutationResult::AddSubtree(_))
+        RepositoryResult::Transport(TransportResult::AddSubtree(_))
     ));
     assert_eq!(
         std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
@@ -660,17 +677,18 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
     );
 
     commit_subtree_fixture(&source_repo, source.path(), "second\n");
-    let pull = || MutationOperation::PullSubtree {
+    let pull = || TransportOperation::PullSubtree {
         request: SubtreePullRequest {
             prefix: SUBTREE_PREFIX.to_owned(),
             remote_url: source_url.clone(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            address_confirmed: false,
             configured_remote: None,
         },
     };
     assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
-    let denied = mutation_request(&session, destination_grant.clone(), 3, pull());
+    let denied = subtree_request(&session, destination_grant.clone(), 3, pull());
     assert!(matches!(
         binding.execute(denied, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
@@ -681,10 +699,10 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
         "first\n"
     );
     binding.grant_labelled(&session.session_id, source.path(), None).await.unwrap();
-    let allowed = mutation_request(&session, destination_grant, 4, pull());
+    let allowed = subtree_request(&session, destination_grant, 4, pull());
     assert!(matches!(
         binding.execute(allowed, Cancellation::default()).await.unwrap(),
-        RepositoryResult::Mutation(MutationResult::PullSubtree(_))
+        RepositoryResult::Transport(TransportResult::PullSubtree(_))
     ));
     assert_eq!(
         std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
@@ -1439,8 +1457,10 @@ async fn local_subtree_push_respects_destination_publication_lease() {
             remote_url: destination.path().to_str().unwrap().to_owned(),
             git_ref: "HEAD".to_owned(),
             squash: true,
+            address_confirmed: false,
             configured_remote: None,
         },
+        &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|| Ok(()),
     )

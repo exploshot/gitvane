@@ -45,6 +45,11 @@ pub enum SubtreeMutationRefusal {
          and sign in through a credential helper, or use an SSH address with only the user name"
     )]
     UrlCredentials,
+    #[error(
+        "this address comes from the repository itself; check it and enter it yourself before \
+         signing in there"
+    )]
+    UrlUnconfirmed,
     #[error("remote url uses an unsupported form")]
     UrlUnsupportedForm,
     #[error("git ref must not be empty or contain whitespace or control characters")]

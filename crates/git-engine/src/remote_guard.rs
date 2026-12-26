@@ -341,6 +341,14 @@ pub(crate) fn scp_hides_password(url: &str) -> bool {
             .is_some_and(|(_, host)| host.contains(SCP_SEPARATOR))
 }
 
+pub(crate) fn displayed_url(url: &str) -> String {
+    if url_with_plain_ssh_login(url) && !scp_hides_password(url) {
+        url.to_owned()
+    } else {
+        url_without_userinfo(url)
+    }
+}
+
 pub fn url_without_userinfo(url: &str) -> String {
     match url.split_once(SCHEME_SEPARATOR) {
         Some((scheme, remainder)) => {

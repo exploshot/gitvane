@@ -102,6 +102,7 @@ mod push_target;
 mod rebase;
 mod ref_ledger;
 mod ref_prefixes;
+mod remote_address;
 mod remote_guard;
 mod remotes;
 mod repository;
@@ -361,7 +362,8 @@ pub use rebase::{
     parse_rebase_plan, rebase_availability,
 };
 pub use ref_write::{delete_ref, review_branches, set_ref};
-pub use remote_guard::{is_scp_like_remote_url, remote_login, validated_fetch_refspec};
+pub use remote_address::remote_login;
+pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,

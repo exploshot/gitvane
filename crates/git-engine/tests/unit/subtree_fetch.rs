@@ -343,13 +343,10 @@ fn malformed_and_forbidden_headers_never_echo_secrets() {
         assert!(matches!(&error, Error::Git { detail, .. } if detail == super::FETCH_FAILED));
         assert!(!error.to_string().contains("subtree-secret"));
     }
-    let error = super::fetch_error(
-        OPERATION,
-        git2::Error::from_str(
-            "certificate failure Authorization: Bearer subtree-secret; token subtree-secret; http://username:password@host/repo",
-        ),
-        &[SECRET_HEADER],
+    let failure = git2::Error::from_str(
+        "certificate failure Authorization: Bearer subtree-secret; token subtree-secret; http://username:password@host/repo",
     );
+    let error = super::without_headers(super::git_err(OPERATION, failure), &[SECRET_HEADER]);
     let message = error.to_string();
     assert!(message.contains("certificate failure"));
     for secret in [SECRET_HEADER, "Bearer subtree-secret", "subtree-secret", "username", "password"]

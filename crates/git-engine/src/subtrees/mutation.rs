@@ -22,7 +22,7 @@ use shared_types::{
 use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::remote_guard::url_carries_credentials;
+use crate::remote_address::url_carries_credentials;
 use crate::remotes::{
     DetachedPush, classify_remote_url, effective_remote_url, push_commit_to_url, push_url,
 };

@@ -13,7 +13,7 @@ use store::SqlStore;
 use workspace_runtime::blocking::run_blocking;
 
 use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
-use crate::guarded_pull_request::{discover_remotes, linked_remote_name};
+use crate::guarded_pull_request::{discover_remotes, linked_remote_name, preferred_remote};
 use crate::provider_adapter::{Adapter, NewPullRequest, repository_identity};
 use crate::provider_service::{
     ProviderService, change_standing_on_provider, open_pull_request_on_provider,
@@ -27,12 +27,14 @@ pub const MAX_PULL_REQUEST_BODY_BYTES: usize = 65_536;
 const BRANCH_OPERATION: &str = "new_pull_request_branches";
 const TEXT_OPERATION: &str = "new_pull_request_text";
 const MERGE_BASE_WALK_COMMITS: usize = 1;
+const HEAD_LOOKUP_MAX_PAGES: usize = 20;
 const REMOTE_HEAD: &str = "HEAD";
 const REMOTE_ELSEWHERE: &str = "the remote of this branch is not on the connected server";
 const UNKNOWN_LABEL: &str = "the repository has no such label";
 const DETACHED_BASE: &str = "the chosen base branch is not on the server";
 const UNCONFIRMED_REQUEST: &str = "the server did not confirm reviewers or labels";
 const READ_ONLY_REQUEST: &str = "the account may not set reviewers or labels";
+const UNKNOWN_TARGET: &str = "the chosen repository is neither this one nor its parent";
 const MISSING_HEAD: &str = "the branch to open the pull request from no longer exists";
 
 const GITHUB_TEMPLATES: &[&str] = &[
@@ -61,6 +63,7 @@ const FORGEJO_TEMPLATES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestOffer {
     pub repository: ProviderRepository,
+    pub targets: Vec<String>,
     pub fork: Option<ProviderRepository>,
     pub remote_name: String,
     pub head_branch: String,
@@ -69,7 +72,7 @@ pub struct PullRequestOffer {
     pub base_branch: String,
     pub title: String,
     pub body: String,
-    pub labels: Vec<String>,
+    pub labels: std::result::Result<Vec<String>, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,10 +82,10 @@ pub enum HeadState {
     Diverged,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestSubmission {
     Opened(u64),
-    AlreadyOpen(u64),
+    AlreadyOpen { number: u64, web_url: String },
     Unsure,
 }
 
@@ -104,6 +107,7 @@ struct Server<'a> {
     connection_id: String,
     linked: LinkedAccount,
     discovery: RepositoryLinkDiscovery,
+    own: ProviderRepository,
 }
 
 impl Server<'_> {
@@ -124,40 +128,54 @@ impl Server<'_> {
             .ok_or_else(|| invalid(REMOTE_ELSEWHERE))
     }
 
-    async fn repository_at(&self, full_path: &str) -> Result<ProviderRepository> {
+    async fn repository_at(&self, full_path: &str) -> Result<(ProviderRepository, Option<String>)> {
         let connection = self.provider.connection(&self.connection_id).await?;
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let detail = connection.adapter.repository(&locator).await?;
-        Ok(ProviderRepository {
+        let repository = ProviderRepository {
             connection_id: self.connection_id.clone(),
             remote_id: detail.remote_id.as_str().to_owned(),
             full_path: detail.full_path,
             web_url: detail.web_url,
             can_write: detail.permissions.write,
-        })
+        };
+        Ok((repository, detail.default_branch))
     }
 
-    async fn fork_of(&self, remote: &str) -> Result<Option<ProviderRepository>> {
+    async fn head_repository(&self, remote: &str) -> Result<ProviderRepository> {
         let remote = self.remote(remote)?;
         let (host, port, full_path) = self.linked_endpoint()?;
         if remote_matches_repository(remote, host, port, full_path) {
-            return Ok(None);
+            return Ok(self.own.clone());
         }
-        Ok(Some(self.repository_at(&remote.full_path).await?))
+        Ok(self.repository_at(&remote.full_path).await?.0)
     }
 
-    async fn writable_fork(&self) -> Result<Option<(String, ProviderRepository)>> {
+    async fn writable_head(&self) -> Result<Option<(String, ProviderRepository)>> {
         let names: BTreeSet<&str> =
             self.discovery.identities.iter().map(|remote| remote.remote_name.as_str()).collect();
         for name in names {
             if self.remote(name).is_err() {
                 continue;
             }
-            if let Some(fork) = self.fork_of(name).await?.filter(|fork| fork.can_write) {
-                return Ok(Some((name.to_owned(), fork)));
+            let found = self.head_repository(name).await?;
+            if found.can_write {
+                return Ok(Some((name.to_owned(), found)));
             }
         }
         Ok(None)
+    }
+
+    fn remote_of(&self, full_path: &str) -> Result<Option<String>> {
+        let (host, port, _) = self.linked_endpoint()?;
+        let names: BTreeSet<&str> = self
+            .discovery
+            .identities
+            .iter()
+            .filter(|remote| remote_matches_repository(remote, host, port, full_path))
+            .map(|remote| remote.remote_name.as_str())
+            .collect();
+        Ok(preferred_remote(&names).map(str::to_owned))
     }
 }
 
@@ -166,7 +184,7 @@ pub async fn offer_pull_request(
     provider: &ProviderService,
     (checkout, canonical_git_dir): (PathBuf, PathBuf),
     head: HeadChoice,
-    base_branch: Option<String>,
+    (base_branch, target): (Option<String>, Option<String>),
 ) -> Result<Option<PullRequestOffer>> {
     let discovery = discover_remotes(&checkout, &canonical_git_dir).await?;
     let linked = match find_linked_account(sql, discovery.clone()).await? {
@@ -185,40 +203,55 @@ pub async fn offer_pull_request(
     let cached = linked.cached_repository(sql).await?;
     let locator = identity::RepositoryLocator::parse(&cached.full_path)?;
     let detail = connection.adapter.repository(&locator).await?;
-    let repository = ProviderRepository {
+    let own = ProviderRepository {
         connection_id: connection_id.clone(),
         remote_id: cached.remote_repository_id,
         full_path: cached.full_path,
         web_url: detail.web_url,
         can_write: detail.permissions.write,
     };
+    let kind = linked.profile.account.kind;
+    let server = Server { provider, connection_id, linked, discovery, own };
+    let parent = match detail.upstream_full_path.as_deref() {
+        Some(full_path) => Some(server.repository_at(full_path).await?),
+        None => None,
+    };
+    let choices: Vec<_> =
+        parent.into_iter().chain([(server.own.clone(), detail.default_branch)]).collect();
+    let targets = choices.iter().map(|(choice, _)| choice.full_path.clone()).collect();
+    let (repository, default_branch) = choices
+        .into_iter()
+        .find(|(choice, _)| target.as_ref().is_none_or(|wanted| choice.full_path == *wanted))
+        .ok_or_else(|| invalid(UNKNOWN_TARGET))?;
     let labels = match repository.can_write {
         true => {
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
-            connection.adapter.repository_labels(&identity).await?
+            connection.adapter.repository_labels(&identity).await.map_err(|error| error.to_string())
         }
-        false => Vec::new(),
+        false => Ok(Vec::new()),
     };
-    let kind = linked.profile.account.kind;
-    let server = Server { provider, connection_id, linked, discovery };
-    let base_remote = linked_remote_name(&server.discovery, server.linked_endpoint()?, None)?;
+    let own_remote = linked_remote_name(&server.discovery, server.linked_endpoint()?, None)?;
+    let base_remote = match server.remote_of(&repository.full_path)? {
+        Some(remote) => remote,
+        None => own_remote.clone(),
+    };
     let mut remote_name = match &head.remote {
         Some(remote) => remote.clone(),
         None => match upstream_remote(&checkout, &head.branch)? {
             Some(remote) => remote,
-            None => base_remote.clone(),
+            None => own_remote,
         },
     };
-    let mut fork = server.fork_of(&remote_name).await?;
-    let writable = fork.as_ref().map_or(repository.can_write, |fork| fork.can_write);
-    if !writable
+    let mut source = server.head_repository(&remote_name).await?;
+    if !source.can_write
         && head.remote.is_none()
-        && let Some((name, found)) = server.writable_fork().await?
+        && let Some((name, found)) = server.writable_head().await?
     {
         remote_name = name;
-        fork = Some(found);
+        source = found;
     }
-    let base_branch = base_branch.or(detail.default_branch);
+    let fork = (source.remote_id != repository.remote_id).then_some(source);
+    let base_branch = base_branch.or(default_branch);
     let (remote, branch, base) = (remote_name.clone(), head.branch.clone(), base_branch.clone());
     let text = run_blocking(TEXT_OPERATION, move || {
         offered_text(&checkout, (&remote, &base_remote), &branch, base.as_deref(), kind)
@@ -230,6 +263,7 @@ pub async fn offer_pull_request(
     };
     Ok(Some(PullRequestOffer {
         repository,
+        targets,
         fork,
         remote_name,
         head_branch: head.branch,
@@ -511,20 +545,36 @@ async fn open_from(
     provider: &ProviderService,
     repository: &ProviderRepository,
     new: &NewPullRequest,
-) -> Result<Option<u64>> {
+) -> Result<Option<(u64, String)>> {
     let connection = provider.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.adapter.scope(), repository)?;
-    let head = new.fork.as_ref().map_or(&repository.remote_id, |fork| &fork.remote_id);
-    let page = connection.adapter.requests(&identity, PageCursor::First).await?;
-    Ok(page
-        .items
-        .into_iter()
-        .find(|request| {
+    let source = match &new.fork {
+        Some(fork) => fork,
+        None => repository,
+    };
+    let mut cursor = PageCursor::First;
+    for _ in 0..HEAD_LOOKUP_MAX_PAGES {
+        let head = (source.full_path.as_str(), new.source.as_str());
+        let page = connection.adapter.requests_from(&identity, head, cursor).await?;
+        let next = page.cursor();
+        let found = page.items.into_iter().find(|request| {
             request.source.ref_name == new.source
                 && request.target.ref_name == new.target
-                && request.source.repository_id.as_ref().is_some_and(|id| id.as_str() == head)
-        })
-        .map(|request| request.number))
+                && request
+                    .source
+                    .repository_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == source.remote_id)
+        });
+        if let Some(request) = found {
+            return Ok(Some((request.number, request.web_url)));
+        }
+        match next {
+            Some(next) => cursor = next,
+            None => break,
+        }
+    }
+    Ok(None)
 }
 
 pub fn may_have_been_created(error: &Error) -> bool {
@@ -537,8 +587,8 @@ pub async fn submit_pull_request(
     repository: ProviderRepository,
     new: &NewPullRequest,
 ) -> Result<PullRequestSubmission> {
-    if let Some(number) = open_from(provider, &repository, new).await? {
-        return Ok(PullRequestSubmission::AlreadyOpen(number));
+    if let Some((number, web_url)) = open_from(provider, &repository, new).await? {
+        return Ok(PullRequestSubmission::AlreadyOpen { number, web_url });
     }
     match open_pull_request_on_provider(provider, repository.clone(), new).await {
         Ok(Some(number)) => return Ok(PullRequestSubmission::Opened(number)),
@@ -549,7 +599,7 @@ pub async fn submit_pull_request(
         Err(error) => return Err(error),
     }
     match open_from(provider, &repository, new).await {
-        Ok(Some(number)) => Ok(PullRequestSubmission::Opened(number)),
+        Ok(Some((number, _))) => Ok(PullRequestSubmission::Opened(number)),
         Ok(None) => Ok(PullRequestSubmission::Unsure),
         Err(error) => {
             tracing::warn!(code = error.code(), "an unconfirmed pull request was not found");

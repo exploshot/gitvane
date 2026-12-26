@@ -828,6 +828,7 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
             web_url: "https://example.com/owner/name".to_owned(),
             can_write: true,
         },
+        targets: vec!["owner/name".to_owned()],
         fork: None,
         remote_name: "origin".to_owned(),
         head_branch: branch.to_owned(),
@@ -836,7 +837,7 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
         base_branch: "main".to_owned(),
         title: branch.to_owned(),
         body: String::new(),
-        labels: Vec::new(),
+        labels: Ok(Vec::new()),
     };
     let mut form = NewPullRequestForm::default();
     form.receive(offer("first"));
@@ -1547,6 +1548,7 @@ fn a_text_changed_on_the_server_is_asked_about_before_it_is_replaced() {
     };
     let text = |title: &str| PullRequestText { title: title.to_owned(), body: String::new() };
     let mut form = PullRequestTextForm::default();
+    assert!(!form.reopen(&target));
     form.receive(target, text("seen"));
     form.apply(&PullRequestTextAction::Title("mine".to_owned()));
     assert!(form.begin_save().expect("complete").is_some());

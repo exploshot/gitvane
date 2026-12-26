@@ -13,9 +13,10 @@ use crate::copy;
 use crate::element_ids::{
     NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
     NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
-    NEW_PR_LABELS_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWER_REMOVE_PREFIX,
-    NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID, NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID,
-    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
+    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
+    NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID,
+    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
+    new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
 use gitvane_core::new_pull_request::HeadState;
 
@@ -36,6 +37,24 @@ pub fn new_pull_request_modal(
 ) -> Option<AnyElement> {
     let offer = form.shown()?;
     let idle = !form.busy();
+    let target = select_row(
+        NEW_PR_TARGET_ID,
+        copy::NEW_PR_TARGET_FIELD,
+        SharedString::from(offer.repository.full_path.clone()),
+        SelectState { open: form.target_menu(), enabled: idle && offer.targets.len() > 1 },
+        NewPullRequestAction::SetTargetMenu,
+        offer
+            .targets
+            .iter()
+            .map(|full_path| {
+                let pick = NewPullRequestAction::Target(full_path.clone());
+                (SharedString::from(full_path.clone()), pick)
+            })
+            .collect(),
+        on_action,
+    );
+    let already_open =
+        form.already_open().map(|(number, _)| muted_text(copy::pull_request_already_open(number)));
     let base = select_row(
         NEW_PR_BASE_ID,
         copy::NEW_PR_BASE_FIELD,
@@ -62,6 +81,8 @@ pub fn new_pull_request_modal(
         .autofocus(true),
     );
     let fields = layout::column(layout::NORMAL)
+        .children(already_open)
+        .child(target)
         .child(base)
         .child(title)
         .child(description(
@@ -71,7 +92,9 @@ pub fn new_pull_request_modal(
             on_action,
         ))
         .children(offer.repository.can_write.then(|| reviewers(form, on_action)))
-        .children(offer.repository.can_write.then(|| labels(form, on_action)))
+        .children(
+            (offer.repository.can_write && offer.labels.is_ok()).then(|| labels(form, on_action)),
+        )
         .child(
             layout::inline(layout::NORMAL)
                 .child(toggle(
@@ -102,12 +125,20 @@ pub fn new_pull_request_modal(
                 press_if(idle, action_click(on_action, action)),
             )
         }))
-        .child(button(
-            ButtonKind::Primary,
-            NEW_PR_CREATE_ID,
-            copy::NEW_PR_CREATE,
-            press_if(form.can_create(), action_click(on_action, NewPullRequestAction::Create)),
-        ));
+        .child(match form.already_open() {
+            Some(_) => button(
+                ButtonKind::Primary,
+                NEW_PR_OPEN_EXISTING_ID,
+                copy::NEW_PR_OPEN_EXISTING,
+                press_if(true, action_click(on_action, NewPullRequestAction::OpenExisting)),
+            ),
+            None => button(
+                ButtonKind::Primary,
+                NEW_PR_CREATE_ID,
+                copy::NEW_PR_CREATE,
+                press_if(form.can_create(), action_click(on_action, NewPullRequestAction::Create)),
+            ),
+        });
     let escape = Rc::clone(on_action);
     Some(form_modal((focus, scroll), copy::NEW_PR_TITLE, fields, footer, move |cx| {
         escape(NewPullRequestAction::Escape, cx)
@@ -237,13 +268,6 @@ pub fn pull_request_text_modal(
             button(
                 ButtonKind::Secondary,
                 PR_TEXT_TAKE_SERVER_ID,
-                NEW_PR_LABEL_REMOVE_PREFIX,
-                NEW_PR_LABEL_SUGGESTIONS_ID,
-                NEW_PR_REVIEWER_REMOVE_PREFIX,
-                NEW_PR_REVIEWER_SUGGESTIONS_ID,
-                new_pr_label_suggestion_id,
-                new_pr_reviewer_suggestion_id,
-                verdict_id,
                 copy::PR_TEXT_TAKE_SERVER,
                 press_if(idle, action_click(on_action, PullRequestTextAction::TakeServerText)),
             )
@@ -298,7 +322,7 @@ fn description<A: Clone + 'static>(
         ButtonKind::Secondary,
         NEW_PR_PREVIEW_ID,
         if preview { copy::NEW_PR_WRITE } else { copy::NEW_PR_PREVIEW },
-        Some(action_click(on_action, toggle_preview)),
+        press_if(true, action_click(on_action, toggle_preview)),
     );
     let text = if preview {
         div()

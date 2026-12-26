@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SharedClickHandler,
-    SurfaceVariant, TooltipExt, action_click, action_press_if, badge, caps_title, edit_action,
-    icon_button, label_badge, meta_text, muted_text, surface, text_input,
+    SurfaceVariant, TooltipExt, action_press_if, badge, caps_title, edit_action, icon_button,
+    label_badge, meta_text, muted_text, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{

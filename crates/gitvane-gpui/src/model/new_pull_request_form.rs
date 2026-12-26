@@ -18,6 +18,8 @@ pub enum NewPullRequestAction {
     Body(String),
     SetBaseMenu(bool),
     Base(String),
+    SetTargetMenu(bool),
+    Target(String),
     ToggleDraft,
     TogglePreview,
     EditReviewer(String),
@@ -33,6 +35,7 @@ pub enum NewPullRequestAction {
     Push,
     ShowPush,
     Create,
+    OpenExisting,
     Cancel,
     Escape,
 }
@@ -61,9 +64,11 @@ pub struct NewPullRequestForm {
     busy: bool,
     offer: Option<PullRequestOffer>,
     typed: Typed,
-    kept: BTreeMap<(String, String), Typed>,
+    kept: BTreeMap<(Vec<String>, String), Typed>,
+    already_open: Option<(u64, String)>,
     preview: bool,
     base_menu: bool,
+    target_menu: bool,
     reviewer_draft: String,
     reviewer_found: Vec<ProviderReviewerCandidate>,
     label_draft: String,
@@ -106,6 +111,14 @@ impl NewPullRequestForm {
         self.base_menu
     }
 
+    pub fn target_menu(&self) -> bool {
+        self.target_menu
+    }
+
+    pub fn already_open(&self) -> Option<(u64, &str)> {
+        self.already_open.as_ref().map(|(number, web_url)| (*number, web_url.as_str()))
+    }
+
     pub fn reviewers(&self) -> &[String] {
         &self.typed.reviewers
     }
@@ -132,16 +145,19 @@ impl NewPullRequestForm {
         let wanted = self.label_draft.trim().to_lowercase();
         self.offer
             .iter()
-            .flat_map(|offer| offer.labels.iter())
+            .flat_map(|offer| offer.labels.iter().flatten())
             .filter(move |label| !wanted.is_empty() && label.to_lowercase().contains(&wanted))
             .filter(|label| !self.typed.labels.contains(label))
             .take(LABEL_SUGGESTION_LIMIT)
     }
 
     pub fn requests(&self) -> PullRequestRequests {
-        PullRequestRequests {
-            reviewers: self.typed.reviewers.clone(),
-            labels: self.typed.labels.clone(),
+        match &self.offer {
+            Some(offer) if offer.repository.can_write => PullRequestRequests {
+                reviewers: self.typed.reviewers.clone(),
+                labels: self.typed.labels.clone(),
+            },
+            _ => PullRequestRequests::default(),
         }
     }
 
@@ -151,6 +167,7 @@ impl NewPullRequestForm {
 
     pub fn can_create(&self) -> bool {
         !self.busy
+            && self.already_open.is_none()
             && self.offer.as_ref().is_some_and(|offer| offer.head_state == HeadState::Published)
     }
 
@@ -161,7 +178,11 @@ impl NewPullRequestForm {
     pub fn receive(&mut self, offer: PullRequestOffer) {
         let target = target(&offer);
         match &self.offer {
-            Some(held) if self::target(held) == target => {}
+            Some(held) if self::target(held) == target => {
+                if held.repository != offer.repository {
+                    self.reviewer_found.clear();
+                }
+            }
             held => {
                 let typed = std::mem::take(&mut self.typed);
                 if let Some(held) = held
@@ -181,6 +202,8 @@ impl NewPullRequestForm {
         self.open = true;
         self.busy = false;
         self.base_menu = false;
+        self.target_menu = false;
+        self.already_open = None;
     }
 
     pub fn apply(&mut self, action: &NewPullRequestAction) {
@@ -189,6 +212,8 @@ impl NewPullRequestForm {
             Action::Title(title) if title != self.title() => self.typed.title = Some(title.clone()),
             Action::Body(body) if body != self.body() => self.typed.body = Some(body.clone()),
             Action::SetBaseMenu(open) => self.base_menu = *open,
+            Action::SetTargetMenu(open) => self.target_menu = *open,
+            Action::OpenExisting => self.open = false,
             Action::ToggleDraft => self.typed.draft = !self.typed.draft,
             Action::TogglePreview => self.preview = !self.preview,
             Action::EditReviewer(draft) => {
@@ -214,13 +239,17 @@ impl NewPullRequestForm {
             }
             Action::RemoveLabel(label) => self.typed.labels.retain(|held| held != label),
             Action::DismissLabels => self.label_draft.clear(),
-            Action::Escape if self.base_menu => self.base_menu = false,
+            Action::Escape if self.base_menu || self.target_menu => {
+                self.base_menu = false;
+                self.target_menu = false;
+            }
             Action::Escape | Action::ShowPush => self.open = self.busy,
             Action::Cancel if !self.busy => self.close(),
             Action::Title(_)
             | Action::Body(_)
             | Action::Cancel
             | Action::Base(_)
+            | Action::Target(_)
             | Action::Push
             | Action::Create => {}
         }
@@ -279,11 +308,13 @@ impl NewPullRequestForm {
         }))
     }
 
-    pub fn settle(&mut self, submission: PullRequestSubmission) {
+    pub fn settle(&mut self, submission: &PullRequestSubmission) {
         self.busy = false;
         match submission {
             PullRequestSubmission::Opened(_) => self.close(),
-            PullRequestSubmission::AlreadyOpen(_) => self.open = false,
+            PullRequestSubmission::AlreadyOpen { number, web_url } => {
+                self.already_open = Some((*number, web_url.clone()));
+            }
             PullRequestSubmission::Unsure => {}
         }
     }
@@ -305,6 +336,6 @@ impl NewPullRequestForm {
     }
 }
 
-fn target(offer: &PullRequestOffer) -> (String, String) {
-    (offer.repository.remote_id.clone(), offer.head_branch.clone())
+fn target(offer: &PullRequestOffer) -> (Vec<String>, String) {
+    (offer.targets.clone(), offer.head_branch.clone())
 }

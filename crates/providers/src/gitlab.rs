@@ -628,6 +628,21 @@ impl GitlabAdapter {
         self.list_change_requests_with_state(repository, cursor, GITLAB_QUERY_STATE_OPENED).await
     }
 
+    pub async fn list_change_requests_from(
+        &self,
+        repository: &RepositoryIdentity,
+        (_, branch): (&str, &str),
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("merge_requests".into());
+        let mut query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_OPENED);
+        query.push(("source_branch", branch.to_owned()));
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+            parse_change_request(value, self.scope().instance(), repository)
+        })
+    }
+
     pub async fn list_all_change_requests(
         &self,
         repository: &RepositoryIdentity,

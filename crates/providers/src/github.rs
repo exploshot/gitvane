@@ -562,6 +562,23 @@ impl GithubAdapter {
         self.list_change_requests_with_state(repository, cursor, false).await
     }
 
+    pub async fn list_change_requests_from(
+        &self,
+        repository: &RepositoryIdentity,
+        (head_path, branch): (&str, &str),
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        let owner = RepositoryLocator::parse(head_path)?;
+        let mut path = self.repository_path(repository).await?;
+        path.push("pulls".into());
+        let mut query = self.client.page_query();
+        query.push(("head", format!("{}:{branch}", owner.require_flat()?.0)));
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        map_page(page, |value| {
+            parse_change_request(value, self.scope().instance(), repository.remote_id())
+        })
+    }
+
     pub async fn list_all_change_requests(
         &self,
         repository: &RepositoryIdentity,

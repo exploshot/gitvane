@@ -49,6 +49,7 @@ pub struct PullRequestTextForm {
     busy: bool,
     preview: bool,
     editing: Option<Editing>,
+    awaiting: Option<TextTarget>,
     kept: BTreeMap<(String, u64), Editing>,
 }
 
@@ -89,10 +90,14 @@ impl PullRequestTextForm {
         }
         let kept = self.editing.as_ref().is_some_and(Editing::holds_text);
         self.open = kept;
+        self.awaiting = (!kept).then(|| target.clone());
         kept
     }
 
     pub fn receive(&mut self, target: TextTarget, text: PullRequestText) {
+        if self.awaiting.take_if(|awaiting| *awaiting == target).is_none() {
+            return;
+        }
         self.open = true;
         self.preview = false;
         self.editing = Some(Editing { target, seen: text.clone(), typed: text, changed: None });

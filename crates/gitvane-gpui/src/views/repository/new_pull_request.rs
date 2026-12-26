@@ -15,6 +15,7 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{CommandKind, NewPullRequestAction};
 use crate::organisms::new_pull_request_modal;
+use crate::views::open_external;
 
 impl RepositoryView {
     pub(super) fn open_new_pull_request(
@@ -24,18 +25,18 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.new_pull_request.begin_load() {
-            self.load_pull_request_offer(head, None, published, cx);
+            self.load_pull_request_offer(head, (None, None), published, cx);
         }
     }
 
     fn load_pull_request_offer(
         &mut self,
         head: HeadChoice,
-        base_branch: Option<String>,
+        choice: (Option<String>, Option<String>),
         published: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.offer_pull_request(self.path.clone(), head, base_branch);
+        let loading = self.runtime.offer_pull_request(self.path.clone(), head, choice);
         self.spawn_tracked(
             copy::JOB_PREPARING_PULL_REQUEST,
             loading,
@@ -64,6 +65,9 @@ impl RepositoryView {
         if offer.head_state == HeadState::Diverged {
             self.warn(copy::NEW_PR_DIVERGED, None, cx);
         }
+        if let Err(detail) = &offer.labels {
+            self.warn(copy::NEW_PR_LABELS_UNAVAILABLE, Some(detail.clone()), cx);
+        }
         self.new_pull_request.receive(offer);
     }
 
@@ -71,9 +75,17 @@ impl RepositoryView {
         match action {
             NewPullRequestAction::Base(base) => {
                 if let Some(offer) = self.new_pull_request.begin_work() {
-                    self.load_pull_request_offer(head_of(&offer), Some(base), None, cx);
+                    let choice = (Some(base), Some(offer.repository.full_path.clone()));
+                    self.load_pull_request_offer(head_of(&offer), choice, None, cx);
                 }
             }
+            NewPullRequestAction::Target(target) => {
+                if let Some(offer) = self.new_pull_request.begin_work() {
+                    let choice = (None, Some(target));
+                    self.load_pull_request_offer(head_of(&offer), choice, None, cx);
+                }
+            }
+            NewPullRequestAction::OpenExisting => self.open_existing_pull_request(cx),
             NewPullRequestAction::Push => self.push_for_new_pull_request(cx),
             NewPullRequestAction::ShowPush => self.open_push_for_new_pull_request(cx),
             NewPullRequestAction::Create => self.create_new_pull_request(cx),
@@ -84,6 +96,15 @@ impl RepositoryView {
             action => self.new_pull_request.apply(&action),
         }
         cx.notify();
+    }
+
+    fn open_existing_pull_request(&mut self, cx: &mut Context<Self>) {
+        let Some((_, web_url)) = self.new_pull_request.already_open() else {
+            return;
+        };
+        let url = web_url.to_owned();
+        self.new_pull_request.apply(&NewPullRequestAction::OpenExisting);
+        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn search_new_pull_request_reviewers(&mut self, cx: &mut Context<Self>) {
@@ -139,7 +160,7 @@ impl RepositoryView {
                 match outcome {
                     Ok(()) => view.load_pull_request_offer(
                         head_of(&offer),
-                        Some(offer.base_branch),
+                        (Some(offer.base_branch), Some(offer.repository.full_path)),
                         None,
                         cx,
                     ),
@@ -171,13 +192,13 @@ impl RepositoryView {
             move |view, outcome: Result<PullRequestSubmission>, cx| {
                 match outcome {
                     Ok(submission) => {
-                        view.new_pull_request.settle(submission);
+                        view.new_pull_request.settle(&submission);
                         match submission {
                             PullRequestSubmission::Opened(number) if !requests.is_empty() => {
                                 view.request_for_new_pull_request(repository, number, requests, cx);
                             }
                             PullRequestSubmission::Opened(_) => {}
-                            PullRequestSubmission::AlreadyOpen(number) => {
+                            PullRequestSubmission::AlreadyOpen { number, .. } => {
                                 view.warn(copy::pull_request_already_open(number), None, cx)
                             }
                             PullRequestSubmission::Unsure => {

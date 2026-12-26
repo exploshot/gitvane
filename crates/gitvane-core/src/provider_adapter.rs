@@ -309,6 +309,12 @@ impl Adapter {
             cursor: PageCursor,
         ) -> Result<Page<domain::ChangeRequest>, Error> => list_change_requests;
 
+        async fn requests_from(
+            repository: &identity::RepositoryIdentity,
+            head: (&str, &str),
+            cursor: PageCursor,
+        ) -> Result<Page<domain::ChangeRequest>, Error> => list_change_requests_from;
+
         async fn requests_all(
             repository: &identity::RepositoryIdentity,
             cursor: PageCursor,

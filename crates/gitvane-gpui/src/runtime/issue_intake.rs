@@ -5,7 +5,8 @@ use gitvane_core::new_pull_request::{
     request_on_provider, submit_pull_request,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
-use shared_types::provider::ProviderRepository;
+use gitvane_core::provider_service::reviewer_candidates_on_provider;
+use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
 
 impl RepositoryRuntime {
     pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
@@ -138,7 +139,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: HeadChoice,
-        base_branch: Option<String>,
+        choice: (Option<String>, Option<String>),
     ) -> RuntimeFuture<Option<PullRequestOffer>> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
@@ -148,7 +149,7 @@ impl RepositoryRuntime {
                 environment.provider(),
                 (path, metadata.common().to_path_buf()),
                 head,
-                base_branch,
+                choice,
             )
             .await
         })

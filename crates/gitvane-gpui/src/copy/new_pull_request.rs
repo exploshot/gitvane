@@ -2,6 +2,10 @@ pub const LOCAL_PR_STAYS_HERE: &str =
     "A local pull request stays on this computer. Nothing is sent to a server.";
 pub const NEW_PR_TITLE: &str = "New pull request";
 pub const NEW_PR_BASE_FIELD: &str = "Base branch";
+pub const NEW_PR_TARGET_FIELD: &str = "Into repository";
+pub const NEW_PR_OPEN_EXISTING: &str = "Open pull request";
+pub const NEW_PR_OPEN_FAILED: &str = "Could not open the pull request";
+pub const NEW_PR_LABELS_UNAVAILABLE: &str = "Labels are left out: the list could not be read";
 pub const NEW_PR_TITLE_FIELD: &str = "Title";
 pub const NEW_PR_TITLE_PLACEHOLDER: &str = "What does this change?";
 pub const NEW_PR_BODY_FIELD: &str = "Description";
@@ -40,7 +44,10 @@ pub const NEW_PR_UNSURE: &str =
     "The server did not confirm the pull request. Create looks for it before trying again";
 
 pub fn pull_request_already_open(number: u64) -> String {
-    format!("A pull request for this branch is already open (#{number})")
+    format!(
+        "A pull request for this branch is already open (#{number}). The text, reviewers and \
+         labels of this form were not sent"
+    )
 }
 
 pub fn requests_not_set(reviewers: &[String], labels: &[String]) -> String {

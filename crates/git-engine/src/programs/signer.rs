@@ -10,7 +10,7 @@ use crate::GitEnvironmentPolicy;
 use crate::programs::{Invocation, Program, ProgramLimits, run};
 use crate::repository::git_err;
 use crate::signing::{
-    COMMIT_KEY, FORMAT_KEY, KEY_KEY, OPENPGP, OPENPGP_PROGRAM_KEY, PROGRAM_KEY, SSH,
+    COMMIT_KEY, FORCE_TAG_KEY, FORMAT_KEY, KEY_KEY, OPENPGP, OPENPGP_PROGRAM_KEY, PROGRAM_KEY, SSH,
     SSH_DEFAULT_KEY_COMMAND, SSH_PROGRAM_KEY, TAG_KEY, X509, X509_PROGRAM_KEY,
 };
 
@@ -32,12 +32,14 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PAYLOAD_FILE: &str = "payload";
 const SIGNATURE_FILE: &str = "payload.sig";
 const KEY_FILE: &str = "key";
+const PROGRAM_NOT_UTF8: &str = "is not valid UTF-8";
 const HOME_NOT_SET: &str = "HOME is not set";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignedObject {
     Commit,
     Tag,
+    AnnotatedTag,
 }
 
 enum SigningKey {
@@ -55,6 +57,18 @@ pub(crate) struct Signer {
 fn optional(config: &Config, key: &str) -> Result<Option<String>, Error> {
     match config.get_string(key) {
         Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(CONFIG_OPERATION, error)),
+    }
+}
+
+fn program(config: &Config, key: &str) -> Result<Option<String>, Error> {
+    match config.get_path(key) {
+        Ok(path) => path
+            .into_os_string()
+            .into_string()
+            .map(Some)
+            .map_err(|_| Error::Signing { detail: format!("{key} {PROGRAM_NOT_UTF8}") }),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(git_err(CONFIG_OPERATION, error)),
     }
@@ -79,29 +93,31 @@ fn format(config: &Config) -> Result<SigningFormat, Error> {
 }
 
 pub(crate) fn signing_wanted(config: &Config, object: SignedObject) -> Result<bool, Error> {
-    let key = match object {
-        SignedObject::Commit => COMMIT_KEY,
-        SignedObject::Tag => TAG_KEY,
-    };
-    enabled(config, key)
+    match object {
+        SignedObject::Commit => enabled(config, COMMIT_KEY),
+        SignedObject::Tag => enabled(config, TAG_KEY),
+        SignedObject::AnnotatedTag => {
+            Ok(enabled(config, TAG_KEY)? || enabled(config, FORCE_TAG_KEY)?)
+        }
+    }
 }
 
 impl Signer {
     pub(crate) fn configured(config: &Config, committer: &str) -> Result<Self, Error> {
         let format = format(config)?;
         let program = match format {
-            SigningFormat::Openpgp => match optional(config, OPENPGP_PROGRAM_KEY)? {
+            SigningFormat::Openpgp => match program(config, OPENPGP_PROGRAM_KEY)? {
                 Some(value) => value,
-                None => match optional(config, PROGRAM_KEY)? {
+                None => match program(config, PROGRAM_KEY)? {
                     Some(value) => value,
                     None => DEFAULT_OPENPGP_PROGRAM.to_owned(),
                 },
             },
-            SigningFormat::X509 => match optional(config, X509_PROGRAM_KEY)? {
+            SigningFormat::X509 => match program(config, X509_PROGRAM_KEY)? {
                 Some(value) => value,
                 None => DEFAULT_X509_PROGRAM.to_owned(),
             },
-            SigningFormat::Ssh => match optional(config, SSH_PROGRAM_KEY)? {
+            SigningFormat::Ssh => match program(config, SSH_PROGRAM_KEY)? {
                 Some(value) => value,
                 None => DEFAULT_SSH_PROGRAM.to_owned(),
             },

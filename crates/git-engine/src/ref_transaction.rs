@@ -14,6 +14,7 @@ use shared_errors::Error as SharedError;
 use shared_types::{PushWarning, RefTransactionWarning};
 
 const HOOK: &str = "reference-transaction";
+const PREPARING: &str = "preparing";
 const PREPARED: &str = "prepared";
 const COMMITTED: &str = "committed";
 const ABORTED: &str = "aborted";
@@ -34,6 +35,7 @@ pub(crate) struct RefTransaction<'repo> {
     environment: GitEnvironmentPolicy,
     changes: BTreeMap<String, (Oid, Option<Oid>)>,
     reflogs: BTreeSet<String>,
+    head_branch: Option<String>,
     prepared: bool,
     warnings: Vec<RefTransactionWarning>,
 }
@@ -85,7 +87,12 @@ impl<'repo> RefTransaction<'repo> {
             .set_symbolic_target(name, target, signature, message)
             .map_err(|error| git_err(self.operation, error))?;
         let oid = match self.changes.get(target).and_then(|(_, new)| *new) {
-            Some(oid) => oid,
+            Some(oid) => {
+                if name == HEAD_FILE {
+                    self.head_branch = Some(target.to_owned());
+                }
+                oid
+            }
             None => match self.repo.refname_to_id(target) {
                 Ok(oid) => oid,
                 Err(error)
@@ -118,13 +125,19 @@ impl<'repo> RefTransaction<'repo> {
         Ok(())
     }
 
+    // see NGG-4248
     fn hook(
         &self,
+        preparing: bool,
     ) -> impl Fn(&'static str) -> Result<Option<PushWarning>, SharedError> + use<'repo> {
         let (repo, environment) = (self.repo, self.environment);
         let input: String = self
             .changes
             .iter()
+            .filter(|(name, _)| match self.head_branch.as_deref() {
+                Some(branch) => name.as_str() != if preparing { branch } else { HEAD_FILE },
+                None => true,
+            })
             .filter_map(|(name, (old, new))| new.map(|new| format!("{old} {new} {name}\n")))
             .collect();
         move |state| {
@@ -141,8 +154,13 @@ impl<'repo> RefTransaction<'repo> {
         if self.prepared {
             return Ok(self);
         }
+        let preparing = self.hook(true);
+        if let Err(error) = preparing(PREPARING) {
+            drop(self.inner);
+            return Err(aborted(error, preparing));
+        }
         self.prepared = true;
-        match self.hook()(PREPARED) {
+        match self.hook(false)(PREPARED) {
             Ok(ignored) => {
                 self.warnings
                     .extend(ignored.map(|warning| RefTransactionWarning::IgnoredHook { warning }));
@@ -156,14 +174,14 @@ impl<'repo> RefTransaction<'repo> {
         if !self.prepared {
             return error;
         }
-        let run = self.hook();
+        let run = self.hook(false);
         drop(self.inner);
         aborted(error, run)
     }
 
     pub(crate) fn commit(self) -> Result<Vec<RefTransactionWarning>, SharedError> {
         let this = self.prepare()?;
-        let run = this.hook();
+        let run = this.hook(false);
         if let Err(error) = this.inner.commit() {
             return Err(aborted(git_err(this.operation, error), run));
         }
@@ -420,6 +438,7 @@ pub(crate) fn transaction<'repo>(
         environment,
         changes: BTreeMap::new(),
         reflogs: BTreeSet::new(),
+        head_branch: None,
         prepared: false,
         warnings: Vec::new(),
     })

@@ -14,6 +14,7 @@ use crate::clone_source::CloneSource;
 use crate::credentials::{RemoteIntent, RepositoryCredentials};
 use crate::external_filter::{FilterUse, with_filters};
 use crate::git_environment::{HOOKS_PATH_CONFIG, optional_config, with_unattended_processes};
+use crate::programs::hooks::HookEnvironment;
 use crate::remote_guard::FirstSeen;
 use crate::remotes::{RemoteSession, SshContext, fetch_url};
 use crate::repository::git_err;
@@ -365,6 +366,8 @@ impl CloneProcess {
             return Ok(());
         }
         let head = Oid::from_str(head).map_err(failed)?;
+        let _location =
+            HookEnvironment::add([("GIT_DIR", repository.path().as_os_str().to_owned())]);
         with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
             crate::worktrees::run_post_checkout_hook(
                 path,

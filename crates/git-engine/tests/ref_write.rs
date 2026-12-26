@@ -92,6 +92,6 @@ fn reference_transaction_rejection_preserves_set_and_delete() {
     assert_eq!(repo.refname_to_id("refs/tags/kept").unwrap(), oid);
     assert_eq!(
         std::fs::read_to_string(directory.join("hook-states")).unwrap(),
-        "prepared\naborted\nprepared\naborted\nprepared\naborted\n"
+        "preparing\naborted\npreparing\naborted\npreparing\naborted\n"
     );
 }

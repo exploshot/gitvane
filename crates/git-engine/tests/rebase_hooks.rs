@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -78,7 +78,10 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
     let observed = fixture.repository.path().join("pre-observed");
     fixture.hook(
         PRE_REBASE,
-        &format!("printf '%s\\n' \"$#\" \"$1\" \"$GIT_DIR\" > '{}'\nexit 1", observed.display()),
+        &format!(
+            "printf '%s\\n' \"$#\" \"$1\" \"${{GIT_DIR-unset}}\" > '{}'\nexit 1",
+            observed.display()
+        ),
     );
     let head = fixture.repository.head().unwrap().target().unwrap();
     let result = git_engine::execute_rebase_plan(
@@ -93,7 +96,7 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
     let fields: Vec<_> = lines.lines().collect();
     assert_eq!(fields[0], "1");
     assert_eq!(fields[1], fixture.upstream.to_string());
-    assert_eq!(Path::new(fields[2]), fixture.repository.path());
+    assert_eq!(fields[2], "unset");
 }
 
 #[test]

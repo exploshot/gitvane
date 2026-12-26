@@ -146,6 +146,8 @@ pub(crate) fn start(
         return Err(Error::RebaseInProgress);
     }
     hook(repo, policy, HookName::PreRebase, vec![request.upstream.to_string().into()], None, true)?;
+    let _environment =
+        crate::programs::hooks::HookEnvironment::add([("GIT_SEQUENCE_EDITOR", ":".into())]);
     if !autostash {
         require_clean(repo)?;
     }
@@ -1206,7 +1208,7 @@ impl Session<'_> {
         for file in ["stopped-sha", "amend", "author-script", "message", "patch", HEAD_BEFORE] {
             self.files.remove_file(file)?;
         }
-        crate::operation_state::remove_branch_state_keeping_auto_merge(self.repo, self.policy)
+        crate::operation_state::clear_branch_state(self.repo, self.policy, false)
     }
 
     // Drops REBASE_HEAD after a step that wrote it itself finishes clean;
@@ -1574,12 +1576,8 @@ fn hook(
     input: Option<&[u8]>,
     required: bool,
 ) -> Result<(), Error> {
-    let outcome = run_hook(
-        repo,
-        policy,
-        HookCall { name, arguments, input, environment: vec![("GIT_EDITOR", "true".into())] },
-        None,
-    )?;
+    let outcome =
+        run_hook(repo, policy, HookCall { name, arguments, input, environment: Vec::new() }, None)?;
     if let HookOutcome::Refused(output) = outcome
         && required
     {

@@ -488,7 +488,7 @@ fn commit_in_worktree(
             MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }
                 .write(&worktree)?;
             let draft = CommitRequestDraft {
-                kind: CommitKind::Merge,
+                kind: CommitKind::MergeContinue,
                 parents: vec![
                     worktree
                         .head()

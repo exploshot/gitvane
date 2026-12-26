@@ -525,6 +525,21 @@ pub enum Error {
     DiffRangeMalformed,
     #[error("{STACK_CANDIDATE_REASON}")]
     StackCandidateStale,
+    #[error(
+        "these commits have no common history here: this repository is shallow. Fetch the full \
+         history, then try again"
+    )]
+    HistoryNotHere,
+    #[error(
+        "this remote does not have all of the older history: the repository is still shallow. \
+         Fetch the full history from another remote"
+    )]
+    HistoryStillCut,
+    #[error(
+        "this repository was cloned without all file contents; GitVane cannot load them later yet. \
+         Clone it again without a filter to have every file"
+    )]
+    ContentNotCloned,
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
     #[error("{reason}")]

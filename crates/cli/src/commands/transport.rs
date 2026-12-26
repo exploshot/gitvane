@@ -122,13 +122,19 @@ impl TokenArgs {
 
 crate::value_enum! { pub enum PullPolicyArg => PullPolicy { FastForwardOnly, Merge, Rebase, } }
 
+pub struct FetchOptions {
+    pub prune: bool,
+    pub no_tags: bool,
+    pub unshallow: bool,
+}
+
 pub async fn fetch(
     target: &Target,
     remote: Option<String>,
-    prune: bool,
-    no_tags: bool,
+    options: FetchOptions,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let FetchOptions { prune, no_tags, unshallow } = options;
     let remote = match remote {
         Some(remote) => remote,
         None => target.configured_fetch_remote()?,
@@ -140,7 +146,11 @@ pub async fn fetch(
         return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
     }
     let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
-    let response = target.transport(TransportOperation::Fetch { request }, token).await?;
+    let operation = match unshallow {
+        true => TransportOperation::Unshallow { request },
+        false => TransportOperation::Fetch { request },
+    };
+    let response = target.transport(operation, token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::Fetch(outcome), FETCH_COMMAND);
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))

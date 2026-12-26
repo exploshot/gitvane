@@ -188,3 +188,21 @@ fn a_name_that_is_not_utf8_stays_in_the_file_list_under_its_identity() {
     assert_eq!(listed, [NEW_PATH, "git-raw-path:626164ff2e747874"]);
     assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some("bad\u{fffd}.txt"));
 }
+
+#[test]
+fn blame_names_no_author_for_lines_from_before_a_shallow_cut() {
+    let (temp, repo) = test_support::repository();
+    let first = test_support::commit_blobs(&repo, Some("HEAD"), None, &[("a.txt", "one\n")], "one");
+    let files = [("a.txt", "one\ntwo\n")];
+    let cut = test_support::commit_blobs(&repo, Some("HEAD"), Some(first), &files, "two");
+    let files = [("a.txt", "one\ntwo\nthree\n")];
+    let tip = test_support::commit_blobs(&repo, Some("HEAD"), Some(cut), &files, "three");
+    std::fs::write(repo.commondir().join("shallow"), format!("{cut}\n")).unwrap();
+    let path = temp.path().to_str().unwrap();
+
+    let blame = git_engine::file_blame(path, "a.txt", Some(&tip.to_string()), &|| Ok(())).unwrap();
+
+    let marked: Vec<_> =
+        blame.lines.iter().map(|line| (line.before_history, line.author.is_empty())).collect();
+    assert_eq!(marked, [(true, true), (true, true), (false, false)]);
+}

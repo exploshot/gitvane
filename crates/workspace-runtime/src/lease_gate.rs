@@ -323,7 +323,9 @@ impl MutationAdmission for LeaseMutationAdmission {
         operation: &crate::transport::TransportOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         use crate::transport::TransportOperation;
-        let TransportOperation::Fetch { request } = operation else {
+        let (TransportOperation::Fetch { request } | TransportOperation::Unshallow { request }) =
+            operation
+        else {
             return self.acquire(admission);
         };
         if !git_engine::fetch_preserves_local_branches(&request.refspecs)? {

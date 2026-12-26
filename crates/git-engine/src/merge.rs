@@ -110,6 +110,11 @@ fn run_merge(
         refuse_diverged(repo_path, revision)?;
     }
     let before = head_oid(&repo)?;
+    crate::partial_history::require_common_history(
+        &repo,
+        crate::validation::validated_oid(&before)?,
+        crate::validation::validated_oid(&target)?,
+    )?;
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT).arg(NO_STAT);
     if let Some(flag) = flag {

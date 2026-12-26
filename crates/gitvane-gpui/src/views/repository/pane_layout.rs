@@ -970,6 +970,7 @@ impl RepositoryView {
         let branch_drop = self.branch_drop_wiring(&entity);
         let on_agent_run: RunOpen = Self::view_run(&entity);
         let branch_target = self.management.branch_form_sha();
+        let on_command: CommandHandler = Self::bind(&entity, Self::command_action);
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -1007,8 +1008,10 @@ impl RepositoryView {
                 }),
                 bisect: self.bisect_marks(),
                 agent_marks: &self.agent_marks,
+                shallow: self.shallow,
             },
             &CommitGraphHandlers {
+                on_command: &on_command,
                 on_select: &on_commit,
                 on_menu: &on_menu,
                 on_uncommitted: &on_uncommitted,

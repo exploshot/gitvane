@@ -342,7 +342,12 @@ impl RepositoryView {
     }
 
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
-        let DeferredListings { tags, worktrees, submodules } = listings;
+        let DeferredListings { tags, worktrees, submodules, history_cut } = listings;
+        match history_cut {
+            Ok(cut) => self.shallow = !cut.is_empty(),
+            Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}
+            Err(error) => self.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx),
+        }
         let repository = Some(self.repository_label.clone());
         let truncated = tags.listed().is_some_and(|tags| tags.len() == git_engine::TAG_LIST_LIMIT);
         self.messages.update(cx, |messages, cx| {

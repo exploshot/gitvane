@@ -17,6 +17,7 @@ use shared_errors::{
 };
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
+use crate::partial_history::complete_from_local;
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -52,6 +53,8 @@ pub use ssh_identity::ssh_login_user;
 use ssh_session::SshSession;
 pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
+const UNSHALLOW_DEPTH: i32 = i32::MAX;
+const UNSHALLOW_CANCELLED: &str = "the fetch of the full history was cancelled";
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";
 const GIT_PREFIX: &str = "git://";
@@ -1183,7 +1186,7 @@ pub fn fetch_remote(
     source: &dyn CredentialSource,
     environment: GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, None, environment)
+    fetch_remote_inner(repo_path, request, source, &|| false, None, environment, History::AsCloned)
         .map(|(outcome, _)| outcome)
 }
 
@@ -1194,8 +1197,30 @@ pub fn fetch_remote_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, Some(checkpoint), environment)
+    let history = History::AsCloned;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, &|| false, checkpoint, environment, history)
         .map(|(outcome, _)| outcome)
+}
+
+pub fn unshallow_remote(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<FetchOutcome, Error> {
+    let history = History::Full;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, cancelled, checkpoint, environment, history)
+        .map(|(outcome, _)| outcome)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    AsCloned,
+    Full,
 }
 
 pub(crate) fn fetch_remote_cancellable(
@@ -1206,7 +1231,9 @@ pub(crate) fn fetch_remote_cancellable(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    fetch_remote_inner(repo_path, request, source, cancelled, Some(checkpoint), environment)
+    let history = History::AsCloned;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, cancelled, checkpoint, environment, history)
         .map(|(_, completed)| completed)
 }
 
@@ -1217,6 +1244,7 @@ fn fetch_remote_inner(
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
     environment: GitEnvironmentPolicy,
+    history: History,
 ) -> Result<(FetchOutcome, bool), Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
@@ -1251,6 +1279,7 @@ fn fetch_remote_inner(
     {
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
+    let local = filesystem_remote_path(&effective_url, repo.workdir())?;
     let private = fetches_private_refs(&refspecs);
     let proxied = match &configured_remote {
         Some(_) if private => {
@@ -1303,6 +1332,9 @@ fn fetch_remote_inner(
         options.follow_redirects(RemoteRedirect::None);
         options.prune(if prune { FetchPrune::On } else { FetchPrune::Off });
         options.download_tags(tag_policy);
+        if history == History::Full && local.is_none() && repo.is_shallow() {
+            options.depth(UNSHALLOW_DEPTH);
+        }
         let (transferred, closed) = download_and_disconnect(&mut remote, &refspecs, options);
         if let Err(err) = transferred {
             if interrupted.get() || cancelled() {
@@ -1332,6 +1364,15 @@ fn fetch_remote_inner(
         };
         checkpoint(phase)?;
         checkpoint(phase)?;
+    }
+    if history == History::Full
+        && let Some(local) = &local
+        && repo.is_shallow()
+    {
+        complete_from_local(&repo, local, &|| match cancelled() {
+            true => Err(Error::RemoteTransport { reason: UNSHALLOW_CANCELLED }),
+            false => Ok(()),
+        })?;
     }
     let followed_tags = match tag_policy {
         AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
@@ -1371,6 +1412,9 @@ fn fetch_remote_inner(
             old_oid: zero.clone(),
             new_oid: oid.to_string(),
         });
+    }
+    if history == History::Full && repo.is_shallow() {
+        return Err(Error::HistoryStillCut);
     }
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
 }

@@ -114,6 +114,7 @@ const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
 const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
 const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
+const UNSHALLOW_NEXT_STEPS: &str = "; run `gv fetch --unshallow`";
 const SEND_ON_FILE_NEXT_STEPS: &str = "; with gv: --on-file <comment-id>";
 const RECONCILE_NEXT_STEPS: &str = "; run `gv fetch`, then `gv review draft reconcile`";
 const ENQUEUE_NEXT_STEPS: &str = "; `gv pr enqueue` adds it back";
@@ -141,6 +142,7 @@ pub(crate) fn stack_next_steps(reason: &StackRejection) -> String {
 fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
     match (code, refused) {
         ("rebase_conflict" | "merge_conflict", _) => CONFLICTS_NEXT_STEPS,
+        ("history_not_here", _) => UNSHALLOW_NEXT_STEPS,
         ("repository_identity_changed", _) => REGRANT_NEXT_STEPS,
         ("agent_run_subscription_refresh_failed", _) => MODEL_LOGIN_NEXT_STEPS,
         ("ai_help_consent_required", _) => AI_HELP_CONSENT_NEXT_STEPS,
@@ -198,6 +200,7 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
             format!("{message}{AI_HELP_CONSENT_NEXT_STEPS}")
         }
+        Error::HistoryNotHere => format!("{message}{UNSHALLOW_NEXT_STEPS}"),
         Error::Stack { reason } => format!("{message}{}", stack_next_steps(reason)),
         Error::BranchNotPushed { remote, branch } => {
             format!("{message}; run `gv push {remote} {branch}`")

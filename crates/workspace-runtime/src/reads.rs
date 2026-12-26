@@ -136,6 +136,7 @@ pub fn retry_automatic_refresh<T>(
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    HistoryCut {},
     LfsFilesLeft {
         only_failed: bool,
     },
@@ -529,6 +530,7 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    HistoryCut(Vec<String>),
     LfsFilesLeft(Vec<shared_types::LeftLfsFile>),
     LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
@@ -751,6 +753,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
             Self::LfsFilesLeft { .. } => "read_lfs_files_left",
+            Self::HistoryCut { .. } => "read_history_cut",
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
@@ -884,6 +887,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::LfsFilesLeft { .. } => GitOperationKind::Read,
+            Self::HistoryCut { .. } => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::UassetSummary { .. } => GitOperationKind::Read,
@@ -1003,6 +1007,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_history_cut => HistoryCut: Vec<String>,
         into_lfs_files_left => LfsFilesLeft: Vec<shared_types::LeftLfsFile>,
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
@@ -1163,6 +1168,7 @@ impl ReadResult {
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::LfsFilesLeft(_), ReadOperation::LfsFilesLeft { .. })
+                | (Self::HistoryCut(_), ReadOperation::HistoryCut { .. })
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
@@ -1355,7 +1361,7 @@ pub async fn execute_read_in_lane(
                     context.checkpoint()?;
                     let path = authority.canonical_path()?;
                     let result = authority.admission.with_binding(|| {
-                        dispatch_read(
+                        dispatch_explained_read(
                             path,
                             operation.clone(),
                             &services,
@@ -1445,7 +1451,7 @@ where
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(
+                dispatch_explained_read(
                     path,
                     operation,
                     &services,
@@ -1511,6 +1517,20 @@ fn review_store(services: &ReadServices) -> Result<Arc<store::SqlStore>, Error> 
 fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, Error> {
     result.validate_indexed_history(request)?;
     Ok(result)
+}
+
+fn dispatch_explained_read(
+    path: &str,
+    operation: ReadOperation,
+    services: &ReadServices,
+    authority: &ReadAuthority,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &(impl Fn() -> Result<(), Error> + Sync),
+    progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
+) -> Result<ReadResult, Error> {
+    let asked = format!("{operation:?}");
+    dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
+        .map_err(|error| git_engine::explain_missing_content(path, &asked, error))
 }
 
 fn dispatch_read(
@@ -2263,6 +2283,7 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
+        ReadOperation::HistoryCut {} => git_engine::history_cut(path).map(ReadResult::HistoryCut),
         ReadOperation::LfsFilesLeft { only_failed } => {
             crate::lfs_files::take_left_files(Path::new(path), only_failed)
                 .map(ReadResult::LfsFilesLeft)

@@ -7,6 +7,8 @@
 
 #include "common.h"
 
+#include "grafts.h"
+#include "oidarray.h"
 #include "pack-objects.h"
 #include "refs.h"
 #include "posix.h"
@@ -39,6 +41,7 @@ typedef struct {
 	git_repository *repo;
 	git_remote_connect_options connect_opts;
 	git_vector refs;
+	git_oidarray shallow_roots;
 	unsigned connected : 1,
 		have_refs : 1;
 	git_oid_t oid_type;
@@ -297,7 +300,16 @@ static int local_negotiate_fetch(
 	git_remote_head *rhead;
 	unsigned int i;
 
-	GIT_UNUSED(wants);
+	git_oidarray_dispose(&t->shallow_roots);
+	t->shallow_roots.ids = NULL;
+	t->shallow_roots.count = wants->shallow_roots_len;
+
+	if (wants->shallow_roots_len) {
+		t->shallow_roots.ids = git__calloc(wants->shallow_roots_len, sizeof(git_oid));
+		GIT_ERROR_CHECK_ALLOC(t->shallow_roots.ids);
+		memcpy(t->shallow_roots.ids, wants->shallow_roots,
+		       wants->shallow_roots_len * sizeof(git_oid));
+	}
 
 	if (wants->depth) {
 		git_error_set(GIT_ERROR_NET, "shallow fetch is not supported by the local transport");
@@ -325,8 +337,16 @@ static int local_shallow_roots(
 	git_oidarray *out,
 	git_transport *transport)
 {
-	GIT_UNUSED(out);
-	GIT_UNUSED(transport);
+	transport_local *t = (transport_local *)transport;
+
+	out->ids = NULL;
+	out->count = t->shallow_roots.count;
+
+	if (out->count) {
+		out->ids = git__calloc(out->count, sizeof(git_oid));
+		GIT_ERROR_CHECK_ALLOC(out->ids);
+		memcpy(out->ids, t->shallow_roots.ids, out->count * sizeof(git_oid));
+	}
 
 	return 0;
 }
@@ -573,6 +593,68 @@ static int foreach_reference_cb(git_reference *reference, void *payload)
 	return error;
 }
 
+static int local_adopt_shallow_roots(
+	transport_local *t,
+	git_repository *repo,
+	git_odb *odb)
+{
+	git_array_oid_t roots = GIT_ARRAY_INIT;
+	git_commit *commit = NULL;
+	git_oid *source = NULL;
+	size_t source_len = 0, i;
+	unsigned int p;
+	int error;
+
+	if ((error = git_repository__shallow_roots(&source, &source_len, t->repo)) < 0)
+		return error;
+
+	git_oidarray__to_array(&roots, &t->shallow_roots);
+
+	for (i = 0; i < source_len; i++) {
+		if (!git_odb_exists(odb, &source[i]))
+			continue;
+
+		if ((error = git_commit_lookup(&commit, repo, &source[i])) < 0)
+			break;
+
+		for (p = 0; !error && p < git_commit_parentcount(commit); p++) {
+			if (!git_odb_exists(odb, git_commit_parent_id(commit, p)))
+				error = git_oidarray__add(&roots, &source[i]);
+		}
+
+		git_commit_free(commit);
+
+		if (error < 0)
+			break;
+	}
+
+	git_oidarray__from_array(&t->shallow_roots, &roots);
+	git__free(source);
+	return error;
+}
+
+static int local_graft_cuts(transport_local *t)
+{
+	git_array_oid_t no_parents = GIT_ARRAY_INIT;
+	git_grafts *grafts = NULL;
+	git_odb *odb = NULL;
+	size_t i;
+	int error;
+
+	if (!t->shallow_roots.count)
+		return 0;
+
+	if ((error = git_repository_shallow_grafts__weakptr(&grafts, t->repo)) < 0 ||
+	    (error = git_repository_odb__weakptr(&odb, t->repo)) < 0 ||
+	    (error = git_odb_set_commit_graph(odb, NULL)) < 0)
+		return error;
+
+	for (i = 0; !error && i < t->shallow_roots.count; i++)
+		error = git_grafts_add(grafts, &t->shallow_roots.ids[i], no_parents);
+
+	return error;
+}
+
 static int local_download_pack(
 		git_transport *transport,
 		git_repository *repo,
@@ -589,7 +671,8 @@ static int local_download_pack(
 	git_str progress_info = GIT_STR_INIT;
 	foreach_data data = {0};
 
-	if ((error = git_revwalk_new(&walk, t->repo)) < 0)
+	if ((error = local_graft_cuts(t)) < 0 ||
+	    (error = git_revwalk_new(&walk, t->repo)) < 0)
 		goto cleanup;
 
 	git_revwalk_sorting(walk, GIT_SORT_TIME);
@@ -678,7 +761,8 @@ static int local_download_pack(
 	if ((error = git_packbuilder_foreach(pack, foreach_cb, &data)) != 0)
 		goto cleanup;
 
-	error = writepack->commit(writepack, stats);
+	if (!(error = writepack->commit(writepack, stats)))
+		error = local_adopt_shallow_roots(t, repo, odb);
 
 cleanup:
 	if (writepack) writepack->free(writepack);
@@ -726,6 +810,7 @@ static void local_free(git_transport *transport)
 	transport_local *t = (transport_local *)transport;
 
 	free_heads(&t->refs);
+	git_oidarray_dispose(&t->shallow_roots);
 
 	/* Close the transport, if it's still open. */
 	local_close(transport);

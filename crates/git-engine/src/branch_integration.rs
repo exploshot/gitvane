@@ -258,6 +258,7 @@ fn incoming_merge_paths(
     source: Oid,
     target: Oid,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
+    crate::partial_history::require_common_history(repo, source, target)?;
     let base_tree = match repo.merge_base(source, target) {
         Ok(base) => Some(
             repo.find_commit(base)
@@ -635,6 +636,7 @@ fn require_candidate(
             branch_ref: request.target_ref.clone(),
         }));
     }
+    crate::partial_history::require_common_history(repo, source_oid, target_oid)?;
     let worktrees = list_worktrees(repo_path)?;
     let repo_root = canonical_path(current_path(repo)?)?;
     let source_reason = source_worktree_reason(&repo_root, &request.source_ref, &worktrees)?;

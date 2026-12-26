@@ -41,6 +41,22 @@ super::enum_metadata! {
 impl CommandKind {
     pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
 
+    pub fn cancelled(self) -> &'static str {
+        match self {
+            Self::Pull => copy::PULL_CANCELLED,
+            Self::Fetch => copy::FETCH_CANCELLED,
+            Self::Push => copy::PUSH_CANCELLED,
+        }
+    }
+
+    pub fn cancel_failed(self) -> &'static str {
+        match self {
+            Self::Pull => copy::PULL_CANCEL_FAILED,
+            Self::Fetch => copy::FETCH_CANCEL_FAILED,
+            Self::Push => copy::PUSH_CANCEL_FAILED,
+        }
+    }
+
     pub fn failure(self, error: &Error) -> &'static str {
         match (self, error) {
             (Self::Push, Error::PushHookRejected { .. }) => copy::PUSH_HOOK_REJECTED,
@@ -236,6 +252,7 @@ pub enum RepositoryShortcut {
 pub enum CommandAction {
     Run(CommandKind),
     CancelPull,
+    Unshallow,
     Options(CommandKind),
     TogglePrune,
     ToggleTags,
@@ -326,6 +343,11 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn cancellable(&self) -> bool {
+        self.kind == CommandKind::Pull
+            || matches!(self.operation, TransportOperation::Unshallow { .. })
+    }
+
     pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
         let shared_types::RemoteCommitLoss::Known { commits, lost_total, .. } = &report.comparison
         else {
@@ -654,6 +676,18 @@ impl CommandsModel {
     ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
         self.plan_with(kind, &options, false, remotes, branch)
+    }
+
+    pub fn unshallow(
+        &mut self,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Planned<CommandPlan> {
+        let mut plan = self.run(CommandKind::Fetch, remotes, branch)?;
+        if let TransportOperation::Fetch { request } = plan.operation {
+            plan.operation = TransportOperation::Unshallow { request };
+        }
+        Ok(plan)
     }
 
     pub fn push_to(

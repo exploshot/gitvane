@@ -396,6 +396,7 @@ pub fn file_blame(
     let blame = repo
         .blame_file(&relative, Some(&mut options))
         .map_err(|error| git_err(OPERATION, error))?;
+    let cut = crate::purge_repack::shallow_boundaries(&repo)?;
     let mut lines = Vec::new();
     let mut parent_paths: HashMap<(Oid, String), Option<String>> = HashMap::new();
     for (index, content) in source.lines().enumerate() {
@@ -417,7 +418,8 @@ pub fn file_blame(
                 computed
             }
         };
-        lines.push(FileBlameLine {
+        let before_history = cut.contains(&sha);
+        let mut line = FileBlameLine {
             number,
             content: content.to_owned(),
             sha: sha.to_string(),
@@ -442,7 +444,13 @@ pub fn file_blame(
                 Some(origin.parent_id(0).map_err(|error| git_err(OPERATION, error))?.to_string())
             },
             parent_path: previous_path,
-        });
+            before_history,
+        };
+        if before_history {
+            line.author.clear();
+            line.author_email.clear();
+        }
+        lines.push(line);
     }
     Ok(FileBlame { revision: commit.id().to_string(), path: path.to_owned(), lines })
 }

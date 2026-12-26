@@ -186,6 +186,12 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_command(refusal, cx),
                 }
             }
+            CommandAction::Unshallow => {
+                match self.commands.unshallow(&remotes, branch.as_deref()) {
+                    Ok(plan) => self.spawn_command(vec![plan], None, cx),
+                    Err(refusal) => self.refuse_command(refusal, cx),
+                }
+            }
             CommandAction::CancelPull => {
                 if let Some(job) = self.commands.pull_job() {
                     self.jobs.update(cx, |jobs, cx| jobs.cancel(job, cx));
@@ -314,10 +320,9 @@ impl RepositoryView {
     ) {
         let saving =
             save.map(|options| self.runtime.set_command_options(self.path.clone(), options));
-        let scheduler_job = match plans
-            .iter()
-            .any(|plan| plan.kind == CommandKind::Pull)
-            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &path))
+        let cancellable = plans.iter().find(|plan| plan.cancellable()).map(|plan| plan.kind);
+        let scheduler_job = match cancellable
+            .map(|_| named_job_for_scope(PULL_SCHEDULER_JOB, &path))
             .transpose()
         {
             Ok(job) => job,
@@ -330,14 +335,12 @@ impl RepositoryView {
                 return;
             }
         };
-        let pull_job = scheduler_job.clone().map(|scheduler_job| {
+        let pull_job = scheduler_job.clone().zip(cancellable).map(|(scheduler_job, kind)| {
             let canceller =
-                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job);
-            self.jobs.update(cx, |jobs, cx| {
-                jobs.start_cancellable(CommandKind::Pull.job(), canceller, cx)
-            })
+                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job, kind);
+            self.jobs.update(cx, |jobs, cx| jobs.start_cancellable(kind.job(), canceller, cx))
         });
-        self.commands.set_pull_job(pull_job);
+        self.commands.set_pull_job(pull_job.filter(|_| cancellable == Some(CommandKind::Pull)));
         let before = self.checked_out_tip(&path);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -460,8 +463,8 @@ impl RepositoryView {
             self.warn(copy::CREDENTIAL_WARNING, Some(detail), cx);
         }
         if outcome.as_ref().err().is_some_and(Error::is_job_cancelled) {
-            self.warn(copy::PULL_CANCELLED, None, cx);
-            return false;
+            self.warn(plan.kind.cancelled(), None, cx);
+            return plan.kind == CommandKind::Fetch;
         }
         if let Err(error @ Error::RebasedLocalChanges { .. }) = &outcome {
             self.warn(copy::PULL_LEFT_LOCAL_CHANGES, Some(error.to_string()), cx);
@@ -533,7 +536,7 @@ impl RepositoryView {
                 }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
-                false
+                error.code() == Error::HistoryStillCut.code()
             }
         }
     }
@@ -573,14 +576,14 @@ impl TransportStep<'_> {
         messages: &Entity<MessageCentre>,
         cx: &mut AsyncApp,
     ) -> (Result<TransportResult>, Option<String>) {
-        let started = match self.pull_job.filter(|_| plan.kind == CommandKind::Pull) {
+        let started = match self.pull_job.filter(|_| plan.cancellable()) {
             Some(job) => job,
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
         if let Some(name) = repository_name(self.path) {
             describe(jobs, messages, started, name.to_owned(), cx);
         }
-        let scheduler_job = match self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull) {
+        let scheduler_job = match self.scheduler_job.filter(|_| plan.cancellable()) {
             Some(job) => Ok(job.clone()),
             None => {
                 named_job_for_request(plan.operation.command_name(), self.path, &plan.operation)
@@ -642,13 +645,14 @@ fn pull_canceller(
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
     scheduler_job: JobId,
+    kind: CommandKind,
 ) -> JobCanceller {
     Rc::new(move |_, cx: &mut App| {
         let cancelling = runtime.cancel_job(scheduler_job.clone());
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = cancelling.await {
-                deliver_from_task(&messages, copy::PULL_CANCEL_FAILED, Some(error.to_string()), cx);
+                deliver_from_task(&messages, kind.cancel_failed(), Some(error.to_string()), cx);
             }
         })
         .detach();

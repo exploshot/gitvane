@@ -494,6 +494,7 @@ pub struct FileBlameLine {
     pub summary: String,
     pub parent_sha: Option<String>,
     pub parent_path: Option<String>,
+    pub before_history: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

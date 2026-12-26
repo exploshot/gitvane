@@ -1222,6 +1222,9 @@ where
                 if let Some(check) = before_effect.take() {
                     admission.with_binding(check)?;
                 }
+                let explain = |error| {
+                    git_engine::explain_missing_content(path, &format!("{operation:?}"), error)
+                };
                 let dispatch = || {
                     let run = || {
                         dispatch_mutation(
@@ -1242,6 +1245,7 @@ where
                     git_engine::with_cancellation(cancellation, || {
                         git_engine::with_process_limit(process_limit, run)
                     })
+                    .map_err(explain)
                 };
                 result = Some(admission.with_binding(|| {
                     let scope = crate::undo::undo_scope(path, &operation);

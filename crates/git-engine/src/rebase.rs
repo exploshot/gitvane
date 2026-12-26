@@ -20,7 +20,7 @@ pub(crate) use recovery::{ensure_no_active_rebase_in, rebase_recovery_metadata_r
 pub use replay::rebase_availability;
 use replay::{
     amend_edit_commit, apply_index, checkpoint_commit, commit_range, encode_rebase_session,
-    finish_commit, head_commit_at, read_rebase_session, replay_plan, validate_rebase_plan,
+    finish_commit, head_commit_at, read_rebase_session, replay_plan, unpick, validate_rebase_plan,
     validate_rebase_session, validate_sequencer_path, write_rebase_session,
 };
 use sequencer::canonical_repository_path;
@@ -469,7 +469,7 @@ fn continue_registered(
                 .ok_or_else(|| rebase_error(REBASE_AMEND_STEP, SESSION_MISMATCH_DETAIL))?
                 .1
                 .clone();
-            let amended = amend_edit_commit(&repository)?.to_string();
+            let amended = amend_edit_commit(source, &repository, environment)?.to_string();
             for (_, rewritten) in &mut session.rewritten {
                 if *rewritten == previous {
                     *rewritten = amended.clone();
@@ -499,7 +499,7 @@ fn continue_registered(
             let commit = repository
                 .find_commit(validated_oid(&step.commit_oid)?)
                 .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-            let head = apply_index(source, &repository, step, &commit)?;
+            let head = apply_index(source, &repository, environment, step, &commit)?;
             checkpoint_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
                 return release_session(
@@ -550,7 +550,7 @@ fn run_session(
                 pause: None,
             })
         }
-        _ => match replay_plan(source, repository, session, policy) {
+        _ => match replay_plan(source, repository, environment, session, policy) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
                 return Err(SessionFailure::Retained(Error::RebaseConflict {

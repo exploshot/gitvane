@@ -54,6 +54,13 @@ pub fn materialize_stack_plan(
         base = next.tip;
         resolved.push(next);
     }
+    let mut picked: Vec<&mut Oid> = resolved
+        .iter_mut()
+        .filter(|layer| layer.created)
+        .flat_map(|layer| [&mut layer.fork, &mut layer.tip])
+        .collect();
+    let environment = crate::GitEnvironmentPolicy::ScrubInherited;
+    crate::commit_writer::sign_rewritten(repository, environment, &mut picked)?;
     create_missing_branches(repo_path, repository, &resolved)?;
     Ok(resolved
         .into_iter()

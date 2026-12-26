@@ -1,6 +1,6 @@
-use std::{ffi::OsString, fs};
+use std::{collections::HashMap, ffi::OsString, fs};
 
-use git2::{Config, ErrorCode, ObjectType, Oid, Repository};
+use git2::{Config, ErrorCode, ObjectType, Oid, Repository, Sort};
 use shared_errors::{CommitCause, Error};
 use shared_types::SwitchReturnOutcome;
 
@@ -29,6 +29,7 @@ const BAD_IDENTITY: &str = "configure valid user.name and user.email before comm
 const MINUTES_PER_HOUR: i32 = 60;
 const MAX_OFFSET_MINUTES: i32 = 23 * MINUTES_PER_HOUR + 59;
 const MAX_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;
+const PUBLISHED_REF_GLOBS: [&str; 3] = ["refs/heads/*", "refs/remotes/*", "refs/tags/*"];
 
 #[derive(Clone, Copy)]
 pub(crate) enum CleanUp {
@@ -162,6 +163,16 @@ pub(crate) fn write_commit_object(
     draft: &CommitDraft,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
 ) -> Result<Oid, Error> {
+    write_signed_by(repo, repo, policy, draft, checkpoint)
+}
+
+fn write_signed_by(
+    repo: &Repository,
+    signing: &Repository,
+    policy: GitEnvironmentPolicy,
+    draft: &CommitDraft,
+    checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+) -> Result<Oid, Error> {
     if draft.message.contains(&0) {
         return Err(failure(EMPTY_MESSAGE));
     }
@@ -200,14 +211,15 @@ pub(crate) fn write_commit_object(
     payload.push(b'\n');
     payload.extend_from_slice(&draft.message);
     if draft.sign {
-        let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+        let config = signing.config().map_err(|error| git_err(OPERATION, error))?;
         let committer = format!(
             "{} <{}>",
             String::from_utf8_lossy(&draft.committer.name),
             String::from_utf8_lossy(&draft.committer.email)
         );
         let signer = Signer::configured(&config, &committer).map_err(signing_failure)?;
-        let signature = signer.sign(repo, policy, &payload, checkpoint).map_err(signing_failure)?;
+        let signature =
+            signer.sign(signing, policy, &payload, checkpoint).map_err(signing_failure)?;
         let header = if repo.object_format() == git2::ObjectFormat::Sha256 {
             "gpgsig-sha256"
         } else {
@@ -230,6 +242,84 @@ pub(crate) fn write_commit_object(
     repo.odb()
         .and_then(|odb| odb.write(ObjectType::Commit, &payload))
         .map_err(|error| git_err(OPERATION, error))
+}
+
+// see NGG-4439: source configures signing, target receives the object.
+pub(crate) fn rewrite_commit(
+    source: &Repository,
+    target: &Repository,
+    policy: GitEnvironmentPolicy,
+    (author, committer): (&git2::Signature<'_>, &git2::Signature<'_>),
+    message: &[u8],
+    tree: Oid,
+    parents: Vec<Oid>,
+) -> Result<Oid, Error> {
+    let config = source.config().map_err(|error| git_err(OPERATION, error))?;
+    let draft = CommitDraft {
+        tree,
+        parents,
+        author: RawIdentity::from_signature(author),
+        committer: RawIdentity::from_signature(committer),
+        message: message.to_vec(),
+        encoding: None,
+        extra_headers: Vec::new(),
+        sign: signing_wanted(&config, SignedObject::Commit)?,
+    };
+    write_signed_by(target, source, policy, &draft, None)
+}
+
+/// Signs what was replayed under `tips`, moves them and returns old to new ids.
+pub(crate) fn sign_rewritten(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tips: &mut [&mut Oid],
+) -> Result<HashMap<Oid, Oid>, Error> {
+    let failed = |error| git_err(OPERATION, error);
+    let mut moved = HashMap::<Oid, Oid>::new();
+    let config = repo.config().map_err(failed)?;
+    if tips.is_empty() || !signing_wanted(&config, SignedObject::Commit)? {
+        return Ok(moved);
+    }
+    let committer = identity(repo, policy, false, None)?;
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(failed)?;
+    for tip in tips.iter() {
+        walk.push(**tip).map_err(failed)?;
+    }
+    for glob in PUBLISHED_REF_GLOBS {
+        walk.hide_glob(glob).map_err(failed)?;
+    }
+    for oid in walk {
+        let original = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+        let remapped = original.parent_ids().any(|parent| moved.contains_key(&parent));
+        if !remapped && original.header_field_bytes("gpgsig").is_ok() {
+            continue;
+        }
+        let parents = original
+            .parent_ids()
+            .map(|parent| match moved.get(&parent) {
+                Some(new) => *new,
+                None => parent,
+            })
+            .collect();
+        let draft = CommitDraft {
+            tree: original.tree_id(),
+            parents,
+            author: RawIdentity::from_signature(&original.author()),
+            committer: committer.clone(),
+            message: original.message_raw_bytes().to_vec(),
+            encoding: original.message_encoding().map_err(failed)?.map(str::to_owned),
+            extra_headers: Vec::new(),
+            sign: true,
+        };
+        moved.insert(original.id(), write_commit_object(repo, policy, &draft, None)?);
+    }
+    for tip in tips {
+        if let Some(new) = moved.get(&**tip) {
+            **tip = *new;
+        }
+    }
+    Ok(moved)
 }
 
 fn append_header(bytes: &mut Vec<u8>, name: &str, value: &[u8]) -> Result<(), Error> {

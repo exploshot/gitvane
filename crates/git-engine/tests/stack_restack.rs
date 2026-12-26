@@ -4058,6 +4058,32 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
 const ADVANCED_PARENT_FILE: &str = "advanced-parent.txt";
 const ADVANCED_PARENT_CONTENT: &str = "advanced parent\n";
 
+// see NGG-4439
+#[test]
+fn a_restack_signs_every_rewritten_commit_and_stacks_on_the_signed_ids() {
+    let scenario = linear_scenario("restack-signed");
+    let repo = scenario.repo();
+    let signer = repo.path().join("fake-gpg");
+    fs::write(&signer, include_str!("fixtures/fake_signer.sh")).unwrap();
+    fs::set_permissions(&signer, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let mut config = repo.config().unwrap();
+    test_support::configure_identity(repo, "Signer", "signer@example.test");
+    config.set_str("user.signingkey", "fixture-key").unwrap();
+    config.set_str("gpg.program", signer.to_str().unwrap()).unwrap();
+    config.set_bool("commit.gpgsign", true).unwrap();
+    let preview = scenario.preview();
+
+    apply_preview(&scenario, &preview, &(), &mut RecordingJournal::default()).unwrap();
+
+    let mut parent = scenario.trunk;
+    for branch_name in LINEAR_BRANCHES {
+        let commit = repo.find_commit(tip(repo, branch_name)).unwrap();
+        assert!(commit.header_field_bytes("gpgsig").is_ok(), "{branch_name}");
+        assert_eq!(commit.parent_id(0).unwrap(), parent, "{branch_name}");
+        parent = commit.id();
+    }
+}
+
 fn scenario_with_parent_advanced_past_recorded_fork(name: &str) -> (Scenario, Oid) {
     let mut scenario = linear_scenario(name);
     let repo = scenario.repo();

@@ -2346,7 +2346,6 @@ pub struct OperationConsequence {
 #[serde(rename_all = "camelCase")]
 pub struct SignatureLoss {
     pub commits: usize,
-    pub signing_configured: bool,
 }
 
 impl SignatureLoss {
@@ -2355,9 +2354,8 @@ impl SignatureLoss {
     }
 
     pub fn sentence(&self) -> Option<String> {
-        let again = if self.signing_configured { " and have to be signed again" } else { "" };
         (!self.is_none())
-            .then(|| format!("{} signed commit(s) lose their signature{again}.", self.commits))
+            .then(|| format!("{} signed commit(s) lose their signature.", self.commits))
     }
 }
 

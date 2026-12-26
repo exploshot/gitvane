@@ -885,7 +885,9 @@ impl RestackRepository {
         path: &str,
         environment: crate::GitEnvironmentPolicy,
     ) -> Result<Self, Error> {
-        Ok(Self { repository: crate::repository::open_repository(path)?, environment })
+        let repository = crate::repository::open_repository(path)?;
+        crate::caller_config::apply(&repository, environment)?;
+        Ok(Self { repository, environment })
     }
 }
 

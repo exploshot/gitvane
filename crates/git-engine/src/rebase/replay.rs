@@ -1,4 +1,5 @@
 use super::*;
+use crate::{GitEnvironmentPolicy, commit_writer::rewrite_commit};
 
 const REBASE_AVAILABILITY_STEP: &str = "availability";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
@@ -137,6 +138,7 @@ pub(super) fn commit_range(
 pub(super) fn replay_plan(
     source: &Repository,
     repository: &Repository,
+    environment: GitEnvironmentPolicy,
     session: &mut RebaseSession,
     policy: StructuralPolicy,
 ) -> Result<ReplayResult, ReplayFailure> {
@@ -176,7 +178,16 @@ pub(super) fn replay_plan(
                 paths: conflict_paths(&index)?,
             });
         }
-        let head = apply_index(source, repository, &step, &source_commit)?;
+        let head = match apply_index(source, repository, environment, &step, &source_commit) {
+            Ok(head) => head,
+            Err(error) => {
+                // see NGG-4439: nothing was committed, so Continue picks again.
+                unpick(repository)?;
+                session.phase = SessionPhase::Replay;
+                write_rebase_session(repository, session)?;
+                return Err(error.into());
+            }
+        };
         checkpoint_commit(repository, session, head)?;
         if matches!(session.phase, SessionPhase::Edit) {
             return Ok(ReplayResult::Paused);
@@ -197,15 +208,17 @@ fn increment_applied(count: u32) -> Result<u32, Error> {
 pub(super) fn apply_index(
     source: &Repository,
     repository: &Repository,
+    environment: GitEnvironmentPolicy,
     step: &RebaseStep,
     commit: &Commit<'_>,
 ) -> Result<Oid, Error> {
     match step.action {
         RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit => {
-            commit_cherry_pick(source, repository, commit, step_message(step, commit)?)
+            let message = step_message(step, commit)?;
+            commit_cherry_pick(source, repository, environment, commit, message)
         }
         RebaseAction::Squash | RebaseAction::Fixup => {
-            amend_cherry_pick(repository, commit, step.action)
+            amend_cherry_pick(source, repository, environment, commit, step.action)
         }
         RebaseAction::Drop => Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL)),
     }
@@ -255,12 +268,35 @@ pub(super) fn finish_commit(
     write_rebase_session(repository, session)
 }
 
-pub(super) fn amend_edit_commit(repository: &Repository) -> Result<Oid, Error> {
+pub(super) fn unpick(repository: &Repository) -> Result<(), Error> {
+    let head = head_commit_at(repository, REBASE_EXECUTE_STEP)?;
+    repository
+        .reset(head.as_object(), git2::ResetType::Hard, None)
+        .and_then(|()| repository.cleanup_state())
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
+}
+
+pub(super) fn amend_edit_commit(
+    source: &Repository,
+    repository: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Oid, Error> {
     let tree =
         crate::commit::staged_tree(repository, |err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let head = head_commit_at(repository, REBASE_AMEND_STEP)?;
-    head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
+    let amended = rewrite_commit(
+        source,
+        repository,
+        environment,
+        (&head.author(), &head.committer()),
+        head.message_raw_bytes(),
+        tree.id(),
+        head.parent_ids().collect(),
+    )?;
+    repository
+        .set_head_detached(amended)
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    Ok(amended)
 }
 
 pub(super) fn encode_rebase_session(session: &RebaseSession) -> Result<Vec<u8>, Error> {
@@ -475,6 +511,7 @@ pub(super) fn validate_sequencer_path(source: &Repository, value: &str) -> Resul
 fn commit_cherry_pick(
     source: &Repository,
     repository: &Repository,
+    environment: GitEnvironmentPolicy,
     source_commit: &Commit<'_>,
     message: &str,
 ) -> Result<Oid, Error> {
@@ -485,13 +522,21 @@ fn commit_cherry_pick(
     let committer = source
         .committer_from_env()
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    repository
-        .commit(None, &source_commit.author(), &committer, message, &tree, &[&parent])
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))
+    rewrite_commit(
+        source,
+        repository,
+        environment,
+        (&source_commit.author(), &committer),
+        message.as_bytes(),
+        tree.id(),
+        vec![parent.id()],
+    )
 }
 
 fn amend_cherry_pick(
+    source: &Repository,
     repository: &Repository,
+    environment: GitEnvironmentPolicy,
     source_commit: &Commit<'_>,
     action: RebaseAction,
 ) -> Result<Oid, Error> {
@@ -509,8 +554,15 @@ fn amend_cherry_pick(
             return Err(rebase_error(REBASE_AMEND_STEP, SQUASH_POSITION_DETAIL));
         }
     };
-    head.amend(None, None, None, None, Some(&message), Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
+    rewrite_commit(
+        source,
+        repository,
+        environment,
+        (&head.author(), &head.committer()),
+        message.as_bytes(),
+        tree.id(),
+        head.parent_ids().collect(),
+    )
 }
 
 fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {

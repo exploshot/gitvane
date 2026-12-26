@@ -1,4 +1,4 @@
-use super::git::warn_rewrite_of;
+use super::git::warn_rewrite;
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
@@ -117,7 +117,7 @@ async fn run_rebase(
         upstream_oid: Some(upstream_oid.clone()),
         head_oid: expected_head_oid.clone(),
     };
-    warn_rewrite_of(target, operation, None, true, yes).await?;
+    warn_rewrite(target, operation, yes).await?;
     let result = target
         .mutate(MutationOperation::RunNativeRebase {
             upstream_oid,

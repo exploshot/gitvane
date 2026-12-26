@@ -85,11 +85,7 @@ pub fn preview_destructive_operation(
         let rewritten = crate::branch_containment::range_walk(&repo, head, &base, &[], PREVIEW)?;
         if !matches!(operation, DestructiveOperation::ResetHard { .. }) {
             let loss = lost_signatures(&repo, rewritten.take(MAX_CONSEQUENCE_ENTRIES))?;
-            let amend =
-                matches!(operation, DestructiveOperation::RewriteRange { upstream_oid: None, .. });
-            if !(amend && loss.signing_configured) {
-                preview.signatures = loss;
-            }
+            preview.signatures = loss;
         }
         let checked_out = repo.head().map_err(git_error)?;
         let branch = checked_out.name().map_err(git_error)?;
@@ -109,11 +105,14 @@ pub(crate) fn lost_signatures(
     repository: &Repository,
     rewritten: impl Iterator<Item = std::result::Result<Oid, git2::Error>>,
 ) -> Result<SignatureLoss> {
-    let signing_configured = match repository.config().map_err(git_error)?.get_bool(COMMIT_KEY) {
+    let signs = match repository.config().map_err(git_error)?.get_bool(COMMIT_KEY) {
         Ok(enabled) => enabled,
         Err(error) if error.code() == ErrorCode::NotFound => false,
         Err(error) => return Err(git_error(error)),
     };
+    if signs {
+        return Ok(SignatureLoss::default());
+    }
     let mut commits = 0;
     for oid in rewritten {
         let commit = repository.find_commit(oid.map_err(git_error)?).map_err(git_error)?;
@@ -123,7 +122,7 @@ pub(crate) fn lost_signatures(
             Err(error) => return Err(git_error(error)),
         }
     }
-    Ok(SignatureLoss { commits, signing_configured })
+    Ok(SignatureLoss { commits })
 }
 const FETCH_HEAD: &str = "FETCH_HEAD";
 

@@ -7,7 +7,8 @@ use git_engine::{
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{
-    CommitRequest, DestructiveOperation, Signature, SignatureLoss, TagAnnotation, TagCreateRequest,
+    CommitRequest, DestructiveOperation, RebaseAction, RebaseRecoveryEntry, Signature,
+    SignatureLoss, TagAnnotation, TagCreateRequest,
 };
 
 const FILE: &str = "signed.txt";
@@ -393,6 +394,109 @@ fn a_rewrite_preview_names_the_signed_commits_with_and_without_signing() {
         )
         .expect("preview");
 
-        assert_eq!(preview.signatures, SignatureLoss { commits: 1, signing_configured });
+        let commits = usize::from(!signing_configured);
+        assert_eq!(preview.signatures, SignatureLoss { commits });
     }
+}
+
+fn signed_rewrite_fixture() -> (tempfile::TempDir, Repository, git2::Oid) {
+    let (directory, repo) = fixture();
+    let base = repo.head().expect("head").target().expect("base");
+    let signer = directory.path().join(".git/fake-gpg");
+    let refusal = "#!/bin/sh\n[ -e \"$0.refuse\" ] && exit 1\n";
+    std::fs::write(&signer, SCRIPT.replacen("#!/bin/sh\n", refusal, 1)).expect("signer");
+    std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let identity = git2::Signature::now("Other", "other@example.test").expect("identity");
+    for name in ["first.txt", "second.txt"] {
+        std::fs::write(directory.path().join(name), name).expect("file");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new(name)).expect("stage");
+        index.write().expect("index write");
+        let tree = repo.find_tree(index.write_tree().expect("tree oid")).expect("tree");
+        let parent = repo.head().expect("head").peel_to_commit().expect("parent");
+        repo.commit(Some("HEAD"), &identity, &identity, name, &tree, &[&parent]).expect("commit");
+    }
+    let mut config = repo.config().expect("config");
+    config.set_str("user.name", "Signer").expect("name");
+    config.set_str("user.email", "signer@example.test").expect("email");
+    config.set_str("user.signingkey", "fixture-key").expect("key");
+    config.set_str("gpg.program", signer.to_str().expect("program path")).expect("program");
+    config.set_bool("commit.gpgsign", true).expect("signing");
+    (directory, repo, base)
+}
+
+fn reword_all(
+    directory: &Path,
+    repo: &Repository,
+    base: git2::Oid,
+) -> Result<shared_types::RebaseExecution, Error> {
+    let path = directory.to_str().expect("path");
+    let head = repo.head().expect("head").target().expect("oid");
+    let mut plan = git_engine::build_rebase_plan(path, &base.to_string(), &head.to_string())?;
+    for step in &mut plan.steps {
+        step.action = RebaseAction::Reword;
+        step.message = Some("reworded\n".to_owned());
+    }
+    git_engine::execute_rebase_plan(
+        path,
+        plan,
+        GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+}
+
+fn assert_rewritten_and_signed(repo: &Repository, base: git2::Oid) {
+    let mut walk = repo.revwalk().expect("walk");
+    walk.push_head().expect("head");
+    walk.hide(base).expect("base");
+    let commits: Vec<_> =
+        walk.map(|oid| repo.find_commit(oid.expect("oid")).expect("commit")).collect();
+    assert_eq!(commits.len(), 2);
+    for commit in commits {
+        assert!(commit.header_field_bytes("gpgsig").is_ok(), "{}", commit.id());
+        assert_eq!(commit.message().expect("message"), "reworded\n");
+        assert_eq!(commit.author().name().expect("author"), "Other");
+        assert_eq!(commit.committer().name().expect("committer"), "Signer");
+    }
+}
+
+// see NGG-4439
+#[test]
+fn a_planned_rebase_signs_with_the_configuration_of_the_source_repository() {
+    let (directory, repo, base) = signed_rewrite_fixture();
+
+    reword_all(directory.path(), &repo, base).expect("rebase");
+
+    assert_rewritten_and_signed(&repo, base);
+}
+
+#[test]
+fn a_refused_signature_moves_nothing_and_continue_signs() {
+    let (directory, repo, base) = signed_rewrite_fixture();
+    let refuse = directory.path().join(".git/fake-gpg.refuse");
+    std::fs::write(&refuse, "").expect("refuse");
+    let before = repo.head().expect("head").target().expect("oid");
+    let path = directory.path().to_str().expect("path");
+
+    let refused = reword_all(directory.path(), &repo, base);
+
+    assert!(matches!(refused, Err(Error::SigningFailed { .. })), "{refused:?}");
+    assert_eq!(repo.head().expect("head").target(), Some(before));
+    let mut entries = git_engine::list_rebase_recoveries(path).expect("recoveries").entries;
+    assert_eq!(entries.len(), 1);
+    let Some(RebaseRecoveryEntry::Available(recovery)) = entries.pop() else {
+        panic!("the rebase is not offered again");
+    };
+    assert!(recovery.can_continue);
+    std::fs::remove_file(refuse).expect("allow");
+
+    git_engine::continue_rebase_plan(
+        path,
+        recovery.execution.pause.expect("pause"),
+        GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue");
+
+    assert_rewritten_and_signed(&repo, base);
 }

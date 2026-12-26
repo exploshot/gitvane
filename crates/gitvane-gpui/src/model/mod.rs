@@ -166,6 +166,7 @@ mod pull_request_preview;
 mod pull_request_text_form;
 mod pull_requests;
 mod queue;
+mod quit_agreement;
 mod rebase;
 mod recency_cache;
 mod ref_folders;
@@ -568,6 +569,7 @@ pub use node_canvas::{
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
 pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
+pub use quit_agreement::QuitAgreement;
 pub use release_start::{
     ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseSubject, release_conflict,
 };

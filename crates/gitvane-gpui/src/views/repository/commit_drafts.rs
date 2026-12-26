@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::Context;
@@ -35,16 +36,14 @@ impl RepositoryView {
         if self.draft_path != self.shown_path() {
             return self.follow_shown_draft(cx);
         }
+        self.settle_committed_draft(cx);
         let draft = self.storable_draft();
-        if draft.is_none() {
-            self.draft_failed.set(false);
-        }
-        if !self.draft_kept || self.draft_failed.get() || draft == self.draft_saved {
+        if !self.draft_kept || draft == self.draft_saved {
             return;
         }
         self.draft_saved = draft.clone();
         let (runtime, path) = (self.runtime.clone(), self.draft_path.clone());
-        let failed = Rc::clone(&self.draft_failed);
+        let drafts = Rc::clone(&self.drafts);
         WriteQueue::spawn(
             &self.draft_save,
             draft,
@@ -52,10 +51,10 @@ impl RepositoryView {
             self.messages.clone(),
             move |draft| {
                 let saving = runtime.save_commit_draft(path.clone(), draft);
-                let failed = Rc::clone(&failed);
+                let (drafts, path) = (Rc::clone(&drafts), path.clone());
                 async move {
                     let saved = saving.await;
-                    failed.set(saved.is_err());
+                    drafts.borrow_mut().note_written(&path, saved.is_ok());
                     saved
                 }
             },
@@ -68,10 +67,32 @@ impl RepositoryView {
         self.draft_kept = false;
         self.draft_saved = None;
         self.draft_save = Rc::default();
-        self.draft_failed = Rc::default();
         self.cancel_commit_suggestion(cx);
-        self.commit_suggestion.committed();
         self.load_commit_draft(cx);
+    }
+
+    fn settle_committed_draft(&mut self, cx: &mut Context<Self>) {
+        let path = self.shown_path();
+        if self.drafts.borrow_mut().settle_committed(&path, &mut self.composer) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn forget_committed_message(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.shown_path() == path {
+            return self.composer.reset_commit();
+        }
+        self.drafts.borrow_mut().note_committed(path, None);
+        let writing = self.runtime.save_commit_draft(path.to_path_buf(), None);
+        self.spawn_restore(writing, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
+            }
+        });
+    }
+
+    fn draft_is_current(&self) -> bool {
+        self.draft_kept && self.draft_path == self.shown_path()
     }
 
     fn storable_draft(&self) -> Option<CommitDraft> {
@@ -79,13 +100,15 @@ impl RepositoryView {
     }
 
     pub fn would_lose_commit_text(&self) -> bool {
-        let stored = self.draft_kept && !self.draft_failed.get() && self.storable_draft().is_some();
+        let stored = self.draft_is_current()
+            && !self.drafts.borrow().unsaved(&self.draft_path)
+            && self.storable_draft().is_some();
         self.commit_suggestion.can_bring_back() || self.composer.holds_text() && !stored
     }
 
     pub(super) fn flush_commit_draft(&self) {
         let draft = self.storable_draft();
-        if self.draft_kept
+        if self.draft_is_current()
             && let Err(error) = self.runtime.save_commit_draft_now(&self.draft_path, draft.as_ref())
         {
             tracing::warn!(%error, "the commit message could not be stored before the quit");

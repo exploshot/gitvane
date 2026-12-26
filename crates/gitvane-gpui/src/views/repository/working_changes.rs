@@ -342,12 +342,13 @@ impl RepositoryView {
             None => self.runtime.mutate_all(path.clone(), operations),
         };
         let (drafts, committed) = (Rc::clone(&self.drafts), action.map(|_| path.clone()));
+        let sent = self.composer.stored_draft();
         let running = async move {
             let outcome = running.await;
             if outcome.is_ok()
                 && let Some(committed) = committed
             {
-                drafts.borrow_mut().take(&committed);
+                drafts.borrow_mut().note_committed(&committed, sent);
             }
             outcome
         };

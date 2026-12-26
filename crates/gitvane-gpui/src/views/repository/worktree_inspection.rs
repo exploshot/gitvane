@@ -116,7 +116,8 @@ impl RepositoryView {
         self.inspected = inspected;
         let to = self.shown_path();
         if from != to {
-            self.drafts.borrow_mut().switch(&mut self.composer, from, &to);
+            let suggestion = &mut self.commit_suggestion;
+            self.drafts.borrow_mut().switch(&mut self.composer, suggestion, from, &to);
         }
     }
 

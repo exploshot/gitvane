@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use store::CommitDraft;
 
@@ -9,6 +9,7 @@ use shared_types::{
 use workspace_runtime::message_insights::ticket_key;
 use workspace_runtime::mutations::MutationOperation;
 
+use super::commit_suggestion::CommitSuggestionModel;
 use super::coupling::Notice;
 use crate::copy;
 use crate::messages::MessageSeverity;
@@ -449,14 +450,30 @@ pub fn message_notices(insights: &MessageInsights) -> Vec<Notice> {
 #[derive(Debug, Default)]
 pub struct CommitDrafts {
     drafts: HashMap<PathBuf, ComposerModel>,
+    replaced: HashMap<PathBuf, Vec<ComposerSnapshot>>,
+    unsaved: HashSet<PathBuf>,
+    committed: HashMap<PathBuf, CommitDraft>,
 }
 
 impl CommitDrafts {
     pub fn holds_text_where(&self, unstored: impl Fn(&Path, &ComposerModel) -> bool) -> bool {
-        self.drafts.iter().any(|(path, draft)| draft.holds_text() && unstored(path, draft))
+        let lost = |(path, draft): (&PathBuf, &ComposerModel)| {
+            draft.holds_text() && (self.unsaved(path) || unstored(path, draft))
+        };
+        !self.replaced.is_empty() || self.drafts.iter().any(lost)
     }
 
-    pub fn switch(&mut self, composer: &mut ComposerModel, from: PathBuf, to: &Path) {
+    pub fn switch(
+        &mut self,
+        composer: &mut ComposerModel,
+        suggestion: &mut CommitSuggestionModel,
+        from: PathBuf,
+        to: &Path,
+    ) {
+        let replaced = suggestion.swap_replaced(self.replaced.remove(to));
+        if !replaced.is_empty() {
+            self.replaced.insert(from.clone(), replaced);
+        }
         self.keep(from, composer);
         *composer = ComposerModel::default();
         if let Some(kept) = self.take(to) {
@@ -464,8 +481,38 @@ impl CommitDrafts {
         }
     }
 
+    pub fn note_written(&mut self, path: &Path, saved: bool) {
+        if saved {
+            self.unsaved.remove(path);
+        } else {
+            self.unsaved.insert(path.to_path_buf());
+        }
+    }
+
+    pub fn unsaved(&self, path: &Path) -> bool {
+        self.unsaved.contains(path)
+    }
+
+    pub fn note_committed(&mut self, path: &Path, sent: Option<CommitDraft>) {
+        self.drafts.remove(path);
+        self.unsaved.remove(path);
+        if let Some(sent) = sent {
+            self.committed.insert(path.to_path_buf(), sent);
+        }
+    }
+
+    pub fn settle_committed(&mut self, path: &Path, composer: &mut ComposerModel) -> bool {
+        let sent = self.committed.remove(path);
+        let kept = sent.is_some() && composer.stored_draft() == sent;
+        if kept {
+            composer.reset_commit();
+        }
+        kept
+    }
+
     pub fn clear(&mut self) {
         self.drafts.clear();
+        self.replaced.clear();
     }
 
     pub fn take(&mut self, path: &Path) -> Option<ComposerModel> {
@@ -475,6 +522,12 @@ impl CommitDrafts {
     pub fn relocate(&mut self, from: &Path, to: &Path) {
         if let Some(draft) = self.drafts.remove(from) {
             self.drafts.insert(to.to_path_buf(), draft);
+        }
+        if let Some(replaced) = self.replaced.remove(from) {
+            self.replaced.insert(to.to_path_buf(), replaced);
+        }
+        if self.unsaved.remove(from) {
+            self.unsaved.insert(to.to_path_buf());
         }
     }
 

@@ -15,6 +15,7 @@ use workspace_runtime::jobs::GitScheduler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, track, track_routine};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
+use crate::model::QuitAgreement;
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
 use crate::shortcuts::Platform;
@@ -291,12 +292,19 @@ where
                             tracing::error!(%error, "GitVane could not be started again");
                         }
                     }
-                    cx.update(|cx| terminate(cx))
+                    cx.update(|cx| {
+                        cx.default_global::<QuitAgreement>().end();
+                        terminate(cx)
+                    })
                 }
                 Err(error) => {
-                    cx.update(withdraw_install);
+                    cx.update(|cx| {
+                        cx.default_global::<QuitAgreement>().withdraw();
+                        withdraw_install(cx);
+                    });
                     let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {
                         gate.force();
+                        cx.default_global::<QuitAgreement>().end();
                         terminate(cx)
                     });
                     messages.update(cx, |messages, cx| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::QuitAgreement;
 use crate::views::withdraw_install;
 
 impl AppShell {
@@ -96,7 +97,7 @@ impl AppShell {
 
     fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
         self.asking_before_quit = false;
-        self.quit_agreed = true;
+        cx.default_global::<QuitAgreement>().give();
         self.close_all_terminal_tabs(cx);
         self.drafts.borrow_mut().clear();
         let views: Vec<_> =
@@ -121,8 +122,9 @@ impl AppShell {
         let open = self.tabs.tabs().len();
         let mut refused = (0..open).any(|index| self.keeps_guarded_work(index, &given_up, cx));
         if !refused {
-            self.asking_before_quit = !self.quit_agreed
-                && (!self.unsent_before_quit(cx).is_empty() || self.terminal_busy());
+            let asks = cx.default_global::<QuitAgreement>().asks();
+            self.asking_before_quit =
+                asks && (!self.unsent_before_quit(cx).is_empty() || self.terminal_busy());
             refused = self.asking_before_quit;
             if refused {
                 self.dismiss_terminal_question();
@@ -130,6 +132,7 @@ impl AppShell {
             cx.notify();
         }
         if refused {
+            cx.default_global::<QuitAgreement>().withdraw();
             self.leaving = Some(PendingLeave { target: Leaving::Quit, given_up });
         } else {
             self.drop_given_up_work(&given_up, cx);
@@ -140,6 +143,9 @@ impl AppShell {
     pub(super) fn ask_before_termination(cx: &mut Context<Self>) {
         let shell = cx.weak_entity();
         cx.on_should_terminate(move |cx| {
+            if cx.default_global::<QuitAgreement>().ending() {
+                return true;
+            }
             let answer = shell.update(cx, |shell, cx| shell.quit_refused(Vec::new(), cx));
             let refused = matches!(answer, Ok(true));
             if refused {

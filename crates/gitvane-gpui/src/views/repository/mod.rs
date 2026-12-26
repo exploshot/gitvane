@@ -530,7 +530,6 @@ pub struct RepositoryView {
     pending_file: Option<SharedString>,
     draft_path: PathBuf,
     draft_kept: bool,
-    draft_failed: Rc<Cell<bool>>,
     commit_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     draft_saved: Option<store::CommitDraft>,
     draft_save: Rc<RefCell<WriteQueue<Option<store::CommitDraft>>>>,
@@ -680,15 +679,15 @@ impl RepositoryView {
 
 impl Drop for RepositoryView {
     fn drop(&mut self) {
-        self.keep_draft();
         self.close_inspection();
+        self.keep_draft();
         self.bisect.run.request_stop();
     }
 }
 
 impl RepositoryView {
     pub(crate) fn keep_draft(&self) {
-        self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
+        self.drafts.borrow_mut().keep(self.shown_path(), &self.composer);
     }
 
     pub(super) fn pane_style(width: f32) -> StyleRefinement {
@@ -867,7 +866,6 @@ impl RepositoryView {
             pending_file: None,
             draft_path: path.clone(),
             draft_kept: false,
-            draft_failed: Rc::default(),
             commit_stop: None,
             draft_saved: None,
             draft_save: Rc::default(),

@@ -435,12 +435,39 @@ fn a_typed_commit_message_is_asked_about_before_quit() {
     drafts.keep("/repo".into(), &composer);
     let work = UnsavedWork::of_quit(drafts.holds_text_where(|_, _| true), Vec::new());
     assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+}
+
+#[test]
+fn a_commit_message_is_kept_under_the_worktree_whose_composer_is_shown() {
+    use gitvane_gpui::model::{CommitDrafts, CommitSuggestionModel, ComposerModel};
     let (main, linked) = (std::path::Path::new("/repo"), std::path::Path::new("/linked"));
-    let mut shown = composer.clone();
-    drafts.switch(&mut shown, main.into(), linked);
+    let mut drafts = CommitDrafts::default();
+    let mut suggestion = CommitSuggestionModel::default();
+    let mut shown = ComposerModel::default();
+    shown.set_active_text("for main".into());
+    drafts.switch(&mut shown, &mut suggestion, main.into(), linked);
     assert!(!shown.holds_text());
-    drafts.switch(&mut shown, linked.into(), main);
-    assert_eq!(shown.summary(), "half a message");
+    shown.set_active_text("for linked".into());
+    drafts.keep(linked.into(), &shown);
+    drafts.relocate(main, std::path::Path::new("/moved"));
+    let summaries = [linked, std::path::Path::new("/moved")]
+        .map(|path| drafts.take(path).map(|kept| kept.summary().to_owned()));
+    assert_eq!(summaries, [Some("for linked".to_owned()), Some("for main".to_owned())]);
+}
+
+#[test]
+fn a_committed_message_leaves_a_composer_that_still_shows_it() {
+    use gitvane_gpui::model::{CommitDrafts, ComposerModel};
+    let path = std::path::Path::new("/repo");
+    let mut drafts = CommitDrafts::default();
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("sent".into());
+    drafts.note_written(path, false);
+    assert!(drafts.unsaved(path));
+    drafts.note_committed(path, composer.stored_draft());
+    assert!(!drafts.unsaved(path));
+    assert!(drafts.settle_committed(path, &mut composer));
+    assert!(!composer.holds_text());
 }
 
 #[test]

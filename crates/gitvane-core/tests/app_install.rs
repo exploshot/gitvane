@@ -7,13 +7,17 @@ use std::sync::atomic::AtomicBool;
 use gitvane_core::app_install::{
     BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
     go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed, store_opened,
-    take_notice, try_update_again,
+    swap_update, take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
-use store::APP_IDENTIFIER;
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    RunStepKind, RunStepState, WorktreeDisposition,
+};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
+use store::{APP_IDENTIFIER, AgentRunRecord, open_app_sql_store};
 
 const IMAGE: &[u8] = b"image";
 
@@ -300,5 +304,85 @@ async fn a_cut_download_leaves_no_file() -> std::result::Result<(), Box<dyn std:
     assert!(downloaded.is_err());
     assert!(!request.work.join("SHA256SUMS").exists());
     assert!(!request.work.join("SHA256SUMS.part").exists());
+    Ok(())
+}
+
+fn queued_run() -> Result<AgentRunRecord> {
+    Ok(AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([7; 16]),
+            run_group_id: RunGroupId::new("update-tests".to_owned())?,
+            repository_id: "repository:update".to_owned(),
+            display_name: Some("fix-login".to_owned()),
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "update".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    })
+}
+
+#[test]
+fn a_run_at_work_holds_the_update_back() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let data = folder.path();
+    fs::create_dir_all(data.join("GitVane.app"))?;
+    let staged = stage_update(&GOOD, request(data, "v0.1.0")?)?;
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let store = open_app_sql_store(data)?;
+    let queued = queued_run()?;
+    runtime.block_on(store.insert_agent_run(queued.clone()))?;
+    let mut preparing = queued.clone();
+    preparing.run.state = RunState::Preparing;
+    preparing.run.revision = 1;
+    preparing.run.attempt = RunAttempt::new(1);
+    preparing.lease_id = Some("lease".to_owned());
+    preparing.lease_fence = Some(1);
+    preparing.owner_instance_id = Some("worker".to_owned());
+    let step = AgentRunStep {
+        run_id: queued.run.run_id,
+        sequence: 1,
+        event_sequence: 0,
+        attempt: preparing.run.attempt,
+        revision: 1,
+        run_state: RunState::Preparing,
+        kind: RunStepKind::Admission,
+        state: RunStepState::Succeeded,
+        started_at_ms: 1,
+        finished_at_ms: Some(1),
+        failure: None,
+    };
+    runtime.block_on(store.transition_agent_run_admitting(
+        queued.run.run_id,
+        0,
+        preparing,
+        step,
+        1,
+        1,
+    ))?;
+    drop(store);
+    let held = swap_update(&GOOD, data, &staged, std::process::id());
+    assert!(matches!(held, Err(Error::Validation { reason }) if reason.contains("fix-login")));
+    assert!(!data.join(".GitVane.previous.app").exists());
     Ok(())
 }

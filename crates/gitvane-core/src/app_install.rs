@@ -74,6 +74,8 @@ const LOCK_UNAVAILABLE: &str = "this user cannot use the update lock, remove it 
 const FILES_FAILED: &str = "the update files could not be changed";
 const RECORD_UNREADABLE: &str = "the update record could not be read";
 const ALREADY_INSTALLING: &str = "another GitVane is installing an update";
+const RUNS_AT_WORK: &str =
+    "agent runs are still going; let them finish or stop them, then install again";
 const STORE_IN_USE: &str = "close these first, they use your GitVane data";
 const NOTHING_TO_GO_BACK: &str = "there is no update to go back from";
 
@@ -315,6 +317,22 @@ pub fn store_holders(tools: &dyn BundleTools, data: &Path, process: u32) -> Resu
     Ok(names.join(", "))
 }
 
+pub fn require_no_runs(data: &Path) -> Result<()> {
+    let store = store::open_peer_sql_store(data)?;
+    let names: Vec<String> = store
+        .agent_runs_at_work()?
+        .into_iter()
+        .map(|record| match record.run.display_name.or(record.run.ticket_ref) {
+            Some(name) => name,
+            None => record.run.run_id.to_hex(),
+        })
+        .collect();
+    match names.is_empty() {
+        true => Ok(()),
+        false => Err(refused(&format!("{RUNS_AT_WORK}: {}", names.join(", ")))),
+    }
+}
+
 fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<()> {
     let holders = other_holders(data, process)?;
     if holders.is_empty() {
@@ -489,6 +507,7 @@ pub fn swap_update(
     let _alone = lock_install(app)?;
     update.request.require_newer()?;
     require_bundle(tools, &update.staged, &update.request)?;
+    require_no_runs(data)?;
     require_store_free(tools, data, process)?;
     let previous = sibling(app, PREVIOUS_APP)?;
     let store_copy = work.join(STORE_COPY);

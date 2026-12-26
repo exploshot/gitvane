@@ -1231,7 +1231,17 @@ impl GuestLayerCache {
         let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
         self.reclaim_abandoned_imports()?;
+        self.remove_partial_downloads()?;
         self.prune_unlocked(&mut progress, &[])
+    }
+
+    fn remove_partial_downloads(&self) -> Result<()> {
+        match self.root.remove_tree(Path::new(STAGING_DIRECTORY)) {
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => Ok(()),
+            removed => removed,
+        }
     }
 
     fn prune_unlocked(
@@ -1345,6 +1355,7 @@ impl GuestLayerCache {
     pub fn remove_all(&self) -> Result<usize> {
         let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
+        self.remove_partial_downloads()?;
         let base_view_lock = match self.base_view_write_lock() {
             Ok(lock) => Some(lock),
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestBaseViewInUse, .. }) => None,

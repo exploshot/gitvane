@@ -166,6 +166,10 @@ impl BlameModel {
         self.status != InspectionStatus::Closed
     }
 
+    pub fn target(&self) -> Option<&Before> {
+        self.target.as_ref()
+    }
+
     pub fn targets(&self, path: &str, revision: &str) -> bool {
         self.target
             .as_ref()

@@ -1461,6 +1461,7 @@ pub(crate) struct PromisedObjects<'a> {
 pub(crate) fn fetch_promised_objects(
     request: &PromisedObjects<'_>,
     source: &dyn CredentialSource,
+    intent: RemoteIntent,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Error> {
     let PromisedObjects { repo, quarantine, environment, wanted, .. } = *request;
@@ -1489,8 +1490,8 @@ pub(crate) fn fetch_promised_objects(
         cancelled: Some(cancelled),
         ..SshContext::new(repo, environment)
     };
-    let session = RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context)?;
-    let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
+    let session = RemoteSession::open(fetch_url(&remote)?, source, intent, context)?;
+    let (mut callbacks, proxy) = session.connection_options(&remote, intent)?;
     callbacks.transfer_progress(|_| !cancelled());
     callbacks.sideband_progress(|_| !cancelled());
     let mut options = FetchOptions::new();
@@ -2274,7 +2275,6 @@ fn push_named_branch_with_checkpoint(
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    crate::promisor::attach(&repo, environment)?;
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
@@ -2384,6 +2384,7 @@ fn push_named_branch_with_checkpoint(
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
+    crate::promisor::fetch_advertised_trees(&repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
     let content = lfs_push::LfsPush {
@@ -2571,7 +2572,6 @@ pub(crate) fn push_commit_to_url(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<Option<shared_types::PushWarning>, Error> {
     let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
-    crate::promisor::attach(repo, environment)?;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .or_else(|| destination_ref.strip_prefix(crate::team_document_refs::LOCAL_REF_PREFIX))
@@ -2590,6 +2590,7 @@ pub(crate) fn push_commit_to_url(
             local_oid: oid_text,
         });
     }
+    crate::promisor::fetch_advertised_trees(repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let content = lfs_push::LfsPush {
         remote_name: None,
@@ -2915,6 +2916,7 @@ pub fn delete_remote_branch_with_checkpoint(
         return Err(refused(advertised_oid));
     }
     let expected_delete_oid = advertised_oid.ok_or_else(|| refused(None))?;
+    crate::promisor::fetch_advertised_trees(&repo, environment, &remote, source)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(
         &repo,

@@ -27,6 +27,18 @@ impl RepositoryView {
         let Some((path, revision)) = self.revision_file() else {
             return;
         };
+        self.load_history(path, revision, cx);
+    }
+
+    pub(super) fn reload_history(&mut self, cx: &mut Context<Self>) {
+        if self.detail.inspection().is_open()
+            && let Some((path, revision)) = self.revision_file()
+        {
+            self.load_history(path, revision, cx);
+        }
+    }
+
+    fn load_history(&mut self, path: String, revision: String, cx: &mut Context<Self>) {
         let request = self.detail_mut().inspection_mut().begin(path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
@@ -70,6 +82,12 @@ impl RepositoryView {
     pub(super) fn sync_blame(&mut self, cx: &mut Context<Self>) {
         let target = self.blame_target();
         self.reload_blame(target, cx);
+    }
+
+    pub(super) fn retry_blame(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.detail.blame().target().cloned() {
+            self.begin_blame(target, cx);
+        }
     }
 
     fn blame_target(&self) -> Option<Before> {

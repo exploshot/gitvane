@@ -7,15 +7,18 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use git2::{
-    Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Repository,
+    Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Remote, Repository,
     RepositoryInitOptions, Tree, TreeWalkMode,
 };
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
-use crate::credentials::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
+use crate::credentials::{
+    CredentialSource, MissingCredentialSource, RemoteIntent, RepositoryCredentials,
+};
 use crate::external_filter::cancellation;
 use crate::git_environment::optional_config;
+use crate::lfs_fetch::free_bytes;
 use crate::remotes::{PromisedObjects, fetch_promised_objects};
 use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
@@ -38,10 +41,12 @@ const NOT_SENT: &str = "the remote did not send it";
 const STATE_UNAVAILABLE: &str = "the state of the object request is unavailable";
 const CREDENTIALS_ALREADY_SET: &str = "the credentials for missing objects are already set";
 const UNNAMED_PACK: &str = "a fetched pack has no name";
+const DISK_FULL: &str = "the disk is full";
 const CANCELLED: &str = "the request for missing files was cancelled";
 
 pub(crate) struct Demand<'a> {
     pub(crate) source: &'a dyn CredentialSource,
+    pub(crate) intent: RemoteIntent,
     pub(crate) cancelled: &'a dyn Fn() -> bool,
 }
 
@@ -154,6 +159,30 @@ pub(crate) fn complete_trees(
         return Ok(());
     };
     promisor.walk_trees(repo, roots, true, None).map(|_| ())
+}
+
+pub(crate) fn fetch_advertised_trees(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    remote: &Remote<'_>,
+    source: &dyn CredentialSource,
+) -> Result<(), Error> {
+    let Some(promisor) = configured(repo, environment)? else {
+        return Ok(());
+    };
+    let mut roots = BTreeSet::new();
+    for head in remote.list().map_err(failed)? {
+        match repo.find_object(head.oid(), None).and_then(|object| object.peel_to_commit()) {
+            Ok(commit) => {
+                roots.insert(commit.tree_id());
+            }
+            Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::InvalidSpec) => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    let cancelled = || cancellation().is_err();
+    let demand = Demand { source, intent: RemoteIntent::Push, cancelled: &cancelled };
+    promisor.walk_trees(repo, roots, false, Some(&demand)).map(|_| ())
 }
 
 pub(crate) fn fetch_listed(
@@ -302,8 +331,11 @@ impl Promisor {
             Some(demand) => self.fetch_pack(wanted, demand),
             None => {
                 let source = self.configured_source()?;
-                let demand =
-                    Demand { source: source.as_ref(), cancelled: &|| cancellation().is_err() };
+                let demand = Demand {
+                    source: source.as_ref(),
+                    intent: RemoteIntent::Fetch,
+                    cancelled: &|| cancellation().is_err(),
+                };
                 self.fetch_pack(wanted, &demand)
             }
         };
@@ -340,8 +372,12 @@ impl Promisor {
         let quarantine = Repository::init_opts(directory.path(), &options).map_err(failed)?;
         let config = repo.config().map_err(failed)?;
         quarantine.set_config(&config).map_err(failed)?;
+        if free_bytes(&objects)? == 0 {
+            return Err(disk_full());
+        }
+        let no_room = || !matches!(free_bytes(&objects), Ok(free) if free > 0);
         let packs = directory.path().join(OBJECTS_DIRECTORY).join(PACK_DIRECTORY);
-        fetch_promised_objects(
+        let fetched = fetch_promised_objects(
             &PromisedObjects {
                 repo: &repo,
                 quarantine: &quarantine,
@@ -351,8 +387,13 @@ impl Promisor {
                 wanted,
             },
             demand.source,
-            demand.cancelled,
-        )?;
+            demand.intent,
+            &|| (demand.cancelled)() || no_room(),
+        );
+        if fetched.is_err() && no_room() {
+            return Err(disk_full());
+        }
+        fetched?;
         let odb = quarantine.odb().map_err(failed)?;
         odb.refresh().map_err(failed)?;
         if let Some(absent) = wanted.iter().find(|oid| !odb.exists(**oid)) {
@@ -361,6 +402,10 @@ impl Promisor {
         keep_packs(&packs, &objects.join(PACK_DIRECTORY))?;
         Ok(None)
     }
+}
+
+fn disk_full() -> Error {
+    Error::Validation { reason: DISK_FULL.to_owned() }
 }
 
 fn keep_packs(fetched: &Path, kept: &Path) -> Result<(), Error> {

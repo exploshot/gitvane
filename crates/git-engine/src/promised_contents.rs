@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{DiffTarget, MissingContents};
 
 use crate::GitEnvironmentPolicy;
-use crate::credentials::CredentialSource;
+use crate::credentials::{CredentialSource, RemoteIntent};
 use crate::promisor::{Demand, Promisor, configured, promisor_remote};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
@@ -31,7 +31,8 @@ pub fn fetch_missing_contents(
     let Some(promisor) = configured(&repo, environment)? else {
         return Ok(0);
     };
-    let request = Request { repo: &repo, promisor, demand: Demand { source, cancelled } };
+    let demand = Demand { source, intent: RemoteIntent::Fetch, cancelled };
+    let request = Request { repo: &repo, promisor, demand };
     let fetched = match contents {
         MissingContents::Commit { revision } => request.commit(revision)?,
         MissingContents::Diff { target } => request.diff(target)?,
@@ -172,8 +173,6 @@ fn follow(
     tracked: &mut BTreeSet<Vec<u8>>,
     wanted: &mut BTreeSet<Oid>,
 ) -> Result<(), Error> {
-    let mut added = Vec::new();
-    let mut deleted = Vec::new();
     let mut introduced = false;
     for delta in diff.deltas() {
         let file = match delta.status() {
@@ -188,22 +187,20 @@ fn follow(
             collect(wanted, &delta.new_file());
             introduced |= delta.status() == Delta::Added;
         }
-        match delta.status() {
-            Delta::Added => added.push(delta),
-            Delta::Deleted => deleted.push(delta),
-            _ => {}
-        }
     }
-    if added.is_empty() || deleted.is_empty() {
+    if !introduced || !diff.deltas().any(|delta| delta.status() == Delta::Deleted) {
         return Ok(());
     }
-    for delta in &added {
-        collect(wanted, &delta.new_file());
-    }
-    for delta in &deleted {
-        collect(wanted, &delta.old_file());
-        if introduced && let Some(path) = delta.old_file().path_bytes() {
-            tracked.insert(path.to_vec());
+    for delta in diff.deltas() {
+        match delta.status() {
+            Delta::Added => collect(wanted, &delta.new_file()),
+            Delta::Deleted => {
+                collect(wanted, &delta.old_file());
+                if let Some(path) = delta.old_file().path_bytes() {
+                    tracked.insert(path.to_vec());
+                }
+            }
+            _ => {}
         }
     }
     Ok(())

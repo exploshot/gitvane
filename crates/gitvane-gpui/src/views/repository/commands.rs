@@ -768,7 +768,8 @@ impl RepositoryView {
             let applied = this.update(cx, |view, cx| match &outcome {
                 Ok(_) => {
                     view.reload_shown_diff(DiffSlot::History, cx);
-                    view.sync_blame(cx);
+                    view.retry_blame(cx);
+                    view.reload_history(cx);
                 }
                 Err(error) if error.is_job_cancelled() => {}
                 Err(error) => {

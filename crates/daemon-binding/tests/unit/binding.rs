@@ -1466,6 +1466,7 @@ async fn local_subtree_push_respects_destination_publication_lease() {
             remote_url: destination.path().to_str().unwrap().to_owned(),
             git_ref: "exported".to_owned(),
             configured_remote: None,
+            lfs_allowed: Vec::new(),
         },
     });
     let error = binding.execute(push.clone(), Cancellation::default()).await.unwrap_err();

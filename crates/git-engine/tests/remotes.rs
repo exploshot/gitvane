@@ -133,7 +133,11 @@ fn caller_only_remote_pushes_like_stock_git() {
     assert!(stock_output.status.success(), "{stock_output:?}");
     let pushed = push_branch(
         repo_path(&fixture),
-        &PushRequest { remote_name: CALLER.into(), branch_name: MAIN_BRANCH.into() },
+        &PushRequest {
+            remote_name: CALLER.into(),
+            branch_name: MAIN_BRANCH.into(),
+            lfs_allowed: Vec::new(),
+        },
         &CountingCredentialSource::default(),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     )
@@ -333,7 +337,11 @@ fn fetch_request() -> FetchRequest {
 }
 
 fn push_request() -> PushRequest {
-    PushRequest { remote_name: ORIGIN.to_string(), branch_name: MAIN_BRANCH.to_string() }
+    PushRequest {
+        remote_name: ORIGIN.to_string(),
+        branch_name: MAIN_BRANCH.to_string(),
+        lfs_allowed: Vec::new(),
+    }
 }
 
 #[test]
@@ -349,6 +357,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let error = push_refspec_with_checkpoint(
@@ -379,6 +388,7 @@ fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let outcome = push_refspec_with_checkpoint(
@@ -408,6 +418,7 @@ fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let error = push_refspec_with_checkpoint(
@@ -436,6 +447,7 @@ fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection(
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let error = push_refspec_with_checkpoint(
@@ -467,6 +479,7 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
             expected_remote_oid: None,
             skip_lfs_push: false,
             no_verify: false,
+            lfs_allowed: Vec::new(),
         };
         let error = push_refspec_with_checkpoint(
             repo_path(&fixture),
@@ -579,6 +592,7 @@ fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
     let source = CountingCredentialSource::default();
 
@@ -796,6 +810,7 @@ fn rejected_push_preserves_tracking_ref() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let error = push_refspec_with_checkpoint(
@@ -892,7 +907,11 @@ fn malformed_remote_and_ref_names_are_rejected_before_any_transport() {
         ("invalid branch name", ORIGIN, INVALID_BRANCH_NAME),
         ("invalid push remote name", INVALID_REMOTE_NAME, MAIN_BRANCH),
     ] {
-        let request = PushRequest { remote_name: remote.into(), branch_name: branch.into() };
+        let request = PushRequest {
+            remote_name: remote.into(),
+            branch_name: branch.into(),
+            lfs_allowed: Vec::new(),
+        };
         let error =
             push_branch(path, &request, &source, git_engine::GitEnvironmentPolicy::ScrubInherited)
                 .expect_err(name);
@@ -940,6 +959,7 @@ fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     }
 }
 
@@ -1202,6 +1222,7 @@ fn overwrite_request(tip: Oid) -> PushRefspecRequest {
         expected_remote_oid: Some(tip.to_string()),
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     }
 }
 

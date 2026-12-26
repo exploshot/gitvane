@@ -91,6 +91,7 @@ async fn execute(
 ) -> Result<ExitCode, Error> {
     gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
+    gitvane_cli::lfs_checkout::install()?;
     run(startup).await
 }
 
@@ -130,7 +131,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     } = &cli.command
         && !commands::clone::controller_configured(&cli.global)
     {
-        let result = commands::clone::run_foreground_local(
+        let cloning = commands::clone::run_foreground_local(
             url.clone(),
             destination.clone(),
             *yes,
@@ -154,8 +155,8 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
                 }
                 Ok(())
             },
-        )
-        .await;
+        );
+        let result = gitvane_cli::lfs_checkout::naming_left_files(cloning).await;
         return match result {
             Ok(output) => {
                 write_terminal_output(json, &output)?;
@@ -177,6 +178,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
             Ok(())
         })
         .await;
+        write_left_files()?;
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
             Err(failure) => {
@@ -199,6 +201,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
             },
         )
         .await;
+        write_left_files()?;
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
             Err(failure) => {
@@ -258,12 +261,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
             if let Some(stderr) = output.stderr() {
                 write_error(std::io::stderr().lock(), gitvane_cli::output::terminal_safe(stderr))?;
             }
-            if let Some(warning) = output.warning() {
-                write_error(
-                    std::io::stderr().lock(),
-                    format!("{WARNING_PREFIX}{}\n", gitvane_cli::output::terminal_safe(warning)),
-                )?;
-            }
+            write_warning(output.warning())?;
             Ok(ExitCode::from(output.exit_code()))
         }
         Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
@@ -324,7 +322,22 @@ fn write_terminal_output(json: bool, output: &Output) -> Result<(), Error> {
     if json {
         write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(output))?)
     } else {
-        write_output(std::io::stdout().lock(), gitvane_cli::output::terminal_safe(&output.text))
+        write_output(std::io::stdout().lock(), gitvane_cli::output::terminal_safe(&output.text))?;
+        write_warning(output.warning())
+    }
+}
+
+fn write_left_files() -> Result<(), Error> {
+    write_warning(gitvane_cli::lfs_checkout::take_left_files().as_deref())
+}
+
+fn write_warning(warning: Option<&str>) -> Result<(), Error> {
+    match warning {
+        Some(warning) => write_error(
+            std::io::stderr().lock(),
+            format!("{WARNING_PREFIX}{}\n", gitvane_cli::output::terminal_safe(warning)),
+        ),
+        None => Ok(()),
     }
 }
 

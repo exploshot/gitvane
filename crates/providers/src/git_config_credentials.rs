@@ -31,8 +31,10 @@ use crate::native_credential_helper::{self, Native};
 pub(crate) const FILL_ACTION: &str = "get";
 pub(crate) const APPROVE_ACTION: &str = "store";
 pub(crate) const REJECT_ACTION: &str = "erase";
+const HTTP_PROTOCOL: &str = "http";
 const HTTPS_PROTOCOL: &str = "https";
 const MAX_HELPER_OUTPUT_BYTES: u64 = 64 * 1024;
+const HTTP_DEFAULT_PORT: u16 = 80;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -66,6 +68,8 @@ const USERINFO_SEPARATOR: char = '@';
 const MAX_CACHED_CREDENTIALS: usize = 64;
 
 struct Login {
+    protocol: &'static str,
+    default_port: u16,
     host: String,
     path: Option<String>,
     username: Option<String>,
@@ -106,7 +110,13 @@ impl Login {
         if username.as_ref().is_some_and(|username| username.chars().any(char::is_control)) {
             return Err(invalid());
         }
+        let (protocol, default_port) = match request.remote().scheme() {
+            RemoteScheme::Http => (HTTP_PROTOCOL, HTTP_DEFAULT_PORT),
+            RemoteScheme::Https | RemoteScheme::Ssh => (HTTPS_PROTOCOL, HTTPS_DEFAULT_PORT),
+        };
         Ok(Self {
+            protocol,
+            default_port,
             host: authority.to_owned(),
             path,
             username,
@@ -123,7 +133,7 @@ impl Login {
 
     fn attributes(&self) -> Vec<u8> {
         attribute_lines(&[
-            (PROTOCOL_KEY, Some(HTTPS_PROTOCOL.as_bytes())),
+            (PROTOCOL_KEY, Some(self.protocol.as_bytes())),
             (HOST_KEY, Some(self.host.as_bytes())),
             (PATH_KEY, self.path.as_deref().map(str::as_bytes)),
             (USERNAME_KEY, self.username.as_deref().map(str::as_bytes)),
@@ -141,7 +151,7 @@ impl Login {
                 return Err(invalid());
             }
             match key {
-                PROTOCOL_KEY if value != HTTPS_PROTOCOL => return Err(invalid()),
+                PROTOCOL_KEY if value != self.protocol => return Err(invalid()),
                 HOST_KEY if !self.serves(value, request) => return Err(invalid()),
                 URL_KEY if value != request.url() => return Err(invalid()),
                 USERNAME_KEY if value.is_empty() => {}
@@ -163,7 +173,7 @@ impl Login {
 
     fn serves(&self, host: &str, request: &CredentialRequest) -> bool {
         host.eq_ignore_ascii_case(&self.host)
-            || (request.remote().port() == HTTPS_DEFAULT_PORT
+            || (request.remote().port() == self.default_port
                 && host.eq_ignore_ascii_case(request.remote().host()))
     }
 
@@ -547,19 +557,18 @@ impl GitConfigCredentialSource {
         .into_iter()
         .flatten()
         .find(|program| !program.is_empty());
-        let host = &login.host;
+        let (protocol, host) = (login.protocol, &login.host);
         let username = match &login.username {
             Some(username) => username.clone(),
             None => {
-                let prompt = format!("Username for '{HTTPS_PROTOCOL}{SCHEME_SEPARATOR}{host}': ");
+                let prompt = format!("Username for '{protocol}{SCHEME_SEPARATOR}{host}': ");
                 let Some(answer) = self.ask(&prompt, false, program.as_deref())? else {
                     return Ok(());
                 };
                 String::from_utf8(answer).map_err(|_| invalid())?
             }
         };
-        let prompt =
-            format!("Password for '{HTTPS_PROTOCOL}{SCHEME_SEPARATOR}{username}@{host}': ");
+        let prompt = format!("Password for '{protocol}{SCHEME_SEPARATOR}{username}@{host}': ");
         login.password = self.ask(&prompt, true, program.as_deref())?;
         login.username = Some(username);
         Ok(())

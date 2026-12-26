@@ -60,6 +60,7 @@ pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
 pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const LFS_DOWNLOADING: &str = "Downloading";
 pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
+pub const LFS_UPLOAD_JOB_LABEL: &str = "Upload Git LFS files";
 pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
 
 pub fn lfs_download_label(bytes: u64) -> String {
@@ -165,11 +166,76 @@ pub const LFS_CONSENT_CANCEL: &str = "Do not download";
 pub const LFS_CONSENT_ACCEPT: &str = "Download once";
 pub const LFS_CONSENT_BUSY: &str = "This download was not started because another download is waiting for your permission. Answer the open question, then try this download again.";
 pub const LFS_CONSENT_ONCE: &str = "This permission is for one download. Nothing is remembered. The file in your folder stays unchanged.";
+pub const LFS_CHECKOUT_CONSENT_TITLE: &str = "Load Git LFS files from another server?";
+pub const LFS_WORKSPACE_CONSENT_TITLE: &str = "Load large files for this remote workspace?";
+pub const LFS_WORKSPACE_CONSENT_ACCEPT: &str = "Remember and download";
+pub const LFS_WORKSPACE_CONSENT_REMEMBERED: &str = "GitVane remembers this address for this workspace and asks again when it changes. You can forget it in the repository settings, under General.";
+pub const LFS_WORKSPACE_CHANGED_TITLE: &str = "Load large files from a new address?";
+pub const LFS_WORKSPACE_CHANGED_ONCE: &str = "This permission is for one download. The remembered address stays. To use the new address with your sign-in, forget the old one in the repository settings, under General, and confirm the new one.";
+pub const LFS_CHECKOUT_CONSENT_ONCE: &str = "This permission is for one download of the files below. Nothing is remembered. Files you have changed since then are not touched.";
+pub const LFS_CHECKOUT_FAILED: &str = "Could not download the Git LFS files";
+
+pub fn lfs_more_files(count: usize) -> String {
+    format!("and {count} more")
+}
+
+fn lfs_address_place(is_inside: bool) -> &'static str {
+    if is_inside { " This address is inside a private network or on this computer." } else { "" }
+}
+
+pub fn lfs_workspace_changed_body(
+    address: &str,
+    remembered: &str,
+    is_inside: bool,
+    workspace: &str,
+) -> String {
+    let place = lfs_address_place(is_inside);
+    format!(
+        "The address for the large files of the remote workspace {workspace} has changed. Remembered: {remembered}. New: {address}.{place} This computer downloads the files at the new address without a sign-in and sends them to the remote computer."
+    )
+}
+
+pub fn lfs_workspace_consent_body(address: &str, is_inside: bool, workspace: &str) -> String {
+    let place = lfs_address_place(is_inside);
+    format!(
+        "The remote workspace {workspace} names this address for its large files: {address}.{place} This computer downloads the files there and sends them to the workspace: the remote computer receives the files of the repository at this address. Your sign-in for that address is sent only to it, never to the remote computer."
+    )
+}
+
+pub fn lfs_checkout_consent_body(host: &str, storage: bool, repository: &str) -> String {
+    if storage {
+        format!(
+            "The large files of {repository} are at {host}, inside a private network. GitVane will load them from there. No sign-in is sent to it. Until then the files stay pointers."
+        )
+    } else {
+        format!(
+            "The repository in {repository} names {host} for large files. GitVane will send that server the IDs and sizes of these files. No sign-in is sent, including any sign-in stored for that host. Until then the files stay pointers."
+        )
+    }
+}
+
+pub const LFS_PUSH_CONSENT_TITLE: &str = "Upload large files to another server?";
+pub const LFS_PUSH_CONSENT_CANCEL: &str = "Do not push";
+pub const LFS_PUSH_CONSENT_ACCEPT: &str = "Upload and push";
+pub const LFS_PUSH_CONSENT_ONCE: &str =
+    "This permission is for this one push. Nothing is remembered.";
+
+pub fn lfs_push_consent_body(host: &str, storage: bool) -> String {
+    if storage {
+        format!(
+            "The large files of this push go to {host}, inside a private network or another storage. No sign-in is sent to it."
+        )
+    } else {
+        format!(
+            "The repository names {host} for large files. GitVane will upload the large files of this push there. No sign-in is sent, including any sign-in stored for that host."
+        )
+    }
+}
 
 pub fn lfs_consent_body(host: &str, storage: bool) -> String {
     if storage {
         format!(
-            "The Git LFS server pointed to {host} on a private network for this file. GitVane will send that storage host a request for the file. No sign-in is sent to it."
+            "This large file is at {host}, inside a private network. GitVane will load it from there. No sign-in is sent to it."
         )
     } else {
         format!(

@@ -1660,7 +1660,10 @@ async fn daemon_refuses_lfs_bytes_with_a_wrong_hash() -> TestResult {
             &grant,
             MutationOperation::StoreLfsObject {
                 blob_oid: blob_oid.clone(),
-                bytes_base64: "aGVsbG8gV29ybGQ=".to_owned(),
+                part: Some(shared_types::LfsPart {
+                    offset: 0,
+                    bytes_base64: "aGVsbG8gV29ybGQ=".to_owned(),
+                }),
             }
             .into(),
         )
@@ -1672,17 +1675,16 @@ async fn daemon_refuses_lfs_bytes_with_a_wrong_hash() -> TestResult {
         "lfs_download_content_mismatch"
     );
     let path = daemon.repository.main.to_str().ok_or("path")?;
-    let object =
-        git_engine::lfs_object_to_download(path, &blob_oid, shared_types::LfsPreviewUse::Image)?;
+    let object = git_engine::lfs_object_to_download(path, &blob_oid, None)?;
     assert!(!git_engine::lfs_object_is_stored(path, &object)?);
     daemon.disconnect_and_drain().await
 }
 
 #[tokio::test]
-async fn remote_lfs_read_and_sixteen_mibibyte_store_round_trip() -> TestResult {
+async fn remote_lfs_read_and_sixteen_mebibytes_in_parts_round_trip() -> TestResult {
     use workspace_runtime::reads::ReadOperation;
     let daemon = daemon().await?;
-    let size = MAX_LFS_STORE_OBJECT_BYTES;
+    let size = 16 * 1024 * 1024;
     let oid = "5b6ff2e19d0da0fe323061018fc381393492884e74af8296c81ab9cb2694783a";
     let blob_oid = lfs_pointer_blob(&daemon.repository, oid, size)?;
     let grant = daemon.grant(MAIN)?;
@@ -1691,7 +1693,7 @@ async fn remote_lfs_read_and_sixteen_mibibyte_store_round_trip() -> TestResult {
             &grant,
             ReadOperation::LfsDownloadInfo {
                 blob_oid: blob_oid.clone(),
-                preview: shared_types::LfsPreviewUse::Uasset,
+                preview: Some(shared_types::LfsPreviewUse::Uasset),
                 remote_name: Some("origin".to_owned()),
             }
             .into(),
@@ -1707,26 +1709,25 @@ async fn remote_lfs_read_and_sixteen_mibibyte_store_round_trip() -> TestResult {
     assert_eq!(info.oid, oid);
     assert_eq!(info.size, size as u64);
     assert_eq!(info.endpoint_url, "https://files.example.test/repo/info/lfs");
-    let mut encoded = "YWFh".repeat(size / 3);
-    encoded.push_str("YQ==");
-    assert_eq!(encoded.len(), MAX_LFS_STORE_BASE64_BYTES);
-    let reply = daemon
-        .request(
-            &grant,
-            MutationOperation::StoreLfsObject { blob_oid: blob_oid.clone(), bytes_base64: encoded }
-                .into(),
-        )
-        .await?;
-    assert!(matches!(
-        reply,
-        RpcResponse::Success(RpcSuccess {
-            result: RepositoryResult::Mutation(MutationResult::StoreLfsObject(())),
-            ..
-        })
-    ));
+    let part = MAX_LFS_PART_BYTES / 3 * 3;
+    for offset in (0..size).step_by(part) {
+        let length = part.min(size - offset);
+        let mut bytes_base64 = "YWFh".repeat(length / 3);
+        bytes_base64.push_str(["", "YQ==", "YWE="][length % 3]);
+        let sent = shared_types::LfsPart { offset: offset as u64, bytes_base64 };
+        let operation =
+            MutationOperation::StoreLfsObject { blob_oid: blob_oid.clone(), part: Some(sent) };
+        let RpcResponse::Success(reply) = daemon.request(&grant, operation.into()).await? else {
+            return Err(format!("the part at {offset} was refused").into());
+        };
+        let RepositoryResult::Mutation(MutationResult::StoreLfsObject(is_complete)) = reply.result
+        else {
+            return Err("wrong store result".into());
+        };
+        assert_eq!(is_complete, offset + length == size);
+    }
     let path = daemon.repository.main.to_str().ok_or("path")?;
-    let object =
-        git_engine::lfs_object_to_download(path, &blob_oid, shared_types::LfsPreviewUse::Uasset)?;
+    let object = git_engine::lfs_object_to_download(path, &blob_oid, None)?;
     assert!(git_engine::lfs_object_is_stored(path, &object)?);
     daemon.disconnect_and_drain().await
 }

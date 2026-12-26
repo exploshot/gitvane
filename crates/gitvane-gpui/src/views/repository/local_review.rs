@@ -42,7 +42,10 @@ impl RepositoryView {
             return None;
         };
         let changes = self.working.change_count()?;
-        let mut branch = FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes);
+        let mut branch = FooterBranch::from_head(
+            HeadChip::of(data, self.working.unborn_label(), Some(changes)),
+            changes,
+        );
         let status = data.fetch_status.listed();
         branch.fetch_age = match status {
             Some(status) => copy::fetch_age(status.fetched_at),

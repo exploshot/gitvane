@@ -62,8 +62,7 @@ impl Render for AppShell {
             Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
         };
         let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
-        let on_window: WindowControlHandler =
-            Rc::new(|action, window, _| perform_window_control(action, window));
+        let on_window: WindowControlHandler = Rc::new(perform_window_control);
         if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
             let (pointer_x, pointer_y) = self.tab_pointer;
             let scrolled = self.tab_scroll.scroll_toward_edge(pointer_x);
@@ -110,6 +109,7 @@ impl Render for AppShell {
         let covered_width_px = self
             .shown_repository_view()
             .map_or(0.0, |repository| repository.read(cx).right_controls_width_px());
+        let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
@@ -188,7 +188,8 @@ impl Render for AppShell {
                 dismissable_overlay(
                     source_dialog(form, &on_source, &self.clone_target_focus, cx),
                     cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.source_action(SourceDialogAction::Cancel, cx)
+                        this.close_source_dialog();
+                        cx.notify();
                     }),
                 )
                 .trap_focus(&self.source_focus)
@@ -453,9 +454,11 @@ impl Render for AppShell {
             .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)
+            .children(self.quit_question(cx))
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .children(self.updates.clone())
+            .children(lfs_consent)
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

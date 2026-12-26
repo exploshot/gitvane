@@ -3,6 +3,7 @@ mod source_dialog;
 mod tabs;
 
 mod account_watch;
+mod lfs_questions;
 mod notifications;
 mod palette;
 
@@ -46,17 +47,18 @@ use crate::model::{
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, WizardStep, default_clone_folder, local_listing_error, repository_display,
-    unavailable_line, unavailable_reason,
+    TaskBase, UnsavedWork, WizardStep, default_clone_folder, local_listing_error,
+    repository_display, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
     perform_window_control, window_layer, window_resize_edges,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    CheckoutQuestion, LfsConsent, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
+    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
+    repository_recovery, shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::blocked_credential;
@@ -254,6 +256,8 @@ pub struct AppShell {
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
     leaving: Option<Leaving>,
+    asking_before_quit: bool,
+    clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
     automatic_fetch_settings_failed: bool,
@@ -296,6 +300,9 @@ pub struct AppShell {
     palette_ranking: Option<gpui::Task<()>>,
     palette_debounce: Option<gpui::Task<()>>,
     palette_watch: Vec<gpui::Subscription>,
+    lfs_questions: Vec<CheckoutQuestion>,
+    lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
+    remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
 }
 
 impl AppShell {
@@ -358,6 +365,8 @@ impl AppShell {
             last_repository: None,
             review_origins: HashMap::new(),
             leaving: None,
+            asking_before_quit: false,
+            clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
             automatic_fetch_settings_failed: false,
@@ -400,6 +409,9 @@ impl AppShell {
             palette_ranking: None,
             palette_debounce: None,
             palette_watch: Vec::new(),
+            lfs_questions: Vec::new(),
+            lfs_consent: None,
+            remote_lfs_fills: HashMap::new(),
         }
     }
 

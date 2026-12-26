@@ -166,6 +166,7 @@ pub enum WorktreeModalAction {
     Filter(Option<WorktreeGroup>),
     OpenCreate,
     CloseCreate,
+    DismissCreate,
     CreateExisting(bool),
     CreateBranch(String),
     CreateFrom(String),
@@ -180,12 +181,14 @@ pub struct WorktreeModalModel {
     query: String,
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
+    dismissed: Option<WorktreeCreateDraft>,
     selected: Option<String>,
 }
 
 impl WorktreeModalModel {
     pub fn reset(&mut self) {
-        *self = Self::default();
+        let dismissed = self.create.take().or(self.dismissed.take());
+        *self = Self { dismissed, ..Self::default() };
     }
 
     pub fn query(&self) -> &str {
@@ -245,11 +248,15 @@ impl WorktreeModalModel {
     }
 
     pub fn open_create(&mut self) {
-        self.create = Some(WorktreeCreateDraft::default());
+        self.create = self.dismissed.take().or(Some(WorktreeCreateDraft::default()));
     }
 
     pub fn close_create(&mut self) {
         self.create = None;
+    }
+
+    pub fn dismiss_create(&mut self) {
+        self.dismissed = self.create.take();
     }
 
     pub fn edit_create(&mut self, edit: impl FnOnce(&mut WorktreeCreateDraft)) {

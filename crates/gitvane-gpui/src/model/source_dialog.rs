@@ -694,3 +694,25 @@ pub fn clone_destination(folder: &str, name: &str) -> Result<CloneDestination> {
     }
     CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))
 }
+
+const SCHEME_SEPARATOR: &str = "://";
+const SSH_SCHEME: &str = "ssh";
+
+pub fn without_credentials(address: &str) -> String {
+    let Some((scheme, rest)) = address.split_once(SCHEME_SEPARATOR) else {
+        let user_and_password = address.split_once('@').is_some_and(|(user, _)| user.contains(':'));
+        return if user_and_password { String::new() } else { address.to_owned() };
+    };
+    let location: String = rest.chars().take_while(|next| !matches!(next, '?' | '#')).collect();
+    let authority: String = location.chars().take_while(|next| *next != '/').collect();
+    let path = &location[authority.len()..];
+    match authority.rsplit_once('@') {
+        Some((user, host)) if scheme == SSH_SCHEME => {
+            let user: String = user.chars().take_while(|next| *next != ':').collect();
+            format!("{scheme}{SCHEME_SEPARATOR}{user}@{host}{path}")
+        }
+        Some((_, host)) => format!("{scheme}{SCHEME_SEPARATOR}{host}{path}"),
+        None if rest.contains('@') && authority.contains(':') => String::new(),
+        None => format!("{scheme}{SCHEME_SEPARATOR}{location}"),
+    }
+}

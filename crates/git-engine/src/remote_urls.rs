@@ -8,6 +8,7 @@ use crate::{
     repository::git_err,
 };
 
+const VALUE_NOT_UTF8: &str = "configuration value is not UTF-8";
 const REMOTE: &str = "remote";
 const CONFIG: &str = "config";
 const URL_PREFIX: &str = "url.";
@@ -37,7 +38,7 @@ pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)
 }
 
-pub(super) fn effective_fetch_url(
+pub(crate) fn effective_fetch_url(
     repo_path: &str,
     remote_name: &str,
     environment: GitEnvironmentPolicy,
@@ -84,7 +85,9 @@ pub(crate) fn blob_config_url(
     let replaced = matches!(contents, std::borrow::Cow::Owned(_));
     let config = Config::create_from_str(&contents).map_err(|error| git_err(CONFIG, error))?;
     match config.get_string(key) {
-        Ok(value) if replaced && value.contains(char::REPLACEMENT_CHARACTER) => Ok(None),
+        Ok(value) if replaced && value.contains(char::REPLACEMENT_CHARACTER) => {
+            Err(Error::Git { operation: CONFIG, detail: VALUE_NOT_UTF8.to_owned() })
+        }
         Ok(value) => {
             validate_url(&value)?;
             Ok(Some(value))

@@ -353,6 +353,9 @@ impl SettingsView {
             return;
         }
         self.repository = repository;
+        if self.accounts.form.prefix_binding() {
+            self.accounts.form.close();
+        }
         self.outcome.clear();
         self.clear_dialogs();
         self.load_signing(cx);
@@ -375,7 +378,7 @@ impl SettingsView {
 
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.accounts.form.close();
+        self.accounts.form.drop_secrets();
         self.clear_dialogs();
     }
 
@@ -557,7 +560,7 @@ impl SettingsView {
             return;
         }
         self.outcome.clear();
-        self.accounts.form.close();
+        self.accounts.form.drop_secrets();
         self.clear_dialogs();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);

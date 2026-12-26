@@ -578,6 +578,24 @@ impl ConflictFile {
             && self.theirs == other.theirs
     }
 
+    fn carry_unchanged_hunks(&mut self, previous: &Self) -> bool {
+        let (Some(editor), Some(old)) = (self.editor.as_mut(), previous.editor.as_ref()) else {
+            return false;
+        };
+        let mut complete = previous.choice.is_none() && old.edited.is_none();
+        for (hunk, pick) in old.picks.iter().enumerate() {
+            let Some(choice) = pick.as_ref().filter(|_| !pick_is_open(pick)) else {
+                continue;
+            };
+            let target = previous.hunk_panes.get(hunk).and_then(|panes| {
+                (0..self.hunk_panes.len())
+                    .find(|&index| self.hunk_panes[index] == *panes && editor.is_open(index))
+            });
+            complete &= target.is_some_and(|target| editor.set_pick(target, choice.clone()));
+        }
+        complete
+    }
+
     fn has_choice(&self) -> bool {
         self.choice.is_some()
             || self
@@ -815,10 +833,16 @@ impl ConflictsModel {
         self.files.iter().any(ConflictFile::has_choice)
     }
 
-    pub fn carry_choices(&mut self, previous: &Self) {
+    pub fn carry_choices(&mut self, previous: &Self) -> Vec<String> {
+        let mut lost = Vec::new();
         for file in &mut self.files {
             if let Some(kept) = previous.files.iter().find(|kept| file.matches_disk_of(kept)) {
                 file.restore_choice(&kept.choice_snapshot());
+            } else if let Some(changed) =
+                previous.files.iter().find(|kept| kept.path == file.path && kept.has_choice())
+                && !file.carry_unchanged_hunks(changed)
+            {
+                lost.push(file.path.clone());
             }
         }
         let selected = previous.selected().map(|file| file.path.as_str());
@@ -827,6 +851,7 @@ impl ConflictsModel {
             self.selected = index;
         }
         self.ancestor_shown = previous.ancestor_shown;
+        lost
     }
 
     fn snapshot(&self) -> ConflictsSnapshot {

@@ -30,7 +30,10 @@ use rustix::fs::{
 use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
 use rustix::process::geteuid;
-use shared_errors::{CheckoutFilterRefusal, Error, RemoteCloneRefusal, Result, TransportCause};
+use shared_errors::{
+    CheckoutFilterRefusal, Error, RemoteCloneRefusal, Result, SSH_HOST_KEY_OPERATION,
+    TransportCause,
+};
 use shared_types::remote_clone::{
     CloneCheckoutFailure, CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination,
     CloneFailure, CloneProgressUpdate, CloneStage, CloneUrl,
@@ -531,6 +534,9 @@ fn transfer_failure(error: &Error) -> CloneFailure {
         | Error::MissingCredential { .. }
         | Error::CredentialHelper { .. }
         | Error::AccountRefused { .. } => CloneFailure::AuthenticationRejected,
+        Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
+            CloneFailure::HostKeyUntrusted
+        }
         Error::Transport { host, cause, .. }
             if shared_errors::local_network_may_block(host, *cause) =>
         {

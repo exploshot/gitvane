@@ -689,3 +689,14 @@ fn status_of_a_large_checkout_is_as_fast_as_git() {
     println!("own {own_only:?}, git {stock_only:?}, entries {}", expected.len());
     assert!(own_only.as_secs_f64() <= stock_only.as_secs_f64() * ALLOWED_SLOWDOWN);
 }
+
+#[test]
+fn a_repository_without_commits_is_on_its_branch_and_not_detached() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init(directory.path()).unwrap();
+    repository.set_head("refs/heads/unborn-branch").unwrap();
+    let status = get_repository_status(directory.path().to_str().unwrap()).unwrap();
+    assert_eq!(status.head.as_deref(), Some("unborn-branch"));
+    assert_eq!(status.head_sha, None);
+    assert!(!status.detached);
+}

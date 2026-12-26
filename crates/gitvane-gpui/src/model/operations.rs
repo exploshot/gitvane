@@ -796,6 +796,7 @@ pub struct OperationsModel {
     pub confirming_abort: bool,
     pub build_epoch: u32,
     conflicts_epoch: u64,
+    lost_choices: Vec<String>,
     pub job: Option<(u64, OperationKind, Option<OpenSequence>)>,
 }
 
@@ -853,12 +854,16 @@ impl OperationsModel {
         if let Some(previous) = &self.conflicts
             && previous.scope() == loaded.scope()
         {
-            loaded.carry_choices(previous);
+            self.lost_choices = loaded.carry_choices(previous);
         }
         self.conflicts = Some(loaded);
         self.conflicts_leave_confirm = false;
         self.dialog = None;
         true
+    }
+
+    pub fn take_lost_choices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.lost_choices)
     }
 
     pub fn close_finished(&mut self, ends_conflicts: bool) {

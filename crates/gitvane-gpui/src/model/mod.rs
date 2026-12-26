@@ -261,7 +261,7 @@ pub use agent_start_question::{
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use ai_help_flow::{AskPhase, AskRun, AskStep};
 pub use ai_help_form::{
@@ -712,6 +712,7 @@ pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, Sidebar
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,
+    without_credentials,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{

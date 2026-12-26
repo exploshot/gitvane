@@ -44,6 +44,7 @@ store = { workspace = true }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 
 [dev-dependencies]
+base64 = { workspace = true }
 test-support = { workspace = true }
 clap = { workspace = true }
 git2 = { workspace = true }

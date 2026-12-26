@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -30,6 +30,7 @@ const HOOK_ENABLED_KEY: &str = "enabled";
 const START_FAILURE_STATUS: i32 = 1 << 8;
 const UNKNOWN_HOOK: &str = "the hook name is not known to Git";
 const HOOK_OUTPUT_LIMIT_BYTES: usize = 1024 * 1024;
+const MAX_HOOK_READ_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookName {
@@ -280,6 +281,37 @@ pub(crate) fn hook_installed(
     let config = crate::caller_config::load(Some(repo), policy)?;
     Ok(!configured_hooks(&config, name)?.is_empty()
         || matches!(lookup_hook_file(repo, &config, name)?, HookFile::Executable(_)))
+}
+
+pub(crate) fn hook_mentions(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    name: HookName,
+    words: &[&str],
+) -> Result<bool, Error> {
+    let config = crate::caller_config::load(Some(repo), policy)?;
+    let mentions = |text: &str| words.iter().any(|word| text.contains(word));
+    if configured_hooks(&config, name)?.iter().any(|hook| mentions(&hook.command)) {
+        return Ok(true);
+    }
+    let HookFile::Executable(path) = lookup_hook_file(repo, &config, name)? else {
+        return Ok(false);
+    };
+    match hook_text(&path) {
+        Ok(text) => Ok(!text.contains('\0') && mentions(&text)),
+        Err(error) => {
+            tracing::warn!(%error, "the hook could not be read as text");
+            Ok(false)
+        }
+    }
+}
+
+fn hook_text(hook: &Path) -> std::io::Result<String> {
+    let mut text = String::new();
+    if std::fs::metadata(hook)?.is_file() {
+        std::fs::File::open(hook)?.take(MAX_HOOK_READ_BYTES).read_to_string(&mut text)?;
+    }
+    Ok(text)
 }
 
 pub(crate) fn run_hook(

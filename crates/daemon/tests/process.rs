@@ -8,6 +8,8 @@ mod agent_runs;
 mod bus_receipts;
 #[path = "process/busy_store.rs"]
 mod busy_store;
+#[path = "process/lfs_files.rs"]
+mod lfs_files;
 #[path = "process/merge_recovery.rs"]
 mod merge_recovery;
 #[path = "process/profile_writers.rs"]

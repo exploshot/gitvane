@@ -9,6 +9,7 @@ use team_docs::Zeroizing;
 
 use crate::copy;
 use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
+use crate::model::without_credentials;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationTarget {
@@ -469,6 +470,11 @@ impl AccountForm {
                 connection_id: self.editing.clone(),
             }),
         })
+    }
+
+    pub fn drop_secrets(&mut self) {
+        self.clear_token();
+        self.proxy = without_credentials(&self.proxy);
     }
 
     pub fn clear_token(&mut self) {

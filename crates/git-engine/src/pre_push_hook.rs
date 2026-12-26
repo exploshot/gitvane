@@ -9,6 +9,7 @@ use crate::{
     programs::hooks::{self, HookCall, HookName, HookOutcome},
 };
 
+const LFS_CALLS: [&str; 2] = ["git lfs", "git-lfs"];
 const HOOK_NAME: &str = "pre-push";
 const NOTHING_TO_PUSH: &str = "the push names neither a local nor a remote object";
 const HOOK_DETAIL_CHARS: usize = 2048;
@@ -114,4 +115,11 @@ pub(crate) fn hook_installed(
     name: &str,
 ) -> Result<bool, Error> {
     hooks::hook_installed(repo, environment, HookName::from_file_name(name)?)
+}
+
+pub(crate) fn calls_git_lfs(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    hooks::hook_mentions(repo, environment, HookName::PrePush, &LFS_CALLS)
 }

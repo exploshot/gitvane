@@ -27,6 +27,7 @@ use crate::stack_land::{
 };
 use crate::stack_plan;
 use crate::stack_provider_binding;
+use crate::stack_submission::ConfirmedSubmission;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
@@ -674,7 +675,7 @@ pub async fn preview_submission(
 pub async fn confirm_submission(
     session: &DashboardSession,
     path: PathBuf,
-    preview: StackSubmissionPreview,
+    submission: ConfirmedSubmission,
     warnings: CredentialWarningSink,
 ) -> Result<StackSubmissionReceipt> {
     let store = session.store();
@@ -689,7 +690,7 @@ pub async fn confirm_submission(
                     store,
                     provider,
                     credentials,
-                    preview,
+                    submission,
                     job(),
                     &context,
                 )

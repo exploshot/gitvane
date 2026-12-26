@@ -396,7 +396,11 @@ fn trusted_tls_transport_regressions() {
         fixture.local.remote_set_url("origin", &server.url()).unwrap();
         let error = git_engine::push_branch(
             fixture.local.workdir().unwrap().to_str().unwrap(),
-            &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
+            &PushRequest {
+                remote_name: "origin".into(),
+                branch_name: "main".into(),
+                lfs_allowed: Vec::new(),
+            },
             &Credentials::default(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
@@ -440,7 +444,11 @@ fn trusted_tls_transport_regressions() {
     fixture.local.remote_set_url("origin", &server.url()).unwrap();
     let error = git_engine::push_branch(
         fixture.local.workdir().unwrap().to_str().unwrap(),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
+        &PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            lfs_allowed: Vec::new(),
+        },
         &Credentials::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )

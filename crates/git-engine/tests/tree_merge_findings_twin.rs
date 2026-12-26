@@ -15,12 +15,6 @@ fn prepare_repository(path: &Path) {
     real_git(path, &["config", "core.logAllRefUpdates", "true"]);
 }
 
-fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).expect("write fixture file");
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
-}
-
 // A fast-forward that turns a tracked directory into a file must clear
 // every occupant first, not stop at the first one a listing happens to
 // return; an ignored occupant is removed the same way git removes it, not

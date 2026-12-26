@@ -44,6 +44,8 @@ const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
+const COMMITTER_NAME_ENV: &str = "GIT_COMMITTER_NAME";
+const COMMITTER_EMAIL_ENV: &str = "GIT_COMMITTER_EMAIL";
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
 const MINUTES_PER_HOUR: i32 = 60;
@@ -187,6 +189,15 @@ fn write_commit(
         command
             .env(AUTHOR_NAME_ENV, &request.author.name)
             .env(AUTHOR_EMAIL_ENV, &request.author.email);
+    }
+    match crate::caller_config::signature(&repo, environment, false) {
+        Ok(_) => {}
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            command
+                .env(COMMITTER_NAME_ENV, &request.author.name)
+                .env(COMMITTER_EMAIL_ENV, &request.author.email);
+        }
+        Err(error) => return Err(git_err("resolve_commit_identity", error)),
     }
     if request.no_verify {
         command.arg(NO_VERIFY);

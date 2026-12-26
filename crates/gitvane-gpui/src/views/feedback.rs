@@ -93,7 +93,7 @@ impl FeedbackView {
                     self.push(
                         MessageSeverity::Error,
                         copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                        Some(failure_detail(error)),
+                        Some(failure_detail(&error)),
                         cx,
                     );
                 }
@@ -101,7 +101,7 @@ impl FeedbackView {
             Err(error) => self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                Some(failure_detail(error)),
+                Some(failure_detail(&error)),
                 cx,
             ),
         }
@@ -113,7 +113,7 @@ impl FeedbackView {
             return self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_EMAIL_SAVE_FAILED,
-                Some(failure_detail(error)),
+                Some(failure_detail(&error)),
                 cx,
             );
         }
@@ -161,7 +161,7 @@ impl FeedbackView {
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let saved = cx.background_spawn(async move { write(&store) });
             if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, saved, cx).await {
-                deliver_from_task(&messages, failure, Some(failure_detail(error)), cx);
+                deliver_from_task(&messages, failure, Some(failure_detail(&error)), cx);
             }
         })
         .detach();
@@ -380,7 +380,7 @@ impl FeedbackView {
                 self.push(
                     MessageSeverity::Error,
                     copy::FEEDBACK_IMAGES_FAILED,
-                    Some(failure_detail(error)),
+                    Some(failure_detail(&error)),
                     cx,
                 );
             }
@@ -426,7 +426,7 @@ impl FeedbackView {
             self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_LOGS_FAILED,
-                Some(failure_detail(error)),
+                Some(failure_detail(&error)),
                 cx,
             );
         }

@@ -650,6 +650,42 @@ fn a_changed_host_key_warns_and_never_advises_to_accept_it() {
 }
 
 #[test]
+fn a_key_revoked_by_file_is_never_offered_for_acceptance() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ssh = script(
+        &temp.path().join("revoked-ssh"),
+        "#!/bin/sh\necho 'Host key ED25519 SHA256:x revoked by file /k' >&2\n\
+         echo 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("WARNING") && !error.contains("ssh -T"), "{error}");
+}
+
+#[test]
+fn unknown_host_key_advice_names_the_user_and_host_as_typed() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    repo.remote_set_url("origin", "ssh://Deploy@Example.test:2222/repository.git").unwrap();
+    let ssh = script(
+        &temp.path().join("unknown-ssh"),
+        "#!/bin/sh\necho 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("ssh -T -p 2222 Deploy@Example.test"), "{error}");
+}
+
+#[test]
 fn ssh_pull_cancellation_stops_an_active_transfer() {
     if isolated_ssh_test() {
         return;

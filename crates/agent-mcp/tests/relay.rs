@@ -2,7 +2,7 @@ use agent_mcp::relay::{
     RELAY_READ_TIMEOUT, RelayAuthenticator, RelayChannel, RelayExitSignal, RelayReader,
 };
 use agent_mcp::server::{GitVaneToolServer, ToolAudit, ToolAuthority, ToolExecutor};
-use agents::{RepositoryLeaseFence, RunClock};
+use agents::{MAX_RUN_USER_WAIT, RepositoryLeaseFence, RunClock};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
@@ -31,7 +31,8 @@ const BRIDGE_TEST_TIMEOUT: Duration = Duration::from_secs(2);
 const IDLE_TIMEOUT_MARGIN: Duration = Duration::from_millis(10);
 const INITIAL_RESPONSE_COUNT: usize = 1;
 const CHECK_INTERVAL: Duration = Duration::from_millis(100);
-const CHECKS: usize = 10_000;
+const CHECKS: usize = 30_000;
+const RUN_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct FakeChannel {
@@ -391,8 +392,10 @@ async fn a_call_without_an_answer_is_denied_when_its_time_runs_out() {
     let call = run.call(2, "first.txt").await;
     assert!(run.is_error(2).await);
     let waited = started.elapsed();
-    assert!(waited >= TOOL_CALL_WAIT && waited < AGENT_CLI_TOOL_TIMEOUT, "{waited:?}");
-    let denied = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+    assert!(waited >= MAX_RUN_USER_WAIT && waited < AGENT_CLI_TOOL_TIMEOUT, "{waited:?}");
+    run.channel.clock.expired(started, RUN_LIMIT).await;
+    assert!(started.elapsed() >= MAX_RUN_USER_WAIT + RUN_LIMIT, "the wait counted");
+    let denied = ToolDecision::Denied { source: ToolDecisionSource::Unanswered };
     assert_eq!(run.last_decision().await, denied);
     assert!(run.refused_at_once(3, "commit_diff", json!({"path": "second.txt"})).await);
     no_longer_waits(run.waiting.answer(approval(&call)).await);

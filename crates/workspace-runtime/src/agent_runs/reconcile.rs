@@ -235,8 +235,10 @@ impl RunServices {
                                 .filter(|failure| is_inbox_recoverable_failure(failure))
                             {
                                 RunTransition::Failed(failure.clone())
-                            } else {
+                            } else if record.run.state == RunState::RecoveryBlocked {
                                 RunTransition::Failed(RunFailure::RunnerLost)
+                            } else {
+                                RunTransition::Failed(RunFailure::AppClosed)
                             })
                         }
                         RunState::RecoveryBlocked

@@ -50,8 +50,9 @@ const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_ANSWERER_UNAVAILABLE: &str =
     "tool call denied: the phone can no longer answer and no other answerer is available";
-const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered in time. \
-    Every further call of this tool in this run is denied at once.";
+const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered within 30 minutes. \
+    Every further call of this tool in this run is denied at once. Go on without it and say \
+    what is left to do; a new run asks again.";
 const CALL_DENIED_BY_USER: &str = "tool call denied by the user. \
     The same call with the same arguments is denied at once in this run.";
 const CALL_REJECTED: &str = "tool result rejected";
@@ -539,6 +540,7 @@ impl AskedCalls {
 enum UserDecision {
     Permitted(ToolCallPermit, ToolCallAnswerer),
     Denied(ToolCallAnswerer),
+    Unanswered,
     Refused(&'static str),
 }
 
@@ -1150,7 +1152,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }
                 CallAnswer::Unanswered => {
                     self.asked.lock().await.unanswered.push(tool);
-                    return Ok(UserDecision::Refused(CALL_NOT_ANSWERED));
+                    return Ok(UserDecision::Unanswered);
                 }
                 CallAnswer::Unavailable => {
                     return Ok(UserDecision::Refused(CALL_ANSWERER_UNAVAILABLE));
@@ -1234,6 +1236,10 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                     UserDecision::Denied(by) => {
                         refusal = CALL_DENIED_BY_USER;
                         decision = ToolDecision::Answered { by, approved: false };
+                    }
+                    UserDecision::Unanswered => {
+                        refusal = CALL_NOT_ANSWERED;
+                        decision = ToolDecision::Denied { source: ToolDecisionSource::Unanswered };
                     }
                     UserDecision::Refused(reason) => refusal = reason,
                 }

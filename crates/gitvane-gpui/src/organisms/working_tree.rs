@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::atoms::{
     IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text, press,
-    press_if, pressable, scrolled_rows, skeleton_block, surface, virtual_list,
+    press_if, pressable, scrolled_rows, scrolled_top, skeleton_block, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -202,11 +202,16 @@ fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> Any
     }
 }
 
-fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
+fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Div {
     let listed: Vec<_> = props
         .model
         .sections()
         .iter()
+        .filter(|section| {
+            section.count > 0
+                || (section.group == WorkingGroup::Unstaged
+                    && props.model.bulk_count(section.group) > 0)
+        })
         .flat_map(|section| {
             let files = section.files.iter().map(|(index, row)| ListRow::File(*index, row));
             std::iter::once(ListRow::Heading(section)).chain(files)
@@ -214,14 +219,32 @@ fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
         .collect();
     let window = scrolled_rows(props.scroll, listed.len(), theme::COMMIT_ROW_HEIGHT_PX);
     let rows = listed[window.clone()].iter().map(|row| list_row(row, props, actions)).collect();
-    virtual_list(
+    let top = scrolled_top(props.scroll, theme::COMMIT_ROW_HEIGHT_PX);
+    let pinned = listed
+        .iter()
+        .enumerate()
+        .take(top + 1)
+        .rfind(|(_, row)| matches!(row, ListRow::Heading(_)))
+        .filter(|(index, _)| *index < top)
+        .map(|(_, row)| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+                .bg(rgb(theme::palette().surface_raised))
+                .child(list_row(row, props, actions))
+        });
+    let list = virtual_list(
         WORKING_LIST_ID,
         props.scroll,
         listed.len(),
         window,
         theme::COMMIT_ROW_HEIGHT_PX,
         rows,
-    )
+    );
+    v_flex().relative().flex_1().min_h_0().child(list).children(pinned)
 }
 
 pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) -> Div {

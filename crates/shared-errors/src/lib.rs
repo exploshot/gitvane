@@ -54,6 +54,8 @@ mod ai_help;
 pub use ai_help::AiHelpRefusal;
 mod commit_suggestion;
 pub use commit_suggestion::CommitSuggestionRefusal;
+mod explain;
+pub use explain::ExplainRefusal;
 mod automatic_review;
 mod lfs_download;
 mod notification;
@@ -513,6 +515,8 @@ pub enum Error {
     AiHelp { reason: AiHelpRefusal },
     #[error("{reason}")]
     CommitSuggestion { reason: CommitSuggestionRefusal },
+    #[error("{reason}")]
+    Explain { reason: ExplainRefusal },
     #[error("model {model}: {source}")]
     AiHelpModel {
         model: String,
@@ -792,6 +796,9 @@ pub enum Error {
 
     #[error("an issue cache is already attached to this store")]
     IssueCacheAlreadyAttached,
+
+    #[error("the change was saved, but the saved Explain answers were not deleted: {detail}")]
+    ExplainAnswersKept { detail: String },
 
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
@@ -1675,6 +1682,16 @@ impl Error {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+pub trait AsError {
+    fn as_error(&self) -> Option<&Error>;
+}
+
+impl AsError for Error {
+    fn as_error(&self) -> Option<&Error> {
+        Some(self)
+    }
+}
 
 mod lease;
 pub use lease::{LeaseError, LeaseResult};

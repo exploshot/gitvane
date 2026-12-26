@@ -26,6 +26,7 @@ use workspace_runtime::agent_notes::{set_agent_notes_allowed, show_agent_notes_a
 use workspace_runtime::agent_runs::{
     confirm_fork_commit, set_repository_choice, show_repository_choice,
 };
+use workspace_runtime::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
@@ -1058,10 +1059,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
             }
             RecentCommand::Remove { entry } => {
+                let forgotten = ForgottenAnswers::Repository(entry.path.clone());
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                let kept = data_dir::app_data_dir()
+                    .and_then(|directory| ExplainAnswers::File(directory).forget(&forgotten));
                 let text = format!("{}\n", views::sanitize(&removed.path));
-                Output::new(RECENT_REMOVE_COMMAND, &removed, text)
+                Ok(Output::new(RECENT_REMOVE_COMMAND, &removed, text)?
+                    .with_warning(kept.err().map(|error| error.to_string())))
             }
             RecentCommand::Relocate { entry, to } => {
                 let canonical = workspace_runtime::dashboard_session::relocate_recent(

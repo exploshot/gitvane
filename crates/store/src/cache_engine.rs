@@ -105,7 +105,7 @@ pub fn compact_cache_engine(
     compact_exclusive(&which.existing_path(app_data_dir)?)
 }
 
-fn with_existing_engine<T>(
+pub(crate) fn with_existing_engine<T>(
     app_data_dir: &Path,
     which: RebuildableEngine,
     read: impl FnOnce(&Engine) -> Result<T>,

@@ -4,14 +4,13 @@ use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommitSuggestionFacts, CommitSuggestionModel, CommitSuggestionOutcome, CommitSuggestionPhase,
-    CommitSuggestionRun, CommitSuggestionStep, ComposerSnapshot,
+    AskPhase, AskRun, AskStep, CommitSuggestionModel, CommitSuggestionOutcome, ComposerSnapshot,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::ai_help::{
-    AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
-    AiHelpServiceIdentity, MaterialOmission, OmittedMaterial,
+    AiHelpAccountIdentity, AiHelpAnswerFacts, AiHelpConsentState, AiHelpFunction,
+    AiHelpModelAssignment, AiHelpServiceIdentity, MaterialOmission, OmittedMaterial,
 };
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 
@@ -45,18 +44,18 @@ fn message(title: &str) -> SuggestedCommitMessage {
     SuggestedCommitMessage { title: title.to_owned(), body: None }
 }
 
-fn answer(title: &str) -> (SuggestedCommitMessage, CommitSuggestionFacts) {
-    (message(title), CommitSuggestionFacts::default())
+fn answer(title: &str) -> (SuggestedCommitMessage, AiHelpAnswerFacts) {
+    (message(title), AiHelpAnswerFacts::default())
 }
 
 fn running(
     model: &mut CommitSuggestionModel,
     kind: CommitSuggestionHintKind,
     form: &ComposerSnapshot,
-) -> CommitSuggestionRun {
+) -> AskRun {
     let (run, _) = model.start(kind, form.clone());
     let step = model.decide(run, Ok(basis()), AiHelpConsentState::NotRequired, false);
-    assert_eq!(step.expect("decided"), CommitSuggestionStep::Send);
+    assert_eq!(step.expect("decided"), AskStep::Send);
     run
 }
 
@@ -142,11 +141,11 @@ fn allow_is_refused_once_the_staged_change_moved_on() {
         let mut model = CommitSuggestionModel::default();
         let (run, _) = model.start(CommitSuggestionHintKind::New, typed(""));
         let step = model.decide(run, Ok(basis()), AiHelpConsentState::NeedsConsent, false);
-        assert_eq!(step.expect("decided"), CommitSuggestionStep::Confirm);
+        assert_eq!(step.expect("decided"), AskStep::Confirm);
         assert_moved(model.allow(run, Ok(now)));
-        assert_eq!(model.phase(), CommitSuggestionPhase::Confirming);
+        assert_eq!(model.phase(), AskPhase::Confirming);
         let step = model.allow(run, Ok(basis()));
-        assert_eq!(step.expect("allowed"), CommitSuggestionStep::Send);
+        assert_eq!(step.expect("allowed"), AskStep::Send);
     }
 }
 
@@ -158,20 +157,20 @@ fn a_cut_off_answer_and_left_out_files_are_told_until_the_next_run() {
         path: format!("deploy{index}/.env"),
         reason: MaterialOmission::SecretLooking,
     });
-    let facts = CommitSuggestionFacts {
+    let facts = AiHelpAnswerFacts {
         cut_off: true,
         omitted: omitted.collect(),
-        ..CommitSuggestionFacts::default()
+        ..AiHelpAnswerFacts::default()
     };
     model.complete(run, Ok(basis()), typed(""), (message("one"), facts)).expect("completed");
 
-    let (summary, full) = copy::commit_suggestion_note(model.facts()).expect("note");
+    let (summary, full) = copy::ai_help_answer_note(model.facts()).expect("note");
     assert!(summary.contains("cut off") && summary.contains("14 left out"), "{summary}");
     assert!(full.contains("deploy0/.env (looks like a secret)"), "{full}");
     assert!(full.ends_with("and 2 more"), "{full}");
 
     model.start(CommitSuggestionHintKind::Again, typed("one"));
-    assert_eq!(copy::commit_suggestion_note(model.facts()), None);
+    assert_eq!(copy::ai_help_answer_note(model.facts()), None);
 }
 
 #[test]
@@ -182,12 +181,12 @@ fn a_cancelled_run_never_decides_fails_or_completes_the_next_one() {
     let (next, _) = model.start(CommitSuggestionHintKind::New, typed(""));
 
     let step = model.decide(cancelled, Ok(basis()), AiHelpConsentState::NotRequired, false);
-    assert_eq!(step.expect("ignored"), CommitSuggestionStep::Stale);
+    assert_eq!(step.expect("ignored"), AskStep::Stale);
     assert!(!model.fail(cancelled));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Preparing);
+    assert_eq!(model.phase(), AskPhase::Preparing);
 
     let step = model.decide(next, Ok(basis()), AiHelpConsentState::NotRequired, false);
-    assert_eq!(step.expect("decided"), CommitSuggestionStep::Send);
+    assert_eq!(step.expect("decided"), AskStep::Send);
     let late = model.complete(cancelled, Ok(basis()), typed(""), answer("late"));
     assert_eq!(late.expect("ignored"), CommitSuggestionOutcome::Stale);
     let outcome = model.complete(next, Ok(basis()), typed(""), answer("next"));
@@ -215,7 +214,7 @@ fn a_declined_consent_ends_the_run_without_a_question() {
     let refusal = model.decide(run, Ok(basis()), AiHelpConsentState::Declined, false);
     assert!(matches!(refusal, Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined })));
     assert!(model.fail(run));
-    assert_eq!(model.phase(), CommitSuggestionPhase::Idle);
+    assert_eq!(model.phase(), AskPhase::Idle);
 }
 
 #[test]
@@ -223,15 +222,15 @@ fn a_first_paid_use_is_confirmed_even_when_consent_is_not_required() {
     let mut model = CommitSuggestionModel::default();
     let (run, _) = model.start(CommitSuggestionHintKind::New, typed(""));
     let step = model.decide(run, Ok(basis()), AiHelpConsentState::NotRequired, true);
-    assert_eq!(step.expect("decided"), CommitSuggestionStep::Confirm);
+    assert_eq!(step.expect("decided"), AskStep::Confirm);
 }
 
 #[test]
-fn the_consent_question_names_the_repository_and_every_model_it_allows() {
+fn the_consent_question_names_the_repository_and_the_models_it_allows() {
     let id = AccountId::try_from("12345678-1234-4234-8234-123456789abc".to_owned());
-    let details = AiHelpRequestDetails {
+    let mut details = AiHelpRequestDetails {
         repository_directory: "/code/repo".to_owned(),
-        function: AiHelpFunction::Message,
+        function: AiHelpFunction::Explain,
         service: AiHelpServiceIdentity {
             address: "https://api.example.test/v1".to_owned(),
             account: Some(AiHelpAccountIdentity {
@@ -244,11 +243,12 @@ fn the_consent_question_names_the_repository_and_every_model_it_allows() {
                 split: "model-c".to_owned(),
             },
         },
-        model: "model-a".to_owned(),
+        model: "model-b".to_owned(),
         prompt: String::new(),
         included: Vec::new(),
         omitted: Vec::new(),
         shortened: Vec::new(),
+        named_only: Vec::new(),
         request_bytes: 0,
         estimated_tokens: 0,
         local: false,
@@ -262,4 +262,9 @@ fn the_consent_question_names_the_repository_and_every_model_it_allows() {
     {
         assert!(shown.contains(named), "{named} missing: {shown}");
     }
+    details.function = AiHelpFunction::Message;
+    details.model = "model-a".to_owned();
+    let shown = copy::ai_help_consent_request_lines(&details).join("\n");
+    assert!(shown.contains("model-a"), "{shown}");
+    assert!(!shown.contains("model-b") && !shown.contains("model-c"), "{shown}");
 }

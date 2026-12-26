@@ -26,8 +26,8 @@ use workspace_runtime::transport::TransportOperation;
 use crate::commands::pr::{linked_account, provider_service};
 use crate::commands::review::parse_payload;
 use crate::commands::review_provider::{
-    ProviderWritePreview, confirmation_token, confirmed_provider_write, confirmed_receipt_output,
-    linked_write_link, require_confirmation, require_current_head,
+    confirmed_provider_write, confirmed_receipt_output, linked_write_link, numbered_write_preview,
+    require_confirmation, require_current_head,
 };
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output};
@@ -218,18 +218,8 @@ pub async fn run_action(
         require_current_head(&service, &request.repository, request.number, &request.expected_head)
             .await?;
     if args.confirm.is_none() {
-        let token = confirmation_token(&request)?;
-        let preview = ProviderWritePreview { request, confirmation_token: token };
-        return Output::new(
-            names.preview,
-            &preview,
-            format!(
-                "#{}\t{}\nconfirm\t{}\n",
-                detail.request.number,
-                views::sanitize(&detail.request.title),
-                preview.confirmation_token
-            ),
-        );
+        let (number, title) = (detail.request.number, &detail.request.title);
+        return numbered_write_preview(names.preview, request, number, title);
     }
     let receipt =
         confirmed_provider_write(

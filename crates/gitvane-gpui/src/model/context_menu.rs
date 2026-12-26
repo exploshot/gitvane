@@ -333,6 +333,7 @@ super::enum_metadata! {
         SelectCommit => (copy::MENU_SELECT_COMMIT, ids::CONTEXT_SLUG_SELECT_COMMIT),
         Bisect => (copy::BISECT_COMMIT_MENU_ACTION, ids::CONTEXT_SLUG_BISECT),
         CiRuns => (copy::CI_COMMIT_MENU_ACTION, ids::CONTEXT_SLUG_CI_RUNS),
+        Explain => (copy::MENU_EXPLAIN, ids::CONTEXT_SLUG_EXPLAIN),
         CherryPick => (copy::OPS_CHERRY_PICK, ids::CONTEXT_SLUG_CHERRY_PICK),
         RebaseFromHere => (copy::MENU_REBASE_FROM_HERE, ids::CONTEXT_SLUG_REBASE_FROM_HERE),
         CompareWorkdir => (copy::MENU_COMPARE_WORKDIR, ids::CONTEXT_SLUG_COMPARE_WORKDIR),
@@ -560,6 +561,7 @@ pub enum ContextEffect {
     SelectCommit(String),
     Bisect(String),
     CiRuns(String),
+    Explain(String),
     CreateBranchAt(String),
     DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
@@ -700,7 +702,7 @@ const REMOTE_GROUPS: &[Group] = &[
 ];
 const COMMIT_GROUPS: &[Group] = &[
     &[C::SelectCommit, C::CopySha],
-    &[C::Bisect, C::CiRuns],
+    &[C::Bisect, C::CiRuns, C::Explain],
     &[
         C::CreateBranch,
         C::CheckoutCommit,
@@ -1253,6 +1255,7 @@ fn effect_on_mainline(
         }
         (ContextTarget::Commit { sha, .. }, C::Bisect) => ContextEffect::Bisect(sha.clone()),
         (ContextTarget::Commit { sha, .. }, C::CiRuns) => ContextEffect::CiRuns(sha.clone()),
+        (ContextTarget::Commit { sha, .. }, C::Explain) => ContextEffect::Explain(sha.clone()),
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             ContextEffect::CompareWithWorkdir(oid.to_owned())

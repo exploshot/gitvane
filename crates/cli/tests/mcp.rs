@@ -1069,6 +1069,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "bisect.run",
         "undo",
         "redo",
+        "explain",
         "mcp",
         "agent.stop-host",
         "agent.launch-profile.set",

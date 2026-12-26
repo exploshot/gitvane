@@ -37,6 +37,7 @@ mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod ai_help_flow;
 mod ai_help_form;
 mod automatic_review;
 mod bisect;
@@ -84,6 +85,7 @@ mod discard;
 mod edge_router;
 mod engine;
 mod excalidraw;
+mod explain;
 mod feedback;
 mod file_tree;
 mod find;
@@ -262,6 +264,7 @@ pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
+pub use ai_help_flow::{AskPhase, AskRun, AskStep};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,
@@ -318,8 +321,7 @@ pub use commit_card::{
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use commit_suggestion::{
-    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionModel,
-    CommitSuggestionOutcome, CommitSuggestionPhase, CommitSuggestionRun, CommitSuggestionStep,
+    CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,
 };
 pub use companion::{
@@ -411,6 +413,7 @@ pub use discard::{
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};
+pub use explain::{ExplainModel, ExplainOutcome, ExplainPhase, ExplainTarget, explain_span_sha};
 pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};

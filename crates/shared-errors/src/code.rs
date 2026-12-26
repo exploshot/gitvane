@@ -723,6 +723,7 @@ define_error_codes! {
     Error::StoreClosed => "store_closed", Internal,
     Error::IssueCacheUnavailable => "issue_cache_unavailable", Internal,
     Error::IssueCacheAlreadyAttached => "issue_cache_already_attached", Internal,
+    Error::ExplainAnswersKept { .. } => "explain_answers_kept", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
@@ -972,5 +973,10 @@ define_error_codes! {
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::NoCommitToAmend } => "commit_suggestion_no_commit_to_amend", Refused,
     Error::CommitSuggestion { reason: crate::CommitSuggestionRefusal::PreviousSuggestionMalformed } => "commit_suggestion_previous_malformed", InvalidInput,
     Error::CommitSuggestion { .. } => "commit_suggestion_refused", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::RemoteWorkspaceUnsupported } => "explain_remote_workspace_unsupported", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::NothingToExplain } => "explain_nothing_to_explain", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::SelectionChanged } => "explain_selection_changed", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::RangeNotExpressible } => "explain_range_not_expressible", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::EverythingLeftOut } => "explain_everything_left_out", Refused,
     Error::AiHelpModel { .. } => "ai_help_model_failed", Refused,
 }

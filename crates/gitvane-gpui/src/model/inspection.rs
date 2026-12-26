@@ -18,6 +18,7 @@ pub struct Before {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectionRow {
     pub sha: String,
+    pub path: String,
     pub short: SharedString,
     pub author: SharedString,
     pub date: SharedString,
@@ -59,6 +60,7 @@ pub struct InspectionModel {
 fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
     Ok(InspectionRow {
         sha: entry.sha.clone(),
+        path: entry.path.clone(),
         short: SharedString::from(super::rebase::short_oid(&entry.sha)),
         author: SharedString::from(entry.author.clone()),
         date: SharedString::from(timestamp_label(entry.timestamp, entry.offset_minutes)?),

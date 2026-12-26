@@ -406,8 +406,7 @@ fn conflicts_text(conflicts: &[MergeConflict]) -> String {
         .map(|conflict| {
             format!("{}: {} hunks\n", views::sanitize(&conflict.path), conflict.hunks.len())
         })
-        .collect::<Vec<_>>()
-        .join("")
+        .collect::<String>()
 }
 
 async fn resolve(

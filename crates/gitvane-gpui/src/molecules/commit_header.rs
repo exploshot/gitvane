@@ -3,16 +3,16 @@ use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
+use gpui::{App, Div, FontWeight, SharedString, Stateful, Window, div, px, relative, rgb};
 
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
 use super::issue_text::{IssueHover, IssueOpen, issue_links};
-use crate::atoms::{RunOpen, agent_mark, markdown_text};
+use crate::atoms::{RunOpen, agent_mark, markdown_text, text_action};
 use crate::copy;
 use crate::element_ids::{
     DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR,
-    DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR,
+    DETAIL_EXPLAIN_ID, DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR,
     DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::times::relative_long;
@@ -25,6 +25,7 @@ pub struct CommitHeaderProps<'a> {
     pub copied: Option<&'a str>,
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
+    pub on_explain: &'a HashAction,
     pub issue_binding: ReferenceBinding<'a>,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
@@ -57,6 +58,16 @@ fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<&'static str>)
         on_reveal: props.on_reveal,
         on_copy: props.on_copy,
     })
+}
+
+fn explain_button(props: &CommitHeaderProps) -> Stateful<Div> {
+    let sha = props.header.sha.clone();
+    let on_explain = Rc::clone(props.on_explain);
+    text_action(
+        DETAIL_EXPLAIN_ID,
+        copy::MENU_EXPLAIN,
+        Some(Box::new(move |_, _: &mut Window, cx: &mut App| on_explain(&sha, cx))),
+    )
 }
 
 fn parent_row(props: &CommitHeaderProps, index: usize, sha: &str) -> Div {
@@ -115,6 +126,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                                 .w(px(theme::DETAIL_HASH_LABEL_WIDTH_PX)),
                         )
                         .child(hash(props, &header.sha, None))
+                        .child(explain_button(props))
                         .children(props.agent_mark.map(|mark| {
                             let (run, open) = (mark.run, Rc::clone(props.on_open_run));
                             agent_mark(DETAIL_AGENT_MARK_ID, mark.hint.clone(), move |cx| {

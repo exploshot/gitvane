@@ -22,6 +22,10 @@ fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
         lines.push(copy::AI_HELP_CONSENT_INCLUDED_TITLE.to_owned());
         lines.extend(details.included.iter().cloned());
     }
+    if !details.named_only.is_empty() {
+        lines.push(copy::AI_HELP_CONSENT_NAMED_ONLY_TITLE.to_owned());
+        lines.extend(details.named_only.iter().cloned());
+    }
     if !details.shortened.is_empty() {
         lines.push(copy::AI_HELP_CONSENT_SHORTENED_TITLE.to_owned());
         lines.extend(
@@ -88,10 +92,13 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
         _ => copy::AI_HELP_SIZE_MODAL_TITLE,
     };
     let already_allowed = matches!(details.consent, AiHelpConsentState::Granted);
+    let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
+    let covers = asks_consent.then(|| details.function.consent_scope().asked());
     let facts = v_flex()
         .flex_1()
         .min_h_0()
         .gap_2()
+        .children(covers.map(muted_text))
         .children(copy::ai_help_consent_request_lines(details).map(muted_text))
         .child(meta_text(copy::ai_help_consent_size_line(
             details.request_bytes,

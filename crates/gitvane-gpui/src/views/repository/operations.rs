@@ -297,6 +297,7 @@ impl RepositoryView {
         let ended = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_none())
             && self.working.change_counts().is_some_and(|counts| counts.conflicted == 0);
         if std::mem::replace(&mut self.conflicts_may_be_kept, !ended) && ended {
+            self.conflict_pause = None;
             self.write_conflict_choices(self.path.clone(), None, cx);
         }
     }

@@ -1,14 +1,10 @@
 use super::PullRequestTextAccess;
 use super::*;
-use crate::model::TextTarget;
 use gitvane_core::new_pull_request::{
     HeadChoice, PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
     request_on_provider, submit_pull_request,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
-use gitvane_core::pull_request_text::{
-    PullRequestText, TextWrite, read_pull_request_text, write_pull_request_text,
-};
 use shared_types::provider::ProviderRepository;
 
 impl RepositoryRuntime {

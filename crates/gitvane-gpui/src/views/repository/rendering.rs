@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::pull_request_text::pull_request_text_view;
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

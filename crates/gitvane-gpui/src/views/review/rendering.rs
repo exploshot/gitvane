@@ -1,4 +1,6 @@
 use super::*;
+use crate::model::TextTarget;
+use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

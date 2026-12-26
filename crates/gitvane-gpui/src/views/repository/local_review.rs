@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point, SharedString, Styled,
-    WeakEntity, div,
+    AnyElement, App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point,
+    SharedString, Styled, WeakEntity, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
 use workspace_runtime::agent_author::PullRequestRef;
+use workspace_runtime::agent_bus::ReviewBridgeOutcome;
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::split_gutter;
@@ -22,7 +23,9 @@ use crate::model::{
     times::{MILLIS_PER_SECOND, absolute_label},
 };
 use crate::molecules::RowContext;
-use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
+use crate::organisms::{
+    LocalReviewWorkspace, ReviewGutters, local_review_workspace, review_send_dialog,
+};
 use crate::runtime::RuntimeFuture;
 use gpui_base::v_flex;
 
@@ -220,8 +223,42 @@ impl RepositoryView {
             LocalReviewAction::SettleSuggestion(id, accept) => {
                 self.settle_local_agent_suggestion(&id, accept, cx);
             }
+            LocalReviewAction::AskSend => {
+                self.local_review.ask_send();
+                if self.local_review.sending().is_some() {
+                    self.local_review_send.open();
+                }
+            }
+            LocalReviewAction::CancelSend => self.local_review.cancel_send(),
+            LocalReviewAction::ConfirmSend => self.send_local_review_comments(cx),
         }
         cx.notify();
+    }
+
+    fn send_local_review_comments(&mut self, cx: &mut Context<Self>) {
+        let Some((id, message)) = self.local_review.take_send() else {
+            return;
+        };
+        let sending = self.runtime.send_local_review_comments(self.path.clone(), id, message);
+        self.spawn_tracked(copy::JOB_BRIDGING_REVIEW_COMMENT, sending, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(bridge) => {
+                    let text = ReviewBridgeOutcome::from_bridge(&bridge).text().to_owned();
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
+                    });
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx)
+                }
+            }
+        });
+    }
+
+    pub(super) fn local_review_send_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let message = self.local_review.sending()?;
+        let on_action = Self::bind(&cx.entity(), Self::local_review_action);
+        Some(review_send_dialog(message, &self.local_review_send.focus, &on_action))
     }
 
     fn mutate_local_review<T: 'static>(

@@ -15,6 +15,7 @@ use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BUS_RECENT_PAGE_CURSOR, BusServ
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::local_review_bridge::{bridge_local_review, read_local_review_message};
 
 const INBOX_ABOUT: &str = "List recent bus conversations or continue from a sequence";
 const READ_ABOUT: &str = "Read a bus delivery addressed to the human principal";
@@ -40,12 +41,19 @@ const DELIVERY_HELP: &str = "Bus delivery identifier";
 const REQUEST_HELP: &str = "Typed bus send request as JSON";
 const GENERATION_HELP: &str = "Claim generation required for acknowledgment";
 const MODE_HELP: &str = "Set the human mailbox mode";
+const BRIDGE_LOCAL_ABOUT: &str =
+    "Show your open comments on a local review and send them to its agent run";
 const REVIEW_REF_HELP: &str = "Review reference to bridge";
 const COMMENT_ID_HELP: &str = "Stable review comment identifier";
 const REPOSITORY_HELP: &str = "Provider repository as JSON, as in gv review provider show";
 const NUMBER_HELP: &str = "Pull request or issue number";
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const NUMBER_REQUIRED: &str = "A provider pull request lookup requires --number";
+const REPOSITORY_REQUIRED: &str = "bridge-local needs a repository";
+const LOCAL_ID_HELP: &str = "Local pull request id";
+const SEND_NOW_HELP: &str = "Send the printed message; without it nothing is sent";
+const NO_OPEN_COMMENTS: &str = "no open comments of yours on this local review";
+const BRIDGE_LOCAL_COMMAND: &str = "agent.bus.bridge-local";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
 const REQUEST_INVALID: &str = "bus send request is invalid";
@@ -129,6 +137,13 @@ pub enum BusCommand {
         #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
         body: String,
     },
+    #[command(about = BRIDGE_LOCAL_ABOUT)]
+    BridgeLocal {
+        #[arg(value_parser = crate::parse_text, help = LOCAL_ID_HELP)]
+        id: String,
+        #[arg(long, help = SEND_NOW_HELP)]
+        send: bool,
+    },
     #[command(about = MAILBOXES_ABOUT)]
     Mailboxes {
         #[arg(value_parser = crate::parse_text, help = RUN_ID_HELP)]
@@ -177,6 +192,7 @@ impl BusCommand {
         matches!(
             self,
             Self::Bridge { repository: Some(_), .. }
+                | Self::BridgeLocal { .. }
                 | Self::Mailboxes { .. }
                 | Self::MailboxMode { .. }
                 | Self::Conversation { .. }
@@ -254,6 +270,10 @@ pub async fn run_scoped(
         }
         return Output::new(BRIDGE_COMMAND, &bridge, text);
     }
+    if let BusCommand::BridgeLocal { id, send } = &command {
+        let repository = local.repository_path()?.to_owned();
+        return bridge_local(&service, &store, repository, id, *send).await;
+    }
     let leases =
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
             .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
@@ -267,6 +287,24 @@ pub async fn run_scoped(
         launch,
     )?;
     run_with_services(command, &service, Some(&runs)).await
+}
+
+async fn bridge_local(
+    service: &BusService,
+    store: &store::SqlStore,
+    repository: String,
+    id: &str,
+    send: bool,
+) -> Result<Output, Failure> {
+    let local_id = shared_types::LocalPullRequestId::new(id);
+    let message = read_local_review_message(Path::new(&repository), store, &local_id)?
+        .ok_or_else(|| Error::Validation { reason: NO_OPEN_COMMENTS.to_owned() })?;
+    if !send {
+        return Output::new(BRIDGE_LOCAL_COMMAND, &message, message.clone());
+    }
+    let bridge = bridge_local_review(service, store, repository, id, message).await?;
+    let text = views::review_bridge(&bridge);
+    Output::new(BRIDGE_LOCAL_COMMAND, &bridge, text)
 }
 
 pub async fn run_with_service(
@@ -334,6 +372,9 @@ async fn run_with_services(
             let (bridge, _) =
                 service.bridge_review_comment(review_ref, comment_id, body, Ok(Vec::new())).await?;
             Output::new(BRIDGE_COMMAND, &bridge, views::review_bridge(&bridge))
+        }
+        BusCommand::BridgeLocal { .. } => {
+            Err(Error::Validation { reason: REPOSITORY_REQUIRED.to_owned() }.into())
         }
         BusCommand::Mailboxes { run_id } => {
             let runs = run_services(runs)?;

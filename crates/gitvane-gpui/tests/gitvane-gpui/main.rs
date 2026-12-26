@@ -116,6 +116,8 @@ mod issue_text;
 mod keyboard_reach;
 #[path = "../lfs_download_attribution.rs"]
 mod lfs_download_attribution;
+#[path = "../local_review_send_model.rs"]
+mod local_review_send_model;
 #[path = "../lru.rs"]
 mod lru;
 #[path = "../managed_settings.rs"]

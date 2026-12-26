@@ -4,6 +4,7 @@ use shared_types::{
     LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
+use workspace_runtime::local_review_bridge::local_review_message;
 
 use super::detail::FileEntry;
 use super::provider_review::ReviewAvailability;
@@ -87,6 +88,9 @@ pub enum LocalReviewAction {
     ReviseWithAgent,
     CancelAgentRun,
     SettleSuggestion(String, bool),
+    AskSend,
+    ConfirmSend,
+    CancelSend,
     Runs(ReviewRunsIntent),
 }
 
@@ -145,6 +149,7 @@ pub struct LocalReviewView<'a> {
     pub busy: bool,
     pub agent_running: bool,
     pub runs: &'a ReviewRuns,
+    pub sendable: bool,
 }
 
 #[derive(Debug, Default)]
@@ -161,6 +166,7 @@ pub struct LocalReviewModel {
     tab: LocalReviewTab,
     failed: bool,
     pending: Option<MergeChoice>,
+    sending: Option<String>,
     busy: bool,
     agent_run: Option<ReviewCancel>,
 }
@@ -410,6 +416,32 @@ impl LocalReviewModel {
         }
     }
 
+    fn message(&self) -> Option<String> {
+        let id = self.id.as_deref()?;
+        local_review_message(id, &self.snapshot.as_ref()?.threads)
+    }
+
+    fn sendable(&self) -> bool {
+        !self.runs.entries().is_empty() && self.message().is_some()
+    }
+
+    pub fn ask_send(&mut self) {
+        self.sending = self.message();
+    }
+
+    pub fn sending(&self) -> Option<&str> {
+        self.sending.as_deref()
+    }
+
+    pub fn cancel_send(&mut self) {
+        self.sending = None;
+    }
+
+    pub fn take_send(&mut self) -> Option<(String, String)> {
+        let message = self.sending.take()?;
+        Some((self.id.clone()?, message))
+    }
+
     pub fn record(&self) -> Option<&LocalPullRequestRecord> {
         self.snapshot.as_ref().map(|snapshot| &snapshot.record)
     }
@@ -473,6 +505,7 @@ impl LocalReviewModel {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             runs: &self.runs,
+            sendable: self.sendable(),
             header: format!(
                 "{}{}{}",
                 snapshot.record.title,

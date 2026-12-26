@@ -1217,6 +1217,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.bus.mailbox-mode",
         "agent.bus.release-run",
         "agent.bus.bridge",
+        "agent.bus.bridge-local",
         "agent.tool.grant-approve",
         "agent.tool.waiting",
         "agent.tool.answer",

@@ -263,21 +263,25 @@ pub fn count_branch_divergence(
 }
 
 pub fn is_default_branch(repo_path: &str, name: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
+    let names = default_branch_names(&open_repository(repo_path)?)?;
+    Ok(names.iter().any(|default| default == name))
+}
+
+pub(crate) fn default_branch_names(repo: &Repository) -> Result<Vec<String>, Error> {
     let failed = |err| git_err(DEFAULT_BRANCH, err);
-    let mut known = false;
+    let mut names = Vec::new();
     for head in repo.references_glob(REMOTE_HEAD_GLOB).map_err(failed)? {
         let head = head.map_err(failed)?;
         let remote = head.name().map_err(failed)?.strip_suffix(HEAD_SUFFIX);
         let target = head.symbolic_target().map_err(failed)?;
         if let (Some(remote), Some(target)) = (remote, target) {
-            known = true;
-            if target.strip_prefix(remote) == Some(name) {
-                return Ok(true);
-            }
+            names.extend(target.strip_prefix(remote).map(str::to_owned));
         }
     }
-    Ok(!known && CONVENTIONAL_DEFAULT_BRANCHES.contains(&name))
+    if names.is_empty() {
+        names.extend(CONVENTIONAL_DEFAULT_BRANCHES.map(str::to_owned));
+    }
+    Ok(names)
 }
 
 pub fn reference_commit(repo_path: &str, full_name: &str) -> Result<Option<String>, Error> {

@@ -338,6 +338,7 @@ impl RepositoryView {
             })
         });
         self.commands.set_pull_job(pull_job);
+        let before = self.checked_out_tip(&path);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -363,6 +364,7 @@ impl RepositoryView {
                 return;
             }
             let mut settled = Vec::new();
+            let mut rebased = false;
             for plan in plans {
                 let step = TransportStep {
                     runtime: &runtime,
@@ -371,6 +373,8 @@ impl RepositoryView {
                     scheduler_job: scheduler_job.as_ref(),
                 };
                 let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
+                rebased |= matches!(&outcome, Ok(TransportResult::Pull(pull))
+                    if matches!(pull.status, PullStatus::Rebased));
                 let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
                     || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
                         PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
@@ -405,7 +409,10 @@ impl RepositoryView {
                 }
             }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.finish_commands(&path, settled, cx));
+                view.update(cx, |view, cx| {
+                    view.finish_commands(&path, settled, cx);
+                    view.announce_branches_above(before.filter(|_| rebased), cx);
+                });
             }
         })
         .detach();

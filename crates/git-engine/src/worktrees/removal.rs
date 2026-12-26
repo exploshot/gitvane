@@ -798,6 +798,7 @@ pub fn preview_worktree_removal_with_branch(
         truncated,
         blockers,
         loss: None,
+        branches_above: Vec::new(),
     })
 }
 

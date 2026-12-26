@@ -703,7 +703,10 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn queue_provider_review(&self, request: ProviderReviewSubmit) -> RuntimeFuture<String> {
+    pub fn queue_provider_review(
+        &self,
+        request: ProviderReviewSubmit,
+    ) -> RuntimeFuture<(String, String)> {
         self.on_providers(move |providers| async move {
             queue_review_submission(&providers?.environment, request).await
         })

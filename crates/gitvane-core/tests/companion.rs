@@ -914,6 +914,7 @@ fn changed_file(
         binary: None,
         patch,
         blob_oid: None,
+        patch_gap: None,
     };
     SnapshotUpsert { id: path.to_owned(), provider_version: None, body }
 }

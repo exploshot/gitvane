@@ -146,9 +146,11 @@ impl ReviewView {
         }
     }
 
-    fn report_lost_edit(&mut self, text: String, cx: &mut Context<Self>) {
-        let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
-        self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+    pub(super) fn report_lost_edits(&mut self, lost: Vec<String>, cx: &mut Context<Self>) {
+        for text in lost {
+            let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
+            self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+        }
     }
 
     fn settle_drafts_if_behind(&mut self, cx: &mut Context<Self>) {
@@ -157,7 +159,25 @@ impl ReviewView {
         }
     }
 
+    pub(crate) fn load_waiting(&mut self, cx: &mut Context<Self>) {
+        let target = self.model.target();
+        let listing = self.runtime.outbox_entries(
+            target.connection_id.clone(),
+            target.remote_id.clone(),
+            target.number,
+        );
+        self.spawn_tracked(None, listing, cx, |view, outcome, cx| match outcome {
+            Ok(entries) => {
+                view.model.form_mut().set_waiting(review_waits(&entries));
+                cx.notify();
+            }
+            Err(Error::RecordNotFound { .. }) => {}
+            Err(error) => view.report(copy::OUTBOX_LOAD_FAILED, &error, cx),
+        });
+    }
+
     pub(super) fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        self.load_waiting(cx);
         let Some(generation) = self.drafts.begin_load() else {
             return;
         };
@@ -176,10 +196,8 @@ impl ReviewView {
                         view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
                     }
                     match view.drafts.apply(generation, snapshot) {
-                        Ok(gone) => {
-                            if let Some(text) = gone {
-                                view.report_lost_edit(text, cx);
-                            }
+                        Ok(lost) => {
+                            view.report_lost_edits(lost, cx);
                             view.drafts_changed();
                         }
                         Err(error) => {

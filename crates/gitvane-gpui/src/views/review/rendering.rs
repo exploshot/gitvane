@@ -285,6 +285,7 @@ impl Render for ReviewView {
                 body: compose.body(),
                 submitting: compose.saving(),
                 blocked: compose.block(),
+                note: None,
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
@@ -298,11 +299,16 @@ impl Render for ReviewView {
                 body: composer.body(),
                 submitting: composer.saving(),
                 blocked: composer.block(),
+                note: None,
             }),
             (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+                confirm_label: if form.waiting() {
+                    copy::REVIEW_SUBMIT_SECOND
+                } else {
+                    copy::REVIEW_SUBMIT_CONFIRM
+                },
                 busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
@@ -311,6 +317,7 @@ impl Render for ReviewView {
                 body: form.body(),
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+                note: form.waiting().then_some(copy::REVIEW_WAITING),
             }),
             (None, None, None) => None,
         };

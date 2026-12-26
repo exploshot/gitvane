@@ -499,6 +499,20 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
     SyncOutcome { notice, reload, failed, skipped }
 }
 
+pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
+    let ours = |other: &String| other == key;
+    if report.sent.iter().any(ours) {
+        None
+    } else if report.uncertain.iter().any(ours) {
+        Some(copy::REVIEW_UNKNOWN)
+    } else if report.conflicts.iter().any(|(other, _)| ours(other)) || !report.uncertain.is_empty()
+    {
+        Some(copy::REVIEW_KEPT)
+    } else {
+        Some(copy::REVIEW_UNCONFIRMED)
+    }
+}
+
 pub fn replay_held(report: ReplayReport) -> Result<()> {
     if report.conflicts.is_empty() && report.uncertain.is_empty() {
         Ok(())

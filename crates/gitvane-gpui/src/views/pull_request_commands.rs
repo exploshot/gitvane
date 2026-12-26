@@ -76,7 +76,7 @@ pub fn pull_request_command_work(
                     SubmitRoute::Plain => {
                         let repository = submit.repository.clone();
                         let number = submit.number;
-                        let pull_request_id = runtime.queue_provider_review(submit).await?;
+                        let (pull_request_id, _) = runtime.queue_provider_review(submit).await?;
                         let report = runtime
                             .replay_pull_request_outbox(repository, pull_request_id, number)
                             .await?;

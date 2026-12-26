@@ -64,8 +64,8 @@ use crate::model::{
     ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
     SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
     UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, thread_slot,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused, review_waits,
+    split_status_diagnostics, thread_slot, unsent_review,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -445,6 +445,7 @@ impl ReviewView {
     }
 
     pub(crate) fn refresh_cached_target(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        self.load_waiting(cx);
         self.model.refresh_cached_target(target);
         cx.notify();
     }

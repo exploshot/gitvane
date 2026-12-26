@@ -18,7 +18,7 @@ use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentKind, ProviderCommentPage,
     ProviderCommentPermissions, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
     ProviderEditCommentRequest, ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange,
-    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderNewThreadRequest,
+    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPatchGap,
     ProviderPendingReview, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
     ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnostic,
@@ -1830,7 +1830,7 @@ impl ProviderReviewModel {
             (None, Some(change)) if file.additions.zip(file.deletions) == Some((0, 0)) => {
                 Some(change)
             }
-            (None, _) => Some(SharedString::from(copy::REVIEW_PATCH_UNAVAILABLE)),
+            (None, _) => Some(SharedString::from(missing_patch_reason(file))),
             _ => None,
         }
     }
@@ -1838,7 +1838,7 @@ impl ProviderReviewModel {
     pub fn patch_block(&self) -> Option<&'static str> {
         match self.selected_file() {
             None => Some(copy::REVIEW_PATCH_NO_FILE),
-            Some(file) if file.patch.is_none() => Some(copy::REVIEW_PATCH_UNAVAILABLE),
+            Some(file) if file.patch.is_none() => Some(missing_patch_reason(file)),
             Some(_) => None,
         }
     }
@@ -2467,6 +2467,17 @@ fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
     });
     let parts: Vec<String> = renamed.into_iter().chain(mode).collect();
     (!parts.is_empty()).then(|| SharedString::from(parts.join(copy::REVIEW_NOTICE_SEPARATOR)))
+}
+
+fn missing_patch_reason(file: &ProviderChangedFile) -> &'static str {
+    match file.patch_gap {
+        _ if file.binary == Some(true) => copy::REVIEW_PATCH_BINARY,
+        Some(ProviderPatchGap::TooLarge) => copy::REVIEW_PATCH_TOO_LARGE,
+        Some(ProviderPatchGap::Collapsed) => copy::REVIEW_PATCH_COLLAPSED,
+        Some(ProviderPatchGap::ReadLimit) => copy::REVIEW_PATCH_OVER_LIMIT,
+        None if file.additions.zip(file.deletions) == Some((0, 0)) => copy::REVIEW_PATCH_NO_TEXT,
+        None => copy::REVIEW_PATCH_UNAVAILABLE,
+    }
 }
 
 fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {

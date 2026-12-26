@@ -9,8 +9,8 @@ use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::provider::{
     ProviderCheckDiagnostic, ProviderCompatibility, ProviderCompatibilityVerdict,
     ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderMergeMode,
-    ProviderMergeOptions, ProviderModeChange, ProviderPullRequestAction, ProviderReviewerCandidate,
-    REVIEWER_CANDIDATE_LIMIT,
+    ProviderMergeOptions, ProviderModeChange, ProviderPatchGap, ProviderPullRequestAction,
+    ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
 };
 
 use crate::contract::{
@@ -2611,9 +2611,14 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     };
     let supplied_patch = wire::optional_patch(value, "diff")?;
     let binary = supplied_patch.as_deref().is_some_and(is_binary_diff);
-    let withheld = binary
-        || wire::optional_flag(value, "collapsed")? == Some(true)
-        || wire::optional_flag(value, "too_large")? == Some(true);
+    let patch_gap = if wire::optional_flag(value, "too_large")? == Some(true) {
+        Some(ProviderPatchGap::TooLarge)
+    } else if wire::optional_flag(value, "collapsed")? == Some(true) {
+        Some(ProviderPatchGap::Collapsed)
+    } else {
+        None
+    };
+    let withheld = binary || patch_gap.is_some();
     let patch = if withheld { None } else { supplied_patch.clone() };
     let additions = patch.as_deref().map(|patch| count_hunk_lines(patch, '+'));
     let deletions = patch.as_deref().map(|patch| count_hunk_lines(patch, '-'));
@@ -2645,6 +2650,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         patch,
         supplied_patch,
         blob_oid: None,
+        patch_gap,
     })
 }
 

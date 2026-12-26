@@ -1,14 +1,13 @@
 use gpui::Div;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 use crate::atoms::ActionHandler;
 use crate::element_ids::{outbox_action_id, outbox_conflict_selector};
-use crate::model::OutboxConflictView;
+use crate::model::{OutboxConflictView, OutboxIntent};
 use crate::molecules::action_row;
 
 pub fn outbox_conflict_row(
     view: &OutboxConflictView,
-    on_action: &ActionHandler<PullRequestSnapshotOperation>,
+    on_action: &ActionHandler<OutboxIntent>,
 ) -> Div {
     action_row(
         outbox_conflict_selector(&view.idempotency_key),

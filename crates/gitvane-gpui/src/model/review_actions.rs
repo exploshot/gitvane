@@ -92,6 +92,7 @@ pub struct ReviewForm {
     summary_optional: bool,
     approval_without_body: bool,
     sent_drafts: Vec<PendingRow>,
+    waiting: bool,
 }
 
 pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
@@ -105,6 +106,26 @@ impl ReviewForm {
 
     pub fn open(&mut self, verdict: ReviewVerdict) {
         self.verdict = Some(verdict);
+        self.sent_drafts.clear();
+    }
+
+    pub fn set_waiting(&mut self, waiting: bool) {
+        self.waiting = waiting;
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub fn give_back(&mut self, verdict: ReviewVerdict, body: String) {
+        let typed = std::mem::replace(&mut self.body, body);
+        let untouched = typed.trim().is_empty() && self.verdict.is_none();
+        if !typed.trim().is_empty() && typed != self.body {
+            self.body.push_str("\n\n");
+            self.body.push_str(&typed);
+        }
+        let own = untouched || self.verdict == Some(verdict);
+        self.verdict = (own && verdict != ReviewVerdict::Approve).then_some(verdict);
         self.sent_drafts.clear();
     }
 

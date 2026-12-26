@@ -162,6 +162,7 @@ pub struct ChangedFile {
     pub patch: Option<String>,
     pub supplied_patch: Option<String>,
     pub blob_oid: Option<String>,
+    pub patch_gap: Option<shared_types::provider::ProviderPatchGap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

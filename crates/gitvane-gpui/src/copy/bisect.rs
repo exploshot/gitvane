@@ -105,11 +105,10 @@ pub const BISECT_RESULT_TESTED_TITLE: &str = "Tested commits";
 pub const BISECT_RESULT_REVERT: &str = "Revert";
 
 pub fn bisect_revert_confirm_line(short_oid: &str, branch: Option<&str>) -> String {
-    let target = match branch {
-        Some(branch) => branch,
-        None => "the detached HEAD",
-    };
-    format!("Revert {short_oid}? The new commit goes to {target}.")
+    match branch {
+        Some(branch) => format!("Revert {short_oid}? The new commit goes to {branch}."),
+        None => format!("Revert {short_oid}? The new commit goes to the detached HEAD."),
+    }
 }
 pub const BISECT_RESULT_OPEN: &str = "Open";
 pub const BISECT_RESULT_COPY_REPORT: &str = "Copy report";

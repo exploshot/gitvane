@@ -461,6 +461,16 @@ pub struct ProviderChangedFile {
     pub binary: Option<bool>,
     pub patch: Option<String>,
     pub blob_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_gap: Option<ProviderPatchGap>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderPatchGap {
+    Collapsed,
+    TooLarge,
+    ReadLimit,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

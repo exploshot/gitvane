@@ -302,6 +302,7 @@ fn ordinary_review_requests_lfs_text_locally_and_again_after_a_download() {
         binary: Some(false),
         patch: Some(patch),
         blob_oid: None,
+        patch_gap: None,
     });
     assert_eq!(detail.files.items.len(), 1);
     let mut model = ProviderReviewModel::new(target());

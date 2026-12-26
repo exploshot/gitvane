@@ -32,17 +32,18 @@ impl fmt::Display for TerminalTabId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalEndReason {
-    Exited { code: i32 },
-    Signaled { signal: i32 },
+    Exited { code: i32, at_once: bool },
+    Signaled { signal: i32, at_once: bool },
     Failed { kind: std::io::ErrorKind },
-    AtOnce,
 }
 
 impl From<SessionEndReason> for TerminalEndReason {
     fn from(reason: SessionEndReason) -> Self {
         match reason {
-            SessionEndReason::Exited { code } => TerminalEndReason::Exited { code },
-            SessionEndReason::Signaled { signal } => TerminalEndReason::Signaled { signal },
+            SessionEndReason::Exited { code } => TerminalEndReason::Exited { code, at_once: false },
+            SessionEndReason::Signaled { signal } => {
+                TerminalEndReason::Signaled { signal, at_once: false }
+            }
             SessionEndReason::Failed { kind } => TerminalEndReason::Failed { kind },
         }
     }
@@ -51,22 +52,31 @@ impl From<SessionEndReason> for TerminalEndReason {
 impl TerminalEndReason {
     pub fn message(self) -> String {
         match self {
-            TerminalEndReason::Exited { code } => copy::terminal_exited_message(code),
-            TerminalEndReason::Signaled { signal } => copy::terminal_signaled_message(signal),
+            TerminalEndReason::Exited { code: 0, at_once: true } => {
+                copy::TERMINAL_ENDED_AT_ONCE.to_owned()
+            }
+            TerminalEndReason::Exited { code, at_once } => {
+                copy::terminal_end_line(at_once, copy::terminal_exited_message(code))
+            }
+            TerminalEndReason::Signaled { signal, at_once } => {
+                copy::terminal_end_line(at_once, copy::terminal_signaled_message(signal))
+            }
             TerminalEndReason::Failed { .. } => copy::TERMINAL_SHELL_FAILED.to_owned(),
-            TerminalEndReason::AtOnce => copy::TERMINAL_ENDED_AT_ONCE.to_owned(),
         }
     }
 
     pub fn closes_tab(self) -> bool {
-        matches!(self, TerminalEndReason::Exited { code: 0 })
+        matches!(self, TerminalEndReason::Exited { code: 0, at_once: false })
     }
 
     fn after(self, age: std::time::Duration) -> Self {
+        let at_once = age < theme::TERMINAL_ENDED_AT_ONCE_WITHIN;
         match self {
+            TerminalEndReason::Exited { code, .. } => TerminalEndReason::Exited { code, at_once },
+            TerminalEndReason::Signaled { signal, .. } => {
+                TerminalEndReason::Signaled { signal, at_once }
+            }
             TerminalEndReason::Failed { .. } => self,
-            _ if age < theme::TERMINAL_ENDED_AT_ONCE_WITHIN => TerminalEndReason::AtOnce,
-            _ => self,
         }
     }
 }

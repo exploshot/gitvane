@@ -25,7 +25,8 @@ const EXPORT_COMMAND: &str = "store.export";
 const IMPORT_COMMAND: &str = "store.import";
 const ENGINE_MISSING: &str = "no storage engine exists in the data directory";
 const NO_FINDINGS: &str = "Engine verified: no findings.\n";
-const APP_OPEN: &str = "GitVane is open. Close it and run the command again.";
+const APP_OPEN: &str =
+    "GitVane is open or another gv command uses its data. Close it and run the command again.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StoreCommand {

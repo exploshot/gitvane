@@ -604,6 +604,7 @@ fn main() {
             let (due_builds, quit_previews) =
                 (repository_runtime.clone(), repository_runtime.clone());
             let quit_gate = Rc::clone(&gate);
+            let second_start_gate = Rc::clone(&gate);
             let quit_terminal_sessions = Rc::clone(&terminal_sessions);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
@@ -664,7 +665,7 @@ fn main() {
                         settings.general.ask_before_multiline_paste,
                     );
                 shell.restore_tabs(cx);
-                shell.follow_second_starts(second_starts, window, cx);
+                shell.follow_second_starts(second_starts, second_start_gate, window, cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
                 shell.follow_lfs_questions(lfs_question_inbox, cx);

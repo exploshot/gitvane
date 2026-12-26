@@ -78,6 +78,10 @@ impl Default for QuitGate {
 }
 
 impl QuitGate {
+    pub fn idle(&self) -> bool {
+        self.stage.get() == QuitStage::Idle
+    }
+
     pub fn request(&self) -> QuitStep {
         match self.stage.get() {
             QuitStage::Idle => {

@@ -7,7 +7,7 @@ use shared_errors::{AgentBusRejection, Error, Result};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
-const ANSWER_BUDGET: Duration = Duration::from_secs(2);
+const WAIT_BUDGET: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(50);
 const SOCKET_NAME: &str = "app.sock";
 const SOCKET_MODE: u32 = 0o600;
@@ -25,28 +25,28 @@ impl Knock {
 }
 
 pub fn claim<T>(data_dir: &Path, mut open: impl FnMut() -> Result<T>) -> Result<Option<T>> {
-    let deadline = Instant::now() + ANSWER_BUDGET;
+    let deadline = Instant::now() + WAIT_BUDGET;
     loop {
         let busy = match open() {
             Err(error @ Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => error,
             opened => return opened.map(Some),
         };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(busy);
+        }
         match std::os::unix::net::UnixStream::connect(data_dir.join(SOCKET_NAME)) {
-            Ok(stream) => return if answered(stream) { Ok(None) } else { Err(busy) },
-            Err(error) if Instant::now() >= deadline => {
-                tracing::warn!(%error, "no running app answered");
-                return Err(busy);
-            }
-            Err(_) => std::thread::sleep(RETRY),
+            Ok(stream) if answered(stream, left) => return Ok(None),
+            _ => std::thread::sleep(RETRY.min(left)),
         }
     }
 }
 
-fn answered(mut stream: std::os::unix::net::UnixStream) -> bool {
+fn answered(mut stream: std::os::unix::net::UnixStream, left: Duration) -> bool {
     stream
-        .set_read_timeout(Some(ANSWER_BUDGET))
+        .set_read_timeout(Some(left))
         .and_then(|()| stream.read_exact(&mut [0; ANSWER.len()]))
-        .inspect_err(|error| tracing::warn!(%error, "the running app does not answer"))
+        .inspect_err(|error| tracing::debug!(%error, "the running app did not answer"))
         .is_ok()
 }
 
@@ -69,7 +69,11 @@ pub fn listen(data_dir: &Path) -> Result<mpsc::Receiver<Knock>> {
         loop {
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
-                Err(error) => return tracing::warn!(%error, "second starts are no longer heard"),
+                Err(error) => {
+                    tracing::warn!(%error, "a second start could not be accepted");
+                    tokio::time::sleep(RETRY).await;
+                    continue;
+                }
             };
             let own = stream.peer_cred().is_ok_and(|peer| peer.uid() == unsafe { libc::geteuid() });
             if own && knocks.send(Knock(stream)).await.is_err() {

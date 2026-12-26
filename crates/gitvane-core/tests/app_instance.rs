@@ -11,6 +11,7 @@ async fn a_second_start_reaches_the_running_app_and_opens_nothing() {
             Err::<(), _>(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
         })
     });
+    drop(running.recv().await.unwrap());
     running.recv().await.unwrap().answer();
     assert!(second.await.unwrap().unwrap().is_none());
 }

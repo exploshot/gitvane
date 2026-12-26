@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,7 @@ use crate::copy;
 use crate::messages::{MessageSeverity, failure_detail};
 use crate::model::ShellPage;
 use crate::pull_requests::PullRequestRuntime;
+use crate::quit::QuitGate;
 use crate::system_notifications;
 use crate::theme;
 use crate::views::PushedRef;
@@ -117,6 +119,7 @@ impl AppShell {
     pub fn follow_second_starts(
         &mut self,
         heard: Result<Receiver<Knock>>,
+        quitting: Rc<QuitGate>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -127,6 +130,9 @@ impl AppShell {
         let handle = window.window_handle();
         cx.spawn(async move |_, cx: &mut AsyncApp| {
             while let Some(knock) = heard.recv().await {
+                if !quitting.idle() {
+                    continue;
+                }
                 let raised = handle.update(cx, |_, window, cx| {
                     cx.activate(true);
                     window.activate_window();

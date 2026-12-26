@@ -202,7 +202,6 @@ mod worktree_status;
 use context_menu::ContextReturn;
 mod branch_review;
 mod ci;
-pub(super) mod conflict_choices;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -224,7 +223,7 @@ mod local_review;
 mod management;
 pub(crate) mod modal_focus;
 mod new_pull_request;
-mod operations;
+pub(super) mod operations;
 mod ownership;
 mod palette;
 mod pin;
@@ -589,7 +588,9 @@ pub struct RepositoryView {
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
-    conflict_choices: conflict_choices::ChoiceWrites,
+    conflict_pause: Option<Task<()>>,
+    conflict_write: Option<tokio::sync::watch::Receiver<()>>,
+    conflicts_may_be_kept: bool,
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
     local_pull_request_modal: modal_focus::ModalFocus,
@@ -706,6 +707,7 @@ impl RepositoryView {
             )
         });
         cx.observe(&preview_host, |_, _, cx| cx.notify()).detach();
+        cx.on_app_quit(|view, _| view.finish_conflict_writes()).detach();
         let mut view = Self {
             history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
@@ -907,7 +909,9 @@ impl RepositoryView {
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
-            conflict_choices: Default::default(),
+            conflict_pause: None,
+            conflict_write: None,
+            conflicts_may_be_kept: true,
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),

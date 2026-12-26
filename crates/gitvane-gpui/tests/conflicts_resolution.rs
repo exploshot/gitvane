@@ -535,11 +535,8 @@ fn lost_conflict_choices_name_the_first_files_and_count_the_rest() {
     assert!(step.starts_with("a.rs, b.rs, c.rs and 2 more changed on disk."), "{step}");
 }
 
-#[gpui::test]
-fn conflicts_of_an_applied_stash_can_be_opened_without_an_operation(cx: &mut TestAppContext) {
-    let tokio = Runtime::new().expect("tokio");
-    let root = tempfile::tempdir().expect("temp");
-    let repository = repository_mount::init_repository(root.path());
+fn stop_a_stash_apply_on_a_conflict(root: &Path) -> std::path::PathBuf {
+    let repository = repository_mount::init_repository(root);
     let write = |body: &str| {
         let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n"))];
         repository_mount::commit_files(&repository, &files, "line");
@@ -553,6 +550,14 @@ fn conflicts_of_an_applied_stash_can_be_opened_without_an_operation(cx: &mut Tes
         .output()
         .expect("stash apply");
     assert!(!applied.status.success(), "the stash must conflict");
+    repository
+}
+
+#[gpui::test]
+fn conflicts_of_an_applied_stash_can_be_opened_without_an_operation(cx: &mut TestAppContext) {
+    let tokio = Runtime::new().expect("tokio");
+    let root = tempfile::tempdir().expect("temp");
+    stop_a_stash_apply_on_a_conflict(root.path());
 
     let (_shell, _, window) = repository_mount::mount(cx, &tokio, root.path());
 
@@ -605,7 +610,7 @@ fn kept_choices_are_gone_after_submit(cx: &mut TestAppContext) {
         .canonicalize()
         .expect("repository");
     let key = repository.to_str().expect("path");
-    let kept = || store::get_conflict_choices(&database, key, "repository").expect("read");
+    let kept = || store::get_conflict_choices(&database, key).expect("read");
     let pause = |window: &mut VisualTestContext| {
         window.executor().advance_clock(CONFLICT_CHOICES_DEBOUNCE);
     };
@@ -619,6 +624,64 @@ fn kept_choices_are_gone_after_submit(cx: &mut TestAppContext) {
     click_support::click(window, CONFLICTS_SUBMIT_ID.to_owned());
     repository_mount::wait_until(window, "the choice outlived the submit", |window| {
         pause(window);
+        kept().is_none()
+    });
+}
+
+#[gpui::test]
+fn choices_of_a_stash_conflict_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let tokio = Runtime::new().expect("tokio");
+    let root = tempfile::tempdir().expect("temp");
+    let repository = stop_a_stash_apply_on_a_conflict(root.path());
+    let (shell, _, window, database) = repository_mount::mount_with_store(cx, &tokio, root.path());
+    let key = repository.canonicalize().expect("repository");
+    let key = key.to_str().expect("path");
+    let conflicts = git_engine::get_merge_conflicts(key).expect("conflicts");
+    let mut stashed = ConflictsModel::new(ConflictScope::Stash("stash".to_owned()), &conflicts);
+    assert!(stashed.choose(ConflictSide::Theirs));
+    let kept = stashed.kept_choices().expect("kept");
+    assert!(kept.is_some());
+    store::put_conflict_choices(&database, key, kept).expect("kept before the restart");
+
+    let open = operation_button_id(OPERATION_CONFLICTS_SLUG).to_string();
+    repository_mount::wait_until(window, "the conflicts button never rendered", |window| {
+        support::bounds(window, open.clone()).is_some()
+    });
+    click_support::click(window, open);
+    repository_mount::wait_until(window, "the conflicts never opened", |window| {
+        support::bounds(window, CONFLICT_OURS_ID.to_owned()).is_some()
+    });
+    window.dispatch_action(CloseTab);
+    support::redraw(window);
+
+    assert!(support::bounds(window, CONFLICTS_LEAVE_MODAL_SELECTOR.to_owned()).is_some());
+    assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_some()));
+}
+
+#[gpui::test]
+fn discarded_choices_are_gone_at_once_when_quitting(cx: &mut TestAppContext) {
+    let tokio = Runtime::new().expect("tokio");
+    let root = tempfile::tempdir().expect("temp");
+    stop_a_merge_on_a_conflict(root.path(), "other", "ours", "theirs");
+    let (_shell, _, window, database) = repository_mount::mount_with_store(cx, &tokio, root.path());
+    let repository = root
+        .path()
+        .join(repository_mount::REPOSITORY_DIRECTORY)
+        .canonicalize()
+        .expect("repository");
+    let key = repository.to_str().expect("path");
+    let kept = || store::get_conflict_choices(&database, key).expect("read");
+    choose_ours(window);
+    repository_mount::wait_until(window, "the choice was never kept", |window| {
+        window.executor().advance_clock(CONFLICT_CHOICES_DEBOUNCE);
+        kept().is_some()
+    });
+
+    window.dispatch_action(QuitApplication);
+    support::redraw(window);
+    click_support::click(window, DISCARD_CONFIRM_ID.to_owned());
+
+    repository_mount::wait_until(window, "the discarded choice waited for a pause", |_| {
         kept().is_none()
     });
 }

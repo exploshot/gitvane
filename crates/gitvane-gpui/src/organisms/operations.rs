@@ -78,34 +78,31 @@ pub fn operations_toolbar(
     change_there: bool,
     on_action: &ActionHandler<OperationAction>,
 ) -> Div {
-    let offered = ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| {
-        data.offers(*action) && !(change_there && *action == OperationAction::Continue)
-    });
-    operations_bar(offered, on_action)
-}
-
-pub fn conflicts_toolbar(on_action: &ActionHandler<OperationAction>) -> Div {
-    let offered =
-        ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| *action == OperationAction::Conflicts);
-    operations_bar(offered, on_action)
-}
-
-fn operations_bar(
-    buttons: impl Iterator<Item = (&'static str, &'static str, OperationAction)>,
-    on_action: &ActionHandler<OperationAction>,
-) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_1()
-        .children(buttons.map(|(slug, label, action)| {
-            div().debug_selector(|| operation_button_id(slug).to_string()).child(secondary_button(
-                operation_button_id(slug),
-                label,
-                action_click(on_action, action),
-            ))
-        }))
+        .children(
+            ACTIVE_BUTTONS
+                .into_iter()
+                .filter(|(_, _, action)| match data.operation() {
+                    None => *action == OperationAction::Conflicts,
+                    Some(_) => {
+                        data.offers(*action)
+                            && !(change_there && *action == OperationAction::Continue)
+                    }
+                })
+                .map(|(slug, label, action)| {
+                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
+                        secondary_button(
+                            operation_button_id(slug),
+                            label,
+                            action_click(on_action, action),
+                        ),
+                    )
+                }),
+        )
 }
 
 pub fn integration_dialog(

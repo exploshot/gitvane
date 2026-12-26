@@ -14,9 +14,6 @@ use crate::copy;
 use crate::theme::CONFLICT_HISTORY_LIMIT;
 
 const LINE_BREAK: char = '\n';
-pub const KEPT_FOR_REPOSITORY: &str = "repository";
-pub const KEPT_FOR_STASH: &str = "stash";
-const KEPT_FOR_SESSION: &str = "session";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictSide {
@@ -51,24 +48,10 @@ pub enum ConflictScope {
     Session(Box<BranchIntegrationSession>),
 }
 
-impl ConflictScope {
-    pub fn kept_as(&self) -> &'static str {
-        match self {
-            Self::Repository | Self::Worktree(_) => KEPT_FOR_REPOSITORY,
-            Self::Stash(_) => KEPT_FOR_STASH,
-            Self::Session(_) => KEPT_FOR_SESSION,
-        }
-    }
-}
+type SideStamp = Option<(String, u32)>;
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
-struct SideStamp {
-    oid: String,
-    mode: u32,
-}
-
-fn stamp(blob: &Option<ConflictBlob>) -> Option<SideStamp> {
-    blob.as_ref().map(|blob| SideStamp { oid: blob.oid.clone(), mode: blob.mode })
+fn stamp(blob: &Option<ConflictBlob>) -> SideStamp {
+    blob.as_ref().map(|blob| (blob.oid.clone(), blob.mode))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +87,7 @@ pub struct ConflictFile {
     pub case: ConflictCase,
     pub ancestor_present: bool,
     workdir_oid: Option<String>,
-    sides: [Option<SideStamp>; 3],
+    sides: [SideStamp; 3],
     titles: [String; 2],
     hunk: usize,
     hunk_panes: Vec<HunkPanes>,
@@ -702,7 +685,7 @@ impl ConflictFile {
 struct KeptChoice {
     path: String,
     workdir_oid: Option<String>,
-    sides: [Option<SideStamp>; 3],
+    sides: [SideStamp; 3],
     choice: FileChoiceSnapshot,
 }
 

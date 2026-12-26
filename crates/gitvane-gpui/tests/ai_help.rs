@@ -179,8 +179,14 @@ fn clicking_revoke_dispatches_begin_revoke_for_readable_and_unreadable_choices()
     support::redraw(window);
 
     let expected = [
-        ("model-b", "/code/project (https://api.example.test/v1, model-b, work)"),
-        ("model-a", "/code/project (https://api.example.test/v1, model-a, work)"),
+        (
+            "model-b",
+            "/code/project (https://api.example.test/v1, model-b, work (commit messages from staged changes))",
+        ),
+        (
+            "model-a",
+            "/code/project (https://api.example.test/v1, model-a, work (commit messages from staged changes))",
+        ),
         ("known", "/code/newer"),
         ("unknown", "Folder not known"),
     ];

@@ -23,8 +23,8 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove,
-    classify_results, discard_capture, discard_summary, ends_conflicts, finish_plan,
+    OperationRefusal, PickProgress, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason,
+    StepMove, classify_results, discard_capture, discard_summary, ends_conflicts, finish_plan,
     integration_leftover, mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block,
     save_required_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
 };
@@ -33,6 +33,8 @@ use crate::organisms::{
     rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
+
+const CHERRY_PICK_HEAD_REVISION: &str = "CHERRY_PICK_HEAD";
 
 pub(crate) fn push_note<C: AppContext>(
     messages: &Entity<MessageCentre>,
@@ -619,6 +621,9 @@ impl RepositoryView {
     ) {
         let OperationPlan { operations, job, failure } = plan;
         self.release_shown_stash(&operations);
+        for operation in &operations {
+            self.operations.picking.follow(operation);
+        }
         let ending = self
             .operations
             .conflicts
@@ -754,8 +759,26 @@ impl RepositoryView {
                 };
                 self.warn(copy::INTEGRATION_CONFLICTED, None, cx);
                 self.open_conflicts(scope, cx);
+                self.read_pick_step(cx);
             }
         }
+    }
+
+    fn read_pick_step(&mut self, cx: &mut Context<Self>) {
+        if !self.operations.picking.several() {
+            return;
+        }
+        let reading =
+            self.runtime.revision_oid(self.path.clone(), CHERRY_PICK_HEAD_REVISION.to_owned());
+        self.spawn_tracked(
+            copy::JOB_CHERRY_PICKING,
+            reading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(stopped_at) => view.operations.picking.reach(&stopped_at),
+                Err(error) => view.report_operation_error(copy::CHERRY_PICK_FAILED, &error, cx),
+            },
+        );
     }
 
     fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
@@ -1072,6 +1095,11 @@ impl RepositoryView {
             data.operation().map(|kind| (kind, data.open_sequence, offered))
         });
         let tracked = self.operations.job;
+        if matches!(tracked, Some((_, OperationKind::CherryPick, _)))
+            && !matches!(current, Some((OperationKind::CherryPick, ..)))
+        {
+            self.operations.picking = PickProgress::default();
+        }
         if tracked.map(|(_, kind, sequence)| (kind, sequence))
             == current.as_ref().map(|(kind, sequence, _)| (*kind, *sequence))
         {
@@ -1124,7 +1152,7 @@ impl RepositoryView {
             if self.operations.confirming_abort && data.abort_discards() {
                 sequence_abort(kind, &handler)
             } else {
-                operations_toolbar(data, &handler)
+                operations_toolbar(data, self.operations.picking.step, &handler)
             }
         })
     }

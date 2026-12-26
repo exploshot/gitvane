@@ -30,9 +30,9 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
-    NoteLine, OperationRefusal, ReviewTarget, TipCommit, apply_patch_plan, items as context_items,
-    mutation_unavailable_reason, names_folder, names_remote, push_warning_lines, saved_view_id,
-    short_oid,
+    NoteLine, OperationRefusal, Picks, ReviewTarget, TipCommit, apply_patch_plan,
+    items as context_items, mutation_unavailable_reason, names_folder, names_remote,
+    push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -131,25 +131,51 @@ impl RepositoryView {
             RepositoryState::Ready(data) => !data.remotes.is_empty(),
             _ => false,
         };
-        let target = self
-            .graph
-            .detail(sha)
-            .map(|(node, _)| ContextTarget::Commit {
-                inspection: Inspection::Inspecting,
-                remote_branch,
-                has_remote,
-                primary: self.graph.primary_ref(sha),
-                sha: sha.to_owned(),
-                parent_labels: self.parent_labels(&node.parents),
-                summary: node.summary.clone(),
-                body: node.body.clone(),
-            })
-            .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
+        let picks = self.picks_at(sha);
+        let checked = picks.as_ref().ok().filter(|picks| picks.several()).map(Picks::revisions);
+        let target =
+            self.graph.detail(sha).ok_or(copy::REFUSAL_COMMIT_UNKNOWN).and_then(|(node, _)| {
+                Ok(ContextTarget::Commit {
+                    picks: picks?,
+                    inspection: Inspection::Inspecting,
+                    remote_branch,
+                    has_remote,
+                    primary: self.graph.primary_ref(sha),
+                    sha: sha.to_owned(),
+                    parent_labels: self.parent_labels(&node.parents),
+                    summary: node.summary.clone(),
+                    body: node.body.clone(),
+                })
+            });
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
         if opened {
             self.inspect_commit_target(sha.to_owned(), cx);
+            if let Some(revisions) = checked {
+                let reading = self.runtime.already_on_head(self.path.clone(), revisions);
+                self.await_inspection(
+                    reading,
+                    copy::CONTEXT_INSPECT_FAILED,
+                    ContextMenu::resolve_picks,
+                    cx,
+                );
+            }
         }
+    }
+
+    fn picks_at(&self, sha: &str) -> Result<Picks, &'static str> {
+        if self.graph_members.len() <= 1 || !self.graph_members.contains(sha) {
+            return Ok(Picks::default());
+        }
+        let commits = self
+            .graph
+            .oldest_first(self.graph_members.members())
+            .ok_or(copy::REFUSAL_COMMIT_UNKNOWN)?;
+        let target = match self.context_head() {
+            Some(branch) => branch.name,
+            None => copy::PICK_DETACHED_TARGET.to_owned(),
+        };
+        Ok(Picks { commits, target, ..Picks::default() })
     }
 
     fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {

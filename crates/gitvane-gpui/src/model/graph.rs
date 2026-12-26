@@ -20,8 +20,9 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_scheduler_shutdown, is_superseded};
 use crate::model::{
-    BranchCardView, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView,
-    WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
+    BranchCardView, DisplayRail, GraphHover, GraphRefView, LoadGate, PickCommit, PrimaryRef,
+    RefView, WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid,
+    tracker_index,
 };
 use crate::theme;
 
@@ -938,6 +939,20 @@ impl GraphModel {
 
     pub fn index_of(&self, sha: &str) -> Option<usize> {
         self.rows.index_of(sha)
+    }
+
+    pub fn oldest_first(&self, members: &[String]) -> Option<Vec<PickCommit>> {
+        let mut rows = members.iter().map(|sha| self.index_of(sha)).collect::<Option<Vec<_>>>()?;
+        rows.sort_unstable_by_key(|row| std::cmp::Reverse(*row));
+        rows.into_iter()
+            .map(|row| {
+                self.rows.nodes().get(row).map(|node| PickCommit {
+                    sha: node.sha.clone(),
+                    summary: node.summary.clone(),
+                    merge: node.parents.len() > 1,
+                })
+            })
+            .collect()
     }
 
     pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {

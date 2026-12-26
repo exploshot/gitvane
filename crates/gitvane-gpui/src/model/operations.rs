@@ -11,6 +11,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
+use super::commit_selection::PickProgress;
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
 use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
 use super::repository::{OperationKind, RepositoryData};
@@ -154,11 +155,9 @@ pub struct IntegrationRefs<'a> {
     pub target: &'a str,
 }
 
-pub fn cherry_pick_plan(commit: &str) -> OperationPlan {
+pub fn cherry_pick_plan(revisions: Vec<String>) -> OperationPlan {
     OperationPlan {
-        operations: vec![MutationOperation::CherryPickCommits {
-            revisions: vec![commit.to_owned()],
-        }],
+        operations: vec![MutationOperation::CherryPickCommits { revisions }],
         job: copy::JOB_CHERRY_PICKING,
         failure: copy::CHERRY_PICK_FAILED,
     }
@@ -199,7 +198,7 @@ impl<'a> OperationContext<'a> {
 
     pub fn cherry_pick(&self) -> Result<OperationPlan, OperationRefusal> {
         let commit = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
-        Ok(cherry_pick_plan(commit))
+        Ok(cherry_pick_plan(vec![commit.to_owned()]))
     }
 
     pub fn rebase_bounds(&self) -> Result<(String, String), OperationRefusal> {
@@ -789,6 +788,7 @@ pub struct OperationsModel {
     conflicts_epoch: u64,
     lost_choices: Vec<String>,
     pub job: Option<(u64, OperationKind, Option<OpenSequence>)>,
+    pub picking: PickProgress,
 }
 
 impl OperationsModel {

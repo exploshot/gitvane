@@ -162,6 +162,16 @@ fn expired() -> Error {
 }
 
 #[test]
+fn several_picked_commits_are_applied_oldest_first() {
+    let model = loaded(5);
+    let selected = [sha(1), sha(3), sha(0)];
+    let order: Vec<_> =
+        model.oldest_first(&selected).unwrap().into_iter().map(|pick| pick.sha).collect();
+    assert_eq!(order, [sha(3), sha(1), sha(0)]);
+    assert!(model.oldest_first(&[sha(1), sha(9)]).is_none());
+}
+
+#[test]
 fn stale_page_never_overwrites_a_newer_load() {
     let mut model = GraphModel::default();
     let first = model.begin_reload();

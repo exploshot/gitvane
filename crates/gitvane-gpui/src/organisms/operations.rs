@@ -75,6 +75,7 @@ pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAc
 
 pub fn operations_toolbar(
     data: &RepositoryData,
+    step: Option<(usize, usize)>,
     on_action: &ActionHandler<OperationAction>,
 ) -> Div {
     div()
@@ -82,6 +83,9 @@ pub fn operations_toolbar(
         .flex()
         .items_center()
         .gap_1()
+        .children(
+            step.map(|(at, total)| muted_text(SharedString::from(copy::pick_step(at, total)))),
+        )
         .children(ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| data.offers(*action)).map(
             |(slug, label, action)| {
                 div().debug_selector(|| operation_button_id(slug).to_string()).child(

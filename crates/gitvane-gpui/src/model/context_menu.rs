@@ -9,6 +9,7 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::agent_task_draft::TaskBase;
+use super::commit_selection::Picks;
 use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::management::{
     ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
@@ -250,6 +251,7 @@ pub enum ContextTarget {
         has_remote: bool,
         primary: Option<PrimaryRef>,
         inspection: Inspection<ContextTargetState>,
+        picks: Picks,
     },
     WorkingFile {
         path: String,
@@ -484,6 +486,7 @@ impl ContextCommand {
             Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
             Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
+            Self::CherryPick => Some(copy::CONFIRM_WARNING_CHERRY_PICK),
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
             Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
@@ -551,6 +554,7 @@ pub struct ContextItem {
 impl ContextItem {
     pub fn label(&self) -> String {
         match (self.command, self.count) {
+            (C::CherryPick, Some(count)) => copy::menu_cherry_pick(count),
             (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
             (C::RestoreFile, Some(count)) if count > 1 => copy::menu_discard_files(count),
@@ -939,9 +943,10 @@ fn blocked(
             match command {
                 C::EditMessage => rewritable(head, inspection).or(inspection
                     .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
-                C::CherryPick => {
-                    needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
-                }
+                C::CherryPick => needs(
+                    several_picks(target).is_some() || parents <= SINGLE_PARENT_COUNT,
+                    copy::MENU_REASON_MERGE_COMMIT,
+                ),
                 C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
                 C::DropCommit => linear(parents, head, inspection),
                 C::MoveUp => linear(parents, head, inspection).or(needs(
@@ -974,7 +979,17 @@ fn blocked(
     }
 }
 
+fn several_picks(target: &ContextTarget) -> Option<&Picks> {
+    match target {
+        ContextTarget::Commit { picks, .. } if picks.several() => Some(picks),
+        _ => None,
+    }
+}
+
 fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
+    if command == C::CherryPick {
+        return several_picks(target).map(|picks| picks.commits.len());
+    }
     let ContextTarget::WorkingFile { chosen, .. } = target else {
         return None;
     };
@@ -1349,11 +1364,15 @@ fn effect_on_mainline(
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
             ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() }
         }
-        (ContextTarget::Commit { sha, parent_labels, .. }, C::CherryPick) => {
-            if parent_labels.len() > SINGLE_PARENT_COUNT {
+        (ContextTarget::Commit { sha, parent_labels, picks, .. }, C::CherryPick) => {
+            let (revisions, merge) = match several_picks(target) {
+                Some(_) => (picks.revisions(), picks.has_merge()),
+                None => (vec![sha.clone()], parent_labels.len() > SINGLE_PARENT_COUNT),
+            };
+            if merge {
                 return Err(OperationRefusal::ActionUnsupported);
             }
-            ContextEffect::Plan(cherry_pick_plan(sha))
+            ContextEffect::Plan(cherry_pick_plan(revisions))
         }
         (_, C::DropCommit) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1801,6 +1820,7 @@ impl ContextMenu {
                 ContextTarget::WorkingFile { chosen, .. } => discard_subject(chosen),
                 _ => subject(&open.target)?,
             },
+            (ContextCommand::CherryPick, _, _) => several_picks(&open.target)?.question()?,
             (ContextCommand::Revert, true, Some(commit)) => {
                 copy::confirm_mainline_subject(&commit, confirm.mainline)
             }
@@ -1911,7 +1931,20 @@ impl ContextMenu {
         }
     }
 
+    pub fn resolve_picks(&mut self, generation: u64, resolved: Inspection<Vec<String>>) {
+        if let Some(ContextTarget::Commit { picks, .. }) = self.live_target(generation) {
+            picks.on_target = resolved;
+        }
+    }
+
     pub fn consequence_view(&self) -> ConsequenceView {
+        let unready = self.open.as_ref().is_some_and(|open| {
+            open.confirm.is_some_and(|confirm| confirm.command == C::CherryPick)
+                && several_picks(&open.target).is_some_and(|picks| !picks.startable())
+        });
+        if unready {
+            return ConsequenceView::unconfirmed();
+        }
         let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
         match preview.map(|preview| &preview.read) {
             Some(read) => ConsequenceView::of(read),
@@ -2001,6 +2034,7 @@ impl ContextMenu {
             return Ok(None);
         }
         if command.destructive()
+            || (command == C::CherryPick && several_picks(&open.target).is_some())
             || (matches!(command, C::MoveUp | C::MoveDown) && !move_target_is_local(&open.target))
         {
             open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });

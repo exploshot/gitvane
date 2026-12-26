@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextAction, ContextCommand, ContextEffect,
-    ContextMenu, ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef,
-    RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, Picks,
+    PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
 };
 use gitvane_gpui::organisms::{ContextHandler, ContextHost, context_menu};
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -123,6 +123,7 @@ fn commit(parents: usize) -> ContextTarget {
         parent_labels: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
+        picks: Picks::default(),
         remote_branch: Some("refs/remotes/origin/feature".to_owned()),
         has_remote: true,
         primary: Some(PrimaryRef { id: "refs/heads/feature".to_owned(), view: RefView::default() }),

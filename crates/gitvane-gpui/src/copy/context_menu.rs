@@ -145,6 +145,52 @@ pub const MENU_REASON_NO_REMOTE_BRANCH: &str =
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
+pub const PICK_DETACHED_TARGET: &str = "the detached HEAD";
+pub const CONFIRM_WARNING_CHERRY_PICK: &str = "The commits are applied oldest first.";
+
+pub fn menu_cherry_pick(count: usize) -> String {
+    format!("Cherry-pick {count} commits")
+}
+
+pub fn pick_heading(count: usize, target: &str) -> String {
+    format!("Cherry-pick {count} commits onto {target}")
+}
+
+pub fn pick_first(summary: &str) -> String {
+    format!("First: {summary}")
+}
+
+pub fn pick_last(summary: &str) -> String {
+    format!("Last: {summary}")
+}
+
+pub fn pick_merges(names: &str) -> String {
+    format!("Merge commits cannot be cherry-picked: {names}")
+}
+
+pub fn pick_already_on(target: &str, names: &str) -> String {
+    format!("Already on {target}: {names}")
+}
+
+pub fn pick_checking(target: &str) -> String {
+    format!("Checking which commits are already on {target}")
+}
+
+pub fn pick_unchecked(target: &str) -> String {
+    format!("Could not check which commits are already on {target}")
+}
+
+pub fn pick_step(at: usize, total: usize) -> String {
+    format!("{at} of {total}")
+}
+
+pub fn named_picks(names: &[String], limit: usize) -> String {
+    let shown = names.iter().take(limit).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().checked_sub(limit).filter(|rest| *rest > 0) {
+        Some(rest) => format!("{shown} and {rest} more"),
+        None => shown,
+    }
+}
 
 pub const PROMPT_RENAME: &str = "New branch name";
 pub const PROMPT_CREATE_TAG: &str = "Tag name";

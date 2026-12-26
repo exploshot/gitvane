@@ -237,15 +237,13 @@ fn note_marker(
 fn with_notes(row: Div, view: &DiffLineView, split_old: Option<bool>, props: &DiffViewer) -> Div {
     let target = props
         .notes
-        .filter(|_| split_old != Some(true))
         .and_then(|notes| Some((notes, props.model.new_path(view.file)?, view.new_lineno?)));
     let Some((notes, path, line)) = target else {
         return row;
     };
     let file = view.file;
-    let marker = notes
-        .model
-        .marked(path, line, props.model.new_blob_oid(file))
+    let new_side = split_old != Some(true);
+    let marker = (new_side && notes.model.marked(path, line, props.model.new_blob_oid(file)))
         .then(|| note_marker(file, path, line, notes.on_open));
     let on_menu = Rc::clone(notes.on_menu);
     row.relative()

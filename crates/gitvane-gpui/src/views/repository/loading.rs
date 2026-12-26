@@ -397,6 +397,12 @@ impl RepositoryView {
             }
         });
         let superseded = tags.superseded() || worktrees.superseded() || submodules.superseded();
+        if let (RepositoryState::Ready(data), Some(now)) = (&self.state, submodules.listed())
+            && let Some(earlier) = data.submodules.listed()
+        {
+            let moved = now.repinned(earlier);
+            self.report_left_behind(moved, cx);
+        }
         self.data_revision += 1;
         let RepositoryState::Ready(data) = &mut self.state else {
             return;

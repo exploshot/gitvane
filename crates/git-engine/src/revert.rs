@@ -1,6 +1,6 @@
 use std::process::{Command, Output, Stdio};
 
-use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Commit, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -16,7 +16,8 @@ use crate::{
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
     sequence_state::{
-        PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
+        PendingSequence, changes_in_the_way, pending_sequence, repository_operation_in_progress,
+        sequence_head_moved,
     },
 };
 
@@ -24,7 +25,6 @@ const REVERT: &str = "revert_commit";
 const REVERT_CONSEQUENCE: &str = "revert_commit_consequence";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "revert requires a committed HEAD";
-const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_REVERT: &str = "revert";
@@ -77,7 +77,10 @@ fn run_revert(
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
     head_commit(&repo, &request.commit_oid)?;
     if !no_commit {
-        require_clean_worktree(&repo, &request.commit_oid)?;
+        let parent = mainline.saturating_sub(1) as usize;
+        if let Some(reason) = changes_in_the_way(&repo, &[(target.id(), parent)])? {
+            return Err(refused(&request.commit_oid, &reason));
+        }
         require_identity(&repo, &request.commit_oid, environment)?;
     }
     let mut command = git_command(&repo, environment)?;
@@ -222,7 +225,8 @@ pub fn revert_commit_consequence(
     let parent = mainline_parent(&target, mainline_parent_index)?;
     let diff = tree_diff(&repo, Some(&target.id().to_string()), &parent.id().to_string(), true)?;
     let (changed_paths, truncated) = bounded_diff_paths(&diff)?;
-    let blockers = if has_uncommitted_changes(&repo)? {
+    let picked = [(target.id(), mainline_parent_index.saturating_sub(1) as usize)];
+    let blockers = if changes_in_the_way(&repo, &picked)?.is_some() {
         vec![ConsequenceBlocker::DirtyWorktree]
     } else {
         Vec::new()
@@ -290,24 +294,6 @@ fn require_clean_operation(repo: &Repository, commit_oid: &str) -> Result<(), Er
         return Err(refused(commit_oid, ACTIVE_OPERATION));
     }
     Ok(())
-}
-
-fn require_clean_worktree(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
-    if has_uncommitted_changes(repo)? {
-        return Err(refused(commit_oid, DIRTY_WORKTREE));
-    }
-    Ok(())
-}
-
-fn has_uncommitted_changes(repo: &Repository) -> Result<bool, Error> {
-    let mut options = StatusOptions::new();
-    options
-        .include_untracked(false)
-        .include_ignored(false)
-        .exclude_submodules(true)
-        .update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(REVERT, err))?;
-    Ok(statuses.iter().any(|entry| entry.status() != Status::CURRENT))
 }
 
 fn refused(commit_oid: &str, detail: &str) -> Error {

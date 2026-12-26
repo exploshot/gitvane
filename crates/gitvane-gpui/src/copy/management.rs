@@ -426,7 +426,8 @@ pub const LEASE_BREAK_TITLE: &str = "Stop this agent?";
 pub const LEASE_BREAK_WARNING: &str =
     "The agent is fenced from the worktree. The worktree stays reserved until the lease ends.";
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
-pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
+pub const DROP_STASH_WARNING: &str =
+    "The stash entry is removed. Undo brings it back for up to 30 days.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";
 pub const REMOVE_BRANCH_WARNING: &str = super::discard::DISCARD_BRANCH_WARNING;
 
@@ -530,3 +531,15 @@ pub fn blocker_merge_commit(oid: &str) -> String {
     format!("{oid} is a merge commit, which this operation does not support.")
 }
 pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";
+
+pub fn submodules_behind(paths: &[String]) -> String {
+    format!("Submodules stayed at their earlier commit: {}", paths.join(", "))
+}
+
+pub fn submodules_held(paths: &[String]) -> String {
+    format!(
+        "Submodules stayed at their earlier commit and hold changes, so they are left as they \
+         are: {}",
+        paths.join(", ")
+    )
+}

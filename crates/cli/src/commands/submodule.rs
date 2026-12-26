@@ -6,7 +6,7 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{SubmoduleCheckout, SubmoduleHead};
+use shared_types::{LeftBehind, SubmoduleCheckout, SubmoduleHead, SubmoduleListing};
 use std::collections::HashMap;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -14,6 +14,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "submodule.list";
 const INSPECT_COMMAND: &str = "submodule.inspect";
+const UNCHECKED_SUBMODULES: &str = "submodules could not be checked";
 const INIT_COMMAND: &str = "submodule.init";
 const SYNC_URL_COMMAND: &str = "submodule.sync-url";
 const UPDATE_COMMAND: &str = "submodule.update";
@@ -107,6 +108,53 @@ pub enum SubmoduleCommand {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
     },
+}
+
+pub async fn listing(target: &Target) -> Result<SubmoduleListing, Failure> {
+    let result = target.read(ReadOperation::Submodules {}).await?;
+    expect_read!(result, Submodules(listing), LIST_COMMAND);
+    Ok(listing)
+}
+
+async fn left_behind(earlier: &SubmoduleListing, target: &Target) -> Result<Vec<String>, Failure> {
+    let mut lines = Vec::new();
+    for path in listing(target).await?.repinned(earlier) {
+        let submodule_path = path.clone();
+        let result = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
+        expect_read!(result, SubmoduleInspection(inspection), INSPECT_COMMAND);
+        lines.extend(inspection.checkout.left_behind().map(|left| match left {
+            LeftBehind::Updatable => format!(
+                "submodule {path} stayed at its earlier commit; run `gv submodule update {path}`"
+            ),
+            LeftBehind::HoldsChanges => format!(
+                "submodule {path} stayed at its earlier commit and holds changes; left as it is"
+            ),
+        }));
+    }
+    Ok(lines)
+}
+
+pub async fn note_left_behind(
+    output: Output,
+    earlier: Result<SubmoduleListing, Failure>,
+    target: &Target,
+) -> Output {
+    let lines = match earlier {
+        Ok(earlier) => left_behind(&earlier, target).await,
+        Err(failure) => Err(failure),
+    };
+    let note = match lines {
+        Ok(lines) if lines.is_empty() => return output,
+        Ok(lines) => lines.join("\n"),
+        Err(failure) => format!("{UNCHECKED_SUBMODULES}: {}", failure.message()),
+    };
+    let warning = match output.warning() {
+        Some(first) => format!("{first}\n{note}"),
+        None => note.clone(),
+    };
+    let mut output = output.with_warning(Some(warning));
+    output.text.push_str(&format!("{note}\n"));
+    output
 }
 
 pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Result<Output, Failure> {

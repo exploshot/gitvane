@@ -365,10 +365,10 @@ pub use stack::{
 pub mod submodule;
 
 pub use submodule::{
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing,
-    SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal,
-    SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
+    LeftBehind, SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason,
+    SubmoduleListing, SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence,
+    SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
 };
 
 pub mod subtree;

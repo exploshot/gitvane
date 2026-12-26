@@ -1124,7 +1124,22 @@ where
             return Err(error);
         }
     };
+    let moves_head = matches!(
+        &command,
+        Command::Checkout { .. }
+            | Command::Switch { .. }
+            | Command::Pull { .. }
+            | Command::Merge { .. }
+            | Command::Reset { .. }
+    );
+    let pins = if moves_head { Some(submodule::listing(&target).await) } else { None };
     let output = dispatch(command, &target, global, placement, mcp).await;
+    let output = match (output, pins) {
+        (Ok(output), Some(pins)) => {
+            Ok(submodule::note_left_behind(output, pins, &target).await)
+        }
+        (output, _) => output,
+    };
     if output.is_ok() && target.has_changed_remote() {
         Box::pin(load_remote_files(&target, mcp)).await;
     }

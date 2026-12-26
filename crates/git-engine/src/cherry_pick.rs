@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use git2::{Repository, RepositoryState, Status, StatusOptions};
+use git2::{Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CherryPickOutcome, CommitOutcome};
 
@@ -12,8 +12,8 @@ use crate::{
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     sequence_state::{
-        PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
-        sequence_head_moved,
+        PendingSequence, changes_in_the_way, pending_sequence, refuse_open_sequence,
+        repository_operation_in_progress, sequence_head_moved,
     },
 };
 
@@ -23,7 +23,6 @@ const INVALID_REVISION: &str = "cherry-pick revision is invalid";
 const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "cherry-pick requires a committed HEAD";
-const DIRTY_WORKTREE: &str = "cherry-pick requires a clean index and working tree";
 const MISSING_WORKTREE: &str = "cherry-pick requires a worktree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
@@ -55,7 +54,13 @@ pub fn cherry_pick_commits(
     }
     head_outcome(&repo)?;
     let commits = resolve_commits(&repo, revisions)?;
-    require_clean_worktree(&repo)?;
+    let mut picked = Vec::with_capacity(commits.len());
+    for commit in &commits {
+        picked.push((Oid::from_str(commit).map_err(|error| git_err(OPERATION, error))?, 0));
+    }
+    if let Some(reason) = changes_in_the_way(&repo, &picked)? {
+        return Err(Error::Validation { reason });
+    }
     require_identity(&repo, environment)?;
     let mut command = git_command(&repo, environment)?;
     command.arg(GIT_CHERRY_PICK).arg(GIT_NO_EDIT).args(commits);
@@ -207,16 +212,6 @@ fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
     };
     let commit = head.peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
     Ok(CommitOutcome { commit_oid: commit.id().to_string(), stdout: None, stderr: None })
-}
-
-fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
-    let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
-    if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
-        return Err(validation_error(DIRTY_WORKTREE));
-    }
-    Ok(())
 }
 
 fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {

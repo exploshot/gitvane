@@ -6,6 +6,22 @@ pub struct SubmoduleListing {
     pub issues: Vec<SubmoduleIssue>,
 }
 
+impl SubmoduleListing {
+    pub fn repinned(&self, earlier: &Self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                entry.presence == SubmodulePresence::Present
+                    && matches!(entry.head_pin, SubmodulePin::Pinned { .. })
+                    && !earlier.entries.iter().any(|before| {
+                        before.path == entry.path && before.head_pin == entry.head_pin
+                    })
+            })
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmoduleEntry {
@@ -125,6 +141,27 @@ pub enum SubmoduleIssueReason {
 pub struct SubmoduleInspection {
     pub entry: SubmoduleEntry,
     pub checkout: SubmoduleCheckout,
+}
+
+impl SubmoduleCheckout {
+    pub fn left_behind(&self) -> Option<LeftBehind> {
+        match self {
+            Self::Available { dirty, matches_head_pin: Some(false), .. } => {
+                Some(if *dirty == SubmoduleDirty::Clean {
+                    LeftBehind::Updatable
+                } else {
+                    LeftBehind::HoldsChanges
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftBehind {
+    Updatable,
+    HoldsChanges,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

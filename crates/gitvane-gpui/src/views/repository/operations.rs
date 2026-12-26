@@ -11,7 +11,8 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
-    CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover,
+    CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover, LeftBehind,
+    SubmoduleInspection,
 };
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -646,6 +647,73 @@ impl RepositoryView {
     pub(super) fn announce(&mut self, line: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Info, line, None, None, cx)
+        });
+    }
+
+    pub(super) fn report_left_behind(&mut self, moved: Vec<String>, cx: &mut Context<Self>) {
+        if moved.is_empty() {
+            return;
+        }
+        let reads: Vec<_> = moved
+            .into_iter()
+            .map(|submodule_path| {
+                self.runtime.read_operation(
+                    self.path.clone(),
+                    ReadOperation::SubmoduleInspection { submodule_path },
+                    ReadResult::into_inspect_submodule,
+                )
+            })
+            .collect();
+        let inspecting = async move {
+            let mut found = Vec::with_capacity(reads.len());
+            for read in reads {
+                found.push(read.await?);
+            }
+            Ok::<_, Error>(found)
+        };
+        self.spawn_tracked(copy::JOB_INSPECTING_SUBMODULE, inspecting, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(found) => view.offer_submodule_update(&found, cx),
+                Err(error) => {
+                    view.report_operation_error(copy::SUBMODULE_INSPECT_FAILED, &error, cx)
+                }
+            }
+        });
+    }
+
+    fn offer_submodule_update(&mut self, found: &[SubmoduleInspection], cx: &mut Context<Self>) {
+        let behind = |wanted: LeftBehind| -> Vec<String> {
+            found
+                .iter()
+                .filter(|inspection| inspection.checkout.left_behind() == Some(wanted))
+                .map(|inspection| inspection.entry.path.clone())
+                .collect()
+        };
+        let held = behind(LeftBehind::HoldsChanges);
+        if !held.is_empty() {
+            self.warn(copy::submodules_held(&held), None, cx);
+        }
+        let paths = behind(LeftBehind::Updatable);
+        if paths.is_empty() {
+            return;
+        }
+        let line = copy::submodules_behind(&paths);
+        let update = self.retry_action(copy::SUBMODULE_UPDATE, cx, move |view, cx| {
+            let operations = paths
+                .iter()
+                .map(|path| MutationOperation::UpdateSubmoduleToRecordedCommit {
+                    submodule_path: path.clone(),
+                })
+                .collect();
+            let plan = OperationPlan {
+                operations,
+                job: copy::JOB_UPDATING_SUBMODULE,
+                failure: copy::SUBMODULE_UPDATE_FAILED,
+            };
+            view.spawn_plan(plan, cx);
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, line, None, Some(update), cx)
         });
     }
 

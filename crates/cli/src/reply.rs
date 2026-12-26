@@ -165,6 +165,9 @@ fn with_error_hint(error: &Error, message: String) -> String {
             format!("{message}{MODEL_KEY_NOT_CHOSEN_NEXT_STEPS}")
         }
         Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::FilesInTheWay { ignored, .. }, ..
+        } if !ignored.is_empty() => message,
+        Error::SwitchMutationRefused {
             reason:
                 SwitchMutationRefusal::FilesInTheWay { .. }
                 | SwitchMutationRefusal::UntrackedConsentRequired { .. },

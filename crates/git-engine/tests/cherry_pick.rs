@@ -374,10 +374,10 @@ fn skip_conflict_continues_remaining_sequence() {
 #[test]
 fn dirty_tracked_worktree_refuses_pick_without_losing_edits() {
     let fixture = fixture("cherry-pick-dirty");
-    let (original, first, _) = clean_sequence(&fixture);
+    let (original, _, conflict, _) = conflicting_sequence(&fixture);
     fixture.dirty_worktree();
 
-    let result = cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT);
+    let result = cherry_pick_commits(path(&fixture), &[conflict.to_string()], ENVIRONMENT);
 
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert_eq!(head(&fixture.local), original);
@@ -386,6 +386,21 @@ fn dirty_tracked_worktree_refuses_pick_without_losing_edits() {
         DIRTY_CONTENT
     );
     assert_no_operation(&fixture);
+}
+
+#[test]
+fn a_change_the_picked_commit_does_not_touch_stays_and_the_pick_runs() {
+    let fixture = fixture("cherry-pick-beside");
+    let (original, first, _) = clean_sequence(&fixture);
+    fixture.dirty_worktree();
+
+    cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT).unwrap();
+
+    assert_ne!(head(&fixture.local), original);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        DIRTY_CONTENT
+    );
 }
 
 #[test]

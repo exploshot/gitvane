@@ -257,7 +257,7 @@ pub const CONFIRM_WARNING_RESET_HARD: &str = super::discard::DISCARD_RESET_WARNI
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
 pub const CONFIRM_WARNING_RESTORE_FILE: &str = super::discard::DISCARD_FILE_WARNING;
-pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
+pub const CONFIRM_WARNING_DROP_STASH: &str = super::management::DROP_STASH_WARNING;
 pub const CONFIRM_WARNING_MOVE_COMMIT: &str =
     "This commit may already be on a remote. Moving it rewrites published history.";
 

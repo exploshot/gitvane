@@ -1282,3 +1282,19 @@ fn a_submodule_update_from_a_local_remote_keeps_the_history_cut() {
     assert!(child.find_commit(recorded).is_ok());
     assert_eq!(std::fs::read_to_string(shallow).unwrap(), format!("{cut}\n"));
 }
+
+#[test]
+fn a_submodule_left_at_the_earlier_commit_is_named_and_updatable_only_when_clean() {
+    let fixture = Fixture::new();
+    fixture.init_alpha(HTTPS_URL);
+    let earlier = fixture.list();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(7));
+    fixture.commit_parent();
+
+    assert_eq!(fixture.list().repinned(&earlier), [ALPHA_PATH]);
+    assert!(fixture.list().repinned(&fixture.list()).is_empty());
+    let left = || fixture.inspect(ALPHA_PATH).checkout.left_behind();
+    assert_eq!(left(), Some(shared_types::LeftBehind::Updatable));
+    write_file(&fixture.parent_path().join(ALPHA_PATH), CHILD_FILE, "edited\n");
+    assert_eq!(left(), Some(shared_types::LeftBehind::HoldsChanges));
+}

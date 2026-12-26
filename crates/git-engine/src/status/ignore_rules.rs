@@ -129,6 +129,10 @@ impl SparsePatterns {
         self.patterns.is_some()
     }
 
+    pub(crate) fn restricts_worktree(&self) -> bool {
+        self.patterns.is_some() || !self.hidden.is_empty()
+    }
+
     pub(crate) fn hides(&self, entry: &IndexEntry, present: bool) -> bool {
         let is_skipped = entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0;
         (is_skipped && !(present && self.is_configured())) || !self.contains(&entry.path)

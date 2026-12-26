@@ -143,3 +143,25 @@ fn text_that_leaves_lfs_or_is_edited_shows_its_real_lines() {
     let files = get_diff(fixture.path(), &DiffTarget::TreeToTree { old_sha, new_sha }).unwrap();
     assert_eq!(added_lines(&files), ["plain\n"]);
 }
+
+#[test]
+fn a_folder_diff_leaves_out_an_only_smudged_lfs_file() {
+    test_support::isolate_ambient_git_config();
+    let (directory, repository) = test_support::repository();
+    let root = directory.path();
+    test_support::write_and_stage(&repository, "folder/edited.txt", "base\n");
+    common::lfs_smudged::commit_smudged(&repository, "folder/data.bin");
+    test_support::write_file(root, "folder/edited.txt", "edited\n");
+
+    let files = git_engine::get_diff_path_whitespace_with_checkpoint(
+        root.to_str().unwrap(),
+        &DiffTarget::WorkdirToIndex,
+        "folder/",
+        false,
+        &|| Ok(()),
+    )
+    .unwrap();
+
+    let paths: Vec<_> = files.iter().filter_map(|file| file.new_path.as_deref()).collect();
+    assert_eq!(paths, ["folder/edited.txt"]);
+}

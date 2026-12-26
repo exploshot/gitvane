@@ -1865,6 +1865,9 @@ pub(super) fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
     assert_eq!(linked.head().unwrap().target(), Some(proposed(&preview, BRANCH_C)));
     let linked_file = linked.workdir().unwrap().join(TRACKED_FILE);
     assert_eq!(std::fs::read_to_string(linked_file).unwrap(), TRUNK_CONTENT);
+    for unchanged in LINEAR_BRANCHES.map(own_file) {
+        assert!(linked.workdir().unwrap().join(&unchanged).is_file(), "{unchanged} is gone");
+    }
     assert!(linked.statuses(None).unwrap().is_empty());
     drop(linked);
     unlink_worktree(&scenario);

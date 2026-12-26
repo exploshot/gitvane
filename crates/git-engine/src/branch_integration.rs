@@ -2,7 +2,7 @@ use crate::checkout::safe_checkout;
 use crate::checkout_filters::{
     conflicts_are_unmodified, materialize_from, require_unfiltered_checkout,
 };
-use crate::external_filter::finishing;
+use crate::external_filter::{filtered_statuses, finishing};
 use crate::open_change::OpenChange;
 use std::{
     collections::BTreeSet,
@@ -239,7 +239,7 @@ fn utf8_path(bytes: &[u8]) -> Result<String, Error> {
 fn dirty_status_paths(repo: &Repository) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    let statuses = filtered_statuses(repo, OPERATION, &mut options)?;
     let mut paths = std::collections::BTreeSet::new();
     for entry in statuses.iter() {
         paths.insert(utf8_path(entry.path_bytes())?);
@@ -321,7 +321,7 @@ pub(crate) fn blocking_dirty_paths(
 fn staged_paths(repo: &Repository) -> Result<(Vec<String>, usize), Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    let statuses = filtered_statuses(repo, OPERATION, &mut options)?;
     let mut paths = std::collections::BTreeSet::new();
     for entry in statuses.iter() {
         if entry.head_to_index().is_some() {

@@ -16,7 +16,7 @@ use shared_types::{StashEntry, StashSaveRequest};
 use crate::{
     GitEnvironmentPolicy,
     discard::{LINK_MODE, changed_from, has_symlinks, index_entry},
-    external_filter::{FilterUse, with_filters},
+    external_filter::{FilterUse, filtered_statuses, with_filters},
     open_change::IndexLock,
     path_identity::{decode, encode},
     repository::{git_err, open_repository, open_repository_path},
@@ -232,7 +232,7 @@ fn changed_files(
         .include_untracked(include_untracked)
         .recurse_untracked_dirs(include_untracked)
         .update_index(false);
-    let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
+    let statuses = filtered_statuses(repository, OPERATION, &mut options)?;
     Ok(statuses
         .iter()
         .map(|entry| entry.path_bytes().to_vec())
@@ -389,7 +389,7 @@ fn refuse_split_renames(repository: &Repository, paths: &BTreeSet<Vec<u8>>) -> R
         .renames_head_to_index(true)
         .renames_index_to_workdir(true)
         .update_index(false);
-    let statuses = repository.statuses(Some(&mut options)).map_err(failed)?;
+    let statuses = filtered_statuses(repository, OPERATION, &mut options)?;
     let mut split = BTreeSet::new();
     for entry in statuses.iter() {
         for delta in [entry.head_to_index(), entry.index_to_workdir()].into_iter().flatten() {

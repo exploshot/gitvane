@@ -23,6 +23,7 @@ use crate::ref_transaction::transaction;
 use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
 use crate::tree_merge::{ConflictStages, stage_conflicts};
+use crate::worktree_update::{SetAside, with_occupants_removed};
 
 const OPERATION: &str = "tree_switch";
 const MAX_REPORTED_COLLISION_PATHS: usize = 50;
@@ -128,7 +129,19 @@ fn write_switched_tree(
     if touched.is_empty() && conflicts.is_empty() {
         return Ok(false);
     }
-    with_locked_index(repo, |index| {
+    let restore_files = |(included, _, aside): (Vec<Vec<u8>>, bool, SetAside)| {
+        let restored = match from_tree.as_ref() {
+            Some(from) => {
+                run_safe_checkout(repo, Some(to_tree), from, &included, false, IgnoredFiles::Keep)
+            }
+            None => Ok(()),
+        };
+        match restored {
+            Ok(()) => aside.put_back(),
+            Err(error) => Err(crate::worktrees::with_rollback(error, aside.put_back())),
+        }
+    };
+    let written = |index: &mut Index| {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         index_of_present_files(repo)?;
         refuse_dirty_sparse_exclusions(repo, policy, &sparse, &touched)?;
@@ -136,13 +149,14 @@ fn write_switched_tree(
         let mut force_included = conflicted_index_paths(index);
         force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
         let (included, excluded) = sparse_split(&sparse, to_tree, &touched, &force_included)?;
-        crate::worktree_update::with_occupants_removed(repo, &removable_occupants, || {
+        let ((), aside) = with_occupants_removed(repo, &removable_occupants, || {
             run_safe_checkout(repo, from_tree.as_ref(), to_tree, &included, false, ignored)?;
             exclude_sparse_entries(repo, index, &excluded, &tracked)?;
             stage_conflicts(index, conflicts)
         })?;
-        Ok(!excluded.is_empty())
-    })
+        Ok((included, !excluded.is_empty(), aside))
+    };
+    with_restoring_locked_index(repo, written, restore_files).map(|(_, skipped, _)| skipped)
 }
 
 // Every occupant under the path the target tree turns into a file must be
@@ -198,7 +212,15 @@ fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
 // worktree and the index as they were. See NGG-4248.
 fn with_locked_index<T>(
     repo: &Repository,
+    run: impl FnMut(&mut Index) -> Result<T, Error>,
+) -> Result<T, Error> {
+    with_restoring_locked_index(repo, run, |_| Ok(()))
+}
+
+fn with_restoring_locked_index<T>(
+    repo: &Repository,
     mut run: impl FnMut(&mut Index) -> Result<T, Error>,
+    restore: impl Fn(T) -> Result<(), Error>,
 ) -> Result<T, Error> {
     let repo_path = workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
@@ -206,7 +228,13 @@ fn with_locked_index<T>(
             return Ok(IndexAttempt::Locked);
         };
         let value = run(&mut index)?;
-        lock.commit().map_err(|error| git_err(OPERATION, error))?;
+        if let Err(error) = lock.commit() {
+            let undone = index
+                .read(true)
+                .map_err(|error| git_err(OPERATION, error))
+                .and_then(|()| restore(value));
+            return Err(crate::worktrees::with_rollback(git_err(OPERATION, error), undone));
+        }
         Ok(IndexAttempt::Complete(value))
     })
 }
@@ -535,7 +563,7 @@ pub(crate) fn workdir_path(repo: &Repository) -> Result<String, Error> {
         .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
 }
 
-fn tree_diff_paths(
+pub(crate) fn tree_diff_paths(
     repo: &Repository,
     from: Option<&Tree<'_>>,
     to: &Tree<'_>,
@@ -545,7 +573,7 @@ fn tree_diff_paths(
     Ok(collect_delta_paths(&diff))
 }
 
-fn index_diff_paths(
+pub(crate) fn index_diff_paths(
     repo: &Repository,
     tree: &Tree<'_>,
     index: &Index,
@@ -623,7 +651,7 @@ fn hard_reset_touched_paths(
     // A workdir diff runs inside a clean-filter session so a touched LFS
     // file compares its pointer, not its smudged content, same as
     // discard::changed_from already does. See F10 (NGG-4248).
-    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+    let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         repo.diff_index_to_workdir(Some(index), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))
     })?;
@@ -679,7 +707,7 @@ fn refuse_unstaged_edit_within(
     // See F10 (NGG-4248): without a clean-filter session a touched LFS
     // file's smudged content never matches the index's pointer oid, a
     // false "unstaged changes" refusal libgit2's own diff cannot avoid.
-    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+    let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         let diff = repo
             .diff_index_to_workdir(Some(&index), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))?;
@@ -848,14 +876,64 @@ pub(crate) fn run_safe_checkout(
         }
         true
     });
+    let restorable = match baseline {
+        Some(baseline) => restorable_paths(repo, baseline, paths)?,
+        None => Vec::new(),
+    };
+    let mut writing = false;
+    checkout.progress(|_, _, total| writing |= total > 0);
     let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
         .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
     match result {
         Ok(()) => Ok(()),
         Err(_) if !conflicting.is_empty() => refuse_if_any(conflicting),
-        Err(error) => Err(git_err(OPERATION, error)),
+        Err(error) => {
+            let put_back = match baseline {
+                Some(baseline) if writing && !restorable.is_empty() => {
+                    put_back_paths(repo, baseline, target, &restorable)
+                }
+                _ => Ok(()),
+            };
+            Err(crate::worktrees::with_rollback(git_err(OPERATION, error), put_back))
+        }
     }
+}
+
+// A file that is there but not in the baseline may be an ignored one of the
+// person. NGG-4426.
+fn restorable_paths(
+    repo: &Repository,
+    baseline: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<Vec<Vec<u8>>, Error> {
+    let root = workdir_path(repo)?;
+    let mut restorable = Vec::new();
+    for path in paths {
+        let native = Path::new(OsStr::from_bytes(path));
+        if optional_tree_entry(baseline, native)?.is_some()
+            || present(&Path::new(&root).join(native))?.is_none()
+        {
+            restorable.push(path.clone());
+        }
+    }
+    Ok(restorable)
+}
+
+fn put_back_paths(
+    repo: &Repository,
+    baseline: &Tree<'_>,
+    written: &Tree<'_>,
+    paths: &[Vec<u8>],
+) -> Result<(), Error> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().write_index(false).disable_pathspec_match(true).baseline(written);
+    for path in paths {
+        checkout.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
+    require_unfiltered_checkout(repo, Some(baseline.as_object()), None, &checkout)?
+        .checkout_tree(baseline.as_object(), Some(&mut checkout))
+        .map_err(|error| git_err(OPERATION, error))
 }
 
 // Runs with exact names. On a disk that folds case, removing the old name
@@ -1138,7 +1216,10 @@ fn present(path: &Path) -> Result<Option<std::fs::Metadata>, Error> {
     }
 }
 
-fn restore_sparse_flags(index: &mut Index, sparse: &SparsePatterns) -> Result<(), Error> {
+pub(crate) fn restore_sparse_flags(
+    index: &mut Index,
+    sparse: &SparsePatterns,
+) -> Result<(), Error> {
     let entries: Vec<_> = index.iter().collect();
     for mut entry in entries {
         let skip = !sparse.contains(&entry.path);

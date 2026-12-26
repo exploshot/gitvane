@@ -1,4 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
+use crate::external_filter::filtered_statuses;
 use std::cell::{Cell, OnceCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -871,7 +872,7 @@ fn require_clean_at_prefix(
         .include_ignored(false)
         .exclude_submodules(true)
         .update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(operation, err))?;
+    let statuses = filtered_statuses(repo, operation, &mut options)?;
     if !statuses.is_empty() {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree));
     }

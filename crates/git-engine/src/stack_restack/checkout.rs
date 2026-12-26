@@ -22,9 +22,11 @@ const CHECKOUT_DIRECTORY_BLOCKED: &str = "checkout target directory contains unt
 const CHECKOUT_DIRECTORY_MODE: Mode = Mode::RWXU.union(Mode::RWXG).union(Mode::RWXO);
 const GITLINK_MODE: u32 = 0o160000;
 
+// Entries outside the sparse cone are never staged. See NGG-4426.
 pub(super) fn checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
+    included: &[Vec<u8>],
 ) -> Result<(), Error> {
     repository
         .workdir()
@@ -40,8 +42,10 @@ pub(super) fn checkout_head(
     let stage_pin =
         File::open(staging.path()).map_err(|error| checkout_io(staging.path(), error))?;
     let index = repository.index().map_err(|error| git_err(OPERATION, error))?;
+    let rewritten = included.iter().map(Vec::as_slice).collect::<BTreeSet<_>>();
     let old_paths = index
         .iter()
+        .filter(|entry| rewritten.contains(entry.path.as_slice()))
         .map(|entry| {
             let path = PathBuf::from(OsStr::from_bytes(&entry.path));
             validate_path(&path)?;
@@ -49,7 +53,10 @@ pub(super) fn checkout_head(
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let mut builder = CheckoutBuilder::new();
-    builder.force().target_dir(staging.path());
+    builder.force().target_dir(staging.path()).disable_pathspec_match(true);
+    for path in included {
+        builder.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
     guard.verify()?;
     let checked_out = require_unfiltered_checkout(repository, None, None, &builder)?
         .checkout_head(Some(&mut builder));

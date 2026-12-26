@@ -8,8 +8,9 @@ use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::provider::{
     ProviderCheckDiagnostic, ProviderCompatibility, ProviderCompatibilityVerdict,
-    ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderModeChange,
-    ProviderPullRequestAction, ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
+    ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderMergeMode,
+    ProviderMergeOptions, ProviderModeChange, ProviderPullRequestAction, ProviderReviewerCandidate,
+    REVIEWER_CANDIDATE_LIMIT,
 };
 
 use crate::contract::{
@@ -125,7 +126,8 @@ type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
-const GITHUB_MERGE_ONLY: &str = "GitHub merge controls require a GitHub account";
+const GITLAB_MERGE_TRAIN_UNSUPPORTED: &str =
+    "GitVane cannot add to or leave a GitLab merge train; use GitLab";
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
 const GITLAB_TITLE_MARKS_DRAFT: &str = "the title would turn the merge request into a draft";
@@ -146,6 +148,11 @@ const GITLAB_STATE_OPENED: &str = "opened";
 const GITLAB_STATE_EVENT_CLOSE: &str = "close";
 const GITLAB_STATE_EVENT_REOPEN: &str = "reopen";
 const GITLAB_MERGE_SEGMENT: &str = "merge";
+const GITLAB_CANCEL_AUTO_MERGE_SEGMENT: &str = "cancel_merge_when_pipeline_succeeds";
+const GITLAB_SCHEDULED_FIELD: &str = "merge_when_pipeline_succeeds";
+const GITLAB_FAST_FORWARD_METHOD: &str = "ff";
+const GITLAB_ACTIVE_PIPELINE: [&str; 6] =
+    ["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"];
 const GITLAB_CHILD_PIPELINE_SOURCE: &str = "parent_pipeline";
 const GITLAB_PIPELINES_SEGMENT: &str = "pipelines";
 const GITLAB_RETRY_SEGMENT: &str = "retry";
@@ -1416,14 +1423,6 @@ impl GitlabAdapter {
     ) -> Result<ChangeStanding> {
         let mut path = self.repository_path(repository)?;
         let project = self.client.get(&borrow_path(&path)).await?;
-        let merge_methods = match project.get("squash_option").and_then(Value::as_str) {
-            Some("never") => vec![ProviderMergeMethod::Merge],
-            Some("always") => vec![ProviderMergeMethod::Squash],
-            Some("default_on" | "default_off") => {
-                vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
-            }
-            Some(_) | None => Vec::new(),
-        };
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let current = self.client.get(&borrow_path(&path)).await?;
         let change = parse_change_request(&current, self.scope().instance(), repository)?;
@@ -1438,10 +1437,38 @@ impl GitlabAdapter {
             change,
             labels: label_names(&current)?,
             reviewers,
-            merge_methods: Some(merge_methods),
-            auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
-                != Some(false),
+            merge_methods: Some(project_merge_methods(&project)),
+            auto_merge: wire::optional_flag(&current, GITLAB_SCHEDULED_FIELD)? == Some(true),
         })
+    }
+
+    pub async fn merge_options(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<ProviderMergeOptions> {
+        if self.token_write_access().await? == TokenWriteAccess::ReadOnly {
+            return Ok(ProviderMergeOptions {
+                mode: ProviderMergeMode::Blocked,
+                read_only: true,
+                ..Default::default()
+            });
+        }
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let mut path = self.repository_path(repository)?;
+        let project = self.client.get(&borrow_path(&path)).await?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::commit_oid_field(&current, "sha")? != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        let methods = project_merge_methods(&project);
+        let mode =
+            if methods.is_empty() { ProviderMergeMode::Blocked } else { merge_mode(&current)? };
+        let fast_forward =
+            project.get("merge_method").and_then(Value::as_str) == Some(GITLAB_FAST_FORWARD_METHOD);
+        Ok(ProviderMergeOptions { mode, methods, fast_forward, ..Default::default() })
     }
 
     pub async fn head_pipeline(
@@ -1638,12 +1665,12 @@ impl GitlabAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<PreparedAction> {
-        if action.is_scheduled_merge() {
-            return Err(wire::invalid(GITHUB_MERGE_ONLY));
-        }
         if matches!(
             action,
             ProviderPullRequestAction::Merge { method: ProviderMergeMethod::Rebase }
+                | ProviderPullRequestAction::EnableAutoMerge {
+                    method: Some(ProviderMergeMethod::Rebase)
+                }
         ) {
             return Err(Error::Validation { reason: GITLAB_REBASE_MERGE_UNSUPPORTED.to_owned() });
         }
@@ -1695,10 +1722,40 @@ impl GitlabAdapter {
             ProviderPullRequestAction::SetText { title, body } => {
                 set_text_action(path, &current, title, body)
             }
-            ProviderPullRequestAction::EnableAutoMerge { .. }
-            | ProviderPullRequestAction::DisableAutoMerge
-            | ProviderPullRequestAction::Enqueue
-            | ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITHUB_MERGE_ONLY)),
+            ProviderPullRequestAction::EnableAutoMerge { method } => {
+                path.push(GITLAB_MERGE_SEGMENT.into());
+                let mut payload = json!({
+                    "sha": expected_head,
+                    "auto_merge": true,
+                    GITLAB_SCHEDULED_FIELD: true,
+                });
+                if let Some(method) = method {
+                    payload["squash"] = json!(*method == ProviderMergeMethod::Squash);
+                }
+                Ok(put_action(path, payload, |value| {
+                    if wire::optional_flag(value, GITLAB_SCHEDULED_FIELD)? == Some(true) {
+                        Ok(())
+                    } else {
+                        state_confirmation(GITLAB_STATE_MERGED)(value)
+                    }
+                }))
+            }
+            ProviderPullRequestAction::DisableAutoMerge => {
+                path.push(GITLAB_CANCEL_AUTO_MERGE_SEGMENT.into());
+                Ok(PreparedAction {
+                    path,
+                    request: ActionRequest::PostEmpty,
+                    confirm: Box::new(|value| {
+                        match wire::optional_flag(value, GITLAB_SCHEDULED_FIELD)? {
+                            Some(true) => Err(wire::rejected(GITLAB_SCHEDULED_FIELD)),
+                            Some(false) | None => Ok(()),
+                        }
+                    }),
+                })
+            }
+            ProviderPullRequestAction::Enqueue | ProviderPullRequestAction::Dequeue => {
+                Err(wire::invalid(GITLAB_MERGE_TRAIN_UNSUPPORTED))
+            }
         }
     }
 
@@ -1898,6 +1955,43 @@ struct PreparedAction {
     path: Vec<String>,
     request: ActionRequest,
     confirm: ActionConfirmation,
+}
+
+fn project_merge_methods(project: &Value) -> Vec<ProviderMergeMethod> {
+    use ProviderMergeMethod::{Merge, Squash};
+    match project.get("squash_option").and_then(Value::as_str) {
+        Some("never") => vec![Merge],
+        Some("always") => vec![Squash],
+        Some("default_on") => vec![Squash, Merge],
+        Some("default_off") => vec![Merge, Squash],
+        Some(_) | None => Vec::new(),
+    }
+}
+
+fn merge_mode(current: &Value) -> Result<ProviderMergeMode> {
+    let may_merge =
+        current.get("user").and_then(|user| user.get("can_merge")) == Some(&Value::Bool(true));
+    if wire::text(current, "state")? != GITLAB_QUERY_STATE_OPENED || !may_merge {
+        return Ok(ProviderMergeMode::Blocked);
+    }
+    if wire::optional_flag(current, GITLAB_SCHEDULED_FIELD)? == Some(true) {
+        return Ok(ProviderMergeMode::DisableAuto);
+    }
+    let running = wire::optional_object(current, "head_pipeline")?
+        .and_then(|pipeline| pipeline.get("status"))
+        .and_then(Value::as_str)
+        .is_some_and(|status| GITLAB_ACTIVE_PIPELINE.contains(&status));
+    let standing = current
+        .get("detailed_merge_status")
+        .or_else(|| current.get("merge_status"))
+        .and_then(Value::as_str);
+    Ok(match standing {
+        Some("mergeable" | "can_be_merged") if !running => ProviderMergeMode::Direct,
+        Some("mergeable" | "can_be_merged" | "ci_still_running" | "ci_must_pass") if running => {
+            ProviderMergeMode::EnableAuto
+        }
+        _ => ProviderMergeMode::Blocked,
+    })
 }
 
 fn put_action(

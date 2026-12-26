@@ -1307,7 +1307,7 @@ async fn review_status(
                         kind: ProviderReviewDiagnosticKind::TokenScope,
                         message: TOKEN_WRITE_SCOPE_UNVERIFIABLE.to_owned(),
                     });
-                    Vec::new()
+                    vec![ProviderReviewAction::Comment]
                 }
                 Err(error) => {
                     diagnostics.push(ProviderReviewDiagnostic {

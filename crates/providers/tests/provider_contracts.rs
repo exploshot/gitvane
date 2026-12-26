@@ -2523,7 +2523,7 @@ async fn a_gitlab_head_counts_a_merged_result_pipeline_and_no_child_or_fork_pipe
 
 #[tokio::test]
 async fn a_gitlab_merge_counts_as_scheduled_unless_the_provider_says_it_is_not() {
-    let cases = [(Some(true), true), (Some(false), false), (None, true)];
+    let cases = [(Some(true), true), (Some(false), false), (None, false)];
     assert_eq!(cases.len(), 3);
     for (answer, scheduled) in cases {
         let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");

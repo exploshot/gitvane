@@ -117,6 +117,8 @@ struct MergeOptionsReport {
     state: &'static str,
     methods: Vec<ProviderMergeMethod>,
     admin_direct: bool,
+    fast_forward: bool,
+    read_only: bool,
 }
 
 async fn linked_service(
@@ -166,6 +168,8 @@ pub async fn run_merge_options(
         state: views::merge_state(options.mode),
         methods: options.methods,
         admin_direct: options.admin_direct,
+        fast_forward: options.fast_forward,
+        read_only: options.read_only,
     };
     Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }

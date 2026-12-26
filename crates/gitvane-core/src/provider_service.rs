@@ -1375,18 +1375,17 @@ pub async fn merge_options_on_provider(
     let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
     let connection = state.connection(&current.connection_id).await?;
     let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    let blocked = ProviderMergeOptions { mode: ProviderMergeMode::Blocked, ..Default::default() };
+    if !connection.can_review() {
+        return Ok(ProviderMergeOptions { read_only: true, ..blocked });
+    }
+    if !current.can_write {
+        return Ok(blocked);
+    }
     match &connection.adapter {
-        Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
-            adapter.merge_options(&identity, number, expected_head).await
-        }
-        Adapter::Forgejo(adapter) if connection.can_review() && current.can_write => {
-            adapter.merge_options(&identity, number, expected_head).await
-        }
-        _ => Ok(ProviderMergeOptions {
-            mode: ProviderMergeMode::Blocked,
-            methods: Vec::new(),
-            admin_direct: false,
-        }),
+        Adapter::GitHub(adapter) => adapter.merge_options(&identity, number, expected_head).await,
+        Adapter::Forgejo(adapter) => adapter.merge_options(&identity, number, expected_head).await,
+        Adapter::GitLab(adapter) => adapter.merge_options(&identity, number, expected_head).await,
     }
 }
 

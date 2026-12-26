@@ -10,7 +10,7 @@ use super::popover::{DropdownAlign, dropdown_host};
 use super::split_button::split_button;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click, action_press,
-    action_press_if, button, icon, icon_button, pressable,
+    action_press_if, button, icon, icon_button, muted_text, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -41,7 +41,8 @@ fn overflow_groups(
         PullRequestBarAction::OpenReview,
         None,
     ));
-    let verdicts_listed = PullRequestControl::Review.applies_to(row) && !view.review_open;
+    let verdicts_listed =
+        PullRequestControl::Review.applies_to(row) && !view.review_open && !view.read_only;
     let verdicts = ReviewVerdict::ALL.into_iter().filter(|_| verdicts_listed).map(|verdict| {
         (
             verdict.label(),
@@ -76,6 +77,7 @@ fn overflow_groups(
             PullRequestControl::Close,
         ]
         .into_iter()
+        .filter(|control| !view.read_only || *control == PullRequestControl::Checkout)
         .filter_map(listed)
         .chain(stack)
         .collect(),
@@ -274,6 +276,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     let blocked = |control| control_block(control, row, view);
     let merge_block = blocked(Merge);
     let primary = match [MarkReady, Reopen].into_iter().find(|control| control.applies_to(row)) {
+        _ if view.read_only => Some(muted_text(copy::PR_TOKEN_READ_ONLY).into_any_element()),
         Some(control) => Some(
             control_button(control, ButtonKind::Primary, blocked(control), wrap, on_action)
                 .into_any_element(),

@@ -55,6 +55,9 @@ pub enum IpcRefusal {
         reason: IpcAgentToolingRefusal,
     },
     FlowAgentRunFailed,
+    Release {
+        reason: shared_errors::ReleaseRejection,
+    },
     Switch {
         reason: shared_errors::SwitchMutationRefusal,
     },
@@ -142,6 +145,7 @@ impl IpcRefusal {
                         || *reason == IpcAgentRunRefusal::IsolationUnavailable)
             }
             Self::AgentTooling { reason } => code == reason.code(),
+            Self::Release { .. } => code == "release_refused",
             Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
             Self::Switch { .. } => code == "switch_mutation_refused",
             Self::Stash { .. } => code == "stash_mutation_refused",
@@ -320,7 +324,6 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     KeyAccountAnswerRequired => "agent_tooling_key_account_answer_required",
 });
 
-// mirrors DependencyInsightsRejection variant-for-variant.
 ipc_refusal!(IpcDependencyInsightsRefusal, DependencyInsightsRejection {
     InventoryIdentityMissing { .. },
     InventoryStatusInvalid { .. },
@@ -364,13 +367,11 @@ ipc_refusal!(IpcDependencyInsightsRefusal, DependencyInsightsRejection {
     ReleaseDataUnavailable { .. },
 });
 
-// Names which table a rule rejection came from.
 ipc_refusal!(IpcReviewOrderRuleSource, ReviewOrderRuleSource {
     Global,
     RepositoryOverride { .. },
 });
 
-// mirrors ReviewOrderRulesRejection variant-for-variant.
 ipc_refusal!(IpcReviewOrderRulesRefusal, ReviewOrderRulesRejection {
     UnsupportedVersion { .. },
     RelationWeightsNotCanonical,
@@ -388,7 +389,6 @@ ipc_refusal!(IpcReviewOrderRulesRefusal, ReviewOrderRulesRejection {
     OverrideRepositoryInvalid { .. },
 });
 
-// mirrors ReviewCaptureRejection variant-for-variant.
 ipc_refusal!(
     IpcReviewCaptureRefusal,
     ReviewCaptureRejection {
@@ -428,7 +428,6 @@ ipc_refusal!(
     }
 );
 
-// the IPC code stays busy; this names which busy refusal it was
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBusyRefusal {
@@ -482,7 +481,6 @@ ipc_refusal!(IpcLfsDownloadRefusal, LfsDownloadRefusal, codes {
     SignInUnsupported => "lfs_download_sign_in_unsupported",
 });
 
-// One variant per shared_errors::BranchHygieneRejection variant
 ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
     BaseRefMalformed,
     BaseRefUnresolved { .. },
@@ -493,7 +491,6 @@ ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
     RefNameNotUtf8 { .. },
 });
 
-// mirrors StackRejection variant-for-variant.
 ipc_refusal!(IpcStackRefusal, StackRejection {
     SchemaVersionUnsupported { .. },
     StackIdEmpty,
@@ -727,6 +724,9 @@ fn agent_run_micro_vm_refusal(
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::Release { reason } => {
+            Some(IpcRefusal::Release { reason: reason.clone() })
+        }
         shared_errors::Error::ConflictAgentRefused { reason } => {
             Some(IpcRefusal::ConflictAgent { reason: reason.into() })
         }

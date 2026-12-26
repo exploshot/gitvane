@@ -1,9 +1,21 @@
 use std::collections::BTreeMap;
 
+use crate::release_flow::{FlowReleaseSettings, ReleaseRun};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlowNodeType {
+    #[serde(rename = "release.fetch")]
+    ReleaseFetch,
+    #[serde(rename = "release.promote")]
+    ReleasePromote,
+    #[serde(rename = "release.tag")]
+    ReleaseTag,
+    #[serde(rename = "release.push")]
+    ReleasePush,
+    #[serde(rename = "release.command")]
+    ReleaseCommand,
+
     #[serde(rename = "package.received")]
     PackageReceived,
     #[serde(rename = "agents.plan")]
@@ -24,6 +36,19 @@ pub enum FlowNodeType {
     DeliveryCleanup,
 }
 
+impl FlowNodeType {
+    pub fn is_release(self) -> bool {
+        matches!(
+            self,
+            Self::ReleaseFetch
+                | Self::ReleasePromote
+                | Self::ReleaseTag
+                | Self::ReleasePush
+                | Self::ReleaseCommand
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlowPosition {
@@ -34,6 +59,8 @@ pub struct FlowPosition {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlowNodeSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<FlowReleaseSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,6 +264,8 @@ pub struct FlowExecutionEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FlowExecution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<Box<ReleaseRun>>,
     pub id: String,
     pub flow_id: String,
     pub version: u32,

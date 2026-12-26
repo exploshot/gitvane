@@ -572,6 +572,7 @@ impl Source {
         };
         let (check, target) = push_target(&self.session, &self.path, false).await?;
         let mut request = PushRefspecRequest {
+            expected_address_digest: None,
             skip_lfs_push: false,
             expected_local_oid: Some(head.clone()),
             expected_remote_oid: None,

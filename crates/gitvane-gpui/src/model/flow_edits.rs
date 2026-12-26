@@ -37,6 +37,11 @@ pub fn flow_kind_label(kind: FlowNodeType) -> &'static str {
         FlowNodeType::DeliveryHarvest => copy::FLOW_KIND_HARVEST,
         FlowNodeType::DeliveryIntegrate => copy::FLOW_KIND_INTEGRATE,
         FlowNodeType::DeliveryCleanup => copy::FLOW_KIND_CLEANUP,
+        FlowNodeType::ReleaseFetch => copy::FLOW_KIND_RELEASE_FETCH,
+        FlowNodeType::ReleasePromote => copy::FLOW_KIND_RELEASE_PROMOTE,
+        FlowNodeType::ReleaseTag => copy::FLOW_KIND_RELEASE_TAG,
+        FlowNodeType::ReleasePush => copy::FLOW_KIND_RELEASE_PUSH,
+        FlowNodeType::ReleaseCommand => copy::FLOW_KIND_RELEASE_COMMAND,
     }
 }
 

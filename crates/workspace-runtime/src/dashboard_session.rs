@@ -477,6 +477,11 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<MutationResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, MutationOperation::PromoteBranch { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             let outcome = self.reopen.mutate(endpoint.clone(), operation).await;
             if !matches!(outcome, Ok(MutationResult::StoreLfsObject(false))) {
                 let only_failed = matches!(outcome, Ok(MutationResult::StoreLfsObject(true)));
@@ -807,6 +812,11 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<ReadResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, ReadOperation::ReleasePlan { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         self.execute_local_read(path, operation, job, self.services.clone()).await
@@ -838,6 +848,11 @@ impl DashboardSession {
         credentials: Arc<dyn CredentialSource>,
     ) -> Result<ReadResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, ReadOperation::ReleasePlan { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         let services =

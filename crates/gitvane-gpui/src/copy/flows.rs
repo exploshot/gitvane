@@ -274,3 +274,9 @@ pub const FLOW_SAVE_VERSION_FAILED: &str = "Version could not be saved";
 pub const FLOW_SAVE_GROUP: &str = "flows-save";
 pub const JOB_SAVING_DRAFT: &str = "Saving flow draft";
 pub const JOB_SAVING_VERSION: &str = "Saving flow version";
+
+pub const FLOW_KIND_RELEASE_FETCH: &str = "Fetch";
+pub const FLOW_KIND_RELEASE_PROMOTE: &str = "Promote branch";
+pub const FLOW_KIND_RELEASE_TAG: &str = "Create tag";
+pub const FLOW_KIND_RELEASE_PUSH: &str = "Push";
+pub const FLOW_KIND_RELEASE_COMMAND: &str = "Run command";

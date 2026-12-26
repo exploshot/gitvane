@@ -227,6 +227,7 @@ fn push_target(
         source_branch: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
         destination_branch: branch_push_ref(&destination),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
         lfs_allowed: Vec::new(),

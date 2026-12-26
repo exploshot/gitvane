@@ -1550,6 +1550,13 @@ impl FlowNodeRunner for LiveFlowRunner {
             progress.ensure_active()?;
             self.check_repository(execution)?;
             match node.kind {
+                FlowNodeType::ReleaseFetch
+                | FlowNodeType::ReleasePromote
+                | FlowNodeType::ReleaseTag
+                | FlowNodeType::ReleasePush
+                | FlowNodeType::ReleaseCommand => {
+                    Err(Error::Flow { reason: FlowRejection::ReleaseNotAvailableHere })
+                }
                 FlowNodeType::AgentsPlan => self.plan(execution, progress).await,
                 FlowNodeType::AgentsRun => self.run_authors(node, execution, progress).await,
                 FlowNodeType::AgentsReview => self.review(execution, progress).await,

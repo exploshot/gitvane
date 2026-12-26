@@ -104,6 +104,11 @@ pub(crate) fn valid_position(position: &FlowPosition) -> bool {
 
 pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
     match kind {
+        FlowNodeType::ReleaseFetch
+        | FlowNodeType::ReleasePromote
+        | FlowNodeType::ReleaseTag
+        | FlowNodeType::ReleasePush
+        | FlowNodeType::ReleaseCommand => &[OUTCOME_COMPLETED],
         FlowNodeType::PackageReceived => &["received"],
         FlowNodeType::AgentsPlan | FlowNodeType::DeliveryHarvest => &[OUTCOME_COMPLETED],
         FlowNodeType::AgentsRun => &[OUTCOME_COMPLETED, OUTCOME_FAILED],
@@ -126,7 +131,13 @@ fn valid_id(value: &str) -> bool {
 }
 
 pub(crate) fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Result<()> {
+    if node.kind.is_release() {
+        return crate::release_validation::settings(node);
+    }
     let settings = &node.settings;
+    if settings.release.is_some() {
+        return Err(rejected(FlowRejection::Settings));
+    }
     let valid = match node.kind {
         FlowNodeType::AgentsRun => {
             let concurrency =
@@ -277,7 +288,12 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     if triggers != 1 {
         return Err(rejected(FlowRejection::Trigger));
     }
-    if !definition.nodes.iter().any(|node| node.kind == FlowNodeType::AgentsRun) {
+    crate::release_validation::definition(definition)?;
+    if !definition
+        .nodes
+        .iter()
+        .any(|node| node.kind == FlowNodeType::AgentsRun || node.kind.is_release())
+    {
         return Err(rejected(FlowRejection::Worker));
     }
     let mut wired = HashSet::new();

@@ -579,6 +579,7 @@ impl RepositoryJob {
             return Err(rejected(CompanionRejection::StateChanged));
         }
         let request = PushRefspecRequest {
+            expected_address_digest: None,
             skip_lfs_push: false,
             expected_local_oid: self.seen.head.clone(),
             expected_remote_oid: None,

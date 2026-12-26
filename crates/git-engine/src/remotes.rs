@@ -2244,6 +2244,9 @@ pub fn push_refspec_with_progress(
     progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
+    if request.expected_address_digest.is_some() {
+        return Err(Error::Flow { reason: shared_errors::FlowRejection::ReleaseNotAvailableHere });
+    }
     let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,

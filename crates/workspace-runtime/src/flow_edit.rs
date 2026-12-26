@@ -26,6 +26,11 @@ fn id_stem(kind: FlowNodeType) -> &'static str {
         FlowNodeType::DeliveryHarvest => "harvest",
         FlowNodeType::DeliveryIntegrate => "integrate",
         FlowNodeType::DeliveryCleanup => "cleanup",
+        FlowNodeType::ReleaseFetch => "fetch",
+        FlowNodeType::ReleasePromote => "promote",
+        FlowNodeType::ReleaseTag => "tag",
+        FlowNodeType::ReleasePush => "push",
+        FlowNodeType::ReleaseCommand => "command",
     }
 }
 

@@ -130,7 +130,7 @@ pub fn failure_detail(error: &Error) -> String {
     ) {
         return detail;
     }
-    if let Error::CredentialStoreUnavailable { reason } = error {
+    if let Error::CredentialStoreUnavailable { reason } = root_cause(error) {
         copy::credential_note(*reason).to_owned()
     } else if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
@@ -774,7 +774,7 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Error::CredentialStoreUnavailable { reason } = error
+        if let Error::CredentialStoreUnavailable { reason } = root_cause(error)
             && reason.is_unanswered()
         {
             self.push_keychain(*reason, cx);

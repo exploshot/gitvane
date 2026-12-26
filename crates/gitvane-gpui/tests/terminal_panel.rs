@@ -423,6 +423,9 @@ fn type_a_new_pull_request_title_beside_a_busy_terminal<'a>(
         support::bounds(window, REPO_PR_LOCAL_OPEN_ID.to_owned()).is_some()
     });
     click_support::click(window, REPO_PR_LOCAL_OPEN_ID.to_owned());
+    repository_mount::wait_until(window, "the new pull request form never appeared", |window| {
+        support::bounds(window, REPO_PR_LOCAL_TITLE_ID.to_owned()).is_some()
+    });
     click_support::click(window, REPO_PR_LOCAL_TITLE_ID.to_owned());
     window.simulate_input("half a title");
     (view, window)

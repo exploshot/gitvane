@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
-    start_failed,
+    set_aside_folder, start_failed, store_opened,
 };
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
@@ -41,7 +41,7 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::views::{UpdateRecovery, finish_install, report_install_outcome};
+use gitvane_gpui::views::{UpdateRecovery, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
@@ -99,30 +99,43 @@ fn update_startup(
     step: impl FnOnce(&Starting<'_>) -> Result<Startup>,
 ) -> Result<Startup> {
     match started_bundle()? {
-        Some((app, tag)) => {
-            step(&Starting { data: data_dir, app: &app, tag, process: std::process::id() })
-        }
+        Some((app, tag)) => step(&Starting {
+            tools: &MacTools,
+            data: data_dir,
+            app: &app,
+            tag,
+            process: std::process::id(),
+        }),
         None => Ok(Startup::Continue),
     }
 }
 
-fn fail_start(data_dir: &Path, stage: &str, error: Error) -> ! {
-    let recovered = update_startup(data_dir, |start| start_failed(start, &error));
-    let relaunched = recovered.and_then(|startup| match startup {
-        Startup::Restored(app) => MacTools.launch(&app),
-        Startup::Continue | Startup::Blocked { .. } => Ok(()),
-    });
-    if let Err(lost) = relaunched {
-        tracing::error!(%lost, "the previous version could not be restored");
+fn store_failed(data_dir: PathBuf, error: Error) {
+    match update_startup(&data_dir, |start| start_failed(start, &error)) {
+        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, Some(copied)),
+        Ok(Startup::Restored(app)) => {
+            if let Err(lost) = MacTools.launch(&app) {
+                tracing::error!(%lost, "the previous version could not be started");
+            }
+        }
+        Ok(Startup::Continue | Startup::AlreadyStarting) => {}
+        Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
     }
-    fail(stage, error)
+    fail(STAGE_STORE, error)
 }
 
-fn offer_update_recovery(data_dir: PathBuf, copied: SystemTime) {
+fn offer_update_recovery(data_dir: PathBuf, copied: Option<SystemTime>) {
     let bundle = match started_bundle() {
         Ok(Some(bundle)) => bundle,
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
+    };
+    let offer = match copied {
+        Some(copied) => match set_aside_folder(&data_dir) {
+            Ok(set_aside) => Some((copied, set_aside)),
+            Err(error) => fail(STAGE_WINDOW, error),
+        },
+        None => None,
     };
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
@@ -133,7 +146,7 @@ fn offer_update_recovery(data_dir: PathBuf, copied: SystemTime) {
                 cx.quit();
                 true
             });
-            cx.new(|_| UpdateRecovery::new(data_dir, app, tag, copied))
+            cx.new(|_| UpdateRecovery::new(data_dir, app, tag, offer))
         });
         match opened {
             Ok(_window) => cx.activate(true),
@@ -179,14 +192,18 @@ fn main() {
             Ok(()) => return,
             Err(error) => fail(STAGE_WINDOW, error),
         },
-        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, copied),
+        Ok(Startup::AlreadyStarting) => return offer_update_recovery(data_dir, None),
+        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, Some(copied)),
         Err(error) => Some(error),
     };
     let update_data_dir = data_dir.clone();
     let store = match open_app_sql_store(&data_dir) {
         Ok(store) => Arc::new(store),
-        Err(error) => fail_start(&data_dir, STAGE_STORE, error),
+        Err(error) => return store_failed(data_dir, error),
     };
+    let opened_update =
+        update_startup(&data_dir, |start| store_opened(start).map(|()| Startup::Continue));
+    let update_failure = update_failure.or(opened_update.err());
     let (left_pointers, mut left_pointer_inbox) = tokio::sync::mpsc::unbounded_channel();
     let lfs_accounts = Arc::clone(&store);
     let (lfs_questions, lfs_question_inbox) = tokio::sync::mpsc::unbounded_channel();
@@ -588,14 +605,10 @@ fn main() {
                     drained.await
                 }) as RuntimeFuture<()>
             };
-            let install_data_dir = data_dir.clone();
             let installed = quit::install(
                 quit::quit_keystroke(),
                 drain,
-                move |cx: &App| {
-                    finish_install(&install_data_dir, cx);
-                    cx.quit()
-                },
+                App::quit,
                 jobs,
                 messages.clone(),
                 quit_gate,

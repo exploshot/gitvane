@@ -18,7 +18,7 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
 use crate::shortcuts::Platform;
-use crate::views::withdraw_install;
+use crate::views::{pending_install_work, withdraw_install};
 
 actions!(gitvane, [QuitApplication]);
 
@@ -278,7 +278,15 @@ where
             let outcome = track(&jobs, &messages, copy::JOB_QUIT_DRAIN, work, cx).await;
             gate.settle(outcome.is_ok());
             match outcome {
-                Ok(()) => cx.update(|cx| terminate(cx)),
+                Ok(()) => {
+                    if let Some(install) = cx.update(pending_install_work) {
+                        let label = copy::JOB_INSTALLING_UPDATE;
+                        if let Err(error) = track(&jobs, &messages, label, install, cx).await {
+                            tracing::error!(%error, "GitVane could not be started again");
+                        }
+                    }
+                    cx.update(|cx| terminate(cx))
+                }
                 Err(error) => {
                     cx.update(withdraw_install);
                     let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {

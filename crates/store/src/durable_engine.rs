@@ -9,14 +9,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, Keyspace, Record, RecordKey, RecordVersion,
-    ResilientEngine, Snapshot, WriteSet, format_marker_path,
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, RecordVersion, ResilientEngine,
+    Snapshot, WriteSet, format_marker_path,
 };
 use crate::error::store_failure;
 use crate::sql::subjects::STORE_SUBJECT;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
-pub const DURABLE_FORMAT: u32 = ENGINE_FORMAT;
 const RESTORING_SUFFIX: &str = ".restoring";
 const NOT_RESTORED: &str = "store copy not restored";
 
@@ -26,11 +25,6 @@ fn durable_path(app_data_dir: &Path) -> PathBuf {
 
 pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()> {
     registry_open(&durable_path(app_data_dir))?.copy_to(destination)
-}
-
-pub fn durable_store_is_newer(app_data_dir: &Path) -> Result<bool> {
-    let stored = stored_engine_format(&durable_path(app_data_dir))?;
-    Ok(stored.is_some_and(|format| format > ENGINE_FORMAT))
 }
 
 pub fn durable_store_holders(app_data_dir: &Path) -> Result<Vec<u32>> {

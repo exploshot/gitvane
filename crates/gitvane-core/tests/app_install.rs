@@ -6,11 +6,12 @@ use std::sync::atomic::AtomicBool;
 
 use gitvane_core::app_install::{
     BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
-    go_back_to_copy, recover_update, stage_update, start_failed, take_notice, try_update_again,
+    go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed, store_opened,
+    take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use store::APP_IDENTIFIER;
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 
@@ -19,7 +20,10 @@ const IMAGE: &[u8] = b"image";
 struct FakeTools {
     identifier: &'static str,
     full_disk: bool,
+    process: &'static str,
 }
+
+const GOOD: FakeTools = FakeTools { identifier: APP_IDENTIFIER, full_disk: false, process: "gv" };
 
 fn failed(error: std::io::Error) -> Error {
     Error::Validation { reason: error.to_string() }
@@ -68,7 +72,7 @@ impl BundleTools for FakeTools {
     }
 
     fn process_name(&self, _: u32) -> Result<String> {
-        Ok("gv".to_owned())
+        Ok(self.process.to_owned())
     }
 }
 
@@ -90,17 +94,16 @@ fn request(folder: &Path, installed_tag: &str) -> std::io::Result<UpdateRequest>
 fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
     let folder = tempfile::tempdir()?;
     let staged = folder.path().join(".GitVane.update.app");
-    let good = FakeTools { identifier: APP_IDENTIFIER, full_disk: false };
-    let foreign = FakeTools { identifier: "dev.other.app", full_disk: false };
-    let full = FakeTools { identifier: APP_IDENTIFIER, full_disk: true };
-    assert!(stage_update(&good, request(folder.path(), "v0.3.0")?).is_err());
+    let foreign = FakeTools { identifier: "dev.other.app", ..GOOD };
+    let full = FakeTools { full_disk: true, ..GOOD };
+    assert!(stage_update(&GOOD, request(folder.path(), "v0.3.0")?).is_err());
     assert!(stage_update(&foreign, request(folder.path(), "v0.1.0")?).is_err());
     assert!(stage_update(&full, request(folder.path(), "v0.1.0")?).is_err());
     let wrong_sum = request(folder.path(), "v0.1.0")?;
     fs::write(wrong_sum.work.join("GitVane.dmg"), b"changed")?;
-    assert!(stage_update(&good, wrong_sum).is_err());
+    assert!(stage_update(&GOOD, wrong_sum).is_err());
     assert!(!staged.exists());
-    assert!(stage_update(&good, request(folder.path(), "v0.1.0")?).is_ok());
+    assert!(stage_update(&GOOD, request(folder.path(), "v0.1.0")?).is_ok());
     assert!(staged.exists());
     Ok(())
 }
@@ -110,6 +113,7 @@ type Outcome = std::result::Result<(), Box<dyn std::error::Error>>;
 struct Installed {
     folder: tempfile::TempDir,
     app: PathBuf,
+    tools: FakeTools,
 }
 
 impl Installed {
@@ -121,41 +125,64 @@ impl Installed {
             fs::create_dir_all(bundle)?;
             fs::write(bundle.join("content"), content)?;
         }
-        let work = folder.path().join("updates");
-        fs::create_dir_all(&work)?;
-        let record =
-            serde_json::json!({ "app": app, "version": "0.2.0", "process": 0, "starts": 0 });
-        fs::write(work.join("record.json"), record.to_string())?;
-        Ok(Self { folder, app })
+        fs::create_dir_all(folder.path().join("updates"))?;
+        let installed = Self { folder, app, tools: GOOD };
+        installed.record(0, 0)?;
+        Ok(installed)
+    }
+
+    fn record(&self, process: u32, starts: u32) -> std::io::Result<()> {
+        let record = serde_json::json!(
+            { "app": self.app, "version": "0.2.0", "process": process, "starts": starts }
+        );
+        fs::write(self.folder.path().join("updates/record.json"), record.to_string())
     }
 
     fn start<'a>(&'a self, tag: &'a str) -> Starting<'a> {
-        Starting { data: self.folder.path(), app: &self.app, tag, process: u32::MAX }
+        let data = self.folder.path();
+        Starting { tools: &self.tools, data, app: &self.app, tag, process: u32::MAX }
     }
 
     fn content(&self) -> std::io::Result<String> {
         fs::read_to_string(self.app.join("content"))
     }
 
-    fn recorded(&self) -> bool {
-        self.folder.path().join("updates/record.json").exists()
+    fn has(&self, name: &str) -> bool {
+        self.folder.path().join(name).exists()
     }
 
-    fn write_store(&self, format: u32) -> std::io::Result<()> {
+    fn move_aside(&self) -> std::io::Result<()> {
         let data = self.folder.path();
-        fs::write(data.join("durable.engine.redb"), "new store")?;
-        fs::write(data.join("durable.engine.redb.format"), format.to_string())?;
-        fs::write(data.join("updates/store-before-update.redb"), "old store")
+        fs::rename(data.join(".GitVane.update.app"), data.join(".GitVane.previous.app"))
     }
 }
 
+const RECORD: &str = "updates/record.json";
+
+fn migrated() -> Error {
+    Error::Migration { version_found: 2, version_expected: 1 }
+}
+
 #[test]
-fn a_crash_before_the_exchange_leaves_the_old_app_and_no_record() -> Outcome {
+fn the_record_survives_until_the_old_store_has_opened() -> Outcome {
     let installed = Installed::new("old", "new")?;
-    assert_eq!(recover_update(&installed.start("v0.1.0"))?, Startup::Continue);
+    let old = installed.start("v0.1.0");
+    assert_eq!(recover_update(&old)?, Startup::Continue);
+    assert!(installed.has(RECORD));
+    store_opened(&old)?;
+    assert!(!installed.has(RECORD) && !installed.has(".GitVane.update.app"));
     assert_eq!(installed.content()?, "old");
-    assert!(!installed.recorded() && !installed.folder.path().join(".GitVane.update.app").exists());
     assert_eq!(take_notice(installed.folder.path())?, None);
+    Ok(())
+}
+
+#[test]
+fn a_crash_after_moving_the_old_app_aside_keeps_the_new_one() -> Outcome {
+    let installed = Installed::new("new", "old")?;
+    installed.move_aside()?;
+    assert_eq!(recover_update(&installed.start("v0.2.0"))?, Startup::Continue);
+    assert_eq!(installed.content()?, "new");
+    assert!(installed.has(RECORD) && installed.has(".GitVane.previous.app"));
     Ok(())
 }
 
@@ -164,57 +191,74 @@ fn the_old_app_comes_back_only_after_two_starts_without_a_window() -> Outcome {
     let installed = Installed::new("new", "old")?;
     let new = installed.start("v0.2.0");
     assert_eq!(recover_update(&new)?, Startup::Continue);
-    assert!(installed.folder.path().join(".GitVane.previous.app").exists());
+    assert!(installed.has(".GitVane.previous.app"));
     assert_eq!(recover_update(&new)?, Startup::Continue);
     assert_eq!(recover_update(&new)?, Startup::Restored(installed.app.clone()));
     assert_eq!(installed.content()?, "old");
-    assert_eq!(recover_update(&installed.start("v0.1.0"))?, Startup::Continue);
-    assert!(!installed.recorded());
+    store_opened(&installed.start("v0.1.0"))?;
     let notice = UpdateNotice::DidNotStart { version: "0.2.0".to_owned() };
     assert_eq!(take_notice(installed.folder.path())?, Some(notice));
     Ok(())
 }
 
 #[test]
-fn a_busy_store_does_not_count_and_a_start_error_puts_back_at_once() -> Outcome {
-    let installed = Installed::new("new", "old")?;
+fn nothing_is_put_back_while_the_recorded_app_lives() -> Outcome {
+    let mut installed = Installed::new("new", "old")?;
+    installed.tools.process = "gitvane-gpui";
+    installed.record(std::process::id(), 2)?;
     let new = installed.start("v0.2.0");
-    let busy = Error::StoreBusy { operation: "open", table: "engine".to_owned() };
-    for _ in 0..3 {
-        assert_eq!(recover_update(&new)?, Startup::Continue);
-        assert_eq!(start_failed(&new, &busy)?, Startup::Continue);
-    }
+    assert_eq!(recover_update(&new)?, Startup::AlreadyStarting);
+    assert_eq!(start_failed(&new, &migrated())?, Startup::Continue);
     assert_eq!(installed.content()?, "new");
-    let broken = Error::Validation { reason: "broken".to_owned() };
-    assert_eq!(start_failed(&new, &broken)?, Startup::Restored(installed.app.clone()));
-    assert_eq!(installed.content()?, "old");
     Ok(())
 }
 
 #[test]
-fn a_raised_format_waits_for_a_choice_and_keeps_both_stores() -> Outcome {
-    let installed = Installed::new("old", "new")?;
-    fs::rename(
-        installed.folder.path().join(".GitVane.update.app"),
-        installed.folder.path().join(".GitVane.previous.app"),
-    )?;
-    installed.write_store(u32::MAX)?;
+fn a_busy_start_does_not_count() -> Outcome {
+    let installed = Installed::new("new", "old")?;
+    let new = installed.start("v0.2.0");
+    let busy = [
+        Error::StoreBusy { operation: "open", table: "engine".to_owned() },
+        Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy },
+    ];
+    for error in busy.iter().chain(&busy) {
+        assert_eq!(recover_update(&new)?, Startup::Continue);
+        assert_eq!(start_failed(&new, error)?, Startup::Continue);
+    }
+    assert_eq!(installed.content()?, "new");
+    Ok(())
+}
+
+#[test]
+fn a_new_version_failing_after_its_migration_leaves_a_way_back() -> Outcome {
+    let installed = Installed::new("new", "old")?;
+    let new = installed.start("v0.2.0");
+    assert_eq!(recover_update(&new)?, Startup::Continue);
+    assert_eq!(start_failed(&new, &migrated())?, Startup::Restored(installed.app.clone()));
     let old = installed.start("v0.1.0");
-    assert!(matches!(recover_update(&old)?, Startup::Blocked { .. }));
+    assert_eq!(recover_update(&old)?, Startup::Continue);
+    fs::write(installed.folder.path().join("updates/store-before-update.redb"), "old store")?;
+    assert!(matches!(start_failed(&old, &migrated())?, Startup::Blocked { .. }));
+    assert!(installed.has(RECORD));
+    Ok(())
+}
+
+#[test]
+fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome {
+    let installed = Installed::new("old", "new")?;
+    installed.move_aside()?;
+    let data = installed.folder.path();
+    fs::write(data.join("durable.engine.redb"), "new store")?;
+    fs::write(data.join("updates/store-before-update.redb"), "old store")?;
+    let old = installed.start("v0.1.0");
     try_update_again(&old)?;
     assert_eq!(installed.content()?, "new");
     try_update_again(&old)?;
-    let tools = FakeTools { identifier: APP_IDENTIFIER, full_disk: false };
-    go_back_to_copy(&tools, &old)?;
-    let data = installed.folder.path();
+    let set_aside = set_aside_folder(data)?;
+    go_back_to_copy(&old, &set_aside)?;
     assert_eq!(fs::read_to_string(data.join("durable.engine.redb"))?, "old store");
-    let kept = fs::read_dir(data)?
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.path().join("durable.engine.redb"))
-        .find(|path| path.exists())
-        .ok_or("no backup folder")?;
-    assert_eq!(fs::read_to_string(kept)?, "new store");
-    assert!(!installed.recorded());
+    assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
+    assert!(!installed.has(RECORD));
     Ok(())
 }
 
@@ -224,10 +268,9 @@ fn a_store_held_by_another_process_stops_going_back() -> Outcome {
     let data = installed.folder.path();
     let held = Engine::open(&data.join("durable.engine.redb"), DEFAULT_COMMIT_LIMITS)?;
     fs::write(data.join("updates/store-before-update.redb"), "old store")?;
-    let tools = FakeTools { identifier: APP_IDENTIFIER, full_disk: false };
-    let refused = go_back_to_copy(&tools, &installed.start("v0.1.0"));
+    let refused = go_back_to_copy(&installed.start("v0.1.0"), &set_aside_folder(data)?);
     assert!(refused.is_err_and(|error| error.to_string().contains("gv (")));
-    assert!(installed.recorded());
+    assert!(installed.has(RECORD));
     drop(held);
     Ok(())
 }

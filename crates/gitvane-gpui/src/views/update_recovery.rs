@@ -19,13 +19,18 @@ pub struct UpdateRecovery {
     data: PathBuf,
     app: PathBuf,
     tag: &'static str,
-    copied: SystemTime,
+    offer: Option<(SystemTime, PathBuf)>,
     refusal: Option<String>,
 }
 
 impl UpdateRecovery {
-    pub fn new(data: PathBuf, app: PathBuf, tag: &'static str, copied: SystemTime) -> Self {
-        Self { data, app, tag, copied, refusal: None }
+    pub fn new(
+        data: PathBuf,
+        app: PathBuf,
+        tag: &'static str,
+        offer: Option<(SystemTime, PathBuf)>,
+    ) -> Self {
+        Self { data, app, tag, offer, refusal: None }
     }
 
     fn restart_after(
@@ -34,6 +39,7 @@ impl UpdateRecovery {
         cx: &mut Context<Self>,
     ) {
         let start = Starting {
+            tools: &MacTools,
             data: &self.data,
             app: &self.app,
             tag: self.tag,
@@ -49,7 +55,37 @@ impl UpdateRecovery {
 
 impl Render for UpdateRecovery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let copied = relative_long(epoch_seconds(SystemTime::now()), epoch_seconds(self.copied));
+        let (title, text) = match self.offer {
+            Some(_) => (copy::UPDATE_BLOCKED_TITLE, copy::UPDATE_BLOCKED_TEXT),
+            None => (copy::UPDATE_STARTING_TITLE, copy::UPDATE_STARTING_TEXT),
+        };
+        let choices = self.offer.clone().map(|(copied, set_aside)| {
+            let now = epoch_seconds(SystemTime::now());
+            let copied = relative_long(now, epoch_seconds(copied));
+            let aside = copy::update_set_aside(&set_aside.display().to_string());
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(theme::SPACE_12_PX))
+                .child(muted_text(aside))
+                .child(button(
+                    ButtonKind::Primary,
+                    UPDATE_TRY_AGAIN_ID,
+                    copy::UPDATE_TRY_AGAIN,
+                    Some(Box::new(
+                        cx.listener(|view, _, _, cx| view.restart_after(try_update_again, cx)),
+                    )),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    UPDATE_GO_BACK_ID,
+                    copy::update_go_back(&copied),
+                    Some(Box::new(cx.listener(move |view, _, _, cx| {
+                        view.restart_after(|start| go_back_to_copy(start, &set_aside), cx)
+                    }))),
+                ))
+        });
         div()
             .size_full()
             .flex()
@@ -60,24 +96,9 @@ impl Render for UpdateRecovery {
             .p(px(theme::SPACE_32_PX))
             .bg(rgb(theme::palette().surface))
             .text_color(rgb(theme::palette().text))
-            .child(section_title(copy::UPDATE_BLOCKED_TITLE))
-            .child(muted_text(copy::UPDATE_BLOCKED_TEXT))
-            .child(button(
-                ButtonKind::Primary,
-                UPDATE_TRY_AGAIN_ID,
-                copy::UPDATE_TRY_AGAIN,
-                Some(Box::new(
-                    cx.listener(|view, _, _, cx| view.restart_after(try_update_again, cx)),
-                )),
-            ))
-            .child(button(
-                ButtonKind::Secondary,
-                UPDATE_GO_BACK_ID,
-                copy::update_go_back(&copied),
-                Some(Box::new(cx.listener(|view, _, _, cx| {
-                    view.restart_after(|start| go_back_to_copy(&MacTools, start), cx)
-                }))),
-            ))
+            .child(section_title(title))
+            .child(muted_text(text))
+            .children(choices)
             .children(self.refusal.clone().map(muted_text))
     }
 }

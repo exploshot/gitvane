@@ -1,10 +1,11 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use providers::app_releases::{ReleaseSource, download_release_file};
 use rustix::fs::{
@@ -15,12 +16,9 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::child_environment::command;
-use store::{
-    APP_IDENTIFIER, copy_durable_store, durable_store_holders, durable_store_is_newer,
-    restore_durable_store,
-};
+use store::{APP_IDENTIFIER, copy_durable_store, durable_store_holders, restore_durable_store};
 
 use crate::app_update::tag_version;
 
@@ -42,7 +40,11 @@ const NOTICE_FILE: &str = "notice.json";
 const MAX_IMAGE_BYTES: u64 = 600 * 1024 * 1024;
 const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
 const PREVIOUS_EXIT_POLL: Duration = Duration::from_millis(100);
-const PREVIOUS_EXIT_POLLS: u32 = 150;
+const PREVIOUS_EXIT_POLLS: u32 = 700;
+const QUICK_TOOL_LIMIT: Duration = Duration::from_secs(30);
+const SLOW_TOOL_LIMIT: Duration = Duration::from_secs(180);
+const TOOL_POLL: Duration = Duration::from_millis(20);
+const APP_EXECUTABLE: &str = "gitvane-gpui";
 const TRANSLOCATED: &str = "AppTranslocation";
 const RELEASE_TAG_KEY: &str = "GitVaneReleaseTag";
 const IDENTIFIER_KEY: &str = "CFBundleIdentifier";
@@ -64,6 +66,8 @@ const WRONG_IDENTIFIER: &str = "the downloaded app is not GitVane";
 const WRONG_VERSION: &str = "the downloaded app is not the offered version";
 const WRONG_PROCESSOR: &str = "the downloaded app is not made for this processor";
 const TOOL_FAILED: &str = "a macOS tool failed";
+const TOOL_SILENT: &str = "a macOS tool did not finish in time and was stopped";
+const LOCK_UNAVAILABLE: &str = "this user cannot use the update lock, remove it to install";
 const FILES_FAILED: &str = "the update files could not be changed";
 const RECORD_UNREADABLE: &str = "the update record could not be read";
 const ALREADY_INSTALLING: &str = "another GitVane is installing an update";
@@ -125,8 +129,21 @@ pub trait BundleTools: Send + Sync {
 
 pub struct MacTools;
 
-fn run(tool: &mut Command) -> Result<String> {
-    let output = tool.output().map_err(|error| refused(&format!("{TOOL_FAILED}: {error}")))?;
+fn run(tool: &mut Command, limit: Duration) -> Result<String> {
+    let failed = |error| refused(&format!("{TOOL_FAILED}: {error}"));
+    tool.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = tool.spawn().map_err(failed)?;
+    let deadline = Instant::now() + limit;
+    while child.try_wait().map_err(failed)?.is_none() {
+        if Instant::now() >= deadline {
+            child.kill().map_err(failed)?;
+            child.wait().map_err(failed)?;
+            let program = tool.get_program().to_string_lossy();
+            return Err(refused(&format!("{TOOL_SILENT}: {program}")));
+        }
+        thread::sleep(TOOL_POLL);
+    }
+    let output = child.wait_with_output().map_err(failed)?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
         return Err(refused(&format!("{TOOL_FAILED}: {}", detail.trim())));
@@ -136,21 +153,26 @@ fn run(tool: &mut Command) -> Result<String> {
 
 impl BundleTools for MacTools {
     fn attach(&self, image: &Path, mount: &Path) -> Result<()> {
-        run(command(HDIUTIL)
-            .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
-            .arg(mount)
-            .arg(image))
+        run(
+            command(HDIUTIL)
+                .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
+                .arg(mount)
+                .arg(image),
+            SLOW_TOOL_LIMIT,
+        )
         .map(drop)
     }
 
     fn detach(&self, mount: &Path) -> Result<()> {
-        run(command(HDIUTIL).arg("detach").arg(mount).arg("-force")).map(drop)
+        run(command(HDIUTIL).arg("detach").arg(mount).arg("-force"), SLOW_TOOL_LIMIT).map(drop)
     }
 
     fn info(&self, app: &Path) -> Result<BundleInfo> {
         let plist = app.join("Contents/Info.plist");
-        let value =
-            |key: &str| run(command(PLUTIL).args(["-extract", key, "raw", "-o", "-"]).arg(&plist));
+        let value = |key: &str| {
+            let mut extract = command(PLUTIL);
+            run(extract.args(["-extract", key, "raw", "-o", "-"]).arg(&plist), QUICK_TOOL_LIMIT)
+        };
         Ok(BundleInfo {
             identifier: value(IDENTIFIER_KEY)?,
             release_tag: value(RELEASE_TAG_KEY)?,
@@ -159,19 +181,21 @@ impl BundleTools for MacTools {
     }
 
     fn verify_signature(&self, app: &Path) -> Result<()> {
-        run(command(CODESIGN).args(["--verify", "--deep", "--strict"]).arg(app)).map(drop)
+        let mut verify = command(CODESIGN);
+        run(verify.args(["--verify", "--deep", "--strict"]).arg(app), SLOW_TOOL_LIMIT).map(drop)
     }
 
     fn copy(&self, from: &Path, to: &Path) -> Result<()> {
-        run(command(DITTO).arg(from).arg(to)).map(drop)
+        run(command(DITTO).arg(from).arg(to), SLOW_TOOL_LIMIT).map(drop)
     }
 
     fn launch(&self, app: &Path) -> Result<()> {
-        run(command(OPEN).arg("-n").arg(app)).map(drop)
+        run(command(OPEN).arg("-n").arg(app), QUICK_TOOL_LIMIT).map(drop)
     }
 
     fn process_name(&self, process: u32) -> Result<String> {
-        let path = run(command(PS).args(["-o", "comm=", "-p", &process.to_string()]))?;
+        let mut list = command(PS);
+        let path = run(list.args(["-o", "comm=", "-p", &process.to_string()]), QUICK_TOOL_LIMIT)?;
         Ok(path.rsplit('/').take(1).collect())
     }
 }
@@ -221,7 +245,15 @@ fn remove_if_present(path: &Path) -> Result<()> {
 }
 
 fn lock_install(app: &Path) -> Result<File> {
-    let lock = File::create(sibling(app, LOCK_FILE)?).map_err(files)?;
+    let path = sibling(app, LOCK_FILE)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|error| refused(&format!("{LOCK_UNAVAILABLE} {}: {error}", path.display())))?;
     flock(&lock, FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| refused(ALREADY_INSTALLING))?;
     Ok(lock)
@@ -443,11 +475,13 @@ pub fn swap_update(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Startup {
     Continue,
+    AlreadyStarting,
     Restored(PathBuf),
     Blocked { copied: SystemTime },
 }
 
 pub struct Starting<'a> {
+    pub tools: &'a dyn BundleTools,
     pub data: &'a Path,
     pub app: &'a Path,
     pub tag: &'a str,
@@ -481,29 +515,17 @@ impl Starting<'_> {
         Ok(Startup::Restored(self.app.to_path_buf()))
     }
 
-    fn resume_previous(&self, record: UpdateRecord) -> Result<Startup> {
-        if durable_store_is_newer(self.data)? {
-            let copy = self.work().join(STORE_COPY);
-            let copied = fs::metadata(copy).and_then(|found| found.modified()).map_err(files)?;
-            return Ok(Startup::Blocked { copied });
-        }
-        remove_if_present(&sibling(self.app, STAGED_APP)?)?;
-        if record.starts > 0 {
-            let notice = UpdateNotice::DidNotStart { version: record.version };
-            write_json(&self.work(), NOTICE_FILE, &notice)?;
-        }
-        self.forget()?;
-        Ok(Startup::Continue)
+    fn still_starting(&self, process: u32) -> bool {
+        process != self.process
+            && alive(process)
+            && self.tools.process_name(process).is_ok_and(|name| name == APP_EXECUTABLE)
     }
 }
 
 pub fn recover_update(start: &Starting<'_>) -> Result<Startup> {
-    let Some(mut record) = start.record()? else {
+    let Some(mut record) = start.record()?.filter(|record| start.runs(record)) else {
         return Ok(Startup::Continue);
     };
-    if !start.runs(&record) {
-        return start.resume_previous(record);
-    }
     let staged = sibling(start.app, STAGED_APP)?;
     let previous = sibling(start.app, PREVIOUS_APP)?;
     if staged.try_exists().map_err(files)? && !previous.try_exists().map_err(files)? {
@@ -511,8 +533,9 @@ pub fn recover_update(start: &Starting<'_>) -> Result<Startup> {
     }
     if record.starts == 0 {
         wait_for_exit(record.process);
-    } else if alive(record.process) {
-        return Ok(Startup::Continue);
+    }
+    if start.still_starting(record.process) {
+        return Ok(Startup::AlreadyStarting);
     }
     if record.starts >= FAILED_STARTS {
         return start.put_back();
@@ -523,11 +546,29 @@ pub fn recover_update(start: &Starting<'_>) -> Result<Startup> {
     Ok(Startup::Continue)
 }
 
+fn busy(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::StoreBusy { .. } | Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }
+    )
+}
+
 pub fn start_failed(start: &Starting<'_>, error: &Error) -> Result<Startup> {
-    let Some(mut record) = start.record()?.filter(|record| start.runs(record)) else {
+    let Some(mut record) = start.record()? else {
         return Ok(Startup::Continue);
     };
-    if matches!(error, Error::StoreBusy { .. }) {
+    if !start.runs(&record) {
+        if !matches!(error, Error::Migration { .. }) {
+            return Ok(Startup::Continue);
+        }
+        let copy = start.work().join(STORE_COPY);
+        let copied = fs::metadata(copy).and_then(|found| found.modified()).map_err(files)?;
+        return Ok(Startup::Blocked { copied });
+    }
+    if record.process != start.process {
+        return Ok(Startup::Continue);
+    }
+    if busy(error) {
         record.starts = record.starts.saturating_sub(1);
         start.save(&record)?;
         return Ok(Startup::Continue);
@@ -535,6 +576,18 @@ pub fn start_failed(start: &Starting<'_>, error: &Error) -> Result<Startup> {
     record.starts = FAILED_STARTS;
     start.save(&record)?;
     start.put_back()
+}
+
+pub fn store_opened(start: &Starting<'_>) -> Result<()> {
+    let Some(record) = start.record()?.filter(|record| !start.runs(record)) else {
+        return Ok(());
+    };
+    remove_if_present(&sibling(start.app, STAGED_APP)?)?;
+    if record.starts > 0 {
+        let notice = UpdateNotice::DidNotStart { version: record.version };
+        write_json(&start.work(), NOTICE_FILE, &notice)?;
+    }
+    start.forget()
 }
 
 pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
@@ -546,12 +599,15 @@ pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
     exchange(&previous, start.app)
 }
 
-pub fn go_back_to_copy(tools: &dyn BundleTools, start: &Starting<'_>) -> Result<()> {
-    start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
-    require_store_free(tools, start.data, start.process)?;
+pub fn set_aside_folder(data: &Path) -> Result<PathBuf> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused(FILES_FAILED))?;
-    let backup = start.data.join(format!("{BACKUP_PREFIX}{}", now.as_secs()));
-    restore_durable_store(start.data, &start.work().join(STORE_COPY), &backup)?;
+    Ok(data.join(format!("{BACKUP_PREFIX}{}", now.as_secs())))
+}
+
+pub fn go_back_to_copy(start: &Starting<'_>, set_aside: &Path) -> Result<()> {
+    start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    require_store_free(start.tools, start.data, start.process)?;
+    restore_durable_store(start.data, &start.work().join(STORE_COPY), set_aside)?;
     start.forget()
 }
 

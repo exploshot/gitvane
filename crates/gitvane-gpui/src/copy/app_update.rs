@@ -70,3 +70,13 @@ pub const UPDATE_TRY_AGAIN: &str = "Try the new version again";
 pub fn update_go_back(copied: &str) -> String {
     format!("Go back to the copy from {copied}")
 }
+pub const JOB_INSTALLING_UPDATE: &str = "Installing the new version";
+pub const UPDATE_STARTING_TITLE: &str = "GitVane is already starting";
+pub const UPDATE_STARTING_TEXT: &str = "It is finishing an update. Close this window and wait.";
+
+pub fn update_set_aside(folder: &str) -> String {
+    format!(
+        "Going back does not delete the newer data: it is set aside in {folder}. What you changed \
+         since the copy is not in the old data."
+    )
+}

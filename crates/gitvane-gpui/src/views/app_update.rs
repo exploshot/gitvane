@@ -36,7 +36,7 @@ use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
 use crate::organisms::{UpdateAction, UpdateSettings, update_dialog, update_settings};
 use crate::quit::QuitApplication;
-use crate::runtime::run_on;
+use crate::runtime::{RuntimeFuture, run_on};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,10 +240,11 @@ impl AppUpdates {
         let (Ok(app), Some(version), false) = (self.place.clone(), version, self.installing) else {
             return;
         };
-        let work = match app_data_dir() {
-            Ok(directory) => directory.join(UPDATES_DIRECTORY),
+        let data = match app_data_dir() {
+            Ok(directory) => directory,
             Err(error) => return self.report_install(&error, cx),
         };
+        let work = data.join(UPDATES_DIRECTORY);
         let request = UpdateRequest { work, app, version, installed_tag: self.tag.to_owned() };
         self.installing = true;
         self.open = false;
@@ -265,7 +266,7 @@ impl AppUpdates {
             cx,
             move |updates, staged, cx| match stopped.load(Ordering::SeqCst) {
                 true => updates.stop_install(cx),
-                false => updates.restart_into(staged, window, cx),
+                false => updates.restart_into(staged, data, window, cx),
             },
         );
         cx.notify();
@@ -279,13 +280,14 @@ impl AppUpdates {
     fn restart_into(
         &mut self,
         staged: Result<StagedUpdate>,
+        data: PathBuf,
         window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
         self.installing = false;
         match staged {
-            Ok(staged) => {
-                cx.set_global(PendingInstall(staged));
+            Ok(update) => {
+                cx.set_global(PendingInstall { update, data, handle: self.handle.clone() });
                 let asked = window.map(|window| {
                     window.update(cx, |_, window, cx| {
                         window.dispatch_action(Box::new(QuitApplication), cx)
@@ -420,7 +422,11 @@ impl Render for AppUpdates {
     }
 }
 
-struct PendingInstall(StagedUpdate);
+struct PendingInstall {
+    update: StagedUpdate,
+    data: PathBuf,
+    handle: Handle,
+}
 
 impl Global for PendingInstall {}
 
@@ -430,19 +436,20 @@ pub fn withdraw_install(cx: &mut App) {
     }
 }
 
-pub fn finish_install(data_dir: &Path, cx: &App) {
-    let Some(PendingInstall(update)) = cx.try_global::<PendingInstall>() else {
-        return;
-    };
-    if let Err(error) = swap_update(&MacTools, data_dir, update, std::process::id()) {
-        let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
-        if let Err(lost) = keep_notice(data_dir, &notice) {
-            tracing::error!(%error, %lost, "the failed update could not be recorded");
-        }
+pub fn pending_install_work(cx: &mut App) -> Option<RuntimeFuture<()>> {
+    if !cx.has_global::<PendingInstall>() {
+        return None;
     }
-    if let Err(error) = MacTools.launch(&update.request.app) {
-        tracing::error!(%error, "GitVane could not be started again");
+    let PendingInstall { update, data, handle } = cx.remove_global::<PendingInstall>();
+    let install = run_blocking("app_update_swap", move || swap_and_relaunch(&data, &update));
+    Some(run_on(&handle, install))
+}
+
+fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
+    if let Err(error) = swap_update(&MacTools, data, update, std::process::id()) {
+        keep_notice(data, &UpdateNotice::NotInstalled { detail: error.to_string() })?;
     }
+    MacTools.launch(&update.request.app)
 }
 
 pub fn report_install_outcome(data_dir: &Path, messages: &Entity<MessageCentre>, cx: &mut App) {

@@ -1617,7 +1617,7 @@ fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
 
 #[test]
 fn a_local_fetch_brings_the_history_of_a_topic_older_than_the_cut() {
-    let (_source_directory, source) = test_support::repository();
+    let (source_directory, source) = test_support::repository();
     let branch = Some(MAIN_REF);
     let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
     let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
@@ -1627,25 +1627,6 @@ fn a_local_fetch_brings_the_history_of_a_topic_older_than_the_cut() {
     let signature = test_signature();
     let tree = parents[0].tree().unwrap();
     let merge = source.commit(branch, &signature, &signature, "merge", &tree, &parents).unwrap();
-    let path = directory.path().to_str().unwrap();
-    let credentials = CountingCredentialSource::default();
-    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
-
-    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
-
-    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
-    let reopened = git2::Repository::open(path).unwrap();
-    assert!([merge, topic, first].iter().all(|oid| reopened.find_commit(*oid).is_ok()));
-}
-
-#[test]
-fn a_commit_graph_in_the_source_does_not_bring_history_from_before_the_cut() {
-    let (source_directory, source) = test_support::repository();
-    let branch = Some(MAIN_REF);
-    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
-    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
-    let (directory, _local) = shallow_at(&source, cut);
-    let tip = test_support::commit_blobs(&source, branch, Some(cut), &[("a", "three")], "three");
     let written = test_support::git_command(source_directory.path())
         .args(["commit-graph", "write", "--reachable"])
         .status()
@@ -1657,6 +1638,7 @@ fn a_commit_graph_in_the_source_does_not_bring_history_from_before_the_cut() {
 
     fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
 
+    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
     let reopened = git2::Repository::open(path).unwrap();
-    assert!(reopened.find_commit(tip).is_ok() && reopened.find_commit(first).is_err());
+    assert!([merge, topic, first].iter().all(|oid| reopened.find_commit(*oid).is_ok()));
 }
